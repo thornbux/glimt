@@ -7786,8 +7786,14 @@ fn destructive_acts_check_the_file_is_still_the_one_picked() {
             "put_back",
             "it takes back what the trash holds",
         ),
+        // A step settled after a lost answer. Its callers give the old name as a `Checked`,
+        // whose maker names why it may be changed, as for the failed step it finishes.
+        (
+            "files/journal.rs",
+            "finish_step",
+            "its callers give the Checked",
+        ),
         // Rename Many's steps, as its plan names them, settled after a cut or a lost answer.
-        ("files/journal.rs", "finish_step", "a step of a plan"),
         ("files/journal.rs", "repair_step", "a step of a plan"),
     ];
     let sources = rust_sources();

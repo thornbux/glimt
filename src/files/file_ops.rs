@@ -4868,7 +4868,9 @@ fn sidecar_where_the_file_is(
         FileIs::Back => (at, side),
         FileIs::AtNewName => (side, at),
     };
-    journal::finish_step(away, beside) == crate::files::file_io::StepLeft::AtNewName
+    // The sidecar was found beside its file when the move started (`xmp::follow`).
+    let sidecar = Checked::sidecar_found(away);
+    journal::finish_step(sidecar, beside) == crate::files::file_io::StepLeft::AtNewName
 }
 
 /// Returns a file just moved or renamed from `from` to `to` with its fingerprint, for Undo. Returns

@@ -453,7 +453,9 @@ fn sidecar_back_after_all(side: &TrashEntry, e: &StepError) -> Option<bool> {
     if !e.may_have_been_done() {
         return Some(false);
     }
-    match crate::files::journal::finish_step(&side.file, &side.from) {
+    // The sidecar is in the trash, as for the rename out of it that failed (`put_back`).
+    let in_the_trash = Checked::in_the_trash(&side.file);
+    match crate::files::journal::finish_step(in_the_trash, &side.from) {
         StepLeft::AtNewName => Some(true),
         StepLeft::AtOldName => Some(false),
         StepLeft::CannotTell => None,

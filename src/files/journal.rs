@@ -2181,16 +2181,18 @@ pub fn rename_step(
     crate::files::file_io::put_file(checked, b, crate::files::file_io::Transfer::Move)
 }
 
-/// Finishes a step from `a` to `b` that failed in a way that may have been done (a share that
-/// lost its answer), so that the file is at `b` alone. It may be at both names, one file under
-/// two, and then the name `a` goes (`rename_step`), or still only at `a`, and then it is moved.
-/// Returns where the file is then: at `b` alone, at `a` alone, or neither, as a failed look
-/// tells nothing, and a file at neither name was lost on the way.
-pub fn finish_step(a: &Path, b: &Path) -> crate::files::file_io::StepLeft {
+/// Finishes a step from `checked` to `b` that failed in a way that may have been done (a share
+/// that lost its answer), so that the file is at `b` alone. It may be at both names, one file
+/// under two, and then the name `checked` goes (`rename_step`), or still only at `checked`, and
+/// then it is moved. The caller gives the old name as a `Checked` whose maker names why it may
+/// be changed, as for the failed step it finishes. Returns where the file is then: at `b` alone,
+/// at the old name alone, or neither, as a failed look tells nothing, and a file at neither name
+/// was lost on the way.
+pub fn finish_step(checked: Checked<'_>, b: &Path) -> crate::files::file_io::StepLeft {
     // A step that failed again, also one that may have been done, is judged by sure looks at
     // both names (`StepError::where_the_file_is`), because a share may lose the file in a
     // failed rename.
-    match rename_step(Checked::step_of_a_plan(a), b) {
+    match rename_step(checked, b) {
         Ok(renamed) => {
             renamed.stands_alone(StandsAlone::SyncedByItsCaller);
             crate::files::file_io::StepLeft::AtNewName
@@ -2832,12 +2834,13 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let (a, b) = (dir.join("a.jpg.xmp"), dir.join("b.jpg.xmp"));
+        use crate::files::file_io::Checked;
         use crate::files::file_io::StepLeft::{AtNewName, CannotTell};
-        assert_eq!(super::finish_step(&a, &b), CannotTell);
+        assert_eq!(super::finish_step(Checked::in_a_test(&a), &b), CannotTell);
         std::fs::write(&b, "b").unwrap();
-        assert_eq!(super::finish_step(&a, &b), AtNewName);
+        assert_eq!(super::finish_step(Checked::in_a_test(&a), &b), AtNewName);
         std::fs::write(&a, "a").unwrap();
-        assert_eq!(super::finish_step(&a, &b), CannotTell);
+        assert_eq!(super::finish_step(Checked::in_a_test(&a), &b), CannotTell);
         assert!(a.exists() && b.exists());
         std::fs::remove_dir_all(dir).unwrap();
     }
