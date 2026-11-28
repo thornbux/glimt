@@ -1008,7 +1008,6 @@ fn tone_mapped(img: image::Rgb32FImage) -> image::DynamicImage {
 /// The frames of a GIF, an animated WebP or an animated PNG (APNG), decoded as they are taken, and
 /// its size. Returns `None` for any other file, a still WebP or PNG among them, and an error for
 /// an animation too large (`too_large_animation`), whose frames are never made.
-#[allow(clippy::disallowed_methods)] // the one place for into_frames, after too_large_animation
 fn animated_frames(path: &Path) -> Option<Animated> {
     use image::{AnimationDecoder, ImageDecoder};
     let ext = path.extension()?.to_str()?.to_ascii_lowercase();
@@ -1030,6 +1029,8 @@ fn animated_frames(path: &Path) -> Option<Animated> {
             let mut dec = image::codecs::gif::GifDecoder::new(file).ok()?;
             dec.set_limits(limits).ok()?;
             let size = dec.dimensions();
+            #[allow(clippy::disallowed_methods)]
+            // The one place for into_frames, after too_large_animation.
             too_large(size).unwrap_or_else(|| Ok((dec.into_frames(), size)))
         }
         "webp" => {
@@ -1039,6 +1040,8 @@ fn animated_frames(path: &Path) -> Option<Animated> {
             if !dec.has_animation() {
                 return None;
             }
+            #[allow(clippy::disallowed_methods)]
+            // The one place for into_frames, after too_large_animation.
             too_large(size).unwrap_or_else(|| Ok((dec.into_frames(), size)))
         }
         "png" | "apng" => {
@@ -1049,6 +1052,8 @@ fn animated_frames(path: &Path) -> Option<Animated> {
             }
             match too_large(size) {
                 Some(err) => err,
+                #[allow(clippy::disallowed_methods)]
+                // The one place for into_frames, after too_large_animation.
                 None => Ok((dec.apng().ok()?.into_frames(), size)),
             }
         }

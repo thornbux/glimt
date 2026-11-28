@@ -560,7 +560,6 @@ pub fn is_video(_: &Path) -> bool {
 /// domain, password) one prompt at a time, and the answers come from `login`. Without a login,
 /// `Err(None)` says that one is needed. A password saved in the keyring (from Files) is used
 /// without asking.
-#[allow(clippy::disallowed_methods)] // waits for gio under its Watchdog, answering its prompts
 pub fn gio_mount(uri: &str, login: Option<&Login>) -> Mounted {
     use std::io::{Read, Write};
     // An option is not a place, and -u or -e would unmount or eject. It is not given to gio at
@@ -607,6 +606,7 @@ pub fn gio_mount(uri: &str, login: Option<&Login>) -> Mounted {
         }
         let Some(login) = login else {
             let _ = child.kill();
+            #[allow(clippy::disallowed_methods)] // gio killed just now, reaped here
             let _ = child.wait();
             return Err(None);
         };
@@ -615,6 +615,7 @@ pub fn gio_mount(uri: &str, login: Option<&Login>) -> Mounted {
             passwords += 1;
             if passwords > 1 {
                 let _ = child.kill();
+                #[allow(clippy::disallowed_methods)] // gio killed just now, reaped here
                 let _ = child.wait();
                 return Err(Some(crate::tf!(
                     "Could not mount {uri}: wrong user name or password",
@@ -633,6 +634,7 @@ pub fn gio_mount(uri: &str, login: Option<&Login>) -> Mounted {
         let _ = writeln!(input, "{answer}");
         answered = text.len();
     }
+    #[allow(clippy::disallowed_methods)] // under the Watchdog above
     let out = child
         .wait_with_output()
         .map_err(|e| Some(ShownText::of_error(&e)))?;
@@ -910,8 +912,8 @@ pub fn set_wallpaper(path: &Path) -> Result<(), ShownText> {
 /// A program for Glimt's own work, such as ffmpeg, gio, zenity, gdbus or sqlite3. In a Flatpak it
 /// runs in the sandbox, whose runtime has them, and GTK and gio go through the desktop portals
 /// there.
-#[allow(clippy::disallowed_methods)] // one of the two places a program is named to run
 pub fn command(program: impl AsRef<std::ffi::OsStr>) -> std::process::Command {
+    #[allow(clippy::disallowed_methods)] // one of the two places a program is named to run
     std::process::Command::new(program)
 }
 

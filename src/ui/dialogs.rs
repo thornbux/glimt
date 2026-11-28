@@ -1533,7 +1533,6 @@ fn fat_warning(name: &std::ffi::OsStr, fat: Option<&str>) -> Option<ShownText> {
 /// Runs zenity's file chooser, or kdialog's where zenity is missing, titled `title` and
 /// starting at `start`, to save a file, pick a folder or pick several, and waits for it.
 #[cfg(not(test))]
-#[allow(clippy::disallowed_methods)] // waits for the user, in the chooser's own thread
 fn run_chooser(
     title: &str,
     start: &Path,
@@ -1556,6 +1555,7 @@ fn run_chooser(
                 .arg("--separator")
                 .arg(OsString::from_vec(FOLDERS_SEPARATOR.to_vec()));
         }
+        #[allow(clippy::disallowed_methods)] // waits for the user, in the chooser's own thread
         cmd.output()
     };
     // KDE desktops often have kdialog but not zenity. Its folder dialog picks one folder only,
@@ -1570,6 +1570,7 @@ fn run_chooser(
         };
         let mut cmd = external::command("kdialog");
         cmd.arg("--title").arg(title).arg(mode).arg(start);
+        #[allow(clippy::disallowed_methods)] // waits for the user, in the chooser's own thread
         cmd.output()
     };
     match (

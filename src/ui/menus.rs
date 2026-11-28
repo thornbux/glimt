@@ -120,28 +120,28 @@ pub(crate) trait DrawShown {
 }
 
 impl DrawShown for egui::Ui {
-    #[allow(clippy::disallowed_methods)] // The one place a label of text is drawn.
     fn show_label(&mut self, text: impl AsRef<ShownText>) -> egui::Response {
+        #[allow(clippy::disallowed_methods)] // The one place a label of text is drawn.
         self.label(text.as_ref().as_str())
     }
-    #[allow(clippy::disallowed_methods)] // The one place a label of text is drawn.
     fn show_weak(&mut self, text: impl AsRef<ShownText>) -> egui::Response {
+        #[allow(clippy::disallowed_methods)] // The one place a label of text is drawn.
         self.weak(text.as_ref().as_str())
     }
-    #[allow(clippy::disallowed_methods)] // The one place a label of text is drawn.
     fn show_heading(&mut self, text: impl AsRef<ShownText>) -> egui::Response {
+        #[allow(clippy::disallowed_methods)] // The one place a label of text is drawn.
         self.heading(text.as_ref().as_str())
     }
-    #[allow(clippy::disallowed_methods)] // The one place a label of text is drawn.
     fn show_strong(&mut self, text: impl AsRef<ShownText>) -> egui::Response {
+        #[allow(clippy::disallowed_methods)] // The one place a label of text is drawn.
         self.strong(text.as_ref().as_str())
     }
-    #[allow(clippy::disallowed_methods)] // The one place a label of a styled text is drawn.
     fn show_styled(
         &mut self,
         text: impl AsRef<ShownText>,
         style: impl FnOnce(egui::RichText) -> egui::RichText,
     ) -> egui::Response {
+        #[allow(clippy::disallowed_methods)] // The one place a label of a styled text is drawn.
         self.add(egui::Label::new(style(rich(text))))
     }
 }
@@ -155,12 +155,12 @@ pub(crate) trait ShownTip {
 }
 
 impl ShownTip for egui::Response {
-    #[allow(clippy::disallowed_methods)] // The one place a tooltip of text is drawn.
     fn tip(self, text: impl AsRef<ShownText>) -> egui::Response {
+        #[allow(clippy::disallowed_methods)] // The one place a tooltip of text is drawn.
         self.on_hover_text(text.as_ref().as_str())
     }
-    #[allow(clippy::disallowed_methods)] // The one place a tooltip at the pointer is drawn.
     fn tip_at_pointer(self, text: impl AsRef<ShownText>) -> egui::Response {
+        #[allow(clippy::disallowed_methods)] // The one place a tooltip at the pointer is drawn.
         self.on_hover_text_at_pointer(text.as_ref().as_str())
     }
 }
@@ -172,8 +172,8 @@ pub(crate) trait ShownHint {
 }
 
 impl ShownHint for egui::TextEdit<'_> {
-    #[allow(clippy::disallowed_methods)] // The one place a field's hint is set.
     fn hint(self, text: impl AsRef<ShownText>) -> Self {
+        #[allow(clippy::disallowed_methods)] // The one place a field's hint is set.
         self.hint_text(text.as_ref().as_str())
     }
 }
@@ -185,8 +185,8 @@ pub(crate) trait ShownSlider {
 }
 
 impl ShownSlider for egui::Slider<'_> {
-    #[allow(clippy::disallowed_methods)] // The one place a slider's text is set.
     fn shown_text(self, text: impl AsRef<ShownText>) -> Self {
+        #[allow(clippy::disallowed_methods)] // The one place a slider's text is set.
         self.text(text.as_ref().as_str())
     }
 }
@@ -198,15 +198,15 @@ pub(crate) trait ShownUnit {
 }
 
 impl ShownUnit for egui::Slider<'_> {
-    #[allow(clippy::disallowed_methods)] // The one place a slider's unit is set.
     fn unit(self, text: impl AsRef<ShownText>) -> Self {
+        #[allow(clippy::disallowed_methods)] // The one place a slider's unit is set.
         self.suffix(text.as_ref().as_str())
     }
 }
 
 impl ShownUnit for egui::DragValue<'_> {
-    #[allow(clippy::disallowed_methods)] // The one place a dragged number's unit is set.
     fn unit(self, text: impl AsRef<ShownText>) -> Self {
+        #[allow(clippy::disallowed_methods)] // The one place a dragged number's unit is set.
         self.suffix(text.as_ref().as_str())
     }
 }
@@ -218,8 +218,8 @@ pub(crate) trait ShownProgress {
 }
 
 impl ShownProgress for egui::ProgressBar {
-    #[allow(clippy::disallowed_methods)] // The one place a progress bar's text is set.
     fn progress_text(self, text: impl AsRef<ShownText>) -> Self {
+        #[allow(clippy::disallowed_methods)] // The one place a progress bar's text is set.
         self.text(text.as_ref().as_str())
     }
 }
@@ -231,8 +231,8 @@ pub(crate) trait ShownLayout {
 }
 
 impl ShownLayout for egui::text::LayoutJob {
-    #[allow(clippy::disallowed_methods)] // The one place a part of a laid out text is added.
     fn append_shown(&mut self, text: &ShownText, leading_space: f32, format: egui::TextFormat) {
+        #[allow(clippy::disallowed_methods)] // The one place a part of a laid out text is added.
         self.append(text.as_str(), leading_space, format);
     }
 }
@@ -244,8 +244,8 @@ pub(crate) trait ShownChoice {
 }
 
 impl ShownChoice for egui::ComboBox<'_> {
-    #[allow(clippy::disallowed_methods)] // The one place a combo box's text is set.
     fn selected(self, text: impl AsRef<ShownText>) -> Self {
+        #[allow(clippy::disallowed_methods)] // The one place a combo box's text is set.
         self.selected_text(text.as_ref().as_str())
     }
 }
@@ -279,7 +279,6 @@ pub(crate) trait PaintShown {
 }
 
 impl PaintShown for egui::Painter {
-    #[allow(clippy::disallowed_methods)] // The one place a text is painted by hand.
     fn show_text(
         &self,
         at: egui::Pos2,
@@ -288,18 +287,18 @@ impl PaintShown for egui::Painter {
         font: egui::FontId,
         colour: egui::Color32,
     ) -> egui::Rect {
+        #[allow(clippy::disallowed_methods)] // The one place a text is painted by hand.
         self.text(at, anchor, text.as_ref().as_str(), font, colour)
     }
-    #[allow(clippy::disallowed_methods)] // The one place a text is laid out on one line.
     fn layout_shown(
         &self,
         text: impl AsRef<ShownText>,
         font: egui::FontId,
         colour: egui::Color32,
     ) -> std::sync::Arc<egui::Galley> {
+        #[allow(clippy::disallowed_methods)] // The one place a text is laid out on one line.
         self.layout_no_wrap(text.as_ref().to_string(), font, colour)
     }
-    #[allow(clippy::disallowed_methods)] // The one place a text is laid out in lines.
     fn layout_shown_wrapped(
         &self,
         text: impl AsRef<ShownText>,
@@ -307,6 +306,7 @@ impl PaintShown for egui::Painter {
         colour: egui::Color32,
         width: f32,
     ) -> std::sync::Arc<egui::Galley> {
+        #[allow(clippy::disallowed_methods)] // The one place a text is laid out in lines.
         self.layout(text.as_ref().to_string(), font, colour, width)
     }
 }
@@ -1273,92 +1273,93 @@ pub(crate) fn close_menus(ctx: &egui::Context, bar: egui::Rect, away: &mut Optio
 }
 
 /// Returns a window titled `title`, which a caller places and fills.
-#[allow(clippy::disallowed_methods)] // The one place a window is made.
 pub(crate) fn window<'open>(title: impl AsRef<ShownText>) -> egui::Window<'open> {
+    #[allow(clippy::disallowed_methods)] // The one place a window is made.
     egui::Window::new(title.as_ref().as_str())
 }
 
 /// Returns a header of `text` that opens and closes what is under it.
-#[allow(clippy::disallowed_methods)] // The one place a collapsing header is made.
 pub(crate) fn collapsing(text: impl AsRef<ShownText>) -> egui::CollapsingHeader {
+    #[allow(clippy::disallowed_methods)] // The one place a collapsing header is made.
     egui::CollapsingHeader::new(text.as_ref().as_str())
 }
 
 /// Returns `text` as a rich text, which a caller sizes or colours.
-#[allow(clippy::disallowed_methods)] // The one place a rich text is made.
 pub(crate) fn rich(text: impl AsRef<ShownText>) -> egui::RichText {
+    #[allow(clippy::disallowed_methods)] // The one place a rich text is made.
     egui::RichText::new(text.as_ref().as_str())
 }
 
 /// Returns what a screen reader says of a widget of `role`: `text`.
-#[allow(clippy::disallowed_methods)] // The one place a widget's spoken text is made.
 pub(crate) fn spoken(role: egui::Role, enabled: bool, text: &ShownText) -> egui::WidgetInfo {
+    #[allow(clippy::disallowed_methods)] // The one place a widget's spoken text is made.
     egui::WidgetInfo::labeled(role, enabled, text.as_str())
 }
 
 /// Returns a layout of `text` on one line in `font` and `colour`, which a caller may cut to a
 /// width before it is laid out.
-#[allow(clippy::disallowed_methods)] // The one place a text is made a layout of one line.
 pub(crate) fn single_line(
     text: &ShownText,
     font: egui::FontId,
     colour: egui::Color32,
 ) -> egui::text::LayoutJob {
+    #[allow(clippy::disallowed_methods)] // The one place a text is made a layout of one line.
     egui::text::LayoutJob::simple_singleline(text.to_string(), font, colour)
 }
 
 /// Returns `builder` with the window's title `title`, which the taskbar, the window list and a
 /// screen reader show.
-#[allow(clippy::disallowed_methods)] // The one place a new window's title is set.
 pub(crate) fn titled(builder: egui::ViewportBuilder, title: &ShownText) -> egui::ViewportBuilder {
+    #[allow(clippy::disallowed_methods)] // The one place a new window's title is set.
     builder.with_title(title.as_str())
 }
 
 /// Draws a button of `text` and notes it for the release tests, which click it by its text.
-#[allow(clippy::disallowed_methods)] // The one place a plain button is drawn.
 pub(crate) fn button(ui: &mut egui::Ui, text: impl AsRef<ShownText>) -> egui::Response {
     let text = text.as_ref().as_str();
+    #[allow(clippy::disallowed_methods)] // The one place a plain button is drawn.
     noted(&ui.button(text), text)
 }
 
 /// Draws a button of `icon` before `text`, noted by its text as `button` does.
-#[allow(clippy::disallowed_methods)] // The one place a button with an icon is drawn.
 pub(crate) fn icon_button(
     ui: &mut egui::Ui,
     icon: &'static str,
     text: impl AsRef<ShownText>,
 ) -> egui::Response {
     let text = text.as_ref();
+    #[allow(clippy::disallowed_methods)] // The one place a button with an icon is drawn.
     noted(&ui.button(with_icon(ui, icon, text)), text)
 }
 
 /// Draws a button of `text` that can be clicked only when `on`, noted as `button` does.
-#[allow(clippy::disallowed_methods)] // The one place a button that may be off is drawn.
 pub(crate) fn button_enabled(
     ui: &mut egui::Ui,
     on: bool,
     text: impl AsRef<ShownText>,
 ) -> egui::Response {
     let text = text.as_ref().as_str();
+    #[allow(clippy::disallowed_methods)] // The one place a button that may be off is drawn.
     noted(&ui.add_enabled(on, egui::Button::new(text)), text)
 }
 
 /// Draws a small button of `text`, noted as `button` does.
-#[allow(clippy::disallowed_methods)] // The one place a small button is drawn.
 pub(crate) fn small_button(ui: &mut egui::Ui, text: impl AsRef<ShownText>) -> egui::Response {
     let text = text.as_ref().as_str();
+    #[allow(clippy::disallowed_methods)] // The one place a small button is drawn.
     noted(&ui.small_button(text), text)
 }
 
 /// Draws the caret that opens or closes `name` in a tree, such as the folder tree. A screen
 /// reader is told the name and whether it is open, not the icon's glyph.
-#[allow(clippy::disallowed_methods)] // The one place a caret is drawn; it has no text to note.
 pub(crate) fn caret(ui: &mut egui::Ui, open: bool, name: &ShownText) -> egui::Response {
     let icon = match open {
         true => theme::icon::CARET_DOWN,
         false => theme::icon::CARET_RIGHT,
     };
+    #[allow(clippy::disallowed_methods)] // The one place a caret is drawn; it has no text to note.
     let toggle = ui.add(egui::Button::new(icon).frame(false));
+    #[allow(clippy::disallowed_methods)] // The one place a caret's name and state are spoken.
     toggle.widget_info(|| {
         egui::WidgetInfo::selected(egui::Role::DisclosureTriangle, true, open, name.as_str())
     });
@@ -1366,19 +1367,18 @@ pub(crate) fn caret(ui: &mut egui::Ui, open: bool, name: &ShownText) -> egui::Re
 }
 
 /// Draws a row of `text` that shows whether it is selected (`on`), noted as `button` does.
-#[allow(clippy::disallowed_methods)] // The one place a selectable row is drawn.
 pub(crate) fn selectable(
     ui: &mut egui::Ui,
     on: bool,
     text: impl AsRef<ShownText>,
 ) -> egui::Response {
     let text = text.as_ref().as_str();
+    #[allow(clippy::disallowed_methods)] // The one place a selectable row is drawn.
     noted(&ui.selectable_label(on, text), text)
 }
 
 /// Draws a row of `text` that sets `current` to `value` when clicked and shows whether it
 /// holds it, noted as `button` does.
-#[allow(clippy::disallowed_methods)] // The one place a row tied to a value is drawn.
 pub(crate) fn choice<T: PartialEq>(
     ui: &mut egui::Ui,
     current: &mut T,
@@ -1386,13 +1386,14 @@ pub(crate) fn choice<T: PartialEq>(
     text: impl AsRef<ShownText>,
 ) -> egui::Response {
     let text = text.as_ref().as_str();
+    #[allow(clippy::disallowed_methods)] // The one place a row tied to a value is drawn.
     noted(&ui.selectable_value(current, value, text), text)
 }
 
 /// Draws a radio button of `text`, on when `on`, noted as `button` does.
-#[allow(clippy::disallowed_methods)] // The one place a radio button is drawn by its text.
 pub(crate) fn radio(ui: &mut egui::Ui, on: bool, text: impl AsRef<ShownText>) -> egui::Response {
     let text = text.as_ref().as_str();
+    #[allow(clippy::disallowed_methods)] // The one place a radio button is drawn by its text.
     noted(&ui.radio(on, text), text)
 }
 
@@ -1414,26 +1415,25 @@ pub(crate) fn radio_choice<T: PartialEq>(
 }
 
 /// Draws a checkbox of `text` that turns `on` over when clicked, noted as `button` does.
-#[allow(clippy::disallowed_methods)] // The one place that draws egui's own checkbox.
 pub(crate) fn checkbox(
     ui: &mut egui::Ui,
     on: &mut bool,
     text: impl AsRef<ShownText>,
 ) -> egui::Response {
     let text = text.as_ref().as_str();
+    #[allow(clippy::disallowed_methods)] // The one place that draws egui's own checkbox.
     noted(&ui.checkbox(on, text), text)
 }
 
 /// Draws a link of `text`, noted as `button` does. The caller opens what it points to.
-#[allow(clippy::disallowed_methods)] // The one place a link is drawn.
 pub(crate) fn link(ui: &mut egui::Ui, text: impl AsRef<ShownText>) -> egui::Response {
     let text = text.as_ref().as_str();
+    #[allow(clippy::disallowed_methods)] // The one place a link is drawn.
     noted(&ui.link(text), text)
 }
 
 /// Draws a button of `title` that opens a submenu drawn by `add`, noted by its title as
 /// `button` does. Returns the button's response.
-#[allow(clippy::disallowed_methods)] // The one place egui's own menu button is drawn.
 pub(crate) fn submenu<R>(
     ui: &mut egui::Ui,
     title: impl Into<MenuTitle>,
@@ -1441,6 +1441,7 @@ pub(crate) fn submenu<R>(
 ) -> egui::Response {
     let title = title.into().0;
     let name = title.text().to_owned();
+    #[allow(clippy::disallowed_methods)] // The one place egui's own menu button is drawn.
     noted(&ui.menu_button(title, add).response, &name)
 }
 

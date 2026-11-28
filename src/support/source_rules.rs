@@ -1264,9 +1264,12 @@ const CHANGING_METHODS: &[&str] = &[
 /// The functions of the crate that may make one of the raw calls clippy.toml refuses, each as
 /// (file, function, why it must make the raw call), with one row for each
 /// `#[allow(clippy::disallowed_methods)]` in it outside the tests. The reason is the comment on
-/// that allow. `raw_calls_are_allowed_only_where_listed` fails on an allow that no row stands
-/// for, also in a function listed here, so a new one needs a new row, and a new row is an
-/// exception that the maintainer approves (AGENTS.md *What an agent decides, and what it asks*).
+/// that allow. Each allow stands on the one statement, or arm of a `match`, that makes the raw
+/// call, never on the whole function, so a raw call added beside it needs an allow of its own.
+/// `raw_calls_are_allowed_only_where_listed` fails on an allow that no row stands for, also in
+/// a function listed here, and on one that stands on a whole function. So a new raw call needs
+/// a new row, and a new row is an exception that the maintainer approves (AGENTS.md *What an
+/// agent decides, and what it asks*).
 const ALLOWED_RAW_CALLS: &[(&str, &str, &str)] = &[
     ("features/print.rs", "send", "under the Watchdog above"),
     (
@@ -1308,8 +1311,14 @@ const ALLOWED_RAW_CALLS: &[(&str, &str, &str)] = &[
     (
         "files/external.rs",
         "gio_mount",
-        "waits for gio under its Watchdog, answering its prompts",
+        "gio killed just now, reaped here",
     ),
+    (
+        "files/external.rs",
+        "gio_mount",
+        "gio killed just now, reaped here",
+    ),
+    ("files/external.rs", "gio_mount", "under the Watchdog above"),
     (
         "files/external.rs",
         "wait_telling",
@@ -1329,6 +1338,11 @@ const ALLOWED_RAW_CALLS: &[(&str, &str, &str)] = &[
         "files/file_io.rs",
         "look",
         "the one raw look, which look_at and look_through wrap",
+    ),
+    (
+        "files/file_io.rs",
+        "rename_never_over",
+        "a link, which never replaces a file",
     ),
     (
         "files/file_io.rs",
@@ -1409,6 +1423,11 @@ const ALLOWED_RAW_CALLS: &[(&str, &str, &str)] = &[
     (
         "files/file_io.rs",
         "create_temp_beside",
+        "Glimt's own: the temporary name, made new",
+    ),
+    (
+        "files/file_io.rs",
+        "create_temp_beside",
         "the one way a new file is made, under its temporary name",
     ),
     (
@@ -1452,6 +1471,16 @@ const ALLOWED_RAW_CALLS: &[(&str, &str, &str)] = &[
         "images/decode.rs",
         "tiff_page",
         "the one place, after `fits_decode_limit`",
+    ),
+    (
+        "images/decode.rs",
+        "animated_frames",
+        "the one place for into_frames, after too_large_animation",
+    ),
+    (
+        "images/decode.rs",
+        "animated_frames",
+        "the one place for into_frames, after too_large_animation",
     ),
     (
         "images/decode.rs",
@@ -1512,7 +1541,7 @@ const ALLOWED_RAW_CALLS: &[(&str, &str, &str)] = &[
     (
         "images/thumbs.rs",
         "write_thumbnail",
-        "the cache's own file, replaced on purpose",
+        "Glimt's own: the cache's file, replaced on purpose",
     ),
     (
         "images/thumbs.rs",
@@ -1573,6 +1602,11 @@ const ALLOWED_RAW_CALLS: &[(&str, &str, &str)] = &[
         "ui/actions.rs",
         "new_window",
         "the new window, reaped in a thread of its own",
+    ),
+    (
+        "ui/dialogs.rs",
+        "run_chooser",
+        "waits for the user, in the chooser's own thread",
     ),
     (
         "ui/dialogs.rs",
@@ -1733,6 +1767,11 @@ const ALLOWED_RAW_CALLS: &[(&str, &str, &str)] = &[
     ),
     (
         "ui/menus.rs",
+        "caret",
+        "The one place a caret's name and state are spoken.",
+    ),
+    (
+        "ui/menus.rs",
         "selectable",
         "The one place a selectable row is drawn.",
     ),
@@ -1871,6 +1910,16 @@ enum Searched {
     Parameter(usize),
     /// Anything else, or what the check cannot tell.
     Other,
+}
+
+/// What an allow of a raw call in a function turns the lint off for, as `raw_call_allows_in`
+/// reads it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum AllowCovers {
+    /// One statement, or one arm of a `match`, and whatever block that statement holds.
+    Statement,
+    /// The whole function: an outer allow on the `fn`, or an inner `#![allow]` in its body.
+    WholeFunction,
 }
 
 /// A function of the crate outside the tests, as `CallGraph` follows it.
@@ -9814,9 +9863,10 @@ fn raw_calls_are_allowed_only_where_listed() {
 }
 
 /// Returns what `raw_calls_are_allowed_only_where_listed` reports for `sources` and the table
-/// `listed`: each row without its function or its reason, each allow in no function, and each
-/// function whose allows are not as many as its rows. The files built only for the tests, such
-/// as these rules, are passed over, as their allows are the tests' own.
+/// `listed`: each row without its function or its reason, each allow on a whole function, each
+/// allow in no function, and each function whose allows are not as many as its rows. The files
+/// built only for the tests, such as these rules, are passed over, as their allows are the
+/// tests' own.
 fn raw_call_allows_not_listed(
     sources: &[(String, String)],
     listed: &[(&str, &str, &str)],
@@ -9825,7 +9875,13 @@ fn raw_call_allows_not_listed(
     let mut found = std::collections::BTreeMap::<(String, String), Vec<usize>>::new();
     let tests = test_only_files(sources);
     for (file, text) in sources.iter().filter(|(file, _)| !tests.contains(file)) {
-        for (line, function) in raw_call_allows_in(text) {
+        for (line, function, covers) in raw_call_allows_in(text) {
+            if covers == AllowCovers::WholeFunction && !function.is_empty() {
+                wrong.push(format!(
+                    "{file}:{line}: an #[allow(clippy::disallowed_methods)] on the whole fn \
+                     {function}: put it on the statement that makes the raw call"
+                ));
+            }
             found
                 .entry((file.clone(), function))
                 .or_default()
@@ -9865,14 +9921,17 @@ fn raw_call_allows_not_listed(
 }
 
 /// Returns each attribute of `text` outside the tests that turns off clippy's
-/// `disallowed_methods` with `allow` or `expect`, as (its line, counted from 1, its function).
-/// Its function is the one it stands on, or else the innermost one whose body holds it, or ""
-/// when it is in none. It is found in every spelling: an inner `#![…]`, beside other lints,
-/// inside a `cfg_attr` whose condition is not just `test`, split over several lines as rustfmt
-/// writes it, and with blanks in its path. One under `#[cfg(test)]`, also when that attribute
-/// comes after it, belongs to the tests. A lint group that holds `disallowed_methods` is not
-/// looked for here, as `lints_turned_off_widely` refuses it everywhere.
-fn raw_call_allows_in(text: &str) -> Vec<(usize, String)> {
+/// `disallowed_methods` with `allow` or `expect`, as (its line, counted from 1, its function,
+/// what it covers). Its function is the one it stands on, or else the innermost one whose body
+/// holds it, or "" when it is in none. It covers the whole function when it stands on the
+/// function or is an inner `#![…]`, which covers the body it is in. One on a statement covers
+/// that statement with every block it holds, such as a `match`, a closure or a bare `{ … }`:
+/// that much is left to review. It is found in every spelling: an inner `#![…]`, beside other
+/// lints, inside a `cfg_attr` whose condition is not just `test`, split over several lines as
+/// rustfmt writes it, and with blanks in its path. One under `#[cfg(test)]`, also when that
+/// attribute comes after it, belongs to the tests. A lint group that holds `disallowed_methods`
+/// is not looked for here, as `lints_turned_off_widely` refuses it everywhere.
+fn raw_call_allows_in(text: &str) -> Vec<(usize, String, AllowCovers)> {
     let lines = code_lines(text);
     let in_test_code = test_code_lines(&lines);
     let mut found = Vec::new();
@@ -9909,12 +9968,18 @@ fn raw_call_allows_in(text: &str) -> Vec<(usize, String)> {
         if is_for_tests {
             continue;
         }
+        // An inner `#![…]` covers what it is in, never the item after it.
+        let is_inner = compact.starts_with("#!");
         let item = lines.get(next).map_or("", |l| l.trim());
-        let stands_on = function_name(item).filter(|_| !item.ends_with(';'));
+        let stands_on = function_name(item).filter(|_| !item.ends_with(';') && !is_inner);
+        let covers = match stands_on.is_some() || is_inner {
+            true => AllowCovers::WholeFunction,
+            false => AllowCovers::Statement,
+        };
         let function = (stands_on.map(str::to_owned))
             .or_else(|| enclosing_function(&lines, i))
             .unwrap_or_default();
-        found.push((i + 1, function));
+        found.push((i + 1, function, covers));
     }
     found
 }
@@ -9936,9 +10001,11 @@ fn enclosing_function(lines: &[String], at: usize) -> Option<String> {
 }
 
 /// The check above finds an allow of a raw call in each spelling, with the function it stands
-/// on or sits in, and one in no function. It passes over the tests' own: under `#[cfg(test)]`,
-/// before it, behind `cfg_attr(test, …)` and in `mod tests`. Another lint is not its concern.
-/// Risk: an allow in a spelling the check does not read lets a raw call in unlisted.
+/// on or sits in and whether it covers the whole function, and one in no function. It passes
+/// over the tests' own: under `#[cfg(test)]`, before it, behind `cfg_attr(test, …)` and in
+/// `mod tests`. Another lint is not its concern.
+/// Risk: an allow in a spelling the check does not read lets a raw call in unlisted, and one
+/// taken for a statement's that covers its whole function lets a raw call in beside it.
 #[test]
 fn finds_a_raw_call_allowed_in_every_spelling() {
     let text = "fn listed() {
@@ -9997,30 +10064,34 @@ mod tests {
 }
 ";
     let allows = raw_call_allows_in(text);
-    let found: Vec<(usize, &str)> = (allows.iter())
-        .map(|(line, function)| (*line, function.as_str()))
+    let found: Vec<(usize, &str, AllowCovers)> = (allows.iter())
+        .map(|(line, function, covers)| (*line, function.as_str(), *covers))
         .collect();
+    let (statement, whole) = (AllowCovers::Statement, AllowCovers::WholeFunction);
     assert_eq!(
         found,
         [
-            (2, "listed"),
-            (6, "combined"),
-            (9, "expected"),
-            (12, "inner"),
-            (14, "on_unix"),
-            (18, "split"),
-            (24, ""),
-            (25, ""),
-            (30, "twice"),
-            (32, "twice"),
+            (2, "listed", statement),
+            (6, "combined", statement),
+            (9, "expected", whole),
+            (12, "inner", whole),
+            (14, "on_unix", whole),
+            (18, "split", statement),
+            (24, "", whole),
+            (25, "", statement),
+            (30, "twice", statement),
+            (32, "twice", statement),
         ]
     );
 }
 
 /// The check above passes a function with as many rows as allows, and finds a new allow in a
-/// function the table does not list, a second allow in one it lists once, an allow in no
-/// function, a row whose function or file is gone, and a row without its function or reason.
-/// Risk: a raw call allowed anew, or a row left behind, passes without the maintainer's yes.
+/// function the table does not list, a second allow in one it lists once, an allow on a whole
+/// function, also one the table lists, an allow in no function (also an inner one at the top
+/// of a file before a function), a row whose function or file is gone, and a row without its
+/// function or reason.
+/// Risk: a raw call allowed anew, or a row left behind, passes without the maintainer's yes,
+/// as does a raw call added beside an allow moved up onto its whole function.
 #[test]
 fn finds_a_raw_call_allowed_outside_the_table() {
     let text = "fn listed() {
@@ -10037,10 +10108,27 @@ fn new_one() {
     #[allow(clippy::disallowed_methods)] // a reason
     a();
 }
+#[allow(clippy::disallowed_methods)] // a reason
+fn whole() {
+    a();
+}
+fn whole_inside() {
+    #![allow(clippy::disallowed_methods)]
+    a();
+}
 #![allow(clippy::disallowed_methods)]
+fn after_a_module_allow() {}
 ";
     let sources = [("a.rs".to_owned(), text.to_owned())];
+    let whole = [
+        "a.rs:15: an #[allow(clippy::disallowed_methods)] on the whole fn whole: put it on the \
+         statement that makes the raw call",
+        "a.rs:20: an #[allow(clippy::disallowed_methods)] on the whole fn whole_inside: put it \
+         on the statement that makes the raw call",
+    ];
     let listed = [
+        ("a.rs", "whole", "a reason"),
+        ("a.rs", "whole_inside", "a reason"),
         ("a.rs", "listed", "a reason"),
         ("a.rs", "twice", "a reason"),
         ("a.rs", "gone", "a reason"),
@@ -10050,9 +10138,11 @@ fn new_one() {
     assert_eq!(
         raw_call_allows_not_listed(&sources, &listed),
         [
+            whole[0],
+            whole[1],
             "ALLOWED_RAW_CALLS: the row of a.rs \"\" needs its function and its reason",
             "ALLOWED_RAW_CALLS: the row of b.rs \"listed\" needs its function and its reason",
-            "a.rs:15: an #[allow(clippy::disallowed_methods)] in no function",
+            "a.rs:23: an #[allow(clippy::disallowed_methods)] in no function",
             "a.rs: fn gone holds 0 #[allow(clippy::disallowed_methods)] at lines [], and \
              ALLOWED_RAW_CALLS has 1 rows for it",
             "a.rs: fn new_one holds 1 #[allow(clippy::disallowed_methods)] at lines [12], and \
@@ -10064,6 +10154,8 @@ fn new_one() {
         ]
     );
     let all_listed = [
+        ("a.rs", "whole", "a reason"),
+        ("a.rs", "whole_inside", "a reason"),
         ("a.rs", "listed", "a reason"),
         ("a.rs", "twice", "a reason"),
         ("a.rs", "twice", "another reason"),
@@ -10071,7 +10163,11 @@ fn new_one() {
     ];
     assert_eq!(
         raw_call_allows_not_listed(&sources, &all_listed),
-        ["a.rs:15: an #[allow(clippy::disallowed_methods)] in no function"]
+        [
+            whole[0],
+            whole[1],
+            "a.rs:23: an #[allow(clippy::disallowed_methods)] in no function",
+        ]
     );
 }
 

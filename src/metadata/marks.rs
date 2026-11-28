@@ -492,10 +492,10 @@ fn read_marks_file(file: &Path) -> Option<HashMap<PathBuf, (u8, u8)>> {
 
 /// Returns the inode and time of `file`, which show that the file at the path changed since,
 /// or `None` when it cannot be looked up.
-#[allow(clippy::disallowed_methods)] // never tells two files apart, which is save::file_id's
 fn file_stamp(file: &Path) -> Option<FileStamp> {
     use std::os::unix::fs::MetadataExt;
     let m = crate::files::file_io::look_through(file).metadata().ok()?;
+    #[allow(clippy::disallowed_methods)] // never tells two files apart, which is save::file_id's
     Some((m.ino(), m.modified().ok()?))
 }
 

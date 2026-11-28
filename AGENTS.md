@@ -750,12 +750,14 @@ arm becomes a method.
   owns until it names the test of its writer, or why no value of it can break a line.
 
   `clippy.toml` has the whole list, each call with the way to use instead. A place that must do
-  otherwise gets `#[allow(clippy::disallowed_methods)]` on the narrowest statement or function,
-  with its reason on the same line or the next, and a row in `source_rules::ALLOWED_RAW_CALLS`
-  that names its function and gives the same reason. There is one row for each such allow
-  outside the tests, and `raw_calls_are_allowed_only_where_listed` fails on an allow without its
-  row, also in a function that is listed already. A new row is a new exception, which the
-  maintainer approves (*What an agent decides, and what it asks*).
+  otherwise gets `#[allow(clippy::disallowed_methods)]` on the one statement (or arm of a
+  `match`) that makes the raw call, never on the whole function, so that a raw call added beside
+  it needs an allow of its own. Its reason goes on the same line or the next, and a row in
+  `source_rules::ALLOWED_RAW_CALLS` names its function and gives the same reason. There is one
+  row for each such allow outside the tests, and `raw_calls_are_allowed_only_where_listed`
+  fails on an allow without its row, also in a function that is listed already, and on an
+  allow that stands on a whole function. A new row is a new exception, which the maintainer
+  approves (*What an agent decides, and what it asks*).
 - **A shortcut with a known limit** (work in the UI thread, a whole file rewritten) gets a
   comment `shortcut: <the limit>; <when to do more>`, so the next reader knows it was chosen.
   A change to the code it names rewrites or removes it, so that it never names a limit that is

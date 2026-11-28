@@ -1291,9 +1291,9 @@ pub(crate) fn file_id(path: &Path) -> Option<FileId> {
 /// Returns the id of `path` from its metadata `meta`, which the caller looked up itself, for
 /// example without following a link. The inode is read here and in no other place, so no
 /// comparison can take inode 0 for one file (clippy.toml refuses the inode elsewhere).
-#[allow(clippy::disallowed_methods)] // the one place an inode tells files apart
 pub(crate) fn file_id_from_metadata(path: &Path, meta: &std::fs::Metadata) -> FileId {
     use std::os::unix::fs::MetadataExt;
+    #[allow(clippy::disallowed_methods)] // the one place an inode tells files apart
     file_id_from_inode(path, (meta.dev(), meta.ino()))
 }
 
@@ -1301,9 +1301,9 @@ pub(crate) fn file_id_from_metadata(path: &Path, meta: &std::fs::Metadata) -> Fi
 /// gives with the name, so no file is looked at. Returns `None` for inode 0. A listing of
 /// 500,000 files cannot look at each file, so the inode is read here as well as in
 /// `file_id_from_metadata`, and in no other place.
-#[allow(clippy::disallowed_methods)] // a folder entry's inode, which costs no look at the file
 pub(crate) fn identity_of_entry(entry: &std::fs::DirEntry) -> crate::files::file_io::Identity {
     use std::os::unix::fs::DirEntryExt;
+    #[allow(clippy::disallowed_methods)] // a folder entry's inode, which costs no look at the file
     std::num::NonZeroU64::new(entry.ino())
 }
 

@@ -150,7 +150,6 @@ fn read_cached(file: &Path, (mtime, size): (u64, u64), max_side: u32) -> Option<
 /// Writes a thumbnail as the spec says: PNG with Thumb::URI, Thumb::MTime and Thumb::Size of
 /// `stamp` (the time and size), mode 600, and renamed into place so other programs never read a
 /// half-written file.
-#[allow(clippy::disallowed_methods)] // the cache's own file, replaced on purpose
 fn write_thumbnail(
     file: &Path,
     img: &image::RgbaImage,
@@ -196,8 +195,11 @@ fn write_thumbnail(
             out.set_permissions(std::fs::Permissions::from_mode(0o600))?;
             out.write_all(&png)
         },
-        // Glimt's own: the cache's file, replaced on purpose.
-        |tmp| std::fs::rename(tmp, file),
+        |tmp| {
+            #[allow(clippy::disallowed_methods)]
+            // Glimt's own: the cache's file, replaced on purpose.
+            std::fs::rename(tmp, file)
+        },
     )
 }
 

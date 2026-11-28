@@ -1579,7 +1579,6 @@ pub(crate) fn look_through(path: &Path) -> Look {
 /// Looks at the name `path`, through a link when `follow`. In tests, a name in `LOOKS_FAIL`
 /// fails with EIO, as a share that dropped for a moment does. This is the one raw look of
 /// Glimt; the rest asks `look_at` or `look_through`, which say which way a failed look counts.
-#[allow(clippy::disallowed_methods)] // the one raw look, which look_at and look_through wrap
 fn look(path: &Path, follow: bool) -> std::io::Result<std::fs::Metadata> {
     #[cfg(test)]
     LOOKS_MADE.set(LOOKS_MADE.get() + 1);
@@ -1587,6 +1586,7 @@ fn look(path: &Path, follow: bool) -> std::io::Result<std::fs::Metadata> {
     if lock_even_if_poisoned(&LOOKS_FAIL).iter().any(|p| p == path) {
         return Err(std::io::Error::from_raw_os_error(libc::EIO));
     }
+    #[allow(clippy::disallowed_methods)] // the one raw look, which look_at and look_through wrap
     match follow {
         true => std::fs::metadata(path),
         false => std::fs::symlink_metadata(path),
@@ -1608,7 +1608,6 @@ fn look(path: &Path, follow: bool) -> std::io::Result<std::fs::Metadata> {
 /// under its old name or its new one. A caller whose next step counts on the new name being on
 /// disk (an unlink of the source, a plan removed) syncs the folder with `sync_folder_of` first.
 /// The name renamed comes as the proof that it may be changed (`Checked`).
-#[allow(clippy::disallowed_methods)] // its last fallback, a rename after looking
 pub(crate) fn rename_never_over(from: Checked<'_>, to: &Path) -> Result<Renamed, StepError> {
     use std::io::ErrorKind::{AlreadyExists, CrossesDevices, Unsupported};
     let from = from.path;
@@ -1637,6 +1636,7 @@ pub(crate) fn rename_never_over(from: Checked<'_>, to: &Path) -> Result<Renamed,
     #[cfg(test)]
     let one_step = answer_lost_in_a_test(from, one_step);
     let link = || match missing {
+        #[allow(clippy::disallowed_methods)] // a link, which never replaces a file
         0 | 1 => std::fs::hard_link(from, to),
         _ => Err(Unsupported.into()),
     };
@@ -1671,6 +1671,7 @@ pub(crate) fn rename_never_over(from: Checked<'_>, to: &Path) -> Result<Renamed,
             // shortcut: a file that another program puts at `to` between the look and the
             // rename is written over. rclone, s3fs and MTP offer no way to rename without that
             // race; do more if one of them gains RENAME_NOREPLACE or hard links.
+            #[allow(clippy::disallowed_methods)] // its last fallback, a rename after looking
             Err(_) => std::fs::rename(from, to).map_err(|e| explain_rename_error(e, to)),
         },
         done => done,
@@ -3944,7 +3945,6 @@ pub fn instance_tag() -> &'static str {
 /// `readers`, but only when nothing is surely at `path`. A look at `path` that fails returns its
 /// error, as a new file would lose the mode, the user's attributes and the ACL of the file it
 /// replaces.
-#[allow(clippy::disallowed_methods)] // the one way a new file is made, under its temporary name
 pub(crate) fn create_temp_beside(
     readers: Readers,
     tmp: &Path,
@@ -3954,24 +3954,25 @@ pub(crate) fn create_temp_beside(
     // Glimt's own: the temporary name. The file is made new, never opened: a link left or
     // planted at `tmp` would be followed and the file it points to emptied. Not told: a name
     // still at `tmp` makes `create_new` below fail, and that failure is returned.
+    #[allow(clippy::disallowed_methods)] // Glimt's own: the temporary name, made new
     let _ = std::fs::remove_file(tmp);
-    let new = || {
-        std::fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .mode(readers.mode())
-            .clone()
+    let open_new = |mode: u32| {
+        #[allow(clippy::disallowed_methods)]
+        // The one way a new file is made, under its temporary name.
+        (std::fs::OpenOptions::new().write(true).create_new(true))
+            .mode(mode)
+            .open(tmp)
     };
     // A link at `path` is replaced itself (`replace_name`), so the new file takes nothing of the
     // file it points to, which a downloaded folder may link to any file. A writer that writes
     // through a link (`replace_file`) passes the file the link points to.
     let old = match look(path, false) {
-        Ok(old) if old.file_type().is_symlink() => return new().open(tmp),
+        Ok(old) if old.file_type().is_symlink() => return open_new(readers.mode()),
         Ok(old) => old,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return new().open(tmp),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return open_new(readers.mode()),
         Err(e) => return Err(e),
     };
-    let file = new().mode(0o600).open(tmp)?;
+    let file = open_new(0o600)?;
     // The set-ID and sticky bits are left out, as `put_file_until_stopped` leaves them.
     let mode = std::os::unix::fs::PermissionsExt::mode(&old.permissions()) & 0o777;
     file.set_permissions(std::os::unix::fs::PermissionsExt::from_mode(mode))?;
