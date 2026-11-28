@@ -1784,7 +1784,11 @@ mod tests {
         std::fs::write(p("a.txt"), "a").unwrap();
         let moves = vec![(p("a.txt"), p("b.txt"))];
         let mut plan = journal::start_journal(&plans, &moves).unwrap();
-        journal::rename_step(&moves[0].0, &moves[0].1).unwrap();
+        journal::rename_step(
+            crate::files::file_io::Checked::in_a_test(&moves[0].0),
+            &moves[0].1,
+        )
+        .unwrap();
         plan.count_rename_done().unwrap();
         plan.keep_on_disk();
         // Another program changes the photo after "Later".
@@ -1856,7 +1860,11 @@ mod tests {
             let moves = vec![(p("a.png"), p("c.png"))];
             let marks = known.map(|k| (p("c.png"), k)).into_iter().collect();
             let mut plan = journal::start_journal_with_marks(&plans, &moves, &marks).unwrap();
-            journal::rename_step(&moves[0].0, &moves[0].1).unwrap();
+            journal::rename_step(
+                crate::files::file_io::Checked::in_a_test(&moves[0].0),
+                &moves[0].1,
+            )
+            .unwrap();
             plan.count_rename_done().unwrap();
             plan.keep_on_disk();
             // Another window rates the photo at its new name before Glimt is killed.

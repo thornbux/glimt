@@ -5,7 +5,7 @@
 
 use crate::files::external;
 use crate::files::file_io::{
-    FileFingerprint, ListedFile, PickedFiles, PickedFingerprints, StepError, Transfer,
+    Checked, FileFingerprint, ListedFile, PickedFiles, PickedFingerprints, StepError, Transfer,
     done_after_all, fingerprint, is_surely_gone, put_file, put_file_until_stopped,
     rename_never_over, same_fingerprint,
 };
@@ -2283,16 +2283,19 @@ impl crate::App {
             }
             // Another folder put at its path while the dialog was open keeps its name.
             let (_, picked) = picked.wait_for_fingerprints();
-            if let Err(e) = picked.still_the_one_picked(&old) {
-                // The tree and the list show the folder as it was, so they are read again.
-                let _ = report_tx.send(OperationReport {
-                    read_folder_again: true,
-                    ..Default::default()
-                });
-                return Some(Told::FailedWrite(
-                    crate::tf!("{name}: {e}", name = escaped_name(old), e).into(),
-                ));
-            }
+            let checked = match picked.still_the_one_picked(&old) {
+                Ok(checked) => checked,
+                Err(e) => {
+                    // The tree and the list show the folder as it was, so they are read again.
+                    let _ = report_tx.send(OperationReport {
+                        read_folder_again: true,
+                        ..Default::default()
+                    });
+                    return Some(Told::FailedWrite(
+                        crate::tf!("{name}: {e}", name = escaped_name(&old), e).into(),
+                    ));
+                }
+            };
             // A log of the folder, so that a kill before the window has followed it leaves
             // the next start to make the marks follow. The folder keeps its name without it.
             let mut log = match folder_log(&old, Some(&new), None) {
@@ -2300,7 +2303,7 @@ impl crate::App {
                 Err(warning) => return Some(Told::FailedWrite(warning)),
             };
             // Never over an empty folder of that name, also one made since the look.
-            if let Err(e) = rename_never_over(&old, &new) {
+            if let Err(e) = rename_never_over(checked, &new) {
                 let e = std::io::Error::from(e);
                 end_the_log_of_a_failed_folder_rename(&e, log.take());
                 return Some(Told::FailedWrite(
@@ -2373,9 +2376,9 @@ impl crate::App {
             // A log of the folder, so that a kill before the window has forgotten the marks of
             // its files leaves the next start to forget them. The folder stays without it.
             let (log, failed, error) = match picked.still_the_one_picked(&dir) {
-                Ok(()) => match folder_log(&dir, None, collection.as_deref()) {
+                Ok(checked) => match folder_log(&dir, None, collection.as_deref()) {
                     Ok(log) => {
-                        let failed = crate::files::trash::trash(std::slice::from_ref(&dir));
+                        let failed = crate::files::trash::trash(&[checked]);
                         let error = crate::files::trash::told_failure(&failed).map(Failure::from);
                         (log, failed, error)
                     }
@@ -3433,9 +3436,13 @@ fn delete_chunk(
     // Only the files that are still the ones picked go, each looked at just before. Another
     // program or window may have given the name to another photo while the question was open.
     let (mut kept, mut left_alone) = (Vec::with_capacity(chunk.len()), Vec::new());
+    let mut checked = Vec::with_capacity(chunk.len());
     for p in chunk {
         match picked.still_the_one_picked(p) {
-            Ok(()) => kept.push(p.clone()),
+            Ok(proof) => {
+                kept.push(p.clone());
+                checked.push(proof);
+            }
             Err(e) => {
                 errors.push(tf!("{name}: {e}", name = escaped_name(p), e));
                 left_alone.push(p.clone());
@@ -3463,9 +3470,16 @@ fn delete_chunk(
             (p.clone(), sides)
         })
         .collect();
-    let in_order: Vec<PathBuf> = (sidecars_of_file.iter())
-        .flat_map(|(p, sides)| sides.iter().chain([p]))
-        .cloned()
+    // Each file goes as the proof of its look above, in the order of `kept`, after the
+    // sidecars found for it now.
+    let mut proofs = checked.into_iter();
+    let in_order: Vec<Checked> = (sidecars_of_file.iter())
+        .flat_map(|(_, sides)| {
+            let found = sides
+                .iter()
+                .map(|side| Checked::sidecar_found(side.as_path()));
+            found.chain(proofs.next())
+        })
         .collect();
     let failed = match in_order.is_empty() {
         true => Vec::new(),
@@ -3610,11 +3624,10 @@ fn delete_for_good(
     let mut failed =
         |at: &Path, e: std::io::Error| errors.push(tf!("{name}: {e}", name = escaped_name(at), e));
     for p in chunk {
-        if let Err(e) = picked.still_the_one_picked(p) {
-            failed(p, e);
+        let Ok(checked) = picked.still_the_one_picked(p).map_err(|e| failed(p, e)) else {
             left_alone.push(p.clone());
             continue;
-        }
+        };
         leaving.insert(p);
         let mut aside = Vec::new();
         let mut all_aside = Ok(());
@@ -3622,7 +3635,7 @@ fn delete_for_good(
         for (side, hidden) in to_put_aside {
             #[cfg(test)]
             note_synced_at_put_aside(&side);
-            match rename_never_over(&side, &hidden) {
+            match rename_never_over(Checked::sidecar_found(&side), &hidden) {
                 Ok(()) => aside.push((side, hidden)),
                 // A share may have hidden it and lost its answer. Nothing guesses, so the user
                 // is told both names, and the log stays for the next start to give it back.
@@ -3652,8 +3665,8 @@ fn delete_for_good(
         (aside.iter()).for_each(|(side, _)| crate::support::threads::panic_in_a_test_at(side));
         let mut gone_without_answer = false;
         let deleted = all_aside.map_err(|(at, e)| failed(&at, e)).is_ok() && {
-            #[allow(clippy::disallowed_methods)] // Delete without the trash, the one place
-            let removed = std::fs::remove_file(p);
+            // Delete without the trash, the one place.
+            let removed = crate::files::file_io::remove_checked(checked);
             #[cfg(test)]
             let removed = crate::files::file_io::answer_lost_in_a_test(p, removed);
             #[cfg(test)]
@@ -3671,7 +3684,7 @@ fn delete_for_good(
             }
             let has_any_aside = !aside.is_empty();
             for (side, hidden) in aside.into_iter().rev() {
-                if let Err(e) = rename_never_over(&hidden, &side) {
+                if let Err(e) = rename_never_over(Checked::own(&hidden), &side) {
                     // A photo deleted all the same is not kept, so the next start, which finds
                     // it gone, deletes its hidden sidecar and forgets its marks.
                     match log.as_deref_mut() {
@@ -3698,8 +3711,8 @@ fn delete_for_good(
         // Written down before its hidden sidecars go: a step without it keeps them for a start.
         note_gone(log.as_deref_mut(), p);
         for (side, hidden) in aside {
-            #[allow(clippy::disallowed_methods)] // the sidecar of a file deleted for good
-            let removed = std::fs::remove_file(&hidden);
+            // The sidecar of a file deleted for good, under the hidden name it was put aside at.
+            let removed = crate::files::file_io::remove_checked(Checked::own(&hidden));
             // In a test the answer is lost by the sidecar's own name, as the hidden one is
             // made here.
             #[cfg(test)]
@@ -4017,7 +4030,7 @@ fn rename_undoable(
     // This first look leaves out the files changed already. Each file is looked at again under
     // its sidecar's lock, right before it is renamed (`rename_files`), because another window's
     // Rename Many may swap its name meanwhile.
-    let still_picked = |path: &Path| picked.still_the_one_picked(path);
+    let still_picked = |path: &Path| picked.still_the_one_picked(path).map(|_| ());
     let left_alone: Vec<usize> = (0..from.len())
         .filter(|&k| picked.still_the_one_picked(&from[k]).is_err())
         .collect();
@@ -4143,7 +4156,9 @@ fn rename_files_planned_in(
         let step = match (stopped, checked) {
             (true, _) => Err(std::io::Error::other(tr("stopped"))),
             (false, Err(e)) => Err(e),
-            (false, Ok(())) => journal::rename_step(a, b).map_err(std::io::Error::from),
+            (false, Ok(())) => {
+                journal::rename_step(Checked::step_of_a_plan(a), b).map_err(std::io::Error::from)
+            }
         };
         // A step is counted in the plan once done. When the middle of a swap cannot be
         // counted, because its names did not reach the disk, it is undone with the rest.
@@ -4505,10 +4520,15 @@ fn put_files(
             let _lock =
                 (transfer == Transfer::Move).then(|| xmp::lock_sidecar_among(path, &mut folders));
             // Another window or program may have given the name to another photo meanwhile.
-            if let Err(e) = picked.still_the_one_picked(path) {
-                failed(path, e);
-                moving.remove(path);
-            } else if let Some(at) = name_in_the_way(&target, &HashSet::new(), &mut names) {
+            let checked = match picked.still_the_one_picked(path) {
+                Ok(checked) => checked,
+                Err(e) => {
+                    failed(path, e);
+                    moving.remove(path);
+                    return;
+                }
+            };
+            if let Some(at) = name_in_the_way(&target, &HashSet::new(), &mut names) {
                 failed(&at, std::io::ErrorKind::AlreadyExists.into());
                 moving.remove(path);
             } else if let Err(e) = {
@@ -4517,7 +4537,7 @@ fn put_files(
                 if let Some(log) = move_log.as_deref_mut() {
                     log.note(path, &target);
                 }
-                put_file_until_stopped(path, &target, transfer, &|| job.is_stopped())
+                put_file_until_stopped(checked, &target, transfer, &|| job.is_stopped())
             } {
                 // A file stopped halfway is not there, and the stop itself is told.
                 let is_stop = e.is_interrupted() && job.is_stopped();
@@ -4635,19 +4655,19 @@ fn move_back(pairs: Vec<Moved>, mut move_log: Option<&mut journal::MoveLog>) -> 
         let another_to_come = is_another_of_its_stem_to_come(&to, &mut stems_to_come);
         let _lock = xmp::lock_sidecar_among(&to, &mut folders);
         // Another program may have put another file at `to` since the move.
-        if !fingerprint(&to).is_some_and(|now| same_fingerprint(at_move, now)) {
+        let Some(checked) = crate::files::file_io::still_as_fingerprinted(&to, at_move) else {
             let other = tr("another file has taken its place");
             errors.push(tf!("{name}: {e}", name = escaped_name(&to), e = other));
             moving.remove(&to);
             continue;
-        }
+        };
         let result = match name_in_the_way(&from, &HashSet::new(), &mut names) {
             Some(at) => Err((at, std::io::ErrorKind::AlreadyExists.into())),
             None => {
                 if let Some(log) = move_log.as_deref_mut() {
                     log.note(&to, &from);
                 }
-                let put = put_file(&to, &from, Transfer::Move).map_err(std::io::Error::from);
+                let put = put_file(checked, &from, Transfer::Move).map_err(std::io::Error::from);
                 if let (Some(log), Err(e)) = (move_log.as_deref_mut(), &put) {
                     log.note_last_step_failed(Direction::Forward, e);
                 }
@@ -4737,11 +4757,12 @@ fn follow_or_go_back(
     let file = escaped_name(from);
     let put_back = at_put
         .and_then(|at_put| is_still_the_file(to, KnownAs::fingerprint(at_put)))
-        .and_then(|()| put_file_back(from, to, transfer).map_err(std::io::Error::from));
+        .and_then(|checked| put_file_back(from, checked, transfer).map_err(std::io::Error::from));
     let Err(error) = put_back else {
         let mut told = Vec::new();
         for (side, at, went) in not.followed.into_iter().rev() {
-            if let Err(e) = crate::files::file_io::put_file_back(&side, &at, went) {
+            let sidecar = Checked::sidecar_found(&at);
+            if let Err(e) = crate::files::file_io::put_file_back(&side, sidecar, went) {
                 let (side, at) = (escaped_name(side), escaped_name(at));
                 told.push(tf!(
                     "{file} went back, but its sidecar {side} could not ({e}), so the sidecar is at {at}",
@@ -7888,7 +7909,10 @@ mod tests {
         let mut log = super::journal::start_delete_log(&logs, "delete", None).unwrap();
         log.note(std::slice::from_ref(&a));
         // The sidecar went to the trash, and the kill came before the photo.
-        assert!(crate::files::trash::trash(std::slice::from_ref(&side)).is_empty());
+        assert!(
+            crate::files::trash::trash(&[crate::files::file_io::Checked::in_a_test(&side)])
+                .is_empty()
+        );
         assert!(!side.exists());
         drop(log);
         let found = super::journal::delete_jobs_cut_short(&logs);
@@ -8527,7 +8551,10 @@ mod tests {
         let log = super::journal::start_folder_log(&jobs, &old, Some(&new), None).unwrap();
         ANSWER_LOST_AT.set(Some(old.clone()));
         lock_even_if_poisoned(&LOOKS_FAIL).push(new.clone());
-        let renamed = crate::files::file_io::rename_never_over(&old, &new);
+        let renamed = crate::files::file_io::rename_never_over(
+            crate::files::file_io::Checked::in_a_test(&old),
+            &new,
+        );
         lock_even_if_poisoned(&LOOKS_FAIL).retain(|p| *p != new);
         ANSWER_LOST_AT.set(None);
         super::end_the_log_of_a_failed_folder_rename(&renamed.unwrap_err().into(), Some(log));
@@ -10276,7 +10303,9 @@ mod tests {
         image::RgbImage::new(2, 2).save(&a).unwrap();
         let (mut app, ctx) = app_on(&dir);
         let since = std::time::SystemTime::now() - std::time::Duration::from_secs(1);
-        assert!(crate::files::trash::trash(std::slice::from_ref(&a)).is_empty());
+        assert!(
+            crate::files::trash::trash(&[crate::files::file_io::Checked::in_a_test(&a)]).is_empty()
+        );
         app.file_operations.undo = Some(super::Undo::Trash(crate::files::trash::TrashMove {
             out_without_answer: Default::default(),
             files: vec![a.clone()],

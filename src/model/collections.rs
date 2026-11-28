@@ -366,8 +366,8 @@ impl crate::App {
             let trashed = picked
                 .still_the_one_picked(&file)
                 .map_err(|e| ShownText::of_error(&e))
-                .and_then(|()| {
-                    let failed = crate::files::trash::trash(std::slice::from_ref(&file));
+                .and_then(|checked| {
+                    let failed = crate::files::trash::trash(&[checked]);
                     let told = crate::files::trash::told_failure(&failed);
                     told.map_or(Ok(()), |t| Err(ShownText::of_error(&t)))
                 });
@@ -639,12 +639,12 @@ pub fn rename(
     #[allow(clippy::disallowed_methods)] // a collection's own lock, as edit
     let _held = crate::files::file_io::file_lock(file);
     // Another program may have put another file at the name while the question was open.
-    (picked.still_the_one_picked(file))
+    let checked = (picked.still_the_one_picked(file))
         .map_err(|e| tf!("Could not rename the collection: {e}", e))?;
     let new = file.with_file_name(format!("{name}.gqv"));
     // Never over one of that name, also one another window makes between the look and the
     // rename.
-    match crate::files::file_io::rename_never_over(file, &new) {
+    match crate::files::file_io::rename_never_over(checked, &new) {
         Ok(()) => Ok(new),
         Err(e) if e.is_name_taken() => Err(tf!(
             "There is a collection called \"{name}\" already",

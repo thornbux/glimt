@@ -664,8 +664,8 @@ arm becomes a method.
     that failed is undone unless `file_io::may_have_been_done` says it may have been done, a
     name linked by `rename_never_over` is taken back only when `unlink_was_refused` says the
     unlink surely removed nothing (an unknown error keeps both names), and a second name goes
-    only after `save::same_file_by_opening`
-    (`source_rules::no_name_is_removed_on_a_cached_look`). Whether a failed step was done is
+    only through the `save::SameFile` that `save::same_file_by_opening` returns
+    (`SameFile::remove_second_name`, `source_rules::no_name_is_removed_on_a_cached_look`). Whether a failed step was done is
     judged only by its error in `may_have_been_done` and by the names in `done_after_all`,
     whose rename `rename_never_over` looks at its file right before it and is not tried when
     that look fails. So the steps of file_io (`rename_never_over`, `put_file`,
@@ -685,10 +685,13 @@ arm becomes a method.
     the file picked or read. Files picked before a wait (a question, a prompt, the file
     chooser) are carried as `file_io::PickedFiles`, whose fingerprints are taken in the
     background while the user waits, and the act's thread checks each file with
-    `still_the_one_picked` just before it acts. A name picked to save at carries the
-    fingerprint of the file there, and is written with `file_io::write_picked_name`. Glimt's
-    own files are removed with `file_io::remove_own`, or by a raw call whose `#[allow]` reason
-    starts with "Glimt's own:"
+    `still_the_one_picked` just before it acts. Each act takes the name it changes as the
+    `file_io::Checked` that look returns, or that a maker naming its reason makes
+    (`Checked::sidecar_found`, `own`, `step_of_a_plan`, `in_the_trash`, `source_of_a_copy`).
+    A file is deleted for good only with `file_io::remove_checked`. A name picked to save at
+    carries the fingerprint of the file there, and is written with
+    `file_io::write_picked_name`. Glimt's own files are removed with `file_io::remove_own`, or
+    by a raw call whose `#[allow]` reason starts with "Glimt's own:"
     (`source_rules::destructive_acts_check_the_file_is_still_the_one_picked`). A job log, a plan
     of Rename Many or a folder of the old logs found without one goes only through
     `job_log::remove_job_log`, which takes a `job_log::Sure` that only a sure answer

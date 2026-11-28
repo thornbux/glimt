@@ -4,7 +4,7 @@
 //! files renamed or moved outside Glimt lose them.
 
 use crate::files::config::fits_on_a_line;
-use crate::files::file_io::{ListedFile, Transfer};
+use crate::files::file_io::{Checked, ListedFile, Transfer};
 use crate::files::journal::MarksAtNewNames;
 use crate::files::trash::ForgottenMarks;
 use crate::metadata::xmp_packet::Packet;
@@ -702,13 +702,13 @@ fn move_own_file(old: &Path, new: &Path) -> std::io::Result<()> {
             new,
         )),
         // Glimt's own: the marks file, under the locks of both places.
-        false => rename_never_over(old, new),
+        false => rename_never_over(Checked::own(old), new),
     };
     // Glimt's own: the marks file, under the locks of both places.
     #[cfg(not(test))]
-    let renamed = rename_never_over(old, new);
+    let renamed = rename_never_over(Checked::own(old), new);
     match renamed {
-        Err(e) if e.crosses_devices() => (put_file(old, new, Transfer::Copy))
+        Err(e) if e.crosses_devices() => (put_file(Checked::own(old), new, Transfer::Copy))
             .map_err(std::io::Error::from)
             .and_then(|()| sync_folder_of(new))
             .and_then(|()| remove_own(old)),

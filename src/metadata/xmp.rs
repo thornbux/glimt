@@ -6,7 +6,7 @@
 //! when their files move.
 
 use crate::files::config::fits_on_a_line;
-use crate::files::file_io::{IfMissing, ListedFile, Transfer, put_file};
+use crate::files::file_io::{Checked, IfMissing, ListedFile, Transfer, put_file};
 use crate::images::save::FileId;
 use crate::metadata::xmp_packet::Packet;
 use crate::support::format::ShownText;
@@ -1442,14 +1442,15 @@ pub fn follow(
         // move whose answer was lost may have been done, a link's too, so it is neither tried
         // again as a copy nor counted as left behind, which would only find the sidecar at both
         // names or at neither, and hide the lost answer. Its caller settles where it is (#282).
+        let sidecar = || Checked::sidecar_found(side);
         let moved = match is_link {
-            true => crate::files::file_io::rename_never_over(side, to),
-            false => crate::files::file_io::put_file(side, to, transfer),
+            true => crate::files::file_io::rename_never_over(sidecar(), to),
+            false => crate::files::file_io::put_file(sidecar(), to, transfer),
         };
         match moved {
             Err(e) if transfer == Transfer::Move && e.may_have_been_done() => Err(e.into()),
             Err(error) if is_link => Ok(Some((Transfer::Move, Some(error.into())))),
-            Err(error) if transfer == Transfer::Move => (put_file(side, to, Transfer::Copy))
+            Err(error) if transfer == Transfer::Move => (put_file(sidecar(), to, Transfer::Copy))
                 .map(|()| Some((Transfer::Copy, Some(error.into()))))
                 .map_err(std::io::Error::from),
             done => done
@@ -2140,7 +2141,12 @@ mod tests {
             })
         };
         std::thread::sleep(std::time::Duration::from_millis(50));
-        crate::files::file_io::put_file(&from, &to, crate::files::file_io::Transfer::Move).unwrap();
+        crate::files::file_io::put_file(
+            crate::files::file_io::Checked::in_a_test(&from),
+            &to,
+            crate::files::file_io::Transfer::Move,
+        )
+        .unwrap();
         super::follow(
             &from,
             &to,

@@ -7835,16 +7835,20 @@ fn test_only_files(sources: &[(String, String)]) -> Vec<String> {
 /// a user's file, each with whether it checks that the file is still the one picked or read.
 // shortcut: a function counts as checked when it checks anywhere, so a branch that acts without
 // the check passes with the rest (rename_undoable checked only for an Undo before 0.81). The
-// PickedFiles type that every such act takes holds the branches; following each branch would
-// need a parser, worth it if this class is found again.
+// ways of file_io, the trash and Rename Many's step take the name they change as a
+// `file_io::Checked`, which only the look at that very name makes or a maker that names its
+// reason, so the type holds their branches. A raw removal or rename under an `#[allow]` is held
+// only here; following each branch would need a parser, worth it if this class is found again.
 fn destructive_acts_in(text: &str) -> Vec<(String, bool)> {
     // `replace_name` and a raw `fs::rename` replace a file as `replace_name_with` does, so a
     // caller that hands them a user's path is an act too. `trash::trash` is found by its name
     // alone, however it is imported (`calls_by_name`). `remove_second_name` removes a name
-    // that `same_file_by_opening` proved a second name of a file, so its caller checks.
-    const ACTS: [&str; 12] = [
+    // that `same_file_by_opening` proved a second name of a file, and `remove_checked` deletes
+    // a file for good, so their callers check.
+    const ACTS: [&str; 13] = [
         "remove_file(",
         "remove_second_name(",
+        "remove_checked(",
         "remove_dir_all(",
         "put_file_until_stopped(",
         "rename_files(",
@@ -7856,10 +7860,12 @@ fn destructive_acts_in(text: &str) -> Vec<(String, bool)> {
         "rename_step(",
         "put_file_back(",
     ];
-    const CHECKS: [&str; 5] = [
+    const CHECKS: [&str; 6] = [
         "still_the_one_picked(",
         "is_still_the_file(",
         "same_fingerprint(",
+        // The same compare, moved into file_io, which makes a `Checked` (move_back).
+        "still_as_fingerprinted(",
         "replace_existing(",
         "same_file_by_opening(",
     ];

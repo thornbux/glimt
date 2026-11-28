@@ -90,14 +90,15 @@ fn copy_into(
             files += copied?;
         } else if meta.is_file() {
             // Named, as the files after it are not copied.
-            crate::files::file_io::put_file(&source, &dest, crate::files::file_io::Transfer::Copy)
+            let copied = crate::files::file_io::Checked::source_of_a_copy(&source);
+            crate::files::file_io::put_file(copied, &dest, crate::files::file_io::Transfer::Copy)
                 .map_err(|e| {
-                    std::io::Error::other(crate::untranslated!(
-                        "{name}: {e}",
-                        name = escaped_name(source),
-                        e
-                    ))
-                })?;
+                std::io::Error::other(crate::untranslated!(
+                    "{name}: {e}",
+                    name = escaped_name(source),
+                    e
+                ))
+            })?;
             files += 1;
         }
     }

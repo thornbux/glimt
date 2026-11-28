@@ -477,7 +477,7 @@ impl crate::App {
                 if job.is_stopped() {
                     break;
                 }
-                let still_the_one_picked = |p: &Path| picked.still_the_one_picked(p);
+                let still_the_one_picked = |p: &Path| picked.still_the_one_picked(p).map(|_| ());
                 outcome.copy_into((path, &still_the_one_picked), &folder, &kept, naming);
                 job.count_done(1);
             }

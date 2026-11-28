@@ -2,7 +2,7 @@
 //! gio is not there or the Flatpak's trash portal refuses one), and put back from it for Undo by
 //! reading the trash folders' own files.
 
-use crate::files::file_io::{FileFingerprint, StepError, rename_never_over, shown_path};
+use crate::files::file_io::{Checked, FileFingerprint, StepError, rename_never_over, shown_path};
 use crate::support::format::ShownText;
 use crate::{files::config, model::collections, tf};
 use std::collections::{HashMap, HashSet};
@@ -321,7 +321,7 @@ fn put_back(
     on_back: &mut dyn FnMut(Restoring),
 ) -> Vec<PathBuf> {
     let rename = |t: &TrashEntry, on_back: &mut dyn FnMut(Restoring)| {
-        rename_never_over(&t.file, &t.from).map_err(|e| {
+        rename_never_over(Checked::in_the_trash(&t.file), &t.from).map_err(|e| {
             let e = std::io::Error::from(e);
             on_back(Restoring::Failed(&t.file, &t.from, &e));
             crate::tf!("{name}: {e}", name = shown_path(&t.from), e)
@@ -342,7 +342,8 @@ fn put_back(
         // The file first, and then each sidecar that came back with it.
         let mut out = vec![t];
         for side in sides {
-            if let Err(e) = rename_never_over(&side.file, &side.from) {
+            let in_the_trash = Checked::in_the_trash(&side.file);
+            if let Err(e) = rename_never_over(in_the_trash, &side.from) {
                 let told = crate::tf!("{name}: {e}", name = shown_path(&side.from), e);
                 match sidecar_back_after_all(&side, &e) {
                     Some(true) => {
@@ -361,7 +362,8 @@ fn put_back(
                 let file = shown_path(&out[0].from);
                 let mut may_be_back_in = false;
                 while let Some(last) = out.last() {
-                    let Err(e) = rename_never_over(&last.from, &last.file) else {
+                    let back_in = Checked::in_the_trash(&last.from);
+                    let Err(e) = rename_never_over(back_in, &last.file) else {
                         out.pop();
                         continue;
                     };
@@ -503,8 +505,11 @@ fn first_of_each<K: Ord>(
 /// (`left_by_a_program`). A file that nothing was at when it
 /// was to go by hand, as gio took it before it failed, went. Before, the callers judged a
 /// failed trash by a look at each file's old name, which a share's cache may still show (#308).
-pub(crate) fn trash(paths: &[PathBuf]) -> Vec<(PathBuf, StepError)> {
+/// Each name comes as the proof that it may be changed (`Checked`).
+pub(crate) fn trash(checked: &[Checked<'_>]) -> Vec<(PathBuf, StepError)> {
     use crate::files::external::{has_program, in_flatpak};
+    let paths: Vec<PathBuf> = checked.iter().map(|c| c.path().to_path_buf()).collect();
+    let paths = &paths[..];
     // Tests trash by hand into their own home's trash, where Undo looks. gio would put the
     // files into the user's own trash.
     let has_gio = !cfg!(test) && has_program("gio");
@@ -766,8 +771,10 @@ fn trash_by_hand(trash: &Path, files: &[(&Path, String)]) -> Vec<(PathBuf, std::
             // sync for the whole batch, or synced here where that sync does not reach the disk.
             let tmp = crate::files::file_io::tmp_path(&trashinfo);
             let write = |f: &mut std::fs::File| std::io::Write::write_all(f, text.as_bytes());
-            let give_name =
-                |tmp: &Path| rename_never_over(tmp, &trashinfo).map_err(std::io::Error::from);
+            let give_name = |tmp: &Path| {
+                let tmp = Checked::own(tmp);
+                rename_never_over(tmp, &trashinfo).map_err(std::io::Error::from)
+            };
             written = match one_sync {
                 true => crate::files::file_io::write_beside_without_sync(
                     &tmp, &trashinfo, write, give_name,
@@ -811,7 +818,8 @@ fn trash_by_hand(trash: &Path, files: &[(&Path, String)]) -> Vec<(PathBuf, std::
         // A test's kill comes here, between one file and the next.
         #[cfg(test)]
         crate::support::threads::panic_in_a_test_at(path);
-        if let Err(e) = rename_never_over(path, &files_folder.join(&taken)) {
+        let going = Checked::in_the_trash(path);
+        if let Err(e) = rename_never_over(going, &files_folder.join(&taken)) {
             // A move that may have been done keeps its .trashinfo, without which no trash view
             // lists the file and Undo cannot find it.
             if !e.may_have_been_done() {
@@ -1005,12 +1013,17 @@ mod tests {
         std::fs::write(&file, "x").unwrap();
         ANSWER_LOST_AT.set(Some(file.clone()));
         LOOKS_FAIL_ONCE_DONE_AT.set(Some((file.clone(), vec![file.clone()])));
-        let failed = super::trash(std::slice::from_ref(&file));
+        let failed = super::trash(&[crate::files::file_io::Checked::in_a_test(&file)]);
         LOOKS_FAIL_ONCE_DONE_AT.set(None);
         ANSWER_LOST_AT.set(None);
         assert_eq!(failed.len(), 1, "{failed:?}");
         assert!(failed[0].1.may_have_been_done());
-        assert!(super::trash(std::slice::from_ref(&dir.join("none.png"))).is_empty());
+        assert!(
+            super::trash(&[crate::files::file_io::Checked::in_a_test(
+                &dir.join("none.png")
+            )])
+            .is_empty()
+        );
         std::fs::remove_dir_all(dir).unwrap();
     }
 
@@ -1152,7 +1165,7 @@ mod tests {
         let file = dir.join("a.png");
         std::fs::write(&file, "x").unwrap();
         let since = std::time::SystemTime::now() - std::time::Duration::from_secs(1);
-        assert!(super::trash(std::slice::from_ref(&file)).is_empty());
+        assert!(super::trash(&[crate::files::file_io::Checked::in_a_test(&file)]).is_empty());
         assert!(!file.exists());
         let uid = super::own_uid().unwrap();
         let trash = super::top_of_file_system(&dir)
@@ -1204,7 +1217,7 @@ mod tests {
         let file = link.join(&name);
         std::fs::write(&file, "x").unwrap();
         let since = std::time::SystemTime::now() - std::time::Duration::from_secs(1);
-        assert!(super::trash(std::slice::from_ref(&file)).is_empty());
+        assert!(super::trash(&[crate::files::file_io::Checked::in_a_test(&file)]).is_empty());
         assert!(!file.exists());
         let uid = super::own_uid().unwrap();
         assert!(!pictures.join(format!(".Trash-{uid}")).exists());
@@ -1275,7 +1288,7 @@ mod tests {
                 std::fs::rename(&t, &m).unwrap();
                 std::os::unix::fs::symlink(&d, &t).unwrap();
             })));
-            assert!(super::trash(std::slice::from_ref(&file)).is_empty());
+            assert!(super::trash(&[crate::files::file_io::Checked::in_a_test(&file)]).is_empty());
             assert!(!file.exists());
             assert!(
                 !decoy.join("files").exists(),
@@ -1324,7 +1337,7 @@ mod tests {
         let file = dir.join(&name);
         std::fs::write(&file, "own").unwrap();
         let since = std::time::SystemTime::now() - std::time::Duration::from_secs(1);
-        assert!(super::trash(std::slice::from_ref(&file)).is_empty());
+        assert!(super::trash(&[crate::files::file_io::Checked::in_a_test(&file)]).is_empty());
         // The other user's file of the same name, a .trashinfo dated now, in their folder.
         std::fs::write(decoy.join("files").join(&name), "planted").unwrap();
         let secs = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
@@ -1399,7 +1412,7 @@ mod tests {
             std::fs::remove_dir_all(&dir).unwrap();
             return;
         }
-        assert!(super::trash(std::slice::from_ref(&file)).is_empty());
+        assert!(super::trash(&[crate::files::file_io::Checked::in_a_test(&file)]).is_empty());
         let entries = super::read_trash(&home, std::path::Path::new("/"));
         let entry = entries.iter().find(|t| t.from == file).unwrap();
         let text = std::fs::read_to_string(&entry.info).unwrap();
@@ -1468,7 +1481,12 @@ mod tests {
         crate::files::file_ops::test_mount(&home.join("info"), Some("ext4"));
         crate::files::file_io::FOLDERS_SYNCED.take();
         crate::files::file_io::FILES_SYNCED.take();
-        let trashed = super::trash(&files);
+        let trashed = super::trash(
+            &files
+                .iter()
+                .map(|f| crate::files::file_io::Checked::in_a_test(f))
+                .collect::<Vec<_>>(),
+        );
         crate::files::file_ops::test_mount(&home.join("info"), None);
         assert!(trashed.is_empty(), "{trashed:?}");
         let synced = crate::files::file_io::FOLDERS_SYNCED.take();

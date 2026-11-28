@@ -510,7 +510,7 @@ impl ListedFile {
     /// An entry that no listing has checked is refused without a look. No file may be there,
     /// or a folder, or a file that came after the list was saved, and a mark set on the name
     /// would go to the next file that takes it.
-    pub(crate) fn check(&self) -> std::io::Result<()> {
+    pub(crate) fn check(&self) -> std::io::Result<Checked<'_>> {
         match self.listed_as {
             ListedAs::Listed(identity) => {
                 is_still_the_file(&self.path, KnownAs::listed(identity, &self.list_is_old))
@@ -788,12 +788,12 @@ impl PickedFingerprints {
     /// Looks whether the file at `path` is still the one picked there, and the files kept
     /// beside it as the search saw them (`AsSeen`). Returns the error to tell when it is not:
     /// another file has its name, it was written since, it is gone, its fingerprint did not come
-    /// in time, or a file kept beside it changed.
-    pub(crate) fn still_the_one_picked(&self, path: &Path) -> std::io::Result<()> {
+    /// in time, or a file kept beside it changed. Returns the proof that an act may change it.
+    pub(crate) fn still_the_one_picked<'a>(&self, path: &'a Path) -> std::io::Result<Checked<'a>> {
         self.still_the_file_picked(path)?;
         let kept = self.kept_beside.get(path).map_or(&[][..], |kept| &kept[..]);
         match are_as_seen(kept) {
-            true => Ok(()),
+            true => Ok(Checked { path }),
             false => Err(std::io::Error::other(crate::support::lang::tr(
                 "another file of its group changed after the search",
             ))),
@@ -825,7 +825,7 @@ impl PickedFingerprints {
             listed,
             list_is_old: Some(&self.list_is_old),
         };
-        is_still_the_file(path, known)
+        is_still_the_file(path, known).map(|_| ())
     }
 }
 
@@ -1061,6 +1061,60 @@ impl From<StepError> for std::io::Error {
             false => std::io::ErrorKind::Other,
         };
         std::io::Error::new(kind, error)
+    }
+}
+
+/// The proof that an act may change the file at a name: delete it, move it to the trash, move
+/// it or rename it. A look right before the act made it
+/// (`PickedFingerprints::still_the_one_picked`, `is_still_the_file`, `ListedFile::check`,
+/// `still_as_fingerprinted`), which found that the name still holds the file picked or read.
+/// Or the act names why it needs no look of its own
+/// (`Checked::sidecar_found`, `own`, `step_of_a_plan`, `in_the_trash`, `source_of_a_copy`). Each
+/// act takes the name it changes as this proof, so that no act goes without one, and the look is
+/// of the very name the act changes.
+pub(crate) struct Checked<'a> {
+    path: &'a Path,
+}
+
+impl<'a> Checked<'a> {
+    /// A sidecar at `path` that the act found right then beside its photo
+    /// (`xmp::sidecars_moving_with`, `xmp::sidecars_of`), and so did not pick before a wait.
+    pub(crate) fn sidecar_found(path: &'a Path) -> Checked<'a> {
+        Checked { path }
+    }
+
+    /// One of Glimt's own files at `path`, or a file it has just made there under a temporary
+    /// name.
+    pub(crate) fn own(path: &'a Path) -> Checked<'a> {
+        Checked { path }
+    }
+
+    /// The old name `path` of a step of a plan or a log, whose records judge the file (Rename
+    /// Many's steps, as it runs or is put right at a start).
+    pub(crate) fn step_of_a_plan(path: &'a Path) -> Checked<'a> {
+        Checked { path }
+    }
+
+    /// A file at `path` that `trash::trash` takes to the trash by hand, which its caller gave it
+    /// as a `Checked`; a file in the trash, which Undo takes back; or one it puts back there.
+    pub(crate) fn in_the_trash(path: &'a Path) -> Checked<'a> {
+        Checked { path }
+    }
+
+    /// The source at `path` of a copy, which the copy does not change.
+    pub(crate) fn source_of_a_copy(path: &'a Path) -> Checked<'a> {
+        Checked { path }
+    }
+
+    /// The name at `path` in a test, which acts on files it made itself.
+    #[cfg(test)]
+    pub(crate) fn in_a_test(path: &'a Path) -> Checked<'a> {
+        Checked { path }
+    }
+
+    /// The name that was looked at, or that needs no look.
+    pub(crate) fn path(&self) -> &'a Path {
+        self.path
     }
 }
 
@@ -1367,9 +1421,11 @@ fn look(path: &Path, follow: bool) -> std::io::Result<std::fs::Metadata> {
 /// is not synced to disk here. One rename alone is one step, so a power cut leaves the file
 /// under its old name or its new one. A caller whose next step counts on the new name being on
 /// disk (an unlink of the source, a plan removed) syncs the folder with `sync_folder_of` first.
+/// The name renamed comes as the proof that it may be changed (`Checked`).
 #[allow(clippy::disallowed_methods)] // its last fallback, a rename after looking
-pub(crate) fn rename_never_over(from: &Path, to: &Path) -> Result<(), StepError> {
+pub(crate) fn rename_never_over(from: Checked<'_>, to: &Path) -> Result<(), StepError> {
     use std::io::ErrorKind::{AlreadyExists, CrossesDevices, Unsupported};
+    let from = from.path;
     #[cfg(test)]
     let missing = RENAME_WAYS_MISSING.get();
     #[cfg(not(test))]
@@ -2158,8 +2214,9 @@ fn rename_noreplace(from: &Path, to: &Path) -> std::io::Result<()> {
 /// rename, both with `rename_never_over`; a move to another file system is a copy and an unlink.
 /// Only that move syncs the copy's folder, before its source is removed. A copy alone leaves
 /// the source, so nothing is lost when its name does not reach the disk, and a folder sync for
-/// each file would make a copy of many small files to a USB stick up to twice as slow.
-pub(crate) fn put_file(from: &Path, to: &Path, transfer: Transfer) -> Result<(), StepError> {
+/// each file would make a copy of many small files to a USB stick up to twice as slow. The name
+/// put comes as the proof that it may be changed (`Checked`).
+pub(crate) fn put_file(from: Checked<'_>, to: &Path, transfer: Transfer) -> Result<(), StepError> {
     put_file_until_stopped(from, to, transfer, &|| false)
 }
 
@@ -2167,10 +2224,11 @@ pub(crate) fn put_file(from: &Path, to: &Path, transfer: Transfer) -> Result<(),
 /// and its sidecar stay together. A move goes back to `from`, on disk with its folder, as the
 /// window then counts the file as never moved. A copy is removed, but only while `from` is
 /// surely there, so that the copy is never the only one left. The error is judged by `to`, the
-/// name the file is taken back from.
-pub(crate) fn put_file_back(from: &Path, to: &Path, was: Transfer) -> Result<(), StepError> {
+/// name the file is taken back from, which comes as the proof that it may be changed.
+pub(crate) fn put_file_back(from: &Path, at: Checked<'_>, was: Transfer) -> Result<(), StepError> {
+    let to = at.path;
     if was == Transfer::Move {
-        put_file(to, from, Transfer::Move)?;
+        put_file(at, from, Transfer::Move)?;
         return sync_folder_of(from).map_err(|e| StepError::new(e, to, from));
     }
     // The original that is not there is told as text, of no kind that `found_nothing` reads,
@@ -2179,8 +2237,14 @@ pub(crate) fn put_file_back(from: &Path, to: &Path, was: Transfer) -> Result<(),
         let not_there = std::io::Error::from(std::io::ErrorKind::NotFound);
         return Err(StepError::new(std::io::Error::other(not_there), to, from));
     }
-    #[allow(clippy::disallowed_methods)] // a copy just made, whose original is still there
-    std::fs::remove_file(to).map_err(|e| StepError::new(e, to, from))
+    // A copy just made, whose original is still there.
+    remove_checked(at).map_err(|e| StepError::new(e, to, from))
+}
+
+/// Deletes the file at the name `checked` for good, without the trash.
+pub(crate) fn remove_checked(checked: Checked<'_>) -> std::io::Result<()> {
+    #[allow(clippy::disallowed_methods)] // the one delete of a user's file, looked at right before
+    std::fs::remove_file(checked.path)
 }
 
 /// Copies or moves `from` to `to` as `put_file` does, and stops inside a large file when
@@ -2188,11 +2252,12 @@ pub(crate) fn put_file_back(from: &Path, to: &Path, was: Transfer) -> Result<(),
 /// megabytes, and `is_stopped` is asked before each. A stopped copy leaves no part of the file
 /// at `to`, and a stopped move leaves the file where it was. Returns `Interrupted` when stopped.
 pub(crate) fn put_file_until_stopped(
-    from: &Path,
+    checked: Checked<'_>,
     to: &Path,
     transfer: Transfer,
     is_stopped: &dyn Fn() -> bool,
 ) -> Result<(), StepError> {
+    let from = checked.path;
     use std::io::ErrorKind::AlreadyExists;
     use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
     // Returns the fingerprint of the file at `from` as it was when it was opened to be copied.
@@ -2244,7 +2309,8 @@ pub(crate) fn put_file_until_stopped(
                 out.sync_all().map(|()| at_open)
             })
             .and_then(|at_open| {
-                let renamed = rename_never_over(&part, to).map_err(StepError::into_io_error);
+                let part = Checked::own(&part);
+                let renamed = rename_never_over(part, to).map_err(StepError::into_io_error);
                 renamed.map(|()| at_open)
             });
         #[allow(clippy::disallowed_methods)] // the copy's hidden part
@@ -2263,10 +2329,10 @@ pub(crate) fn put_file_until_stopped(
             from,
             to,
         )),
-        false => rename_never_over(from, to),
+        false => rename_never_over(checked, to),
     };
     #[cfg(not(test))]
-    let moved = rename_never_over(from, to);
+    let moved = rename_never_over(checked, to);
     match moved {
         // The copy is on disk with its name before the source goes: a stick pulled out right
         // after must not lose both.
@@ -2864,9 +2930,10 @@ pub(crate) fn replace_what_was_read(
 ) -> std::io::Result<()> {
     match read {
         Some(read) => replace_name_with(path, write, || {
-            is_still_the_file(path, KnownAs::fingerprint(read)).map(|()| nothing_to_undo)
+            is_still_the_file(path, KnownAs::fingerprint(read)).map(|_| nothing_to_undo)
         }),
         None => write_beside(Readers::AsUsual, &tmp_path(path), path, write, |tmp| {
+            let tmp = Checked::own(tmp);
             rename_never_over(tmp, path).map_err(StepError::into_io_error)
         }),
     }
@@ -2898,7 +2965,7 @@ fn replace<Undo: FnOnce(RenameFailed) -> std::io::Result<()>>(
     let path = &std::fs::canonicalize(path).unwrap_or_else(|_| path.to_owned());
     let there = || {
         existing.map_or(Ok(()), |read| {
-            is_still_the_file(path, KnownAs::fingerprint(read))
+            is_still_the_file(path, KnownAs::fingerprint(read)).map(|_| ())
         })
     };
     // shortcut: `there` is looked at just before the rename, not in the same step; a file that
@@ -3039,12 +3106,16 @@ pub(crate) fn fingerprint_before_reading(path: &Path) -> std::io::Result<FileFin
 /// it is read its folder again (`ListIsOld`). It waits for the disk, so it is called in the
 /// thread that makes the change. Returns the error to tell. A look that failed returns its own
 /// error, never NotFound, so a caller that leaves a gone file to its operation does not take a
-/// share that dropped for a moment for a file that is gone.
-pub(crate) fn is_still_the_file(path: &Path, known: KnownAs) -> std::io::Result<()> {
+/// share that dropped for a moment for a file that is gone. Returns the proof that an act may
+/// change the file otherwise.
+pub(crate) fn is_still_the_file<'a>(
+    path: &'a Path,
+    known: KnownAs,
+) -> std::io::Result<Checked<'a>> {
     // With nothing known, nothing could be refused, and a look would only wait for the disk:
     // a round trip for each file on a share whose identities were forgotten.
     if known.listed.is_none() && known.fingerprint.is_none() {
-        return Ok(());
+        return Ok(Checked { path });
     }
     let another = if is_another_file(identity_of(path), known.listed) {
         std::io::Error::other(crate::support::lang::tr(
@@ -3052,14 +3123,14 @@ pub(crate) fn is_still_the_file(path: &Path, known: KnownAs) -> std::io::Result<
         ))
     } else {
         let Some(before) = known.fingerprint else {
-            return Ok(());
+            return Ok(Checked { path });
         };
         let is_same = |now: FileFingerprint| match known.compared {
             Compared::Whole => same_fingerprint(before, now),
             Compared::WithoutDevice => (before.1, before.2) == (now.1, now.2),
         };
         match fingerprint_or_error(path) {
-            Ok(now) if is_same(now) => return Ok(()),
+            Ok(now) if is_same(now) => return Ok(Checked { path }),
             Ok(_) => changed_meanwhile(),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Err(gone_meanwhile()),
             Err(e) => return Err(e),
@@ -3112,7 +3183,7 @@ pub(crate) fn still_listed(
     let (mut kept, mut refused) = (Vec::new(), Vec::new());
     for file in files {
         match file.check() {
-            Ok(()) => kept.push(file.path),
+            Ok(_) => kept.push(file.path),
             Err(e) => refused.push(crate::tf!("{name}: {e}", name = shown_path(&file.path), e)),
         }
     }
@@ -3290,6 +3361,15 @@ pub(crate) fn fingerprint(path: &Path) -> Option<FileFingerprint> {
     fingerprint_or_error(path).ok()
 }
 
+/// Looks whether the file or link at `path` still has the fingerprint `before`, which Glimt
+/// noted after its own move of it. Returns the proof that an act may change it, or `None` when
+/// it has another fingerprint or the look failed.
+pub(crate) fn still_as_fingerprinted(path: &Path, before: FileFingerprint) -> Option<Checked<'_>> {
+    fingerprint(path)
+        .filter(|&now| same_fingerprint(before, now))
+        .map(|_| Checked { path })
+}
+
 /// Returns the fingerprint of the file or link at `path`, or the error of the look: NotFound
 /// when nothing is there.
 pub(crate) fn fingerprint_or_error(path: &Path) -> std::io::Result<FileFingerprint> {
@@ -3397,7 +3477,7 @@ fn is_still_the_folder(
         let inode = picked
             .0
             .and_then(|(_, inode)| std::num::NonZeroU64::new(inode));
-        return is_still_the_file(path, KnownAs::listed(inode, list_is_old));
+        return is_still_the_file(path, KnownAs::listed(inode, list_is_old)).map(|_| ());
     };
     let device = |(id, _, _): FileFingerprint| id.map(|(device, _)| device);
     match fingerprint_or_error(path) {
@@ -3620,8 +3700,11 @@ pub fn create_file(path: &Path, bytes: impl AsRef<[u8]>) -> std::io::Result<()> 
         &tmp_path(path),
         path,
         |f| f.write_all(bytes.as_ref()),
-        // Glimt's own: the new file under its temporary name, given its name never over a file.
-        |tmp| crate::files::file_io::rename_never_over(tmp, path).map_err(StepError::into_io_error),
+        |tmp| {
+            // Glimt's own: the new file under its temporary name, given its name never over a
+            // file.
+            rename_never_over(Checked::own(tmp), path).map_err(StepError::into_io_error)
+        },
     )
 }
 
@@ -4419,8 +4502,8 @@ mod tests {
             std::fs::write(&a, "a").unwrap();
             std::fs::write(&b, "b").unwrap();
             RENAME_WAYS_MISSING.set(missing);
-            let taken = super::rename_never_over(&a, &b);
-            let renamed = super::rename_never_over(&a, &c);
+            let taken = super::rename_never_over(super::Checked::in_a_test(&a), &b);
+            let renamed = super::rename_never_over(super::Checked::in_a_test(&a), &c);
             RENAME_WAYS_MISSING.set(0);
             assert!(taken.unwrap_err().is_name_taken());
             assert_eq!(text(&b), "b");
@@ -4459,13 +4542,13 @@ mod tests {
         // Glimt's own rename, done and its answer lost, of a file and of a folder.
         std::fs::write(&a, "a").unwrap();
         ANSWER_LOST_AT.set(Some(a.clone()));
-        let renamed = super::rename_never_over(&a, &b);
+        let renamed = super::rename_never_over(super::Checked::in_a_test(&a), &b);
         ANSWER_LOST_AT.set(None);
         renamed.unwrap();
         let (sub, moved) = (dir.join("sub"), dir.join("moved"));
         std::fs::create_dir(&sub).unwrap();
         ANSWER_LOST_AT.set(Some(sub.clone()));
-        let renamed = super::rename_never_over(&sub, &moved);
+        let renamed = super::rename_never_over(super::Checked::in_a_test(&sub), &moved);
         ANSWER_LOST_AT.set(None);
         renamed.unwrap();
         // The photo moved away by another program, and another file at the new name.
@@ -4522,7 +4605,7 @@ mod tests {
         let (a, b) = (dir.join("a.jpg"), dir.join("b.jpg"));
         std::fs::write(&a, "a").unwrap();
         LOOK_FAILS.set(Some((a.clone(), 0)));
-        let renamed = super::rename_never_over(&a, &b);
+        let renamed = super::rename_never_over(super::Checked::in_a_test(&a), &b);
         LOOK_FAILS.set(None);
         let e = renamed.unwrap_err();
         assert!(!e.may_have_been_done(), "{e}");
@@ -4591,7 +4674,7 @@ mod tests {
             std::fs::write(&a, "a").unwrap();
             RENAME_WAYS_MISSING.set(1);
             UNLINK_FAILS.set(Some((a.clone(), errno)));
-            let renamed = super::rename_never_over(&a, &b);
+            let renamed = super::rename_never_over(super::Checked::in_a_test(&a), &b);
             UNLINK_FAILS.set(None);
             RENAME_WAYS_MISSING.set(0);
             let error = renamed.unwrap_err().to_string();
@@ -4626,9 +4709,9 @@ mod tests {
         std::fs::write(&c, "c").unwrap();
         RENAME_WAYS_MISSING.set(1);
         LINK_ANSWERS_EXISTS.set(true);
-        let renamed = super::rename_never_over(&a, &b);
+        let renamed = super::rename_never_over(super::Checked::in_a_test(&a), &b);
         LINK_ANSWERS_EXISTS.set(false);
-        let refused = super::rename_never_over(&b, &c);
+        let refused = super::rename_never_over(super::Checked::in_a_test(&b), &c);
         RENAME_WAYS_MISSING.set(0);
         renamed.unwrap();
         assert!(!a.exists());
@@ -4831,7 +4914,10 @@ mod tests {
         std::fs::write(dir.join("a.jpg"), "a").unwrap();
         RENAME_WAYS_MISSING.set(1);
         UNLINK_FAILS.set(Some((through.join("a.jpg"), libc::EBADE)));
-        let renamed = super::rename_never_over(&through.join("a.jpg"), &dir.join("b.jpg"));
+        let renamed = super::rename_never_over(
+            super::Checked::in_a_test(&through.join("a.jpg")),
+            &dir.join("b.jpg"),
+        );
         UNLINK_FAILS.set(None);
         RENAME_WAYS_MISSING.set(0);
         let told = renamed.unwrap_err().to_string();
@@ -4907,7 +4993,9 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let (from, to) = (dir.join("a.jpg"), dir.join("b.jpg"));
         std::fs::write(&to, "copy").unwrap();
-        let kept = super::put_file_back(&from, &to, super::Transfer::Copy).unwrap_err();
+        let kept =
+            super::put_file_back(&from, super::Checked::in_a_test(&to), super::Transfer::Copy)
+                .unwrap_err();
         assert!(!kept.found_nothing());
         assert!(super::is_surely_there(&to));
         std::fs::remove_dir_all(dir).unwrap();
@@ -4930,8 +5018,8 @@ mod tests {
         std::os::unix::fs::symlink(dir.join("nowhere"), &link).unwrap();
         crate::support::threads::lock_even_if_poisoned(&LOOKS_FAIL).push(unseen.clone());
         RENAME_WAYS_MISSING.set(2);
-        let over_link = super::rename_never_over(&a, &link);
-        let over_unseen = super::rename_never_over(&a, &unseen);
+        let over_link = super::rename_never_over(super::Checked::in_a_test(&a), &link);
+        let over_unseen = super::rename_never_over(super::Checked::in_a_test(&a), &unseen);
         RENAME_WAYS_MISSING.set(0);
         crate::support::threads::lock_even_if_poisoned(&LOOKS_FAIL).retain(|p| *p != unseen);
         let text = |p: &std::path::Path| std::fs::read_to_string(p).unwrap();
@@ -4960,7 +5048,7 @@ mod tests {
         assert_eq!(made, [dir.as_path()]);
         let copied = synced(&|| {
             super::put_file(
-                &dir.join("a.jpg"),
+                super::Checked::in_a_test(&dir.join("a.jpg")),
                 &dir.join("to/a.jpg"),
                 super::Transfer::Copy,
             )
@@ -4987,7 +5075,12 @@ mod tests {
                 attribute(&a, "user.xdg.tags").as_deref(),
                 Some(&b"holiday"[..])
             );
-            super::put_file(&a, &dir.join("to/a.jpg"), super::Transfer::Copy).unwrap();
+            super::put_file(
+                super::Checked::in_a_test(&a),
+                &dir.join("to/a.jpg"),
+                super::Transfer::Copy,
+            )
+            .unwrap();
             let copied = attribute(&dir.join("to/a.jpg"), "user.xdg.tags");
             assert_eq!(copied.as_deref(), Some(&b"holiday"[..]));
         } else {
@@ -5039,13 +5132,18 @@ mod tests {
         }
         super::replace_name(&a, "b").unwrap();
         assert!(attribute(&a, ACL).is_some(), "a replaced file lost its ACL");
-        super::put_file(&a, &dir.join("to/a.jpg"), super::Transfer::Copy).unwrap();
+        super::put_file(
+            super::Checked::in_a_test(&a),
+            &dir.join("to/a.jpg"),
+            super::Transfer::Copy,
+        )
+        .unwrap();
         assert_eq!(attribute(&dir.join("to/a.jpg"), ACL), None);
         let shm = std::path::Path::new("/dev/shm");
         let dev = |p: &std::path::Path| std::fs::metadata(p).map(|m| m.dev()).ok();
         if dev(shm).is_some() && dev(shm) != dev(&dir) {
             let moved = shm.join(format!("glimt-test-acl-{pid}.jpg"));
-            super::put_file(&a, &moved, super::Transfer::Move).unwrap();
+            super::put_file(super::Checked::in_a_test(&a), &moved, super::Transfer::Move).unwrap();
             let kept = attribute(&moved, ACL);
             std::fs::remove_file(&moved).unwrap();
             assert!(kept.is_some(), "a file moved to another disk lost its ACL");
@@ -5068,7 +5166,7 @@ mod tests {
             asked.get() > 1
         };
         let stopped = super::put_file_until_stopped(
-            &a,
+            super::Checked::in_a_test(&a),
             &dir.join("to/a.mp4"),
             super::Transfer::Copy,
             &is_stopped,
@@ -5109,7 +5207,7 @@ mod tests {
         };
         super::MOVES_CROSS_DEVICES.set(true);
         let moved = super::put_file_until_stopped(
-            &a,
+            super::Checked::in_a_test(&a),
             &dir.join("to/a.mp4"),
             super::Transfer::Move,
             &is_stopped,
@@ -5122,7 +5220,11 @@ mod tests {
         // A source that stays as it was is moved.
         std::fs::remove_file(dir.join("to/a.mp4")).unwrap();
         super::MOVES_CROSS_DEVICES.set(true);
-        let moved = super::put_file(&a, &dir.join("to/a.mp4"), super::Transfer::Move);
+        let moved = super::put_file(
+            super::Checked::in_a_test(&a),
+            &dir.join("to/a.mp4"),
+            super::Transfer::Move,
+        );
         super::MOVES_CROSS_DEVICES.set(false);
         moved.unwrap();
         assert!(super::is_surely_gone(&a));
@@ -5137,7 +5239,11 @@ mod tests {
             std::fs::rename(&newer_at_a.0, &newer_at_a.1).unwrap();
         })));
         super::MOVES_CROSS_DEVICES.set(true);
-        let moved = super::put_file(&a, &dir.join("to/a.mp4"), super::Transfer::Move);
+        let moved = super::put_file(
+            super::Checked::in_a_test(&a),
+            &dir.join("to/a.mp4"),
+            super::Transfer::Move,
+        );
         super::MOVES_CROSS_DEVICES.set(false);
         let e = moved.unwrap_err().to_string();
         assert!(e.contains("under both names"), "{e}");
@@ -5276,14 +5382,33 @@ mod tests {
         std::fs::write(&a, "a").unwrap();
         std::fs::write(&b, "b").unwrap();
         std::fs::write(dir.join("to/b.jpg"), "there").unwrap();
-        assert!(super::put_file(&b, &dir.join("to/b.jpg"), super::Transfer::Copy).is_err());
-        assert!(super::put_file(&b, &dir.join("to/b.jpg"), super::Transfer::Move).is_err());
+        assert!(
+            super::put_file(
+                super::Checked::in_a_test(&b),
+                &dir.join("to/b.jpg"),
+                super::Transfer::Copy
+            )
+            .is_err()
+        );
+        assert!(
+            super::put_file(
+                super::Checked::in_a_test(&b),
+                &dir.join("to/b.jpg"),
+                super::Transfer::Move
+            )
+            .is_err()
+        );
         assert_eq!(
             std::fs::read_to_string(dir.join("to/b.jpg")).unwrap(),
             "there"
         );
         assert!(b.exists());
-        super::put_file(&a, &dir.join("to/a.jpg"), super::Transfer::Copy).unwrap();
+        super::put_file(
+            super::Checked::in_a_test(&a),
+            &dir.join("to/a.jpg"),
+            super::Transfer::Copy,
+        )
+        .unwrap();
         assert!(a.exists());
         assert_eq!(std::fs::read_to_string(dir.join("to/a.jpg")).unwrap(), "a");
         // Copied through a hidden name, which is gone, also after a refused copy.
@@ -5293,7 +5418,12 @@ mod tests {
         names.sort();
         assert_eq!(names, ["a.jpg", "b.jpg"]);
         std::fs::remove_file(dir.join("to/a.jpg")).unwrap();
-        super::put_file(&a, &dir.join("to/a.jpg"), super::Transfer::Move).unwrap();
+        super::put_file(
+            super::Checked::in_a_test(&a),
+            &dir.join("to/a.jpg"),
+            super::Transfer::Move,
+        )
+        .unwrap();
         assert!(!a.exists());
         assert_eq!(std::fs::read_to_string(dir.join("to/a.jpg")).unwrap(), "a");
         std::fs::remove_dir_all(dir).unwrap();
@@ -5316,13 +5446,13 @@ mod tests {
             .set_modified(old)
             .unwrap();
         std::fs::set_permissions(&a, std::fs::Permissions::from_mode(0o6750)).unwrap();
-        super::put_file(&a, &b, super::Transfer::Copy).unwrap();
+        super::put_file(super::Checked::in_a_test(&a), &b, super::Transfer::Copy).unwrap();
         let meta = std::fs::metadata(&b).unwrap();
         assert_eq!(
             (meta.modified().unwrap(), meta.permissions().mode() & 0o7777),
             (old, 0o750)
         );
-        assert!(super::put_file(&a, &b, super::Transfer::Copy).is_err());
+        assert!(super::put_file(super::Checked::in_a_test(&a), &b, super::Transfer::Copy).is_err());
         std::fs::remove_dir_all(dir).unwrap();
     }
 

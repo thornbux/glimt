@@ -1,7 +1,7 @@
 //! Saving a turned image. The pixels are turned, the EXIF is kept with orientation 1, and the
 //! XMP is kept, all in the same format. (A lossy WebP gets them back in RIFF chunks.)
 
-use crate::files::file_io::{FileFingerprint, RenameFailed};
+use crate::files::file_io::{Checked, FileFingerprint, RenameFailed, rename_never_over};
 use crate::images::decode::{ImageBytes, Source, load_icc, start_decode_job};
 use crate::metadata::exif;
 use crate::metadata::xmp_packet::{Packet, TopLevelProperty};
@@ -151,7 +151,9 @@ impl CopyAs {
             return Ok(());
         };
         let known = crate::files::file_io::KnownAs::fingerprint(read);
-        crate::files::file_io::is_still_the_file(path, known).map_err(|e| ShownText::of_error(&e))
+        crate::files::file_io::is_still_the_file(path, known)
+            .map(|_| ())
+            .map_err(|e| ShownText::of_error(&e))
     }
 }
 
@@ -910,14 +912,14 @@ pub(crate) fn save_copy_with_sidecar(
                     // A kill before the sidecar is back or removed would leave it hidden for
                     // good, so it is written down first, as a delete for good does.
                     aside_log = log_set_aside(new, &side, &aside);
-                    let set_aside = crate::files::file_io::rename_never_over(&side, &aside);
+                    let set_aside = rename_never_over(Checked::sidecar_found(&side), &aside);
                     let is_set_aside =
                         is_set_aside(set_aside, &side, &aside, needs_no_sidecar_there)?;
                     let (aside, side) = (&aside, &side);
                     // The sidecar is put back, never over one another program wrote meanwhile.
                     Ok(move |failed| match (is_set_aside, failed) {
                         (true, RenameFailed::NotDone) => {
-                            crate::files::file_io::rename_never_over(aside, side).map_err(|e| {
+                            rename_never_over(Checked::own(aside), side).map_err(|e| {
                                 let e = crate::untranslated!(
                                     "{name}: {e}",
                                     name = escaped_name(aside),
@@ -959,7 +961,7 @@ pub(crate) fn save_copy_with_sidecar(
                 |tmp| {
                     let sidecar_lock = lock.insert(crate::metadata::xmp::lock_sidecar(new));
                     crate::metadata::xmp::check_no_sidecar(new, source.is_some(), sidecar_lock)?;
-                    crate::files::file_io::rename_never_over(tmp, new).map_err(std::io::Error::from)
+                    rename_never_over(Checked::own(tmp), new).map_err(std::io::Error::from)
                 },
             );
             crate::files::file_io::named_but_not_on_disk(written)?
@@ -4711,7 +4713,10 @@ mod tests {
         };
         let none = |_: &crate::files::file_io::StepError| false;
         ON_A_SHARE_IN_A_TEST.set(Some(dir.clone()));
-        let not_there = crate::files::file_io::rename_never_over(&side, &aside);
+        let not_there = crate::files::file_io::rename_never_over(
+            crate::files::file_io::Checked::in_a_test(&side),
+            &aside,
+        );
         let told = super::is_set_aside(enoent(), &side, &aside, none);
         let no_sidecar = super::is_set_aside(not_there, &side, &aside, none);
         ON_A_SHARE_IN_A_TEST.set(None);
