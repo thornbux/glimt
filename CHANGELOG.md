@@ -12,6 +12,13 @@ and versions follow [Semantic Versioning](https://semver.org/).
   that failed, a colour profile that is not RGB, and a TIFF page in a colour format Glimt
   cannot show.
 
+### Fixed
+
+- `--remote … --wait` sent right after a start waits until the marks and collections have
+  followed a Move that a kill cut short, and until the title shows the window's ID. The plans
+  of a Rename Many cut short are asked about at once, also while the window waits for no
+  input.
+
 ## [0.109.0] - 2026-11-28
 
 ### Changed
