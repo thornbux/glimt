@@ -5,6 +5,8 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.110.0] - 2026-11-28
+
 ### Changed
 
 - Six causes of a failure are now told in the language of the interface: a program that gave
@@ -5028,7 +5030,8 @@ The first release. Glimt is not 1.0 yet: it is in daily use, but expect rough ed
 - Remote control from the command line: `glimt --remote` and `--remote-all`.
 - Remembers the folder, window size and position.
 
-[Unreleased]: https://github.com/thornbux/glimt/compare/v0.109.0...HEAD
+[Unreleased]: https://github.com/thornbux/glimt/compare/v0.110.0...HEAD
+[0.110.0]: https://github.com/thornbux/glimt/compare/v0.109.0...v0.110.0
 [0.109.0]: https://github.com/thornbux/glimt/compare/v0.108.0...v0.109.0
 [0.108.0]: https://github.com/thornbux/glimt/compare/v0.107.0...v0.108.0
 [0.107.0]: https://github.com/thornbux/glimt/compare/v0.106.0...v0.107.0
