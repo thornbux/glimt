@@ -934,8 +934,12 @@ A test or a `source_rules` check that fails when new code opens the class again 
 where no type can hold the rule, and the commit says why. A check that reads the source as text
 is slipped past by a spelling it does not know, and its gaps came back as findings in release
 after release. A class that such a check holds today moves into a type as structural work in a
-minor release, when its code is changed. The check goes only when the type closes every way
-around it that the check caught: write that way out and see that it no longer compiles.
+minor release, when its code is changed. A check goes only when the type closes every way
+around it that the check caught. A way that needs a new `#[allow]` or a new exception counts as
+closed, because the maintainer approves each one first (*What an agent decides, and what it
+asks*), and `source_rules::raw_calls_are_allowed_only_where_listed` stops every new
+`#[allow(clippy::disallowed_methods)]` until the maintainer approves its row in
+`ALLOWED_RAW_CALLS`. For each other way, write that way out and see that it no longer compiles.
 
 So the number of text checks goes down over time, never up: a new `source_rules` check, or a
 widening of one for a new rule, is asked for first (*What an agent decides, and what it asks*)
