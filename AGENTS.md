@@ -532,7 +532,10 @@ arm becomes a method.
   goes into `List` (list.rs), never into `App`. A new list is a new `List`, so such state
   cannot outlive the list it was made for. What should follow a file to the new list is carried
   over by the file's name and identity in `replace_files` (the selection in `reselect`), so a
-  name that another file has taken since keeps nothing of the file it held.
+  name that another file has taken since keeps nothing of the file it held. New code that keeps
+  a file past the frame it was found in (across a wait, a thread, a listing) carries the file's
+  name and identity (`PickedFiles`, `ListedFile`), never its place in the list: places went
+  stale in #285, in `Targets` and in 0.105's lost keyword edit.
 - **A command-line option or `--remote` command** (asked for first, as it is frozen): its line
   in `START_OPTIONS` or `COMMANDS`, its reading in `Start::parse` or `remote_command`, its name
   at the end of `src/frozen-1.0.txt`, the man page `docs/glimt.1`, and the help.
@@ -893,7 +896,11 @@ state cannot be written at all, and never hidden where it showed with an `if` ch
 - an `enum` in place of a `bool` flag or of an `Option` that means two things;
 - a newtype that only the checked way in can make, such as `file_io::StepError` and
   `file_io::PickedFiles`, taken by every function that needs the check done;
-- a core without I/O that the rest calls, so that its rule is tested on values.
+- a core without I/O that the rest calls, so that its rule is tested on values. New logic that
+  changes files decides as a pure function on values (a plan, as `job_decisions` does) and a
+  separate part carries it out;
+- an answer from the disk with "cannot tell" as a case of its own (`file_io::Look`,
+  `StepError`), never folded into yes or no.
 
 A test or a `source_rules` check that fails when new code opens the class again is the fix only
 where no type can hold the rule, and the commit says why. A check that reads the source as text
@@ -901,6 +908,12 @@ is slipped past by a spelling it does not know, and its gaps came back as findin
 after release. A class that such a check holds today moves into a type as structural work in a
 minor release, when its code is changed. The check goes only when the type closes every way
 around it that the check caught: write that way out and see that it no longer compiles.
+
+So the number of text checks goes down over time, never up: a new `source_rules` check, or a
+widening of one for a new rule, is asked for first (*What an agent decides, and what it asks*)
+with the reason no type, lint (`clippy.toml`, `#[must_use]`) or module privacy can hold the
+rule. A rule that names "the one place" for something is held by making the raw call private to
+that place's module where Rust allows it, rather than by a list of homes.
 
 A fix is right the first time when it closes every way in. Before the change, list each path
 that reaches the code it guards (its callers, the actions and `--remote` commands that end
@@ -1026,9 +1039,12 @@ It asks the maintainer before it:
   or `src/keys-1.0.txt`, raises a limit of the tests, changes `clippy.toml`, or adds an entry to
   a check's list of exceptions (`OUTSIDE`, a `source_rules` list, `#[allow(…)]`). A new
   exception that the rules allow carries its reason, said again in the commit message;
+- adds a new `source_rules` check or widens one to a new rule (*Fix the root*: a type, a lint
+  or module privacy comes first);
 - force-pushes, rewrites pushed history, or resets work it did not make;
 - adds a dependency, a setting, a command-line option or a `--remote` command, because each is
-  frozen once it is released;
+  frozen once it is released; its name is checked against the frozen file's names of the same
+  kind, so that one thing has one name before it is released (0.107 renamed six);
 - changes behaviour that follows Geeqie or that users rely on;
 - removes what it did not make: a branch, a worktree, or the build folders of other checkouts
   (`tools/check.sh --clean`, or a first check in a separate clone).
