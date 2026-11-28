@@ -103,7 +103,7 @@ where
     match code {
         0 => Ok(Some(results)),
         1 => Ok(None),
-        _ => Err(crate::untranslated!(
+        _ => Err(crate::tf!(
             "{interface}.{method} failed",
             interface = ShownText::untranslated(interface),
             method = ShownText::untranslated(method)

@@ -50,7 +50,8 @@ pub(crate) enum Piece<'a> {
 /// - `thousands`, `count`, `human_size`, `size_text` and `ShownText::number`, a number;
 /// - `ShownText::from_file_text_on_one_line` and `from_file_text`, a text read from a file;
 /// - `ShownText::untranslated`, a text that has no translation, such as "…" or a key's name,
-///   and `untranslated!`, an English cause of a failure with its values filled in;
+///   and `untranslated!`, a cause of a failure with no words of its own, or English words
+///   that code reads, with its values filled in;
 /// - `ShownText::of_error` and `of_message`, a library's error or a program's message, the
 ///   cause of a failure;
 /// - `ShownText::of`, a value as `tf!` fills a placeholder with it, and `keys_of`, keys;

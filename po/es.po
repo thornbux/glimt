@@ -4227,3 +4227,33 @@ msgstr "Se guardan en ~/.cache/glimt/lists: una carpeta abierta de nuevo muestra
 #, fuzzy
 msgid "Not a date: write 2024, 2024-06, 2024-06-15 or a range such as 2024-06..2024-08"
 msgstr "No es una fecha: escriba 2024, 2024-06, 2024-06-15 o un intervalo como 2024-06..2024-08"
+
+#: src/images/colour.rs
+#, fuzzy
+msgid "{named}: not an RGB colour profile"
+msgstr "{named}: no es un perfil de color RGB"
+
+#: src/images/decode.rs
+#, fuzzy
+msgid "page {page} is in a colour format Glimt cannot show"
+msgstr "la página {page} está en un formato de color que Glimt no puede mostrar"
+
+#: src/features/print.rs
+#, fuzzy
+msgid "lp (from CUPS): {e}"
+msgstr "lp (de CUPS): {e}"
+
+#: src/files/portal.rs
+#, fuzzy
+msgid "{interface}.{method} failed"
+msgstr "{interface}.{method}: error"
+
+#: src/files/external.rs
+#, fuzzy
+msgid "{program}: too much output"
+msgstr "{program}: demasiada salida"
+
+#: src/files/external.rs
+#, fuzzy
+msgid "{program} failed or did not end in time"
+msgstr "{program} falló o no terminó a tiempo"

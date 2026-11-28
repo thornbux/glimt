@@ -4251,3 +4251,33 @@ msgstr "Uloženy v ~/.cache/glimt/lists: znovu otevřená složka hned ukáže s
 #, fuzzy
 msgid "Not a date: write 2024, 2024-06, 2024-06-15 or a range such as 2024-06..2024-08"
 msgstr "Není datum: napište 2024, 2024-06, 2024-06-15 nebo rozsah jako 2024-06..2024-08"
+
+#: src/images/colour.rs
+#, fuzzy
+msgid "{named}: not an RGB colour profile"
+msgstr "{named}: není barevný profil RGB"
+
+#: src/images/decode.rs
+#, fuzzy
+msgid "page {page} is in a colour format Glimt cannot show"
+msgstr "stránka {page} je v barevném formátu, který Glimt neumí zobrazit"
+
+#: src/features/print.rs
+#, fuzzy
+msgid "lp (from CUPS): {e}"
+msgstr "lp (z CUPS): {e}"
+
+#: src/files/portal.rs
+#, fuzzy
+msgid "{interface}.{method} failed"
+msgstr "{interface}.{method} selhalo"
+
+#: src/files/external.rs
+#, fuzzy
+msgid "{program}: too much output"
+msgstr "{program}: příliš mnoho výstupu"
+
+#: src/files/external.rs
+#, fuzzy
+msgid "{program} failed or did not end in time"
+msgstr "{program} selhal nebo neskončil včas"

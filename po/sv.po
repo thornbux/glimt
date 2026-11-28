@@ -4227,3 +4227,33 @@ msgstr "Sparas i ~/.cache/glimt/lists: en mapp som öppnas igen visar listan fr�
 #, fuzzy
 msgid "Not a date: write 2024, 2024-06, 2024-06-15 or a range such as 2024-06..2024-08"
 msgstr "Inte ett datum: skriv 2024, 2024-06, 2024-06-15 eller ett intervall som 2024-06..2024-08"
+
+#: src/images/colour.rs
+#, fuzzy
+msgid "{named}: not an RGB colour profile"
+msgstr "{named}: inte en RGB-färgprofil"
+
+#: src/images/decode.rs
+#, fuzzy
+msgid "page {page} is in a colour format Glimt cannot show"
+msgstr "sida {page} är i ett färgformat som Glimt inte kan visa"
+
+#: src/features/print.rs
+#, fuzzy
+msgid "lp (from CUPS): {e}"
+msgstr "lp (från CUPS): {e}"
+
+#: src/files/portal.rs
+#, fuzzy
+msgid "{interface}.{method} failed"
+msgstr "{interface}.{method} misslyckades"
+
+#: src/files/external.rs
+#, fuzzy
+msgid "{program}: too much output"
+msgstr "{program}: för mycket utdata"
+
+#: src/files/external.rs
+#, fuzzy
+msgid "{program} failed or did not end in time"
+msgstr "{program} misslyckades eller blev inte klart i tid"

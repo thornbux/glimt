@@ -1039,7 +1039,7 @@ pub fn send(
         .stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::null())
         .spawn()
-        .map_err(|e| crate::untranslated!("lp (from CUPS): {e}", e))?;
+        .map_err(|e| crate::tf!("lp (from CUPS): {e}", e))?;
     // When a CUPS server does not answer, lp is ended after two minutes without progress, and
     // the print is told as failed, instead of the busy pointer for ever. A long print is not
     // ended, because the PDF is made while lp reads it, and each write lp takes feeds the watchdog.

@@ -4239,3 +4239,33 @@ msgstr "Lagra i ~/.cache/glimt/lists: ei mappe som blir opna igjen, viser lista 
 #, fuzzy
 msgid "Not a date: write 2024, 2024-06, 2024-06-15 or a range such as 2024-06..2024-08"
 msgstr "Ikkje ein dato: skriv 2024, 2024-06, 2024-06-15 eller eit tidsrom som 2024-06..2024-08"
+
+#: src/images/colour.rs
+#, fuzzy
+msgid "{named}: not an RGB colour profile"
+msgstr "{named}: ikkje ein RGB-fargeprofil"
+
+#: src/images/decode.rs
+#, fuzzy
+msgid "page {page} is in a colour format Glimt cannot show"
+msgstr "side {page} er i eit fargeformat Glimt ikkje kan visa"
+
+#: src/features/print.rs
+#, fuzzy
+msgid "lp (from CUPS): {e}"
+msgstr "lp (frå CUPS): {e}"
+
+#: src/files/portal.rs
+#, fuzzy
+msgid "{interface}.{method} failed"
+msgstr "{interface}.{method} feila"
+
+#: src/files/external.rs
+#, fuzzy
+msgid "{program}: too much output"
+msgstr "{program}: for mykje utdata"
+
+#: src/files/external.rs
+#, fuzzy
+msgid "{program} failed or did not end in time"
+msgstr "{program} feila eller vart ikkje ferdig i tide"

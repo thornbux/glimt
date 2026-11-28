@@ -4227,3 +4227,33 @@ msgstr "Liegen in ~/.cache/glimt/lists: Ein wieder geöffneter Ordner zeigt sofo
 #, fuzzy
 msgid "Not a date: write 2024, 2024-06, 2024-06-15 or a range such as 2024-06..2024-08"
 msgstr "Kein Datum: Schreiben Sie 2024, 2024-06, 2024-06-15 oder einen Zeitraum wie 2024-06..2024-08"
+
+#: src/images/colour.rs
+#, fuzzy
+msgid "{named}: not an RGB colour profile"
+msgstr "{named}: kein RGB-Farbprofil"
+
+#: src/images/decode.rs
+#, fuzzy
+msgid "page {page} is in a colour format Glimt cannot show"
+msgstr "Seite {page} ist in einem Farbformat, das Glimt nicht anzeigen kann"
+
+#: src/features/print.rs
+#, fuzzy
+msgid "lp (from CUPS): {e}"
+msgstr "lp (aus CUPS): {e}"
+
+#: src/files/portal.rs
+#, fuzzy
+msgid "{interface}.{method} failed"
+msgstr "{interface}.{method} fehlgeschlagen"
+
+#: src/files/external.rs
+#, fuzzy
+msgid "{program}: too much output"
+msgstr "{program}: zu viel Ausgabe"
+
+#: src/files/external.rs
+#, fuzzy
+msgid "{program} failed or did not end in time"
+msgstr "{program} fehlgeschlagen oder nicht rechtzeitig fertig geworden"

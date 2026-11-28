@@ -3407,3 +3407,27 @@ msgstr ""
 #: src/model/search.rs
 msgid "Not a date: write 2024, 2024-06, 2024-06-15 or a range such as 2024-06..2024-08"
 msgstr ""
+
+#: src/images/colour.rs
+msgid "{named}: not an RGB colour profile"
+msgstr ""
+
+#: src/images/decode.rs
+msgid "page {page} is in a colour format Glimt cannot show"
+msgstr ""
+
+#: src/features/print.rs
+msgid "lp (from CUPS): {e}"
+msgstr ""
+
+#: src/files/portal.rs
+msgid "{interface}.{method} failed"
+msgstr ""
+
+#: src/files/external.rs
+msgid "{program}: too much output"
+msgstr ""
+
+#: src/files/external.rs
+msgid "{program} failed or did not end in time"
+msgstr ""

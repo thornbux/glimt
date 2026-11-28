@@ -346,12 +346,12 @@ pub fn run_limited(
         .spawn()
         .map_err(|e| crate::untranslated!("{program}: {e}", program, e))?;
     let (out, err, ok) = output_of(&mut child, max, limit);
-    let out = out.ok_or_else(|| crate::untranslated!("{program}: too much output", program))?;
+    let out = out.ok_or_else(|| crate::tf!("{program}: too much output", program))?;
     match ok {
         true => Ok(out),
         false => Err(last_line(
             &err,
-            crate::untranslated!("{program} failed or did not end in time", program),
+            crate::tf!("{program} failed or did not end in time", program),
         )),
     }
 }

@@ -561,8 +561,11 @@ arm becomes a method.
   a `str`. A function whose error reaches the user returns its cause as a `ShownText`, never
   a `String`: a library's error through `ShownText::of_error`, a program's or a library's
   message through `of_message` (both write line breaks and marks of direction as escapes),
-  and an English cause that has no translation through `untranslated!`, which fills its
-  `{name}`s as `tf!` does and is for causes only, never for words of the interface. A file's
+  and a cause with no words of its own through `untranslated!` (a name or a program joined to
+  the system's or a library's error, `"{name}: {e}"`, or a command line to type), which fills
+  its `{name}`s as `tf!` does and is for causes only, never for words of the interface. A
+  cause with English words of its own is a `tf!`, unless code reads those words, as
+  `decode::failure_of` and `--remote`'s answers do, where it stays English. A file's
   or folder's name or path in it, or in a label, goes through
   `format::escaped_name` (or `App::name`, `file_io::shown_path`, which use it), which writes
   line breaks and marks of direction as escapes, so a planted name cannot add lines of its own

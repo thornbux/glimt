@@ -4227,3 +4227,33 @@ msgstr "Säilytetään kansiossa ~/.cache/glimt/lists: uudelleen avattu kansio n
 #, fuzzy
 msgid "Not a date: write 2024, 2024-06, 2024-06-15 or a range such as 2024-06..2024-08"
 msgstr "Ei päivämäärä: kirjoita 2024, 2024-06, 2024-06-15 tai väli, kuten 2024-06..2024-08"
+
+#: src/images/colour.rs
+#, fuzzy
+msgid "{named}: not an RGB colour profile"
+msgstr "{named}: ei RGB-väriprofiili"
+
+#: src/images/decode.rs
+#, fuzzy
+msgid "page {page} is in a colour format Glimt cannot show"
+msgstr "sivu {page} on väriformaatissa, jota Glimt ei osaa näyttää"
+
+#: src/features/print.rs
+#, fuzzy
+msgid "lp (from CUPS): {e}"
+msgstr "lp (CUPSista): {e}"
+
+#: src/files/portal.rs
+#, fuzzy
+msgid "{interface}.{method} failed"
+msgstr "{interface}.{method} epäonnistui"
+
+#: src/files/external.rs
+#, fuzzy
+msgid "{program}: too much output"
+msgstr "{program}: liikaa tulostetta"
+
+#: src/files/external.rs
+#, fuzzy
+msgid "{program} failed or did not end in time"
+msgstr "{program} epäonnistui tai ei päättynyt ajoissa"

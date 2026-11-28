@@ -403,7 +403,7 @@ pub fn rgb_profile(path: &str) -> Result<Option<moxcms::ColorProfile>, ShownText
     let profile = ColorProfile::new_from_slice(&bytes)
         .ok()
         .filter(|p| p.color_space == DataColorSpace::Rgb)
-        .ok_or_else(|| crate::untranslated!("{named}: not an RGB colour profile", named))?;
+        .ok_or_else(|| crate::tf!("{named}: not an RGB colour profile", named))?;
 
     Ok((!is_like_srgb(&profile)).then_some(profile))
 }

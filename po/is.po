@@ -4227,3 +4227,33 @@ msgstr "Geymdir í ~/.cache/glimt/lists: mappa sem er opnuð aftur sýnir strax 
 #, fuzzy
 msgid "Not a date: write 2024, 2024-06, 2024-06-15 or a range such as 2024-06..2024-08"
 msgstr "Ekki dagsetning: skrifaðu 2024, 2024-06, 2024-06-15 eða tímabil eins og 2024-06..2024-08"
+
+#: src/images/colour.rs
+#, fuzzy
+msgid "{named}: not an RGB colour profile"
+msgstr "{named}: ekki RGB-litasnið"
+
+#: src/images/decode.rs
+#, fuzzy
+msgid "page {page} is in a colour format Glimt cannot show"
+msgstr "síða {page} er á litasniði sem Glimt getur ekki sýnt"
+
+#: src/features/print.rs
+#, fuzzy
+msgid "lp (from CUPS): {e}"
+msgstr "lp (úr CUPS): {e}"
+
+#: src/files/portal.rs
+#, fuzzy
+msgid "{interface}.{method} failed"
+msgstr "{interface}.{method} mistókst"
+
+#: src/files/external.rs
+#, fuzzy
+msgid "{program}: too much output"
+msgstr "{program}: of mikið úttak"
+
+#: src/files/external.rs
+#, fuzzy
+msgid "{program} failed or did not end in time"
+msgstr "{program} mistókst eða lauk ekki í tæka tíð"

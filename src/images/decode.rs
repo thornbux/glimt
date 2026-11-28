@@ -912,7 +912,7 @@ pub fn tiff_page<'a>(file: impl ImageBytes<'a>, page: usize) -> Result<Page, Sho
         _ => None,
     };
     let img = img.ok_or_else(|| {
-        crate::untranslated!(
+        crate::tf!(
             "page {page} is in a colour format Glimt cannot show",
             page = page + 1
         )
