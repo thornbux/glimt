@@ -14,8 +14,9 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
-- `--remote … --wait` sent right after a start waits until the marks and collections have
-  followed a Move that a kill cut short, and until the title shows the window's ID. The plans
+- `--remote … --wait` sent right after a start waits until the jobs that a kill cut short are
+  put right (the marks and collections follow a Move or a folder renamed, and the marks of the
+  files deleted are forgotten), and until the title shows the window's ID. The plans
   of a Rename Many cut short are asked about at once, also while the window waits for no
   input.
 
