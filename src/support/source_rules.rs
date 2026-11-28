@@ -7020,7 +7020,7 @@ fn every_release_in_the_changelog_has_its_link() {
 /// that it does not sync: its caller does, once for the folder of all its moves. A copy
 /// (`put_file(…, Transfer::Copy)`) is not a rename. Copies go through `put_file`, which syncs
 /// before a move to another disk removes the source, and never through `std::fs::copy`. Clippy
-/// refuses that too, but an allow would let it pass there.
+/// refuses that, so a new one needs an allow and its row in `ALLOWED_RAW_CALLS`.
 #[test]
 fn renames_that_later_steps_count_on_are_synced() {
     const STANDING_ALONE: &[(&str, &str)] = &[
@@ -7047,11 +7047,9 @@ fn renames_that_later_steps_count_on_are_synced() {
             ));
         }
     }
-    wrong.extend(outside_their_homes(&[("fs::copy(", &[])]));
     assert!(
         wrong.is_empty(),
-        "a rename without its folder synced (file_io::sync_folder_of), or a copy outside \
-         put_file:\n{}",
+        "a rename without its folder synced (file_io::sync_folder_of):\n{}",
         wrong.join("\n")
     );
 }
