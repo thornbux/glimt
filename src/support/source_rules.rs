@@ -8807,14 +8807,15 @@ fn renames_in(text: &str) -> Vec<(String, bool)> {
     let end = tests_start(&lines);
     let mut found = Vec::new();
     let mut function = String::new();
-    let (mut renames, mut synced) = (false, false);
+    // Whether the function renames, syncs, takes a rename into a batch, and ends a batch.
+    let (mut renames, mut synced, mut batches, mut ends_batch) = (false, false, false, false);
     for line in lines[..end].iter().map(String::as_str).chain(["fn end"]) {
         if let Some(name) = function_name(line) {
             if renames {
-                found.push((function, synced));
+                found.push((function, synced && (!batches || ends_batch)));
             }
             function = name.to_owned();
-            (renames, synced) = (false, false);
+            (renames, synced, batches, ends_batch) = (false, false, false, false);
             continue;
         }
         let calls = ["rename_never_over(", "fs::rename(", "rename_noreplace("];
@@ -8824,7 +8825,8 @@ fn renames_in(text: &str) -> Vec<(String, bool)> {
             (moves.iter()).any(|call| line.contains(call) && !copies_by_its_flag(line, call));
         // `renamed.sync_folder_of(` is found by its name too, and a `Renamed` taken into a
         // batch (`pending.add(`) or said to stand alone (`stands_alone(`) is synced or needs no
-        // sync, for the reason its call names.
+        // sync, for the reason its call names. A batch counts as synced only in a function that
+        // also ends it (`into_syncs(`), as Rust lets a `PendingSync` be dropped unsynced.
         let syncs = [
             "sync_folder_of(",
             "sync_folder(",
@@ -8834,6 +8836,8 @@ fn renames_in(text: &str) -> Vec<(String, bool)> {
             "stands_alone(",
         ];
         synced |= syncs.iter().any(|call| line.contains(call));
+        batches |= line.contains("pending.add");
+        ends_batch |= line.contains("into_syncs(");
     }
     found
 }
@@ -8841,7 +8845,7 @@ fn renames_in(text: &str) -> Vec<(String, bool)> {
 /// The check above finds a rename by any of the three calls, and a move through `put_file`,
 /// and sees it synced by each way, also a `Renamed` taken into a batch or said to stand alone.
 /// A write without its folder synced is not, nor is a copy, nor a batch made and never given
-/// the rename.
+/// the rename, nor a batch given the rename and never ended with `into_syncs`.
 #[test]
 fn finds_a_rename_without_its_folder_synced() {
     let text = "fn a() {\n    rename_never_over(x, y)?;\n}\nfn b() {\n    std::fs::rename(x, y)?;\n\
@@ -8851,9 +8855,11 @@ fn finds_a_rename_without_its_folder_synced() {
         fn g() {\n    std::fs::rename(x, y)?;\n    sync_folder(z)?;\n}\n\
         fn h() {\n    put_file(x, y, transfer)\n}\n\
         fn i() {\n    put_file_until_stopped(x, y, Transfer::Copy, &stop)\n}\n\
-        fn j() {\n    pending.add(rename_never_over(x, y)?);\n}\n\
+        fn j() {\n    pending.add(rename_never_over(x, y)?);\n    \
+        pending.into_syncs().sync_folder(z)?;\n}\n\
         fn k() {\n    rename_never_over(x, y)?.stands_alone(StandsAlone::Copy);\n}\n\
-        fn l() {\n    let p = PendingSync::new();\n    rename_never_over(x, y)?;\n}\n";
+        fn l() {\n    let p = PendingSync::new();\n    rename_never_over(x, y)?;\n}\n\
+        fn m() {\n    pending.add(rename_never_over(x, y)?);\n}\n";
     let found = renames_in(text);
     let names: Vec<(&str, bool)> = found.iter().map(|(f, s)| (f.as_str(), *s)).collect();
     assert_eq!(
@@ -8868,7 +8874,8 @@ fn finds_a_rename_without_its_folder_synced() {
             ("h", false),
             ("j", true),
             ("k", true),
-            ("l", false)
+            ("l", false),
+            ("m", false)
         ]
     );
 }

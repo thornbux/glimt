@@ -1249,6 +1249,10 @@ pub(crate) enum StandsAlone {
 
 /// The renames of a batch, whose folder is synced once for all of them where the batch is synced
 /// today, as a sync for each file would make a move of many small files to a USB stick slow.
+/// `into_syncs` takes the batch, so no rename is added after its folders are synced. Rust cannot
+/// refuse a batch that is dropped without `into_syncs`, so
+/// `source_rules::renames_that_later_steps_count_on_are_synced` holds that.
+#[must_use = "a batch of renames is synced with its folders (into_syncs)"]
 pub(crate) struct PendingSync(());
 
 impl PendingSync {
@@ -1271,6 +1275,19 @@ impl PendingSync {
         }
     }
 
+    /// Ends the batch, whose folders are then synced through the `FolderSyncs` it returns.
+    pub(crate) fn into_syncs(self) -> FolderSyncs {
+        let PendingSync(()) = self;
+        FolderSyncs(())
+    }
+}
+
+/// The syncs of the folders of a batch of renames that has ended (`PendingSync::into_syncs`).
+/// A batch with several folders syncs each of them through it.
+#[must_use = "the folders of a batch of renames are synced (sync_folder_of, sync_folder)"]
+pub(crate) struct FolderSyncs(());
+
+impl FolderSyncs {
     /// Syncs the folder of `path`, as `file_io::sync_folder_of` does.
     pub(crate) fn sync_folder_of(&self, path: &Path) -> std::io::Result<()> {
         sync_folder_of(path)

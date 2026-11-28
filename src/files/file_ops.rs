@@ -3664,7 +3664,7 @@ fn delete_for_good(
         // leaves a sidecar at the name of a photo that is gone.
         if !aside.is_empty()
             && all_aside.is_ok()
-            && let Err(e) = pending.sync_folder_of(p)
+            && let Err(e) = pending.into_syncs().sync_folder_of(p)
         {
             all_aside = Err((p.clone(), e));
         }
@@ -3691,6 +3691,8 @@ fn delete_for_good(
                 log.keep_log_for_a_later_start();
             }
             let has_any_aside = !aside.is_empty();
+            // The renames back, a batch of their own after the sidecars put aside.
+            let mut pending = PendingSync::new();
             for (side, hidden) in aside.into_iter().rev() {
                 let back = rename_never_over(Checked::own(&hidden), &side);
                 if let Err(e) = back.map(|renamed| pending.add(renamed)) {
@@ -3706,7 +3708,7 @@ fn delete_for_good(
             }
             // The renames back are made lasting before the job ends and its log goes, as the
             // log may be on another disk, whose removal could reach it before them.
-            if has_any_aside && let Err(e) = pending.sync_folder_of(p) {
+            if has_any_aside && let Err(e) = pending.into_syncs().sync_folder_of(p) {
                 failed(p, e);
             }
             leaving.remove(p);
@@ -4606,7 +4608,7 @@ fn put_files(
     // pulled out the file and its marks must not be under different names.
     if transfer == Transfer::Move
         && !put.is_empty()
-        && let Err(e) = pending.sync_folder(dest)
+        && let Err(e) = pending.into_syncs().sync_folder(dest)
     {
         errors.push(tf!("{name}: {e}", name = escaped_name(dest), e));
     }
@@ -4727,8 +4729,9 @@ fn move_back(pairs: Vec<Moved>, mut move_log: Option<&mut journal::MoveLog>) -> 
         .iter()
         .filter_map(|(_, before)| before.parent())
         .collect();
+    let syncs = pending.into_syncs();
     for folder in folders {
-        if let Err(e) = pending.sync_folder(folder) {
+        if let Err(e) = syncs.sync_folder(folder) {
             errors.push(tf!("{name}: {e}", name = escaped_name(folder), e));
         }
     }

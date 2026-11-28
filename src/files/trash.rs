@@ -415,10 +415,11 @@ fn put_back(
     // .trashinfo, where no trash view lists it and Undo cannot find it. A folder the disk did
     // not take keeps its files' .trashinfo, which is harmless beside a file that came back.
     let mut synced: HashMap<&Path, bool> = HashMap::new();
+    let syncs = pending.into_syncs();
     for t in &renamed {
         let folder = t.from.parent().unwrap_or(Path::new("."));
         let is_on_disk = *synced.entry(folder).or_insert_with(|| {
-            let result = pending.sync_folder_of(&t.from);
+            let result = syncs.sync_folder_of(&t.from);
             if let Err(e) = &result {
                 error.get_or_insert(crate::tf!("{name}: {e}", name = shown_path(folder), e));
             }
