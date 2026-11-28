@@ -665,14 +665,15 @@ arm becomes a method.
     `put_file` (never `std::fs::copy`). Each of these returns a `#[must_use] file_io::Renamed`,
     which is handed to its folder's sync. A rename that a later step counts on (an unlink, a
     plan removed) is first made lasting with `renamed.sync_folder_of`, which syncs its folder,
-    or taken into a `file_io::PendingSync` (`pending.add`), whose `into_syncs` syncs the folder
-    of a batch once. A rename that nothing after it counts on says so in the code, with
+    or taken into a `file_io::PendingSync` (`pending.add`), whose `into_syncs` gives the
+    `FolderSyncs` that syncs each folder of the batch once. A rename that nothing after it counts on says so in the code, with
     `renamed.stands_alone(StandsAlone::…)` and its reason. `write_beside` and `put_file`'s move
     to another disk sync themselves; a plain copy and a thumbnail
     (`write_beside_without_folder_sync`) do not, as nothing counts on them.
     `source_rules::renames_that_later_steps_count_on_are_synced` holds what the type cannot (a
-    `Renamed` dropped with `let _ =`, a batch never synced) and lists the ways that hand their
-    `Renamed` to their callers. A name is never removed on the belief that another name still
+    `Renamed` dropped with `let _ =`, a batch never ended with `into_syncs`) and lists what
+    stands alone outside the type: the ways that hand their `Renamed` to their callers, and the
+    thumbnail's raw rename. A name is never removed on the belief that another name still
     holds the file, as a share that lost its answer still shows a removed name from its cache:
     a step that failed is undone unless `file_io::may_have_been_done` says it may have been done, a
     name linked by `rename_never_over` is taken back only when `unlink_was_refused` says the
