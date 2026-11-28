@@ -6475,8 +6475,10 @@ fn renames_that_later_steps_count_on_are_synced() {
 /// left. So a file is linked under a second name only by `rename_never_over`, whose
 /// `unlink_linked` takes the new name back only when the unlink surely removed nothing
 /// (`unlink_was_refused`). And a second name of a file is removed only after
-/// `same_file_by_opening`, never after `same_file`, a look. Glimt's own socket is linked too,
-/// by `link_socket`, and is no user's file.
+/// `same_file_by_opening`, never after `same_file`, a look. `save::SameFile`, which only
+/// `same_file_by_opening` makes, removes it (`remove_second_name`). This check stays for a raw
+/// removal under an `#[allow]` after `same_file`, which the type cannot stop. Glimt's own
+/// socket is linked too, by `link_socket`, and is no user's file.
 #[test]
 fn no_name_is_removed_on_a_cached_look() {
     let mut wrong = outside_their_homes(&[(
@@ -7838,9 +7840,11 @@ fn test_only_files(sources: &[(String, String)]) -> Vec<String> {
 fn destructive_acts_in(text: &str) -> Vec<(String, bool)> {
     // `replace_name` and a raw `fs::rename` replace a file as `replace_name_with` does, so a
     // caller that hands them a user's path is an act too. `trash::trash` is found by its name
-    // alone, however it is imported (`calls_by_name`).
-    const ACTS: [&str; 11] = [
+    // alone, however it is imported (`calls_by_name`). `remove_second_name` removes a name
+    // that `same_file_by_opening` proved a second name of a file, so its caller checks.
+    const ACTS: [&str; 12] = [
         "remove_file(",
+        "remove_second_name(",
         "remove_dir_all(",
         "put_file_until_stopped(",
         "rename_files(",

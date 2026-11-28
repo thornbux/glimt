@@ -1419,7 +1419,7 @@ pub(crate) fn rename_never_over(from: &Path, to: &Path) -> Result<(), StepError>
             // answers whether a LINK sent again was the one that made the name.
             Err(e)
                 if e.kind() == AlreadyExists
-                    && crate::images::save::same_file_by_opening(from, to) =>
+                    && crate::images::save::same_file_by_opening(from, to).is_some() =>
             {
                 unlink_linked(from, to)
             }

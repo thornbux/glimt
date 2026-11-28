@@ -298,6 +298,24 @@ impl SharedMetadata {
     }
 }
 
+/// The proof that two names are one file, as opening each name found
+/// (`same_file_by_opening`), which alone makes one. A second name of a file is removed only
+/// through it (`remove_second_name`), so that no name goes on a look that a share may answer
+/// from its cache.
+#[must_use]
+pub(crate) struct SameFile<'a> {
+    /// The name to remove, a second name of the file that stays at the other name.
+    second: &'a Path,
+}
+
+impl SameFile<'_> {
+    /// Removes the second name of the file, which stays under the other name.
+    pub(crate) fn remove_second_name(self) -> std::io::Result<()> {
+        #[allow(clippy::disallowed_methods)] // a second name of the same file, opened as one
+        std::fs::remove_file(self.second)
+    }
+}
+
 /// Saves the view's rotation in a PNG or WebP, which have no orientation field to set. The
 /// pixels are turned, and the file is written again with its ICC profile, EXIF block and XMP
 /// (keywords, comment, and alt text other programs wrote into it). PNG and lossless WebP keep
@@ -1153,12 +1171,14 @@ fn look_in_same_file(p: &Path) -> std::io::Result<std::fs::Metadata> {
 /// rather than looking it up. On a share, a look may be answered from the cache, which still
 /// shows a name that the server removed when its answer was lost. An open asks the server
 /// (NFS's close-to-open, SMB, SFTP). So a name may be removed as a second name of a file only
-/// when this says so, and a name that cannot be opened counts as not there.
-pub(crate) fn same_file_by_opening(a: &Path, b: &Path) -> bool {
-    match (opened(a), opened(b)) {
-        (Some(x), Some(y)) => same_named(x, y),
-        _ => false,
-    }
+/// when this says so, and a name that cannot be opened counts as not there. Returns the proof
+/// that `second` is a second name of the file at `kept`, which removes it, or `None` when they
+/// are not one file or either cannot be opened.
+pub(crate) fn same_file_by_opening<'a>(kept: &Path, second: &'a Path) -> Option<SameFile<'a>> {
+    let (Some(x), Some(y)) = (opened(kept), opened(second)) else {
+        return None;
+    };
+    same_named(x, y).then_some(SameFile { second })
 }
 
 /// Opens the file at `p` and returns its key and its (size, modification time in seconds and

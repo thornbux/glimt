@@ -1460,7 +1460,7 @@ fn give_back_from_hiding(photo: &Path, side: &Path, hidden: &Path) -> bool {
     let given_back = match rename_never_over(hidden, side) {
         Ok(()) => sync_folder_of(side),
         // A second name of the sidecar, which `rename_step` takes away as Rename Many's does.
-        Err(e) if e.is_name_taken() && same_file_by_opening(hidden, side) => {
+        Err(e) if e.is_name_taken() && same_file_by_opening(hidden, side).is_some() => {
             rename_step(hidden, side).map_err(std::io::Error::from)
         }
         Err(e) if e.is_name_taken() => {
@@ -2166,9 +2166,8 @@ pub fn cut_short_plans(dir: &Path) -> Vec<CutShort> {
 /// old name away. This is the one way a step is done, whether as Rename Many runs, as it is
 /// undone, or as it is put right at the next start.
 pub fn rename_step(a: &Path, b: &Path) -> Result<(), crate::files::file_io::StepError> {
-    if same_file_by_opening(a, b) {
-        #[allow(clippy::disallowed_methods)] // a second name of the same file
-        let removed = std::fs::remove_file(a);
+    if let Some(same) = same_file_by_opening(b, a) {
+        let removed = same.remove_second_name();
         return removed.map_err(|e| crate::files::file_io::StepError::new(e, a, b));
     }
     crate::files::file_io::put_file(a, b, crate::files::file_io::Transfer::Move)
@@ -2441,11 +2440,10 @@ pub fn repair_cut_short(
     // undone.
     // A remove that failed, also one that may have been done, only leaves the step uncounted:
     // the file stays at `a`, under one or two names, so its error is not needed.
-    #[allow(clippy::disallowed_methods)] // a second name of the same file
     if undo_them
         && let Some((a, b)) = done.and_then(|d| moves.get(d))
-        && same_file_by_opening(a, b)
-        && let Ok(()) = std::fs::remove_file(b)
+        && let Some(same) = same_file_by_opening(a, b)
+        && let Ok(()) = same.remove_second_name()
     {
         first = 1;
     }
