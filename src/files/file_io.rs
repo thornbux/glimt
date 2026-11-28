@@ -1225,7 +1225,10 @@ pub(crate) enum StandsAlone {
     /// A file put into the trash by hand on its own disk, whose .trashinfo is synced with the
     /// batch's.
     IntoTheTrash,
-    /// A sidecar that followed its file, whose caller syncs the folder of the batch.
+    /// A sidecar that followed its file (`xmp::follow`). A Move and its Undo sync the folder of
+    /// the batch after it (`put_files`, `move_back`). The start's repair of a Move cut short
+    /// (`journal::sidecars_follow_the_files_that_went`) syncs no folder before the move log
+    /// goes, as in 0.108 (issue #337).
     SidecarAfterItsFile,
     /// A collection renamed: one step, after which nothing counts on the new name.
     CollectionRenamed,
@@ -1234,7 +1237,9 @@ pub(crate) enum StandsAlone {
     /// A step of Rename Many, or one finished or repaired after a lost answer
     /// (`journal::finish_step`, `repair_step`, `unplanned_sidecar_follows`), whose caller syncs
     /// the folders of all its steps after them: `journal::sync_folders` for a plan, the trash's
-    /// put back for each folder, a move for its batch.
+    /// put back for each folder, a move for its batch. A sidecar finished beside a file that
+    /// went back (`file_ops::sidecar_where_the_file_is` with `FileIs::Back`) is in a folder that
+    /// neither a Move nor its Undo syncs, so nothing syncs it, as in 0.108 (issue #337).
     SyncedByItsCaller,
     /// A step whose file was under both names, finished by taking the old one away
     /// (`Renamed::by_removing_second_name`), so the file stays at the name it had.

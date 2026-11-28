@@ -652,19 +652,29 @@ arm becomes a method.
   - change a file the user picked in the list (its sidecar, marks, a delete, a rename, a
     tool) only through a `file_io::ListedFile` (`App::listed_file`), checked with
     `ListedFile::check` right before the change, in the thread that makes it, so that a name
-    another window or program has given another file since the listing is left alone. A
-    `ListedFile` of an entry no listing has checked yet (a saved list's row, a collection's
-    entry, `ListedAs::UncheckedEntry`) passes no check. An edit takes its file from the list
-    when it is saved, never a judgement made when it was read;
+    another window or program has given another file since the listing is left alone.
+    `ListedFile::new` takes a `list::ListedIdentity`, which only the listing makes
+    (`List::listed_identity`). An edit of the info panel is saved through
+    `ListedFile::read_for_an_edit`, with the `file_io::IdentityRead` that its read looked up
+    before the read. A file that no list knows (a Lightroom catalog's photo, a file an Undo put
+    back) is given by its path alone only through `ListedFile::not_from_the_list`, which names
+    its reason (`Unlisted`). A `ListedFile` of an entry no listing has checked yet (a saved
+    list's row, a collection's entry, `ListedAs::UncheckedEntry`) passes no check. An edit takes
+    its file from the list when it is saved, never a judgement made when it was read;
   - rename with `file_io::rename_never_over` (never over a file), and move or copy with
-    `put_file` (never `std::fs::copy`). A rename that a later step counts on (an unlink,
-    a plan removed) is first made lasting with `sync_folder_of`, which syncs its folder.
-    `write_beside` and `put_file`'s move to another disk do this themselves; a plain copy
-    and a thumbnail (`write_beside_without_folder_sync`) do not, as nothing counts on them, and
-    `source_rules::renames_that_later_steps_count_on_are_synced` lists the renames that
-    stand alone. A name is never removed on the belief that another name still holds the
-    file, as a share that lost its answer still shows a removed name from its cache: a step
-    that failed is undone unless `file_io::may_have_been_done` says it may have been done, a
+    `put_file` (never `std::fs::copy`). Each of these returns a `#[must_use] file_io::Renamed`,
+    which is handed to its folder's sync. A rename that a later step counts on (an unlink, a
+    plan removed) is first made lasting with `renamed.sync_folder_of`, which syncs its folder,
+    or taken into a `file_io::PendingSync` (`pending.add`), whose `into_syncs` syncs the folder
+    of a batch once. A rename that nothing after it counts on says so in the code, with
+    `renamed.stands_alone(StandsAlone::…)` and its reason. `write_beside` and `put_file`'s move
+    to another disk sync themselves; a plain copy and a thumbnail
+    (`write_beside_without_folder_sync`) do not, as nothing counts on them.
+    `source_rules::renames_that_later_steps_count_on_are_synced` holds what the type cannot (a
+    `Renamed` dropped with `let _ =`, a batch never synced) and lists the ways that hand their
+    `Renamed` to their callers. A name is never removed on the belief that another name still
+    holds the file, as a share that lost its answer still shows a removed name from its cache:
+    a step that failed is undone unless `file_io::may_have_been_done` says it may have been done, a
     name linked by `rename_never_over` is taken back only when `unlink_was_refused` says the
     unlink surely removed nothing (an unknown error keeps both names), and a second name goes
     only through the `save::SameFile` that `save::same_file_by_opening` returns
@@ -896,10 +906,12 @@ state cannot be written at all, and never hidden where it showed with an `if` ch
 - an `enum` in place of a `bool` flag or of an `Option` that means two things;
 - a newtype that only the checked way in can make, such as `file_io::StepError` and
   `file_io::PickedFiles`, taken by every function that needs the check done;
-- a proof that only the look makes, taken by the act it allows: `file_io::Checked` (each act
-  on a user's file), `save::SameFile` (a second name removed), the `#[must_use]`
-  `file_io::Renamed` (a rename handed to its folder's sync) and `list::ListedIdentity` (a file
-  picked in the list);
+- a proof that only the step it stands for makes, taken by the act it allows:
+  `file_io::Checked`, made by the look at the file or by a maker that names its reason (each
+  act on a user's file),
+  `save::SameFile`, made by the look that opens both names (a second name removed), the
+  `#[must_use]` `file_io::Renamed`, made by the rename (handed to its folder's sync), and
+  `list::ListedIdentity`, made by the listing (a file picked in the list);
 - a core without I/O that the rest calls, so that its rule is tested on values. New logic that
   changes files decides as a pure function on values (a plan, as `job_decisions` does) and a
   separate part carries it out;

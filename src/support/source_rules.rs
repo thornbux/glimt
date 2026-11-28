@@ -6429,14 +6429,14 @@ fn every_release_in_the_changelog_has_its_link() {
 /// `#[must_use] file_io::Renamed`, which is synced (`renamed.sync_folder_of`), taken into a
 /// batch whose folder is synced once (`pending.add`, `PendingSync`), or said to stand alone with
 /// the reason in code (`stands_alone(StandsAlone::…)`). The type stops a rename's result left
-/// unused as a statement, but `let _ =` or a pattern that drops it still compiles, so this check
-/// stays, and lists the three ways that hand their `Renamed` to their callers. A move through
-/// `put_file` counts as a rename here, because its move on one disk is a rename that it does
-/// not sync: its caller does,
-/// once for the folder of all its moves. A copy (`put_file(…, Transfer::Copy)`) is not a
-/// rename. Copies go through `put_file`, which syncs before a move to another disk removes the
-/// source, and never through `std::fs::copy`. Clippy refuses that too, but an allow would let
-/// it pass there.
+/// unused as a statement, but `let _ =` or a pattern that drops it still compiles, and so does a
+/// batch dropped without `into_syncs`, which this check finds in the function that fills it. So
+/// this check stays, and lists the three ways that hand their `Renamed` to their callers. A
+/// move through `put_file` counts as a rename here, because its move on one disk is a rename
+/// that it does not sync: its caller does, once for the folder of all its moves. A copy
+/// (`put_file(…, Transfer::Copy)`) is not a rename. Copies go through `put_file`, which syncs
+/// before a move to another disk removes the source, and never through `std::fs::copy`. Clippy
+/// refuses that too, but an allow would let it pass there.
 #[test]
 fn renames_that_later_steps_count_on_are_synced() {
     const STANDING_ALONE: &[(&str, &str)] = &[
