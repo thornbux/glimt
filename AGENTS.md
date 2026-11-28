@@ -896,6 +896,10 @@ state cannot be written at all, and never hidden where it showed with an `if` ch
 - an `enum` in place of a `bool` flag or of an `Option` that means two things;
 - a newtype that only the checked way in can make, such as `file_io::StepError` and
   `file_io::PickedFiles`, taken by every function that needs the check done;
+- a proof that only the look makes, taken by the act it allows: `file_io::Checked` (each act
+  on a user's file), `save::SameFile` (a second name removed), the `#[must_use]`
+  `file_io::Renamed` (a rename handed to its folder's sync) and `list::ListedIdentity` (a file
+  picked in the list);
 - a core without I/O that the rest calls, so that its rule is tested on values. New logic that
   changes files decides as a pure function on values (a plan, as `job_decisions` does) and a
   separate part carries it out;
