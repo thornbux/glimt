@@ -751,7 +751,11 @@ arm becomes a method.
 
   `clippy.toml` has the whole list, each call with the way to use instead. A place that must do
   otherwise gets `#[allow(clippy::disallowed_methods)]` on the narrowest statement or function,
-  with its reason on the same line or the next.
+  with its reason on the same line or the next, and a row in `source_rules::ALLOWED_RAW_CALLS`
+  that names its function and gives the same reason. There is one row for each such allow
+  outside the tests, and `raw_calls_are_allowed_only_where_listed` fails on an allow without its
+  row, also in a function that is listed already. A new row is a new exception, which the
+  maintainer approves (*What an agent decides, and what it asks*).
 - **A shortcut with a known limit** (work in the UI thread, a whole file rewritten) gets a
   comment `shortcut: <the limit>; <when to do more>`, so the next reader knows it was chosen.
   A change to the code it names rewrites or removes it, so that it never names a limit that is
@@ -768,7 +772,11 @@ lines, or behind a `cfg_attr` that holds outside the tests. Every line of `[lint
 forbid, at any priority, and no `.cargo/config`, workflow or script of the tools lowers them with
 a flag (`-A`, `-W`, `--cap-lints`). Every build unwinds a panic: a `panic` setting other than
 unwind, which `cargo test` would not notice, fails too, as `catch_panic` catches nothing in a
-build that aborts. The tests may unwrap (main.rs allows it for them).
+build that aborts. The tests may unwrap (main.rs allows it for them). Every
+`#[allow(clippy::disallowed_methods)]` outside the tests, in any spelling (`expect`, an inner
+`#![…]`, beside other lints, in a `cfg_attr` that holds outside the tests, split over lines),
+stands in a function that `source_rules::ALLOWED_RAW_CALLS` lists, with one row for each allow
+and the reason it must make the raw call (`source_rules::raw_calls_are_allowed_only_where_listed`).
 
 - **A failure is told, never swallowed.** A failed write of the user's data or of Glimt's own
   files goes to `file_io::save_failed`, which prints it and shows it once in the window. The
@@ -1057,7 +1065,8 @@ It asks the maintainer before it:
 - decides or changes a limit (*Limits that are decided, not chased*);
 - weakens a check: removes or loosens an assertion, takes a line out of `src/frozen-1.0.txt`
   or `src/keys-1.0.txt`, raises a limit of the tests, changes `clippy.toml`, or adds an entry to
-  a check's list of exceptions (`OUTSIDE`, a `source_rules` list, `#[allow(…)]`). A new
+  a check's list of exceptions (`OUTSIDE`, a `source_rules` list, `#[allow(…)]`, a row of
+  `ALLOWED_RAW_CALLS`, which every new `#[allow(clippy::disallowed_methods)]` needs). A new
   exception that the rules allow carries its reason, said again in the commit message;
 - adds a new `source_rules` check or widens one to a new rule (*Fix the root*: a type, a lint
   or module privacy comes first);

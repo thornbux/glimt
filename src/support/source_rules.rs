@@ -1261,6 +1261,540 @@ const CHANGING_METHODS: &[&str] = &[
     "truncate",
 ];
 
+/// The functions of the crate that may make one of the raw calls clippy.toml refuses, each as
+/// (file, function, why it must make the raw call), with one row for each
+/// `#[allow(clippy::disallowed_methods)]` in it outside the tests. The reason is the comment on
+/// that allow. `raw_calls_are_allowed_only_where_listed` fails on an allow that no row stands
+/// for, also in a function listed here, so a new one needs a new row, and a new row is an
+/// exception that the maintainer approves (AGENTS.md *What an agent decides, and what it asks*).
+const ALLOWED_RAW_CALLS: &[(&str, &str, &str)] = &[
+    ("features/print.rs", "send", "under the Watchdog above"),
+    (
+        "features/remote.rs",
+        "bind_socket",
+        "Glimt's own: a socket left by a Glimt gone",
+    ),
+    (
+        "features/remote.rs",
+        "move_socket",
+        "Glimt's own: its socket, linked anew",
+    ),
+    (
+        "features/remote.rs",
+        "link_socket",
+        "a link to Glimt's own socket, never over a file",
+    ),
+    (
+        "features/remote.rs",
+        "link_socket",
+        "Glimt's own: a socket left by a Glimt gone",
+    ),
+    (
+        "features/remote.rs",
+        "link_socket",
+        "a link to Glimt's own socket, never over a file",
+    ),
+    ("features/remote.rs", "close", "Glimt's own: its socket"),
+    (
+        "features/tools.rs",
+        "run",
+        "the user's own program, which may take long",
+    ),
+    (
+        "files/external.rs",
+        "counted_output_of",
+        "under the Watchdog above",
+    ),
+    (
+        "files/external.rs",
+        "gio_mount",
+        "waits for gio under its Watchdog, answering its prompts",
+    ),
+    (
+        "files/external.rs",
+        "wait_telling",
+        "the user's own program, which may take long",
+    ),
+    (
+        "files/external.rs",
+        "open_url",
+        "The browser may stay open, so it is waited for in its own thread.",
+    ),
+    (
+        "files/external.rs",
+        "command",
+        "one of the two places a program is named to run",
+    ),
+    (
+        "files/file_io.rs",
+        "look",
+        "the one raw look, which look_at and look_through wrap",
+    ),
+    (
+        "files/file_io.rs",
+        "rename_never_over",
+        "its last fallback, a rename after looking",
+    ),
+    (
+        "files/file_io.rs",
+        "unlink_linked",
+        "the new name, taken back",
+    ),
+    (
+        "files/file_io.rs",
+        "unlink",
+        "the old name, linked or copied at its new one",
+    ),
+    (
+        "files/file_io.rs",
+        "sync_folder_or_its_file_system",
+        "a folder, opened only to sync it",
+    ),
+    (
+        "files/file_io.rs",
+        "remove_checked",
+        "the one delete of a user's file, looked at right before",
+    ),
+    (
+        "files/file_io.rs",
+        "put_file_until_stopped",
+        "a copy's hidden part, made new",
+    ),
+    (
+        "files/file_io.rs",
+        "put_file_until_stopped",
+        "the copy's time, as mv keeps it",
+    ),
+    (
+        "files/file_io.rs",
+        "put_file_until_stopped",
+        "the copy's hidden part",
+    ),
+    (
+        "files/file_io.rs",
+        "edit_shared",
+        "the one place, with collections::edit and rename",
+    ),
+    ("files/file_io.rs", "remove_shared", "as edit_shared"),
+    (
+        "files/file_io.rs",
+        "remove_own",
+        "the one way Glimt's own files are removed",
+    ),
+    (
+        "files/file_io.rs",
+        "open_to_lock",
+        "a file to lock, never truncated and never a link",
+    ),
+    (
+        "files/file_io.rs",
+        "open_folder_not_through_link",
+        "a folder, never through a link",
+    ),
+    (
+        "files/file_io.rs",
+        "replace_name_with",
+        "replaces on purpose, the name and never a link's target",
+    ),
+    (
+        "files/file_io.rs",
+        "replace",
+        "replaces on purpose: the one writer of a file again",
+    ),
+    (
+        "files/file_io.rs",
+        "write_beside_without_sync_for",
+        "Glimt's own: the temporary file, not finished",
+    ),
+    (
+        "files/file_io.rs",
+        "create_temp_beside",
+        "the one way a new file is made, under its temporary name",
+    ),
+    (
+        "files/job_log.rs",
+        "start",
+        "Glimt's own: a new log to a name no file has",
+    ),
+    (
+        "files/journal.rs",
+        "keep_time",
+        "a delete log's own file, which keeps its delete's time",
+    ),
+    (
+        "files/journal.rs",
+        "sidecars_back_from_hiding",
+        "Glimt's own: put aside, of a photo deleted",
+    ),
+    (
+        "files/portal.rs",
+        "create_unnamed",
+        "a file of no name, which only the portal reads",
+    ),
+    (
+        "files/portal.rs",
+        "create_unnamed",
+        "Glimt's own: the PDF's name, made just now",
+    ),
+    (
+        "files/trash.rs",
+        "put_back",
+        "the .trashinfo of a file put back",
+    ),
+    (
+        "files/trash.rs",
+        "trash_by_hand",
+        "a .trashinfo made just now, of a file not moved",
+    ),
+    ("images/decode.rs", "read_head", "bounded by take"),
+    ("images/decode.rs", "ico_size", "bounded by take"),
+    (
+        "images/decode.rs",
+        "tiff_page",
+        "the one place, after `fits_decode_limit`",
+    ),
+    (
+        "images/decode.rs",
+        "animated_frames",
+        "the one place for into_frames, after too_large_animation",
+    ),
+    ("images/decode.rs", "read_head", "bounded by take"),
+    (
+        "images/decode.rs",
+        "scaled",
+        "the one place, after `fits_decode_limit`",
+    ),
+    (
+        "images/decode.rs",
+        "decode_within_limits",
+        "the one place, after `fits_decode_limit`",
+    ),
+    (
+        "images/decode.rs",
+        "decode_glimts_own_image",
+        "Glimt's own image, whose size is known",
+    ),
+    ("images/decode.rs", "read_open_file", "bounded by take"),
+    ("images/decode.rs", "read_until_limited", "bounded by take"),
+    ("images/decode.rs", "copy_limited", "bounded by take"),
+    (
+        "images/decode.rs",
+        "open_regular_with_flags",
+        "the one opening of a file to read it whole",
+    ),
+    (
+        "images/save.rs",
+        "remove_second_name",
+        "a second name of the same file, opened as one",
+    ),
+    (
+        "images/save.rs",
+        "save_copy_with_sidecar",
+        "the replaced file's sidecar, set aside",
+    ),
+    (
+        "images/save.rs",
+        "file_id_from_metadata",
+        "the one place an inode tells files apart",
+    ),
+    (
+        "images/save.rs",
+        "identity_of_entry",
+        "a folder entry's inode, which costs no look at the file",
+    ),
+    (
+        "images/shared_copy.rs",
+        "jpeg_without_scans",
+        "bounded by take",
+    ),
+    ("images/svg.rs", "gunzip", "bounded by take"),
+    ("images/svg.rs", "draw_for_parent", "bounded by take"),
+    (
+        "images/thumbs.rs",
+        "write_thumbnail",
+        "the cache's own file, replaced on purpose",
+    ),
+    (
+        "images/thumbs.rs",
+        "remove_orphaned_thumbnails_in",
+        "Glimt's own: an old Glimt's folder in the cache",
+    ),
+    (
+        "images/thumbs.rs",
+        "remove_orphaned_thumbnails_in",
+        "Glimt's own: a thumbnail whose image is gone",
+    ),
+    (
+        "metadata/marks.rs",
+        "file_stamp",
+        "never tells two files apart, which is save::file_id's",
+    ),
+    (
+        "metadata/marks.rs",
+        "link_old_name",
+        "Glimt's own: the marks file's old name, under its lock",
+    ),
+    (
+        "model/collections.rs",
+        "rename",
+        "a collection's own lock, as edit",
+    ),
+    (
+        "model/collections.rs",
+        "edit",
+        "edit_shared cannot refuse to make one that went",
+    ),
+    (
+        "support/threads.rs",
+        "spawn",
+        "the one place that starts a thread, given its Busy",
+    ),
+    (
+        "support/threads.rs",
+        "lock_even_if_poisoned",
+        "the one place that locks, recovering a poisoned lock",
+    ),
+    (
+        "support/threads.rs",
+        "read_even_if_poisoned",
+        "the one place that reads, recovering a poisoned lock",
+    ),
+    (
+        "support/threads.rs",
+        "write_even_if_poisoned",
+        "the one place that writes, recovering a poisoned lock",
+    ),
+    (
+        "ui/actions.rs",
+        "new_window",
+        "Glimt itself, in the sandbox where it runs, not on the host",
+    ),
+    (
+        "ui/actions.rs",
+        "new_window",
+        "the new window, reaped in a thread of its own",
+    ),
+    (
+        "ui/dialogs.rs",
+        "run_chooser",
+        "waits for the user, in the chooser's own thread",
+    ),
+    (
+        "ui/menus.rs",
+        "show_label",
+        "The one place a label of text is drawn.",
+    ),
+    (
+        "ui/menus.rs",
+        "show_weak",
+        "The one place a label of text is drawn.",
+    ),
+    (
+        "ui/menus.rs",
+        "show_heading",
+        "The one place a label of text is drawn.",
+    ),
+    (
+        "ui/menus.rs",
+        "show_strong",
+        "The one place a label of text is drawn.",
+    ),
+    (
+        "ui/menus.rs",
+        "show_styled",
+        "The one place a label of a styled text is drawn.",
+    ),
+    (
+        "ui/menus.rs",
+        "tip",
+        "The one place a tooltip of text is drawn.",
+    ),
+    (
+        "ui/menus.rs",
+        "tip_at_pointer",
+        "The one place a tooltip at the pointer is drawn.",
+    ),
+    (
+        "ui/menus.rs",
+        "hint",
+        "The one place a field's hint is set.",
+    ),
+    (
+        "ui/menus.rs",
+        "shown_text",
+        "The one place a slider's text is set.",
+    ),
+    (
+        "ui/menus.rs",
+        "unit",
+        "The one place a slider's unit is set.",
+    ),
+    (
+        "ui/menus.rs",
+        "unit",
+        "The one place a dragged number's unit is set.",
+    ),
+    (
+        "ui/menus.rs",
+        "progress_text",
+        "The one place a progress bar's text is set.",
+    ),
+    (
+        "ui/menus.rs",
+        "append_shown",
+        "The one place a part of a laid out text is added.",
+    ),
+    (
+        "ui/menus.rs",
+        "selected",
+        "The one place a combo box's text is set.",
+    ),
+    (
+        "ui/menus.rs",
+        "show_text",
+        "The one place a text is painted by hand.",
+    ),
+    (
+        "ui/menus.rs",
+        "layout_shown",
+        "The one place a text is laid out on one line.",
+    ),
+    (
+        "ui/menus.rs",
+        "layout_shown_wrapped",
+        "The one place a text is laid out in lines.",
+    ),
+    (
+        "ui/menus.rs",
+        "theme_menu",
+        "It has an icon before the text, noted below.",
+    ),
+    (
+        "ui/menus.rs",
+        "menu_view",
+        "It has an icon before the text, noted below.",
+    ),
+    (
+        "ui/menus.rs",
+        "menu_view",
+        "menu_button notes it by the action's label.",
+    ),
+    (
+        "ui/menus.rs",
+        "scroll_menu",
+        "The one place a menu of the bar is drawn, noted below.",
+    ),
+    ("ui/menus.rs", "window", "The one place a window is made."),
+    (
+        "ui/menus.rs",
+        "collapsing",
+        "The one place a collapsing header is made.",
+    ),
+    ("ui/menus.rs", "rich", "The one place a rich text is made."),
+    (
+        "ui/menus.rs",
+        "spoken",
+        "The one place a widget's spoken text is made.",
+    ),
+    (
+        "ui/menus.rs",
+        "single_line",
+        "The one place a text is made a layout of one line.",
+    ),
+    (
+        "ui/menus.rs",
+        "titled",
+        "The one place a new window's title is set.",
+    ),
+    (
+        "ui/menus.rs",
+        "button",
+        "The one place a plain button is drawn.",
+    ),
+    (
+        "ui/menus.rs",
+        "icon_button",
+        "The one place a button with an icon is drawn.",
+    ),
+    (
+        "ui/menus.rs",
+        "button_enabled",
+        "The one place a button that may be off is drawn.",
+    ),
+    (
+        "ui/menus.rs",
+        "small_button",
+        "The one place a small button is drawn.",
+    ),
+    (
+        "ui/menus.rs",
+        "caret",
+        "The one place a caret is drawn; it has no text to note.",
+    ),
+    (
+        "ui/menus.rs",
+        "selectable",
+        "The one place a selectable row is drawn.",
+    ),
+    (
+        "ui/menus.rs",
+        "choice",
+        "The one place a row tied to a value is drawn.",
+    ),
+    (
+        "ui/menus.rs",
+        "radio",
+        "The one place a radio button is drawn by its text.",
+    ),
+    (
+        "ui/menus.rs",
+        "checkbox",
+        "The one place that draws egui's own checkbox.",
+    ),
+    ("ui/menus.rs", "link", "The one place a link is drawn."),
+    (
+        "ui/menus.rs",
+        "submenu",
+        "The one place egui's own menu button is drawn.",
+    ),
+    (
+        "ui/menus.rs",
+        "menu_item",
+        "menu_button notes it by the action's label.",
+    ),
+    (
+        "ui/menus.rs",
+        "menu_toggle",
+        "menu_button notes it by the action's label.",
+    ),
+    (
+        "ui/menus.rs",
+        "menu_button",
+        "The one place a shortcut's keys are drawn.",
+    ),
+    (
+        "ui/menus.rs",
+        "tool_button",
+        "An icon alone, noted below by the action's label.",
+    ),
+    ("ui/window.rs", "inhibit", "killed just now, reaped here"),
+    (
+        "ui/window.rs",
+        "update_window_title",
+        "The one place the title is set, from a ShownText.",
+    ),
+    (
+        "viewer/view.rs",
+        "layout_menu",
+        "It has an icon before the text, noted below.",
+    ),
+    (
+        "viewer/view.rs",
+        "layout_menu",
+        "It has an icon before the text, noted here.",
+    ),
+];
+
 /// Where a text given to a call of `TEXT_FOR_THE_USER` reaches the user, from the least shown
 /// to the most.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -9126,19 +9660,7 @@ fn lints_turned_off_widely(text: &str) -> Vec<usize> {
         if !line.starts_with('#') {
             continue;
         }
-        // The attribute whole, up to the `]` that closes it.
-        let mut attribute = String::new();
-        let mut depth = 0;
-        let mut last = i;
-        for (n, part) in lines[i..].iter().enumerate() {
-            attribute.push_str(part);
-            attribute.push(' ');
-            depth += part.matches('[').count() as i64 - part.matches(']').count() as i64;
-            last = i + n;
-            if depth <= 0 {
-                break;
-            }
-        }
+        let (attribute, last) = whole_attribute(&lines, i);
         let is_name = |c: char| c.is_alphanumeric() || c == '_' || c == ':';
         let words: Vec<&str> = (attribute.split(|c| !is_name(c)))
             .filter(|w| !w.is_empty())
@@ -9149,9 +9671,6 @@ fn lints_turned_off_widely(text: &str) -> Vec<usize> {
         if !lowers || !words.iter().any(|w| holds_a_kept_lint(w)) {
             continue;
         }
-        let is_only_for_tests = (attribute.split_once("cfg_attr("))
-            .and_then(|(_, rest)| rest.split_once(','))
-            .is_some_and(|(condition, _)| condition.trim() == "test");
         // The item the attribute stands on, after any other attributes.
         let item = (lines[last + 1..].iter())
             .map(|l| without_qualifiers(l.trim_start()))
@@ -9162,11 +9681,38 @@ fn lints_turned_off_widely(text: &str) -> Vec<usize> {
             .any(|k| item.starts_with(k));
         let is_wide = line.starts_with("#![") || is_for_a_block;
         let is_group = words.iter().any(|w| GROUPS.contains(w));
-        if !is_only_for_tests && (is_wide || is_group) {
+        if !is_only_for_tests(&attribute) && (is_wide || is_group) {
             found.push(i + 1);
         }
     }
     found
+}
+
+/// Returns the attribute that starts on line `first` of `lines`, a file's `code_lines`, whole up
+/// to the `]` that closes it, also when rustfmt has split it over several lines, with the line
+/// where it ends.
+fn whole_attribute(lines: &[String], first: usize) -> (String, usize) {
+    let mut attribute = String::new();
+    let mut depth = 0;
+    let mut last = first;
+    for (n, part) in lines[first..].iter().enumerate() {
+        attribute.push_str(part);
+        attribute.push(' ');
+        depth += part.matches('[').count() as i64 - part.matches(']').count() as i64;
+        last = first + n;
+        if depth <= 0 {
+            break;
+        }
+    }
+    (attribute, last)
+}
+
+/// Returns whether `attribute` holds only in the tests' build: a `cfg_attr` whose condition is
+/// just `test`. A condition such as `any(test, unix)` holds outside the tests too.
+fn is_only_for_tests(attribute: &str) -> bool {
+    (attribute.split_once("cfg_attr("))
+        .and_then(|(_, rest)| rest.split_once(','))
+        .is_some_and(|(condition, _)| condition.trim() == "test")
 }
 
 /// The check above finds a lint turned off for a module, for an `impl` (also behind another
@@ -9246,6 +9792,287 @@ fn finds_an_allow_without_its_reason() {
         #[expect(unused)] // a reason\nfn h() {}\n\
         #[cfg(test)]\nmod tests {\n    #[allow(unused)]\n    fn t() {}\n}\n";
     assert_eq!(allows_without_reason(text), [1, 4, 12, 14, 16]);
+}
+
+/// Every `#[allow(clippy::disallowed_methods)]` outside the tests stands in a function that
+/// `ALLOWED_RAW_CALLS` lists, with one row for each allow and the reason it must make the raw
+/// call. clippy.toml refuses the raw calls, so an allow is the only way past the one function
+/// for each change on the disk, program started, decode, lock and text drawn. A new allow is
+/// then a new row, which is an exception the maintainer approves, and a way around a rule that
+/// needs one counts as closed (AGENTS.md *Fix the root, once*). A row that no allow stands for
+/// any more, as its function is gone or holds fewer, fails too, so the table keeps no place
+/// open that no code needs.
+#[test]
+fn raw_calls_are_allowed_only_where_listed() {
+    let wrong = raw_call_allows_not_listed(&rust_sources(), ALLOWED_RAW_CALLS);
+    assert!(
+        wrong.is_empty(),
+        "an #[allow(clippy::disallowed_methods)] that ALLOWED_RAW_CALLS does not list, or a row \
+         that no allow stands for (a new row is an exception: ask the maintainer):\n{}",
+        wrong.join("\n")
+    );
+}
+
+/// Returns what `raw_calls_are_allowed_only_where_listed` reports for `sources` and the table
+/// `listed`: each row without its function or its reason, each allow in no function, and each
+/// function whose allows are not as many as its rows. The files built only for the tests, such
+/// as these rules, are passed over, as their allows are the tests' own.
+fn raw_call_allows_not_listed(
+    sources: &[(String, String)],
+    listed: &[(&str, &str, &str)],
+) -> Vec<String> {
+    let mut wrong = Vec::new();
+    let mut found = std::collections::BTreeMap::<(String, String), Vec<usize>>::new();
+    let tests = test_only_files(sources);
+    for (file, text) in sources.iter().filter(|(file, _)| !tests.contains(file)) {
+        for (line, function) in raw_call_allows_in(text) {
+            found
+                .entry((file.clone(), function))
+                .or_default()
+                .push(line);
+        }
+    }
+    let mut rows = std::collections::BTreeMap::<(String, String), usize>::new();
+    for (file, function, reason) in listed {
+        if function.is_empty() || reason.trim().is_empty() {
+            wrong.push(format!(
+                "ALLOWED_RAW_CALLS: the row of {file} {function:?} needs its function and its \
+                 reason"
+            ));
+        }
+        *rows
+            .entry((file.to_string(), function.to_string()))
+            .or_default() += 1;
+    }
+    let functions: std::collections::BTreeSet<_> = found.keys().chain(rows.keys()).collect();
+    for key in functions {
+        let (file, function) = key;
+        let lines = found.get(key).map_or(&[][..], Vec::as_slice);
+        let row_count = rows.get(key).copied().unwrap_or(0);
+        if function.is_empty() {
+            wrong.extend(lines.iter().map(|line| {
+                format!("{file}:{line}: an #[allow(clippy::disallowed_methods)] in no function")
+            }));
+        } else if lines.len() != row_count {
+            wrong.push(format!(
+                "{file}: fn {function} holds {} #[allow(clippy::disallowed_methods)] at lines \
+                 {lines:?}, and ALLOWED_RAW_CALLS has {row_count} rows for it",
+                lines.len()
+            ));
+        }
+    }
+    wrong
+}
+
+/// Returns each attribute of `text` outside the tests that turns off clippy's
+/// `disallowed_methods` with `allow` or `expect`, as (its line, counted from 1, its function).
+/// Its function is the one it stands on, or else the innermost one whose body holds it, or ""
+/// when it is in none. It is found in every spelling: an inner `#![…]`, beside other lints,
+/// inside a `cfg_attr` whose condition is not just `test`, split over several lines as rustfmt
+/// writes it, and with blanks in its path. One under `#[cfg(test)]`, also when that attribute
+/// comes after it, belongs to the tests. A lint group that holds `disallowed_methods` is not
+/// looked for here, as `lints_turned_off_widely` refuses it everywhere.
+fn raw_call_allows_in(text: &str) -> Vec<(usize, String)> {
+    let lines = code_lines(text);
+    let in_test_code = test_code_lines(&lines);
+    let mut found = Vec::new();
+    for (i, line) in lines[..tests_start(&lines)].iter().enumerate() {
+        if !line.trim_start().starts_with('#') || in_test_code[i] {
+            continue;
+        }
+        let (attribute, last) = whole_attribute(&lines, i);
+        let compact: String = attribute.split_whitespace().collect();
+        let is_name = |c: char| c.is_alphanumeric() || c == '_' || c == ':';
+        let words: Vec<&str> = (compact.split(|c| !is_name(c)))
+            .filter(|w| !w.is_empty())
+            .collect();
+        let turns_off = words.iter().any(|w| matches!(*w, "allow" | "expect"));
+        if !turns_off
+            || !words.contains(&"clippy::disallowed_methods")
+            || is_only_for_tests(&attribute)
+        {
+            continue;
+        }
+        // The other attributes after it, up to the item they all stand on.
+        let (mut next, mut is_for_tests) = (last + 1, false);
+        while let Some(line) = lines.get(next).map(|l| l.trim()) {
+            if line.is_empty() {
+                next += 1;
+            } else if line.starts_with('#') {
+                let (other, end) = whole_attribute(&lines, next);
+                is_for_tests |= other.split_whitespace().collect::<String>() == "#[cfg(test)]";
+                next = end + 1;
+            } else {
+                break;
+            }
+        }
+        if is_for_tests {
+            continue;
+        }
+        let item = lines.get(next).map_or("", |l| l.trim());
+        let stands_on = function_name(item).filter(|_| !item.ends_with(';'));
+        let function = (stands_on.map(str::to_owned))
+            .or_else(|| enclosing_function(&lines, i))
+            .unwrap_or_default();
+        found.push((i + 1, function));
+    }
+    found
+}
+
+/// Returns the name of the innermost function of `lines`, a file's `code_lines`, whose body
+/// holds the line `at`, or `None` when no function holds it.
+fn enclosing_function(lines: &[String], at: usize) -> Option<String> {
+    (0..at).rev().find_map(|j| {
+        let line = &lines[j];
+        let name = function_name(line).filter(|_| !line.ends_with(';'))?;
+        let braces = |brace: char| line.matches(brace).count();
+        let is_one_line = line.ends_with('}') && braces('{') == braces('}');
+        let last = match is_one_line {
+            true => j,
+            false => block_end(lines, j).unwrap_or(j),
+        };
+        (last >= at).then(|| name.to_owned())
+    })
+}
+
+/// The check above finds an allow of a raw call in each spelling, with the function it stands
+/// on or sits in, and one in no function. It passes over the tests' own: under `#[cfg(test)]`,
+/// before it, behind `cfg_attr(test, …)` and in `mod tests`. Another lint is not its concern.
+/// Risk: an allow in a spelling the check does not read lets a raw call in unlisted.
+#[test]
+fn finds_a_raw_call_allowed_in_every_spelling() {
+    let text = "fn listed() {
+    #[allow(clippy::disallowed_methods)] // a reason
+    let f = std::fs::File::open(p);
+}
+fn combined() {
+    #[allow(dead_code, clippy::disallowed_methods)] // a reason
+    let f = std::fs::File::open(p);
+}
+#[expect(clippy::disallowed_methods)] // a reason
+fn expected() {}
+fn inner() {
+    #![allow(clippy::disallowed_methods)]
+}
+#[cfg_attr(unix, allow(clippy::disallowed_methods))] // a reason
+fn on_unix() {
+}
+fn split() {
+    #[allow(
+        clippy::too_many_lines,
+        clippy :: disallowed_methods
+    )]
+    let f = x();
+}
+#![allow(clippy::disallowed_methods)]
+#[allow(clippy::disallowed_methods)]
+impl A {
+    fn method() {}
+}
+fn twice() {
+    #[allow(clippy::disallowed_methods)] // a reason
+    a();
+    #[allow(clippy::disallowed_methods)] // a reason
+    b();
+}
+#[cfg_attr(test, allow(clippy::disallowed_methods))] // the tests' own
+fn for_tests() {
+}
+#[cfg(test)]
+fn test_helper() {
+    #[allow(clippy::disallowed_methods)] // a reason
+    a();
+}
+#[allow(clippy::disallowed_methods)] // a reason
+#[cfg(test)]
+fn test_helper_too() {}
+#[deny(clippy::disallowed_methods)]
+fn denied() {}
+#[allow(clippy::disallowed_types)] // a reason
+fn other_lint() {}
+#[cfg(test)]
+mod tests {
+    #[allow(clippy::disallowed_methods)] // a reason
+    fn t() {}
+}
+";
+    let allows = raw_call_allows_in(text);
+    let found: Vec<(usize, &str)> = (allows.iter())
+        .map(|(line, function)| (*line, function.as_str()))
+        .collect();
+    assert_eq!(
+        found,
+        [
+            (2, "listed"),
+            (6, "combined"),
+            (9, "expected"),
+            (12, "inner"),
+            (14, "on_unix"),
+            (18, "split"),
+            (24, ""),
+            (25, ""),
+            (30, "twice"),
+            (32, "twice"),
+        ]
+    );
+}
+
+/// The check above passes a function with as many rows as allows, and finds a new allow in a
+/// function the table does not list, a second allow in one it lists once, an allow in no
+/// function, a row whose function or file is gone, and a row without its function or reason.
+/// Risk: a raw call allowed anew, or a row left behind, passes without the maintainer's yes.
+#[test]
+fn finds_a_raw_call_allowed_outside_the_table() {
+    let text = "fn listed() {
+    #[allow(clippy::disallowed_methods)] // a reason
+    a();
+}
+fn twice() {
+    #[allow(clippy::disallowed_methods)] // a reason
+    a();
+    #[allow(clippy::disallowed_methods)] // a reason
+    b();
+}
+fn new_one() {
+    #[allow(clippy::disallowed_methods)] // a reason
+    a();
+}
+#![allow(clippy::disallowed_methods)]
+";
+    let sources = [("a.rs".to_owned(), text.to_owned())];
+    let listed = [
+        ("a.rs", "listed", "a reason"),
+        ("a.rs", "twice", "a reason"),
+        ("a.rs", "gone", "a reason"),
+        ("a.rs", "", "a reason"),
+        ("b.rs", "listed", " "),
+    ];
+    assert_eq!(
+        raw_call_allows_not_listed(&sources, &listed),
+        [
+            "ALLOWED_RAW_CALLS: the row of a.rs \"\" needs its function and its reason",
+            "ALLOWED_RAW_CALLS: the row of b.rs \"listed\" needs its function and its reason",
+            "a.rs:15: an #[allow(clippy::disallowed_methods)] in no function",
+            "a.rs: fn gone holds 0 #[allow(clippy::disallowed_methods)] at lines [], and \
+             ALLOWED_RAW_CALLS has 1 rows for it",
+            "a.rs: fn new_one holds 1 #[allow(clippy::disallowed_methods)] at lines [12], and \
+             ALLOWED_RAW_CALLS has 0 rows for it",
+            "a.rs: fn twice holds 2 #[allow(clippy::disallowed_methods)] at lines [6, 8], and \
+             ALLOWED_RAW_CALLS has 1 rows for it",
+            "b.rs: fn listed holds 0 #[allow(clippy::disallowed_methods)] at lines [], and \
+             ALLOWED_RAW_CALLS has 1 rows for it",
+        ]
+    );
+    let all_listed = [
+        ("a.rs", "listed", "a reason"),
+        ("a.rs", "twice", "a reason"),
+        ("a.rs", "twice", "another reason"),
+        ("a.rs", "new_one", "a reason"),
+    ];
+    assert_eq!(
+        raw_call_allows_not_listed(&sources, &all_listed),
+        ["a.rs:15: an #[allow(clippy::disallowed_methods)] in no function"]
+    );
 }
 
 /// Returns the lines of the statements of `text` outside the tests that drop the result of one
