@@ -3,7 +3,7 @@
 //! own files. Only columns that have been the same for many Lightroom versions are read. Also
 //! File → Import Lightroom Catalog's dialog, what it will do (`Catalog::plan`) and the import.
 
-use crate::files::file_io::{IfMissing, ListedFile};
+use crate::files::file_io::{IfMissing, ListedFile, Unlisted};
 #[cfg(feature = "marks")]
 use crate::metadata::marks;
 use crate::model::listing::{Types, is_listed};
@@ -493,7 +493,7 @@ impl crate::App {
         {
             for n in 1..=5 {
                 let files: Vec<ListedFile> = (stars.iter().filter(|s| s.1 == n))
-                    .map(|s| ListedFile::not_from_the_list(s.0.clone()))
+                    .map(|s| ListedFile::not_from_the_list(s.0.clone(), Unlisted::Lightroom))
                     .collect();
                 if !files.is_empty() {
                     self.marks.rate(&files, n);
@@ -526,8 +526,9 @@ impl crate::App {
         }
         let sidecars_written_later = !sidecars.is_empty();
         // The catalog names its photos by path alone, so there is no identity to check.
+        let unlisted = |path| ListedFile::not_from_the_list(path, Unlisted::Lightroom);
         let sidecars = (sidecars.into_iter())
-            .map(|(path, data)| (ListedFile::not_from_the_list(path), data))
+            .map(|(path, data)| (unlisted(path), data))
             .collect();
         self.write_sidecars(
             ctx,

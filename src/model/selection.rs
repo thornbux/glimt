@@ -99,20 +99,8 @@ impl crate::App {
         let (path, list_is_old) = (self.path(i), self.folder.list_is_old());
         match self.list.has_unchecked_entries() {
             true => ListedFile::unchecked_entry(path, list_is_old),
-            false => ListedFile::new(path, self.list.identity(i), list_is_old),
+            false => ListedFile::new(path, self.list.listed_identity(i), list_is_old),
         }
-    }
-
-    /// The file at `path` that the info panel read, known by the `identity` its read looked up,
-    /// for the save of an edit of it. What the list knows of the file is judged when the edit is
-    /// saved (`write_sidecars`), not kept from the read, because the list may have been checked
-    /// or replaced since.
-    pub(crate) fn file_read_for_an_edit(
-        &self,
-        path: PathBuf,
-        identity: crate::files::file_io::Identity,
-    ) -> crate::files::file_io::ListedFile {
-        crate::files::file_io::ListedFile::new(path, identity, self.folder.list_is_old())
     }
 
     /// Is `path` image number `i` in the list? (Without building the path.)

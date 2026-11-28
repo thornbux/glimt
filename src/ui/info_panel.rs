@@ -3,7 +3,7 @@
 
 use crate::files::config::keyword_tree_path;
 use crate::files::external::open_url;
-use crate::files::file_io::{Identity, is_another_file};
+use crate::files::file_io::{Identity, IdentityRead, ListedFile, is_another_file};
 use crate::images::colour::colour_source;
 #[cfg(feature = "marks")]
 use crate::metadata::marks;
@@ -37,7 +37,7 @@ pub(crate) const FILE_SIZE: &str = "File size";
 pub(crate) struct ExifRead {
     path: PathBuf,
     /// The identity of the file at the path, taken before it was read.
-    identity: Identity,
+    identity: IdentityRead,
     /// The info panel's rows, and every field for the EXIF window.
     rows: Vec<(&'static str, String)>,
     all: Vec<(&'static str, String, String)>,
@@ -65,9 +65,9 @@ pub(crate) struct MetadataEdit {
     pub(crate) path: PathBuf,
     /// The identity of the file it was read from, when the list knows the file by one. Its
     /// save is refused when another file has taken the name since. What the list knows of the
-    /// file is asked at the save (`App::file_read_for_an_edit`), not kept from the read, as the
+    /// file is asked at the save (`ListedFile::read_for_an_edit`), not kept from the read, as the
     /// list may have been checked or replaced in between.
-    pub(crate) identity: Identity,
+    pub(crate) identity: IdentityRead,
     keywords: String,
     comment: String,
     pub(crate) saved: xmp::KeywordsAndComment,
@@ -309,7 +309,8 @@ impl crate::App {
         // The edit of the image before is saved as soon as another image is shown, before this
         // one's read is asked for. Saved only at the next answer, it could still wait when the
         // user came back, and the panel then read the file as it was before the edit.
-        if (self.info_panel.metadata_edit.as_ref()).is_some_and(|e| is_another(&e.path, e.identity))
+        if (self.info_panel.metadata_edit.as_ref())
+            .is_some_and(|e| is_another(&e.path, e.identity.identity()))
         {
             self.save_metadata_edit(ctx);
         }
@@ -359,12 +360,12 @@ impl crate::App {
             // edit of it is written with that identity checked when its list goes away
             // (`end_sidecar_writes_waiting_for_the_list`).
             let read_identity =
-                read_identity.filter(|_| identity.is_some() || self.list.has_unchecked_entries());
+                read_identity.kept_when(identity.is_some() || self.list.has_unchecked_entries());
             // Kept while being edited: the reader may answer for the image again. An answer of
             // another file under the name replaces it.
-            if (self.info_panel.metadata_edit.as_ref())
-                .is_none_or(|m| m.path != path || is_another_file(m.identity, read_identity))
-            {
+            if (self.info_panel.metadata_edit.as_ref()).is_none_or(|m| {
+                m.path != path || is_another_file(m.identity.identity(), read_identity.identity())
+            }) {
                 self.save_metadata_edit(ctx);
                 self.info_panel.metadata_edit = Some(MetadataEdit {
                     path: path.clone(),
@@ -763,9 +764,9 @@ impl crate::App {
                 &mut edit.saved_alt_text.extended_description,
             ),
         };
-        let (path, identity) = (edit.path.clone(), edit.identity);
         if alt_text.text.is_some() || alt_text.extended_description.is_some() {
-            let file = self.file_read_for_an_edit(path, identity);
+            let list_is_old = self.folder.list_is_old();
+            let file = ListedFile::read_for_an_edit(edit.path.clone(), &edit.identity, list_is_old);
             // A sidecar job like the keywords': Move, Rename and Delete wait for it.
             self.write_sidecars(
                 ctx,
@@ -802,8 +803,8 @@ impl crate::App {
         }
         edit.keywords = edit.saved.keywords_text();
         edit.comment = edit.saved.comment.clone();
-        let (path, identity) = (edit.path.clone(), edit.identity);
-        let file = self.file_read_for_an_edit(path, identity);
+        let list_is_old = self.folder.list_is_old();
+        let file = ListedFile::read_for_an_edit(edit.path.clone(), &edit.identity, list_is_old);
         // A sidecar job, so that a Move, Rename or Delete of the file waits until it has
         // landed, instead of leaving the new keywords behind under the old name.
         self.write_sidecars(
@@ -986,7 +987,7 @@ pub(crate) fn spawn_exif_reader(
             else {
                 return;
             };
-            let identity = crate::files::file_io::identity_of(&path);
+            let identity = IdentityRead::looked_up(&path);
             // A size that could not be looked at is left out, never shown as 0 bytes.
             let size = crate::files::file_io::look_through(&path)
                 .metadata()
@@ -1217,7 +1218,7 @@ mod tests {
         answers
             .send(super::ExifRead {
                 path: a.clone(),
-                identity: None,
+                identity: crate::files::file_io::IdentityRead::in_a_test(None),
                 rows: vec![("Camera", "late".into())],
                 all: Vec::new(),
                 meta: Default::default(),

@@ -444,14 +444,35 @@ impl PartialEq for ListedFile {
 }
 
 impl ListedFile {
-    /// The file at `path`, which a listing found and the list knew by `identity`. A refusal
-    /// raises `list_is_old`, the flag of the window whose list it is. Only `App::listed_file`,
-    /// `App::file_read_for_an_edit` and the tests make one, as only the window knows whether a
-    /// listing has checked the list.
-    pub(crate) fn new(path: PathBuf, identity: Identity, list_is_old: &ListIsOld) -> Self {
+    /// The file at `path`, which a listing found and the list knew by `identity`, which only the
+    /// list makes. A refusal raises `list_is_old`, the flag of the window whose list it is. Only
+    /// `App::listed_file` and the tests make one, as only the window knows whether a listing has
+    /// checked the list.
+    pub(crate) fn new(
+        path: PathBuf,
+        identity: crate::model::list::ListedIdentity,
+        list_is_old: &ListIsOld,
+    ) -> Self {
         ListedFile {
             path,
-            listed_as: ListedAs::Listed(identity),
+            listed_as: ListedAs::Listed(identity.identity()),
+            list_is_old: list_is_old.clone(),
+        }
+    }
+
+    /// The file at `path` that the info panel read, known by `identity`, the identity its read
+    /// looked up, for the save of an edit of it. A refusal raises `list_is_old`, the flag of the
+    /// window whose list showed it. What the list knows of the file is judged when the edit is
+    /// saved (`write_sidecars`), not kept from the read, because the list may have been checked
+    /// or replaced since.
+    pub(crate) fn read_for_an_edit(
+        path: PathBuf,
+        identity: &IdentityRead,
+        list_is_old: &ListIsOld,
+    ) -> Self {
+        ListedFile {
+            path,
+            listed_as: ListedAs::Listed(identity.0),
             list_is_old: list_is_old.clone(),
         }
     }
@@ -475,9 +496,9 @@ impl ListedFile {
         }
     }
 
-    /// A file that was not picked in the list, so no identity tells it apart: a Lightroom
-    /// catalog's, an Undo's (which has fingerprints of its own), a test's.
-    pub(crate) fn not_from_the_list(path: PathBuf) -> Self {
+    /// A file that was not picked in the list, so no identity tells it apart, for the reason
+    /// given at the call (`Unlisted`).
+    pub(crate) fn not_from_the_list(path: PathBuf, _reason: Unlisted) -> Self {
         ListedFile {
             path,
             listed_as: ListedAs::Listed(None),
@@ -519,6 +540,52 @@ impl ListedFile {
                 "Still working on these files: try again in a moment",
             ))),
         }
+    }
+}
+
+/// Why a file is given as a path alone, with no identity from a list
+/// (`ListedFile::not_from_the_list`).
+pub(crate) enum Unlisted {
+    /// A photo that a Lightroom catalog names by its path.
+    Lightroom,
+    /// A file that an Undo put back, which it has fingerprints of its own of.
+    Undo,
+    /// A file whose marks an Undo puts back (`Marks::restore`).
+    #[cfg(feature = "marks")]
+    MarksPutBack,
+    /// A file a test made itself.
+    #[cfg(test)]
+    Test,
+}
+
+/// The identity of a file as the info panel's read looked it up (`IdentityRead::looked_up`), in
+/// the thread that read it, before the read. Only that look makes one, so that an edit of the
+/// file is never saved with another identity, or none, than its read found
+/// (`ListedFile::read_for_an_edit`).
+pub(crate) struct IdentityRead(Identity);
+
+impl IdentityRead {
+    /// Looks up the identity of the file at `path` (`identity_of`). It waits for the disk, so it
+    /// is called in the thread that reads the file.
+    pub(crate) fn looked_up(path: &Path) -> IdentityRead {
+        IdentityRead(identity_of(path))
+    }
+
+    /// Keeps the identity when `keep` holds, and else forgets it, so that a file whose list knows
+    /// it by none is not told apart by one a file system may make up anew at each look.
+    pub(crate) fn kept_when(self, keep: bool) -> IdentityRead {
+        IdentityRead(self.0.filter(|_| keep))
+    }
+
+    /// Returns the identity the read looked up, or `None` when it is not known.
+    pub(crate) fn identity(&self) -> Identity {
+        self.0
+    }
+
+    /// The identity `identity` in a test, which stands in for the reader.
+    #[cfg(test)]
+    pub(crate) fn in_a_test(identity: Identity) -> IdentityRead {
+        IdentityRead(identity)
     }
 }
 

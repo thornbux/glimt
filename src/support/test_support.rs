@@ -107,7 +107,12 @@ pub(crate) fn unlisted<P: AsRef<std::path::Path>>(
     paths: impl IntoIterator<Item = P>,
 ) -> Vec<crate::files::file_io::ListedFile> {
     (paths.into_iter())
-        .map(|p| crate::files::file_io::ListedFile::not_from_the_list(p.as_ref().into()))
+        .map(|p| {
+            crate::files::file_io::ListedFile::not_from_the_list(
+                p.as_ref().into(),
+                crate::files::file_io::Unlisted::Test,
+            )
+        })
         .collect()
 }
 
@@ -116,7 +121,15 @@ pub(crate) fn unlisted_with<T>(
     files: Vec<(std::path::PathBuf, T)>,
 ) -> Vec<(crate::files::file_io::ListedFile, T)> {
     (files.into_iter())
-        .map(|(p, t)| (crate::files::file_io::ListedFile::not_from_the_list(p), t))
+        .map(|(p, t)| {
+            (
+                crate::files::file_io::ListedFile::not_from_the_list(
+                    p,
+                    crate::files::file_io::Unlisted::Test,
+                ),
+                t,
+            )
+        })
         .collect()
 }
 

@@ -8063,8 +8063,11 @@ fn finds_a_destructive_act_without_its_check() {
 /// it: a Lightroom catalog names its photos by path, and an Undo holds fingerprints of its own
 /// or puts back the marks of files it put back.
 /// Anywhere else, a `ListedFile` made so would let a sidecar write go to whatever file has the
-/// name by then, as if it were the file the user picked. A `ListedFile::new` given no identity
-/// (`None`, or a default) makes the same, so it is found anywhere outside the tests.
+/// name by then, as if it were the file the user picked. `ListedFile::new` takes a
+/// `list::ListedIdentity`, which only the list makes, and `read_for_an_edit` a
+/// `file_io::IdentityRead`, which only the read's look makes, so neither can be given no
+/// identity, or a default. A call of `not_from_the_list` names its reason (`Unlisted`), but a
+/// reason given in the wrong place still compiles, so its places are held here.
 #[test]
 fn a_path_alone_is_given_only_where_no_list_knows_the_file() {
     const HOMES: &[(&str, &[(&str, &str)])] = &[(
@@ -8076,69 +8079,12 @@ fn a_path_alone_is_given_only_where_no_list_knows_the_file() {
             ("support/test_support.rs", ""),
         ],
     )];
-    let mut wrong = outside_their_homes(HOMES);
-    let sources = rust_sources();
-    let tests = test_only_files(&sources);
-    for (file, text) in sources.iter().filter(|(file, _)| !tests.contains(file)) {
-        let found = listed_files_made_without_identity(text);
-        wrong.extend(found.into_iter().map(|line| format!("{file}:{line}")));
-    }
+    let wrong = outside_their_homes(HOMES);
     assert!(
         wrong.is_empty(),
         "a ListedFile made from a path alone (take it from the list, App::listed_file):\n{}",
         wrong.join("\n")
     );
-}
-
-/// Returns the lines of `text` outside the tests, counted from 1, where a `ListedFile::new` is
-/// given no identity as its second argument: `None`, or a default.
-fn listed_files_made_without_identity(text: &str) -> Vec<usize> {
-    let lines = code_lines(text);
-    let end = tests_start(&lines);
-    let mut found = Vec::new();
-    for (i, line) in lines[..end].iter().enumerate() {
-        let Some(at) = line.find("ListedFile::new(") else {
-            continue;
-        };
-        // The call's arguments, on this line and the lines after it, split at the commas
-        // outside any brackets.
-        let (mut depth, mut arguments, mut argument) = (0, Vec::new(), String::new());
-        let call = line[at + "ListedFile::new".len()..].chars();
-        for c in call.chain(lines[i + 1..end].iter().flat_map(|l| l.chars())) {
-            match c {
-                '(' | '[' | '{' => depth += 1,
-                ')' | ']' | '}' => depth -= 1,
-                _ => {}
-            }
-            if depth == 0 || (depth == 1 && c == ',') {
-                arguments.push(std::mem::take(&mut argument));
-                if depth == 0 {
-                    break;
-                }
-            } else if depth > 1 || c != '(' {
-                argument.push(c);
-            }
-        }
-        let identity = arguments.get(1).map_or("", |a| a.trim());
-        if identity == "None" || identity.ends_with("::None") || identity.ends_with("default()") {
-            found.push(i + 1);
-        }
-    }
-    found
-}
-
-/// The check above finds a `ListedFile::new` given `None` or a default for its identity, also
-/// when the call takes several lines, but not one given the list's identity, nor one in the
-/// tests.
-#[test]
-fn finds_a_listed_file_made_without_identity() {
-    let text = "fn a() {\n    ListedFile::new(p, None, &Default::default())\n}\n\
-        fn b() {\n    file_io::ListedFile::new(\n        p.to_path_buf(),\n        \
-        Default::default(),\n        old,\n    )\n}\n\
-        fn c() {\n    ListedFile::new(self.path(i), self.list.identity(i), old)\n}\n\
-        fn d() {\n    ListedFile::new(p, Identity::default(), old)\n}\n\
-        #[cfg(test)]\nmod tests {\n    fn e() {\n        ListedFile::new(p, None, old)\n    }\n}\n";
-    assert_eq!(listed_files_made_without_identity(text), [2, 5, 15]);
 }
 
 /// The files built only for the tests are found by their `mod` lines, in a folder's file and in

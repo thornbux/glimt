@@ -230,7 +230,12 @@ impl Marks {
         }
         for ((bits, stars), paths) in by_value {
             let files: Vec<ListedFile> = (paths.into_iter())
-                .map(ListedFile::not_from_the_list)
+                .map(|path| {
+                    ListedFile::not_from_the_list(
+                        path,
+                        crate::files::file_io::Unlisted::MarksPutBack,
+                    )
+                })
                 .collect();
             self.change(&files, Change::Set(bits, stars));
         }
@@ -2053,7 +2058,11 @@ mod tests {
         std::fs::write(&b, "b").unwrap();
         let listed = |p: &std::path::Path| {
             let identity = crate::files::file_io::identity_of(p);
-            crate::files::file_io::ListedFile::new(p.to_path_buf(), identity, &Default::default())
+            crate::files::file_io::ListedFile::new(
+                p.to_path_buf(),
+                crate::model::list::ListedIdentity::in_a_test(identity),
+                &Default::default(),
+            )
         };
         let (listed_a, listed_b) = (listed(&a), listed(&b));
         // Another file takes a.png's name, made before the old one goes, so it has another
@@ -2122,8 +2131,11 @@ mod tests {
         std::fs::write(&a, "a").unwrap();
         std::fs::write(&b, "b").unwrap();
         let identity = crate::files::file_io::identity_of(&a);
-        let listed =
-            crate::files::file_io::ListedFile::new(a.clone(), identity, &Default::default());
+        let listed = crate::files::file_io::ListedFile::new(
+            a.clone(),
+            crate::model::list::ListedIdentity::in_a_test(identity),
+            &Default::default(),
+        );
         let (held, lock_held) = std::sync::mpsc::channel();
         let other = crate::support::threads::spawn_in_a_test({
             let (file, a, b) = (file.clone(), a.clone(), b.clone());

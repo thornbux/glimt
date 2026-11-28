@@ -2481,7 +2481,12 @@ impl crate::App {
                     recorded.push((to, fingerprint));
                 }
                 let now = (recorded.iter())
-                    .map(|(to, _)| ListedFile::not_from_the_list(to.clone()))
+                    .map(|(to, _)| {
+                        ListedFile::not_from_the_list(
+                            to.clone(),
+                            crate::files::file_io::Unlisted::Undo,
+                        )
+                    })
                     .collect();
                 let picked = PickedFiles::recorded(recorded);
                 let undo = UndoUntilStarted {
@@ -10453,8 +10458,11 @@ mod tests {
         image::RgbImage::new(3, 3).save(&b).unwrap();
         let (mut app, ctx) = app_on(&dir);
         let identity = crate::files::file_io::identity_of(&a);
-        let listed =
-            crate::files::file_io::ListedFile::new(a.clone(), identity, &Default::default());
+        let listed = crate::files::file_io::ListedFile::new(
+            a.clone(),
+            crate::model::list::ListedIdentity::in_a_test(identity),
+            &Default::default(),
+        );
         let other = swap_in_another_window(&a, &b);
         app.write_sidecars(
             &ctx,
@@ -10488,8 +10496,11 @@ mod tests {
         let (mut app, ctx) = app_on(&dir);
         let picked = crate::files::file_io::PickedFiles::new(vec![a.clone()]);
         let identity = crate::files::file_io::identity_of(&a);
-        let listed =
-            crate::files::file_io::ListedFile::new(a.clone(), identity, &Default::default());
+        let listed = crate::files::file_io::ListedFile::new(
+            a.clone(),
+            crate::model::list::ListedIdentity::in_a_test(identity),
+            &Default::default(),
+        );
         let other = swap_in_another_window(&a, &b);
         app.rename_in_background(&ctx, vec![listed], vec![c.clone()], picked);
         other.join().unwrap();

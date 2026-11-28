@@ -73,6 +73,24 @@ impl LoadedImage {
     }
 }
 
+/// The identity a listing gave a file of the list (`List::listed_identity`), which only the list
+/// makes, so that a file picked in the list (`ListedFile::new`) is never given another identity,
+/// or none, by its caller.
+pub(crate) struct ListedIdentity(Identity);
+
+impl ListedIdentity {
+    /// Returns the identity the listing gave the file, or `None` when it is not known.
+    pub(crate) fn identity(&self) -> Identity {
+        self.0
+    }
+
+    /// The identity `identity` in a test, which makes its files itself.
+    #[cfg(test)]
+    pub(crate) fn in_a_test(identity: Identity) -> ListedIdentity {
+        ListedIdentity(identity)
+    }
+}
+
 /// The file list and everything that holds a place in it: made anew when the list is another
 /// (`replace_files`), so nothing indexed into one list can outlive it, whatever field comes
 /// next. What follows a file from one list to the next (the shown image, the selection, the
@@ -164,6 +182,12 @@ impl List {
     /// known.
     pub(crate) fn identity(&self, i: usize) -> Identity {
         self.rows.identity(i)
+    }
+
+    /// Returns the identity of the file at place `i` as it was listed, for a file picked in the
+    /// list (`ListedFile::new`).
+    pub(crate) fn listed_identity(&self, i: usize) -> ListedIdentity {
+        ListedIdentity(self.rows.identity(i))
     }
 
     /// Returns the files with their identities, in the list's order, to put in another order.
