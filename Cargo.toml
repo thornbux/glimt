@@ -81,9 +81,12 @@ full = ["video", "heic", "avif", "jxl", "svg", "marks", "accessibility", "portal
 # The rules on unsafe code and on errors, checked by `cargo clippy`. Each unsafe block has
 # `#[allow(unsafe_code)]` on the narrowest statement or function and a `// SAFETY:` comment. An
 # unwrap or expect that cannot fail has `#[allow(clippy::unwrap_used)]` or `expect_used` with
-# its reason; the tests keep theirs (main.rs). `source_rules::the_lints_stay_on` fails when one
-# is taken out or lowered, when any line here is below deny (a group allowed at a higher priority
-# wins), and when a profile sets `panic`: `catch_panic` needs every build to unwind.
+# its reason; the tests keep theirs (main.rs). A raw call of clippy.toml has
+# `#[allow(clippy::disallowed_methods)]` and a row in `source_rules::ALLOWED_RAW_CALLS`. That
+# lint is at deny here, not only through `-D warnings`, because rustc lets `allow(warnings)`
+# turn off a lint at warn but never one at deny. `source_rules::the_lints_stay_on` fails when
+# one is taken out or lowered, when any line here is below deny (a group allowed at a higher
+# priority wins), and when a profile sets `panic`: `catch_panic` needs every build to unwind.
 [lints.rust]
 unsafe_code = "deny"
 
@@ -91,6 +94,7 @@ unsafe_code = "deny"
 undocumented_unsafe_blocks = "deny"
 unwrap_used = "deny"
 expect_used = "deny"
+disallowed_methods = "deny"
 
 # The checks before a commit (AGENTS.md, tools/check.sh, CI): optimised as the release, so the
 # tests' timings hold, but built in many parts and incrementally, which takes a fraction of the

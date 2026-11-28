@@ -769,7 +769,8 @@ arm becomes a method.
 ## Errors, panics and `unsafe`
 
 These rules are enforced: `Cargo.toml`'s `[lints]` deny `unsafe_code`,
-`clippy::undocumented_unsafe_blocks`, `clippy::unwrap_used` and `clippy::expect_used`, and
+`clippy::undocumented_unsafe_blocks`, `clippy::unwrap_used`, `clippy::expect_used` and
+`clippy::disallowed_methods` (the raw calls of clippy.toml), and
 `source_rules::the_lints_stay_on` fails when one is taken out, lowered, or turned off for a
 whole module, `impl`, `trait` or `mod`, also by a lint group (`clippy::style` holds
 `disallowed_methods`, `clippy::restriction` the others), in an attribute rustfmt split over
@@ -777,11 +778,15 @@ lines, or behind a `cfg_attr` that holds outside the tests. Every line of `[lint
 forbid, at any priority, and no `.cargo/config`, workflow or script of the tools lowers them with
 a flag (`-A`, `-W`, `--cap-lints`). Every build unwinds a panic: a `panic` setting other than
 unwind, which `cargo test` would not notice, fails too, as `catch_panic` catches nothing in a
-build that aborts. The tests may unwrap (main.rs allows it for them). Every
-`#[allow(clippy::disallowed_methods)]` outside the tests, in any spelling (`expect`, an inner
-`#![…]`, beside other lints, in a `cfg_attr` that holds outside the tests, split over lines),
+build that aborts. The tests may unwrap (main.rs allows it for them). `disallowed_methods` is
+at deny in Cargo.toml, not only through `-D warnings`, because rustc lets an
+`#[allow(warnings)]` turn off a lint at warn but never one at deny. Every attribute outside the
+tests that turns it off or lowers it by its name (`allow`, `expect` or `warn`, also as an inner
+`#![…]`, beside other lints, in a `cfg_attr` that holds outside the tests, or split over lines)
 stands in a function that `source_rules::ALLOWED_RAW_CALLS` lists, with one row for each allow
 and the reason it must make the raw call (`source_rules::raw_calls_are_allowed_only_where_listed`).
+That check reads the source as text, so it does not see an attribute that a macro builds from
+its fragments, or one that `#[rustfmt::skip]` leaves in the middle of a line.
 
 - **A failure is told, never swallowed.** A failed write of the user's data or of Glimt's own
   files goes to `file_io::save_failed`, which prints it and shows it once in the window. The
@@ -942,9 +947,11 @@ after release. A class that such a check holds today moves into a type as struct
 minor release, when its code is changed. A check goes only when the type closes every way
 around it that the check caught. A way that needs a new `#[allow]` or a new exception counts as
 closed, because the maintainer approves each one first (*What an agent decides, and what it
-asks*), and `source_rules::raw_calls_are_allowed_only_where_listed` stops every new
-`#[allow(clippy::disallowed_methods)]` until the maintainer approves its row in
-`ALLOWED_RAW_CALLS`. For each other way, write that way out and see that it no longer compiles.
+asks*). The lint `disallowed_methods` is at deny, which no `#[allow(warnings)]` reaches, and
+`source_rules::raw_calls_are_allowed_only_where_listed` stops each new
+`#[allow(clippy::disallowed_methods)]`, in the spellings it reads (*Errors, panics and
+`unsafe`*), until the maintainer approves its row in `ALLOWED_RAW_CALLS`. For each other way,
+write that way out and see that it no longer compiles.
 
 So the number of text checks goes down over time, never up: a new `source_rules` check, or a
 widening of one for a new rule, is asked for first (*What an agent decides, and what it asks*)

@@ -9402,13 +9402,15 @@ fn finds_a_rename_without_its_folder_synced() {
     );
 }
 
-/// The lints in Cargo.toml's `[lints]` that hold Glimt's rules on unsafe code and on errors.
-/// Each must stay at deny: one taken out or lowered to warn lets an undocumented unsafe block or
-/// a panic on an error back in without a word from `cargo clippy`. Every line of `[lints]` is
-/// deny or forbid, so no lint group lowered at a higher priority wins over them. No module,
-/// `impl`, `trait` or `mod` turns one off for all its code either, nor clippy's
-/// `disallowed_methods`, which refuses the raw calls of clippy.toml: an exception is an allow on
-/// the narrowest statement or function, with its reason. No build setting of the repository (a
+/// The lints in Cargo.toml's `[lints]` that hold Glimt's rules on unsafe code, on errors and on
+/// the raw calls of clippy.toml. Each must stay at deny: one taken out or lowered to warn lets an
+/// undocumented unsafe block, a panic on an error or a raw call back in without a word from
+/// `cargo clippy`. `disallowed_methods` at warn would be an error only through `-D warnings`,
+/// and an `#[allow(warnings)]`, which no check reads, would turn it off: rustc lets the
+/// `warnings` group decide only for a lint at warn. Every line of `[lints]` is deny or forbid,
+/// so no lint group lowered at a higher priority wins over them. No module, `impl`, `trait` or
+/// `mod` turns one off for all its code either: an exception is an allow on the narrowest
+/// statement or function, with its reason. No build setting of the repository (a
 /// `.cargo/config`, a workflow, a script of the tools) lowers them with a flag. Every call of
 /// `REFUSED_CALLS` stays in clippy.toml, `Mutex::lock` among them, so a lock goes through
 /// `threads::lock_even_if_poisoned`. And every build unwinds a panic, as `catch_panic` can
@@ -9423,6 +9425,7 @@ fn the_lints_stay_on() {
         ("[lints.clippy]", "undocumented_unsafe_blocks"),
         ("[lints.clippy]", "unwrap_used"),
         ("[lints.clippy]", "expect_used"),
+        ("[lints.clippy]", "disallowed_methods"),
     ] {
         let level = cargo.split_once(section).and_then(|(_, rest)| {
             let line = (rest.lines().skip(1))
@@ -9859,7 +9862,8 @@ fn raw_call_allows_not_listed(
 }
 
 /// Returns each attribute of `text` outside the tests that turns off clippy's
-/// `disallowed_methods` with `allow` or `expect`, as (its line, counted from 1, its function,
+/// `disallowed_methods` with `allow` or `expect`, or lowers it with `warn`, under which an
+/// `allow(warnings)` turns it off, as (its line, counted from 1, its function,
 /// what it covers). Its function is the one it stands on, or else the innermost one whose body
 /// holds it, or "" when it is in none. It covers the whole function when it stands on the
 /// function or is an inner `#![…]`, which covers the body it is in. One on a statement covers
@@ -9868,7 +9872,8 @@ fn raw_call_allows_not_listed(
 /// lints, inside a `cfg_attr` whose condition is not just `test`, split over several lines as
 /// rustfmt writes it, and with blanks in its path. One under `#[cfg(test)]`, also when that
 /// attribute comes after it, belongs to the tests. A lint group that holds `disallowed_methods`
-/// is not looked for here, as `lints_turned_off_widely` refuses it everywhere.
+/// is not looked for here, as `lints_turned_off_widely` refuses it everywhere, and the
+/// `warnings` group does not reach the lint, which Cargo.toml sets to deny.
 fn raw_call_allows_in(text: &str) -> Vec<(usize, String, AllowCovers)> {
     let lines = code_lines(text);
     let in_test_code = test_code_lines(&lines);
@@ -9883,7 +9888,9 @@ fn raw_call_allows_in(text: &str) -> Vec<(usize, String, AllowCovers)> {
         let words: Vec<&str> = (compact.split(|c| !is_name(c)))
             .filter(|w| !w.is_empty())
             .collect();
-        let turns_off = words.iter().any(|w| matches!(*w, "allow" | "expect"));
+        let turns_off = words
+            .iter()
+            .any(|w| matches!(*w, "allow" | "expect" | "warn"));
         if !turns_off
             || !words.contains(&"clippy::disallowed_methods")
             || is_only_for_tests(&attribute)
@@ -9939,9 +9946,9 @@ fn enclosing_function(lines: &[String], at: usize) -> Option<String> {
 }
 
 /// The check above finds an allow of a raw call in each spelling, with the function it stands
-/// on or sits in and whether it covers the whole function, and one in no function. It passes
-/// over the tests' own: under `#[cfg(test)]`, before it, behind `cfg_attr(test, …)` and in
-/// `mod tests`. Another lint is not its concern.
+/// on or sits in and whether it covers the whole function, and one in no function, also a
+/// `warn` of the lint. It passes over the tests' own: under `#[cfg(test)]`, before it, behind
+/// `cfg_attr(test, …)` and in `mod tests`. Another lint is not its concern.
 /// Risk: an allow in a spelling the check does not read lets a raw call in unlisted, and one
 /// taken for a statement's that covers its whole function lets a raw call in beside it.
 #[test]
@@ -9995,6 +10002,10 @@ fn test_helper_too() {}
 fn denied() {}
 #[allow(clippy::disallowed_types)] // a reason
 fn other_lint() {}
+fn lowered() {
+    #[warn(clippy::disallowed_methods)] // a reason
+    let f = x();
+}
 #[cfg(test)]
 mod tests {
     #[allow(clippy::disallowed_methods)] // a reason
@@ -10019,6 +10030,7 @@ mod tests {
             (25, "", statement),
             (30, "twice", statement),
             (32, "twice", statement),
+            (51, "lowered", statement),
         ]
     );
 }
