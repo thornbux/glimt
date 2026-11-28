@@ -644,9 +644,8 @@ arm becomes a method.
   - open a lock file and wait for its lock with `file_io::open_and_lock`, and lock a file
     without waiting (a plan of Rename Many, a log of Move) with `open_if_unlocked`. Both open
     it for writing, which a flock on NFS needs, and never truncate it, follow a link or wait on
-    a pipe planted in its place (`source_rules::files_are_locked_in_one_place`, which finds
-    any other lock by its name: `lock`, `try_lock` and their shared forms as a method or by a
-    type's path, such as `File::try_lock(&f)`, and `flock`, `lockf` and an `fcntl` lock);
+    a pipe planted in its place (clippy refuses `File`'s `lock`, `try_lock` and their shared
+    forms, and `libc::flock`, `lockf` and `fcntl`);
   - work in a folder that other users can write (a trash at a disk's top) through the folder
     opened, with `file_io::open_folder_not_through_link` and `path_through`. Such a path,
     `/proc/self/fd/N/…`, is used only in file_io and the trash, which show every path with

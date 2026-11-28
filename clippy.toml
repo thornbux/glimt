@@ -215,5 +215,12 @@ disallowed-methods = [
     { path = "std::sync::RwLock::write", reason = "threads::write_even_if_poisoned: a panic caught in one thread must not drop what the others write" },
     { path = "std::sync::Mutex::try_lock", reason = "threads::lock_even_if_poisoned: a poisoned lock refused drops the work without a word" },
     { path = "std::sync::RwLock::try_read", reason = "threads::read_even_if_poisoned: a poisoned lock refused drops the work without a word" },
+    { path = "std::fs::File::lock", reason = "file_io::open_and_lock: opened for writing, which a flock on NFS needs, never truncated, never through a link and never waited on as a pipe" },
+    { path = "std::fs::File::try_lock", reason = "file_io::open_if_unlocked: opened for writing, which a flock on NFS needs, never truncated, never through a link and never waited on as a pipe" },
+    { path = "std::fs::File::lock_shared", reason = "file_io::open_and_lock: every lock of Glimt is a whole flock, which windows of every version take alike (src/frozen-1.0.txt)" },
+    { path = "std::fs::File::try_lock_shared", reason = "file_io::open_if_unlocked: every lock of Glimt is a whole flock, which windows of every version take alike (src/frozen-1.0.txt)" },
+    { path = "libc::flock", reason = "file_io::open_and_lock or open_if_unlocked: a file opened in the one way to lock it" },
+    { path = "libc::lockf", reason = "file_io::open_and_lock: a lock of another kind than flock excludes nothing beside Glimt's own locks" },
+    { path = "libc::fcntl", reason = "file_io::open_and_lock: a lock of another kind than flock excludes nothing beside Glimt's own locks; a flag of a file through the standard library" },
     { path = "std::sync::RwLock::try_write", reason = "threads::write_even_if_poisoned: a poisoned lock refused drops what is written without a word" },
 ]

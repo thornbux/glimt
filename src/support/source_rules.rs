@@ -1397,6 +1397,16 @@ const ALLOWED_RAW_CALLS: &[(&str, &str, &str)] = &[
     ),
     (
         "files/file_io.rs",
+        "open_and_lock",
+        "the one wait for a file's lock",
+    ),
+    (
+        "files/file_io.rs",
+        "open_if_unlocked",
+        "the one try of a file's lock, without a wait",
+    ),
+    (
+        "files/file_io.rs",
         "open_to_lock",
         "a file to lock, never truncated and never a link",
     ),
@@ -9040,73 +9050,6 @@ fn finds_a_failed_look_in_any_spelling() {
     assert_eq!(looks_that_guess(text), [2, 3, 4, 5, 9, 10, 20, 24, 26]);
 }
 
-/// A file is locked only through `file_io::open_and_lock` and `open_if_unlocked`, which open it
-/// for reading and writing, never truncate it, never follow a link and never wait on a pipe
-/// planted in its place. Opened to be read only, a plan of Rename Many or a log of Move was
-/// never locked on an NFS home, where a flock needs a file open for writing, so none was put
-/// right after a kill. Opened with `File::create`, a link planted in Glimt's runtime folder
-/// emptied the file of the user's that it pointed to. So a lock taken in any other function is
-/// found: a `lock`, a `try_lock` or their shared forms, a `flock` or an `fcntl` lock. A mutex
-/// is locked in the one way for it too, `threads::lock_even_if_poisoned` (clippy.toml).
-#[test]
-fn files_are_locked_in_one_place() {
-    const ONE_WAYS: [(&str, &str); 3] = [
-        ("files/file_io.rs", "open_and_lock"),
-        ("files/file_io.rs", "open_if_unlocked"),
-        ("support/threads.rs", "lock_even_if_poisoned"),
-    ];
-    let mut wrong = Vec::new();
-    for (file, text) in rust_sources() {
-        let found = (functions_that_lock(&text).into_iter())
-            .filter(|f| !ONE_WAYS.contains(&(file.as_str(), f.as_str())));
-        wrong.extend(found.map(|f| format!("{file}: {f}")));
-    }
-    assert!(
-        wrong.is_empty(),
-        "a lock taken outside file_io::open_and_lock and open_if_unlocked:\n{}",
-        wrong.join("\n")
-    );
-}
-
-/// Returns the functions of `text` outside the tests that take a lock, of a file or a mutex. A
-/// lock is found by its name, whatever its arguments: called as a method (`f.lock()`), by the
-/// path of a type (`File::try_lock(&f)`, also as a value in `.map(File::lock)`), or as a lock
-/// of the C library (`flock`, `lockf`, an `fcntl` lock) by any path. A function of a module that
-/// only shares the name, such as `config::lock()`, takes no lock.
-fn functions_that_lock(text: &str) -> Vec<String> {
-    const LOCKS: [&str; 4] = ["lock", "try_lock", "lock_shared", "try_lock_shared"];
-    const C_LOCKS: [&str; 6] = [
-        "flock(",
-        "lockf(",
-        "F_SETLK",
-        "F_OFD_SETLK",
-        "F_LOCK",
-        "F_TLOCK",
-    ];
-    let lines = code_lines(text);
-    let end = tests_start(&lines);
-    let mut found: Vec<String> = Vec::new();
-    let mut function = String::new();
-    for line in &lines[..end] {
-        if let Some(name) = function_name(line) {
-            function = name.to_owned();
-        }
-        // A lock of the C library counts also as a value (`let take = libc::flock;`).
-        let locks = (LOCKS.iter()).any(|name| !methods_named(line, name).is_empty())
-            || (C_LOCKS.iter()).any(|call| {
-                let name = call.trim_end_matches('(');
-                (line.match_indices(name)).any(|(at, _)| {
-                    !line[..at].ends_with(is_word_char)
-                        && !line[at + name.len()..].starts_with(is_word_char)
-                })
-            });
-        if locks && found.last() != Some(&function) {
-            found.push(function.clone());
-        }
-    }
-    found
-}
-
 /// Returns where `line` names the method `name`, in each spelling: called on a value
 /// (`x.name(`), or named by the path of a type, called or as a value (`Type::name(`,
 /// `.map(Type::name)`, `let f = std::fs::File::name;`), also by a qualified path
@@ -9134,33 +9077,35 @@ fn methods_named(line: &str, name: &str) -> Vec<usize> {
         .collect()
 }
 
-/// The check above finds a `try_lock`, a `flock` and a shared lock, a lock called by the path
-/// of its type, also a qualified one, or passed as a value, and `lockf`. It leaves a lock taken
-/// through `open_and_lock`, a function of a module that shares the name, and a longer name.
-/// Before, a lock was found only as a method, so `File::try_lock(&f)` and `libc::lockf` passed
-/// unseen, a lock bound by `let` (`let take = File::try_lock;`) passed until 0.87, and
+/// The finder above finds a method called on a value, also after a line break, and named by
+/// the path of its type, called or as a value, also by a qualified path. It leaves a free
+/// function or a module's function of the same name, a field and a longer name. Before, a
+/// method was found only as called on a value, so `File::try_lock(&f)` passed unseen, one
+/// bound by `let` (`let take = File::try_lock;`) passed until 0.87, and
 /// `<File as Trait>::lock(&f)` until 0.99.
+/// Risk: a check built on it misses a spelling of the method it looks for.
 #[test]
-fn finds_a_lock_taken_by_hand() {
-    let text = "fn a() {\n    let f = open_regular(p)?;\n    f.try_lock()?;\n}\n\
-        fn b() {\n    let f = open_and_lock(p)?;\n}\n\
-        fn c() {\n    libc::flock(fd, libc::LOCK_EX);\n}\n\
-        fn d() {\n    f.lock_shared()\n}\n\
-        fn e() {\n    std::fs::File::try_lock(&f)?;\n}\n\
-        fn g() {\n    File::lock(&f)?;\n}\n\
-        fn h() {\n    files.iter().map(File::lock);\n}\n\
-        fn i() {\n    libc::lockf(fd, libc::F_LOCK, 0);\n}\n\
-        fn j() {\n    crate::files::config::lock();\n    xmp::lock_sidecar(p);\n    \
-        f.unlock()?;\n    update_locked_sidecar(&lock, p);\n}\n\
-        fn k() {\n    let take = std::fs::File::try_lock;\n}\n\
-        fn l() {\n    let take = libc::flock;\n}\n\
-        fn m() {\n    <File as FileExt>::lock(&f)?;\n}\n\
-        fn n() {\n    f\n        .try_lock()?;\n}\n";
-    let found = functions_that_lock(text);
-    assert_eq!(
-        found,
-        ["a", "c", "d", "e", "g", "h", "i", "k", "l", "m", "n"]
-    );
+fn finds_a_method_in_every_spelling() {
+    let found = [
+        "f.try_lock()?;",
+        "        .try_lock()?;",
+        "std::fs::File::try_lock(&f)?;",
+        "files.iter().map(File::try_lock);",
+        "let take = std::fs::File::try_lock;",
+        "<File as FileExt>::try_lock(&f)?;",
+    ];
+    for line in found {
+        assert!(!methods_named(line, "try_lock").is_empty(), "{line}");
+    }
+    let left = [
+        "crate::files::config::try_lock();",
+        "try_lock(p);",
+        "let held = f.try_lock;",
+        "f.try_lock_shared()?;",
+    ];
+    for line in left {
+        assert!(methods_named(line, "try_lock").is_empty(), "{line}");
+    }
 }
 
 /// The functions of the C library are called through the `libc` crate, never declared by hand

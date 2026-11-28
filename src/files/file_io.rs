@@ -2907,10 +2907,11 @@ pub fn tell_unlocked(
 /// is held while the file stays open. A collection may come with a download, and so may a lock
 /// file beside it, and a link or a pipe may be planted in Glimt's own folders. So the lock file
 /// is opened as `open_to_lock` says: never truncated, never through a link and never waited on.
-/// This and `open_if_unlocked` are the only ways Glimt locks a file
-/// (`source_rules::files_are_locked_in_one_place`).
+/// This and `open_if_unlocked` are the only ways Glimt locks a file (clippy.toml refuses the
+/// others).
 pub fn open_and_lock(path: &Path) -> std::io::Result<std::fs::File> {
     let lock = open_to_lock(path, std::fs::OpenOptions::new().create(true))?;
+    #[allow(clippy::disallowed_methods)] // the one wait for a file's lock
     lock.lock()?;
     Ok(lock)
 }
@@ -2930,7 +2931,9 @@ pub fn open_if_unlocked(path: &Path, opening: Opening) -> std::io::Result<std::f
     }
     let mut tries = 1;
     loop {
-        match file.try_lock() {
+        #[allow(clippy::disallowed_methods)] // the one try of a file's lock, without a wait
+        let tried = file.try_lock();
+        match tried {
             Ok(()) => return Ok(file),
             Err(std::fs::TryLockError::WouldBlock) if tries < 10 => tries += 1,
             Err(e) => {
