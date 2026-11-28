@@ -7059,20 +7059,16 @@ fn renames_that_later_steps_count_on_are_synced() {
 /// its answer still shows the old name, and removing the other name then removes the only one
 /// left. So a file is linked under a second name only by `rename_never_over`, whose
 /// `unlink_linked` takes the new name back only when the unlink surely removed nothing
-/// (`unlink_was_refused`). And a second name of a file is removed only after
+/// (`unlink_was_refused`). Clippy refuses `std::fs::hard_link`, and its allows in
+/// `rename_never_over` and in `link_socket`, which links Glimt's own socket, are rows of
+/// `ALLOWED_RAW_CALLS`. And a second name of a file is removed only after
 /// `same_file_by_opening`, never after `same_file`, a look. `save::SameFile`, which only
 /// `same_file_by_opening` makes, removes it (`remove_second_name`). This check stays for a raw
-/// removal under an `#[allow]` after `same_file`, which the type cannot stop. Glimt's own
-/// socket is linked too, by `link_socket`, and is no user's file.
+/// removal under an `#[allow]` after `same_file`, which the type cannot stop, because a function
+/// that already holds an allowed `remove_file` needs no new allow to look with `same_file` first.
 #[test]
 fn no_name_is_removed_on_a_cached_look() {
-    let mut wrong = outside_their_homes(&[(
-        "hard_link(",
-        &[
-            ("files/file_io.rs", "rename_never_over"),
-            ("features/remote.rs", "link_socket"),
-        ],
-    )]);
+    let mut wrong = Vec::new();
     for (file, text) in rust_sources() {
         let found = removals_after_a_look(&text);
         wrong.extend(
@@ -7083,8 +7079,7 @@ fn no_name_is_removed_on_a_cached_look() {
     }
     assert!(
         wrong.is_empty(),
-        "a file linked outside rename_never_over, or a name removed after same_file rather \
-         than same_file_by_opening:\n{}",
+        "a name removed after same_file rather than same_file_by_opening:\n{}",
         wrong.join("\n")
     );
 }
