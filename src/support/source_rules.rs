@@ -8012,7 +8012,9 @@ fn names_a_sidecar(line: &str) -> bool {
 /// whose statement takes several lines), a copy, a function that only looks, an act on the
 /// sidecars it finds, and a function that is one of the acts itself. A rename just below a
 /// removal of Glimt's own file is not excused by that removal's reason. A file replaced with
-/// `replace_name` and a raw `fs::rename` are found too, which before passed unseen.
+/// `replace_name` and a raw `fs::rename` are found too, which before passed unseen. A second
+/// name removed (`remove_second_name`, `by_removing_second_name`) and a delete for good
+/// (`remove_checked`) are found with no look in the function that calls them.
 #[test]
 fn finds_a_destructive_act_without_its_check() {
     let text = "fn a() {\n    std::fs::remove_file(x)\n}\n\
@@ -8043,7 +8045,10 @@ fn finds_a_destructive_act_without_its_check() {
         fn s() {\n    // Glimt's own: a thumbnail\n    std::fs::rename(tmp, thumb)\n}\n\
         fn t() {\n    // Glimt's own: a plan's list\n    file_io::replace_name(list, text)\n}\n\
         use crate::files::trash::trash;\nfn u() {\n    trash(&[x])\n}\n\
-        fn v() {\n    move_to_trash(&[x])\n}\n";
+        fn v() {\n    move_to_trash(&[x])\n}\n\
+        fn w() {\n    file_io::remove_second_name(same)\n}\n\
+        fn x() {\n    file_io::remove_checked(checked)\n}\n\
+        fn y() {\n    Renamed::by_removing_second_name(same)\n}\n";
     assert_eq!(
         destructive_acts_in(text),
         [
@@ -8061,6 +8066,9 @@ fn finds_a_destructive_act_without_its_check() {
             ("q".into(), false),
             ("r".into(), false),
             ("u".into(), false),
+            ("w".into(), false),
+            ("x".into(), false),
+            ("y".into(), false),
         ]
     );
 }
