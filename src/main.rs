@@ -253,7 +253,7 @@ impl App {
             desktop_settings: crate::ui::theme::DesktopSettings::new(ctx, config.desktop_profile),
             folder: crate::model::folder::Folder::new(remembered, read.recent, read.sort_folders),
             list: List::default(),
-            file_operations: crate::files::file_ops::FileOperations::new(&busy),
+            file_operations: crate::files::file_ops::FileOperations::new(ctx, &busy),
             busy: busy.clone(),
             panel: crate::ui::file_list::Panel::default(),
             tree: crate::ui::file_list::Tree::default(),

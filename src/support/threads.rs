@@ -304,6 +304,19 @@ impl<T> AnswerSender<T> {
     pub(crate) fn send(&self, answer: T) -> Result<(), mpsc::SendError<(T, Working)>> {
         self.tx.send((answer, Working::new(&self.busy)))
     }
+
+    /// Sends `answer` with `pointer`, the busy pointer that its thread made on this sender's
+    /// count for the work it answers. The pointer passes to the answer as it is, so no moment
+    /// lies between the thread's pointer and the answer's, and it goes when the window has
+    /// handled the answer. Returns an error only when the window no longer waits for it, and
+    /// the pointer then goes at once.
+    pub(crate) fn send_with_pointer(
+        &self,
+        answer: T,
+        pointer: Working,
+    ) -> Result<(), mpsc::SendError<(T, Working)>> {
+        self.tx.send((answer, pointer))
+    }
 }
 
 /// What a background thread does for the busy pointer, which every thread says when it is
@@ -314,7 +327,8 @@ pub(crate) enum Busy {
     /// for a frame, so that the pointer goes at once.
     Pointer(Working, eframe::egui::Context),
     /// The thread's busy pointer is shown in a way of its own, which the text names: the
-    /// answer it sends through an `AnswerSender`, or a state of the window that waits for it.
+    /// answer it sends through an `AnswerSender`, a `Working` it holds and hands on with its
+    /// answer (`AnswerSender::send_with_pointer`), or a state of the window that waits for it.
     ShownBy(&'static str),
     /// The thread shows no busy pointer, for the reason the text gives: nobody waits for it,
     /// or the thread that started it waits for it itself.

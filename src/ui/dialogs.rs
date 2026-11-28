@@ -485,7 +485,7 @@ impl crate::App {
         let is_profile = matches!(purpose, Pick::ScreenProfile | Pick::InputProfile);
         threads::spawn(
             Busy::ShownBy(
-                "the `Working` made for the look at a name picked to save at, while the chooser itself waits for the user",
+                "the `Working` made once the chooser has answered and handed on with the answer, while the chooser itself waits for the user without one",
             ),
             move || {
                 if make_start_first {
@@ -498,6 +498,11 @@ impl crate::App {
                     false => start,
                 };
                 let output = run_chooser(&title, &start, (save, folder, several));
+                // From the chooser's answer until the window has taken it, the work counts: the
+                // look at a name picked to save at, and then the answer, which carries this
+                // pointer on. Before, the look's own pointer went one statement before the
+                // answer made one, and `--remote … --wait` could answer in between.
+                let pointer = Working::new(&busy);
                 let picked = match output {
                     Err(e) => {
                         let _ = notices
@@ -515,13 +520,10 @@ impl crate::App {
                 // replaces only that file, or, when nothing was there, never a file that came
                 // since.
                 let at_pick = match &picked {
-                    Some(path) if save => {
-                        let _pointer = Working::new(&busy);
-                        fingerprint(path)
-                    }
+                    Some(path) if save => fingerprint(path),
                     _ => None,
                 };
-                let _ = tx.send((picked, at_pick));
+                let _ = tx.send_with_pointer((picked, at_pick), pointer);
                 ctx.request_repaint();
             },
         );

@@ -437,7 +437,9 @@ impl Listener {
 
     /// Makes the listener, and runs `start_listening` in the background when it is given. Its
     /// answer comes back as a name's does (`receive_window_name`), because the title shows the
-    /// ID that the window listens as, which is known only once the socket is made.
+    /// ID that the window listens as, which is known only once the socket is made. It holds the
+    /// busy pointer until then, as `set_window_name` does, because a command can come once the
+    /// socket listens, and its `--wait` waits for the title's ID.
     fn start(
         ctx: &egui::Context,
         busy: &std::sync::Arc<std::sync::atomic::AtomicUsize>,
@@ -450,24 +452,21 @@ impl Listener {
         let (name_sender, name_answers) = answer_channel(busy);
         if let Some(start_listening) = start_listening {
             let (tx, ctx, answers) = (tx.clone(), ctx.clone(), name_sender.clone());
-            threads::spawn(
-                Busy::ShownBy("the name's answer, sent through an AnswerSender"),
-                move || {
-                    let taken = {
-                        let _one_at_a_time = lock_even_if_poisoned(&NAMING);
-                        start_listening(tx, ctx.clone())
-                    };
-                    if let Err(why) = &taken {
-                        eprintln!("{why}");
-                    }
-                    let taken = taken.map_err(Some);
-                    let _ = answers.send(NameAnswer {
-                        asked_by: NameAskedBy::Start,
-                        taken,
-                    });
-                    ctx.request_repaint();
-                },
-            );
+            let pointer = Working::new(busy);
+            threads::spawn(Busy::Pointer(pointer, ctx.clone()), move || {
+                let taken = {
+                    let _one_at_a_time = lock_even_if_poisoned(&NAMING);
+                    start_listening(tx, ctx)
+                };
+                if let Err(why) = &taken {
+                    eprintln!("{why}");
+                }
+                let taken = taken.map_err(Some);
+                let _ = answers.send(NameAnswer {
+                    asked_by: NameAskedBy::Start,
+                    taken,
+                });
+            });
         }
         Listener {
             rx,
@@ -2682,12 +2681,26 @@ mod tests {
 
     /// The start's listening is answered to the window as a name is, so that the title shows
     /// the ID the window listens as: a window that shares its name shows its process ID too.
-    /// Before, the socket was made in the background and the title never learned of it.
+    /// Before, the socket was made in the background and the title never learned of it. The
+    /// listening counts as work while the socket is made, because a command can come once it
+    /// listens. Before, it did not, so `--remote … --wait` could answer before the title showed
+    /// the ID (#333).
     #[test]
     fn the_listening_at_start_is_answered_to_the_window() {
         let busy = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
         let ctx = eframe::egui::Context::default();
-        let mut listener = super::Listener::start(&ctx, &busy, false, Some(|_, _| Ok(())));
+        let (socket_made, wait_for_socket) = std::sync::mpsc::channel::<()>();
+        let mut listener = super::Listener::start(
+            &ctx,
+            &busy,
+            false,
+            Some(move |_, _| {
+                let _ = wait_for_socket.recv();
+                Ok(())
+            }),
+        );
+        assert_eq!(busy.load(std::sync::atomic::Ordering::Acquire), 1);
+        socket_made.send(()).unwrap();
         let answered = (0..250).any(|_| {
             std::thread::sleep(std::time::Duration::from_millis(20));
             matches!(

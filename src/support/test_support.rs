@@ -70,6 +70,9 @@ impl Drop for SharedSettingsChanged {
 pub(crate) fn app_on(dir: &std::path::Path) -> (crate::App, eframe::egui::Context) {
     let (mut app, ctx) = app_starting_on(dir, test_config());
     app.receive_listing(&ctx, std::time::Duration::from_secs(5));
+    // The start's search for jobs cut short counts as work until its answer is taken, which
+    // the window's first frame does, so a test reads only its own work in the busy count.
+    app.file_operations.take_cut_short_found_at_start();
     (app, ctx)
 }
 

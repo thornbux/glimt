@@ -557,8 +557,9 @@ pub(crate) struct FileOperations {
     /// copied it. Only then are the names left as they are.
     names_left: Option<(String, Arc<AtomicBool>)>,
     /// The renames found cut short at the start, by a crash or a power cut during Rename Many,
-    /// so they can be put right. They are read in the background.
-    cut_short_rx: Receiving<Vec<journal::CutShort>>,
+    /// so they can be put right. They are read in the background, and their answer holds the
+    /// search's busy pointer until it is taken.
+    cut_short_rx: Receiving<(Vec<journal::CutShort>, Working)>,
     /// The type of the mount and the files the trash refused there, with their fingerprints
     /// when picked, to ask about once the folder is read again, and the count of listings
     /// (`Folder::whole_listings`) when they came. The files left the list when the delete
@@ -580,16 +581,22 @@ pub(crate) struct FileOperations {
 
 impl FileOperations {
     /// A `FileOperations` with nothing running, whose answers keep the busy pointer `busy` on
-    /// until the window has handled them. It looks in the background for Rename Many's steps
-    /// that a crash cut short.
-    pub(crate) fn new(busy: &Arc<AtomicUsize>) -> Self {
+    /// until the window has handled them. It looks in the background for the jobs that a kill
+    /// cut short, which counts as work from the start until the window has taken what it found:
+    /// their repair moves marks and collections and asks about Rename Many's plans, so a
+    /// `--remote … --wait` sent after a restart answers only once those are in. The window
+    /// `ctx` is then asked for a frame, so that it takes them at once.
+    pub(crate) fn new(ctx: &egui::Context, busy: &Arc<AtomicUsize>) -> Self {
         let (report_tx, report_rx) = answer_channel(busy);
         let (saved_tx, saved_rx) = answer_channel(busy);
-        let (tx, cut_short_rx) = mpsc::channel();
+        let (plans_tx, cut_short_rx) = answer_channel(busy);
         let (real_folder_tx, real_folder_found) = answer_channel(busy);
         let moves_tx = report_tx.clone();
+        let (pointer, ctx) = (Working::new(busy), ctx.clone());
         threads::spawn(
-            Busy::ShownBy("the Moves cut short, sent through an AnswerSender"),
+            Busy::ShownBy(
+                "the `Working` it holds for the search, handed on with the plans' answer",
+            ),
             move || {
                 // The tests share one test home, so a test's window would otherwise find the plans
                 // and Move logs that another test left there, and act on them.
@@ -612,7 +619,8 @@ impl FileOperations {
                     }
                     None => Vec::new(),
                 };
-                let _ = tx.send(found);
+                let _ = plans_tx.send_with_pointer(found, pointer);
+                ctx.request_repaint();
             },
         );
         FileOperations {
@@ -767,11 +775,21 @@ impl FileOperations {
         match self.cut_short_rx.take() {
             // Added to, not replaced: the answer may come after a refused repair has asked
             // about its plans again, and those plans would be lost from the list.
-            Took::Answer(found) => self.cut_short.extend(found),
+            Took::Answer((found, _pointer)) => self.cut_short.extend(found),
             Took::Gone => return false,
             Took::Nothing => {}
         }
         true
+    }
+
+    /// In a test, waits for the start's search for jobs cut short and takes its answer, as the
+    /// window's first frame does, so that the busy count holds only the test's own work.
+    #[cfg(test)]
+    pub(crate) fn take_cut_short_found_at_start(&mut self) {
+        let answer = self.cut_short_rx.wait(std::time::Duration::from_secs(5));
+        if let Took::Answer((found, _pointer)) = answer {
+            self.cut_short.extend(found);
+        }
     }
 
     /// The renames cut short, to put right.
@@ -5131,6 +5149,28 @@ mod tests {
         std::fs::remove_dir_all(dir).unwrap();
     }
 
+    /// The start's search for jobs cut short counts as work from its start until the window has
+    /// taken what it found, with no moment between in which it is not counted. Risk: before, it
+    /// held no busy pointer and sent the plans without one, so `--remote … --wait` sent after a
+    /// restart could answer before the marks had followed a Move that a kill cut short (#333).
+    #[test]
+    fn the_search_for_jobs_cut_short_keeps_the_busy_pointer() {
+        use std::sync::atomic::Ordering;
+        let busy = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let ctx = eframe::egui::Context::default();
+        let mut operations = super::FileOperations::new(&ctx, &busy);
+        while operations.cut_short_rx.is_some() {
+            let counted = busy.load(Ordering::Acquire);
+            assert!(
+                counted > 0,
+                "the search ran, or its answer waited, without the pointer"
+            );
+            assert!(operations.receive_cut_short());
+            std::thread::yield_now();
+        }
+        assert_eq!(busy.load(Ordering::Acquire), 0);
+    }
+
     /// The renames found cut short at the start are added to the plans that a refused repair
     /// asked about again before they came. Before, they replaced them, and a test that put
     /// right such a plan found nothing left to ask about when the look-up answered late.
@@ -5141,7 +5181,9 @@ mod tests {
             std::process::id()
         ));
         std::fs::create_dir_all(&dir).unwrap();
-        let (mut app, ctx) = app_on(&dir);
+        // Not `app_on`, which takes the start's answer before the plan is asked about again.
+        let config = crate::support::test_support::test_config();
+        let (mut app, ctx) = crate::support::test_support::app_starting_on(&dir, config);
         let moves = vec![(dir.join("a.txt"), dir.join("b.txt"))];
         let plan = (dir.join("plan"), moves, Some(1));
         app.file_operations
