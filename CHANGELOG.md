@@ -5,6 +5,14 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.109.0] - 2026-11-28
+
+### Changed
+
+- Structural work, with nothing changed for the user: each act on a file now takes a proof
+  that the file was checked right before it, a second name of a file goes only with a proof
+  that it is the same file, and a rename hands its folder's sync on as a value.
+
 ## [0.108.0] - 2026-11-28
 
 ### Added
@@ -5005,7 +5013,8 @@ The first release. Glimt is not 1.0 yet: it is in daily use, but expect rough ed
 - Remote control from the command line: `glimt --remote` and `--remote-all`.
 - Remembers the folder, window size and position.
 
-[Unreleased]: https://github.com/thornbux/glimt/compare/v0.108.0...HEAD
+[Unreleased]: https://github.com/thornbux/glimt/compare/v0.109.0...HEAD
+[0.109.0]: https://github.com/thornbux/glimt/compare/v0.108.0...v0.109.0
 [0.108.0]: https://github.com/thornbux/glimt/compare/v0.107.0...v0.108.0
 [0.107.0]: https://github.com/thornbux/glimt/compare/v0.106.0...v0.107.0
 [0.106.0]: https://github.com/thornbux/glimt/compare/v0.105.0...v0.106.0
