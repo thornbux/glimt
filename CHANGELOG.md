@@ -8,7 +8,7 @@ and versions follow [Semantic Versioning](https://semver.org/).
 ### Changed
 
 - Six causes of a failure are now told in the language of the interface: a program that gave
-  too much output, failed or did not end in time, lp from CUPS that could not start, a portal
+  too much output or failed without saying why, lp from CUPS that could not start, a portal
   that failed, a colour profile that is not RGB, and a TIFF page in a colour format Glimt
   cannot show.
 
