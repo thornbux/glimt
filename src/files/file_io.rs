@@ -1118,6 +1118,103 @@ impl<'a> Checked<'a> {
     }
 }
 
+/// A rename done: a file given its new name by `rename_never_over`, or by a step built on it
+/// (`put_file`, `journal::rename_step`). One rename is one step, so a power cut leaves the old
+/// name or the new one, but a later step that counts on the new name (an unlink, a log removed)
+/// needs it on disk with its folder first. So each rename is handed to the folder's sync:
+/// `sync_folder_of`, a `PendingSync` that syncs the folder of a batch once, or `stands_alone`
+/// with the reason no later step counts on it.
+#[must_use = "a rename is synced with its folder (sync_folder_of, PendingSync::add) or said to \
+              stand alone (stands_alone)"]
+#[derive(Debug)]
+pub(crate) struct Renamed(());
+
+impl Renamed {
+    /// Finishes a step whose file is under both names by removing the second name, which
+    /// `same` proves is one (`journal::rename_step`). An unlink is a change of names too, which
+    /// later steps count on as on a rename.
+    pub(crate) fn by_removing_second_name(
+        same: crate::images::save::SameFile<'_>,
+    ) -> std::io::Result<Renamed> {
+        same.remove_second_name().map(|()| Renamed(()))
+    }
+
+    /// Syncs the folder of `path`, the new name, so the rename is on disk before the steps that
+    /// count on it.
+    pub(crate) fn sync_folder_of(self, path: &Path) -> std::io::Result<()> {
+        sync_folder_of(path)
+    }
+
+    /// Leaves the rename unsynced, as no later step counts on it, for the reason given.
+    pub(crate) fn stands_alone(self, _because: StandsAlone) {}
+
+    /// Leaves a rename of a test unsynced, as the test counts on no power cut.
+    #[cfg(test)]
+    pub(crate) fn in_a_test(self) {}
+}
+
+/// Why a rename needs no sync of its folder of its own (`Renamed::stands_alone`).
+pub(crate) enum StandsAlone {
+    /// A file put into the trash by hand on its own disk, whose .trashinfo is synced with the
+    /// batch's.
+    IntoTheTrash,
+    /// A sidecar that followed its file, whose caller syncs the folder of the batch.
+    SidecarAfterItsFile,
+    /// A collection renamed: one step, after which nothing counts on the new name.
+    CollectionRenamed,
+    /// A copy, which leaves its source, so nothing is lost when its name does not reach the disk.
+    Copy,
+    /// A step of Rename Many, or one finished or repaired after a lost answer
+    /// (`journal::finish_step`, `repair_step`, `unplanned_sidecar_follows`), whose caller syncs
+    /// the folders of all its steps after them: `journal::sync_folders` for a plan, the trash's
+    /// put back for each folder, a move for its batch.
+    SyncedByItsCaller,
+    /// A step whose file was under both names, finished by taking the old one away
+    /// (`Renamed::by_removing_second_name`), so the file stays at the name it had.
+    SecondNameRemoved,
+    /// A new name given inside `write_beside`, which syncs its folder right after, also a sidecar
+    /// set aside there for the file that replaces it.
+    SyncedByWriteBeside,
+    /// A file or sidecar given its old name back after the step it made way for failed, which
+    /// nothing after it counts on.
+    TakenBack,
+}
+
+/// The renames of a batch, whose folder is synced once for all of them where the batch is synced
+/// today, as a sync for each file would make a move of many small files to a USB stick slow.
+pub(crate) struct PendingSync(());
+
+impl PendingSync {
+    /// A batch with no renames yet.
+    pub(crate) fn new() -> PendingSync {
+        PendingSync(())
+    }
+
+    /// Takes `renamed` into the batch, to be synced with its folder.
+    pub(crate) fn add(&mut self, renamed: Renamed) {
+        let Renamed(()) = renamed;
+    }
+
+    /// Takes `renamed` into the batch when the step was a move (`transfer`), and lets a copy's
+    /// stand alone (`StandsAlone::Copy`).
+    pub(crate) fn add_unless_a_copy(&mut self, renamed: Renamed, transfer: Transfer) {
+        match transfer {
+            Transfer::Move => self.add(renamed),
+            Transfer::Copy => renamed.stands_alone(StandsAlone::Copy),
+        }
+    }
+
+    /// Syncs the folder of `path`, as `file_io::sync_folder_of` does.
+    pub(crate) fn sync_folder_of(&self, path: &Path) -> std::io::Result<()> {
+        sync_folder_of(path)
+    }
+
+    /// Syncs `folder`, as `file_io::sync_folder` does.
+    pub(crate) fn sync_folder(&self, folder: &Path) -> std::io::Result<()> {
+        sync_folder(folder)
+    }
+}
+
 /// What a change of a file that is not there yet does: a collection edited or added to
 /// (`collections::edit`), or a photo's sidecar changed (`xmp::update_sidecar`). Set wrong, a
 /// collection renamed or trashed elsewhere is made again, a sidecar is made for a photo that had
@@ -1423,7 +1520,7 @@ fn look(path: &Path, follow: bool) -> std::io::Result<std::fs::Metadata> {
 /// disk (an unlink of the source, a plan removed) syncs the folder with `sync_folder_of` first.
 /// The name renamed comes as the proof that it may be changed (`Checked`).
 #[allow(clippy::disallowed_methods)] // its last fallback, a rename after looking
-pub(crate) fn rename_never_over(from: Checked<'_>, to: &Path) -> Result<(), StepError> {
+pub(crate) fn rename_never_over(from: Checked<'_>, to: &Path) -> Result<Renamed, StepError> {
     use std::io::ErrorKind::{AlreadyExists, CrossesDevices, Unsupported};
     let from = from.path;
     #[cfg(test)]
@@ -1493,7 +1590,9 @@ pub(crate) fn rename_never_over(from: Checked<'_>, to: &Path) -> Result<(), Step
     if renamed.is_ok() {
         looks_fail_once_done_in_a_test(from);
     }
-    done_after_all(renamed, from, Some((to, before))).map_err(|e| StepError::new(e, from, to))
+    (done_after_all(renamed, from, Some((to, before))))
+        .map(|()| Renamed(()))
+        .map_err(|e| StepError::new(e, from, to))
 }
 
 /// Unlinks `from`, which is now also at `to`. A move is all or nothing, so a file that surely
@@ -2216,7 +2315,11 @@ fn rename_noreplace(from: &Path, to: &Path) -> std::io::Result<()> {
 /// the source, so nothing is lost when its name does not reach the disk, and a folder sync for
 /// each file would make a copy of many small files to a USB stick up to twice as slow. The name
 /// put comes as the proof that it may be changed (`Checked`).
-pub(crate) fn put_file(from: Checked<'_>, to: &Path, transfer: Transfer) -> Result<(), StepError> {
+pub(crate) fn put_file(
+    from: Checked<'_>,
+    to: &Path,
+    transfer: Transfer,
+) -> Result<Renamed, StepError> {
     put_file_until_stopped(from, to, transfer, &|| false)
 }
 
@@ -2228,8 +2331,10 @@ pub(crate) fn put_file(from: Checked<'_>, to: &Path, transfer: Transfer) -> Resu
 pub(crate) fn put_file_back(from: &Path, at: Checked<'_>, was: Transfer) -> Result<(), StepError> {
     let to = at.path;
     if was == Transfer::Move {
-        put_file(at, from, Transfer::Move)?;
-        return sync_folder_of(from).map_err(|e| StepError::new(e, to, from));
+        let renamed = put_file(at, from, Transfer::Move)?;
+        return renamed
+            .sync_folder_of(from)
+            .map_err(|e| StepError::new(e, to, from));
     }
     // The original that is not there is told as text, of no kind that `found_nothing` reads,
     // as the copy at `to` is still there.
@@ -2256,7 +2361,7 @@ pub(crate) fn put_file_until_stopped(
     to: &Path,
     transfer: Transfer,
     is_stopped: &dyn Fn() -> bool,
-) -> Result<(), StepError> {
+) -> Result<Renamed, StepError> {
     let from = checked.path;
     use std::io::ErrorKind::AlreadyExists;
     use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
@@ -2310,8 +2415,9 @@ pub(crate) fn put_file_until_stopped(
             })
             .and_then(|at_open| {
                 let part = Checked::own(&part);
+                // The copy's new name, handed on as the copy's own `Renamed`.
                 let renamed = rename_never_over(part, to).map_err(StepError::into_io_error);
-                renamed.map(|()| at_open)
+                renamed.map(|Renamed(())| at_open)
             });
         #[allow(clippy::disallowed_methods)] // the copy's hidden part
         // Not told: a copy that failed is told by its own error, and a copy that took its name
@@ -2320,7 +2426,9 @@ pub(crate) fn put_file_until_stopped(
         copied
     };
     if transfer == Transfer::Copy {
-        return copy().map(|_| ()).map_err(|e| StepError::new(e, from, to));
+        return copy()
+            .map(|_| Renamed(()))
+            .map_err(|e| StepError::new(e, from, to));
     }
     #[cfg(test)]
     let moved = match MOVES_CROSS_DEVICES.get() {
@@ -2340,6 +2448,7 @@ pub(crate) fn put_file_until_stopped(
             .and_then(|at_open| sync_folder_of(to).map(|()| at_open))
             .and_then(|at_open| still_the_file_copied(from, to, at_open))
             .and_then(|()| unlink_linked(from, to))
+            .map(|()| Renamed(()))
             .map_err(|e| StepError::new(e, from, to)),
         done => done,
     }
@@ -2934,7 +3043,8 @@ pub(crate) fn replace_what_was_read(
         }),
         None => write_beside(Readers::AsUsual, &tmp_path(path), path, write, |tmp| {
             let tmp = Checked::own(tmp);
-            rename_never_over(tmp, path).map_err(StepError::into_io_error)
+            let renamed = rename_never_over(tmp, path).map_err(StepError::into_io_error);
+            renamed.map(|renamed| renamed.stands_alone(StandsAlone::SyncedByWriteBeside))
         }),
     }
 }
@@ -3703,7 +3813,9 @@ pub fn create_file(path: &Path, bytes: impl AsRef<[u8]>) -> std::io::Result<()> 
         |tmp| {
             // Glimt's own: the new file under its temporary name, given its name never over a
             // file.
-            rename_never_over(Checked::own(tmp), path).map_err(StepError::into_io_error)
+            let renamed = rename_never_over(Checked::own(tmp), path);
+            (renamed.map_err(StepError::into_io_error))
+                .map(|renamed| renamed.stands_alone(StandsAlone::SyncedByWriteBeside))
         },
     )
 }
@@ -4507,7 +4619,7 @@ mod tests {
             RENAME_WAYS_MISSING.set(0);
             assert!(taken.unwrap_err().is_name_taken());
             assert_eq!(text(&b), "b");
-            renamed.unwrap();
+            renamed.unwrap().in_a_test();
             assert!(!a.exists() && text(&c) == "a");
         }
         // A folder cannot be unlinked as a file, as a file in another user's sticky folder
@@ -4544,13 +4656,13 @@ mod tests {
         ANSWER_LOST_AT.set(Some(a.clone()));
         let renamed = super::rename_never_over(super::Checked::in_a_test(&a), &b);
         ANSWER_LOST_AT.set(None);
-        renamed.unwrap();
+        renamed.unwrap().in_a_test();
         let (sub, moved) = (dir.join("sub"), dir.join("moved"));
         std::fs::create_dir(&sub).unwrap();
         ANSWER_LOST_AT.set(Some(sub.clone()));
         let renamed = super::rename_never_over(super::Checked::in_a_test(&sub), &moved);
         ANSWER_LOST_AT.set(None);
-        renamed.unwrap();
+        renamed.unwrap().in_a_test();
         // The photo moved away by another program, and another file at the new name.
         std::fs::remove_file(&b).unwrap();
         std::fs::write(&a, "a").unwrap();
@@ -4713,7 +4825,7 @@ mod tests {
         LINK_ANSWERS_EXISTS.set(false);
         let refused = super::rename_never_over(super::Checked::in_a_test(&b), &c);
         RENAME_WAYS_MISSING.set(0);
-        renamed.unwrap();
+        renamed.unwrap().in_a_test();
         assert!(!a.exists());
         assert_eq!(std::fs::read_to_string(&b).unwrap(), "a");
         assert!(refused.unwrap_err().is_name_taken());
@@ -5053,6 +5165,7 @@ mod tests {
                 super::Transfer::Copy,
             )
             .unwrap()
+            .stands_alone(super::StandsAlone::Copy)
         });
         assert!(copied.is_empty());
         let replaced = synced(&|| super::replace_name(&dir.join("a.jpg"), "b").unwrap());
@@ -5080,7 +5193,8 @@ mod tests {
                 &dir.join("to/a.jpg"),
                 super::Transfer::Copy,
             )
-            .unwrap();
+            .unwrap()
+            .in_a_test();
             let copied = attribute(&dir.join("to/a.jpg"), "user.xdg.tags");
             assert_eq!(copied.as_deref(), Some(&b"holiday"[..]));
         } else {
@@ -5137,13 +5251,16 @@ mod tests {
             &dir.join("to/a.jpg"),
             super::Transfer::Copy,
         )
-        .unwrap();
+        .unwrap()
+        .in_a_test();
         assert_eq!(attribute(&dir.join("to/a.jpg"), ACL), None);
         let shm = std::path::Path::new("/dev/shm");
         let dev = |p: &std::path::Path| std::fs::metadata(p).map(|m| m.dev()).ok();
         if dev(shm).is_some() && dev(shm) != dev(&dir) {
             let moved = shm.join(format!("glimt-test-acl-{pid}.jpg"));
-            super::put_file(super::Checked::in_a_test(&a), &moved, super::Transfer::Move).unwrap();
+            super::put_file(super::Checked::in_a_test(&a), &moved, super::Transfer::Move)
+                .unwrap()
+                .in_a_test();
             let kept = attribute(&moved, ACL);
             std::fs::remove_file(&moved).unwrap();
             assert!(kept.is_some(), "a file moved to another disk lost its ACL");
@@ -5226,7 +5343,7 @@ mod tests {
             super::Transfer::Move,
         );
         super::MOVES_CROSS_DEVICES.set(false);
-        moved.unwrap();
+        moved.unwrap().in_a_test();
         assert!(super::is_surely_gone(&a));
         // A new version put at the name right after the open, before anything is copied, is
         // kept too. Before, the name was looked at after the open, and that version passed
@@ -5408,7 +5525,8 @@ mod tests {
             &dir.join("to/a.jpg"),
             super::Transfer::Copy,
         )
-        .unwrap();
+        .unwrap()
+        .in_a_test();
         assert!(a.exists());
         assert_eq!(std::fs::read_to_string(dir.join("to/a.jpg")).unwrap(), "a");
         // Copied through a hidden name, which is gone, also after a refused copy.
@@ -5423,7 +5541,8 @@ mod tests {
             &dir.join("to/a.jpg"),
             super::Transfer::Move,
         )
-        .unwrap();
+        .unwrap()
+        .in_a_test();
         assert!(!a.exists());
         assert_eq!(std::fs::read_to_string(dir.join("to/a.jpg")).unwrap(), "a");
         std::fs::remove_dir_all(dir).unwrap();
@@ -5446,7 +5565,9 @@ mod tests {
             .set_modified(old)
             .unwrap();
         std::fs::set_permissions(&a, std::fs::Permissions::from_mode(0o6750)).unwrap();
-        super::put_file(super::Checked::in_a_test(&a), &b, super::Transfer::Copy).unwrap();
+        super::put_file(super::Checked::in_a_test(&a), &b, super::Transfer::Copy)
+            .unwrap()
+            .in_a_test();
         let meta = std::fs::metadata(&b).unwrap();
         assert_eq!(
             (meta.modified().unwrap(), meta.permissions().mode() & 0o7777),

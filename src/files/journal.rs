@@ -14,7 +14,7 @@
 //! name.
 
 use crate::files::file_io::{
-    Checked, FileFingerprint, Look, is_surely_dir, is_surely_gone, is_surely_there,
+    Checked, FileFingerprint, Look, StandsAlone, is_surely_dir, is_surely_gone, is_surely_there,
     may_have_been_done,
 };
 use crate::files::job_decisions;
@@ -1456,13 +1456,15 @@ fn sidecars_back_from_hiding(
 /// disk mounted read-only, is told once with the hidden name, as every later start would only
 /// tell it again until the user gives the sidecar back by hand. Each failure is told.
 fn give_back_from_hiding(photo: &Path, side: &Path, hidden: &Path) -> bool {
-    use crate::files::file_io::{rename_never_over, save_failed, sync_folder_of};
+    use crate::files::file_io::{rename_never_over, save_failed};
     // Glimt's own: the sidecar it put aside under its temporary name, given back.
     let given_back = match rename_never_over(Checked::own(hidden), side) {
-        Ok(()) => sync_folder_of(side),
+        Ok(renamed) => renamed.sync_folder_of(side),
         // A second name of the sidecar, which `rename_step` takes away as Rename Many's does.
         Err(e) if e.is_name_taken() && same_file_by_opening(hidden, side).is_some() => {
-            rename_step(Checked::own(hidden), side).map_err(std::io::Error::from)
+            (rename_step(Checked::own(hidden), side))
+                .map(|renamed| renamed.stands_alone(StandsAlone::SecondNameRemoved))
+                .map_err(std::io::Error::from)
         }
         Err(e) if e.is_name_taken() => {
             save_failed(crate::tf!(
@@ -2170,10 +2172,10 @@ pub fn cut_short_plans(dir: &Path) -> Vec<CutShort> {
 pub fn rename_step(
     checked: crate::files::file_io::Checked<'_>,
     b: &Path,
-) -> Result<(), crate::files::file_io::StepError> {
+) -> Result<crate::files::file_io::Renamed, crate::files::file_io::StepError> {
     let a = checked.path();
     if let Some(same) = same_file_by_opening(b, a) {
-        let removed = same.remove_second_name();
+        let removed = crate::files::file_io::Renamed::by_removing_second_name(same);
         return removed.map_err(|e| crate::files::file_io::StepError::new(e, a, b));
     }
     crate::files::file_io::put_file(checked, b, crate::files::file_io::Transfer::Move)
@@ -2189,7 +2191,10 @@ pub fn finish_step(a: &Path, b: &Path) -> crate::files::file_io::StepLeft {
     // both names (`StepError::where_the_file_is`), because a share may lose the file in a
     // failed rename.
     match rename_step(Checked::step_of_a_plan(a), b) {
-        Ok(()) => crate::files::file_io::StepLeft::AtNewName,
+        Ok(renamed) => {
+            renamed.stands_alone(StandsAlone::SyncedByItsCaller);
+            crate::files::file_io::StepLeft::AtNewName
+        }
         Err(e) => e.where_the_file_is(),
     }
 }
@@ -2244,7 +2249,10 @@ fn repair_step(a: &Path, b: &Path) -> Option<bool> {
         // A step that failed, also one that may have been done, counts as not done, which keeps
         // the plan for the next start, so its error is not needed.
         Ok(_) => match rename_step(Checked::step_of_a_plan(a), b) {
-            Ok(()) => Some(true),
+            Ok(renamed) => {
+                renamed.stands_alone(StandsAlone::SyncedByItsCaller);
+                Some(true)
+            }
             Err(_) => Some(false),
         },
     }
@@ -2370,7 +2378,10 @@ pub fn unplanned_sidecar_follows(
         return Ok(());
     };
     match rename_step(Checked::sidecar_found(&side), &to) {
-        Ok(()) => Ok(()),
+        Ok(renamed) => {
+            renamed.stands_alone(StandsAlone::SyncedByItsCaller);
+            Ok(())
+        }
         Err(e) if e.where_the_file_is() == crate::files::file_io::StepLeft::AtNewName => Ok(()),
         Err(e) => Err((side, e)),
     }
@@ -3339,7 +3350,9 @@ mod tests {
         let moves = vec![(p("a.jpg"), p("b.jpg")), (p("c.jpg"), p("d.jpg"))];
         let mut plan = super::start_journal(&plans, &moves).unwrap();
         for (a, b) in &moves {
-            super::rename_step(crate::files::file_io::Checked::in_a_test(a), b).unwrap();
+            super::rename_step(crate::files::file_io::Checked::in_a_test(a), b)
+                .unwrap()
+                .in_a_test();
             plan.count_step_done();
         }
         plan.keep_on_disk();
@@ -3394,7 +3407,8 @@ mod tests {
             crate::files::file_io::Checked::in_a_test(&moves[0].0),
             &moves[0].1,
         )
-        .unwrap();
+        .unwrap()
+        .in_a_test();
         plan.count_step_done();
         plan.keep_on_disk();
         // Another photo of the batch, of the same size and a second later, takes b.jpg's name.
@@ -3427,7 +3441,9 @@ mod tests {
         let moves = vec![(p("a.jpg"), p("b.jpg")), (p("a.jpg.xmp"), p("b.jpg.xmp"))];
         let mut plan = super::start_journal(&plans, &moves).unwrap();
         for (a, b) in &moves {
-            super::rename_step(crate::files::file_io::Checked::in_a_test(a), b).unwrap();
+            super::rename_step(crate::files::file_io::Checked::in_a_test(a), b)
+                .unwrap()
+                .in_a_test();
             plan.count_step_done();
         }
         plan.keep_on_disk();
@@ -3466,7 +3482,8 @@ mod tests {
             crate::files::file_io::Checked::in_a_test(&moves[0].0),
             &moves[0].1,
         )
-        .unwrap();
+        .unwrap()
+        .in_a_test();
         plan.count_step_done();
         plan.keep_on_disk();
         let (plan, moves, done) = super::cut_short_plans(&plans).remove(0);
@@ -3497,7 +3514,8 @@ mod tests {
             crate::files::file_io::Checked::in_a_test(&moves[0].0),
             &moves[0].1,
         )
-        .unwrap();
+        .unwrap()
+        .in_a_test();
         plan.count_step_done();
         plan.keep_on_disk();
         let (plan, moves, done) = super::cut_short_plans(&plans).remove(0);
@@ -3534,7 +3552,8 @@ mod tests {
             crate::files::file_io::Checked::in_a_test(&moves[0].0),
             &moves[0].1,
         )
-        .unwrap();
+        .unwrap()
+        .in_a_test();
         plan.count_step_done();
         plan.keep_on_disk();
         let (plan, moves, done) = super::cut_short_plans(&plans).remove(0);
@@ -3577,7 +3596,8 @@ mod tests {
             crate::files::file_io::Checked::in_a_test(&moves[0].0),
             &moves[0].1,
         )
-        .unwrap();
+        .unwrap()
+        .in_a_test();
         plan.count_step_done();
         plan.keep_on_disk();
         let png = |w, h| {
@@ -3646,7 +3666,8 @@ mod tests {
                 crate::files::file_io::Checked::in_a_test(&moves[k].0),
                 &moves[k].1,
             )
-            .unwrap();
+            .unwrap()
+            .in_a_test();
             plan.count_step_done();
         }
         plan.keep_on_disk();
@@ -3703,7 +3724,9 @@ mod tests {
         ];
         let mut plan = super::start_journal(&plans, &moves).unwrap();
         for (a, b) in &moves {
-            super::rename_step(crate::files::file_io::Checked::in_a_test(a), b).unwrap();
+            super::rename_step(crate::files::file_io::Checked::in_a_test(a), b)
+                .unwrap()
+                .in_a_test();
             plan.count_step_done();
         }
         plan.keep_on_disk();
@@ -3738,7 +3761,8 @@ mod tests {
             crate::files::file_io::Checked::in_a_test(&moves[0].0),
             &moves[0].1,
         )
-        .unwrap();
+        .unwrap()
+        .in_a_test();
         plan.count_step_done();
         plan.keep_on_disk();
         let (plan, moves, done) = super::cut_short_plans(&plans).remove(0);
@@ -3773,7 +3797,9 @@ mod tests {
         ];
         let mut plan = super::start_journal(&plans, &moves).unwrap();
         for (a, b) in &moves {
-            super::rename_step(crate::files::file_io::Checked::in_a_test(a), b).unwrap();
+            super::rename_step(crate::files::file_io::Checked::in_a_test(a), b)
+                .unwrap()
+                .in_a_test();
             plan.count_step_done();
         }
         plan.keep_on_disk();

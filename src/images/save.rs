@@ -1,7 +1,9 @@
 //! Saving a turned image. The pixels are turned, the EXIF is kept with orientation 1, and the
 //! XMP is kept, all in the same format. (A lossy WebP gets them back in RIFF chunks.)
 
-use crate::files::file_io::{Checked, FileFingerprint, RenameFailed, rename_never_over};
+use crate::files::file_io::{
+    Checked, FileFingerprint, RenameFailed, StandsAlone, rename_never_over,
+};
 use crate::images::decode::{ImageBytes, Source, load_icc, start_decode_job};
 use crate::metadata::exif;
 use crate::metadata::xmp_packet::{Packet, TopLevelProperty};
@@ -912,14 +914,19 @@ pub(crate) fn save_copy_with_sidecar(
                     // A kill before the sidecar is back or removed would leave it hidden for
                     // good, so it is written down first, as a delete for good does.
                     aside_log = log_set_aside(new, &side, &aside);
-                    let set_aside = rename_never_over(Checked::sidecar_found(&side), &aside);
+                    let set_aside = rename_never_over(Checked::sidecar_found(&side), &aside)
+                        .map(|renamed| renamed.stands_alone(StandsAlone::SyncedByWriteBeside));
                     let is_set_aside =
                         is_set_aside(set_aside, &side, &aside, needs_no_sidecar_there)?;
                     let (aside, side) = (&aside, &side);
                     // The sidecar is put back, never over one another program wrote meanwhile.
                     Ok(move |failed| match (is_set_aside, failed) {
                         (true, RenameFailed::NotDone) => {
-                            rename_never_over(Checked::own(aside), side).map_err(|e| {
+                            let put_back = rename_never_over(Checked::own(aside), side);
+                            let put_back = put_back.map(|renamed| {
+                                renamed.stands_alone(crate::files::file_io::StandsAlone::TakenBack)
+                            });
+                            put_back.map_err(|e| {
                                 let e = crate::untranslated!(
                                     "{name}: {e}",
                                     name = escaped_name(aside),
@@ -952,20 +959,7 @@ pub(crate) fn save_copy_with_sidecar(
         }
         // A file of that name is not touched, nor a sidecar there, because the copy is refused
         // first.
-        None => {
-            let written = crate::files::file_io::write_beside(
-                crate::files::file_io::Readers::AsUsual,
-                &crate::files::file_io::tmp_path(new),
-                new,
-                |f| f.write_all(out),
-                |tmp| {
-                    let sidecar_lock = lock.insert(crate::metadata::xmp::lock_sidecar(new));
-                    crate::metadata::xmp::check_no_sidecar(new, source.is_some(), sidecar_lock)?;
-                    rename_never_over(Checked::own(tmp), new).map_err(std::io::Error::from)
-                },
-            );
-            crate::files::file_io::named_but_not_on_disk(written)?
-        }
+        None => write_new_copy(new, out, source.is_some(), &mut lock)?,
     };
     let sidecar_failed = write_copys_sidecar(new, &side, source, not_on_disk);
     // Without the sidecar's lock, which another window's write of the sidecar waits for.
@@ -974,6 +968,35 @@ pub(crate) fn save_copy_with_sidecar(
         crate::files::journal::note_written_anew(new, asked_about);
     }
     Ok(sidecar_failed)
+}
+
+/// Writes `out` as the new file `new`, a name that no file has, never over one made meanwhile.
+/// The lock of its sidecar is taken into `lock` just before the copy takes its name, and a
+/// sidecar there refuses it, as one that is not to be written (`has_source` false) would else
+/// stay with the copy (`xmp::check_no_sidecar`). Returns the error of the folder's sync when the
+/// copy took its name but may not be on disk with it (`named_but_not_on_disk`).
+fn write_new_copy(
+    new: &Path,
+    out: &[u8],
+    has_source: bool,
+    lock: &mut Option<crate::metadata::xmp::SidecarLock>,
+) -> std::io::Result<Option<std::io::Error>> {
+    use std::io::Write;
+    let written = crate::files::file_io::write_beside(
+        crate::files::file_io::Readers::AsUsual,
+        &crate::files::file_io::tmp_path(new),
+        new,
+        |f| f.write_all(out),
+        |tmp| {
+            let sidecar_lock = lock.insert(crate::metadata::xmp::lock_sidecar(new));
+            crate::metadata::xmp::check_no_sidecar(new, has_source, sidecar_lock)?;
+            // Glimt's own: the copy under its temporary name, given its name never over a file.
+            (rename_never_over(Checked::own(tmp), new))
+                .map(|renamed| renamed.stands_alone(StandsAlone::SyncedByWriteBeside))
+                .map_err(std::io::Error::from)
+        },
+    );
+    crate::files::file_io::named_but_not_on_disk(written)
 }
 
 /// Returns what Save As tells when it is not known whether the copy took the name of the file
@@ -4716,7 +4739,8 @@ mod tests {
         let not_there = crate::files::file_io::rename_never_over(
             crate::files::file_io::Checked::in_a_test(&side),
             &aside,
-        );
+        )
+        .map(|renamed| renamed.stands_alone(crate::files::file_io::StandsAlone::TakenBack));
         let told = super::is_set_aside(enoent(), &side, &aside, none);
         let no_sidecar = super::is_set_aside(not_there, &side, &aside, none);
         ON_A_SHARE_IN_A_TEST.set(None);

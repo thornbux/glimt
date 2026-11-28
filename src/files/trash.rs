@@ -2,7 +2,9 @@
 //! gio is not there or the Flatpak's trash portal refuses one), and put back from it for Undo by
 //! reading the trash folders' own files.
 
-use crate::files::file_io::{Checked, FileFingerprint, StepError, rename_never_over, shown_path};
+use crate::files::file_io::{
+    Checked, FileFingerprint, PendingSync, StandsAlone, StepError, rename_never_over, shown_path,
+};
 use crate::support::format::ShownText;
 use crate::{files::config, model::collections, tf};
 use std::collections::{HashMap, HashSet};
@@ -328,13 +330,15 @@ fn put_back(
         })
     };
     let (mut back, mut renamed) = (Vec::new(), Vec::new());
+    // The names put back, whose folders are synced once each below.
+    let mut pending = PendingSync::new();
     for (t, is_file, sides) in steps {
         if is_file {
             let fingerprint = crate::files::file_io::fingerprint(&t.file);
             on_back(Restoring::Coming(&t.from, fingerprint));
         }
         if !is_out_already(&t, came_out)
-            && let Err(e) = rename(&t, on_back)
+            && let Err(e) = rename(&t, on_back).map(|put_back| pending.add(put_back))
         {
             error.get_or_insert(e);
             continue;
@@ -343,7 +347,8 @@ fn put_back(
         let mut out = vec![t];
         for side in sides {
             let in_the_trash = Checked::in_the_trash(&side.file);
-            if let Err(e) = rename_never_over(in_the_trash, &side.from) {
+            let came_back = rename_never_over(in_the_trash, &side.from);
+            if let Err(e) = came_back.map(|put_back| pending.add(put_back)) {
                 let told = crate::tf!("{name}: {e}", name = shown_path(&side.from), e);
                 match sidecar_back_after_all(&side, &e) {
                     Some(true) => {
@@ -363,7 +368,10 @@ fn put_back(
                 let mut may_be_back_in = false;
                 while let Some(last) = out.last() {
                     let back_in = Checked::in_the_trash(&last.from);
-                    let Err(e) = rename_never_over(back_in, &last.file) else {
+                    let into_the_trash = rename_never_over(back_in, &last.file);
+                    let into_the_trash = into_the_trash
+                        .map(|renamed| renamed.stands_alone(StandsAlone::IntoTheTrash));
+                    let Err(e) = into_the_trash else {
                         out.pop();
                         continue;
                     };
@@ -410,7 +418,7 @@ fn put_back(
     for t in &renamed {
         let folder = t.from.parent().unwrap_or(Path::new("."));
         let is_on_disk = *synced.entry(folder).or_insert_with(|| {
-            let result = crate::files::file_io::sync_folder_of(&t.from);
+            let result = pending.sync_folder_of(&t.from);
             if let Err(e) = &result {
                 error.get_or_insert(crate::tf!("{name}: {e}", name = shown_path(folder), e));
             }
@@ -773,7 +781,9 @@ fn trash_by_hand(trash: &Path, files: &[(&Path, String)]) -> Vec<(PathBuf, std::
             let write = |f: &mut std::fs::File| std::io::Write::write_all(f, text.as_bytes());
             let give_name = |tmp: &Path| {
                 let tmp = Checked::own(tmp);
-                rename_never_over(tmp, &trashinfo).map_err(std::io::Error::from)
+                (rename_never_over(tmp, &trashinfo))
+                    .map(|renamed| renamed.stands_alone(StandsAlone::IntoTheTrash))
+                    .map_err(std::io::Error::from)
             };
             written = match one_sync {
                 true => crate::files::file_io::write_beside_without_sync(
@@ -819,7 +829,8 @@ fn trash_by_hand(trash: &Path, files: &[(&Path, String)]) -> Vec<(PathBuf, std::
         #[cfg(test)]
         crate::support::threads::panic_in_a_test_at(path);
         let going = Checked::in_the_trash(path);
-        if let Err(e) = rename_never_over(going, &files_folder.join(&taken)) {
+        let moved = rename_never_over(going, &files_folder.join(&taken));
+        if let Err(e) = moved.map(|renamed| renamed.stands_alone(StandsAlone::IntoTheTrash)) {
             // A move that may have been done keeps its .trashinfo, without which no trash view
             // lists the file and Undo cannot find it.
             if !e.may_have_been_done() {

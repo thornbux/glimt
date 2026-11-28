@@ -93,12 +93,13 @@ fn copy_into(
             let copied = crate::files::file_io::Checked::source_of_a_copy(&source);
             crate::files::file_io::put_file(copied, &dest, crate::files::file_io::Transfer::Copy)
                 .map_err(|e| {
-                std::io::Error::other(crate::untranslated!(
-                    "{name}: {e}",
-                    name = escaped_name(source),
-                    e
-                ))
-            })?;
+                    std::io::Error::other(crate::untranslated!(
+                        "{name}: {e}",
+                        name = escaped_name(source),
+                        e
+                    ))
+                })?
+                .stands_alone(crate::files::file_io::StandsAlone::Copy);
             files += 1;
         }
     }

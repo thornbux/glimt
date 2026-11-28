@@ -6,7 +6,7 @@
 //! when their files move.
 
 use crate::files::config::fits_on_a_line;
-use crate::files::file_io::{Checked, IfMissing, ListedFile, Transfer, put_file};
+use crate::files::file_io::{Checked, IfMissing, ListedFile, StandsAlone, Transfer, put_file};
 use crate::images::save::FileId;
 use crate::metadata::xmp_packet::Packet;
 use crate::support::format::ShownText;
@@ -1451,9 +1451,11 @@ pub fn follow(
             Err(e) if transfer == Transfer::Move && e.may_have_been_done() => Err(e.into()),
             Err(error) if is_link => Ok(Some((Transfer::Move, Some(error.into())))),
             Err(error) if transfer == Transfer::Move => (put_file(sidecar(), to, Transfer::Copy))
+                .map(|copied| copied.stands_alone(StandsAlone::SidecarAfterItsFile))
                 .map(|()| Some((Transfer::Copy, Some(error.into()))))
                 .map_err(std::io::Error::from),
             done => done
+                .map(|renamed| renamed.stands_alone(StandsAlone::SidecarAfterItsFile))
                 .map(|()| Some((transfer, None)))
                 .map_err(std::io::Error::from),
         }
@@ -2146,7 +2148,8 @@ mod tests {
             &to,
             crate::files::file_io::Transfer::Move,
         )
-        .unwrap();
+        .unwrap()
+        .in_a_test();
         super::follow(
             &from,
             &to,

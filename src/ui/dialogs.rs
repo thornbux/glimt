@@ -1788,7 +1788,8 @@ mod tests {
             crate::files::file_io::Checked::in_a_test(&moves[0].0),
             &moves[0].1,
         )
-        .unwrap();
+        .unwrap()
+        .in_a_test();
         plan.count_rename_done().unwrap();
         plan.keep_on_disk();
         // Another program changes the photo after "Later".
@@ -1864,7 +1865,8 @@ mod tests {
                 crate::files::file_io::Checked::in_a_test(&moves[0].0),
                 &moves[0].1,
             )
-            .unwrap();
+            .unwrap()
+            .in_a_test();
             plan.count_rename_done().unwrap();
             plan.keep_on_disk();
             // Another window rates the photo at its new name before Glimt is killed.

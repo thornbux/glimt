@@ -5,9 +5,9 @@
 
 use crate::files::external;
 use crate::files::file_io::{
-    Checked, FileFingerprint, ListedFile, PickedFiles, PickedFingerprints, StepError, Transfer,
-    done_after_all, fingerprint, is_surely_gone, put_file, put_file_until_stopped,
-    rename_never_over, same_fingerprint,
+    Checked, FileFingerprint, ListedFile, PendingSync, PickedFiles, PickedFingerprints,
+    StandsAlone, StepError, Transfer, done_after_all, fingerprint, is_surely_gone, put_file,
+    put_file_until_stopped, rename_never_over, same_fingerprint,
 };
 use crate::files::job_log::Direction;
 use crate::files::trash::{TrashMove, restore, restore_noting, trash_dirs};
@@ -2303,16 +2303,19 @@ impl crate::App {
                 Err(warning) => return Some(Told::FailedWrite(warning)),
             };
             // Never over an empty folder of that name, also one made since the look.
-            if let Err(e) = rename_never_over(checked, &new) {
-                let e = std::io::Error::from(e);
-                end_the_log_of_a_failed_folder_rename(&e, log.take());
-                return Some(Told::FailedWrite(
-                    crate::tf!("{name}: {e}", name = escaped_name(&new), e).into(),
-                ));
-            }
+            let renamed = match rename_never_over(checked, &new) {
+                Ok(renamed) => renamed,
+                Err(e) => {
+                    let e = std::io::Error::from(e);
+                    end_the_log_of_a_failed_folder_rename(&e, log.take());
+                    return Some(Told::FailedWrite(
+                        crate::tf!("{name}: {e}", name = escaped_name(&new), e).into(),
+                    ));
+                }
+            };
             // The marks and collections follow the new name, so it is on disk first. A failed
             // sync is told, but the window still follows the folder, which has its new name.
-            let synced = crate::files::file_io::sync_folder_of(&new);
+            let synced = renamed.sync_folder_of(&new);
             let error = synced.err().map(|e| {
                 Told::FailedWrite(crate::tf!("{name}: {e}", name = escaped_name(&new), e).into())
             });
@@ -3629,13 +3632,13 @@ fn delete_for_good(
             continue;
         };
         leaving.insert(p);
-        let mut aside = Vec::new();
-        let mut all_aside = Ok(());
+        let (mut aside, mut all_aside, mut pending) = (Vec::new(), Ok(()), PendingSync::new());
         let to_put_aside = noted_aside(p, &leaving, &mut names, log.as_deref_mut());
         for (side, hidden) in to_put_aside {
             #[cfg(test)]
             note_synced_at_put_aside(&side);
-            match rename_never_over(Checked::sidecar_found(&side), &hidden) {
+            let put_aside = rename_never_over(Checked::sidecar_found(&side), &hidden);
+            match put_aside.map(|renamed| pending.add(renamed)) {
                 Ok(()) => aside.push((side, hidden)),
                 // A share may have hidden it and lost its answer. Nothing guesses, so the user
                 // is told both names, and the log stays for the next start to give it back.
@@ -3656,7 +3659,7 @@ fn delete_for_good(
         // leaves a sidecar at the name of a photo that is gone.
         if !aside.is_empty()
             && all_aside.is_ok()
-            && let Err(e) = crate::files::file_io::sync_folder_of(p)
+            && let Err(e) = pending.sync_folder_of(p)
         {
             all_aside = Err((p.clone(), e));
         }
@@ -3684,7 +3687,8 @@ fn delete_for_good(
             }
             let has_any_aside = !aside.is_empty();
             for (side, hidden) in aside.into_iter().rev() {
-                if let Err(e) = rename_never_over(Checked::own(&hidden), &side) {
+                let back = rename_never_over(Checked::own(&hidden), &side);
+                if let Err(e) = back.map(|renamed| pending.add(renamed)) {
                     // A photo deleted all the same is not kept, so the next start, which finds
                     // it gone, deletes its hidden sidecar and forgets its marks.
                     match log.as_deref_mut() {
@@ -3697,7 +3701,7 @@ fn delete_for_good(
             }
             // The renames back are made lasting before the job ends and its log goes, as the
             // log may be on another disk, whose removal could reach it before them.
-            if has_any_aside && let Err(e) = crate::files::file_io::sync_folder_of(p) {
+            if has_any_aside && let Err(e) = pending.sync_folder_of(p) {
                 failed(p, e);
             }
             leaving.remove(p);
@@ -4156,9 +4160,9 @@ fn rename_files_planned_in(
         let step = match (stopped, checked) {
             (true, _) => Err(std::io::Error::other(tr("stopped"))),
             (false, Err(e)) => Err(e),
-            (false, Ok(())) => {
-                journal::rename_step(Checked::step_of_a_plan(a), b).map_err(std::io::Error::from)
-            }
+            (false, Ok(())) => (journal::rename_step(Checked::step_of_a_plan(a), b))
+                .map(|renamed| renamed.stands_alone(StandsAlone::SyncedByItsCaller))
+                .map_err(std::io::Error::from),
         };
         // A step is counted in the plan once done. When the middle of a swap cannot be
         // counted, because its names did not reach the disk, it is undone with the rest.
@@ -4502,7 +4506,7 @@ fn put_files(
         .collect();
     let mut stems_to_come = raw_files_by_stem(moving.iter().copied());
     let none_leaving = HashSet::new();
-    let mut folders = xmp::FolderIds::new();
+    let (mut folders, mut pending) = (xmp::FolderIds::new(), PendingSync::new());
     for path in paths.iter().take_while(|_| !job.is_stopped()) {
         let target = target_of(path);
         let put_one = || {
@@ -4520,13 +4524,12 @@ fn put_files(
             let _lock =
                 (transfer == Transfer::Move).then(|| xmp::lock_sidecar_among(path, &mut folders));
             // Another window or program may have given the name to another photo meanwhile.
-            let checked = match picked.still_the_one_picked(path) {
-                Ok(checked) => checked,
-                Err(e) => {
-                    failed(path, e);
-                    moving.remove(path);
-                    return;
-                }
+            let Ok(checked) = picked
+                .still_the_one_picked(path)
+                .map_err(|e| failed(path, e))
+            else {
+                moving.remove(path);
+                return;
             };
             if let Some(at) = name_in_the_way(&target, &HashSet::new(), &mut names) {
                 failed(&at, std::io::ErrorKind::AlreadyExists.into());
@@ -4538,6 +4541,7 @@ fn put_files(
                     log.note(path, &target);
                 }
                 put_file_until_stopped(checked, &target, transfer, &|| job.is_stopped())
+                    .map(|renamed| pending.add_unless_a_copy(renamed, transfer))
             } {
                 // A file stopped halfway is not there, and the stop itself is told.
                 let is_stop = e.is_interrupted() && job.is_stopped();
@@ -4597,7 +4601,7 @@ fn put_files(
     // pulled out the file and its marks must not be under different names.
     if transfer == Transfer::Move
         && !put.is_empty()
-        && let Err(e) = crate::files::file_io::sync_folder(dest)
+        && let Err(e) = pending.sync_folder(dest)
     {
         errors.push(tf!("{name}: {e}", name = escaped_name(dest), e));
     }
@@ -4651,6 +4655,8 @@ fn move_back(pairs: Vec<Moved>, mut move_log: Option<&mut journal::MoveLog>) -> 
     let mut stems_to_come = raw_files_by_stem(moving_back.iter());
     let none_leaving = HashSet::new();
     let mut folders = xmp::FolderIds::new();
+    // The moves back, renames whose folders are synced once each below.
+    let mut pending = PendingSync::new();
     for (from, to, at_move) in pairs {
         let another_to_come = is_another_of_its_stem_to_come(&to, &mut stems_to_come);
         let _lock = xmp::lock_sidecar_among(&to, &mut folders);
@@ -4667,7 +4673,10 @@ fn move_back(pairs: Vec<Moved>, mut move_log: Option<&mut journal::MoveLog>) -> 
                 if let Some(log) = move_log.as_deref_mut() {
                     log.note(&to, &from);
                 }
-                let put = put_file(checked, &from, Transfer::Move).map_err(std::io::Error::from);
+                let put = put_file(checked, &from, Transfer::Move);
+                let put = put
+                    .map(|renamed| pending.add(renamed))
+                    .map_err(std::io::Error::from);
                 if let (Some(log), Err(e)) = (move_log.as_deref_mut(), &put) {
                     log.note_last_step_failed(Direction::Forward, e);
                 }
@@ -4714,7 +4723,7 @@ fn move_back(pairs: Vec<Moved>, mut move_log: Option<&mut journal::MoveLog>) -> 
         .filter_map(|(_, before)| before.parent())
         .collect();
     for folder in folders {
-        if let Err(e) = crate::files::file_io::sync_folder(folder) {
+        if let Err(e) = pending.sync_folder(folder) {
             errors.push(tf!("{name}: {e}", name = escaped_name(folder), e));
         }
     }

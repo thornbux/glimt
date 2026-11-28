@@ -693,7 +693,7 @@ fn old_file_left_beside(old: &Path, new: &Path) -> Option<ShownText> {
 /// disk with its name before the old file is removed. A failure leaves the file at `old`, or
 /// under both names.
 fn move_own_file(old: &Path, new: &Path) -> std::io::Result<()> {
-    use crate::files::file_io::{put_file, remove_own, rename_never_over, sync_folder_of};
+    use crate::files::file_io::{put_file, remove_own, rename_never_over};
     #[cfg(test)]
     let renamed = match crate::files::file_io::MOVES_CROSS_DEVICES.get() {
         true => Err(crate::files::file_io::StepError::in_a_test(
@@ -710,9 +710,9 @@ fn move_own_file(old: &Path, new: &Path) -> std::io::Result<()> {
     match renamed {
         Err(e) if e.crosses_devices() => (put_file(Checked::own(old), new, Transfer::Copy))
             .map_err(std::io::Error::from)
-            .and_then(|()| sync_folder_of(new))
+            .and_then(|copied| copied.sync_folder_of(new))
             .and_then(|()| remove_own(old)),
-        renamed => (renamed.map_err(std::io::Error::from)).and_then(|()| sync_folder_of(new)),
+        renamed => (renamed.map_err(std::io::Error::from)).and_then(|r| r.sync_folder_of(new)),
     }
 }
 

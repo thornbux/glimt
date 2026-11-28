@@ -645,7 +645,10 @@ pub fn rename(
     // Never over one of that name, also one another window makes between the look and the
     // rename.
     match crate::files::file_io::rename_never_over(checked, &new) {
-        Ok(()) => Ok(new),
+        Ok(renamed) => {
+            renamed.stands_alone(crate::files::file_io::StandsAlone::CollectionRenamed);
+            Ok(new)
+        }
         Err(e) if e.is_name_taken() => Err(tf!(
             "There is a collection called \"{name}\" already",
             name = escaped_name(name)

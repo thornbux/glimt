@@ -6425,8 +6425,14 @@ fn every_release_in_the_changelog_has_its_link() {
 /// after a power cut a move to a USB stick could lose both the source and its copy, and an older
 /// sidecar come back. The renames listed here stand alone: one rename is one step, so a power
 /// cut leaves the old name or the new one, and nothing after it counts on the new one. A new
-/// rename is synced or added here with its reason. A move through `put_file` counts as a
-/// rename here, because its move on one disk is a rename that it does not sync: its caller does,
+/// rename is synced or added here with its reason. Each rename of `rename_never_over` returns a
+/// `#[must_use] file_io::Renamed`, which is synced (`renamed.sync_folder_of`), taken into a
+/// batch whose folder is synced once (`pending.add`, `PendingSync`), or said to stand alone with
+/// the reason in code (`stands_alone(StandsAlone::…)`). The type stops a rename's result left
+/// unused as a statement, but `let _ =` or a pattern that drops it still compiles, so this check
+/// stays, and lists the three ways that hand their `Renamed` to their callers. A move through
+/// `put_file` counts as a rename here, because its move on one disk is a rename that it does
+/// not sync: its caller does,
 /// once for the folder of all its moves. A copy (`put_file(…, Transfer::Copy)`) is not a
 /// rename. Copies go through `put_file`, which syncs before a move to another disk removes the
 /// source, and never through `std::fs::copy`. Clippy refuses that too, but an allow would let
@@ -6437,10 +6443,7 @@ fn renames_that_later_steps_count_on_are_synced() {
         ("files/file_io.rs", "rename_never_over"), // the rename itself, synced by its callers
         ("files/file_io.rs", "put_file"),          // its move on one disk, synced by its callers
         ("files/journal.rs", "rename_step"),       // a step, synced by `sync_folders` after
-        ("files/trash.rs", "trash_by_hand"),       // a file into the trash on its own disk
         ("images/thumbs.rs", "write_thumbnail"),   // a thumbnail, made again when it is lost
-        ("metadata/xmp.rs", "follow"),             // a sidecar after its file
-        ("model/collections.rs", "rename"),        // a collection renamed
     ];
     let mut wrong = Vec::new();
     let mut renaming = Vec::new();
@@ -7843,11 +7846,13 @@ fn destructive_acts_in(text: &str) -> Vec<(String, bool)> {
     // `replace_name` and a raw `fs::rename` replace a file as `replace_name_with` does, so a
     // caller that hands them a user's path is an act too. `trash::trash` is found by its name
     // alone, however it is imported (`calls_by_name`). `remove_second_name` removes a name
-    // that `same_file_by_opening` proved a second name of a file, and `remove_checked` deletes
-    // a file for good, so their callers check.
-    const ACTS: [&str; 13] = [
+    // that `same_file_by_opening` proved a second name of a file (also through
+    // `Renamed::by_removing_second_name`), and `remove_checked` deletes a file for good, so their
+    // callers check.
+    const ACTS: [&str; 14] = [
         "remove_file(",
         "remove_second_name(",
+        "by_removing_second_name(",
         "remove_checked(",
         "remove_dir_all(",
         "put_file_until_stopped(",
@@ -8857,11 +8862,16 @@ fn renames_in(text: &str) -> Vec<(String, bool)> {
         let moves = ["put_file(", "put_file_until_stopped("];
         renames |=
             (moves.iter()).any(|call| line.contains(call) && !copies_by_its_flag(line, call));
+        // `renamed.sync_folder_of(` is found by its name too, and a `Renamed` taken into a
+        // batch (`pending.add(`) or said to stand alone (`stands_alone(`) is synced or needs no
+        // sync, for the reason its call names.
         let syncs = [
             "sync_folder_of(",
             "sync_folder(",
             "sync_file_system_of(",
             "write_beside(",
+            "pending.add(",
+            "stands_alone(",
         ];
         synced |= syncs.iter().any(|call| line.contains(call));
     }
@@ -8869,7 +8879,9 @@ fn renames_in(text: &str) -> Vec<(String, bool)> {
 }
 
 /// The check above finds a rename by any of the three calls, and a move through `put_file`,
-/// and sees it synced by each way. A write without its folder synced is not, nor is a copy.
+/// and sees it synced by each way, also a `Renamed` taken into a batch or said to stand alone.
+/// A write without its folder synced is not, nor is a copy, nor a batch made and never given
+/// the rename.
 #[test]
 fn finds_a_rename_without_its_folder_synced() {
     let text = "fn a() {\n    rename_never_over(x, y)?;\n}\nfn b() {\n    std::fs::rename(x, y)?;\n\
@@ -8878,7 +8890,10 @@ fn finds_a_rename_without_its_folder_synced() {
         fn f() {\n    write_beside_without_folder_sync(t, p, w, |t| std::fs::rename(t, p))\n}\n\
         fn g() {\n    std::fs::rename(x, y)?;\n    sync_folder(z)?;\n}\n\
         fn h() {\n    put_file(x, y, transfer)\n}\n\
-        fn i() {\n    put_file_until_stopped(x, y, Transfer::Copy, &stop)\n}\n";
+        fn i() {\n    put_file_until_stopped(x, y, Transfer::Copy, &stop)\n}\n\
+        fn j() {\n    pending.add(rename_never_over(x, y)?);\n}\n\
+        fn k() {\n    rename_never_over(x, y)?.stands_alone(StandsAlone::Copy);\n}\n\
+        fn l() {\n    let p = PendingSync::new();\n    rename_never_over(x, y)?;\n}\n";
     let found = renames_in(text);
     let names: Vec<(&str, bool)> = found.iter().map(|(f, s)| (f.as_str(), *s)).collect();
     assert_eq!(
@@ -8890,7 +8905,10 @@ fn finds_a_rename_without_its_folder_synced() {
             ("d", false),
             ("f", false),
             ("g", true),
-            ("h", false)
+            ("h", false),
+            ("j", true),
+            ("k", true),
+            ("l", false)
         ]
     );
 }
