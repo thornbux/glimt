@@ -788,6 +788,9 @@ const REFUSED_CALLS: &[&str] = &[
     "libc::lockf",
     "libc::fcntl",
     "std::sync::RwLock::try_write",
+    "std::thread::spawn",
+    "std::thread::Builder::spawn",
+    "std::string::String::leak",
 ];
 
 /// The standard library's calls that look at or change the disk, and the system's that Glimt
