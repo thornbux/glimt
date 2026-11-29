@@ -959,7 +959,9 @@ fn own_uid() -> Option<u32> {
 fn open_top_trash(dir: &Path, uid: Option<u32>, sticky: bool) -> Option<std::fs::File> {
     use std::os::unix::fs::MetadataExt;
     let opened = crate::files::file_io::open_folder_not_through_link(dir).ok()?;
-    let meta = opened.metadata().ok()?;
+    let meta = crate::files::file_io::look_at_open(&opened)
+        .metadata()
+        .ok()?;
     let is_usable = meta.is_dir()
         && uid.is_none_or(|uid| meta.uid() == uid)
         && (!sticky || meta.mode() & 0o1000 != 0);

@@ -1031,7 +1031,8 @@ pub fn jobs_cut_short_holding_their_names(
                 None => LogAfterTheStart::Kept(names),
             },
             ReadAtStart::Delete => {
-                let time = found.log.file().metadata().and_then(|m| m.modified()).ok();
+                let opened = crate::files::file_io::look_at_open(found.log.file());
+                let time = opened.metadata().and_then(|m| m.modified()).ok();
                 let records = delete_records(found.job, &found.records);
                 let jobs = dir.to_path_buf();
                 let (log, gone, left) = put_right_a_delete(found.log, records, time, jobs);
@@ -2017,8 +2018,9 @@ fn note_written_anew_in_job_logs(dir: &Path, path: &Path, before: FileFingerprin
     use crate::files::job_log::{LogRead, read_job_log_without_lock};
     let mut now = None;
     for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
-        // A pipe or a link planted in the state folder is no plan.
-        if !entry.file_type().is_ok_and(|kind| kind.is_file()) {
+        // A pipe or a link planted in the state folder is no plan, nor is an entry whose kind
+        // cannot be told.
+        if !crate::files::file_io::entry_kind(&entry).is_surely_file() {
             continue;
         }
         // It is looked at without its lock first, so that a save waits for no running job's.
@@ -2227,8 +2229,11 @@ pub fn cut_short_plans(dir: &Path) -> Vec<CutShort> {
     entries
         .filter_map(|e| {
             // A pipe or a link planted in the state folder is no plan, and opening a pipe would
-            // hold the start for good. It reads no more than a decode would.
-            e.file_type().ok().filter(|kind| kind.is_file())?;
+            // hold the start for good. It reads no more than a decode would. An entry whose kind
+            // cannot be told is passed over too.
+            crate::files::file_io::entry_kind(&e)
+                .is_surely_file()
+                .then_some(())?;
             let (file, read) = read_job_log(&e.path()).ok()?;
             // A plan another window was finishing is skipped. That window deletes the plan
             // before it lets go of the lock, so a file opened just before then is no longer linked.
@@ -2877,14 +2882,18 @@ fn holds_an_old_log(folder: &Path) -> AtStart<bool> {
         let read = std::fs::read_dir(dir).map_err(|_| CannotTell)?;
         read.collect::<std::io::Result<_>>().map_err(|_| CannotTell)
     };
+    let kind_of = |entry: &std::fs::DirEntry| match crate::files::file_io::entry_kind(entry) {
+        Look::There(kind, _) => Ok(kind),
+        Look::Gone(_) | Look::CannotTell(..) => Err(CannotTell),
+    };
     for entry in entries(folder)? {
-        let kind = entry.file_type().map_err(|_| CannotTell)?;
+        let kind = kind_of(&entry)?;
         let name = entry.file_name();
         if !kind.is_dir() || !OLD_LISTS_FOLDERS.iter().any(|lists| name == *lists) {
             return Ok(true);
         }
         for list in entries(&entry.path())? {
-            let kind = list.file_type().map_err(|_| CannotTell)?;
+            let kind = kind_of(&list)?;
             if !kind.is_file() || list.file_name() != OLD_LISTS_LOCK {
                 return Ok(true);
             }
@@ -2898,7 +2907,10 @@ fn holds_an_old_log(folder: &Path) -> AtStart<bool> {
 /// skip such a file, as one they cannot read, and `leave_names` keeps the plan and says why.
 fn is_linked(file: &File) -> std::io::Result<bool> {
     use std::os::unix::fs::MetadataExt;
-    Ok(file.metadata()?.nlink() > 0)
+    Ok(crate::files::file_io::look_at_open(file)
+        .metadata()?
+        .nlink()
+        > 0)
 }
 
 #[cfg(test)]

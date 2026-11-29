@@ -1411,21 +1411,24 @@ impl Readers {
     }
 }
 
-/// What a look at a name found, made only by `look_at` and `look_through`. Only NotFound means
-/// that nothing is there. Any other failed look, such as a share that dropped for a moment, an
-/// error of the disk or no permission, says nothing either way and keeps its error, so that the
-/// caller names which way it counts and can tell it. Each variant holds a proof of its own
+/// What a look at a name found, made only by `look_at` and `look_through`, and by
+/// `look_at_entry`, `entry_kind` and `look_at_open` for an entry of a folder read and a file
+/// already open. What the look read is `T`: the metadata, or an entry's kind alone. Only
+/// NotFound means that nothing is there. Any other failed look, such as a share that dropped for
+/// a moment, an error of the disk or no permission, says nothing either way and keeps its error,
+/// so that the caller names which way it counts and can tell it. Each variant holds a proof of
+/// its own
 /// (`SeenGone`, `SeenThere`, `SeenCannotTell`) whose field is private, and only `Look::of`
 /// makes one. So another module matches a `Look` but cannot build one, such as a `Gone` from
 /// the error of a `DirEntry` that may not be NotFound. The proofs are three types, none of them
 /// `Clone` or `Default`, so that the proof taken out of one answer cannot build another: a
 /// `CannotTell`'s proof cannot make a `Gone`.
 #[must_use]
-pub(crate) enum Look {
+pub(crate) enum Look<T = std::fs::Metadata> {
     /// The system said that nothing is at the name (NotFound).
     Gone(SeenGone),
     /// Something is at the name, with what the look read of it.
-    There(std::fs::Metadata, SeenThere),
+    There(T, SeenThere),
     /// The look failed otherwise, so nothing is known of the name.
     CannotTell(std::io::Error, SeenCannotTell),
 }
@@ -1440,9 +1443,20 @@ impl Look {
             Look::CannotTell(e, _) => Err(e),
         }
     }
+}
 
+impl Look<std::fs::FileType> {
+    /// Returns whether the entry is surely a file: its kind was read, and it is a file. An entry
+    /// whose kind cannot be told counts as no file, so a reading of Glimt's own folder passes
+    /// over it as over a pipe or a link planted there.
+    pub(crate) fn is_surely_file(&self) -> bool {
+        matches!(self, Look::There(kind, _) if kind.is_file())
+    }
+}
+
+impl<T> Look<T> {
     /// Returns the answer that the result of a look gives.
-    fn of(looked: std::io::Result<std::fs::Metadata>) -> Self {
+    fn of(looked: std::io::Result<T>) -> Self {
         match looked {
             Ok(meta) => Look::There(meta, SeenThere(())),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Look::Gone(SeenGone(())),
@@ -1561,6 +1575,31 @@ pub(crate) fn look_at(path: &Path) -> Look {
 /// Looks at the name `path` through a link (stat), so a link is answered as what it points to.
 pub(crate) fn look_through(path: &Path) -> Look {
     Look::of(look(path, true))
+}
+
+/// Looks at the entry `entry` of a folder read, not through a link, as `look_at` looks at a
+/// name.
+pub(crate) fn look_at_entry(entry: &std::fs::DirEntry) -> Look {
+    #[allow(clippy::disallowed_methods)] // the one look at a folder's entry, which answers a Look
+    let looked = entry.metadata();
+    Look::of(looked)
+}
+
+/// Returns the kind of the entry `entry` of a folder read, as the reading of the folder gave it,
+/// so that a listing of 500,000 files looks at no name. Where the file system gave no kind, the
+/// name is looked at, not through a link. A link is answered as a link.
+pub(crate) fn entry_kind(entry: &std::fs::DirEntry) -> Look<std::fs::FileType> {
+    #[allow(clippy::disallowed_methods)] // the one kind of a folder's entry, which answers a Look
+    let looked = entry.file_type();
+    Look::of(looked)
+}
+
+/// Looks at the file `file`, which is open already (fstat). It names no path, so a file that has
+/// taken the name since `file` was opened does not answer for it.
+pub(crate) fn look_at_open(file: &std::fs::File) -> Look {
+    #[allow(clippy::disallowed_methods)] // the one look at an open file, which answers a Look
+    let looked = file.metadata();
+    Look::of(looked)
 }
 
 /// Looks at the name `path`, through a link when `follow`. In tests, the simulated share over
@@ -2449,7 +2488,7 @@ pub(crate) fn put_file_until_stopped(
                 if let Some(hook) = AFTER_OPEN_TO_COPY.take() {
                     hook();
                 }
-                let meta = f.metadata()?;
+                let meta = look_at_open(&f).metadata()?;
                 let at_open = fingerprint_from(from, &meta);
                 copy_until_stopped(&mut f, &mut out, is_stopped)?;
                 Ok((meta, at_open))
@@ -2925,7 +2964,7 @@ fn open_to_lock(path: &Path, options: &mut std::fs::OpenOptions) -> std::io::Res
     let file = (options.read(true).append(true))
         .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
         .open(path)?;
-    if !file.metadata()?.is_file() {
+    if !look_at_open(&file).metadata()?.is_file() {
         return Err(std::io::Error::other(format!(
             "{}: not a regular file",
             shown_path(path)

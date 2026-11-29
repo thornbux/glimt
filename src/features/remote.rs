@@ -2249,7 +2249,10 @@ fn make_own_folder_private(dir: &Path) -> Result<(), ShownText> {
     let uid = crate::files::file_io::look_through(Path::new("/proc/self"))
         .metadata()
         .map(|m| m.uid());
-    let owner = folder.metadata().map_err(cannot)?.uid();
+    let owner = crate::files::file_io::look_at_open(&folder)
+        .metadata()
+        .map_err(cannot)?
+        .uid();
     if uid.is_ok_and(|uid| uid != owner) {
         return Err(not_own());
     }

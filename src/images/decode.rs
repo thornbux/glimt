@@ -1803,7 +1803,7 @@ fn open_regular_with_flags(
             *n += 1;
         }
     });
-    let meta = file.metadata()?;
+    let meta = crate::files::file_io::look_at_open(&file).metadata()?;
     if !meta.is_file() {
         return Err(std::io::Error::new(
             std::io::ErrorKind::InvalidInput,

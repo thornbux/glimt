@@ -734,8 +734,10 @@ arm becomes a method.
     match on it names each answer, never `_ =>` or `let Look::There(…) else`. clippy.toml refuses
     the raw looks (`std::fs::metadata`, `symlink_metadata`, and `Path`'s `metadata`,
     `symlink_metadata`, `exists`, `try_exists`, `is_file`, `is_dir` and `is_symlink`) outside
-    `file_io::look`. A look at a file already open (`File::metadata`) or at an entry of a folder
-    read (`DirEntry::metadata`, `file_type`) names no path, and is not refused;
+    `file_io::look`. A look at a file already open is `file_io::look_at_open`, a look at an entry
+    of a folder read is `look_at_entry`, and an entry's kind alone, which needs no look at the
+    name, is `entry_kind`. Each answers a `Look` too, and clippy.toml refuses the raw calls
+    (`File::metadata`, `DirEntry::metadata` and `DirEntry::file_type`);
   - start one of Glimt's own programs with `external::command` or `stoppable_command` (inside
     a Flatpak's sandbox), and one of the user's with `host_command` or `stoppable_host_command`
     (on the host). Wait for it only with `run_limited`, `short_output_of`, `output_of` or a

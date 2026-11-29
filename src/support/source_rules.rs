@@ -1351,6 +1351,21 @@ const ALLOWED_RAW_CALLS: &[(&str, &str, &str)] = &[
     ),
     (
         "files/file_io.rs",
+        "look_at_entry",
+        "the one look at a folder's entry, which answers a Look",
+    ),
+    (
+        "files/file_io.rs",
+        "entry_kind",
+        "the one kind of a folder's entry, which answers a Look",
+    ),
+    (
+        "files/file_io.rs",
+        "look_at_open",
+        "the one look at an open file, which answers a Look",
+    ),
+    (
+        "files/file_io.rs",
         "rename_never_over",
         "a link, which never replaces a file",
     ),

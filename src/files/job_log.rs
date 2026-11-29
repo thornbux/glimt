@@ -5,7 +5,7 @@
 //! format's version, so that a later Glimt can add kinds of record, and an older one leaves a
 //! log of a higher version alone.
 
-use crate::files::file_io::{FileFingerprint, TMP_PREFIX};
+use crate::files::file_io::{FileFingerprint, Look, TMP_PREFIX};
 use crate::support::format::escaped_name;
 use std::fs::File;
 use std::io::Write;
@@ -650,8 +650,10 @@ pub(crate) fn logs_left_by_a_kill(dir: &Path) -> Vec<FoundLog> {
     let (mut found, mut left_alone) = (Vec::new(), 0);
     for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
         let path = entry.path();
-        let Ok(kind) = entry.file_type() else {
-            continue;
+        // An entry whose kind cannot be told is left for a later start.
+        let kind = match crate::files::file_io::entry_kind(&entry) {
+            Look::There(kind, _) => kind,
+            Look::Gone(_) | Look::CannotTell(..) => continue,
         };
         // The hidden folder of a log that `JobLog::start` was making when a kill came. Its log
         // names no step yet, or it is a log written anew from one that is still beside it, as
@@ -664,7 +666,7 @@ pub(crate) fn logs_left_by_a_kill(dir: &Path) -> Vec<FoundLog> {
                 .as_bytes()
                 .starts_with(TMP_PREFIX.as_bytes())
         {
-            let age = (entry.metadata().ok())
+            let age = (crate::files::file_io::look_at_entry(&entry).metadata().ok())
                 .and_then(|meta| meta.modified().ok())
                 .and_then(|made| made.elapsed().ok());
             let is_old = age.filter(|age| *age > EMPTY_LOG_AGE).ok_or(CannotTell);
@@ -718,7 +720,7 @@ pub(crate) fn logs_left_by_a_kill(dir: &Path) -> Vec<FoundLog> {
 /// A failed look is passed on, as it says nothing about the name.
 fn metadata_while_named(file: &File) -> std::io::Result<Option<std::fs::Metadata>> {
     use std::os::unix::fs::MetadataExt;
-    let meta = file.metadata()?;
+    let meta = crate::files::file_io::look_at_open(file).metadata()?;
     Ok((meta.nlink() > 0).then_some(meta))
 }
 
