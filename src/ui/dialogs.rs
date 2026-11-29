@@ -937,6 +937,12 @@ impl crate::App {
             // In the background, as a share that stopped answering would hold the window until
             // create_dir returns; `folder_made` reads the folder again.
             Prompt::NewFolder => {
+                // A folder made at the old name of a Rename Folder cut short would make a later
+                // start take the renamed folder for still there, and the marks kept under that
+                // name would then not follow its files.
+                if !self.are_free_of_jobs_cut_short(std::slice::from_ref(&target)) {
+                    return;
+                }
                 let report_tx = self.file_operations.report_sender();
                 self.run_in_background(ctx, Vec::new(), move || {
                     if let Err(e) = std::fs::create_dir(&target) {

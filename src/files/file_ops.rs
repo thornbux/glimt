@@ -445,6 +445,16 @@ impl HeldAtStart {
         (is_looking && is_any_held(looked_at.iter().map(PathBuf::as_path), paths))
             .then(|| tr("Still working on these files: try again in a moment").into())
     }
+
+    /// Returns the names it holds now: those of the logs the start still looks at, and those of
+    /// the logs it kept. Until the start has read the logs, it holds "/", for which
+    /// `are_free_to_change` refuses every act before it starts.
+    fn names(&self) -> HashSet<PathBuf> {
+        let looked_at = lock_even_if_poisoned(&self.looked_at);
+        let is_looking = Arc::strong_count(&self.looked_at) > 1;
+        let looked_at = looked_at.iter().filter(|_| is_looking);
+        looked_at.chain(&self.kept).cloned().collect()
+    }
 }
 
 /// Where a delete takes the files: to the trash, from which Undo brings them back, or away for
@@ -709,6 +719,14 @@ impl FileOperations {
             self.held_at_start.kept.extend(kept);
             drop(looked_at);
         }
+    }
+
+    /// Returns the names that the job logs a kill left hold back now (`HeldAtStart`). Work that
+    /// picks its new names as it goes, a crop or Copy for Sharing, takes none of them, as each
+    /// keeps marks for a later start that the new file would be taken for. Work whose new names
+    /// are known before it starts holds them back instead (`start_job`).
+    pub(crate) fn names_held_at_start(&self) -> HashSet<PathBuf> {
+        self.held_at_start.names()
     }
 
     /// Where deletes, moves and copies report what they did.
@@ -1157,7 +1175,8 @@ impl crate::App {
 
     /// A file operation on `total` files that changes `held_back_files`, shown in the status bar
     /// until its thread drops it. Returns `None`, with a notice, while something else works on
-    /// them.
+    /// them. They are the names it changes and the names it creates (a Copy's), as a name that a
+    /// job log cut short holds keeps marks for a later start, which a new file there would take.
     pub(crate) fn start_job(
         &mut self,
         activity: impl Into<ShownText>,
@@ -1798,8 +1817,11 @@ impl crate::App {
         }
         // A copy changes none of the files it reads, but it holds them: a Rename Many that ran
         // meanwhile could hand it one photo with another photo's sidecar, and a move or delete
-        // could take a file away halfway.
-        let held_back_files = paths.clone();
+        // could take a file away halfway. It holds the names it creates too. One that a job log
+        // cut short holds keeps the marks of a photo moved or deleted, and the copy's would
+        // replace them.
+        let created = paths.iter().map(|p| name_put_in(&dest, p));
+        let held_back_files = paths.iter().cloned().chain(created).collect();
         let activity = tr(if transfer == Transfer::Copy {
             "Copying"
         } else {
@@ -2363,9 +2385,10 @@ impl crate::App {
         }
         // This runs in the background, because a folder on a share that stopped answering
         // would hold the window until the rename returns. What follows it comes back through
-        // `report_tx`.
+        // `report_tx`. The new name is held too, as the marks of the folder's files follow
+        // there and would replace those that a job log cut short keeps under it.
         let report_tx = self.file_operations.report_tx.clone();
-        self.run_in_background(ctx, vec![old.clone()], move || {
+        self.run_in_background(ctx, vec![old.clone(), new.clone()], move || {
             // A camera card refuses some characters, and its own error would not say which. The
             // look at its file system reads only the mount table, but that is a file, which the
             // window's thread never reads, so the look is made here.
@@ -4603,6 +4626,11 @@ fn log_not_saved((dir, failure): (PathBuf, std::io::Error)) -> Failure {
     ))
 }
 
+/// Returns the name that a Copy or Move into the folder `dest` puts the file `path` at.
+fn name_put_in(dest: &Path, path: &Path) -> PathBuf {
+    dest.join(path.file_name().unwrap_or_default())
+}
+
 /// Copies or moves `paths` into the folder `dest` for `transfer`, each with its sidecars, until
 /// `job` is stopped. A Move with its log, `move_log`, writes each file down in the log before
 /// it goes. A file that is no longer the one `picked` is left where it is. Returns the errors to
@@ -4615,7 +4643,7 @@ fn put_files(
 ) -> (Vec<ShownText>, Vec<(PathBuf, PathBuf)>) {
     let (mut errors, mut put) = (Vec::new(), Vec::new());
     // Each folder is read once for the whole job (`xmp::AdobeNames`).
-    let target_of = |path: &PathBuf| dest.join(path.file_name().unwrap_or_default());
+    let target_of = |path: &PathBuf| name_put_in(dest, path);
     let mut names = xmp::AdobeNames::arriving(paths.iter().map(target_of));
     let mut sidecar_names = xmp::AdobeNames::leaving(paths);
     // The RAW files that leave with this move: those that went and those yet to come. One
@@ -11623,6 +11651,45 @@ mod tests {
         app.receive_operation_report(&ctx);
         assert!(!app.are_free_to_change(std::slice::from_ref(&photo)));
         assert!(app.notice.text().is_some_and(|t| t.contains("later start")));
+        std::fs::remove_dir_all(d).unwrap();
+    }
+
+    /// A Copy of a file to a free name that a job log the start kept holds is refused, and the
+    /// stars that wait there stay. Risk: a Copy into the folder that a Move cut short had moved a
+    /// photo from removed the stars kept at the photo's old name for a later start (R4-1).
+    #[test]
+    fn a_copy_to_a_name_that_a_kept_job_log_holds_is_refused() {
+        let d = contract_folder("copy-to-a-held-name");
+        let (photo, old_name) = (d.join("a.png"), d.join("sub/a.png"));
+        let (mut app, ctx) = app_on(&d);
+        assert!(run_background_until(&mut app, &ctx, |a| a
+            .list
+            .files()
+            .len()
+            == 2));
+        assert!(app.are_free_to_change(std::slice::from_ref(&old_name)));
+        // A photo that a Move cut short moved from `sub` left its stars at its old name.
+        #[cfg(feature = "marks")]
+        app.marks.rate(
+            &crate::support::test_support::unlisted(std::slice::from_ref(&old_name)),
+            3,
+        );
+        let kept_stars = stars(&app, &old_name);
+        // The start kept the Move's log, whose names stay held for the rest of the session.
+        let nothing_looked_at = super::HeldBackFiles {
+            paths: std::sync::Arc::default(),
+        };
+        let _ = app.file_operations.report_tx.send(super::OperationReport {
+            names_held_at_start: Some((nothing_looked_at, vec![old_name.clone()])),
+            ..Default::default()
+        });
+        app.receive_operation_report(&ctx);
+        let picked = crate::files::file_io::PickedFiles::new(vec![photo.clone()]);
+        app.transfer(picked, d.join("sub"), super::Transfer::Copy);
+        assert!(run_background_until(&mut app, &ctx, |a| !a.working()));
+        assert!(!old_name.exists(), "copied to a held name");
+        assert!(app.notice.text().is_some_and(|t| t.contains("later start")));
+        assert_eq!(stars(&app, &old_name), kept_stars);
         std::fs::remove_dir_all(d).unwrap();
     }
 

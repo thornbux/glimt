@@ -247,14 +247,15 @@ impl SharingOutcome {
     fn copy_into(
         &mut self,
         (path, still_the_one_picked): (&Path, &StillTheOnePicked),
-        folder: &Path,
+        (folder, held_at_start): (&Path, &HashSet<PathBuf>),
         kept: &HashSet<String>,
         naming: Naming,
     ) {
         let name = path.file_name().unwrap_or_default();
         if naming == Naming::Own {
             let target = folder.join(name);
-            match is_name_free(&target, &crate::metadata::xmp::lock_sidecar(&target)) {
+            let sidecar_lock = crate::metadata::xmp::lock_sidecar(&target);
+            match is_name_free(&target, held_at_start, &sidecar_lock) {
                 Ok(true) => {}
                 Ok(false) => return self.names_taken += 1,
                 Err(e) => return self.errors.push(ShownText::of_error(&e)),
@@ -296,7 +297,7 @@ impl SharingOutcome {
             // The sidecar's lock is held from the look until the copy has its name, so that no
             // sidecar is written at that name in between.
             let sidecar_lock = crate::metadata::xmp::lock_sidecar(&target);
-            match is_name_free(&target, &sidecar_lock) {
+            match is_name_free(&target, held_at_start, &sidecar_lock) {
                 Ok(true) => {}
                 Ok(false) => continue,
                 // A sidecar left without its image keeps its name taken.
@@ -470,6 +471,7 @@ impl crate::App {
         };
         let listed = self.folder.takes_files_put_in(&folder);
         let report_tx = self.file_operations.report_sender();
+        let held_at_start = self.file_operations.names_held_at_start();
         self.run_in_background(ctx, Vec::new(), move || {
             let mut outcome = SharingOutcome::default();
             let (paths, picked) = picked.wait_for_fingerprints();
@@ -478,7 +480,8 @@ impl crate::App {
                     break;
                 }
                 let still_the_one_picked = |p: &Path| picked.still_the_one_picked(p).map(|_| ());
-                outcome.copy_into((path, &still_the_one_picked), &folder, &kept, naming);
+                let into = (folder.as_path(), &held_at_start);
+                outcome.copy_into((path, &still_the_one_picked), into, &kept, naming);
                 job.count_done(1);
             }
             let stopped = job.is_stopped().then(|| job.stopped_text());
@@ -511,13 +514,21 @@ fn numbered(path: &Path, n: usize) -> std::ffi::OsString {
 }
 
 /// Looks whether a copy may take the name `target`: no file is there, nor a sidecar left
-/// without its image (`xmp::check_no_sidecar`). Returns `Ok(false)` when a file is there, and the
-/// error to tell when only such a sidecar is there (`AlreadyExists`) or a look failed. The
-/// caller holds the sidecar's lock `sidecar_lock` (`xmp::check_no_sidecar`).
+/// without its image (`xmp::check_no_sidecar`), and it is not one of `held_at_start`, which a job
+/// log cut short holds for the marks of a photo it moved or deleted. A later start would take a
+/// copy there for that photo where the log has no fingerprint of it, as a Move's log of Glimt
+/// 0.110 has none.
+/// Returns `Ok(false)` when a file is there or the name is held, and the error to tell when only
+/// such a sidecar is there (`AlreadyExists`) or a look failed. The caller holds the sidecar's
+/// lock `sidecar_lock` (`xmp::check_no_sidecar`).
 fn is_name_free(
     target: &Path,
+    held_at_start: &HashSet<PathBuf>,
     sidecar_lock: &crate::metadata::xmp::SidecarLock,
 ) -> std::io::Result<bool> {
+    if held_at_start.contains(target) {
+        return Ok(false);
+    }
     match crate::files::file_io::check_free(target) {
         Ok(()) => {
             crate::metadata::xmp::check_no_sidecar(target, false, sidecar_lock).map(|()| true)
@@ -676,7 +687,12 @@ mod tests {
             Err(crate::files::file_io::changed_meanwhile())
         };
         let mut outcome = super::SharingOutcome::default();
-        outcome.copy_into((&a, &refuse), &out, &Default::default(), super::Naming::Own);
+        outcome.copy_into(
+            (&a, &refuse),
+            (&out, &Default::default()),
+            &Default::default(),
+            super::Naming::Own,
+        );
         assert_eq!(reads_before_the_look.get(), Some(1));
         assert_eq!((outcome.copied, outcome.errors.len()), (0, 1));
         assert!(!out.join("a.png").exists());
@@ -704,7 +720,12 @@ mod tests {
             move || {
                 let mut outcome = super::SharingOutcome::default();
                 let kept = Default::default();
-                outcome.copy_into((&a, &|_| Ok(())), &out, &kept, super::Naming::Own);
+                outcome.copy_into(
+                    (&a, &|_| Ok(())),
+                    (&out, &Default::default()),
+                    &kept,
+                    super::Naming::Own,
+                );
                 (outcome.copied, outcome.errors.len())
             }
         });
@@ -767,13 +788,33 @@ mod tests {
         assert_eq!(super::name_clashes(&[a.clone(), b.clone()]), 1);
         let kept = Default::default();
         let mut skipped = super::SharingOutcome::default();
-        skipped.copy_into((&a, &|_| Ok(())), &out, &kept, super::Naming::Own);
-        skipped.copy_into((&b, &|_| Ok(())), &out, &kept, super::Naming::Own);
+        skipped.copy_into(
+            (&a, &|_| Ok(())),
+            (&out, &Default::default()),
+            &kept,
+            super::Naming::Own,
+        );
+        skipped.copy_into(
+            (&b, &|_| Ok(())),
+            (&out, &Default::default()),
+            &kept,
+            super::Naming::Own,
+        );
         assert_eq!((skipped.copied, skipped.names_taken), (1, 1));
         std::fs::remove_file(out.join("x.png")).unwrap();
         let mut renamed = super::SharingOutcome::default();
-        renamed.copy_into((&a, &|_| Ok(())), &out, &kept, super::Naming::OwnOrNumbered);
-        renamed.copy_into((&b, &|_| Ok(())), &out, &kept, super::Naming::OwnOrNumbered);
+        renamed.copy_into(
+            (&a, &|_| Ok(())),
+            (&out, &Default::default()),
+            &kept,
+            super::Naming::OwnOrNumbered,
+        );
+        renamed.copy_into(
+            (&b, &|_| Ok(())),
+            (&out, &Default::default()),
+            &kept,
+            super::Naming::OwnOrNumbered,
+        );
         assert_eq!(
             (renamed.copied, renamed.renamed, renamed.names_taken),
             (2, 1, 0)
@@ -786,8 +827,19 @@ mod tests {
         // A sidecar left at the next name without its image keeps that name taken, so its
         // keywords never show on the copy.
         std::fs::write(out.join("x-3.png.xmp"), "left").unwrap();
-        renamed.copy_into((&b, &|_| Ok(())), &out, &kept, super::Naming::OwnOrNumbered);
+        renamed.copy_into(
+            (&b, &|_| Ok(())),
+            (&out, &Default::default()),
+            &kept,
+            super::Naming::OwnOrNumbered,
+        );
         assert!(out.join("x-4.png").exists() && !out.join("x-3.png").exists());
+        // A free name that a job log cut short holds is taken too, as a later start could take
+        // the copy there for the photo that the log moved away (R4-1).
+        let held = std::collections::HashSet::from([out.join("x-5.png")]);
+        let naming = super::Naming::OwnOrNumbered;
+        renamed.copy_into((&b, &|_| Ok(())), (&out, &held), &kept, naming);
+        assert!(out.join("x-6.png").exists() && !out.join("x-5.png").exists());
         std::fs::remove_dir_all(dir).unwrap();
     }
 
@@ -815,7 +867,7 @@ mod tests {
             crate::files::file_io::LOOKS_MADE.set(0);
             outcome.copy_into(
                 (&a, &|_| Ok(())),
-                &out,
+                (&out, &Default::default()),
                 &Default::default(),
                 super::Naming::Neutral,
             );
@@ -852,7 +904,7 @@ mod tests {
             crate::files::file_io::LOOKS_MADE.set(0);
             outcome.copy_into(
                 (&a, &|_| Ok(())),
-                &out,
+                (&out, &Default::default()),
                 &Default::default(),
                 super::Naming::Neutral,
             );
@@ -889,13 +941,13 @@ mod tests {
         let mut outcome = super::SharingOutcome::default();
         outcome.copy_into(
             (&a, &|_| Ok(())),
-            &out,
+            (&out, &Default::default()),
             &Default::default(),
             super::Naming::Own,
         );
         outcome.copy_into(
             (&b, &|_| Ok(())),
-            &out,
+            (&out, &Default::default()),
             &Default::default(),
             super::Naming::Own,
         );
@@ -931,13 +983,13 @@ mod tests {
         let mut outcome = super::SharingOutcome::default();
         outcome.copy_into(
             (&a, &|_| Ok(())),
-            &out,
+            (&out, &Default::default()),
             &Default::default(),
             super::Naming::Neutral,
         );
         outcome.copy_into(
             (&b, &|_| Ok(())),
-            &out,
+            (&out, &Default::default()),
             &Default::default(),
             super::Naming::Neutral,
         );

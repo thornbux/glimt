@@ -813,12 +813,15 @@ pub(crate) fn stem_with_suffix(path: &Path, more: &str) -> std::ffi::OsString {
 }
 
 /// Saves the part `how.crop` of the image as a new file beside it, "NAME-cropped.EXT" or
-/// "NAME-cropped-2.EXT" …, never over another file, nor at a name whose sidecar is there. Its
-/// sidecar is copied too. Returns the new file, and when its sidecar could not be written, why
-/// (`save_copy_with_sidecar`).
+/// "NAME-cropped-2.EXT" …, never over another file, nor at a name whose sidecar is there, nor at
+/// a name of `held_at_start`, which a job log cut short holds for the marks of a photo that it
+/// moved or deleted (`FileOperations::names_held_at_start`). The crop takes the marks of its
+/// image, which would replace those. Its sidecar is copied too. Returns the new file, and when
+/// its sidecar could not be written, why (`save_copy_with_sidecar`).
 pub fn save_cropped(
     path: &Path,
     how: &CopyAs,
+    held_at_start: &std::collections::HashSet<std::path::PathBuf>,
 ) -> Result<(std::path::PathBuf, Option<ShownText>), ShownText> {
     let (out, format) = copy_bytes(path, how)?;
     // The original's own spelling (.jpeg, .JPG) where the format is the same.
@@ -835,6 +838,9 @@ pub fn save_cropped(
             _ => stem_with_suffix(path, &format!("-cropped-{n}.{ext}")),
         };
         let new = path.with_file_name(name);
+        if held_at_start.contains(&new) {
+            continue;
+        }
         match save_copy_with_sidecar(path, &new, &out, None, how.strip) {
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
             Err(e) => return Err(ShownText::of_error(&e)),
@@ -2038,7 +2044,7 @@ mod tests {
             crop: Some([0, 0, 2, 2]),
             ..how.clone()
         };
-        assert!(super::save_cropped(&path, &part).is_err());
+        assert!(super::save_cropped(&path, &part, &Default::default()).is_err());
         assert!(!dir.join("a-cropped.png").exists());
         std::fs::remove_dir_all(dir).unwrap();
     }
@@ -2947,7 +2953,9 @@ mod tests {
             strip: false,
         };
         // The right half is blue.
-        let new = super::save_cropped(&file, &how(0, [8, 0, 8, 8])).unwrap().0;
+        let new = super::save_cropped(&file, &how(0, [8, 0, 8, 8]), &Default::default())
+            .unwrap()
+            .0;
         assert_eq!(new, dir.join("a-cropped.jpg"));
         assert_eq!(colour(&new), ((8, 8), false));
         let mut dec = image::ImageReader::open(&new)
@@ -2956,11 +2964,13 @@ mod tests {
             .unwrap();
         assert_eq!(dec.xmp_metadata().unwrap().as_deref(), Some(&xmp[..]));
         // Turned a quarter clockwise, the left (red) half is on top.
-        let new = super::save_cropped(&file, &how(1, [0, 0, 8, 8])).unwrap().0;
+        let new = super::save_cropped(&file, &how(1, [0, 0, 8, 8]), &Default::default())
+            .unwrap()
+            .0;
         assert_eq!(new, dir.join("a-cropped-2.jpg"));
         assert_eq!(colour(&new), ((8, 8), true));
         assert_eq!(std::fs::read(&file).unwrap(), before);
-        assert!(super::save_cropped(&file, &how(0, [8, 0, 9, 8])).is_err());
+        assert!(super::save_cropped(&file, &how(0, [8, 0, 9, 8]), &Default::default()).is_err());
         std::fs::remove_dir_all(dir).unwrap();
     }
 
@@ -3005,7 +3015,11 @@ mod tests {
             webp_quality: 90,
             strip: false,
         };
-        kept(&super::save_cropped(&file, &how).unwrap().0);
+        kept(
+            &super::save_cropped(&file, &how, &Default::default())
+                .unwrap()
+                .0,
+        );
         std::fs::remove_dir_all(dir).unwrap();
     }
 
@@ -3493,7 +3507,9 @@ mod tests {
             webp_quality: 90,
             strip: false,
         };
-        let new = super::save_cropped(&file, &how).unwrap().0;
+        let new = super::save_cropped(&file, &how, &Default::default())
+            .unwrap()
+            .0;
         assert_eq!(
             new.file_name().unwrap().to_owned().into_vec(),
             b"caf\xe9-cropped.png"
@@ -3541,7 +3557,9 @@ mod tests {
             webp_quality: 90,
             strip: false,
         };
-        let new = super::save_cropped(&file, &how).unwrap().0;
+        let new = super::save_cropped(&file, &how, &Default::default())
+            .unwrap()
+            .0;
         let has =
             |bytes: &[u8], what: &str| bytes.windows(what.len()).any(|w| w == what.as_bytes());
         let copy = std::fs::read(&new).unwrap();
@@ -3948,13 +3966,14 @@ mod tests {
             crop: Some([0, 0, 4, 4]),
             ..copy_as(None, strip)
         };
-        assert!(super::save_cropped(&photo, &part(false)).is_err());
+        assert!(super::save_cropped(&photo, &part(false), &Default::default()).is_err());
         assert_eq!(
             std::fs::read_dir(&dir).unwrap().count(),
             2,
             "a copy was left"
         );
-        let (crop, sidecar_failed) = super::save_cropped(&photo, &part(true)).unwrap();
+        let (crop, sidecar_failed) =
+            super::save_cropped(&photo, &part(true), &Default::default()).unwrap();
         assert_eq!(crop, dir.join(format!("{}-cropped.png", "a".repeat(241))));
         assert_eq!(sidecar_failed, None);
         // The photo's name is 253 bytes, and its sidecar's 257.
@@ -4645,7 +4664,12 @@ mod tests {
             ..how(0, false)
         };
         let second = dir.join("a-cropped-2.png");
-        assert_eq!(super::save_cropped(&a, &part).unwrap().0, second);
+        assert_eq!(
+            super::save_cropped(&a, &part, &Default::default())
+                .unwrap()
+                .0,
+            second
+        );
         assert_eq!(text(&cropped).as_deref(), Some("left"));
         assert!(!cropped.exists());
         assert_eq!(text(&second).as_deref(), Some("a's"));
@@ -4656,7 +4680,12 @@ mod tests {
         let third = dir.join("a-cropped-3.png");
         std::os::unix::fs::symlink(&victim, side(&third)).unwrap();
         let fourth = dir.join("a-cropped-4.png");
-        assert_eq!(super::save_cropped(&a, &part).unwrap().0, fourth);
+        assert_eq!(
+            super::save_cropped(&a, &part, &Default::default())
+                .unwrap()
+                .0,
+            fourth
+        );
         assert_eq!(std::fs::read_to_string(&victim).unwrap(), "keep");
         assert!(
             std::fs::symlink_metadata(side(&third))
@@ -4664,6 +4693,14 @@ mod tests {
                 .is_symlink()
         );
         assert_eq!(text(&fourth).as_deref(), Some("a's"));
+        // A free name that a job log cut short holds is passed over, as the marks it keeps there
+        // for a photo moved away would be replaced by the crop's (R4-1).
+        let held_at_start = std::collections::HashSet::from([dir.join("a-cropped-5.png")]);
+        let sixth = dir.join("a-cropped-6.png");
+        assert_eq!(
+            super::save_cropped(&a, &part, &held_at_start).unwrap().0,
+            sixth
+        );
         // A copy saved over a link replaces the link, not the file it points to.
         let linked = dir.join("linked.png");
         std::os::unix::fs::symlink(&victim, &linked).unwrap();
@@ -4679,7 +4716,7 @@ mod tests {
         // A source sidecar that cannot be read (a folder in its place) leaves no copy behind.
         std::fs::remove_file(side(&a)).unwrap();
         std::fs::create_dir(side(&a)).unwrap();
-        assert!(super::save_cropped(&a, &part).is_err());
+        assert!(super::save_cropped(&a, &part, &Default::default()).is_err());
         assert!(!dir.join("a-cropped-5.png").exists());
         std::fs::remove_dir(side(&a)).unwrap();
         // Page 2 of a TIFF is blue, 6 by 2, not the red first page.
