@@ -4262,3 +4262,18 @@ msgstr "{program} mistókst eða lauk ekki í tæka tíð"
 #, fuzzy
 msgid "A job that Glimt stopped during holds these files until a later start can finish it"
 msgstr "Verk sem Glimt stöðvaðist í heldur þessum skrám þar til síðari ræsing getur lokið því"
+
+#: src/images/decode.rs
+#, fuzzy
+msgid "image too large ({size})"
+msgstr "myndin er of stór ({size})"
+
+#: src/images/added_formats.rs
+#, fuzzy
+msgid "{name}: image too large"
+msgstr "{name}: myndin er of stór"
+
+#: src/images/svg.rs
+#, fuzzy
+msgid "drawing the SVG did not end in time"
+msgstr "teikning SVG-myndarinnar lauk ekki í tæka tíð"

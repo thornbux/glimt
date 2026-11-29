@@ -426,10 +426,7 @@ fn read_child_answer(
     }
     let Some(at) = find(PICTURE_MARK) else {
         let timed_out = || {
-            let cause = crate::untranslated!(
-                "drawing the SVG {timed_out}",
-                timed_out = ShownText::untranslated(crate::files::external::TIMED_OUT)
-            );
+            let cause = crate::support::lang::tr("drawing the SVG did not end in time");
             DecodeError::new(DecodeFailure::TimedOut, cause)
         };
         return Err(match (ended, errors) {

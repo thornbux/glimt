@@ -4274,3 +4274,18 @@ msgstr "{program} feila eller vart ikkje ferdig i tide"
 #, fuzzy
 msgid "A job that Glimt stopped during holds these files until a later start can finish it"
 msgstr "Ein jobb som Glimt stoppa under, held desse filene til ein seinare start kan fullføra han"
+
+#: src/images/decode.rs
+#, fuzzy
+msgid "image too large ({size})"
+msgstr "biletet er for stort ({size})"
+
+#: src/images/added_formats.rs
+#, fuzzy
+msgid "{name}: image too large"
+msgstr "{name}: biletet er for stort"
+
+#: src/images/svg.rs
+#, fuzzy
+msgid "drawing the SVG did not end in time"
+msgstr "teikninga av SVG-en vart ikkje ferdig i tide"

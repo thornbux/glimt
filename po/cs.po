@@ -4286,3 +4286,18 @@ msgstr "{program} selhal nebo neskončil včas"
 #, fuzzy
 msgid "A job that Glimt stopped during holds these files until a later start can finish it"
 msgstr "Úloha, během níž se Glimt zastavil, drží tyto soubory, dokud ji pozdější spuštění nebude moci dokončit"
+
+#: src/images/decode.rs
+#, fuzzy
+msgid "image too large ({size})"
+msgstr "obrázek je příliš velký ({size})"
+
+#: src/images/added_formats.rs
+#, fuzzy
+msgid "{name}: image too large"
+msgstr "{name}: obrázek je příliš velký"
+
+#: src/images/svg.rs
+#, fuzzy
+msgid "drawing the SVG did not end in time"
+msgstr "kreslení SVG neskončilo včas"

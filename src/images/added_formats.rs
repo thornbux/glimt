@@ -129,7 +129,7 @@ impl AddedFormat {
                 input.grow_to(length, max).is_ok()
             });
         let image = image.ok_or_else(|| {
-            let cause = crate::untranslated!("{name}: image too large", name);
+            let cause = crate::tf!("{name}: image too large", name);
             DecodeError::new(DecodeFailure::TooLarge, cause)
         })?;
         if ended != Ended::Well || image.is_empty() {

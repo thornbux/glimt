@@ -3435,3 +3435,15 @@ msgstr ""
 #: src/files/file_ops.rs
 msgid "A job that Glimt stopped during holds these files until a later start can finish it"
 msgstr ""
+
+#: src/images/decode.rs
+msgid "image too large ({size})"
+msgstr ""
+
+#: src/images/added_formats.rs
+msgid "{name}: image too large"
+msgstr ""
+
+#: src/images/svg.rs
+msgid "drawing the SVG did not end in time"
+msgstr ""

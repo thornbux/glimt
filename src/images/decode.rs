@@ -304,7 +304,7 @@ impl DecodeBudget {
         if bytes > self.total {
             self.give_back(job);
             let size = human_size(bytes);
-            let cause = crate::untranslated!("image too large ({size})", size);
+            let cause = crate::tf!("image too large ({size})", size);
             return Err(DecodeError::new(DecodeFailure::TooLarge, cause));
         }
         let line = usize::from(!goes_first);
@@ -993,7 +993,7 @@ pub fn tiff_page<'a>(file: impl ImageBytes<'a>, page: usize) -> Result<Page, Dec
     let claimed = (u64::from(w) * u64::from(h)).saturating_mul(bytes);
     if !fits_decode_limit(w, h, bytes) {
         let size = human_size(claimed);
-        let cause = crate::untranslated!("image too large ({size})", size);
+        let cause = crate::tf!("image too large ({size})", size);
         return Err(DecodeError::new(DecodeFailure::TooLarge, cause));
     }
     // The page as read and as changed into 8 bits (`unpacked`, `stretched`) are held at once.
@@ -1602,7 +1602,7 @@ fn decode_within_limits<D: ImageDecoder>(dec: D) -> Result<image::DynamicImage, 
     let (w, h) = dec.dimensions();
     if !fits_decode_limit(w, h, dec.color_type().bytes_per_pixel().into()) {
         let size = human_size(dec.total_bytes());
-        let cause = crate::untranslated!("image too large ({size})", size);
+        let cause = crate::tf!("image too large ({size})", size);
         return Err(DecodeError::new(DecodeFailure::TooLarge, cause));
     }
     let _reserved = reserve_from_budget(dec.total_bytes())?;
@@ -3296,6 +3296,23 @@ mod tests {
         let invalid = "Invalid data found when processing input";
         assert_eq!(told_by_program(invalid), OfTheFile);
         assert_eq!(told_by_program(""), OfTheFile);
+    }
+
+    /// A decode refused for its size keeps its reason when its cause is in another language,
+    /// so Check Images lists the file as not checked rather than broken. Before, the reason
+    /// was read from the English words of the cause, which a translation does not have (#338).
+    /// Risk: a cause worded anew, as a translation words it, changes what is done with a file.
+    #[test]
+    fn a_cause_in_another_language_keeps_its_reason() {
+        let name = format!("glimt-test-cause-in-norwegian-{}.ppm", std::process::id());
+        let file = std::env::temp_dir().join(name);
+        std::fs::write(&file, b"P6\n40000 40000\n255\n").unwrap();
+        crate::support::lang::set_language_of_this_test("nb");
+        let error = super::check_decodes(&file).unwrap_err();
+        crate::support::lang::set_language_of_this_test(crate::support::lang::ENGLISH);
+        std::fs::remove_file(&file).unwrap();
+        assert!(!error.cause.contains("too large"), "{}", error.cause);
+        assert_eq!(error.why, super::DecodeFailure::TooLarge);
     }
 
     /// A file whose look failed, as on a share that dropped for a moment, fails to decode with
