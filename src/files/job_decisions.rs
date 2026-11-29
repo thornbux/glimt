@@ -572,10 +572,13 @@ pub(crate) fn is_as_known(obs: &Observations, path: &Path, known: Option<FileFin
 /// Returns the pairs of a Move's log, `pairs`, whose files went before Glimt was killed: those
 /// whose old name is surely not there any more and whose new one is and holds the file that
 /// went (`is_the_file_that_went`, by the fingerprints `known`, one for each pair). A file that
-/// had not gone yet is still at its old name, and a pair cut off by the kill has names that are
-/// not there, so both are left out. A file at the old name in another folder than the log noted
-/// there, as on another card at the same mount path, says nothing about the file that went: only
-/// its new name tells. Returns also what is told, also when it cannot decide.
+/// had not gone yet is still at its old name, or its old name is not there, as on a card not
+/// mounted, while its new name is surely gone, and both are left out. A file at the old name in
+/// another folder than the log noted there, as on another card at the same mount path, says
+/// nothing about the file that went: only its new name tells. A kill leaves the file at one of
+/// its two names, so a step whose two names are both surely gone had its file moved or deleted
+/// at its new name since, by another program. It is left out too, with its marks at its old
+/// name, and told. Returns also what is told, also when it cannot decide.
 ///
 /// Returns why not when a file may have left its old name and its new one cannot be told
 /// (`is_gone`), as on a stick not mounted at this start, and when its new name holds a file while
@@ -591,7 +594,13 @@ pub(crate) fn moves_that_went(
         for (step, (from, to)) in pairs.iter().enumerate() {
             let left = has_left(obs, from);
             let is_still_there = left == Ok(false) && !is_another_folder(obs, from)?;
-            if is_still_there || is_gone(obs, to)? {
+            if is_still_there {
+                continue;
+            }
+            if is_gone(obs, to)? {
+                if is_gone(obs, from) == Ok(true) {
+                    tells.push(Tell::GoneFromNewName(to.clone()));
+                }
                 continue;
             }
             left?;
@@ -1053,7 +1062,8 @@ mod tests {
         }
     }
 
-    /// Each row: a Move's step from /c/a.png to /d/a.png as seen, and whether the file went.
+    /// Each row: a Move's step from /c/a.png to /d/a.png as seen, whether the file went, and how
+    /// many files are told about.
     #[test]
     fn a_start_decides_which_moves_went() {
         let share = at(5, 3, DiskNow::default());
@@ -1087,12 +1097,31 @@ mod tests {
                 Err(Why::LookFailed),
                 0,
             ),
+            (
+                "both names surely gone: moved on by another program since, so told (R3-1)",
+                Seen::Gone,
+                Seen::Gone,
+                Ok(0),
+                1,
+            ),
+            (
+                "an old name that cannot be looked at, with the new one gone, is not told",
+                Seen::CannotTell,
+                Seen::Gone,
+                Ok(0),
+                0,
+            ),
         ];
         for (risk, from, to, expected, told) in rows {
             let mut obs = on_card((0, None, None), share.clone(), &[("/c/a.png", from)]);
             obs.names.insert(PathBuf::from("/d/a.png"), to);
             obs.folders
                 .insert(PathBuf::from("/d"), obs.folders[Path::new("/c")].clone());
+            let noted_d = FolderNoted {
+                noted_folder: PathBuf::from("/d"),
+                ..obs.noted[Path::new("/c")].clone()
+            };
+            obs.noted.insert(PathBuf::from("/d"), noted_d);
             let (went, tells) = moves_that_went(&step, &[Some(print(4, 2))], &obs);
             assert_eq!(
                 (went.map(|w| w.len()), tells.len()),
