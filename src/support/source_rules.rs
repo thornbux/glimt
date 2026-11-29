@@ -780,6 +780,13 @@ const REFUSED_CALLS: &[&str] = &[
     "std::sync::RwLock::write",
     "std::sync::Mutex::try_lock",
     "std::sync::RwLock::try_read",
+    "std::fs::File::lock",
+    "std::fs::File::try_lock",
+    "std::fs::File::lock_shared",
+    "std::fs::File::try_lock_shared",
+    "libc::flock",
+    "libc::lockf",
+    "libc::fcntl",
     "std::sync::RwLock::try_write",
 ];
 
