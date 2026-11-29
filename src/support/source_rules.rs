@@ -10990,9 +10990,12 @@ fn background_reads_on_a_share_go_through_the_gate() {
 /// The check above finds a thread nobody waits for that reads through a function, a worker
 /// pool whose work reads, and a thread that reads before it passes the gate. It passes one that
 /// goes through the gate first, itself or in a function it calls, a thread with a busy pointer,
-/// one that reads nothing, and one that reads only the mount table before the gate, but not a
-/// path through a folder opened. Before, a gate anywhere in the work passed it (#294). It also
-/// finds a read after the gate is made but before its first wait, and a helper that takes the
+/// one that reads nothing, and one that reads only the mount table before the gate, through the
+/// one function that reads it (file_io's `read_mount_table`). It finds a path through a folder
+/// opened, a read of the mount table through another function, and a helper's read on a line
+/// whose comment names the table. Those two passed while a line that named the table was
+/// excused (#319). Before, a gate anywhere in the work passed it (#294). It also finds a read
+/// after the gate is made but before its first wait, and a helper that takes the
 /// gate but never waits at it, which passed while making or taking a `ReadsFirst` counted, and
 /// a helper that reads before it waits at the gate, which passed while a wait anywhere in a
 /// helper made it the gate (audit 0.99.0, R2-3).
@@ -11011,9 +11014,8 @@ fn finds_a_background_reader_without_the_gate() {
         fn g() {\n    // No busy pointer: a look-up.\n    std::thread::spawn(move || {\n        \
         look(p);\n        gate.before_a_look(p);\n    });\n}\n\
         fn read_all(p: &str) -> Vec<u8> {\n    std::fs::read(p)\n}\n\
-        fn mounts() -> Vec<u8> {\n    read_all(\"/proc/self/mountinfo\")\n}\n\
         fn h() {\n    // No busy pointer: a look-up.\n    std::thread::spawn(move || {\n        \
-        mounts();\n        gate.before_a_look(p);\n        look(p);\n    });\n}\n\
+        read_mount_table();\n        gate.before_a_look(p);\n        look(p);\n    });\n}\n\
         fn k() {\n    // No busy pointer: a look-up.\n    std::thread::spawn(move || {\n        \
         read_all(\"/proc/self/fd/7/a.jpg\");\n        gate.before_a_look(p);\n    });\n}\n\
         fn sizes(gate: &mut ReadsFirst, p: &Path) {\n    look(p);\n}\n\
@@ -11023,12 +11025,23 @@ fn finds_a_background_reader_without_the_gate() {
         fn n() {\n    // No busy pointer: a look-up.\n    std::thread::spawn(move || sizes(&mut gate, p));\n}\n\
         fn late(gate: &mut ReadsFirst, ps: &[PathBuf]) {\n    for p in ps {\n        \
         look(p);\n        gate.before_a_look(p);\n    }\n}\n\
-        fn o() {\n    // No busy pointer: a look-up.\n    std::thread::spawn(move || late(&mut gate, ps));\n}\n";
-    let sources = [("x.rs".to_owned(), text.to_owned())];
+        fn o() {\n    // No busy pointer: a look-up.\n    std::thread::spawn(move || late(&mut gate, ps));\n}\n\
+        fn quiet(p: &Path) {\n    look(p); // not \"/proc/self/mountinfo\"\n}\n\
+        fn q() {\n    // No busy pointer: a look-up.\n    std::thread::spawn(move || {\n        \
+        quiet(p);\n        gate.before_a_look(p);\n    });\n}\n\
+        fn table() -> Vec<u8> {\n    read_all(\"/proc/self/mountinfo\")\n}\n\
+        fn r() {\n    // No busy pointer: a look-up.\n    std::thread::spawn(move || {\n        \
+        table();\n        gate.before_a_look(p);\n    });\n}\n";
+    let table = "fn read_mount_table() -> Vec<u8> {\n    \
+        std::fs::read(\"/proc/self/mountinfo\")\n}\n";
+    let sources = [
+        ("x.rs".to_owned(), text.to_owned()),
+        ("files/file_io.rs".to_owned(), table.to_owned()),
+    ];
     let found: Vec<String> = (ungated_background_readers(&sources).into_iter())
         .map(|(_, function)| function)
         .collect();
-    assert_eq!(found, ["a", "f", "g", "k", "m", "n", "o"]);
+    assert_eq!(found, ["a", "f", "g", "k", "m", "n", "o", "q", "r"]);
 }
 
 /// The check above reads a thread started through `threads::spawn`: it finds one whose `Busy`
@@ -11238,32 +11251,28 @@ fn ungated_background_readers(sources: &[(String, String)]) -> Vec<(String, Stri
         .map(|f| graph.calls_of(f))
         .collect();
     let own_lines = |f: &Function| graph.lines[&f.file][f.lines.clone()].join("\n");
+    // A read of the mount table, the system's own file, is no read of the user's files on a
+    // share, so the one function that reads it reads nothing of theirs, and its calls carry no
+    // reads on. It is known by its file and name, not by a line that names the table, which
+    // another call on that line or a comment could share (#319). A path through a folder opened
+    // (`/proc/self/fd/N/…`) is the user's, and counts.
+    let reads_the_mount_table = |f: &Function| {
+        (f.file.as_str(), f.name.as_str()) == ("files/file_io.rs", "read_mount_table")
+    };
     let reads: Vec<bool> = (graph.functions.iter().zip(&calls))
         .map(|(f, calls)| {
             let text = own_lines(f);
             let handed = HANDED_TO_A_THREAD.iter().any(|h| text.contains(h));
-            calls
-                .iter()
+            let reads_itself = (calls.iter())
                 .any(|c| c.callee.is_none() && BACKGROUND_READS.contains(&c.text.as_str()))
-                || (!handed && BACKGROUND_READS.iter().any(|r| text.contains(r)))
+                || (!handed && BACKGROUND_READS.iter().any(|r| text.contains(r)));
+            reads_itself && !reads_the_mount_table(f)
         })
         .collect();
-    // A read of the mount table, the system's own file, is no read of the user's files on a
-    // share, so a call that names it does not carry its reads on. A path through a folder
-    // opened (`/proc/self/fd/N/…`) is the user's, and counts.
-    let raw: std::collections::HashMap<&str, Vec<&str>> = (sources.iter())
-        .map(|(file, text)| (file.as_str(), text.lines().collect()))
-        .collect();
-    let of_the_system = |f: &Function, c: &Call| {
-        let line = raw[f.file.as_str()].get(c.line - 1).copied().unwrap_or("");
-        ["\"/proc/self/mountinfo\"", "\"/proc/mounts\""]
-            .iter()
-            .any(|p| line.contains(p))
-    };
     let users_calls: Vec<Vec<Call>> = (graph.functions.iter().zip(&calls))
         .map(|(f, calls)| {
             (calls.iter())
-                .filter(|c| !of_the_system(f, c))
+                .filter(|_| !reads_the_mount_table(f))
                 .map(|c| Call {
                     callee: c.callee,
                     text: c.text.clone(),

@@ -2002,8 +2002,8 @@ fn explain_rename_error(e: std::io::Error, to: &Path) -> std::io::Error {
 /// ntfs-3g, is only "fuseblk" there, so its type is the one udev found on the disk when udev
 /// knows it (not in a container or a Flatpak without the devices).
 pub(crate) fn file_system_type(path: &Path) -> Option<String> {
-    use crate::images::decode::{read_limited, read_text};
-    let mounts = read_limited("/proc/self/mountinfo").ok()?;
+    use crate::images::decode::read_text;
+    let mounts = read_mount_table().ok()?;
     file_system_type_in(&mounts, path, |dev| {
         let udev = read_text(format!("/run/udev/data/b{}", String::from_utf8_lossy(dev))).ok()?;
         file_system_type_in_udev(&udev)
@@ -2015,7 +2015,7 @@ pub(crate) fn file_system_type(path: &Path) -> Option<String> {
 /// the disk. That is the type of the driver that serves the mount, which decides what its sync
 /// does (`is_put_on_disk_by_one_sync`). Returns `None` when that cannot be read.
 pub(crate) fn mounted_type(path: &Path) -> Option<String> {
-    let mounts = crate::images::decode::read_limited("/proc/self/mountinfo").ok()?;
+    let mounts = read_mount_table().ok()?;
     mounted_type_in(&mounts, path)
 }
 
@@ -2024,7 +2024,7 @@ pub(crate) fn mounted_type(path: &Path) -> Option<String> {
 /// folder for each share in it, so a path there is in the folder of its share. Returns `None`
 /// when that cannot be read. The path is taken as it is, as in `file_system_type`.
 pub(crate) fn mount_point_of(path: &Path) -> Option<PathBuf> {
-    let mounts = crate::images::decode::read_limited("/proc/self/mountinfo").ok()?;
+    let mounts = read_mount_table().ok()?;
     mount_point_in(&mounts, path)
 }
 
@@ -2046,7 +2046,7 @@ fn mount_point_in(mountinfo: &[u8], path: &Path) -> Option<PathBuf> {
 /// table cannot be read or does not tell. The path is taken as it is, as in
 /// `file_system_type`.
 pub(crate) fn path_in_file_system(path: &Path) -> Option<PathBuf> {
-    let mounts = crate::images::decode::read_limited("/proc/self/mountinfo").ok()?;
+    let mounts = read_mount_table().ok()?;
     path_in_file_system_in(&mounts, path)
 }
 
@@ -2127,7 +2127,7 @@ fn names_another_computer(source: &str) -> bool {
 /// /proc/self/mountinfo names them, a disk through FUSE as "fuseblk". Returns none when the
 /// table cannot be read. The path is taken as it is, as in `file_system_type`.
 pub(crate) fn mounted_types_below(dir: &Path) -> Vec<String> {
-    let mountinfo = crate::images::decode::read_limited("/proc/self/mountinfo").unwrap_or_default();
+    let mountinfo = read_mount_table().unwrap_or_default();
     mounted_types_below_in(&mountinfo, dir)
 }
 
@@ -2152,6 +2152,14 @@ fn file_system_type_in(
     device_type: impl Fn(&[u8]) -> Option<String>,
 ) -> Option<String> {
     file_system_type_among(&mounts_in(mountinfo), path, device_type)
+}
+
+/// Reads the mount table, /proc/self/mountinfo, the system's own file of each mount's place,
+/// type and source. It is the one read of that file, and the check of the reads on a share
+/// (`source_rules::background_reads_on_a_share_go_through_the_gate`) knows it by its name for
+/// no read of the user's files.
+fn read_mount_table() -> std::io::Result<Vec<u8>> {
+    crate::images::decode::read_limited("/proc/self/mountinfo")
 }
 
 /// Returns the mounts of `mountinfo`, the bytes of /proc/self/mountinfo, each line that is whole.
@@ -2232,7 +2240,7 @@ fn mount_holding<'a>(mounts: &'a [Mount<'a>], path: &Path) -> Option<&'a Mount<'
 /// Flatpak made of a host's folder at its own path, and also when /proc/self/mountinfo cannot be
 /// read or does not tell. The path is taken as it is, as in `file_system_type`.
 pub(crate) fn is_mounted_whole(path: &Path) -> bool {
-    let mounts = crate::images::decode::read_limited("/proc/self/mountinfo").unwrap_or_default();
+    let mounts = read_mount_table().unwrap_or_default();
     is_mounted_whole_in(&mounts, path)
 }
 
@@ -3356,8 +3364,7 @@ pub(crate) fn forget_passing_identities(
     dir: &Path,
     files: &mut [crate::model::listing::ListedName],
 ) {
-    use crate::images::decode::read_limited;
-    let mountinfo = read_limited("/proc/self/mountinfo").unwrap_or_default();
+    let mountinfo = read_mount_table().unwrap_or_default();
     let mounts = mounts_in(&mountinfo);
     let mut lasting: std::collections::HashMap<&Path, bool> = Default::default();
     let mut last: Option<(&Path, bool)> = None;
