@@ -1104,7 +1104,8 @@ pub fn delete_jobs_cut_short(dir: &Path) -> Vec<(DeleteLog, Vec<PathBuf>)> {
 
 /// Returns the Move's log `found`, with the files that went: each step whose new name holds
 /// the file with the step's fingerprint (`job_decisions::moves_that_went`). A sidecar that the
-/// kill left at a file's old name is moved to the file (`sidecars_follow_the_files_that_went`).
+/// kill left at a file's old name is moved to the file (`sidecars_follow_the_files_that_went`),
+/// unless another file is at that name now, whose own it may be (`sidecars_that_follow`).
 /// Returns `None` when the start cannot tell, and the log stays.
 fn move_job_cut_short(found: crate::files::job_log::FoundLog) -> Option<(MoveLog, Moves)> {
     let (pairs, known): (Moves, Vec<Option<FileFingerprint>>) = (found.records.iter())
@@ -1126,7 +1127,7 @@ fn move_job_cut_short(found: crate::files::job_log::FoundLog) -> Option<(MoveLog
     tell(&tells);
     let sure = Sure::of(&went)?;
     let went = went.ok()?;
-    sidecars_follow_the_files_that_went(&went);
+    sidecars_follow_the_files_that_went(&job_decisions::sidecars_that_follow(&went, &obs));
     Some((found_move_log(found.log, sure), went))
 }
 
@@ -1135,9 +1136,9 @@ fn tell(tells: &[Tell]) {
     use crate::files::file_io::{changed_meanwhile, gone_meanwhile, save_failed};
     for told in tells {
         let text = match told {
-            Tell::ChangedAtNewName(to) => crate::tf!(
+            Tell::ChangedAtNewName(path) | Tell::AnotherFileAtOldName(path) => crate::tf!(
                 "{name}: {e}",
-                name = escaped_name(to),
+                name = escaped_name(path),
                 e = changed_meanwhile()
             ),
             Tell::GoneFromNewName(to) => {

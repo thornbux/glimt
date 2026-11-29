@@ -218,6 +218,9 @@ pub(crate) enum Tell {
     ChangedAtNewName(PathBuf),
     /// A Move's file is no longer at this new name.
     GoneFromNewName(PathBuf),
+    /// A Move's old name holds another file than the one its step noted, while its new name holds
+    /// none, so the marks at the old name stay there.
+    AnotherFileAtOldName(PathBuf),
     /// A photo that a delete for good was deleting is gone, and is found so for the first time:
     /// its marks and hidden sidecar wait for the next start.
     FoundGone(PathBuf),
@@ -570,13 +573,23 @@ pub(crate) fn is_as_known(obs: &Observations, path: &Path, known: Option<FileFin
 }
 
 /// Returns the pairs of a Move's log, `pairs`, whose files went before Glimt was killed: those
-/// whose old name is surely not there any more and whose new one is and holds the file that
-/// went (`is_the_file_that_went`, by the fingerprints `known`, one for each pair). A file that
-/// had not gone yet is still at its old name, or its old name is not there, as on a card not
-/// mounted, while its new name is surely gone, and both are left out. A file at the old name in
-/// another folder than the log noted there, as on another card at the same mount path, says
-/// nothing about the file that went: only its new name tells. A kill leaves the file at one of
-/// its two names, so a step whose two names are both surely gone had its file moved or deleted
+/// whose new name holds the file that went (`is_the_file_that_went`, by the fingerprints
+/// `known`, one for each pair), while the file at the old name, if any, is not that file.
+///
+/// A file at the old name, in the folder the log noted there, is the photo that stayed only
+/// when it has the step's size and time (`is_as_known`). Another photo may have been put there
+/// since the photo went, as a camera gives its names again, and it takes none of the marks of
+/// the photo that went: they follow that photo when its new name holds it. When the new name
+/// holds nothing, nothing tells where the photo is, so the marks stay at the old name and the
+/// file there is told. A step without a fingerprint counts any file at its old name as the photo
+/// that stayed, as nothing tells it apart: its marks stay at the old name in any case, as no file
+/// at the new name is taken for it, and a log kept for it would stay for ever.
+///
+/// A file that had not gone yet is still at its old name, or its old name is not there, as on a
+/// card not mounted, while its new name is surely gone, and both are left out. A file at the old
+/// name in another folder than the log noted there, as on another card at the same mount path,
+/// says nothing about the file that went: only its new name tells. A kill leaves the file at one
+/// of its two names, so a step whose two names are both surely gone had its file moved or deleted
 /// at its new name since, by another program. It is left out too, with its marks at its old
 /// name, and told. Returns also what is told, also when it cannot decide.
 ///
@@ -592,19 +605,22 @@ pub(crate) fn moves_that_went(
     let mut decide = || {
         let mut went = Vec::new();
         for (step, (from, to)) in pairs.iter().enumerate() {
+            let known = known.get(step).copied().flatten();
             let left = has_left(obs, from);
-            let is_still_there = left == Ok(false) && !is_another_folder(obs, from)?;
-            if is_still_there {
+            let is_in_its_folder = left == Ok(false) && !is_another_folder(obs, from)?;
+            if is_in_its_folder && (known.is_none() || is_as_known(obs, from, known)) {
                 continue;
             }
             if is_gone(obs, to)? {
                 if is_gone(obs, from) == Ok(true) {
                     tells.push(Tell::GoneFromNewName(to.clone()));
+                } else if is_in_its_folder {
+                    tells.push(Tell::AnotherFileAtOldName(from.clone()));
                 }
                 continue;
             }
             left?;
-            if is_the_file_that_went(obs, to, known.get(step).copied().flatten(), &mut tells)? {
+            if is_the_file_that_went(obs, to, known, &mut tells)? {
                 went.push((from.clone(), to.clone()));
             }
         }
@@ -612,6 +628,19 @@ pub(crate) fn moves_that_went(
     };
     let went = decide();
     (went, tells)
+}
+
+/// Returns the pairs of `went`, the steps of a Move's log whose files went (`moves_that_went`),
+/// whose sidecars a start moves to the photo: those whose old name holds no file now. A file
+/// there is another photo, put there since the photo went, and a sidecar at its name is its own.
+pub(crate) fn sidecars_that_follow(
+    went: &[(PathBuf, PathBuf)],
+    obs: &Observations,
+) -> Vec<(PathBuf, PathBuf)> {
+    (went.iter())
+        .filter(|(from, _)| obs.name(from) == Seen::Gone)
+        .cloned()
+        .collect()
 }
 
 /// Returns whether a file left the old name `from` of a Move's step, which a failed look cannot
@@ -1062,57 +1091,13 @@ mod tests {
         }
     }
 
-    /// Each row: a Move's step from /c/a.png to /d/a.png as seen, whether the file went, and how
-    /// many files are told about.
+    /// Each row: a Move's step from /c/a.png to /d/a.png as seen, whether the file went, how many
+    /// files are told about, and how many sidecars follow. The step's fingerprint is (4, 2).
     #[test]
     fn a_start_decides_which_moves_went() {
         let share = at(5, 3, DiskNow::default());
         let step = [(PathBuf::from("/c/a.png"), PathBuf::from("/d/a.png"))];
-        let rows: Vec<(&str, Seen, Seen, Decided<usize>, usize)> = vec![
-            (
-                "a file still at its old name did not go",
-                Seen::There(print(1, 1)),
-                Seen::Gone,
-                Ok(0),
-                0,
-            ),
-            (
-                "a file at its new name with its size and time went",
-                Seen::Gone,
-                Seen::There(print(4, 2)),
-                Ok(1),
-                0,
-            ),
-            (
-                "another file at the new name does not take the marks, and is told",
-                Seen::Gone,
-                Seen::There(print(5, 2)),
-                Ok(0),
-                1,
-            ),
-            (
-                "an old name that cannot be looked at keeps the log",
-                Seen::CannotTell,
-                Seen::There(print(4, 2)),
-                Err(Why::LookFailed),
-                0,
-            ),
-            (
-                "both names surely gone: moved on by another program since, so told (R3-1)",
-                Seen::Gone,
-                Seen::Gone,
-                Ok(0),
-                1,
-            ),
-            (
-                "an old name that cannot be looked at, with the new one gone, is not told",
-                Seen::CannotTell,
-                Seen::Gone,
-                Ok(0),
-                0,
-            ),
-        ];
-        for (risk, from, to, expected, told) in rows {
+        let observed = |from: Seen, to: Seen| {
             let mut obs = on_card((0, None, None), share.clone(), &[("/c/a.png", from)]);
             obs.names.insert(PathBuf::from("/d/a.png"), to);
             obs.folders
@@ -1122,12 +1107,89 @@ mod tests {
                 ..obs.noted[Path::new("/c")].clone()
             };
             obs.noted.insert(PathBuf::from("/d"), noted_d);
+            obs
+        };
+        // The risk, what is seen at the old and the new name, and what is decided.
+        type Row = (&'static str, Seen, Seen, Decided<usize>, usize, usize);
+        let rows: Vec<Row> = vec![
+            (
+                "a file still at its old name did not go",
+                Seen::There(print(4, 2)),
+                Seen::Gone,
+                Ok(0),
+                0,
+                0,
+            ),
+            (
+                "a file at its new name with its size and time went, and its sidecar follows",
+                Seen::Gone,
+                Seen::There(print(4, 2)),
+                Ok(1),
+                0,
+                1,
+            ),
+            (
+                "another file at the new name does not take the marks, and is told",
+                Seen::Gone,
+                Seen::There(print(5, 2)),
+                Ok(0),
+                1,
+                0,
+            ),
+            (
+                "an old name that cannot be looked at keeps the log",
+                Seen::CannotTell,
+                Seen::There(print(4, 2)),
+                Err(Why::LookFailed),
+                0,
+                0,
+            ),
+            (
+                "both names surely gone: moved on by another program since, so told (R3-1)",
+                Seen::Gone,
+                Seen::Gone,
+                Ok(0),
+                1,
+                0,
+            ),
+            (
+                "an old name that cannot be looked at, with the new one gone, is not told",
+                Seen::CannotTell,
+                Seen::Gone,
+                Ok(0),
+                0,
+                0,
+            ),
+            (
+                "another photo put at the old name keeps none of the marks, nor gives its sidecar",
+                Seen::There(print(5, 9)),
+                Seen::There(print(4, 2)),
+                Ok(1),
+                0,
+                0,
+            ),
+            (
+                "another photo at the old name, with the new one empty, keeps the marks, told",
+                Seen::There(print(5, 9)),
+                Seen::Gone,
+                Ok(0),
+                1,
+                0,
+            ),
+        ];
+        for (risk, from, to, expected, told, sidecars) in rows {
+            let obs = observed(from, to);
             let (went, tells) = moves_that_went(&step, &[Some(print(4, 2))], &obs);
+            let following = (went.as_ref()).map_or(0, |w| sidecars_that_follow(w, &obs).len());
             assert_eq!(
-                (went.map(|w| w.len()), tells.len()),
-                (expected, told),
+                (went.map(|w| w.len()), tells.len(), following),
+                (expected, told, sidecars),
                 "{risk}"
             );
         }
+        // A step without a fingerprint counts the file at its old name as the photo that stayed.
+        let obs = observed(Seen::There(print(5, 9)), Seen::Gone);
+        let (went, tells) = moves_that_went(&step, &[None], &obs);
+        assert_eq!((went.map(|w| w.len()), tells.len()), (Ok(0), 0));
     }
 }
