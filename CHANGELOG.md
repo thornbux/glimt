@@ -19,7 +19,8 @@ and versions follow [Semantic Versioning](https://semver.org/).
   delete for good cut short waits the same way, for the rest of the session in which a start
   found the photo gone, as only the next start finishes it. Keywords, comments and alt text are
   still written to its sidecar. A photo that another program moved or deleted at its new name
-  before the start is now told, and its marks stay at its old name.
+  before the start is now told, when its old name can be looked at, and its marks stay at its
+  old name.
 - After Glimt was stopped during a Move, another photo put at a moved photo's old name before
   the next start (a camera gives its names again) took the moved photo's marks and stars. Now
   the marks follow the moved photo when its new name holds it, and the other photo keeps its
