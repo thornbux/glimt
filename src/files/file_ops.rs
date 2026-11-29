@@ -242,7 +242,7 @@ pub(crate) struct OperationReport {
     pub(crate) marks_put_back: Vec<(PathBuf, PathBuf)>,
     /// The start's last report: its hold on the names of the job logs it looked at, let go once
     /// the window has followed the reports of the logs it decided, which came before, and the
-    /// names of the logs it kept for a later start (`HeldAtStart`).
+    /// names that the logs it left for a later start still hold (`HeldAtStart`).
     pub(crate) names_held_at_start: Option<(HeldBackFiles, Vec<PathBuf>)>,
 }
 
@@ -446,9 +446,9 @@ impl HeldAtStart {
             .then(|| tr("Still working on these files: try again in a moment").into())
     }
 
-    /// Returns the names it holds now: those of the logs the start still looks at, and those of
-    /// the logs it kept. Until the start has read the logs, it holds "/", for which
-    /// `are_free_to_change` refuses every act before it starts.
+    /// Returns the names it holds now: those of the logs the start still looks at, and those that
+    /// the logs it left for a later start still hold. Until the start has read the logs, it holds
+    /// "/", for which `are_free_to_change` refuses every act before it starts.
     fn names(&self) -> HashSet<PathBuf> {
         let looked_at = lock_even_if_poisoned(&self.looked_at);
         let is_looking = Arc::strong_count(&self.looked_at) > 1;
@@ -712,8 +712,9 @@ impl FileOperations {
         }
     }
 
-    /// Takes the start's last report, `held`: the names of the logs it kept stay held back for
-    /// the rest of the session, and only then does its hold on the names it looked at go.
+    /// Takes the start's last report, `held`. The names that the logs it left for a later start
+    /// still hold stay held back for the rest of the session, and only then does its hold on the
+    /// names it looked at go.
     fn take_names_held_at_start(&mut self, held: Option<(HeldBackFiles, Vec<PathBuf>)>) {
         if let Some((looked_at, kept)) = held {
             self.held_at_start.kept.extend(kept);
@@ -11755,6 +11756,7 @@ mod tests {
         assert!(!old_name.exists(), "copied to a held name");
         assert!(app.notice.text().is_some_and(|t| t.contains("later start")));
         assert_eq!(stars(&app, &old_name), kept_stars);
+        app.notice.clear();
         app.dialogs.act_on_folder(day.clone());
         app.rename_folder(&ctx, "trip");
         assert!(run_background_until(&mut app, &ctx, |a| !a.working()));
