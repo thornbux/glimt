@@ -784,10 +784,12 @@ at deny in Cargo.toml, not only through `-D warnings`, because rustc lets an
 tests that turns it off or lowers it by its name (`allow`, `expect` or `warn`, also as an inner
 `#![…]`, beside other lints, in a `cfg_attr` that holds outside the tests, split over lines, or
 under its old name `clippy::disallowed_method`, which clippy still takes)
-stands in a function that `source_rules::ALLOWED_RAW_CALLS` lists, with one row for each allow
-and the reason it must make the raw call (`source_rules::raw_calls_are_allowed_only_where_listed`).
-That check reads the source as text, so it does not see an attribute that a macro builds from
-its fragments, or one that `#[rustfmt::skip]` leaves in the middle of a line.
+stands in a function that `source_rules::ALLOWED_RAW_CALLS` lists, with one row for each such
+attribute and the reason it must make the raw call
+(`source_rules::raw_calls_are_allowed_only_where_listed`). That check reads the source as text,
+so it does not see an attribute that a macro builds from its fragments, or one that rustfmt
+leaves in the middle of a line (under `#[rustfmt::skip]`, or in a `macro_rules!` body it cannot
+format).
 
 - **A failure is told, never swallowed.** A failed write of the user's data or of Glimt's own
   files goes to `file_io::save_failed`, which prints it and shows it once in the window. The
