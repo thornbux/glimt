@@ -982,6 +982,11 @@ pub fn add(all: &mut Vec<PathBuf>, paths: &[PathBuf]) -> usize {
 /// such entry was put after all the others, so a move of one image sent an entry the user
 /// placed first, and never moved, to the end of the file. An entry only in `ours` (taken out
 /// elsewhere) is left out.
+///
+/// shortcut: two windows that change one collection's order within the moment before the
+/// other's watcher listed it end in the later window's order (a decided limit, AGENTS.md); no
+/// entry is lost. Writing a move as the relative change (an entry placed by its neighbour) would
+/// keep both orders, if two windows ever reorder one collection often.
 pub fn reorder(all: &mut [PathBuf], ours: &[PathBuf]) {
     let placed: HashSet<&PathBuf> = ours.iter().collect();
     let there: HashSet<&PathBuf> = all.iter().filter(|p| placed.contains(p)).collect();

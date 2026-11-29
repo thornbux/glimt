@@ -586,6 +586,11 @@ impl FileOperations {
     /// their repair moves marks and collections and asks about Rename Many's plans, so a
     /// `--remote … --wait` sent after a restart answers only once those are in. The window
     /// `ctx` is then asked for a frame, so that it takes them at once.
+    ///
+    /// shortcut: a job log that names a share that stopped answering keeps this look, and the
+    /// busy pointer, waiting until the share answers (a decided limit, AGENTS.md); the log and
+    /// its marks are kept. A look given up after a while, its job left for a later start, would
+    /// free the pointer, if users meet a stalled share at start.
     pub(crate) fn new(ctx: &egui::Context, busy: &Arc<AtomicUsize>) -> Self {
         let (report_tx, report_rx) = answer_channel(busy);
         let (saved_tx, saved_rx) = answer_channel(busy);
