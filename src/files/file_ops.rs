@@ -722,9 +722,9 @@ impl FileOperations {
     }
 
     /// Returns the names that the job logs a kill left hold back now (`HeldAtStart`). Work that
-    /// picks its new names as it goes, a crop or Copy for Sharing, takes none of them, as each
-    /// keeps marks for a later start that the new file would be taken for. Work whose new names
-    /// are known before it starts holds them back instead (`start_job`).
+    /// picks its new names as it goes, a crop, Export Frames or Copy for Sharing, takes none of
+    /// them, as each keeps marks for a later start that the new file would be taken for. Work
+    /// whose new names are known before it starts holds them back instead (`start_job`).
     pub(crate) fn names_held_at_start(&self) -> HashSet<PathBuf> {
         self.held_at_start.names()
     }
@@ -3132,8 +3132,10 @@ impl crate::App {
         how: crate::images::save::CopyAs,
     ) {
         let rotate = how.rotate;
+        let held_at_start = self.file_operations.names_held_at_start();
+        let creates = names_frames_are_saved_at(&path, only, &to, &held_at_start);
         // A job, so closing waits for it (or stops it between frames), as for copies.
-        let Some(job) = self.start_job(tr("Exporting"), 1, vec![to.clone()]) else {
+        let Some(job) = self.start_job(tr("Exporting"), 1, creates) else {
             return;
         };
         let report_tx = self.file_operations.report_tx.clone();
@@ -3166,15 +3168,12 @@ impl crate::App {
             let named = |more: &str| crate::images::save::stem_with_suffix(&path, more);
             // The frames go into a folder made new for them. A name that is taken, also by a
             // folder another export made a moment ago or by a link, is passed over, so two
-            // exports never write into the same folder.
+            // exports never write into the same folder. So is a name that a job log cut short
+            // holds, before it is made.
             #[allow(clippy::expect_used)] // find on an endless range of names ends with a name
             let (made, folder) = match only {
                 Some(_) => (Ok(()), to.clone()),
-                None => (1..)
-                    .map(|n| match n {
-                        1 => to.join(named("-frames")),
-                        n => to.join(named(&format!("-frames-{n}"))),
-                    })
+                None => frames_folder_names(&path, &to, &held_at_start)
                     .map(|p| (std::fs::create_dir(&p), p))
                     .find(|(made, _)| {
                         !(made.as_ref())
@@ -4629,6 +4628,46 @@ fn log_not_saved((dir, failure): (PathBuf, std::io::Error)) -> Failure {
 /// Returns the name that a Copy or Move into the folder `dest` puts the file `path` at.
 fn name_put_in(dest: &Path, path: &Path) -> PathBuf {
     dest.join(path.file_name().unwrap_or_default())
+}
+
+/// Returns the names that Export Frames tries, in order, for the new folder of the frames of
+/// `path` in the folder `to`: "NAME-frames", "NAME-frames-2" and so on. It passes over a name
+/// that a job log cut short holds (`held_at_start`), and one that holds such a name inside it,
+/// as a later start would take a frame at that name for the photo the log names. Only a finite
+/// number of names is passed over, so the names never run out.
+fn frames_folder_names<'a>(
+    path: &'a Path,
+    to: &'a Path,
+    held_at_start: &'a HashSet<PathBuf>,
+) -> impl Iterator<Item = PathBuf> + 'a {
+    let named = move |more: &str| crate::images::save::stem_with_suffix(path, more);
+    (1..)
+        .map(move |n| match n {
+            1 => to.join(named("-frames")),
+            n => to.join(named(&format!("-frames-{n}"))),
+        })
+        .filter(move |folder| !held_at_start.iter().any(|held| held.starts_with(folder)))
+}
+
+/// Returns the names that saving the frames of `path` creates, which its job holds back: the
+/// file `to` for one frame (`only`), and for every frame the first name of their new folder in
+/// `to` (`frames_folder_names`). Before, an export held the whole folder `to`, and a name in it
+/// that a job log cut short holds refused every export there for the rest of the session.
+fn names_frames_are_saved_at(
+    path: &Path,
+    only: Option<usize>,
+    to: &Path,
+    held_at_start: &HashSet<PathBuf>,
+) -> Vec<PathBuf> {
+    match only {
+        Some(_) => vec![to.to_path_buf()],
+        // shortcut: the folder is picked in the export's thread, so its job holds the first name
+        // it tries, and not a later one when the first is taken on the disk; hold the folder made
+        // once a job can change what it holds.
+        None => frames_folder_names(path, to, held_at_start)
+            .take(1)
+            .collect(),
+    }
 }
 
 /// Copies or moves `paths` into the folder `dest` for `transfer`, each with its sidecars, until
@@ -8967,8 +9006,10 @@ mod tests {
         }
     }
 
-    /// Save Every Frame passes over a name that is taken, also by a link that points nowhere,
-    /// and saves the frames into a new folder of their own.
+    /// Save Every Frame passes over a name that is taken, also by a link that points nowhere, or
+    /// that a job log the start kept holds a file in, and saves the frames into a new folder of
+    /// their own. Risk: since the start held the names of the logs it kept, a name elsewhere in
+    /// the folder refused every export there for the rest of the session.
     #[test]
     fn every_frame_goes_into_a_new_folder() {
         let d = contract_folder("every-frame");
@@ -8982,15 +9023,26 @@ mod tests {
         drop(enc);
         std::os::unix::fs::symlink(d.join("nowhere"), d.join("g-frames")).unwrap();
         let (mut app, ctx) = app_on(&d);
+        // The start kept a log that holds a name elsewhere in the folder, and one in "g-frames-2".
+        let held = vec![d.join("sub/x.png"), d.join("g-frames-2/g-001.png")];
+        let nothing_looked_at = super::HeldBackFiles {
+            paths: std::sync::Arc::default(),
+        };
+        let _ = app.file_operations.report_tx.send(super::OperationReport {
+            names_held_at_start: Some((nothing_looked_at, held)),
+            ..Default::default()
+        });
+        app.receive_operation_report(&ctx);
         let how = app.shown_copy();
         app.export_frames(&ctx, gif, None, (d.clone(), None), how);
         let saved = |_: &crate::App| {
             ["g-001.png", "g-002.png"]
                 .iter()
-                .all(|f| d.join("g-frames-2").join(f).exists())
+                .all(|f| d.join("g-frames-3").join(f).exists())
         };
         assert!(run_background_until(&mut app, &ctx, saved));
         assert!(!d.join("nowhere").exists());
+        assert!(!d.join("g-frames-2").exists(), "a held name was taken");
         std::fs::remove_dir_all(d).unwrap();
     }
 

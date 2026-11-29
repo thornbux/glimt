@@ -920,10 +920,10 @@ The limits decided:
   client's time limit. The files that the logs found at that start name wait too: a rename,
   move, delete, turn saved, mark or star on one, or a copy, move, rename, save or new folder that
   would take one of their names, is refused until the window has followed the logs the start
-  decided, and for the rest of the session when it kept a log. A crop or Copy for Sharing takes
-  such a name for one already taken. Keywords and comments are still written, to the sidecar
-  beside the file. Nothing is lost: the log and the marks it holds are kept until the look gets
-  a sure answer.
+  decided, and for the rest of the session when it kept a log. A crop, Export Frames or Copy for
+  Sharing takes such a name for one already taken. Keywords and comments are still written, to
+  the sidecar beside the file. Nothing is lost: the log and the marks it holds are kept until the
+  look gets a sure answer.
 
 ### Fix the root, once, and right the first time
 
