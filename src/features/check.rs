@@ -287,8 +287,6 @@ fn summary(
 
 #[cfg(test)]
 mod tests {
-    use crate::support::threads::lock_even_if_poisoned;
-
     /// A file that could not be read, here because the look at it failed as on a share that
     /// dropped for a moment, is listed as not checked, and neither marked broken nor selected
     /// by Select Them. A file that is no picture is broken. Before, both were broken, and a
@@ -305,15 +303,15 @@ mod tests {
         let names: Vec<_> = app.list.files().to_vec();
         let away = names.iter().position(|n| n == "away.png").unwrap();
         let unread = app.path(away);
-        let looks_fail = &crate::files::file_io::LOOKS_FAIL;
-        lock_even_if_poisoned(looks_fail).push(unread.clone());
+        let share = crate::support::test_support::SimulatedShare::over(&dir);
+        share.fails(&unread, libc::EIO);
         let mut check = app.start_check(&ctx);
         let start = std::time::Instant::now();
         while check.working.load(super::Ordering::Relaxed) > 0 {
             assert!(start.elapsed() < std::time::Duration::from_secs(10));
             std::thread::sleep(std::time::Duration::from_millis(20));
         }
-        lock_even_if_poisoned(looks_fail).retain(|p| *p != unread);
+        drop(share);
         app.take_found(&mut check);
         let unchecked: Vec<_> = check.unchecked.iter().map(|(name, _)| name).collect();
         assert_eq!(unchecked, ["away.png"]);

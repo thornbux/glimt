@@ -4334,7 +4334,6 @@ mod tests {
     /// the keywords went into whatever was there.
     #[test]
     fn a_sidecar_that_cannot_be_looked_at_is_not_written() {
-        use crate::files::file_io::LOOKS_FAIL;
         let dir =
             std::env::temp_dir().join(format!("glimt-test-unseen-side-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
@@ -4342,9 +4341,10 @@ mod tests {
         let photo = dir.join("a.jpg");
         std::fs::write(&photo, "a").unwrap();
         let side = super::sidecar(&photo);
-        crate::support::threads::lock_even_if_poisoned(&LOOKS_FAIL).push(side.clone());
+        let share = crate::support::test_support::SimulatedShare::over(&dir);
+        share.fails(&side, libc::EIO);
         let written = super::add_tags(&photo, &["Oslo".into()]);
-        crate::support::threads::lock_even_if_poisoned(&LOOKS_FAIL).retain(|p| *p != side);
+        drop(share);
         assert!(written.is_err());
         assert!(!side.exists());
         std::fs::remove_dir_all(dir).unwrap();

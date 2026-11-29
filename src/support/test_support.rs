@@ -5,6 +5,10 @@
 //! EXIF only in a text chunk. `set_attribute` and `attribute` set and read a file's extended
 //! attribute. `assert_panel_slides` checks that a panel slides out and then rests, after
 //! `draw_until_answered` has waited for the background work that the panel asked for.
+//! `SimulatedShare` puts a share that drops for a moment over a test's folder, whose answers
+//! file_io takes before the disk's (`simulated_share_before`, `simulated_share_after_step`).
+
+use crate::support::threads::lock_even_if_poisoned;
 
 /// The EXIF block of a photo of a Canon taken on 2020:01:02 at 03:04:05, stored turned a
 /// quarter (orientation 6), big-endian.
@@ -28,6 +32,11 @@ static SHARED_SETTINGS: std::sync::RwLock<()> = std::sync::RwLock::new(());
 /// Whether a test holds the shared settings to change them.
 static SHARED_SETTINGS_CHANGING: std::sync::atomic::AtomicBool =
     std::sync::atomic::AtomicBool::new(false);
+
+/// The rules of every simulated share that a test has put over its folder (`SimulatedShare`).
+/// They are shared by every thread, as the work that looks runs in threads of its own, and each
+/// share holds rules only for the names in its own folder.
+static SHARES: std::sync::Mutex<Vec<ShareRules>> = std::sync::Mutex::new(Vec::new());
 
 // What this thread's test holds of the shared settings: their lock to read them, kept until the
 // test's thread ends, and whether it holds them to change them.
@@ -61,6 +70,126 @@ impl Drop for SharedSettingsChanged {
         SHARED_SETTINGS_CHANGING.store(false, std::sync::atomic::Ordering::Relaxed);
         CHANGES_SHARED_SETTINGS.set(false);
     }
+}
+
+/// A raw call on a name that the simulated share over its folder answers before the disk
+/// (`simulated_share_before`).
+pub(crate) enum RawCall {
+    /// A look at the name (stat or lstat), which the share counts.
+    Look,
+    /// A reading of the folder of that name.
+    ReadFolder,
+}
+
+/// A share that a test puts over its folder, as one that drops for a moment: the looks at the
+/// names it is told of fail with the error it is told, and the folders of those names cannot be
+/// read. A test names the error itself, such as EIO, the lost answer of a share. It counts
+/// the looks at the names in its folder, made by every thread. Its rules go when it is dropped,
+/// and a rule that failed no look then fails the test, as the test tested nothing with it.
+pub(crate) struct SimulatedShare {
+    dir: std::path::PathBuf,
+}
+
+impl SimulatedShare {
+    /// Puts a share over the folder `dir`, with no rules yet.
+    pub(crate) fn over(dir: &std::path::Path) -> SimulatedShare {
+        let mut shares = lock_even_if_poisoned(&SHARES);
+        assert!(
+            !shares.iter().any(|share| share.dir == dir),
+            "a second share over {dir:?}"
+        );
+        shares.push(ShareRules {
+            dir: dir.into(),
+            rules: Vec::new(),
+            looks: 0,
+        });
+        SimulatedShare { dir: dir.into() }
+    }
+
+    /// Makes the looks at the name `name` fail with the error number `errno` from now on.
+    pub(crate) fn fails(&self, name: &std::path::Path, errno: i32) {
+        self.add(vec![name.into()], None, errno);
+    }
+
+    /// Makes the looks at the names `names` fail with the error number `errno` from the moment a
+    /// step from the name `step` was done (`simulated_share_after_step`), as on a share that
+    /// drops right after the step.
+    pub(crate) fn fails_after_step(
+        &self,
+        step: &std::path::Path,
+        names: &[&std::path::Path],
+        errno: i32,
+    ) {
+        let names = names.iter().map(|&name| name.into()).collect();
+        self.add(names, Some(step.into()), errno);
+    }
+
+    /// Returns how many looks at the names in the share's folder were made since it was put
+    /// there, by every thread.
+    pub(crate) fn looks_made(&self) -> usize {
+        let shares = lock_even_if_poisoned(&SHARES);
+        (shares.iter().find(|share| share.dir == self.dir)).map_or(0, |share| share.looks)
+    }
+
+    /// Adds the rule that the looks at `names` fail with the error number `errno`, from the
+    /// moment a step from `after_step` was done, or from now on when it is `None`.
+    fn add(
+        &self,
+        names: Vec<std::path::PathBuf>,
+        after_step: Option<std::path::PathBuf>,
+        errno: i32,
+    ) {
+        let outside = (names.iter().chain(&after_step)).find(|name| !name.starts_with(&self.dir));
+        assert!(outside.is_none(), "{outside:?} is outside {:?}", self.dir);
+        let mut shares = lock_even_if_poisoned(&SHARES);
+        if let Some(share) = shares.iter_mut().find(|share| share.dir == self.dir) {
+            share.rules.push(Rule {
+                names,
+                after_step,
+                errno,
+                hits: 0,
+            });
+        }
+    }
+}
+
+impl Drop for SimulatedShare {
+    fn drop(&mut self) {
+        let mut shares = lock_even_if_poisoned(&SHARES);
+        let Some(at) = shares.iter().position(|share| share.dir == self.dir) else {
+            return;
+        };
+        let share = shares.remove(at);
+        drop(shares);
+        let unused: Vec<_> = (share.rules.iter())
+            .filter(|rule| rule.hits == 0)
+            .map(|rule| &rule.names)
+            .collect();
+        // A test that failed already is not failed again, which would abort the run.
+        if !unused.is_empty() && !std::thread::panicking() {
+            panic!(
+                "rules of the share over {:?} that failed no look: {unused:?}",
+                self.dir
+            );
+        }
+    }
+}
+
+/// The rules of one simulated share over the folder `dir`, and the looks it counted.
+struct ShareRules {
+    dir: std::path::PathBuf,
+    rules: Vec<Rule>,
+    looks: usize,
+}
+
+/// A rule of a simulated share: the looks at `names` fail with the error number `errno` from the
+/// moment a step from `after_step` was done, or now when it is `None`. `hits` counts the looks
+/// it failed.
+struct Rule {
+    names: Vec<std::path::PathBuf>,
+    after_step: Option<std::path::PathBuf>,
+    errno: i32,
+    hits: usize,
 }
 
 /// An `App` for a test, on folder `dir`, listed: its own settings, no remote control,
@@ -191,6 +320,45 @@ pub(crate) fn run_background_until(
         }
         now
     })
+}
+
+/// Answers the raw call `call` on the name `path` as the simulated share over its folder does,
+/// before the disk: with the error of a rule of the share that fails the looks at that name. A
+/// look is counted. Returns `Ok(())` when no share is over `path`, or when no rule fails it.
+pub(crate) fn simulated_share_before(call: RawCall, path: &std::path::Path) -> std::io::Result<()> {
+    let mut shares = lock_even_if_poisoned(&SHARES);
+    let Some(share) = shares.iter_mut().find(|share| path.starts_with(&share.dir)) else {
+        return Ok(());
+    };
+    if matches!(call, RawCall::Look) {
+        share.looks += 1;
+    }
+    let failing = (share.rules.iter_mut())
+        .find(|rule| rule.after_step.is_none() && rule.names.iter().any(|name| name == path));
+    match failing {
+        Some(rule) => {
+            rule.hits += 1;
+            Err(std::io::Error::from_raw_os_error(rule.errno))
+        }
+        None => Ok(()),
+    }
+}
+
+/// Tells the simulated share over `path` the answer `result` of a step from that name. When the
+/// step was done, the looks that its rules fail after such a step fail from now on.
+pub(crate) fn simulated_share_after_step(path: &std::path::Path, result: &std::io::Result<()>) {
+    if result.is_err() {
+        return;
+    }
+    let mut shares = lock_even_if_poisoned(&SHARES);
+    for share in shares
+        .iter_mut()
+        .filter(|share| path.starts_with(&share.dir))
+    {
+        (share.rules.iter_mut())
+            .filter(|rule| rule.after_step.as_deref() == Some(path))
+            .for_each(|rule| rule.after_step = None);
+    }
 }
 
 /// Broken forms of `seed`, as a damaged or crafted file has them, for the parsers' tests: bits
@@ -537,6 +705,26 @@ pub(crate) fn shared_setting_set(changed: bool) {
 
 #[cfg(test)]
 mod tests {
+    /// A rule of a simulated share fails the looks at its name with EIO, and one that no look
+    /// reaches fails the test when the share is dropped.
+    /// Risk: a test whose rule no code reaches passes without testing anything.
+    #[test]
+    #[should_panic(expected = "failed no look")]
+    fn a_rule_that_fails_no_look_fails_the_test() {
+        let id = std::process::id();
+        let dir = std::env::temp_dir().join(format!("glimt-test-share-unused-{id}"));
+        let share = super::SimulatedShare::over(&dir);
+        share.fails(&dir.join("looked.jpg"), libc::EIO);
+        share.fails(&dir.join("never.jpg"), libc::EIO);
+        let looked = crate::files::file_io::look_at(&dir.join("looked.jpg"));
+        assert!(matches!(
+            looked,
+            crate::files::file_io::Look::CannotTell(..)
+        ));
+        assert_eq!(share.looks_made(), 1);
+        drop(share);
+    }
+
     /// A test's window speaks English whatever the system's language. With LANG=de_DE it took
     /// German, and a test of the sizes beside it read "850,0 kB".
     #[test]

@@ -8,6 +8,8 @@
 //! share that stopped answering does not hold the settings. `flush` waits for both before Glimt
 //! ends.
 
+#[cfg(test)]
+use crate::support::test_support::RawCall;
 use crate::support::threads::lock_even_if_poisoned;
 use crate::support::threads::{self, Busy};
 use crate::viewer::view::Failure;
@@ -153,13 +155,6 @@ static OWN_FILES_WRITER: std::sync::OnceLock<std::sync::mpsc::Sender<QueuedWrite
 static USER_FOLDERS_WRITER: std::sync::OnceLock<std::sync::mpsc::Sender<QueuedWrite>> =
     std::sync::OnceLock::new();
 
-/// The names whose look fails in tests, as on a share that dropped for a moment (`look`). A
-/// folder named here cannot be read by Copy for Sharing either (`highest_neutral_number`). It is
-/// shared by every thread, as the work that looks runs in threads of its own, and each test puts
-/// only names in its own folder here.
-#[cfg(test)]
-pub(crate) static LOOKS_FAIL: std::sync::Mutex<Vec<PathBuf>> = std::sync::Mutex::new(Vec::new());
-
 /// The saves that replaced a file with other names (hard links) since the window last told of
 /// them, from any thread.
 #[cfg(not(test))]
@@ -179,6 +174,10 @@ pub static WRITING: std::sync::LazyLock<std::sync::Arc<std::sync::atomic::Atomic
 #[cfg(test)]
 pub static WRITING: WritesOfThisThread = WritesOfThisThread;
 
+// shortcut: the fault hooks of the tests in this block, and `FINGERPRINT_STALLS`, are each a
+// hook of its own beside the simulated share's table (`test_support::SimulatedShare`); each
+// moves into that table when its tests next change.
+//
 // The folders that `sync_folder` synced on this thread, so that a test can see that a
 // rename was made to last. A power cut cannot be simulated in a test.
 #[cfg(test)]
@@ -208,15 +207,6 @@ thread_local! {
     // thread be done and then fail with EIO (`answer_lost_in_a_test`).
     pub(crate) static ANSWER_LOST_AT: std::cell::RefCell<Option<PathBuf>> =
         const { std::cell::RefCell::new(None) };
-    // The names whose looks fail (`LOOKS_FAIL`) from the moment a delete for good on this
-    // thread has deleted a file, as on a share that drops right after it answered the delete.
-    pub(crate) static LOOKS_FAIL_ONCE_DELETED: std::cell::RefCell<Vec<PathBuf>> =
-        const { std::cell::RefCell::new(Vec::new()) };
-    // The names whose looks fail (`LOOKS_FAIL`) from the moment a step on this thread from the
-    // first name was done (`answer_lost_in_a_test`, and a rename by `rename_never_over` in any
-    // of its ways), as on a share that drops right after the step.
-    pub(crate) static LOOKS_FAIL_ONCE_DONE_AT: std::cell::RefCell<Option<(PathBuf, Vec<PathBuf>)>> =
-        const { std::cell::RefCell::new(None) };
     // Makes a move by `put_file_until_stopped` on this thread a copy and an unlink, as a move
     // to another disk is, so that a test needs no second disk.
     pub(crate) static MOVES_CROSS_DEVICES: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
@@ -224,9 +214,6 @@ thread_local! {
     // so that a test can do there what a sync client could do in that moment.
     pub(crate) static AFTER_OPEN_TO_COPY: std::cell::RefCell<Option<Box<dyn FnOnce()>>> =
         const { std::cell::RefCell::new(None) };
-    // How many names `look` looked at on this thread, so that a test can see that a check that
-    // can tell nothing does not wait for the disk.
-    pub(crate) static LOOKS_MADE: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     // How many files `write_beside_without_folder_sync` synced on this thread, so that a test
     // can see that files written in a batch are put on disk together, not one by one.
     pub(crate) static FILES_SYNCED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
@@ -1576,16 +1563,13 @@ pub(crate) fn look_through(path: &Path) -> Look {
     Look::of(look(path, true))
 }
 
-/// Looks at the name `path`, through a link when `follow`. In tests, a name in `LOOKS_FAIL`
-/// fails with EIO, as a share that dropped for a moment does. This is the one raw look of
-/// Glimt; the rest asks `look_at` or `look_through`, which say which way a failed look counts.
+/// Looks at the name `path`, through a link when `follow`. In tests, the simulated share over
+/// its folder answers first (`test_support::SimulatedShare`), and fails the look when one of its
+/// rules says so. This is the one raw look of Glimt; the rest asks `look_at` or `look_through`,
+/// which say which way a failed look counts.
 fn look(path: &Path, follow: bool) -> std::io::Result<std::fs::Metadata> {
     #[cfg(test)]
-    LOOKS_MADE.set(LOOKS_MADE.get() + 1);
-    #[cfg(test)]
-    if lock_even_if_poisoned(&LOOKS_FAIL).iter().any(|p| p == path) {
-        return Err(std::io::Error::from_raw_os_error(libc::EIO));
-    }
+    crate::support::test_support::simulated_share_before(RawCall::Look, path)?;
     #[allow(clippy::disallowed_methods)] // the one raw look, which look_at and look_through wrap
     match follow {
         true => std::fs::metadata(path),
@@ -1677,9 +1661,7 @@ pub(crate) fn rename_never_over(from: Checked<'_>, to: &Path) -> Result<Renamed,
         done => done,
     };
     #[cfg(test)]
-    if renamed.is_ok() {
-        looks_fail_once_done_in_a_test(from);
-    }
+    crate::support::test_support::simulated_share_after_step(from, &renamed);
     (done_after_all(renamed, from, Some((to, before))))
         .map(|()| Renamed(()))
         .map_err(|e| StepError::new(e, from, to))
@@ -1859,45 +1841,19 @@ pub(crate) fn where_a_step_left_the_file(from: &Path, to: &Path) -> StepLeft {
 }
 
 /// Returns `result` as a lost answer, EIO, when the step on `path` was done and `path` is the
-/// name in `ANSWER_LOST_AT`, as a share does that did the step and lost its answer. A step done
-/// makes the looks fail that `LOOKS_FAIL_ONCE_DONE_AT` names for `path`.
+/// name in `ANSWER_LOST_AT`, as a share does that did the step and lost its answer. The
+/// simulated share over `path` is told of the step first (`simulated_share_after_step`).
 #[cfg(test)]
 pub(crate) fn answer_lost_in_a_test(
     path: &Path,
     result: std::io::Result<()>,
 ) -> std::io::Result<()> {
-    if result.is_ok() {
-        looks_fail_once_done_in_a_test(path);
-    }
+    crate::support::test_support::simulated_share_after_step(path, &result);
     match result {
         Ok(()) if ANSWER_LOST_AT.with_borrow(|at| at.as_deref() == Some(path)) => {
             Err(std::io::Error::from_raw_os_error(libc::EIO))
         }
         result => result,
-    }
-}
-
-/// Makes the looks at the names that `LOOKS_FAIL_ONCE_DONE_AT` names for `path` fail from now
-/// on, as a step on `path` was done.
-#[cfg(test)]
-fn looks_fail_once_done_in_a_test(path: &Path) {
-    let names = LOOKS_FAIL_ONCE_DONE_AT.with_borrow_mut(|at| match at.take() {
-        Some((done_at, names)) if done_at == path => names,
-        other => {
-            *at = other;
-            Vec::new()
-        }
-    });
-    lock_even_if_poisoned(&LOOKS_FAIL).extend(names);
-}
-
-/// Makes the looks at the names in `LOOKS_FAIL_ONCE_DELETED` fail from now on, when `removed`,
-/// the answer of a delete for good, says that the file was deleted.
-#[cfg(test)]
-pub(crate) fn looks_fail_once_deleted_in_a_test(removed: &std::io::Result<()>) {
-    if removed.is_ok() {
-        let names = LOOKS_FAIL_ONCE_DELETED.take();
-        lock_even_if_poisoned(&LOOKS_FAIL).extend(names);
     }
 }
 
@@ -4173,22 +4129,22 @@ mod tests {
     /// forgotten, looked at each of them in the thread of Glimt's own files.
     #[test]
     fn a_check_that_knows_nothing_does_not_look() {
-        use super::{KnownAs, LOOKS_MADE, is_still_the_file};
-        let path = std::path::Path::new("/");
+        use super::{KnownAs, is_still_the_file};
+        let id = std::process::id();
+        let path = &std::env::temp_dir().join(format!("glimt-test-knows-nothing-{id}"));
+        std::fs::create_dir_all(path).unwrap();
+        let share = crate::support::test_support::SimulatedShare::over(path);
         let flag = super::ListIsOld::default();
-        let before = LOOKS_MADE.get();
         assert!(is_still_the_file(path, KnownAs::listed(None, &flag)).is_ok());
-        assert_eq!(
-            LOOKS_MADE.get(),
-            before,
-            "a check that knows nothing looked"
-        );
+        assert_eq!(share.looks_made(), 0, "a check that knows nothing looked");
         let known = super::identity_of(path);
         assert!(is_still_the_file(path, KnownAs::listed(known, &flag)).is_ok());
         assert!(
-            LOOKS_MADE.get() > before + 1,
+            share.looks_made() > 1,
             "a check that knows the inode did not look"
         );
+        drop(share);
+        std::fs::remove_dir_all(path).unwrap();
     }
 
     /// The system's list of mounts and udev's file of a disk, damaged in any way, are read
@@ -5212,7 +5168,7 @@ mod tests {
     /// over.
     #[test]
     fn the_last_way_to_rename_goes_over_no_name_it_could_not_see() {
-        use super::{LOOKS_FAIL, RENAME_WAYS_MISSING};
+        use super::RENAME_WAYS_MISSING;
         let dir =
             std::env::temp_dir().join(format!("glimt-test-look-first-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
@@ -5221,12 +5177,13 @@ mod tests {
         std::fs::write(&a, "a").unwrap();
         std::fs::write(&unseen, "c").unwrap();
         std::os::unix::fs::symlink(dir.join("nowhere"), &link).unwrap();
-        crate::support::threads::lock_even_if_poisoned(&LOOKS_FAIL).push(unseen.clone());
+        let share = crate::support::test_support::SimulatedShare::over(&dir);
+        share.fails(&unseen, libc::EIO);
         RENAME_WAYS_MISSING.set(2);
         let over_link = super::rename_never_over(super::Checked::in_a_test(&a), &link);
         let over_unseen = super::rename_never_over(super::Checked::in_a_test(&a), &unseen);
         RENAME_WAYS_MISSING.set(0);
-        crate::support::threads::lock_even_if_poisoned(&LOOKS_FAIL).retain(|p| *p != unseen);
+        drop(share);
         let text = |p: &std::path::Path| std::fs::read_to_string(p).unwrap();
         assert!(over_link.unwrap_err().is_name_taken());
         assert!(over_unseen.unwrap_err().is_name_taken());
@@ -5546,10 +5503,11 @@ mod tests {
         let (path, tmp) = (dir.join("a.xmp"), dir.join(".a.xmp.tmp"));
         std::fs::write(&path, "old").unwrap();
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
-        crate::support::threads::lock_even_if_poisoned(&super::LOOKS_FAIL).push(path.clone());
+        let share = crate::support::test_support::SimulatedShare::over(&dir);
+        share.fails(&path, libc::EIO);
         let made = super::create_temp_beside(super::Readers::AsUsual, &tmp, &path);
         let checked = super::check_writable(&path);
-        crate::support::threads::lock_even_if_poisoned(&super::LOOKS_FAIL).retain(|p| *p != path);
+        drop(share);
         assert!(made.is_err() && checked.is_err());
         assert!(super::is_surely_gone(&tmp));
         let made = super::create_temp_beside(super::Readers::AsUsual, &tmp, &path).unwrap();

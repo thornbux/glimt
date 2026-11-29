@@ -3792,8 +3792,6 @@ fn delete_for_good(
             let removed = crate::files::file_io::remove_checked(checked);
             #[cfg(test)]
             let removed = crate::files::file_io::answer_lost_in_a_test(p, removed);
-            #[cfg(test)]
-            crate::files::file_io::looks_fail_once_deleted_in_a_test(&removed);
             // A delete that a share did and lost the answer of is done, its sidecars kept.
             gone_without_answer = removed.is_err();
             let removed = note_failed(log.as_deref_mut(), p, done_after_all(removed, p, None));
@@ -6486,8 +6484,7 @@ mod tests {
     /// answer, and the look at its new name failed.
     #[test]
     fn a_sidecar_in_doubt_is_told_at_either_name() {
-        use crate::files::file_io::{ANSWER_LOST_AT, LOOKS_FAIL, LOOKS_FAIL_ONCE_DONE_AT};
-        use crate::support::threads::lock_even_if_poisoned;
+        use crate::files::file_io::ANSWER_LOST_AT;
         let dir =
             std::env::temp_dir().join(format!("glimt-test-side-doubt-{}", std::process::id()));
         let (from, to) = (dir.join("from"), dir.join("to"));
@@ -6502,7 +6499,8 @@ mod tests {
         let photo = from.join("a.jpg");
         let moving = std::collections::HashSet::from([&photo]);
         ANSWER_LOST_AT.set(Some(side.clone()));
-        LOOKS_FAIL_ONCE_DONE_AT.set(Some((side.clone(), vec![at.clone()])));
+        let share = crate::support::test_support::SimulatedShare::over(&dir);
+        share.fails_after_step(&side, &[&at], libc::EIO);
         let result = super::follow_or_go_back(
             (&photo, &to.join("a.jpg")),
             super::Transfer::Move,
@@ -6510,8 +6508,7 @@ mod tests {
             (&mut Default::default(), None),
         );
         ANSWER_LOST_AT.set(None);
-        LOOKS_FAIL_ONCE_DONE_AT.set(None);
-        lock_even_if_poisoned(&LOOKS_FAIL).retain(|p| *p != at);
+        drop(share);
         let Err((file_is, told)) = result else {
             panic!("the sidecar followed")
         };
@@ -8375,7 +8372,7 @@ mod tests {
     /// the job, and the sidecar stayed hidden for good.
     #[test]
     fn a_delete_for_good_whose_set_aside_lost_its_answer_names_the_hidden_sidecar() {
-        use crate::files::file_io::{ANSWER_LOST_AT, LOOKS_FAIL, LOOKS_FAIL_ONCE_DONE_AT};
+        use crate::files::file_io::ANSWER_LOST_AT;
         let dir = contract_folder("delete-aside-lost");
         let logs = dir.join("logs");
         let a = dir.join("a.png");
@@ -8385,11 +8382,12 @@ mod tests {
         let mut log = super::journal::start_delete_log(&logs, "delete", None).unwrap();
         log.note(std::slice::from_ref(&a));
         ANSWER_LOST_AT.set(Some(side.clone()));
-        LOOKS_FAIL_ONCE_DONE_AT.set(Some((side.clone(), vec![side.clone()])));
+        let share = crate::support::test_support::SimulatedShare::over(&dir);
+        share.fails_after_step(&side, &[&side], libc::EIO);
         let mut errors = Vec::new();
         let how = (super::Removal::ForGood, Some(&mut log));
         let (gone, _, _) = super::delete_chunk(std::slice::from_ref(&a), &picked, how, &mut errors);
-        lock_even_if_poisoned(&LOOKS_FAIL).retain(|p| *p != side);
+        drop(share);
         ANSWER_LOST_AT.set(None);
         assert!(gone.is_empty() && a.exists(), "{errors:?}");
         let hidden = hidden_names_in(&dir);
@@ -8416,9 +8414,7 @@ mod tests {
     /// named only the sidecar, and the sidecar stayed hidden for good.
     #[test]
     fn a_delete_for_good_whose_sidecar_cannot_come_back_names_the_hidden_sidecar() {
-        use crate::files::file_io::{
-            FOLDER_SYNC_FAILS_IN, LOOKS_FAIL, LOOKS_FAIL_ONCE_DONE_AT, RENAME_WAYS_MISSING,
-        };
+        use crate::files::file_io::{FOLDER_SYNC_FAILS_IN, RENAME_WAYS_MISSING};
         let dir = contract_folder("delete-aside-not-back");
         let logs = dir.join("logs");
         let a = dir.join("a.png");
@@ -8429,11 +8425,12 @@ mod tests {
         log.note(std::slice::from_ref(&a));
         FOLDER_SYNC_FAILS_IN.set(Some(dir.clone()));
         RENAME_WAYS_MISSING.set(2);
-        LOOKS_FAIL_ONCE_DONE_AT.set(Some((side.clone(), vec![side.clone()])));
+        let share = crate::support::test_support::SimulatedShare::over(&dir);
+        share.fails_after_step(&side, &[&side], libc::EIO);
         let mut errors = Vec::new();
         let how = (super::Removal::ForGood, Some(&mut log));
         let (gone, _, _) = super::delete_chunk(std::slice::from_ref(&a), &picked, how, &mut errors);
-        lock_even_if_poisoned(&LOOKS_FAIL).retain(|p| *p != side);
+        drop(share);
         RENAME_WAYS_MISSING.set(0);
         FOLDER_SYNC_FAILS_IN.set(None);
         assert!(gone.is_empty() && a.exists(), "{errors:?}");
@@ -8457,7 +8454,7 @@ mod tests {
     /// photo was written down as kept, so no start forgot its marks or deleted the hidden sidecar.
     #[test]
     fn a_delete_for_good_does_not_keep_a_photo_it_deleted() {
-        use crate::files::file_io::{LOOKS_FAIL, LOOKS_FAIL_ONCE_DELETED, RENAME_WAYS_MISSING};
+        use crate::files::file_io::RENAME_WAYS_MISSING;
         let dir = contract_folder("delete-not-kept");
         let logs = dir.join("logs");
         let a = dir.join("a.png");
@@ -8468,11 +8465,12 @@ mod tests {
         log.note(std::slice::from_ref(&a));
         // The rename back looks at the sidecar's name first, and that look fails.
         RENAME_WAYS_MISSING.set(2);
-        LOOKS_FAIL_ONCE_DELETED.set(vec![a.clone(), side.clone()]);
+        let share = crate::support::test_support::SimulatedShare::over(&dir);
+        share.fails_after_step(&a, &[&a, &side], libc::EIO);
         let mut errors = Vec::new();
         let how = (super::Removal::ForGood, Some(&mut log));
         let (gone, _, _) = super::delete_chunk(std::slice::from_ref(&a), &picked, how, &mut errors);
-        lock_even_if_poisoned(&LOOKS_FAIL).retain(|p| *p != a && *p != side);
+        drop(share);
         RENAME_WAYS_MISSING.set(0);
         assert!(gone.is_empty() && !a.exists(), "{errors:?}");
         assert_eq!(hidden_names_in(&dir).len(), 1);
@@ -8504,7 +8502,6 @@ mod tests {
     /// the marks of the photo, which may be gone, stayed at its name for the next file there.
     #[test]
     fn a_delete_for_good_whose_look_after_it_failed_keeps_its_log() {
-        use crate::files::file_io::{LOOKS_FAIL, LOOKS_FAIL_ONCE_DELETED};
         let dir = contract_folder("delete-look-failed");
         let logs = dir.join("logs");
         let a = dir.join("a.png");
@@ -8513,11 +8510,12 @@ mod tests {
         let (_, picked) = picked.wait_for_fingerprints();
         let mut log = super::journal::start_delete_log(&logs, "delete", None).unwrap();
         log.note(std::slice::from_ref(&a));
-        LOOKS_FAIL_ONCE_DELETED.set(vec![a.clone()]);
+        let share = crate::support::test_support::SimulatedShare::over(&dir);
+        share.fails_after_step(&a, &[&a], libc::EIO);
         let mut errors = Vec::new();
         let how = (super::Removal::ForGood, Some(&mut log));
         let (gone, _, _) = super::delete_chunk(std::slice::from_ref(&a), &picked, how, &mut errors);
-        lock_even_if_poisoned(&LOOKS_FAIL).retain(|p| *p != a);
+        drop(share);
         assert!(gone.is_empty() && !a.exists(), "{errors:?}");
         assert_eq!(std::fs::read_to_string(&side).unwrap(), "a");
         log.remove_once_forgotten();
@@ -8536,18 +8534,19 @@ mod tests {
     /// hidden with no log that names it.
     #[test]
     fn a_delete_for_good_syncs_the_sidecar_it_gives_back() {
-        use crate::files::file_io::{FOLDERS_SYNCED, LOOKS_FAIL, LOOKS_FAIL_ONCE_DELETED};
+        use crate::files::file_io::FOLDERS_SYNCED;
         let dir = contract_folder("delete-back-synced");
         let a = dir.join("a.png");
         let side = crate::metadata::xmp::sidecar(&a);
         let picked = crate::files::file_io::PickedFiles::new(vec![a.clone()]);
         let (_, picked) = picked.wait_for_fingerprints();
-        LOOKS_FAIL_ONCE_DELETED.set(vec![a.clone()]);
+        let share = crate::support::test_support::SimulatedShare::over(&dir);
+        share.fails_after_step(&a, &[&a], libc::EIO);
         FOLDERS_SYNCED.take();
         let mut errors = Vec::new();
         let how = (super::Removal::ForGood, None);
         let (gone, _, _) = super::delete_chunk(std::slice::from_ref(&a), &picked, how, &mut errors);
-        lock_even_if_poisoned(&LOOKS_FAIL).retain(|p| *p != a);
+        drop(share);
         let synced = FOLDERS_SYNCED.take();
         assert!(gone.is_empty(), "{errors:?}");
         assert_eq!(std::fs::read_to_string(&side).unwrap(), "a");
@@ -8795,19 +8794,19 @@ mod tests {
     /// stayed at their old paths for good.
     #[test]
     fn a_folder_rename_that_cannot_tell_keeps_its_log() {
-        use crate::files::file_io::{ANSWER_LOST_AT, LOOKS_FAIL};
-        use crate::support::threads::lock_even_if_poisoned;
+        use crate::files::file_io::ANSWER_LOST_AT;
         let dir = contract_folder("folder-rename-cannot-tell");
         let (old, new, jobs) = (dir.join("old"), dir.join("new"), dir.join("jobs"));
         std::fs::create_dir(&old).unwrap();
         let log = super::journal::start_folder_log(&jobs, &old, Some(&new), None).unwrap();
         ANSWER_LOST_AT.set(Some(old.clone()));
-        lock_even_if_poisoned(&LOOKS_FAIL).push(new.clone());
+        let share = crate::support::test_support::SimulatedShare::over(&dir);
+        share.fails(&new, libc::EIO);
         let renamed = crate::files::file_io::rename_never_over(
             crate::files::file_io::Checked::in_a_test(&old),
             &new,
         );
-        lock_even_if_poisoned(&LOOKS_FAIL).retain(|p| *p != new);
+        drop(share);
         ANSWER_LOST_AT.set(None);
         super::end_the_log_of_a_failed_folder_rename(&renamed.unwrap_err().into(), Some(log));
         crate::files::file_io::wait_for_queued_writes();
@@ -11259,8 +11258,6 @@ mod tests {
     /// counted as gone, and the sidecar, with the photo's keywords and stars, was deleted for good.
     #[test]
     fn a_delete_keeps_the_sidecar_of_a_photo_it_could_not_look_at() {
-        use crate::files::file_io::LOOKS_FAIL;
-        use crate::support::threads::lock_even_if_poisoned;
         let dir = std::env::temp_dir().join(format!("glimt-test-unseen-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let a = dir.join("a.png");
@@ -11271,10 +11268,11 @@ mod tests {
         assert!(run_background_until(&mut app, &ctx, |a| !a
             .folder
             .is_listing()));
-        lock_even_if_poisoned(&LOOKS_FAIL).push(a.clone());
+        let share = crate::support::test_support::SimulatedShare::over(&dir);
+        share.fails(&a, libc::EIO);
         app.delete_targets(&ctx, super::Removal::ForGood, Targets::at(vec![0]), None);
         let done = run_background_until(&mut app, &ctx, |app| !app.working());
-        lock_even_if_poisoned(&LOOKS_FAIL).retain(|p| *p != a);
+        drop(share);
         assert!(done);
         assert_eq!(std::fs::read_to_string(&side).unwrap(), "a's");
         std::fs::remove_dir_all(dir).unwrap();

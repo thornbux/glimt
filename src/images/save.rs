@@ -3736,10 +3736,7 @@ mod tests {
     /// gave.
     #[test]
     fn a_save_as_whose_sidecar_set_aside_lost_its_answer_names_where_it_is() {
-        use crate::files::file_io::{
-            ANSWER_LOST_AT, LOOKS_FAIL, LOOKS_FAIL_ONCE_DONE_AT, fingerprint,
-        };
-        use crate::support::threads::lock_even_if_poisoned;
+        use crate::files::file_io::{ANSWER_LOST_AT, fingerprint};
         let dir =
             std::env::temp_dir().join(format!("glimt-save-aside-lost-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
@@ -3750,9 +3747,10 @@ mod tests {
         let side = crate::metadata::xmp::sidecar(&b);
         std::fs::write(&side, "b's").unwrap();
         ANSWER_LOST_AT.set(Some(side.clone()));
-        LOOKS_FAIL_ONCE_DONE_AT.set(Some((side.clone(), vec![side.clone()])));
+        let share = crate::support::test_support::SimulatedShare::over(&dir);
+        share.fails_after_step(&side, &[&side], libc::EIO);
         let saved = super::save_as(&a, &copy_as(None, false), &b, fingerprint(&b));
-        lock_even_if_poisoned(&LOOKS_FAIL).retain(|p| *p != side);
+        drop(share);
         ANSWER_LOST_AT.set(None);
         let told = saved.unwrap_err();
         assert_eq!(image::image_dimensions(&b).unwrap(), (4, 4));
@@ -3890,8 +3888,6 @@ mod tests {
     /// both said only "…/b.png.xmp: entity already exists" or the look's error.
     #[test]
     fn a_save_as_refused_for_a_leftover_sidecar_says_why() {
-        use crate::files::file_io::LOOKS_FAIL;
-        use crate::support::threads::lock_even_if_poisoned;
         let dir = std::env::temp_dir().join(format!("glimt-save-as-left-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let (a, b) = (dir.join("a.png"), dir.join("b.png"));
@@ -3906,9 +3902,10 @@ mod tests {
         assert!(refused.contains("move or delete it"), "{refused}");
         assert_eq!(std::fs::read_to_string(&leftover).unwrap(), "left");
         assert!(!b.exists());
-        lock_even_if_poisoned(&LOOKS_FAIL).push(leftover.clone());
+        let share = crate::support::test_support::SimulatedShare::over(&dir);
+        share.fails(&leftover, libc::EIO);
         let refused = super::save_as(&a, &copy_as(None, true), &b, None).unwrap_err();
-        lock_even_if_poisoned(&LOOKS_FAIL).retain(|p| *p != leftover);
+        drop(share);
         assert!(refused.contains("could not look at"), "{refused}");
         assert!(!b.exists());
         assert_eq!(
@@ -3925,8 +3922,7 @@ mod tests {
     /// read again and the copy did not get the original's marks.
     #[test]
     fn a_copy_saved_without_its_sidecar_is_told_as_saved() {
-        use crate::files::file_io::{LOOKS_FAIL, LOOKS_FAIL_ONCE_DONE_AT, fingerprint};
-        use crate::support::threads::lock_even_if_poisoned;
+        use crate::files::file_io::fingerprint;
         let dir = std::env::temp_dir().join(format!("glimt-copy-no-side-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let (a, b) = (dir.join("a.png"), dir.join("b.png"));
@@ -3935,9 +3931,10 @@ mod tests {
         let side = crate::metadata::xmp::sidecar(&b);
         std::fs::write(crate::metadata::xmp::sidecar(&a), "a's").unwrap();
         // The looks fail once the copy has taken its name, so its sidecar cannot be made.
-        LOOKS_FAIL_ONCE_DONE_AT.set(Some((b.clone(), vec![side.clone()])));
+        let share = crate::support::test_support::SimulatedShare::over(&dir);
+        share.fails_after_step(&b, &[&side], libc::EIO);
         let saved = super::save_as(&a, &copy_as(None, false), &b, fingerprint(&b));
-        lock_even_if_poisoned(&LOOKS_FAIL).retain(|p| *p != side);
+        drop(share);
         let (to, sidecar_failed) = saved.unwrap();
         assert_eq!(image::image_dimensions(&to).unwrap(), (8, 8));
         assert!(sidecar_failed.is_some());

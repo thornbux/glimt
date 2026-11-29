@@ -339,7 +339,7 @@ holds only its `mod` lines, and a new module goes into the folder of what it doe
 | `src/files/journal.rs` | Rename Many's steps on disk, put right at the next start after a crash, a Move's log, by which the marks and collections follow the files moved before a kill, a delete's log, by which the marks of the files deleted before a kill are forgotten, and the old logs' folders of Glimt 0.92, removed when empty (`clear_old_log_folders`) |
 | `src/support.rs` | **The support/ folder:** what the rest is built on |
 | `src/support/test_hooks.rs` | The release tests' hook (feature `test-hooks`): where a widget was drawn (`noted`) |
-| `src/support/test_support.rs` | What tests start from: `app_on`, `contract_folder`, `broken` |
+| `src/support/test_support.rs` | What tests start from: `app_on`, `contract_folder`, `broken`, `SimulatedShare` |
 | `src/support/threads.rs` | Threads: how many for each kind of work, `Receiving`, `AnswerSender`, `catch_panic` |
 | `src/support/format.rs` | Text for the user: sizes, counts, times, templates |
 | `src/support/lang.rs` | The languages: the `.po` files, `tr`/`tf!`, the plural rules |
@@ -1061,6 +1061,11 @@ without a window: `crate::support::test_support::app_on(dir)` makes an `App` on
 `egui::Context::default()` with settings of its own, listed, in milliseconds. A fix there gets
 such a test, in the tests of the module the fix is in, not in main.rs
 (`source_rules::tests_sit_beside_their_code`).
+
+A share that drops for a moment is played in a unit test by
+`crate::support::test_support::SimulatedShare::over(dir)`, whose rules file_io takes before the
+disk's answer, from every thread: a look that fails, from now on or once a step was done, and a
+count of the looks made. A rule that failed no look fails the test when the share is dropped.
 
 A fix in the window code that a unit test cannot reach (painting, keys, clicks) gets a check in
 `tools/release-tests/tests.sh`. The check does the steps with keys, `--remote` and clicks by

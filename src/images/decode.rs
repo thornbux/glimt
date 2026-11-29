@@ -3168,10 +3168,10 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let file = dir.join("away.png");
         image::RgbImage::new(4, 4).save(&file).unwrap();
-        let looks_fail = &crate::files::file_io::LOOKS_FAIL;
-        lock_even_if_poisoned(looks_fail).push(file.clone());
+        let share = crate::support::test_support::SimulatedShare::over(&dir);
+        share.fails(&file, libc::EIO);
         let why = super::check_decodes(&file).unwrap_err();
-        lock_even_if_poisoned(looks_fail).retain(|p| *p != file);
+        drop(share);
         let failure = super::failure_of(&file, &why);
         assert_eq!(failure, super::DecodeFailure::NotOfTheFile);
         assert_eq!(super::check_decodes(&file), Ok(()));
