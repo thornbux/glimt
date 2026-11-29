@@ -8101,6 +8101,9 @@ mod tests {
     /// sidecar, its marks and the log, writes that down, and tells once. A later start, which
     /// finds it still gone, deletes the hidden sidecar, forgets the marks, removes the log and
     /// tells once. Before, the first start deleted the sidecar of a step it had no record of.
+    /// The log's names stay held back between the two starts. Risk: b.png put back with a Copy
+    /// before the later start lost the marks that waited for it, and that start then told that
+    /// it kept them (R4-1).
     #[test]
     fn a_killed_delete_for_good_puts_right_the_sidecars_it_put_aside() {
         use crate::support::threads::{BREAKING_FILES, catch_panic};
@@ -8134,12 +8137,18 @@ mod tests {
             crate::files::file_io::wait_for_queued_writes();
             crate::files::file_io::wait_for_queued_writes();
         };
-        let found = super::journal::delete_jobs_cut_short(&logs);
+        let start_again = |logs: &std::path::Path| {
+            let ((_, found, _), held) =
+                super::journal::jobs_cut_short_holding_their_names(logs, |_| {});
+            (found, held)
+        };
+        let (found, held) = start_again(&logs);
         assert_eq!(found.len(), 1);
         assert!(
             found[0].1.is_empty(),
             "b.png's marks went at the first start"
         );
+        assert_eq!(held, both, "the names of the log found gone are free");
         assert_eq!(std::fs::read_to_string(&sides[0]).unwrap(), "a");
         assert!(!sides[1].exists(), "b.png's sidecar came back without it");
         assert_eq!(
@@ -8149,8 +8158,9 @@ mod tests {
         );
         assert_eq!(crate::files::file_io::take_saves_failed().len(), 1);
         let_go(found);
-        let found = super::journal::delete_jobs_cut_short(&logs);
+        let (found, held) = start_again(&logs);
         assert_eq!(found[0].1, std::slice::from_ref(&b));
+        assert!(held.is_empty());
         assert!(
             hidden_names_in(&dir).is_empty(),
             "b.png's hidden sidecar stayed"
