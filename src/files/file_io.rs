@@ -1728,7 +1728,7 @@ fn unlink_linked(from: &Path, to: &Path) -> std::io::Result<()> {
     let Err(e) = unlinked else {
         return Ok(());
     };
-    if matches!(look_at(from), Look::Gone(_)) {
+    if is_surely_gone(from) {
         return Ok(());
     }
     if unlink_was_refused(&e) {

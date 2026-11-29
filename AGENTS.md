@@ -711,8 +711,10 @@ arm becomes a method.
     A file is deleted for good only with `file_io::remove_checked`. A name picked to save at
     carries the fingerprint of the file there, and is written with
     `file_io::write_picked_name`. Glimt's own files are removed with `file_io::remove_own`, or
-    by a raw call whose `#[allow]` reason starts with "Glimt's own:"
-    (`source_rules::destructive_acts_check_the_file_is_still_the_one_picked`). A job log, a plan
+    by a raw call whose `#[allow]` reason starts with "Glimt's own:", which a row of
+    `source_rules::ALLOWED_RAW_CALLS` holds
+    (`source_rules::destructive_acts_check_the_file_is_still_the_one_picked` reads the acts that
+    take a `Checked`). A job log, a plan
     of Rename Many or a folder of the old logs found without one goes only through
     `job_log::remove_job_log`, which takes a `job_log::Sure` that only a sure answer
     (`job_log::AtStart`) makes, so a start that cannot tell keeps the log
@@ -722,12 +724,11 @@ arm becomes a method.
     marks behind, and a failed look keeps them with it and is told), whether
     it is a file or a folder with `is_surely_file` or `is_surely_dir`, and whether it is a link
     with `is_link`, never with `exists()`, `Path::is_file`, `Path::is_dir`,
-    `metadata(…).is_err()`, `.is_ok()`, `let Ok(m) = metadata(…) else`, or a look at the
-    metadata asked its kind without passing its error on with `?` (such as
-    `.is_ok_and(|m| m.is_dir())` or `matches!(metadata(p), Ok(m) if m.is_file())`), which take
-    a share that dropped for a moment for a file that is gone. Only NotFound means gone. A metadata or file type that has been read is named `m`,
-    `meta` or `kind`, so the check tells it from a path
-    (`source_rules::gone_means_not_found`). Any other look at a name, for its kind or a value
+    `metadata(…).is_err()`, `.is_ok()`, `let Ok(m) = metadata(…) else`, a `matches!` over a
+    look, or a look at the metadata asked its kind without passing its error on with `?` (such
+    as `.is_ok_and(|m| m.is_dir())`), which take a share that dropped for a moment for a file
+    that is gone. Only NotFound means gone (`source_rules::gone_means_not_found`, which reads a
+    `Look` folded into a yes or no; clippy.toml refuses the raw looks). Any other look at a name, for its kind or a value
     such as its size or time, is `file_io::look_at` (the name itself) or `look_through`
     (through a link), which answer a `file_io::Look`: `Gone` (NotFound), `There` with what the
     look read, or `CannotTell` with its error. Its `metadata()` gives a value of the file. A

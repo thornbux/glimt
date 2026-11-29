@@ -1187,15 +1187,11 @@ const TEXT_SEARCHES: [(&str, usize); 34] = [
 
 /// The calls that look at a name, as `drops_the_error_of_a_look` and `kept_looks_that_guess`
 /// read them: `file_io::look_at` and `look_through` (whose `Look` holds the rule in its type,
-/// but a `_ =>` arm or a `let Look::There(…) else` still folds a failed look into an answer),
-/// and the raw looks, which clippy.toml refuses outside `file_io::look`.
-const LOOKS_AT_A_NAME: [&str; 5] = [
-    "look_at(",
-    "look_through(",
-    "metadata(",
-    "try_exists(",
-    "exists(",
-];
+/// but a `_ =>` arm, a `let Look::There(…) else` or a `matches!` still folds a failed look into
+/// an answer), and the `metadata()` of a `Look`. `metadata(` also matches the raw looks, which
+/// clippy.toml refuses outside `file_io::look`; `exists(` and `try_exists(`, which only a raw
+/// look has, are no longer read (0.112).
+const LOOKS_AT_A_NAME: [&str; 3] = ["look_at(", "look_through(", "metadata("];
 
 /// The helpers that look at a name for another reason than to judge where a failed step left a
 /// file (`steps_judged_by_looks`), each as its file and name, with that reason. Approved by the
@@ -8364,26 +8360,23 @@ fn finds_a_name_removed_after_a_cached_look() {
 /// so an act on a sidecar (on a line that names one, `side`) needs no check of its own in a
 /// function that finds them. A finder there excuses no act on the photo itself.
 /// What is no user's file is out of the rule by what it is: Glimt's own files are removed through
-/// `file_io::remove_own`, or by a raw removal or rename whose `#[allow]` or comment says
-/// "Glimt's own:"; a copy changes no file. The ways themselves are out of it too: a function that
-/// is one of the acts (`rename_files`), whose callers check, each of `WAYS_OF_CHANGING_FILES`
-/// by its file and name, and the tests. Before, the files that define the ways were left out
-/// whole, so a removal after a long copy in one of them (a move to another disk) was never seen.
+/// `file_io::remove_own`, or renamed by a `rename_never_over` or `replace_name` whose comment
+/// says "Glimt's own:"; a copy changes no file. The ways themselves are out of it too: a function
+/// that is one of the acts (`rename_files`), whose callers check, each of
+/// `WAYS_OF_CHANGING_FILES` by its file and name, and the tests. Before, the files that define
+/// the ways were left out whole, so a removal after a long copy in one of them (a move to another
+/// disk) was never seen. A raw removal or rename (`remove_file`, `remove_dir_all`, `fs::rename`)
+/// is no longer read here (0.112): clippy.toml refuses each, and each `#[allow]` of one has its
+/// row in `ALLOWED_RAW_CALLS`, which the maintainer approves. Nor is a second name removed
+/// (`remove_second_name`, `by_removing_second_name`): each takes a `save::SameFile`, which only
+/// `same_file_by_opening` makes.
 #[test]
 fn destructive_acts_check_the_file_is_still_the_one_picked() {
     /// The functions that are the ways a user's file is changed, each in its file, with why
     /// it needs no check of its own. Every other function of their files is checked.
-    const WAYS_OF_CHANGING_FILES: [(&str, &str, &str); 8] = [
+    const WAYS_OF_CHANGING_FILES: [(&str, &str, &str); 6] = [
         // A move or a copy, `put_file_until_stopped` with no stop; a call that moves is an act.
         ("files/file_io.rs", "put_file", "its callers check"),
-        // The old name of a file just linked at its new one, or copied there and looked at
-        // (`still_the_file_copied`), and a new name it just made, taken back.
-        (
-            "files/file_io.rs",
-            "unlink_linked",
-            "it removes names it looked at or made",
-        ),
-        ("files/file_io.rs", "unlink", "the unlink of unlink_linked"),
         // `replace_name_with` with nothing to look at before. Its callers are acts: a sidecar
         // or a collection, read first, goes through `replace_what_was_read` instead.
         ("files/file_io.rs", "replace_name", "its callers check"),
@@ -8461,24 +8454,16 @@ fn test_only_files(sources: &[(String, String)]) -> Vec<String> {
 // reason, so the type holds their branches. A raw removal or rename under an `#[allow]` is held
 // only here; following each branch would need a parser, worth it if this class is found again.
 fn destructive_acts_in(text: &str) -> Vec<(String, bool)> {
-    // `replace_name` and a raw `fs::rename` replace a file as `replace_name_with` does, so a
-    // caller that hands them a user's path is an act too. `trash::trash` is found by its name
-    // alone, however it is imported (`calls_by_name`). `remove_second_name` removes a name
-    // that `same_file_by_opening` proved a second name of a file (also through
-    // `Renamed::by_removing_second_name`), and `remove_checked` deletes a file for good, so their
-    // callers check.
-    const ACTS: [&str; 14] = [
-        "remove_file(",
-        "remove_second_name(",
-        "by_removing_second_name(",
+    // `replace_name` replaces a file as `replace_name_with` does, so a caller that hands it a
+    // user's path is an act too. `trash::trash` is found by its name alone, however it is
+    // imported (`calls_by_name`). `remove_checked` deletes a file for good, so its callers check.
+    const ACTS: [&str; 9] = [
         "remove_checked(",
-        "remove_dir_all(",
         "put_file_until_stopped(",
         "rename_files(",
         "rename_files_planned_in(",
         "replace_name_with(",
         "replace_name(",
-        "fs::rename(",
         "rename_never_over(",
         "rename_step(",
         "put_file_back(",
@@ -8495,9 +8480,9 @@ fn destructive_acts_in(text: &str) -> Vec<(String, bool)> {
     const SIDECAR_FINDERS: [&str; 2] = ["sidecars_moving_with(", "sidecars_of("];
     let (lines, comments) = (code_lines(text), comment_lines(text));
     let end = tests_start(&lines);
-    // A raw removal or rename whose `#[allow]` or comment says it is Glimt's own, on a line of
-    // its own statement or on the comment and attribute lines just above it. The statement
-    // starts after the line above that ends with `;`, `{`, `}` or `,`, or after a blank line.
+    // A rename whose comment says it is Glimt's own, on a line of its own statement or on the
+    // comment and attribute lines just above it. The statement starts after the line above that
+    // ends with `;`, `{`, `}` or `,`, or after a blank line.
     let is_own = |i: usize| {
         let mut start = i;
         while let Some(above) = start.checked_sub(1) {
@@ -8530,16 +8515,10 @@ fn destructive_acts_in(text: &str) -> Vec<(String, bool)> {
             (acts, acts_on_files, checks, finds_sidecars) = (false, false, false, false);
             continue;
         }
-        let raw = [
-            "remove_file(",
-            "remove_dir_all(",
-            "rename_never_over(",
-            "fs::rename(",
-            "replace_name(",
-        ]
-        .iter()
-        .any(|r| line.contains(r));
-        let act = (ACTS.iter().any(|act| line.contains(act)) && !(raw && is_own(i)))
+        let renames = ["rename_never_over(", "replace_name("]
+            .iter()
+            .any(|r| line.contains(r));
+        let act = (ACTS.iter().any(|act| line.contains(act)) && !(renames && is_own(i)))
             || (line.contains("put_file(") && !copies_by_its_flag(line, "put_file("))
             || calls_by_name(line, "trash");
         acts |= act;
@@ -8620,21 +8599,18 @@ fn names_a_sidecar(line: &str) -> bool {
 
 /// The check above finds a delete, a trash, a move, a rename and a file put back with no look
 /// at the file, also beside a look for its sidecars, and an act on files whose name only holds
-/// `side`. It passes one that looks first, a removal or rename of Glimt's own file (also one
-/// whose statement takes several lines), a copy, a function that only looks, an act on the
-/// sidecars it finds, and a function that is one of the acts itself. A rename just below a
-/// removal of Glimt's own file is not excused by that removal's reason. A file replaced with
-/// `replace_name` and a raw `fs::rename` are found too, which before passed unseen. A second
-/// name removed (`remove_second_name`, `by_removing_second_name`) and a delete for good
-/// (`remove_checked`) are found with no look in the function that calls them.
+/// `side`. It passes one that looks first, a rename of Glimt's own file, a copy, a function that
+/// only looks, an act on the sidecars it finds, and a function that is one of the acts itself.
+/// A rename just below a removal of Glimt's own file is not excused by that removal's reason.
+/// A file replaced with `replace_name` is found too, which before passed unseen, and a delete
+/// for good (`remove_checked`) with no look in the function that calls it. A raw removal or
+/// rename and a second name removed are no longer read (0.112): clippy and `save::SameFile`
+/// hold them.
 #[test]
 fn finds_a_destructive_act_without_its_check() {
-    let text = "fn a() {\n    std::fs::remove_file(x)\n}\n\
-        fn b() {\n    picked.still_the_one_picked(x)?;\n    trash::trash(&[x])\n}\n\
+    let text = "fn b() {\n    picked.still_the_one_picked(x)?;\n    trash::trash(&[x])\n}\n\
         fn c() {\n    crate::files::trash::trash(&[x])\n}\n\
         fn d() {\n    is_still_the_file(x, f)\n}\n\
-        fn e() {\n    #[allow(clippy::disallowed_methods)] // Glimt's own: a socket\n    \
-        std::fs::remove_file(x)\n}\n\
         fn f() {\n    put_file(x, y, Transfer::Copy)\n}\n\
         fn g() {\n    put_file(x, y, Transfer::Move)\n}\n\
         fn h() {\n    let sides = xmp::sidecars_of(&[x]);\n    trash::trash(&[x])\n}\n\
@@ -8648,23 +8624,15 @@ fn finds_a_destructive_act_without_its_check() {
         trash::trash(&files_beside)\n}\n\
         fn o() {\n    // Glimt's own: a plan\n    let _ = std::fs::remove_file(plan);\n    \
         rename_never_over(x, y)\n}\n\
-        fn p() {\n    #[allow(clippy::disallowed_methods)] // Glimt's own: an old folder\n    \
-        if a\n        && std::fs::remove_dir_all(x).is_ok()\n    {\n    }\n}\n\
         fn rename_files_planned_in() {\n    journal::rename_step(x, y)\n}\n\
         fn q() {\n    file_io::replace_name(path, bytes)\n}\n\
-        fn r() {\n    #[allow(clippy::disallowed_methods)] // a reason\n    \
-        std::fs::rename(x, y)\n}\n\
-        fn s() {\n    // Glimt's own: a thumbnail\n    std::fs::rename(tmp, thumb)\n}\n\
         fn t() {\n    // Glimt's own: a plan's list\n    file_io::replace_name(list, text)\n}\n\
         use crate::files::trash::trash;\nfn u() {\n    trash(&[x])\n}\n\
         fn v() {\n    move_to_trash(&[x])\n}\n\
-        fn w() {\n    file_io::remove_second_name(same)\n}\n\
-        fn x() {\n    file_io::remove_checked(checked)\n}\n\
-        fn y() {\n    Renamed::by_removing_second_name(same)\n}\n";
+        fn x() {\n    file_io::remove_checked(checked)\n}\n";
     assert_eq!(
         destructive_acts_in(text),
         [
-            ("a".into(), false),
             ("b".into(), true),
             ("c".into(), false),
             ("g".into(), false),
@@ -8676,11 +8644,8 @@ fn finds_a_destructive_act_without_its_check() {
             ("n".into(), false),
             ("o".into(), false),
             ("q".into(), false),
-            ("r".into(), false),
             ("u".into(), false),
-            ("w".into(), false),
             ("x".into(), false),
-            ("y".into(), false),
         ]
     );
 }
@@ -8727,31 +8692,42 @@ fn finds_the_files_built_only_for_tests() {
     assert_eq!(test_only_files(&sources), ["support/rules.rs", "checks.rs"]);
 }
 
-/// A name counts as gone only when the system said that it is not there (NotFound).
-/// `Path::exists`, `Path::is_file` and `is_dir`, and a look whose every error is taken as an
-/// answer (`metadata(…).is_err()`, `.is_ok()`, `let Ok(m) = metadata(…) else`,
-/// `.is_ok_and(|m| m.is_dir())`, `.ok().filter(|m| m.is_file())` or
-/// `.map_or((false, false), |m| (m.is_file(), m.is_dir()))`, also of `is_symlink`, and any
-/// other look that asks the kind without passing its error on with `?`), take a share
-/// that dropped for a moment for a name that is gone, or for one that is no file or folder.
-/// That way a sidecar was trashed while its photo stayed, a rename went over a file that it
-/// could not look at, and a backup left out the folders it could not look at. So a name is
-/// looked at only through `file_io::is_surely_gone`, `is_surely_there`, `is_surely_file`,
-/// `is_surely_dir` and `is_link`, whose names or answers say which way a failed look counts.
+/// A name counts as gone only when the system said that it is not there (NotFound). A look
+/// whose every error is taken as an answer (`.metadata().is_err()`, `.is_ok()`,
+/// `.is_ok_and(|m| m.is_dir())`, `.ok().filter(|m| m.is_file())`, a `_ =>` arm, a
+/// `let Look::There(…) else`, or a `matches!` over a look) takes a share that dropped for a
+/// moment for a name that is gone, or for one that is no file or folder. That way a sidecar was
+/// trashed while its photo stayed, a rename went over a file that it could not look at, and a
+/// backup left out the folders it could not look at. So a name is asked whether it is there only
+/// through `file_io::is_surely_gone`, `is_surely_there`, `is_surely_file`, `is_surely_dir` and
+/// `is_link`, whose names or answers say which way a failed look counts, and the two that are
+/// a `matches!` over a look themselves are excused by their file and name. clippy.toml refuses
+/// the raw looks, `Path::exists`, `is_file`, `is_dir` and `is_symlink`, `try_exists` and
+/// `std::fs::exists`, and the looks at an entry or an open file outside their wrappers, so this
+/// check no longer reads them, nor how a metadata read is named (0.112). What no type holds is
+/// read here: a `Look` folded into a yes or no.
 #[test]
 fn gone_means_not_found() {
+    const SURELY: [(&str, &str); 2] = [
+        ("files/file_io.rs", "is_surely_gone"),
+        ("files/file_io.rs", "is_surely_there"),
+    ];
     let (mut wrong, sources) = (Vec::new(), rust_sources());
     // The files built only for the tests, such as these rules, look at the repository's own.
     let tests = test_only_files(&sources);
     for (file, text) in sources.iter().filter(|(file, _)| !tests.contains(file)) {
-        let found = looks_that_guess(text);
-        wrong.extend(found.into_iter().map(|line| format!("{file}:{line}")));
+        let lines = code_lines(text);
+        let found = (looks_that_guess(text).into_iter()).filter(|&line| {
+            let function = enclosing_function(&lines, line - 1).unwrap_or_default();
+            !SURELY.contains(&(file.as_str(), function.as_str()))
+        });
+        wrong.extend(found.map(|line| format!("{file}:{line}")));
     }
     assert!(
         wrong.is_empty(),
-        "a name looked at with exists(), is_file(), is_dir() or metadata(…).is_err(), .is_ok(), \
-         let Ok(…) = …, or asked its kind without `?`, which take any failed look for an answer; use \
-         file_io::is_surely_gone, is_surely_there, is_surely_file, is_surely_dir or is_link:\n{}",
+        "a look whose failure is taken for an answer (metadata().is_ok(), let Ok(…) = …, `_ =>`, \
+         let Look::There(…) else, matches!(look_at(…), …)); use file_io::is_surely_gone, \
+         is_surely_there, is_surely_file, is_surely_dir or is_link, or name each answer:\n{}",
         wrong.join("\n")
     );
 }
@@ -8762,23 +8738,14 @@ fn looks_that_guess(text: &str) -> Vec<usize> {
     let lines = code_lines(text);
     let end = tests_start(&lines);
     let guesses = |i: usize| {
-        let line = &lines[i];
-        // A line that goes on with a method is read with the line before it.
-        let carried = match (line.trim_start().starts_with('.'), i.checked_sub(1)) {
-            (true, Some(above)) => lines[above].trim(),
-            _ => "",
-        };
-        line.contains(".exists()")
-            || [
-                "Path::exists",
-                "Path::is_file",
-                "Path::is_dir",
-                "Path::is_symlink",
-            ]
-            .iter()
-            .any(|f| mentions(line, f))
-            || drops_the_error_of_a_look(&statement_from(&lines, i))
-            || asks_a_path_its_kind(line, carried)
+        // A look that rustfmt put on the line after its `matches!(` is read with that line.
+        let statement = statement_from(&lines, i);
+        match i.checked_sub(1).map(|above| lines[above].trim_end()) {
+            Some(above) if above.ends_with("matches!(") => {
+                drops_the_error_of_a_look(&format!("{above}\n{statement}"))
+            }
+            _ => drops_the_error_of_a_look(&statement),
+        }
     };
     let mut found: Vec<usize> = (0..end).filter(|&i| guesses(i)).collect();
     found.extend(kept_looks_that_guess(&lines[..end]));
@@ -8862,16 +8829,16 @@ fn statement_from(lines: &[String], at: usize) -> String {
     statement
 }
 
-/// Returns whether `statement` looks at a name (`metadata`, `symlink_metadata`, `try_exists`)
-/// and turns the look into a yes or no that a failed look answers too: it asks the result
-/// anything with an `is_` method, or matches its error as `Err(_)`, `Err(..)` or `_`, or takes
-/// only `Ok` with `let Ok(…)`. A look that gives a number of its own when it fails
-/// (`map_or(0, …)`, `unwrap_or((0, 0))`) is found too, as a size of 0 or a date of 1970 is no
-/// answer either. A `try_exists` is a yes or no itself. A look whose error goes on
+/// Returns whether `statement` looks at a name (`look_at`, `look_through`, a `metadata`) and
+/// turns the look into a yes or no that a failed look answers too: it asks the result anything
+/// with an `is_` method, or matches its error as `Err(_)`, `Err(..)` or `_`, or takes only `Ok`
+/// with `let Ok(…)` or only `There` with `let Look::There(…)`, or puts the look in a `matches!`.
+/// A look that gives a number of its own when it fails (`map_or(0, …)`, `unwrap_or((0, 0))`) is
+/// found too, as a size of 0 or a date of 1970 is no answer either. A look whose error goes on
 /// with `?` (or `.ok()?`) right after it, or is matched on NotFound, says which way a failed
 /// look counts.
-/// Before, only listed spellings were found, and `.ok().is_none()`, `if let Err(_) =` and
-/// `try_exists().unwrap_or(false)` passed.
+/// Before, only listed spellings were found, and `.ok().is_none()` and `if let Err(_) =`
+/// passed, and so did `!matches!(look_at(p), Look::There(_))` until 0.112 (#336.1).
 fn drops_the_error_of_a_look(statement: &str) -> bool {
     if statement.contains("NotFound") {
         return false;
@@ -8902,7 +8869,6 @@ fn drops_the_error_of_a_look(statement: &str) -> bool {
     let guesses_without_error = ["let Ok(", "Err(_", "Err(..)", "_ =>", "let Look::There("]
         .iter()
         .any(|c| statement.contains(c));
-    // `exists(` is `std::fs::exists`, by its path or imported, a yes or no as `try_exists` is.
     // `file_io::look_at` and `look_through` answer a `Look`, whose `metadata()` is read as a
     // look of its own.
     LOOKS_AT_A_NAME.iter().any(|look| {
@@ -8911,6 +8877,8 @@ fn drops_the_error_of_a_look(statement: &str) -> bool {
             if before.ends_with(is_word_char) && !before.ends_with("symlink_") {
                 return false;
             }
+            // A `Look` in a `matches!` is a yes or no, which a failed look answers no.
+            let is_matched = look.starts_with("look_") && before.trim_end().ends_with("matches!(");
             let mut depth = 1;
             let rest = &statement[at + found.len()..];
             let close = rest.char_indices().find(|&(_, c)| {
@@ -8928,7 +8896,7 @@ fn drops_the_error_of_a_look(statement: &str) -> bool {
             !(chained.starts_with('?')
                 || chained.starts_with(".ok()?")
                 || (look.starts_with("look_") && chained.starts_with(".metadata()")))
-                && (look.ends_with("exists(")
+                && (is_matched
                     || asks_the_result(after)
                     || gives_a_value_of_its_own(after)
                     || guesses_without_error)
@@ -8936,58 +8904,17 @@ fn drops_the_error_of_a_look(statement: &str) -> bool {
     })
 }
 
-/// Returns whether `line` asks a path whether it is a file, a folder or a link (`Path::is_file`,
-/// `is_dir` or `is_symlink`), which answers no when the look fails. A metadata or a file type,
-/// which has been read already, is asked the same way, and is told apart by how it is named: a
-/// call of `metadata`, `symlink_metadata` or `file_type`, or a value named `m`, `meta` or
-/// `kind`. `carried` is the line before when `line` goes on with a method, where its receiver is.
-fn asks_a_path_its_kind(line: &str, carried: &str) -> bool {
-    let is_read_already = |before: &str| {
-        let before = before.trim_end_matches('?');
-        let Some(inside) = before.strip_suffix(')') else {
-            let name = &before[before.trim_end_matches(is_word_char).len()..];
-            return ["m", "meta", "kind"].contains(&name);
-        };
-        // The name of the call whose `)` ends `before`.
-        let mut depth = 1;
-        let open = inside.char_indices().rev().find(|&(_, c)| {
-            depth += match c {
-                ')' => 1,
-                '(' => -1,
-                _ => 0,
-            };
-            depth == 0
-        });
-        let called = &inside[..open.map_or(0, |(at, _)| at)];
-        let name = &called[called.trim_end_matches(is_word_char).len()..];
-        ["metadata", "symlink_metadata", "file_type"].contains(&name)
-    };
-    [".is_file()", ".is_dir()", ".is_symlink()"]
-        .iter()
-        .any(|ask| {
-            (line.match_indices(ask)).any(|(at, _)| {
-                let before = line[..at].trim_start();
-                !is_read_already(&format!("{carried}{before}"))
-            })
-        })
-}
-
-/// The check above finds `exists`, also as a function value, and a look at the metadata whose
-/// errors count as gone or as there, also when split over two lines. It leaves the helpers, a
-/// metadata read that passes its error on, and `try_exists`, whose `Ok(false)` is NotFound only.
-/// A `let Ok(…) = metadata(…) else`, which takes every failed look for no file, is found too:
-/// `create_temp_beside` made a new file so, without the mode of the file it replaced.
-/// `std::fs::exists` turned into a yes or no is found as `try_exists` is, which before passed.
+/// The check above finds a look at the metadata whose errors count as gone or as there, also
+/// when split over two lines. It leaves the helpers and a metadata read that passes its error
+/// on. A `let Ok(…) = metadata(…) else`, which takes every failed look for no file, is found
+/// too: `create_temp_beside` made a new file so, without the mode of the file it replaced.
 #[test]
 fn finds_a_look_that_guesses() {
-    let text = "fn a() {\n    if p.exists() {}\n    let gone = std::fs::symlink_metadata(p)\n        \
+    let text = "fn a() {\n    let gone = std::fs::symlink_metadata(p)\n        \
         .is_err();\n    let there = q.symlink_metadata().is_ok();\n    \
-        files.filter(Path::exists);\n    let fine = is_surely_gone(p);\n    \
-        let m = std::fs::metadata(p)?;\n    p.try_exists()?;\n    \
-        let Ok(old) = std::fs::metadata(p) else {\n    if let Ok(m) = p.metadata() {}\n    \
-        if !std::fs::exists(&p).unwrap_or(false) {}\n    let t = exists(p)?;\n    \
-        let u = fs::exists(p).is_ok_and(|b| b);\n}\n";
-    assert_eq!(looks_that_guess(text), [2, 3, 5, 6, 10, 11, 12, 14]);
+        let fine = is_surely_gone(p);\n    let m = std::fs::metadata(p)?;\n    \
+        let Ok(old) = std::fs::metadata(p) else {\n    if let Ok(m) = p.metadata() {}\n}\n";
+    assert_eq!(looks_that_guess(text), [2, 4, 7, 8]);
 }
 
 /// The check above finds a look kept in a name and asked on a later line its kind, or given a
@@ -9038,24 +8965,13 @@ fn finds_a_failed_look_taken_for_its_kind() {
     );
 }
 
-/// The check above finds a path asked whether it is a file or a folder, also as a function value
-/// and as the metadata's look spelled out. It leaves a metadata or file type read already.
-#[test]
-fn finds_a_path_asked_its_kind() {
-    let text = "fn a() {\n    if dir.is_dir() {}\n    let f = d.join(name).is_file();\n    \
-        p.parent().is_some_and(Path::is_dir);\n    \
-        std::fs::metadata(p).is_ok_and(|m| m.is_file());\n    if m.is_dir() {}\n    \
-        let f = meta.is_file() || kind.is_dir();\n    let d = std::fs::metadata(p)?.is_dir();\n    \
-        e.file_type().is_ok_and(|t| t.is_file());\n    let f = lock.metadata()?.is_file();\n    \
-        let x = is_surely_dir(p);\n}\n";
-    assert_eq!(looks_that_guess(text), [2, 3, 4, 5, 9]);
-}
-
 /// The check above finds a look whose failure is taken for "gone" or "no link" in any spelling:
-/// a path asked `is_symlink`, `.ok().is_none()`, `if let Err(_) =`, a `match` with `Err(_)`, and
-/// `try_exists` turned into a yes or no. It passes a link asked of a metadata read already,
-/// also on the next line, a `try_exists` passed on, and a match on NotFound. Before, each of
-/// these found here passed.
+/// `.ok().is_none()`, `if let Err(_) =`, a `match` with `Err(_)` or `_`, a `let Look::There(…)
+/// else`, and a `Look` in a `matches!`, also when rustfmt put it on the line after. It passes a
+/// link asked of a metadata read already, also on the next line, and a match on NotFound or on
+/// each answer. Before, each of these found here passed, the `matches!` until 0.112 (#336.1).
+/// Risk: `!matches!(look_at(p), Look::There(_))` takes a share that dropped for a moment for a
+/// name that is gone.
 #[test]
 fn finds_a_failed_look_in_any_spelling() {
     let text = "fn a() {\n    if path.is_symlink() {}\n    \
@@ -9071,8 +8987,10 @@ fn finds_a_failed_look_in_any_spelling() {
         let s = look_through(p).metadata().ok()?.len();\n    \
         let d = look_through(p).metadata().is_ok_and(|m| m.is_dir());\n    \
         match look_at(p) {\n        Look::There(m, _) => m.is_dir(),\n        \
-        Look::Gone(_) | Look::CannotTell(..) => false,\n    }\n}\n";
-    assert_eq!(looks_that_guess(text), [2, 3, 4, 5, 9, 10, 20, 24, 26]);
+        Look::Gone(_) | Look::CannotTell(..) => false,\n    }\n    \
+        let gone = !matches!(look_at(p), Look::There(_));\n    if !matches!(\n        \
+        look_through(p),\n        Look::There(..)\n    ) {}\n}\n";
+    assert_eq!(looks_that_guess(text), [3, 4, 5, 20, 24, 26, 31, 33]);
 }
 
 /// Returns where `line` names the method `name`, in each spelling: called on a value
