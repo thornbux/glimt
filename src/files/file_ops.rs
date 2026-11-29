@@ -425,8 +425,8 @@ struct HeldAtStart {
     /// count while the start's thread, or its last report, holds them as `HeldBackFiles`, so a
     /// thread that panics lets them go.
     looked_at: Arc<Mutex<Vec<PathBuf>>>,
-    /// The names of the logs that the start kept for a later start, held for the rest of the
-    /// session, so that a later start finds each photo where the log says.
+    /// The names that the logs the start left for a later start still hold, held for the rest of
+    /// the session, so that a later start finds each photo where the log says.
     kept: Vec<PathBuf>,
 }
 
@@ -8168,9 +8168,10 @@ mod tests {
     /// sidecar, its marks and the log, writes that down, and tells once. A later start, which
     /// finds it still gone, deletes the hidden sidecar, forgets the marks, removes the log and
     /// tells once. Before, the first start deleted the sidecar of a step it had no record of.
-    /// The log's names stay held back between the two starts. Risk: b.png put back with a Copy
-    /// before the later start lost the marks that waited for it, and that start then told that
-    /// it kept them (R4-1).
+    /// b.png's name stays held back between the two starts, and a.png's, which the first start
+    /// decided, is free. Risk: b.png put back with a Copy before the later start lost the marks
+    /// that waited for it, and that start then told that it kept them (R4-1). Risk: a.png
+    /// refused every act for the rest of the session, as the log once named it (R5-1).
     #[test]
     fn a_killed_delete_for_good_puts_right_the_sidecars_it_put_aside() {
         use crate::support::threads::{BREAKING_FILES, catch_panic};
@@ -8215,7 +8216,11 @@ mod tests {
             found[0].1.is_empty(),
             "b.png's marks went at the first start"
         );
-        assert_eq!(held, both, "the names of the log found gone are free");
+        assert_eq!(
+            held,
+            std::slice::from_ref(&b),
+            "not only the name of the photo found gone is held"
+        );
         assert_eq!(std::fs::read_to_string(&sides[0]).unwrap(), "a");
         assert!(!sides[1].exists(), "b.png's sidecar came back without it");
         assert_eq!(

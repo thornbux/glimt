@@ -198,20 +198,23 @@ pub(crate) enum ReadAtStart {
     Rename,
 }
 
-/// What a start left of a job log that a kill cut short, which says whether the names the log
-/// holds stay held back for the rest of the session (`jobs_cut_short_holding_their_names`).
-#[derive(Clone, Copy, Debug, PartialEq)]
+/// What a start left of a job log that a kill cut short, with the names that stay held back for
+/// the rest of the session (`jobs_cut_short_holding_their_names`). The names are those that the
+/// log still holds for a later start: every name of a log that stays as it was found, and only
+/// the steps left in a delete's log written anew (`put_right_a_delete`).
+#[derive(Debug, PartialEq)]
 enum LogAfterTheStart {
     /// The start is done with the log: it decided it, or the log is a plan of Rename Many, which
     /// the window asks about (`cut_short_plans`). Its names are free.
     Done,
     /// The start found a photo of a delete for good gone for the first time, and told it on its
-    /// own (`Tell::FoundGone`). The log and the photo's marks stay for a later start, and its
-    /// names stay held, so that a photo put back meanwhile keeps the marks that wait for it.
-    FoundGone,
-    /// The start could not tell what the job had done. The log stays for a later start, its
-    /// names stay held, and the start tells it once.
-    Kept,
+    /// own (`Tell::FoundGone`). The log and the photo's marks stay for a later start, and the
+    /// names it still holds stay held, so that a photo put back meanwhile keeps the marks that
+    /// wait for it.
+    FoundGone(Vec<PathBuf>),
+    /// The start could not tell what the job had done. The log stays for a later start, the
+    /// names it still holds stay held, and the start tells it once.
+    Kept(Vec<PathBuf>),
 }
 
 /// The renames in the order they are done, as (from, to).
@@ -983,9 +986,10 @@ fn found_move_log(log: JobLog, sure: Sure) -> MoveLog {
 /// Before it looks at any of the logs, it gives `hold` the names that they hold
 /// (`names_held`), so that the window holds them back while it looks, which on a share that
 /// stopped answering takes as long as the share does. A photo renamed at its new name meanwhile
-/// would leave its marks at its old name. Returns also the names of the logs that stay for a later
-/// start, which the window holds back for the rest of the session: those it kept, and those of a
-/// delete for good whose photo it found gone for the first time (`LogAfterTheStart`).
+/// would leave its marks at its old name. Returns also the names that the logs which stay for a
+/// later start still hold, which the window holds back for the rest of the session: every name of
+/// a log it kept as it was, and the names left in a delete's log written anew, also one whose photo
+/// it found gone for the first time (`LogAfterTheStart`).
 pub fn jobs_cut_short_holding_their_names(
     dir: &Path,
     hold: impl FnOnce(Vec<PathBuf>),
@@ -1010,8 +1014,8 @@ pub fn jobs_cut_short_holding_their_names(
         }
     }
     let (mut moves, mut deletes, mut others) = (Vec::new(), Vec::new(), Vec::new());
-    // The names of the logs that stay because this start could not tell what their jobs had
-    // done, and whether there is any such log.
+    // The names that the logs which stay for a later start still hold, and whether this start
+    // could not tell what the job of any of them had done.
     let (mut kept, mut is_any_kept) = (Vec::new(), false);
     for (found, names) in found.into_iter().zip(names) {
         if let Some(sure) = Sure::of(&is_named_anew(&written_anew, found.log.path())) {
@@ -1024,7 +1028,7 @@ pub fn jobs_cut_short_holding_their_names(
                     moves.push(done);
                     LogAfterTheStart::Done
                 }
-                None => LogAfterTheStart::Kept,
+                None => LogAfterTheStart::Kept(names),
             },
             ReadAtStart::Delete => {
                 let time = found.log.file().metadata().and_then(|m| m.modified()).ok();
@@ -1041,7 +1045,7 @@ pub fn jobs_cut_short_holding_their_names(
                     others.push((found.log.read_surely(sure), done));
                     LogAfterTheStart::Done
                 } else {
-                    LogAfterTheStart::Kept
+                    LogAfterTheStart::Kept(names)
                 }
             }
             ReadAtStart::Folder => {
@@ -1051,15 +1055,19 @@ pub fn jobs_cut_short_holding_their_names(
                     others.push((found.log.read_surely(sure), done));
                     LogAfterTheStart::Done
                 } else {
-                    LogAfterTheStart::Kept
+                    LogAfterTheStart::Kept(names)
                 }
             }
             ReadAtStart::Rename => LogAfterTheStart::Done,
         };
-        if left != LogAfterTheStart::Done {
-            kept.extend(names);
+        match left {
+            LogAfterTheStart::Done => {}
+            LogAfterTheStart::FoundGone(names) => kept.extend(names),
+            LogAfterTheStart::Kept(names) => {
+                kept.extend(names);
+                is_any_kept = true;
+            }
         }
-        is_any_kept |= left == LogAfterTheStart::Kept;
     }
     // A log kept without a word would stay for ever unseen, as on a card that the start can
     // never tell, with the marks of its files at their old names.
@@ -1239,9 +1247,11 @@ fn is_named_anew(written_anew: &HashSet<PathBuf>, path: &Path) -> AtStart<()> {
 /// Puts right the delete whose log `log` says `records`, found at the start, last written at
 /// `time`. Returns the log, held locked until it is removed or written anew in `jobs`, with the
 /// files whose marks and stars are to be forgotten: those whose name is surely not there any
-/// more in a folder that surely is (`job_decisions::sort_deleted`). Returns also whether the log
-/// stays for a name that this start could not finish, other than a photo found gone for the
-/// first time, which is told on its own.
+/// more in a folder that surely is (`job_decisions::sort_deleted`). Returns also what the start
+/// left of the log (`LogAfterTheStart`): done with it, kept for a photo found gone for the first
+/// time, which is told on its own, or kept for a name that this start could not tell about. A
+/// log kept comes with the names it still holds, which are those of the steps left in the log
+/// written anew.
 ///
 /// A file that had not gone yet is still at its name, and keeps them. A file still there as
 /// the log knew it takes back its sidecars, from a hidden name that a delete for good put them
@@ -1255,8 +1265,7 @@ fn is_named_anew(written_anew: &HashSet<PathBuf>, path: &Path) -> AtStart<()> {
 /// its hidden sidecar and the log, writes down that it found it (`found`), and tells once. A
 /// later start finishes the step: when the photo is still surely gone, its marks are forgotten
 /// and its hidden sidecar deleted, and when it is there, it takes its sidecar back. Each is told
-/// once. A look that fails keeps everything for the next start. Returns also what the start left
-/// of the log, by which its names stay held.
+/// once. A look that fails keeps everything for the next start.
 fn put_right_a_delete(
     log: JobLog,
     records: DeleteRecords,
@@ -1289,13 +1298,15 @@ fn put_right_a_delete(
     (time.into_iter()).for_each(|since| sidecars_back_from_the_trash(&stayed, since));
     let kept: HashSet<&PathBuf> = r.kept.iter().chain(&still_hidden).collect();
     let found: HashSet<&PathBuf> = r.found.iter().chain(&found_now).collect();
+    let records_left = steps_left(r, &untold, &kept, &found, log.path());
+    // The names that the start decided are free: only those of the log written anew stay held.
+    let held = names_held(&records_left);
     // Every photo found now is untold too, and stays in the log.
     let left = match (untold.len() > found_now.len(), found_now.is_empty()) {
-        (true, _) => LogAfterTheStart::Kept,
-        (false, false) => LogAfterTheStart::FoundGone,
+        (true, _) => LogAfterTheStart::Kept(held),
+        (false, false) => LogAfterTheStart::FoundGone(held),
         (false, true) => LogAfterTheStart::Done,
     };
-    let records_left = steps_left(r, &untold, &kept, &found, log.path());
     // A log whose every name the start could tell about goes once the marks are forgotten.
     let is_told = untold.is_empty().then_some(()).ok_or(CannotTell);
     let log = match Sure::of(&is_told) {
@@ -6108,16 +6119,18 @@ mod tests {
     /// A start that keeps logs because it cannot tell what their jobs had done says so once,
     /// with the folder of the logs, and a start that finishes them says nothing. Before, such a
     /// log stayed unseen, for ever where the start could never tell. The names the logs hold are
-    /// given to be held back before the start looks, and those of the logs kept are returned to
-    /// stay held: before, the window let the user rename a photo meanwhile, and its marks stayed
-    /// at its old name (R3-1).
+    /// given to be held back before the start looks, and those that the logs kept still hold
+    /// are returned to stay held: before, the window let the user rename a photo meanwhile, and
+    /// its marks stayed at its old name (R3-1). Risk: c.png, which the start found gone in a
+    /// folder it could tell, stayed held for the rest of the session, and refused every act
+    /// (R5-1).
     #[test]
     fn logs_kept_for_a_later_start_are_told_once() {
         let (dir, card, logs) = fat_card("start-kept-told");
-        let a = card.join("a.png");
+        let (a, c) = (card.join("a.png"), dir.join("c.png"));
         for _ in 0..2 {
             let mut log = super::start_delete_log(&logs, "trash", None).unwrap();
-            log.note(std::slice::from_ref(&a));
+            log.note(&[a.clone(), c.clone()]);
             drop(log);
         }
         crate::files::file_io::take_saves_failed();
@@ -6127,8 +6140,12 @@ mod tests {
             super::jobs_cut_short_holding_their_names(&logs, |names| held = names);
         super::ON_A_BLOCK_DEVICE.with_borrow_mut(Vec::clear);
         assert_eq!(let_go(found), 2);
-        assert_eq!(held, [a.clone(), a.clone()]);
-        assert_eq!(kept, held);
+        assert_eq!(held, [a.clone(), c.clone(), a.clone(), c]);
+        assert_eq!(
+            kept,
+            [a.clone(), a.clone()],
+            "a name the start decided is held"
+        );
         let told = crate::files::file_io::take_saves_failed();
         assert_eq!(told.len(), 1, "{told:?}");
         assert!(told[0].contains("could not finish"), "{told:?}");
