@@ -782,7 +782,8 @@ build that aborts. The tests may unwrap (main.rs allows it for them). `disallowe
 at deny in Cargo.toml, not only through `-D warnings`, because rustc lets an
 `#[allow(warnings)]` turn off a lint at warn but never one at deny. Every attribute outside the
 tests that turns it off or lowers it by its name (`allow`, `expect` or `warn`, also as an inner
-`#![…]`, beside other lints, in a `cfg_attr` that holds outside the tests, or split over lines)
+`#![…]`, beside other lints, in a `cfg_attr` that holds outside the tests, split over lines, or
+under its old name `clippy::disallowed_method`, which clippy still takes)
 stands in a function that `source_rules::ALLOWED_RAW_CALLS` lists, with one row for each allow
 and the reason it must make the raw call (`source_rules::raw_calls_are_allowed_only_where_listed`).
 That check reads the source as text, so it does not see an attribute that a macro builds from

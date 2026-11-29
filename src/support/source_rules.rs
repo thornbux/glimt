@@ -9506,9 +9506,10 @@ fn read_build_settings(path: &Path, into: &mut Vec<(String, String)>) {
 
 /// Returns whether turning off the lint `name` turns off one that `the_lints_stay_on` holds:
 /// the lint itself, or a group that has it (`style` has `disallowed_methods`, `restriction` has
-/// the others, and `all` has `style`).
+/// the others, and `all` has `style`). `disallowed_method` is the old name of
+/// `disallowed_methods`, which clippy still takes.
 fn holds_a_kept_lint(name: &str) -> bool {
-    const KEPT: [&str; 9] = [
+    const KEPT: [&str; 10] = [
         "unsafe_code",
         "clippy",
         "clippy::all",
@@ -9518,6 +9519,7 @@ fn holds_a_kept_lint(name: &str) -> bool {
         "clippy::unwrap_used",
         "clippy::expect_used",
         "clippy::disallowed_methods",
+        "clippy::disallowed_method",
     ];
     KEPT.contains(&name.replace('-', "_").as_str())
 }
@@ -9586,8 +9588,9 @@ fn build_flags_that_turn_off_lints_or_unwinding(text: &str) -> Vec<usize> {
     found
 }
 
-/// The check above finds each flag or setting that lowers a held lint or aborts on a panic, and
-/// leaves a flag that lowers another lint, `ls -A`, and a panic that unwinds.
+/// The check above finds each flag or setting that lowers a held lint (also by an old name) or
+/// aborts on a panic, and leaves a flag that lowers another lint, `ls -A`, and a panic that
+/// unwinds.
 #[test]
 fn finds_build_flags_that_turn_off_lints_or_unwinding() {
     let text = "RUSTFLAGS: -A linker-messages\n\
@@ -9601,10 +9604,11 @@ fn finds_build_flags_that_turn_off_lints_or_unwinding() {
         panic = \"unwind\"\n\
         cargo --config 'profile.release.panic=\"abort\"' build\n\
         cargo clippy -- -W clippy::style -D warnings\n\
-        cargo clippy -- --allow=unsafe_code\n";
+        cargo clippy -- --allow=unsafe_code\n\
+        cargo clippy -- -A clippy::disallowed_method\n";
     assert_eq!(
         build_flags_that_turn_off_lints_or_unwinding(text),
-        [2, 3, 4, 7, 8, 9, 11, 12, 13]
+        [2, 3, 4, 7, 8, 9, 11, 12, 13, 14]
     );
 }
 
@@ -9877,7 +9881,8 @@ fn raw_call_allows_not_listed(
 /// that statement with every block it holds, such as a `match`, a closure or a bare `{ … }`:
 /// that much is left to review. It is found in every spelling: an inner `#![…]`, beside other
 /// lints, inside a `cfg_attr` whose condition is not just `test`, split over several lines as
-/// rustfmt writes it, and with blanks in its path. One under `#[cfg(test)]`, also when that
+/// rustfmt writes it, with blanks in its path, and under the lint's old name
+/// `clippy::disallowed_method`, which clippy still takes. One under `#[cfg(test)]`, also when that
 /// attribute comes after it, belongs to the tests. A lint group that holds `disallowed_methods`
 /// is not looked for here, as `lints_turned_off_widely` refuses it everywhere, and the
 /// `warnings` group does not reach the lint, which Cargo.toml sets to deny.
@@ -9898,10 +9903,13 @@ fn raw_call_allows_in(text: &str) -> Vec<(usize, String, AllowCovers)> {
         let turns_off = words
             .iter()
             .any(|w| matches!(*w, "allow" | "expect" | "warn"));
-        if !turns_off
-            || !words.contains(&"clippy::disallowed_methods")
-            || is_only_for_tests(&attribute)
-        {
+        let names_the_lint = words.iter().any(|w| {
+            matches!(
+                *w,
+                "clippy::disallowed_methods" | "clippy::disallowed_method"
+            )
+        });
+        if !turns_off || !names_the_lint || is_only_for_tests(&attribute) {
             continue;
         }
         // The other attributes after it, up to the item they all stand on.
@@ -9954,8 +9962,9 @@ fn enclosing_function(lines: &[String], at: usize) -> Option<String> {
 
 /// The check above finds an allow of a raw call in each spelling, with the function it stands
 /// on or sits in and whether it covers the whole function, and one in no function, also a
-/// `warn` of the lint. It passes over the tests' own: under `#[cfg(test)]`, before it, behind
-/// `cfg_attr(test, …)` and in `mod tests`. Another lint is not its concern.
+/// `warn` of the lint and an allow under its old name. It passes over the tests' own: under
+/// `#[cfg(test)]`, before it, behind `cfg_attr(test, …)` and in `mod tests`. Another lint is not
+/// its concern.
 /// Risk: an allow in a spelling the check does not read lets a raw call in unlisted, and one
 /// taken for a statement's that covers its whole function lets a raw call in beside it.
 #[test]
@@ -10013,6 +10022,10 @@ fn lowered() {
     #[warn(clippy::disallowed_methods)] // a reason
     let f = x();
 }
+fn old_name() {
+    #[allow(renamed_and_removed_lints, clippy::disallowed_method)] // a reason
+    let f = x();
+}
 #[cfg(test)]
 mod tests {
     #[allow(clippy::disallowed_methods)] // a reason
@@ -10038,6 +10051,7 @@ mod tests {
             (30, "twice", statement),
             (32, "twice", statement),
             (51, "lowered", statement),
+            (55, "old_name", statement),
         ]
     );
 }
