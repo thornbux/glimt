@@ -4257,3 +4257,8 @@ msgstr "{program}: zu viel Ausgabe"
 #, fuzzy
 msgid "{program} failed or did not end in time"
 msgstr "{program} fehlgeschlagen oder nicht rechtzeitig fertig geworden"
+
+#: src/files/file_ops.rs
+#, fuzzy
+msgid "A job that Glimt stopped during holds these files until a later start can finish it"
+msgstr "Ein Auftrag, während dessen Glimt beendet wurde, hält diese Dateien zurück, bis ein späterer Start ihn abschließen kann"

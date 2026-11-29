@@ -4269,3 +4269,8 @@ msgstr "{program}: zbyt dużo danych wyjściowych"
 #, fuzzy
 msgid "{program} failed or did not end in time"
 msgstr "{program} nie powiódł się lub nie zakończył się na czas"
+
+#: src/files/file_ops.rs
+#, fuzzy
+msgid "A job that Glimt stopped during holds these files until a later start can finish it"
+msgstr "Zadanie, podczas którego Glimt został zatrzymany, wstrzymuje te pliki, dopóki późniejsze uruchomienie nie będzie mogło go dokończyć"

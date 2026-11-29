@@ -4269,3 +4269,8 @@ msgstr "{program}: saída grande demais"
 #, fuzzy
 msgid "{program} failed or did not end in time"
 msgstr "{program} falhou ou não terminou a tempo"
+
+#: src/files/file_ops.rs
+#, fuzzy
+msgid "A job that Glimt stopped during holds these files until a later start can finish it"
+msgstr "Uma tarefa durante a qual o Glimt parou retém estes arquivos até que uma inicialização posterior possa concluí-la"

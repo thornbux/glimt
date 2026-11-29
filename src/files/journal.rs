@@ -963,10 +963,23 @@ fn found_move_log(log: JobLog, sure: Sure) -> MoveLog {
 /// it anew and a kill kept it. A path that such a record names anywhere else is no log, and
 /// nothing is done to it: the folders of Glimt 0.92 and older are no longer read
 /// (`clear_old_log_folders`).
-pub fn jobs_cut_short(dir: &Path) -> JobsCutShort {
+///
+/// Before it looks at any of the logs, it gives `hold` the names that they hold
+/// (`names_held`), so that the window holds them back while it looks, which on a share that
+/// stopped answering takes as long as the share does. A photo renamed at its new name meanwhile
+/// would leave its marks at its old name. Returns also the names of the logs it kept for a later
+/// start, which the window holds back for the rest of the session.
+pub fn jobs_cut_short_holding_their_names(
+    dir: &Path,
+    hold: impl FnOnce(Vec<PathBuf>),
+) -> (JobsCutShort, Vec<PathBuf>) {
     // A log of a kind that `read_at_start` has no reader for is not found here: it is kept on
     // disk and told by `logs_left_by_a_kill`.
     let found = crate::files::job_log::logs_left_by_a_kill(dir);
+    let names: Vec<Vec<PathBuf>> = (found.iter())
+        .map(|found| names_held(&found.records))
+        .collect();
+    hold(names.concat());
     let written_anew: HashSet<PathBuf> = (found.iter())
         .flat_map(|found| &found.records)
         .filter_map(|record| match record {
@@ -980,33 +993,38 @@ pub fn jobs_cut_short(dir: &Path) -> JobsCutShort {
         }
     }
     let (mut moves, mut deletes, mut others) = (Vec::new(), Vec::new(), Vec::new());
-    // Whether a log stays because this start could not tell what its job had done.
-    let mut is_any_kept = false;
-    for found in found {
+    // The names of the logs that stay because this start could not tell what their jobs had
+    // done, and whether there is any such log.
+    let (mut kept, mut is_any_kept) = (Vec::new(), false);
+    for (found, names) in found.into_iter().zip(names) {
         if let Some(sure) = Sure::of(&is_named_anew(&written_anew, found.log.path())) {
             remove_job_log(found.log.path(), sure);
             continue;
         }
-        match found.read_as {
+        let is_kept = match found.read_as {
             ReadAtStart::Move => match move_job_cut_short(found) {
-                Some(done) => moves.push(done),
-                None => is_any_kept = true,
+                Some(done) => {
+                    moves.push(done);
+                    false
+                }
+                None => true,
             },
             ReadAtStart::Delete => {
                 let time = found.log.file().metadata().and_then(|m| m.modified()).ok();
                 let records = delete_records(found.job, &found.records);
                 let jobs = dir.to_path_buf();
                 let (log, gone, is_kept) = put_right_a_delete(found.log, records, time, jobs);
-                is_any_kept |= is_kept;
                 deletes.push((log, gone));
+                is_kept
             }
             ReadAtStart::UndoTrash => {
                 // A log whose files cannot be looked at now stays for a later start.
                 let done = back_from_the_trash(&found.records);
                 if let (Some(sure), Ok(done)) = (Sure::of(&done), done) {
                     others.push((found.log.read_surely(sure), done));
+                    false
                 } else {
-                    is_any_kept = true;
+                    true
                 }
             }
             ReadAtStart::Folder => {
@@ -1014,11 +1032,16 @@ pub fn jobs_cut_short(dir: &Path) -> JobsCutShort {
                 let done = folder_job_done(&found.records);
                 if let (Some(sure), Ok(done)) = (Sure::of(&done), done) {
                     others.push((found.log.read_surely(sure), done));
+                    false
                 } else {
-                    is_any_kept = true;
+                    true
                 }
             }
-            ReadAtStart::Rename => {}
+            ReadAtStart::Rename => false,
+        };
+        if is_kept {
+            kept.extend(names);
+            is_any_kept = true;
         }
     }
     // A log kept without a word would stay for ever unseen, as on a card that the start can
@@ -1029,7 +1052,27 @@ pub fn jobs_cut_short(dir: &Path) -> JobsCutShort {
             folder = escaped_name(dir)
         ));
     }
-    (moves, deletes, others)
+    ((moves, deletes, others), kept)
+}
+
+/// The job logs in `dir` that Glimt was killed during, as `jobs_cut_short_holding_their_names`
+/// finds them, with their names held by nothing.
+#[cfg(test)]
+pub fn jobs_cut_short(dir: &Path) -> JobsCutShort {
+    jobs_cut_short_holding_their_names(dir, |_| {}).0
+}
+
+/// Returns the names of the user's files and folders that the `records` of a job log name: the
+/// old and the new name of each step, and of each folder renamed or trashed.
+fn names_held(records: &[Record]) -> Vec<PathBuf> {
+    (records.iter())
+        .flat_map(|record| match record {
+            Record::Step { from, to, .. } | Record::Tree { from, to } => [Some(from), to.as_ref()],
+            _ => [None, None],
+        })
+        .flatten()
+        .cloned()
+        .collect()
 }
 
 /// Returns how the start reads a job log of the kind `job`, and `None` for a kind it has no
@@ -6040,7 +6083,10 @@ mod tests {
 
     /// A start that keeps logs because it cannot tell what their jobs had done says so once,
     /// with the folder of the logs, and a start that finishes them says nothing. Before, such a
-    /// log stayed unseen, for ever where the start could never tell.
+    /// log stayed unseen, for ever where the start could never tell. The names the logs hold are
+    /// given to be held back before the start looks, and those of the logs kept are returned to
+    /// stay held: before, the window let the user rename a photo meanwhile, and its marks stayed
+    /// at its old name (R3-1).
     #[test]
     fn logs_kept_for_a_later_start_are_told_once() {
         let (dir, card, logs) = fat_card("start-kept-told");
@@ -6052,13 +6098,18 @@ mod tests {
         }
         crate::files::file_io::take_saves_failed();
         super::ON_A_BLOCK_DEVICE.with_borrow_mut(|on| on.push(card.clone()));
-        let found = super::delete_jobs_cut_short(&logs);
+        let mut held = Vec::new();
+        let ((_, found, _), kept) =
+            super::jobs_cut_short_holding_their_names(&logs, |names| held = names);
         super::ON_A_BLOCK_DEVICE.with_borrow_mut(Vec::clear);
         assert_eq!(let_go(found), 2);
+        assert_eq!(held, [a.clone(), a.clone()]);
+        assert_eq!(kept, held);
         let told = crate::files::file_io::take_saves_failed();
         assert_eq!(told.len(), 1, "{told:?}");
         assert!(told[0].contains("could not finish"), "{told:?}");
-        let found = super::delete_jobs_cut_short(&logs);
+        let ((_, found, _), kept) = super::jobs_cut_short_holding_their_names(&logs, |_| {});
+        assert!(kept.is_empty());
         assert_eq!(let_go(found), 2);
         let told = crate::files::file_io::take_saves_failed();
         assert!(told.is_empty(), "{told:?}");

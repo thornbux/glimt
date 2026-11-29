@@ -4269,3 +4269,8 @@ msgstr "{program}: for mykje utdata"
 #, fuzzy
 msgid "{program} failed or did not end in time"
 msgstr "{program} feila eller vart ikkje ferdig i tide"
+
+#: src/files/file_ops.rs
+#, fuzzy
+msgid "A job that Glimt stopped during holds these files until a later start can finish it"
+msgstr "Ein jobb som Glimt stoppa under, held desse filene til ein seinare start kan fullføra han"

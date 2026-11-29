@@ -3431,3 +3431,7 @@ msgstr ""
 #: src/files/external.rs
 msgid "{program} failed or did not end in time"
 msgstr ""
+
+#: src/files/file_ops.rs
+msgid "A job that Glimt stopped during holds these files until a later start can finish it"
+msgstr ""

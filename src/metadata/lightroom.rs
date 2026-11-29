@@ -417,7 +417,7 @@ impl crate::App {
             lr.planning.clear();
         }
         match lr.plan {
-            Some(plan) if go => self.import_lightroom(ctx, plan),
+            Some(plan) if go && self.can_import_now(&plan) => self.import_lightroom(ctx, plan),
             _ if !modal.should_close() => self.lightroom = Some(lr),
             _ => {}
         }
@@ -464,6 +464,15 @@ impl crate::App {
             let _ = stars;
             0
         }
+    }
+
+    /// Returns whether the photos that `plan` gives stars are free of the job logs a kill left
+    /// (`are_free_of_jobs_cut_short`). Otherwise it shows a notice, and the dialog stays open with
+    /// its plan, as a star given to a photo that such a log names would be written over when its
+    /// marks follow.
+    fn can_import_now(&mut self, plan: &Plan) -> bool {
+        let starred: Vec<PathBuf> = plan.stars.iter().map(|(path, _)| path.clone()).collect();
+        self.are_free_of_jobs_cut_short(&starred)
     }
 
     /// The keyword tree and stars here; the collections' files, and the stars' XMP when they

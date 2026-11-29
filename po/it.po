@@ -4257,3 +4257,8 @@ msgstr "{program}: troppo output"
 #, fuzzy
 msgid "{program} failed or did not end in time"
 msgstr "{program} non riuscito o non terminato in tempo"
+
+#: src/files/file_ops.rs
+#, fuzzy
+msgid "A job that Glimt stopped during holds these files until a later start can finish it"
+msgstr "Un lavoro durante il quale Glimt si è fermato trattiene questi file finché un avvio successivo non potrà completarlo"

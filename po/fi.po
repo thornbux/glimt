@@ -4257,3 +4257,8 @@ msgstr "{program}: liikaa tulostetta"
 #, fuzzy
 msgid "{program} failed or did not end in time"
 msgstr "{program} epäonnistui tai ei päättynyt ajoissa"
+
+#: src/files/file_ops.rs
+#, fuzzy
+msgid "A job that Glimt stopped during holds these files until a later start can finish it"
+msgstr "Työ, jonka aikana Glimt pysähtyi, pitää nämä tiedostot, kunnes myöhempi käynnistys voi viedä sen loppuun"

@@ -240,6 +240,10 @@ pub(crate) struct OperationReport {
     /// The photos whose renames a repair undid, as (new name, old name), by which a mark set at
     /// a new name during the job goes back with its photo (`journal::marks_put_back`).
     pub(crate) marks_put_back: Vec<(PathBuf, PathBuf)>,
+    /// The start's last report: its hold on the names of the job logs it looked at, let go once
+    /// the window has followed the reports of the logs it decided, which came before, and the
+    /// names of the logs it kept for a later start (`HeldAtStart`).
+    pub(crate) names_held_at_start: Option<(HeldBackFiles, Vec<PathBuf>)>,
 }
 
 /// The files a report says were moved or copied, `(from, to)`, and how that is known. One value
@@ -412,6 +416,37 @@ impl HeldBackFiles {
     }
 }
 
+/// The names of the user's files that the job logs a kill left hold, held back from every change
+/// until a start has decided their logs. A photo renamed or moved at its new name meanwhile would
+/// leave its marks and stars at its old name, as the start would find both names gone, and a mark
+/// set there would be written over when the marks follow.
+struct HeldAtStart {
+    /// The names of the logs that the start looks at, and every name until it has read them. They
+    /// count while the start's thread, or its last report, holds them as `HeldBackFiles`, so a
+    /// thread that panics lets them go.
+    looked_at: Arc<Mutex<Vec<PathBuf>>>,
+    /// The names of the logs that the start kept for a later start, held for the rest of the
+    /// session, so that a later start finds each photo where the log says.
+    kept: Vec<PathBuf>,
+}
+
+impl HeldAtStart {
+    /// Returns why a change of a file of `paths`, a folder above one or a file inside one waits
+    /// for a job log that a kill left, or `None` when no such log holds it back.
+    fn refusal_for(&self, paths: &[PathBuf]) -> Option<Failure> {
+        if is_any_held(self.kept.iter().map(PathBuf::as_path), paths) {
+            let kept = tr(
+                "A job that Glimt stopped during holds these files until a later start can finish it",
+            );
+            return Some(kept.into());
+        }
+        let looked_at = lock_even_if_poisoned(&self.looked_at);
+        let is_looking = Arc::strong_count(&self.looked_at) > 1;
+        (is_looking && is_any_held(looked_at.iter().map(PathBuf::as_path), paths))
+            .then(|| tr("Still working on these files: try again in a moment").into())
+    }
+}
+
 /// Where a delete takes the files: to the trash, from which Undo brings them back, or away for
 /// good. The `delete_to_trash` setting stays a `bool` in the settings file and is turned into
 /// this where it is read, so that no `false` passed along deletes a file for good.
@@ -577,6 +612,8 @@ pub(crate) struct FileOperations {
     /// How many of those wait. Each starts a file operation (a Copy, say), so a close waits for
     /// them as for the files being written.
     real_folders_awaited: Arc<AtomicUsize>,
+    /// The names of the job logs a kill left, held back until a start has decided them.
+    held_at_start: HeldAtStart,
 }
 
 impl FileOperations {
@@ -587,10 +624,15 @@ impl FileOperations {
     /// `--remote … --wait` sent after a restart answers only once those are in. The window
     /// `ctx` is then asked for a frame, so that it takes them at once.
     ///
-    /// shortcut: a job log that names a share that stopped answering keeps this look, and the
-    /// busy pointer, waiting until the share answers (a decided limit, AGENTS.md); the log and
-    /// its marks are kept. A look given up after a while, its job left for a later start, would
-    /// free the pointer, if users meet a stalled share at start.
+    /// Every name is held back until the look has read the logs, and then the names they hold,
+    /// until the window has followed the logs decided (`HeldAtStart`). A start that finds no log
+    /// lets go with its first report.
+    ///
+    /// shortcut: a job log that names a share that stopped answering keeps this look, the busy
+    /// pointer and the names the logs hold waiting until the share answers (a decided limit,
+    /// AGENTS.md); the log and its marks are kept, and its files wait. A look given up after a
+    /// while, its job left for a later start, would free them, if users meet a stalled share at
+    /// start.
     pub(crate) fn new(ctx: &egui::Context, busy: &Arc<AtomicUsize>) -> Self {
         let (report_tx, report_rx) = answer_channel(busy);
         let (saved_tx, saved_rx) = answer_channel(busy);
@@ -598,20 +640,22 @@ impl FileOperations {
         let (real_folder_tx, real_folder_found) = answer_channel(busy);
         let moves_tx = report_tx.clone();
         let (pointer, ctx) = (Working::new(busy), ctx.clone());
+        // "/" holds back every file until the look has read the logs and named what they hold.
+        let looked_at = Arc::new(Mutex::new(vec![PathBuf::from("/")]));
+        let held = HeldBackFiles {
+            paths: looked_at.clone(),
+        };
         threads::spawn(
             Busy::ShownBy(
                 "the `Working` it holds for the search, handed on with the plans' answer",
             ),
             move || {
-                // The tests share one test home, so a test's window would otherwise find the plans
-                // and Move logs that another test left there, and act on them.
                 // The Moves and deletes come first, as their look at the job logs holds each one
                 // locked for a moment, and a plan of Rename Many held so while the user answers
                 // about it would be taken for one that another window put right.
-                #[cfg(not(test))]
-                send_moves_cut_short(&moves_tx);
-                #[cfg(test)]
-                drop(moves_tx);
+                send_moves_cut_short(&moves_tx, held);
+                // The tests share one test home, so a test's window would otherwise find the plans
+                // that another test left there, and act on them.
                 let found = match crate::files::job_log::jobs_dir() {
                     _ if cfg!(test) => Vec::new(),
                     Some(jobs) => {
@@ -651,6 +695,19 @@ impl FileOperations {
             real_folder_tx,
             real_folder_found: Receiving::of(real_folder_found),
             real_folders_awaited: Arc::default(),
+            held_at_start: HeldAtStart {
+                looked_at,
+                kept: Vec::new(),
+            },
+        }
+    }
+
+    /// Takes the start's last report, `held`: the names of the logs it kept stay held back for
+    /// the rest of the session, and only then does its hold on the names it looked at go.
+    fn take_names_held_at_start(&mut self, held: Option<(HeldBackFiles, Vec<PathBuf>)>) {
+        if let Some((looked_at, kept)) = held {
+            self.held_at_start.kept.extend(kept);
+            drop(looked_at);
         }
     }
 
@@ -1016,7 +1073,7 @@ impl crate::App {
         } else if renaming {
             self.notice.give_error(tr("Rename Many is still renaming"));
             true
-        } else if !self.is_list_checked() {
+        } else if !self.is_list_checked() || !self.are_free_of_jobs_cut_short(paths) {
             true
         } else if self.is_changed_by_running_work(paths) {
             self.notice
@@ -1054,21 +1111,31 @@ impl crate::App {
     /// path against path, because a delete of 1,000 files beside a keywords job on 100,000 was
     /// 10^8 comparisons.
     fn is_changed_by_running_work(&self, paths: &[PathBuf]) -> bool {
+        let for_logs = &self.file_operations.held_at_start;
         let held_back: Vec<_> = (self.file_operations.held_back_files.iter())
+            .chain([&for_logs.looked_at])
             .filter(|t| Arc::strong_count(t) > 1)
             .map(|t| lock_even_if_poisoned(t))
             .collect();
         let running = (self.file_operations.jobs.iter())
             .filter(|j| Arc::strong_count(j) > 1)
             .flat_map(|j| &j.held_back_files)
-            .chain(held_back.iter().flat_map(|t| t.iter()));
-        let held: HashSet<&Path> = running.map(PathBuf::as_path).collect();
-        if held.is_empty() {
-            return false;
+            .chain(held_back.iter().flat_map(|t| t.iter()))
+            .chain(&for_logs.kept);
+        is_any_held(running.map(PathBuf::as_path), paths)
+    }
+
+    /// Returns whether no file of `paths`, no folder above one and no file inside one is named by
+    /// a job log that a kill left, and that no start has decided yet (`HeldAtStart`). Otherwise
+    /// it shows a notice. Marks and stars ask it too, as those set at a photo's new name would be
+    /// written over when its marks follow from its old name.
+    pub(crate) fn are_free_of_jobs_cut_short(&mut self, paths: &[PathBuf]) -> bool {
+        let refusal = self.file_operations.held_at_start.refusal_for(paths);
+        let is_free = refusal.is_none();
+        if let Some(refusal) = refusal {
+            self.notice.give_error(refusal);
         }
-        let above: HashSet<&Path> = held.iter().flat_map(|t| t.ancestors()).collect();
-        (paths.iter())
-            .any(|p| above.contains(p.as_path()) || p.ancestors().any(|a| held.contains(a)))
+        is_free
     }
 
     /// Takes every answer that can tell of a failed write (`take_saves`). Returns whether files
@@ -1277,6 +1344,7 @@ impl crate::App {
                 cut_short_left,
                 marks_at_new_names,
                 marks_put_back,
+                names_held_at_start,
             },
             _pointer,
         ) in self
@@ -1289,6 +1357,7 @@ impl crate::App {
                 let now = self.folder.whole_listings();
                 self.file_operations.keep_untrashable(kind, files, now);
             }
+            (self.file_operations).take_names_held_at_start(names_held_at_start);
             if let Some((plans, list)) = cut_short_left {
                 self.file_operations.ask_again_about_cut_short(plans, list);
             }
@@ -4401,12 +4470,17 @@ fn names_left_for_the_next_start(
 /// Sends to the window, through `report_tx`, the Moves and deletes that Glimt was killed during,
 /// found at the start. The marks and collections then follow the files that went, and the
 /// marks and stars of the files deleted are forgotten, as the jobs' reports would have done.
-#[cfg(not(test))]
-fn send_moves_cut_short(report_tx: &AnswerSender<OperationReport>) {
-    let jobs_dir = crate::files::job_log::jobs_dir();
-    let (moves, deletes, others) = (jobs_dir.as_deref())
-        .map(journal::jobs_cut_short)
-        .unwrap_or_default();
+/// `held` holds back the names that the logs hold while they are looked at, and is sent last,
+/// so that they are let go only once the window has followed every log decided before it.
+fn send_moves_cut_short(report_tx: &AnswerSender<OperationReport>, held: HeldBackFiles) {
+    // The tests share one test home, so a test's window would otherwise find the job logs that
+    // another test left there, and act on them.
+    let jobs_dir = crate::files::job_log::jobs_dir().filter(|_| !cfg!(test));
+    let hold_names = |names: Vec<PathBuf>| held.hold_only(&names);
+    let ((moves, deletes, others), kept) = match jobs_dir.as_deref() {
+        Some(dir) => journal::jobs_cut_short_holding_their_names(dir, hold_names),
+        None => Default::default(),
+    };
     for (log, went) in moves {
         let _ = report_tx.send(OperationReport {
             moved: FilesMoved::FromARecord(went),
@@ -4442,6 +4516,22 @@ fn send_moves_cut_short(report_tx: &AnswerSender<OperationReport>) {
             ..Default::default()
         });
     }
+    let _ = report_tx.send(OperationReport {
+        names_held_at_start: Some((held, kept)),
+        ..Default::default()
+    });
+}
+
+/// Returns whether a file of `paths`, a folder above one, or a file inside one of them is among
+/// `held`. The lookup is by name and by the folders above, not path against path, because a
+/// delete of 1,000 files beside a keywords job on 100,000 was 10^8 comparisons.
+fn is_any_held<'a>(held: impl Iterator<Item = &'a Path>, paths: &[PathBuf]) -> bool {
+    let held: HashSet<&Path> = held.collect();
+    if held.is_empty() {
+        return false;
+    }
+    let above: HashSet<&Path> = held.iter().flat_map(|t| t.ancestors()).collect();
+    (paths.iter()).any(|p| above.contains(p.as_path()) || p.ancestors().any(|a| held.contains(a)))
 }
 
 /// Returns the folder of the log that a Move, a delete, an Undo of a Move or from the trash, a
@@ -5173,7 +5263,20 @@ mod tests {
             assert!(operations.receive_cut_short());
             std::thread::yield_now();
         }
+        // Its last report, sent before its answer, lets go of the names it held back, and keeps
+        // the pointer until the window has taken it.
+        let last: Vec<_> = operations.report_rx.try_iter().collect();
+        assert_eq!(last.len(), 1);
+        let held = &operations.held_at_start.looked_at;
+        assert!(busy.load(Ordering::Acquire) > 0 && std::sync::Arc::strong_count(held) > 1);
+        drop(last);
+        let held = &operations.held_at_start.looked_at;
         assert_eq!(busy.load(Ordering::Acquire), 0);
+        assert_eq!(
+            std::sync::Arc::strong_count(held),
+            1,
+            "a start without logs held names"
+        );
     }
 
     /// The renames found cut short at the start are added to the plans that a refused repair
@@ -11445,6 +11548,72 @@ mod tests {
         drop(held_back);
         assert!(app.are_free_to_change(std::slice::from_ref(&a)));
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// The names that a job log found at the start holds wait while the start looks at it: a
+    /// rename of the photo at its new name, and a mark on it, are refused until the window has
+    /// followed the logs the start decided, and for the rest of the session when it kept the log.
+    /// Risk: a photo renamed while the look waited for a share that stopped answering left its
+    /// marks and stars at its old name, untold (R3-1).
+    #[test]
+    fn names_of_job_logs_found_at_the_start_wait_for_its_look() {
+        let d = std::env::temp_dir().join(format!("glimt-test-at-start-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        let (photo, renamed) = (d.join("a.png"), d.join("b.png"));
+        image::RgbImage::new(2, 2).save(&photo).unwrap();
+        let (mut app, ctx) = app_on(&d);
+        assert!(run_background_until(&mut app, &ctx, |a| a
+            .list
+            .files()
+            .len()
+            == 1));
+        // A start freed every name once its search had found no log.
+        assert!(app.are_free_to_change(std::slice::from_ref(&photo)));
+        // The start's thread holds the names of a Move log it read, from a share to here, while
+        // it looks at them (`send_moves_cut_short`).
+        let paths = app.file_operations.held_at_start.looked_at.clone();
+        let looked_at = super::HeldBackFiles { paths };
+        looked_at.hold_only(&[PathBuf::from("/mnt/share/a.png"), photo.clone()]);
+        let picked = crate::files::file_io::PickedFiles::new(vec![photo.clone()]);
+        let listed = vec![app.listed_file(0)];
+        app.rename_in_background(&ctx, listed, vec![renamed.clone()], picked);
+        assert!(run_background_until(&mut app, &ctx, |a| !a.working()));
+        assert!(photo.exists() && !renamed.exists());
+        assert!(
+            app.notice
+                .text()
+                .is_some_and(|t| t.contains("Still working"))
+        );
+        #[cfg(feature = "marks")]
+        {
+            app.list.select([0].into());
+            app.apply_mark(&ctx, crate::ui::actions::Action::Mark1);
+            assert_eq!(app.marks.get(&photo), (0, 0));
+        }
+        // The start's last report lets go of them, after the reports of the logs it decided.
+        let last = |held, kept| super::OperationReport {
+            names_held_at_start: Some((held, kept)),
+            ..Default::default()
+        };
+        let _ = app
+            .file_operations
+            .report_tx
+            .send(last(looked_at, Vec::new()));
+        app.receive_operation_report(&ctx);
+        assert!(app.are_free_to_change(std::slice::from_ref(&photo)));
+        // A log that the start kept holds its names for the rest of the session.
+        let nothing_looked_at = super::HeldBackFiles {
+            paths: std::sync::Arc::default(),
+        };
+        let kept = vec![photo.clone()];
+        let _ = app
+            .file_operations
+            .report_tx
+            .send(last(nothing_looked_at, kept));
+        app.receive_operation_report(&ctx);
+        assert!(!app.are_free_to_change(std::slice::from_ref(&photo)));
+        assert!(app.notice.text().is_some_and(|t| t.contains("later start")));
+        std::fs::remove_dir_all(d).unwrap();
     }
 
     /// A tool's thread holds only the files the tool takes, once it has sorted them, so a tool

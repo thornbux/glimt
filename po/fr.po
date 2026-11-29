@@ -4257,3 +4257,8 @@ msgstr "{program} : sortie trop longue"
 #, fuzzy
 msgid "{program} failed or did not end in time"
 msgstr "{program} a échoué ou ne s'est pas terminé à temps"
+
+#: src/files/file_ops.rs
+#, fuzzy
+msgid "A job that Glimt stopped during holds these files until a later start can finish it"
+msgstr "Une tâche pendant laquelle Glimt s'est arrêté retient ces fichiers jusqu'à ce qu'un démarrage ultérieur puisse la terminer"

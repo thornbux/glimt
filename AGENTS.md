@@ -917,8 +917,11 @@ The limits decided:
   lost: `collections::reorder` keeps every entry the file holds and changes only their order.
 - When a job log that a kill left names a share that stopped answering, the start's look at it
   waits for that share with the busy pointer shown, and `--remote … --wait` answers at its
-  client's time limit. Nothing is lost: the log and the marks it holds are kept until the look
-  gets a sure answer.
+  client's time limit. The files that the logs found at that start name wait too: a rename,
+  move, delete, turn saved, mark or star on one is refused until the window has followed the
+  logs the start decided, and for the rest of the session when it kept a log. Keywords and
+  comments are still written, to the sidecar beside the file. Nothing is lost: the log and the
+  marks it holds are kept until the look gets a sure answer.
 
 ### Fix the root, once, and right the first time
 

@@ -4257,3 +4257,8 @@ msgstr "{program}: te veel uitvoer"
 #, fuzzy
 msgid "{program} failed or did not end in time"
 msgstr "{program} mislukt of niet op tijd klaar"
+
+#: src/files/file_ops.rs
+#, fuzzy
+msgid "A job that Glimt stopped during holds these files until a later start can finish it"
+msgstr "Een taak waarin Glimt stopte, houdt deze bestanden vast tot een latere start hem kan afmaken"

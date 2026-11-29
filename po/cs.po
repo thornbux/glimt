@@ -4281,3 +4281,8 @@ msgstr "{program}: příliš mnoho výstupu"
 #, fuzzy
 msgid "{program} failed or did not end in time"
 msgstr "{program} selhal nebo neskončil včas"
+
+#: src/files/file_ops.rs
+#, fuzzy
+msgid "A job that Glimt stopped during holds these files until a later start can finish it"
+msgstr "Úloha, během níž se Glimt zastavil, drží tyto soubory, dokud ji pozdější spuštění nebude moci dokončit"

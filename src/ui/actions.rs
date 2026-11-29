@@ -1578,7 +1578,8 @@ impl crate::App {
         {
             self.notice.give_error(left_out);
         }
-        if files.is_empty() {
+        let paths: Vec<PathBuf> = files.iter().map(|f| f.path().to_path_buf()).collect();
+        if files.is_empty() || !self.are_free_of_jobs_cut_short(&paths) {
             return;
         }
         if kind == 'm' {
