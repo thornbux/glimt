@@ -39,14 +39,16 @@ pub const MAX_DECODE_BYTES: u64 = 512 << 20;
 pub const DECODE_BUDGET: u64 = 4 * MAX_DECODE_BYTES;
 
 /// The error of a decode whose file could not be looked at, such as one on a share that
-/// dropped for a moment. It says nothing about the file (`failure_of`).
+/// dropped for a moment. It says nothing about the file (`DecodeFailure::NotOfTheFile`).
 const NOT_LOOKED_AT: &str = "the file could not be looked at";
 
-/// The error of a decode whose file changed while it was read (`DecodeInput::holding`).
+/// The error of a decode whose file changed while it was read (`DecodeInput::holding`). It
+/// says nothing about the file (`DecodeFailure::NotOfTheFile`).
 const CHANGED_WHILE_READ: &str = "the file changed while it was read";
 
 /// The error of a read or a decode whose bytes the budget does not count (`count_whole_read`,
-/// `is_counted_input`). It is a fault in Glimt, never in the file (`failure_of`).
+/// `is_counted_input`). It is a fault in Glimt, never in the file
+/// (`DecodeFailure::NotOfTheFile`).
 const NOT_COUNTED: &str = "the bytes to decode are not counted in the decode budget";
 
 /// How long a decode job may hold bytes of the budget without using the processor while
@@ -146,8 +148,9 @@ type Unturned = (
 /// An animation's frames, decoded as they are taken, and its size, or why it is not decoded.
 type Animated = Result<(image::Frames<'static>, (u32, u32)), ShownText>;
 
-/// What a failed decode says about its file, told by its error (`failure_of`).
-#[derive(Debug, PartialEq)]
+/// What a failed decode says about its file. Check Images and the thumbnails' failure marks
+/// decide by it.
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub enum DecodeFailure {
     /// The file is broken, or it is no image that Glimt reads.
     OfTheFile,
@@ -160,6 +163,107 @@ pub enum DecodeFailure {
     /// Nothing about the file: the program that reads it is not there, or the file could not
     /// be looked at or read.
     NotOfTheFile,
+}
+
+impl DecodeFailure {
+    /// Returns what the error `e` of the system or of a library says about the file, by the
+    /// types of `e` and of its causes, never by its words. A failed decode inside it keeps its
+    /// reason. An error of the system with an error number says nothing about the file, as a
+    /// share that dropped for a moment gives one, and so does a library that read through it.
+    /// A file refused for its size, and a library's own limit, are too large. Anything else
+    /// is the file's.
+    fn of_error(e: &(dyn std::error::Error + 'static)) -> DecodeFailure {
+        if let Some(decode) = e.downcast_ref::<DecodeError>() {
+            return decode.why;
+        }
+        if let Some(io) = e.downcast_ref::<std::io::Error>() {
+            return match (io.get_ref(), io.raw_os_error(), io.kind()) {
+                (_, Some(_), _) => DecodeFailure::NotOfTheFile,
+                (_, None, std::io::ErrorKind::FileTooLarge) => DecodeFailure::TooLarge,
+                (Some(inner), None, _) => DecodeFailure::of_error(inner),
+                (None, None, _) => DecodeFailure::OfTheFile,
+            };
+        }
+        // The image crate's error passes over its I/O error when it is asked for its source.
+        match (e.downcast_ref(), e.downcast_ref()) {
+            (Some(image::ImageError::IoError(io)), _) => DecodeFailure::of_error(io),
+            (Some(image::ImageError::Limits(_)), _)
+            | (_, Some(tiff::TiffError::LimitsExceeded)) => DecodeFailure::TooLarge,
+            _ => e
+                .source()
+                .map_or(DecodeFailure::OfTheFile, DecodeFailure::of_error),
+        }
+    }
+}
+
+/// A failed decode: what it says about the file, set where the decode failed, and the cause
+/// the user is shown. The reason is never read from the cause's words, so that a cause in
+/// another language or worded anew changes nothing of what Check Images and the thumbnails'
+/// failure marks do. Before, the reason was read from the English words of the cause (#338).
+#[derive(Clone, Debug, PartialEq)]
+pub struct DecodeError {
+    pub why: DecodeFailure,
+    pub cause: ShownText,
+}
+
+impl DecodeError {
+    /// Returns the failed decode of `cause`, which says `why` about the file.
+    pub fn new(why: DecodeFailure, cause: ShownText) -> DecodeError {
+        DecodeError { why, cause }
+    }
+
+    /// Returns the error `e` of the system or of a library as a failed decode, with its reason
+    /// from `DecodeFailure::of_error` and its own words as the cause.
+    pub fn of_error<E: std::error::Error + 'static>(e: &E) -> DecodeError {
+        DecodeError::new(DecodeFailure::of_error(e), ShownText::of_error(e))
+    }
+
+    /// Returns `cause` with the reason of the error `e` it tells of, such as a program that
+    /// could not start, told with its name.
+    pub fn with_reason_of<E: std::error::Error + 'static>(e: &E, cause: ShownText) -> DecodeError {
+        DecodeError::new(DecodeFailure::of_error(e), cause)
+    }
+
+    /// Returns the failure of a decoder that panicked on the file (`catch_panic_as_error`).
+    fn decoder_crashed() -> DecodeError {
+        let cause = ShownText::untranslated("the decoder crashed on this file");
+        DecodeError::new(DecodeFailure::OfTheFile, cause)
+    }
+}
+
+impl std::fmt::Display for DecodeError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.cause.fmt(f)
+    }
+}
+
+/// A failed decode is passed on inside an `std::io::Error`, where a read refuses it, and keeps
+/// its reason there (`DecodeFailure::of_error`).
+impl std::error::Error for DecodeError {}
+
+/// Where a decode's failure is only told, its cause is what the user reads.
+impl From<DecodeError> for ShownText {
+    fn from(e: DecodeError) -> ShownText {
+        e.cause
+    }
+}
+
+impl From<std::io::Error> for DecodeError {
+    fn from(e: std::io::Error) -> DecodeError {
+        DecodeError::of_error(&e)
+    }
+}
+
+impl From<image::ImageError> for DecodeError {
+    fn from(e: image::ImageError) -> DecodeError {
+        DecodeError::of_error(&e)
+    }
+}
+
+impl From<tiff::TiffError> for DecodeError {
+    fn from(e: tiff::TiffError) -> DecodeError {
+        DecodeError::of_error(&e)
+    }
 }
 
 /// Bytes that decodes take from a shared total before they allocate, and give back after.
@@ -196,13 +300,12 @@ impl DecodeBudget {
     /// A job that has held its bytes for `HELD_TOO_LONG` without using the processor while this
     /// one waits for room is taken to be stuck, and its bytes are taken back
     /// (`BudgetState::take_back_stuck`).
-    fn take(&self, job: u64, bytes: u64, goes_first: bool) -> Result<(), ShownText> {
+    fn take(&self, job: u64, bytes: u64, goes_first: bool) -> Result<(), DecodeError> {
         if bytes > self.total {
             self.give_back(job);
-            return Err(crate::untranslated!(
-                "image too large ({size})",
-                size = human_size(bytes)
-            ));
+            let size = human_size(bytes);
+            let cause = crate::untranslated!("image too large ({size})", size);
+            return Err(DecodeError::new(DecodeFailure::TooLarge, cause));
         }
         let line = usize::from(!goes_first);
         let mut state = lock_even_if_poisoned(&self.state);
@@ -339,7 +442,7 @@ impl DecodeInput {
     /// Takes `cap` bytes of the budget for input that is about to be read, such as a program's
     /// output of at most `cap` bytes, and returns it empty. Returns an error when `cap` with
     /// what this thread holds already is more than the whole budget.
-    pub fn reserve(cap: u64) -> Result<DecodeInput, ShownText> {
+    pub fn reserve(cap: u64) -> Result<DecodeInput, DecodeError> {
         let reservation = reserve_from_budget(cap)?;
         INPUT_HOLDS.set(INPUT_HOLDS.get() + cap);
         Ok(DecodeInput {
@@ -351,9 +454,10 @@ impl DecodeInput {
 
     /// Puts `bytes` into the room reserved. Returns an error when they are more than was
     /// reserved, such as a file that grew while it was read.
-    pub fn holding(mut self, bytes: Vec<u8>) -> Result<DecodeInput, ShownText> {
+    pub fn holding(mut self, bytes: Vec<u8>) -> Result<DecodeInput, DecodeError> {
         if bytes.len() as u64 > self.reserved {
-            return Err(ShownText::untranslated(CHANGED_WHILE_READ));
+            let cause = ShownText::untranslated(CHANGED_WHILE_READ);
+            return Err(DecodeError::new(DecodeFailure::NotOfTheFile, cause));
         }
         self.bytes = bytes;
         Ok(self)
@@ -365,7 +469,7 @@ impl DecodeInput {
     /// but never more than `cap`, the most the input may grow to. Before, the doubling could
     /// take nearly twice the cap, which other decodes then waited for. Returns an error when
     /// `length` with what this thread holds already is more than the whole budget.
-    pub fn grow_to(&mut self, length: u64, cap: u64) -> Result<(), ShownText> {
+    pub fn grow_to(&mut self, length: u64, cap: u64) -> Result<(), DecodeError> {
         if length <= self.reserved {
             return Ok(());
         }
@@ -476,14 +580,14 @@ pub(crate) trait ImageBytes<'a>: Copy {
     fn image_format(self) -> std::io::Result<Option<image::ImageFormat>>;
 
     /// Decodes the image that `dec`, a decoder of these bytes, reads (`from_decoder`).
-    fn decode<D: ImageDecoder>(self, dec: D) -> Result<image::DynamicImage, ShownText>;
+    fn decode<D: ImageDecoder>(self, dec: D) -> Result<image::DynamicImage, DecodeError>;
 
     /// Calls `then` with all of the bytes, counted in the decodes' budget beside the pixels
     /// that `then` makes of them (`DecodeInput`).
     fn with_counted<T>(
         self,
-        then: impl FnOnce(&[u8]) -> Result<T, ShownText>,
-    ) -> Result<T, ShownText>;
+        then: impl FnOnce(&[u8]) -> Result<T, DecodeError>,
+    ) -> Result<T, DecodeError>;
 }
 
 impl<'a> ImageBytes<'a> for &'a Path {
@@ -513,15 +617,15 @@ impl<'a> ImageBytes<'a> for &'a Path {
         image_format(self)
     }
 
-    fn decode<D: ImageDecoder>(self, dec: D) -> Result<image::DynamicImage, ShownText> {
+    fn decode<D: ImageDecoder>(self, dec: D) -> Result<image::DynamicImage, DecodeError> {
         from_decoder(dec)
     }
 
     fn with_counted<T>(
         self,
-        then: impl FnOnce(&[u8]) -> Result<T, ShownText>,
-    ) -> Result<T, ShownText> {
-        then(&DecodeInput::read(self).map_err(|e| ShownText::of_error(&e))?)
+        then: impl FnOnce(&[u8]) -> Result<T, DecodeError>,
+    ) -> Result<T, DecodeError> {
+        then(&DecodeInput::read(self)?)
     }
 }
 
@@ -552,14 +656,14 @@ impl<'a> ImageBytes<'a> for &'a PathBuf {
         self.as_path().image_format()
     }
 
-    fn decode<D: ImageDecoder>(self, dec: D) -> Result<image::DynamicImage, ShownText> {
+    fn decode<D: ImageDecoder>(self, dec: D) -> Result<image::DynamicImage, DecodeError> {
         self.as_path().decode(dec)
     }
 
     fn with_counted<T>(
         self,
-        then: impl FnOnce(&[u8]) -> Result<T, ShownText>,
-    ) -> Result<T, ShownText> {
+        then: impl FnOnce(&[u8]) -> Result<T, DecodeError>,
+    ) -> Result<T, DecodeError> {
         self.as_path().with_counted(then)
     }
 }
@@ -592,7 +696,7 @@ impl<'a> ImageBytes<'a> for &'a Source {
         self.image_reader().map(|reader| reader.format())
     }
 
-    fn decode<D: ImageDecoder>(self, dec: D) -> Result<image::DynamicImage, ShownText> {
+    fn decode<D: ImageDecoder>(self, dec: D) -> Result<image::DynamicImage, DecodeError> {
         // The bytes lie in the source's `DecodeInput`, which the budget counts.
         is_counted_input(&self.input[..])?;
         decode_within_limits(dec)
@@ -600,8 +704,8 @@ impl<'a> ImageBytes<'a> for &'a Source {
 
     fn with_counted<T>(
         self,
-        then: impl FnOnce(&[u8]) -> Result<T, ShownText>,
-    ) -> Result<T, ShownText> {
+        then: impl FnOnce(&[u8]) -> Result<T, DecodeError>,
+    ) -> Result<T, DecodeError> {
         then(&self.input[..])
     }
 }
@@ -660,7 +764,7 @@ pub fn start_decode_job() -> DecodeJobBudget {
 /// others in line, because its input stays in memory while it waits. Behind them, the other
 /// threads could each read their input while it waited, and the input would again lie outside
 /// the budget.
-pub fn reserve_from_budget(bytes: u64) -> Result<BudgetReservation, ShownText> {
+pub fn reserve_from_budget(bytes: u64) -> Result<BudgetReservation, DecodeError> {
     let job = JOB_HOLDS.get().is_none().then(start_decode_job);
     let held = JOB_HOLDS.get().unwrap_or(0);
     let input = INPUT_HOLDS.get();
@@ -722,13 +826,19 @@ pub fn decode(
     max: [u32; 2],
     rotate: bool,
     page: usize,
-) -> Result<(Frames, [usize; 2], usize), ShownText> {
+) -> Result<(Frames, [usize; 2], usize), DecodeError> {
     let _job = start_decode_job();
     // Also for a file from a collection or the command line, which the listing did not see.
     if !crate::files::file_io::is_surely_file(path) {
         return Err(match crate::files::file_io::is_surely_there(path) {
-            true => ShownText::untranslated("not a regular file"),
-            false => ShownText::untranslated(NOT_LOOKED_AT),
+            true => DecodeError::new(
+                DecodeFailure::OfTheFile,
+                ShownText::untranslated("not a regular file"),
+            ),
+            false => DecodeError::new(
+                DecodeFailure::NotOfTheFile,
+                ShownText::untranslated(NOT_LOOKED_AT),
+            ),
         });
     }
     if let Some((frames, orig)) = animation(path, max) {
@@ -772,7 +882,7 @@ pub fn pages(path: &Path) -> usize {
 }
 
 /// Page `page` (from 1) of a multi-page TIFF with its ICC profile, or the next size of an ICO.
-pub fn page_of<'a>(file: impl ImageBytes<'a>, page: usize) -> Result<Page, ShownText> {
+pub fn page_of<'a>(file: impl ImageBytes<'a>, page: usize) -> Result<Page, DecodeError> {
     let _job = start_decode_job();
     match has_ext(file.path(), &["ico"]) {
         true => Ok((ico_size(file, page)?, None)),
@@ -792,21 +902,21 @@ pub fn load_page<'a>(
     let _job = start_decode_job();
     match page {
         0 => load_icc(file, rotate),
-        page => page_of(file, page),
+        page => Ok(page_of(file, page)?),
     }
 }
 
 /// An ICO's images, as their directory entries, in the order they are shown. The first is the
 /// one the image crate shows first (most bits per pixel, then the largest, and the last of
 /// equals), and the others follow in the same way. It reads only the directory.
-fn ico_sizes<'a>(file: impl ImageBytes<'a>) -> Result<Vec<[u8; 16]>, ShownText> {
+fn ico_sizes<'a>(file: impl ImageBytes<'a>) -> Result<Vec<[u8; 16]>, DecodeError> {
     // It reads as many entries as the count can say (1 MB at most), because the image crate
     // picks among all of them.
-    let head =
-        (file.first_bytes(6 + 16 * u64::from(u16::MAX))).map_err(|e| ShownText::of_error(&e))?;
+    let head = file.first_bytes(6 + 16 * u64::from(u16::MAX))?;
     let le16 = |b: &[u8], at: usize| u16::from_le_bytes([b[at], b[at + 1]]);
     if head.len() < 6 || le16(&head, 0) != 0 || le16(&head, 2) != 1 {
-        return Err(ShownText::untranslated("not an ICO"));
+        let cause = ShownText::untranslated("not an ICO");
+        return Err(DecodeError::new(DecodeFailure::OfTheFile, cause));
     }
     let n = (le16(&head, 4) as usize).min((head.len() - 6) / 16);
     let mut sizes: Vec<(u16, u32, usize, [u8; 16])> = (0..n)
@@ -823,28 +933,26 @@ fn ico_sizes<'a>(file: impl ImageBytes<'a>) -> Result<Vec<[u8; 16]>, ShownText> 
 
 /// Image `k` of an ICO in the order of `ico_sizes`, given to the image crate (which shows only
 /// one) as an ICO of that image alone.
-fn ico_size<'a>(file: impl ImageBytes<'a>, k: usize) -> Result<image::DynamicImage, ShownText> {
+fn ico_size<'a>(file: impl ImageBytes<'a>, k: usize) -> Result<image::DynamicImage, DecodeError> {
     use std::io::{Read, Seek};
-    let mut entry = *ico_sizes(file)?
-        .get(k)
-        .ok_or(ShownText::untranslated("no such size in the ICO"))?;
+    let mut entry = *ico_sizes(file)?.get(k).ok_or(DecodeError::new(
+        DecodeFailure::OfTheFile,
+        ShownText::untranslated("no such size in the ICO"),
+    ))?;
     let le32 =
         |e: &[u8; 16], at: usize| u32::from_le_bytes([e[at], e[at + 1], e[at + 2], e[at + 3]]);
     let (len, offset) = (le32(&entry, 8), le32(&entry, 12));
-    let mut file = file.open_reader().map_err(|e| ShownText::of_error(&e))?;
+    let mut file = file.open_reader()?;
     let most = u64::from(len).min(1 << 26);
     let input = DecodeInput::reserve(22 + most)?;
-    file.seek(std::io::SeekFrom::Start(offset.into()))
-        .map_err(|e| ShownText::of_error(&e))?;
+    file.seek(std::io::SeekFrom::Start(offset.into()))?;
     let mut one = vec![0, 0, 1, 0, 1, 0];
     entry[12..].copy_from_slice(&22u32.to_le_bytes());
     one.extend_from_slice(&entry);
     // The length is the file's word, so it reads no more than is there, and no more than
     // 64 MB, which a 256×256 image is far from.
     #[allow(clippy::disallowed_methods)] // bounded by take
-    file.take(most)
-        .read_to_end(&mut one)
-        .map_err(|e| ShownText::of_error(&e))?;
+    file.take(most).read_to_end(&mut one)?;
     from_memory(&input.holding(one)?)
 }
 
@@ -871,30 +979,28 @@ pub fn tiff_pages(path: &Path) -> usize {
 /// colour, which covers faxes and scanned documents. Grey of other kinds, as science writes
 /// it (32-bit floats of a height model or a microscope, signed or 32-bit integers), is
 /// stretched from its lowest value to its highest.
-pub fn tiff_page<'a>(file: impl ImageBytes<'a>, page: usize) -> Result<Page, ShownText> {
+pub fn tiff_page<'a>(file: impl ImageBytes<'a>, page: usize) -> Result<Page, DecodeError> {
     use image::DynamicImage as D;
     use tiff::ColorType as C;
     use tiff::decoder::DecodingResult as R;
-    let file = file.open_reader().map_err(|e| ShownText::of_error(&e))?;
-    let mut dec = tiff::decoder::Decoder::new(file).map_err(|e| ShownText::of_error(&e))?;
-    dec.seek_to_image(page)
-        .map_err(|e| ShownText::of_error(&e))?;
-    let (w, h) = dec.dimensions().map_err(|e| ShownText::of_error(&e))?;
-    let color = dec.colortype().map_err(|e| ShownText::of_error(&e))?;
+    let file = file.open_reader()?;
+    let mut dec = tiff::decoder::Decoder::new(file)?;
+    dec.seek_to_image(page)?;
+    let (w, h) = dec.dimensions()?;
+    let color = dec.colortype()?;
     // The tiff crate allocates the page whole, as its header claims, so the page must fit first.
     let bytes = u64::from(color.bit_depth()).div_ceil(8) * u64::from(color.num_samples());
     let claimed = (u64::from(w) * u64::from(h)).saturating_mul(bytes);
     if !fits_decode_limit(w, h, bytes) {
-        return Err(crate::untranslated!(
-            "image too large ({size})",
-            size = human_size(claimed)
-        ));
+        let size = human_size(claimed);
+        let cause = crate::untranslated!("image too large ({size})", size);
+        return Err(DecodeError::new(DecodeFailure::TooLarge, cause));
     }
     // The page as read and as changed into 8 bits (`unpacked`, `stretched`) are held at once.
     let _reserved = reserve_from_budget(2 * claimed)?;
     let icc = dec.get_tag_u8_vec(tiff::tags::Tag::IccProfile).ok();
     #[allow(clippy::disallowed_methods)] // the one place, after `fits_decode_limit`
-    let data = dec.read_image().map_err(|e| ShownText::of_error(&e))?;
+    let data = dec.read_image()?;
     let img = match (color, data) {
         (C::Gray(8), R::U8(v)) => image::GrayImage::from_raw(w, h, v).map(D::ImageLuma8),
         (C::GrayA(8), R::U8(v)) => image::GrayAlphaImage::from_raw(w, h, v).map(D::ImageLumaA8),
@@ -912,10 +1018,11 @@ pub fn tiff_page<'a>(file: impl ImageBytes<'a>, page: usize) -> Result<Page, Sho
         _ => None,
     };
     let img = img.ok_or_else(|| {
-        crate::tf!(
+        let cause = crate::tf!(
             "page {page} is in a colour format Glimt cannot show",
             page = page + 1
-        )
+        );
+        DecodeError::new(DecodeFailure::OfTheFile, cause)
     });
     Ok((img?, icc))
 }
@@ -1022,7 +1129,7 @@ fn animated_frames(path: &Path) -> Option<Animated> {
         true => Some(Err(ShownText::untranslated("image too large"))),
         false => reserve_from_budget(u64::from(w) * u64::from(h) * 8)
             .err()
-            .map(Err),
+            .map(|e| Err(e.cause)),
     };
     Some(match ext.as_str() {
         "gif" => {
@@ -1155,7 +1262,7 @@ pub fn each_frame(
 /// shrunk. A JPEG is decoded at a fraction, and other images whole (HEIC, AVIF and video frames
 /// at `max` from ffmpeg) and shrunk after, then turned (`shrunk_upright`), as the view does.
 /// This is the one way for thumbnails, the print and its preview.
-pub fn decode_shrunk(path: &Path, max: [u32; 2], rotate: bool) -> Result<ShrunkImage, ShownText> {
+pub fn decode_shrunk(path: &Path, max: [u32; 2], rotate: bool) -> Result<ShrunkImage, DecodeError> {
     let _job = start_decode_job();
     let (img, icc, size) = match scaled_jpeg(path, max, rotate) {
         Some(found) => found,
@@ -1228,7 +1335,7 @@ fn shrunk_upright(
     turn: Orientation,
     size: Option<[usize; 2]>,
     max: [u32; 2],
-) -> Result<(image::DynamicImage, [usize; 2]), ShownText> {
+) -> Result<(image::DynamicImage, [usize; 2]), DecodeError> {
     let quarter = is_quarter_turn(turn);
     let [w, h] = [img.width() as usize, img.height() as usize];
     let orig = size.unwrap_or(if quarter { [h, w] } else { [w, h] });
@@ -1244,7 +1351,7 @@ fn load_unturned<'a>(
     file: impl ImageBytes<'a>,
     rotate: bool,
     max: Option<[u32; 2]>,
-) -> Result<Unturned, ShownText> {
+) -> Result<Unturned, DecodeError> {
     let path = file.path();
     let upright = Orientation::NoTransforms;
     // Only ffmpeg's formats and SVG take `max`, so without them it has no use.
@@ -1271,9 +1378,8 @@ fn load_unturned<'a>(
     }
     #[cfg(feature = "jxl")]
     if has_ext(path, crate::model::listing::JXL_EXTS) {
-        let reader = file.open_reader().map_err(|e| ShownText::of_error(&e))?;
-        let mut dec =
-            jxl_oxide::integration::JxlDecoder::new(reader).map_err(|e| ShownText::of_error(&e))?;
+        let reader = file.open_reader()?;
+        let mut dec = jxl_oxide::integration::JxlDecoder::new(reader)?;
         // jxl-oxide starts with no limit on what it allocates. A lossy JPEG XL needs some 24
         // bytes a pixel while it renders, so a camera photo of 24 MP takes about 600 MB. Four
         // times a decode's limit lets such photos through and stops a render of some 90 MP or
@@ -1283,8 +1389,7 @@ fn load_unturned<'a>(
         // jxl-oxide's limit is lowered by it too.
         let mut limits = image::Limits::default();
         limits.max_alloc = Some(room_beside_input(4 * MAX_DECODE_BYTES));
-        dec.set_limits(limits)
-            .map_err(|e| ShownText::of_error(&e))?;
+        dec.set_limits(limits)?;
         // The render is taken from the budget before it starts, for the job that called this.
         let (w, h) = dec.dimensions();
         let _reserved = reserve_from_budget(jxl_render_reservation(w, h))?;
@@ -1298,8 +1403,8 @@ fn load_unturned<'a>(
     }
     // The image crate holds a JPEG's bytes while it decodes, and they count in this job beside
     // its pixels: `image_reader` counts a file's, and a `Source` is counted already.
-    let reader = file.image_reader().map_err(|e| ShownText::of_error(&e))?;
-    let dec = reader.into_decoder().map_err(|e| ShownText::of_error(&e));
+    let reader = file.image_reader()?;
+    let dec = reader.into_decoder().map_err(DecodeError::from);
     // Grey TIFFs that the image crate does not take (floats, signed) go through the tiff crate.
     let mut dec = match dec {
         Err(e) if has_ext(path, crate::model::listing::TIFF_LIKE) => {
@@ -1482,53 +1587,56 @@ pub fn fits_decode_limit(w: u32, h: u32, bytes: u64) -> bool {
 /// is given the bytes, can tell that the budget counts all of them. A RAW's preview decoded from
 /// a `Vec` that `read_limited` gave outside a decode job passed before, and later a decoder
 /// over more bytes than this thread had counted.
-pub fn from_decoder<D: ImageDecoder>(dec: D) -> Result<image::DynamicImage, ShownText> {
+pub fn from_decoder<D: ImageDecoder>(dec: D) -> Result<image::DynamicImage, DecodeError> {
     // shortcut: the reader is told by the decoder's type name, which Rust does not promise to
     // keep; `whole_reads_of_images_are_counted` fails if it changes.
     if std::any::type_name::<D>().contains("Cursor<") {
-        return Err(ShownText::untranslated(NOT_COUNTED));
+        return Err(not_counted());
     }
     decode_within_limits(dec)
 }
 
 /// Decodes the image `dec` reads, after `fits_decode_limit`, with its pixels taken from the
 /// budget. `from_decoder` and `from_memory` call it once they know where its bytes lie.
-fn decode_within_limits<D: ImageDecoder>(dec: D) -> Result<image::DynamicImage, ShownText> {
+fn decode_within_limits<D: ImageDecoder>(dec: D) -> Result<image::DynamicImage, DecodeError> {
     let (w, h) = dec.dimensions();
     if !fits_decode_limit(w, h, dec.color_type().bytes_per_pixel().into()) {
-        return Err(crate::untranslated!(
-            "image too large ({size})",
-            size = human_size(dec.total_bytes())
-        ));
+        let size = human_size(dec.total_bytes());
+        let cause = crate::untranslated!("image too large ({size})", size);
+        return Err(DecodeError::new(DecodeFailure::TooLarge, cause));
     }
     let _reserved = reserve_from_budget(dec.total_bytes())?;
     #[allow(clippy::disallowed_methods)] // the one place, after `fits_decode_limit`
-    image::DynamicImage::from_decoder(dec).map_err(|e| ShownText::of_error(&e))
+    image::DynamicImage::from_decoder(dec).map_err(DecodeError::from)
 }
 
 /// Decodes an image held in memory, of the format its bytes tell, after `fits_decode_limit`. It is
 /// the one way bytes are decoded (an added format's or ffmpeg's output, an ICO's image, a cached
 /// thumbnail). Clippy refuses the image crate's `load_from_memory`. The bytes must lie in a
 /// `DecodeInput`, so that the budget counts them (`is_counted_input`).
-pub fn from_memory(bytes: &[u8]) -> Result<image::DynamicImage, ShownText> {
+pub fn from_memory(bytes: &[u8]) -> Result<image::DynamicImage, DecodeError> {
     is_counted_input(bytes)?;
     let reader = image::ImageReader::new(std::io::Cursor::new(bytes)).with_guessed_format();
-    decode_within_limits(
-        reader
-            .map_err(|e| ShownText::of_error(&e))?
-            .into_decoder()
-            .map_err(|e| ShownText::of_error(&e))?,
-    )
+    decode_within_limits(reader?.into_decoder()?)
 }
 
 /// Returns an error unless `bytes` lie in a `DecodeInput` of this thread, whose bytes the
 /// budget counts beside the pixels made of them. The decoders of bytes ask it, so that a new
 /// way in that reads its input outside the budget fails in the tests.
-fn is_counted_input(bytes: &[u8]) -> Result<(), ShownText> {
+fn is_counted_input(bytes: &[u8]) -> Result<(), DecodeError> {
     match bytes.len() as u64 <= INPUT_HOLDS.get() {
         true => Ok(()),
-        false => Err(ShownText::untranslated(NOT_COUNTED)),
+        false => Err(not_counted()),
     }
+}
+
+/// Returns the failure of a read or a decode whose bytes the budget does not count
+/// (`NOT_COUNTED`), a fault in Glimt that says nothing about the file.
+fn not_counted() -> DecodeError {
+    DecodeError::new(
+        DecodeFailure::NotOfTheFile,
+        ShownText::untranslated(NOT_COUNTED),
+    )
 }
 
 /// Takes `bytes` that are about to be read whole from `path` from the budget, as input of this
@@ -1540,7 +1648,7 @@ fn is_counted_input(bytes: &[u8]) -> Result<(), ShownText> {
 fn count_whole_read(path: &Path, bytes: u64) -> std::io::Result<bool> {
     if JOB_HOLDS.get().is_none() {
         return match crate::model::listing::built_in_format(path) {
-            true => Err(std::io::Error::other(NOT_COUNTED)),
+            true => Err(std::io::Error::other(not_counted())),
             false => Ok(false),
         };
     }
@@ -1561,62 +1669,50 @@ pub fn decode_glimts_own_image(bytes: &'static [u8]) -> Result<image::DynamicIma
 /// Checks that Glimt can decode `path`, for Check Images. The file is decoded small, as for the
 /// list's thumbnails. A JPEG is also looked at for its end marker, which a file cut off in copying
 /// lacks, though it may still decode with grey at the bottom. Returns why not, if it cannot.
-pub fn check_decodes(path: &Path) -> Result<(), ShownText> {
-    catch_panic_as_error(|| decode(path, [64, 64], false, 0).map(drop))?;
+pub fn check_decodes(path: &Path) -> Result<(), DecodeError> {
+    catch_panic_as_decode_error(|| decode(path, [64, 64], false, 0).map(drop))?;
     if crate::model::listing::is_jpeg(path) && !is_whole_jpeg_file(path)? {
-        return Err(ShownText::untranslated("cut off: the JPEG has no end"));
+        let cause = ShownText::untranslated("cut off: the JPEG has no end");
+        return Err(DecodeError::new(DecodeFailure::OfTheFile, cause));
     }
     Ok(())
 }
 
-/// Returns what the failure of a decode of `path` with `error` says about the file. This is the
-/// one rule for it, which Check Images and the thumbnails' failure marks follow. A program
-/// that is not there may be installed later. A file that could not be read says so in the
-/// system's words, "(os error N)", which a file that is no picture never gives, and a program
-/// that read from a share that failed says it in its own words.
-pub fn failure_of(path: &Path, error: &str) -> DecodeFailure {
-    if error.contains(crate::files::external::TIMED_OUT) {
-        return DecodeFailure::TimedOut;
-    }
+/// Returns what a program that reads an image (ffmpeg, an added format) says about the file in
+/// `errors`, what it wrote on its errors when it failed. Its last line is read, which
+/// `external::last_line` tells the user. A program or a part it needs that is not there
+/// (`program_missing`) says nothing about the file, as it may be installed later, and nor does
+/// a read that failed on a share, which the program says in its own words or the system's. A
+/// size or memory it refused says the file is too large. This reads only what the program
+/// wrote, never a text of Glimt's.
+pub(crate) fn told_by_program(errors: &str) -> DecodeFailure {
+    let line = match (errors.lines().map(str::trim)).rfind(|l| !l.is_empty()) {
+        Some(line) => line,
+        None => return DecodeFailure::OfTheFile,
+    };
     let away = [
         "Input/output error",
         "Transport endpoint is not connected",
         "Host is down",
-        NOT_LOOKED_AT,
-        CHANGED_WHILE_READ,
-        NOT_COUNTED,
+        "(os error",
     ];
-    if (needs_program(path) && program_missing(error))
-        || error.contains("(os error")
-        || away.iter().any(|m| error.contains(m))
-    {
+    if program_missing(line) || away.iter().any(|m| line.contains(m)) {
         return DecodeFailure::NotOfTheFile;
     }
-    // An added format's error that it ran out of memory is told in the user's language, with
-    // the program's own words after it.
-    let added_format = crate::images::added_formats::for_path(path).is_some();
-    let too_large = ["too large", "too much memory"]
+    match ["too large", "too much memory"]
         .iter()
-        .any(|m| error.contains(m))
-        || (added_format && crate::images::added_formats::ran_out_of_memory(error));
-    match too_large {
+        .any(|m| line.contains(m))
+    {
         true => DecodeFailure::TooLarge,
         false => DecodeFailure::OfTheFile,
     }
-}
-
-/// Returns whether `path` is read by another program: ffmpeg (HEIC, AVIF, video) or an added
-/// format.
-fn needs_program(path: &Path) -> bool {
-    crate::files::external::ffmpeg_decodes(path)
-        || crate::images::added_formats::for_path(path).is_some()
 }
 
 /// Returns whether `error` says that the program, or a part it needs, was not found or may not
 /// run, not that the file is bad. A shell says it in its own words: dash and busybox write
 /// "exec: convert: not found", bash "command not found". A Python script without a module it
 /// needs, as the examples' scripts are, says "ModuleNotFoundError" on its last line.
-pub(crate) fn program_missing(error: &str) -> bool {
+fn program_missing(error: &str) -> bool {
     let missing = [
         "No such file or directory",
         "command not found",
@@ -1633,8 +1729,8 @@ pub(crate) fn program_missing(error: &str) -> bool {
 /// motion photo.
 // shortcut: reads the whole file, as Check Images does each JPEG once; read from the image
 // data's start in blocks if motion photos of hundreds of MB make it slow.
-fn is_whole_jpeg_file(path: &Path) -> Result<bool, ShownText> {
-    let data = DecodeInput::read(path).map_err(|e| ShownText::of_error(&e))?;
+fn is_whole_jpeg_file(path: &Path) -> Result<bool, DecodeError> {
+    let data = DecodeInput::read(path)?;
     Ok(crate::images::raw::is_whole_jpeg(&data))
 }
 
@@ -1673,7 +1769,16 @@ pub fn catch_panic_as_error<T>(
     work: impl FnOnce() -> Result<T, ShownText>,
 ) -> Result<T, ShownText> {
     crate::support::threads::catch_panic(work)
-        .unwrap_or_else(|| Err(ShownText::untranslated("the decoder crashed on this file")))
+        .unwrap_or_else(|| Err(DecodeError::decoder_crashed().cause))
+}
+
+/// Runs `work` as `catch_panic_as_error` does, for a decode whose failure keeps what it says
+/// about the file. A decoder that panics fails on the file (`DecodeFailure::OfTheFile`).
+pub fn catch_panic_as_decode_error<T>(
+    work: impl FnOnce() -> Result<T, DecodeError>,
+) -> Result<T, DecodeError> {
+    crate::support::threads::catch_panic(work)
+        .unwrap_or_else(|| Err(DecodeError::decoder_crashed()))
 }
 
 /// As `read_limited`, as UTF-8 text.
@@ -1701,7 +1806,11 @@ pub fn read_limited(path: impl AsRef<Path>) -> std::io::Result<Vec<u8>> {
     let counted = count_whole_read(path, length)?;
     let data = read_open_file((file, meta))?;
     if counted && data.len() as u64 > length {
-        return Err(std::io::Error::other(CHANGED_WHILE_READ));
+        let cause = ShownText::untranslated(CHANGED_WHILE_READ);
+        return Err(std::io::Error::other(DecodeError::new(
+            DecodeFailure::NotOfTheFile,
+            cause,
+        )));
     }
     Ok(data)
 }
@@ -1911,7 +2020,7 @@ fn with_format_guessed<R: std::io::BufRead + std::io::Seek>(
 }
 
 /// Scale down to fit within `max`.
-pub fn shrink(img: image::DynamicImage, max: [u32; 2]) -> Result<image::DynamicImage, ShownText> {
+pub fn shrink(img: image::DynamicImage, max: [u32; 2]) -> Result<image::DynamicImage, DecodeError> {
     if img.width() > max[0] || img.height() > max[1] {
         let scale = (max[0] as f64 / img.width() as f64).min(max[1] as f64 / img.height() as f64);
         let w = ((img.width() as f64 * scale).round() as u32).max(1);
@@ -1923,7 +2032,7 @@ pub fn shrink(img: image::DynamicImage, max: [u32; 2]) -> Result<image::DynamicI
         );
         fast_image_resize::Resizer::new()
             .resize(&img, &mut small, &opts)
-            .map_err(|e| ShownText::of_error(&e))?;
+            .map_err(|e| DecodeError::of_error(&e))?;
         return Ok(small);
     }
     Ok(img)
@@ -3137,26 +3246,56 @@ mod tests {
         std::fs::remove_dir_all(dir).unwrap();
     }
 
-    /// A failure says what it says about the file: ffmpeg not installed, a share away, a time
-    /// limit and Glimt's own size limit are not the file's fault, and a decoder's error is.
-    /// Check Images and the thumbnails' failure marks both follow this one rule.
+    /// A failure says what it says about the file by the types of its errors, never by their
+    /// words: an error of the system with a number (a share away) is not the file's fault,
+    /// also among a library's causes, a file refused for its size or a library's own limit is
+    /// too large, and a decoder's error is the file's. A program's own words are read where
+    /// they come in: one not installed, or a share that failed under it, says nothing about the
+    /// file, and its other failures are the file's. Check Images and the thumbnails' failure
+    /// marks both follow this reason.
     #[test]
     fn tells_what_a_failure_says_about_the_file() {
-        use super::DecodeFailure::{NotOfTheFile, OfTheFile, TimedOut, TooLarge};
-        use std::path::Path;
-        let (heic, jpg) = (Path::new("/a.heic"), Path::new("/a.jpg"));
-        let missing = "video, HEIC and AVIF need ffmpeg: No such file or directory (os error 2)";
-        assert_eq!(super::failure_of(heic, missing), NotOfTheFile);
-        let away = std::io::Error::from_raw_os_error(5).to_string();
-        assert_eq!(super::failure_of(jpg, &away), NotOfTheFile);
-        assert_eq!(super::failure_of(jpg, super::NOT_LOOKED_AT), NotOfTheFile);
-        let slow = format!("ffmpeg {}", crate::files::external::TIMED_OUT);
-        assert_eq!(super::failure_of(heic, &slow), TimedOut);
-        assert_eq!(super::failure_of(jpg, "image too large (1.1 GB)"), TooLarge);
-        let bad = "Format error decoding Jpeg: invalid marker";
-        assert_eq!(super::failure_of(jpg, bad), OfTheFile);
+        use super::DecodeFailure::{NotOfTheFile, OfTheFile, TooLarge};
+        use super::{DecodeError, told_by_program};
+        use image::error::{DecodingError, ImageFormatHint, LimitError, LimitErrorKind};
+        let why = |e: std::io::Error| DecodeError::from(e).why;
+        assert_eq!(why(std::io::Error::from_raw_os_error(5)), NotOfTheFile);
+        assert_eq!(why(super::file_too_large()), TooLarge);
+        assert_eq!(why(std::io::ErrorKind::UnexpectedEof.into()), OfTheFile);
+        // A failed decode passed on inside an I/O error keeps its reason.
+        assert_eq!(
+            why(std::io::Error::other(super::not_counted())),
+            NotOfTheFile
+        );
+        let image_why = |e: image::ImageError| DecodeError::from(e).why;
+        let limit = LimitError::from_kind(LimitErrorKind::InsufficientMemory);
+        assert_eq!(image_why(image::ImageError::Limits(limit)), TooLarge);
+        let away = std::io::Error::from_raw_os_error(5);
+        assert_eq!(image_why(image::ImageError::IoError(away)), NotOfTheFile);
+        // jxl-oxide hands on a failed read among the causes of a decoding error.
+        let away = std::io::Error::from_raw_os_error(5);
+        let read_failed = DecodingError::new(ImageFormatHint::Unknown, away);
+        assert_eq!(
+            image_why(image::ImageError::Decoding(read_failed)),
+            NotOfTheFile
+        );
+        let bad = DecodingError::new(ImageFormatHint::Unknown, "invalid marker");
+        assert_eq!(image_why(image::ImageError::Decoding(bad)), OfTheFile);
+        assert_eq!(
+            DecodeError::from(tiff::TiffError::LimitsExceeded).why,
+            TooLarge
+        );
+        assert_eq!(
+            told_by_program("sh: 1: exec: convert: not found"),
+            NotOfTheFile
+        );
+        assert_eq!(
+            told_by_program("x\n/a.mp4: Input/output error\n"),
+            NotOfTheFile
+        );
         let invalid = "Invalid data found when processing input";
-        assert_eq!(super::failure_of(heic, invalid), OfTheFile);
+        assert_eq!(told_by_program(invalid), OfTheFile);
+        assert_eq!(told_by_program(""), OfTheFile);
     }
 
     /// A file whose look failed, as on a share that dropped for a moment, fails to decode with
@@ -3172,8 +3311,7 @@ mod tests {
         lock_even_if_poisoned(looks_fail).push(file.clone());
         let why = super::check_decodes(&file).unwrap_err();
         lock_even_if_poisoned(looks_fail).retain(|p| *p != file);
-        let failure = super::failure_of(&file, &why);
-        assert_eq!(failure, super::DecodeFailure::NotOfTheFile);
+        assert_eq!(why.why, super::DecodeFailure::NotOfTheFile);
         assert_eq!(super::check_decodes(&file), Ok(()));
         std::fs::remove_dir_all(dir).unwrap();
     }
@@ -3355,8 +3493,11 @@ mod tests {
         // Each error must be the size refused. A header with no pixels after it fails in the
         // decoder too, for the missing data, so an error alone would pass without
         // `fits_decode_limit`.
-        let refused =
-            |e: Option<super::ShownText>| e.is_some_and(|e| e.starts_with("image too large"));
+        let refused = |e: Option<super::DecodeError>| {
+            e.is_some_and(|e| {
+                e.why == super::DecodeFailure::TooLarge && e.cause.starts_with("image too large")
+            })
+        };
         assert!(refused(
             super::decode(&file, [16384, 16384], false, 0).err()
         ));

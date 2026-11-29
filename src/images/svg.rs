@@ -3,7 +3,8 @@
 //! in a child process of Glimt's own program, which has a limit of memory and time, because
 //! what resvg allocates and how long it takes are set by the file, not by Glimt.
 
-use crate::images::decode::{DECODE_BUDGET, read_limited};
+use crate::files::external::Ended;
+use crate::images::decode::{DECODE_BUDGET, DecodeError, DecodeFailure, read_limited};
 use crate::support::format::ShownText;
 use crate::support::threads::lock_even_if_poisoned;
 use crate::support::threads::{self, Busy};
@@ -48,8 +49,12 @@ const LONGEST_SIDE: u32 = 8192;
 /// The mark in front of the picture on a drawing child's output.
 const PICTURE_MARK: &[u8] = b"GLIMT-SVG-PICTURE";
 
-/// The mark in front of the reason on a drawing child's output, when it has no picture.
+/// The mark in front of the reason on a drawing child's output, when it has no picture. The
+/// digit of what the reason says about the file (`digit_of_reason`) follows it, then the cause.
 const ERROR_MARK: &[u8] = b"GLIMT-SVG-ERROR";
+
+/// The mark a drawing child writes on its errors when its limit of processor time ends it.
+const OUT_OF_TIME_MARK: &str = "GLIMT-SVG-OUT-OF-TIME";
 
 /// The arguments a drawing child is started with, besides `DRAW_SVG`. Glimt's own program needs
 /// none. In the tests, the program is the test binary, and these make it run only the test
@@ -187,16 +192,17 @@ fn entities_too_large(data: &[u8]) -> bool {
 }
 
 /// Gzipped `data` unpacked, or an error once it would be larger than `limit` bytes.
-fn gunzip(data: &[u8], limit: u64) -> Result<Vec<u8>, ShownText> {
+fn gunzip(data: &[u8], limit: u64) -> Result<Vec<u8>, DecodeError> {
     use std::io::Read;
     let mut out = Vec::new();
     let mut reader = flate2::read::GzDecoder::new(data).take(limit + 1);
     #[allow(clippy::disallowed_methods)] // bounded by take
-    reader
-        .read_to_end(&mut out)
-        .map_err(|e| ShownText::of_error(&e))?;
+    reader.read_to_end(&mut out)?;
     match out.len() as u64 > limit {
-        true => Err(ShownText::untranslated("SVG too large once unpacked")),
+        true => Err(DecodeError::new(
+            DecodeFailure::TooLarge,
+            ShownText::untranslated("SVG too large once unpacked"),
+        )),
         false => Ok(out),
     }
 }
@@ -208,7 +214,7 @@ fn gunzip(data: &[u8], limit: u64) -> Result<Vec<u8>, ShownText> {
 pub fn load(
     path: &Path,
     max: Option<[u32; 2]>,
-) -> Result<(image::DynamicImage, Option<[usize; 2]>), ShownText> {
+) -> Result<(image::DynamicImage, Option<[usize; 2]>), DecodeError> {
     draw_in_child(path, max, crate::files::external::PROGRAM_TIME_LIMIT)
 }
 
@@ -219,7 +225,7 @@ fn draw_in_child(
     path: &Path,
     max: Option<[u32; 2]>,
     limit: std::time::Duration,
-) -> Result<(image::DynamicImage, Option<[usize; 2]>), ShownText> {
+) -> Result<(image::DynamicImage, Option<[usize; 2]>), DecodeError> {
     let picture = largest_picture(max);
     // What the child may take, and the picture as read here, count against the decodes'
     // shared budget while it draws.
@@ -235,7 +241,7 @@ fn draw_in_child_outside_budget(
     max: Option<[u32; 2]>,
     limit: std::time::Duration,
     fonts: &'static [u8],
-) -> Result<(image::DynamicImage, Option<[usize; 2]>), ShownText> {
+) -> Result<(image::DynamicImage, Option<[usize; 2]>), DecodeError> {
     use std::io::Write;
     let picture = largest_picture(max);
     let mut command = crate::files::external::stoppable_command("/proc/self/exe");
@@ -246,7 +252,7 @@ fn draw_in_child_outside_budget(
     }
     let mut child = command
         .spawn()
-        .map_err(|e| crate::untranslated!("SVG: {e}", e))?;
+        .map_err(|e| DecodeError::with_reason_of(&e, crate::untranslated!("SVG: {e}", e)))?;
     // The fonts are written from a thread of their own, so a child that stops reading them
     // cannot hold this one before the time limit starts.
     if let Some(mut input) = child.stdin.take() {
@@ -255,11 +261,13 @@ fn draw_in_child_outside_budget(
             move || input.write_all(fonts),
         );
     }
-    let (out, errors, _) = crate::files::external::output_of(&mut child, picture + 4096, limit);
-    read_child_answer(
-        out.ok_or(ShownText::untranslated("SVG too large"))?,
-        &errors,
-    )
+    let (out, errors, ended) =
+        crate::files::external::counted_output_of(&mut child, picture + 4096, limit, |_| true);
+    let out = out.ok_or(DecodeError::new(
+        DecodeFailure::TooLarge,
+        ShownText::untranslated("SVG too large"),
+    ))?;
+    read_child_answer(out, &errors, ended)
 }
 
 /// Returns the system's fonts as `font_list` writes them, read once for every drawing child.
@@ -386,36 +394,60 @@ fn child_memory(max: Option<[u32; 2]>) -> u64 {
 }
 
 /// Returns the picture that a drawing child wrote on its output `out`, with its own size, or
-/// the reason the child gave. When it wrote neither, returns why it ended, from its `errors`.
-/// The marks are looked for in the first 4 KB, because in the tests the child's output starts
-/// with what the test binary itself says.
+/// the reason the child gave. When it wrote neither, returns why it ended: as `ended` says,
+/// or as it wrote on its `errors`. The marks are looked for in the first 4 KB, because in the
+/// tests the child's output starts with what the test binary itself says.
 fn read_child_answer(
     mut out: Vec<u8>,
     errors: &str,
-) -> Result<(image::DynamicImage, Option<[usize; 2]>), ShownText> {
+    ended: Ended,
+) -> Result<(image::DynamicImage, Option<[usize; 2]>), DecodeError> {
     let head = &out[..out.len().min(4096)];
     let find = |mark: &[u8]| head.windows(mark.len()).position(|w| w == mark);
     if let Some(at) = find(ERROR_MARK) {
         let text = &out[at + ERROR_MARK.len()..];
         let end = text.iter().position(|&b| b == b'\n').unwrap_or(text.len());
-        return Err(ShownText::of_message(&String::from_utf8_lossy(
-            &text[..end],
-        )));
+        let reasons = [
+            DecodeFailure::OfTheFile,
+            DecodeFailure::TooLarge,
+            DecodeFailure::TimedOut,
+            DecodeFailure::NotOfTheFile,
+        ];
+        let digit = reasons
+            .into_iter()
+            .find(|why| text.first() == Some(&digit_of_reason(*why)));
+        let (why, cause) = match digit {
+            Some(why) => (why, &text[1..end]),
+            // A reason cut short is the file's, as the child's other failures are.
+            None => (DecodeFailure::OfTheFile, &text[..end]),
+        };
+        let cause = ShownText::of_message(&String::from_utf8_lossy(cause));
+        return Err(DecodeError::new(why, cause));
     }
     let Some(at) = find(PICTURE_MARK) else {
-        use crate::files::external::TIMED_OUT;
-        return Err(match errors {
-            e if e.contains(TIMED_OUT) => crate::untranslated!(
+        let timed_out = || {
+            let cause = crate::untranslated!(
                 "drawing the SVG {timed_out}",
-                timed_out = ShownText::untranslated(TIMED_OUT)
-            ),
+                timed_out = ShownText::untranslated(crate::files::external::TIMED_OUT)
+            );
+            DecodeError::new(DecodeFailure::TimedOut, cause)
+        };
+        return Err(match (ended, errors) {
+            (Ended::TimedOut, _) => timed_out(),
+            (Ended::Well | Ended::Failed, e) if e.contains(OUT_OF_TIME_MARK) => timed_out(),
             // These are Rust's own words when an allocation fails, here past the limit.
-            e if e.contains("memory allocation of") => {
-                ShownText::untranslated("SVG needs too much memory to draw")
+            (Ended::Well | Ended::Failed, e) if e.contains("memory allocation of") => {
+                DecodeError::new(
+                    DecodeFailure::TooLarge,
+                    ShownText::untranslated("SVG needs too much memory to draw"),
+                )
             }
-            e => crate::files::external::last_line(
-                e,
-                ShownText::untranslated("SVG could not be drawn"),
+            (Ended::Well | Ended::Failed, e) => DecodeError::new(
+                DecodeFailure::OfTheFile,
+                crate::files::external::last_line(
+                    e,
+                    ShownText::untranslated("SVG could not be drawn"),
+                ),
             ),
         });
     };
@@ -424,15 +456,18 @@ fn read_child_answer(
         let bytes = out.get(start + 4 * k..start + 4 * k + 4)?;
         Some(u32::from_le_bytes(bytes.try_into().ok()?))
     };
+    let cut_short = || {
+        let cause = ShownText::untranslated("SVG cut short");
+        DecodeError::new(DecodeFailure::OfTheFile, cause)
+    };
     let (Some(w), Some(h), Some(own_w), Some(own_h)) = (number(0), number(1), number(2), number(3))
     else {
-        return Err(ShownText::untranslated("SVG cut short"));
+        return Err(cut_short());
     };
     // The picture's bytes are moved to the front of what was read, not copied.
     out.drain(..start + 16);
     out.truncate(w as usize * h as usize * 4);
-    let img =
-        image::RgbaImage::from_raw(w, h, out).ok_or(ShownText::untranslated("SVG cut short"))?;
+    let img = image::RgbaImage::from_raw(w, h, out).ok_or_else(cut_short)?;
     let own = (own_w > 0).then_some([own_w as usize, own_h as usize]);
     Ok((img.into(), own))
 }
@@ -461,7 +496,11 @@ pub fn draw_for_parent(path: &std::ffi::OsStr) -> i32 {
                 .and_then(|()| out.write_all(&numbers.concat()))
                 .and_then(|()| out.write_all(img.as_raw()))
         }
-        Err(e) => writeln!(out, "{}{e}", String::from_utf8_lossy(ERROR_MARK)),
+        Err(e) => {
+            let mark = String::from_utf8_lossy(ERROR_MARK);
+            let digit = char::from(digit_of_reason(e.why));
+            writeln!(out, "{mark}{digit}{}", e.cause)
+        }
     };
     i32::from(written.and_then(|()| out.flush()).is_err())
 }
@@ -498,10 +537,10 @@ fn limit_this_process(bytes: u64) {
     }
 }
 
-/// Ends a drawing child that reached its limit of processor time, with the words the parent
-/// reads as a time limit (`TIMED_OUT`) on its errors.
+/// Ends a drawing child that reached its limit of processor time, with the mark the parent
+/// reads as a time limit (`OUT_OF_TIME_MARK`) on its errors.
 extern "C" fn on_processor_time_limit(_signal: libc::c_int) {
-    let text = crate::files::external::TIMED_OUT.as_bytes();
+    let text = OUT_OF_TIME_MARK.as_bytes();
     #[allow(unsafe_code)]
     // SAFETY: write and _exit are safe in a signal handler, and the text is static.
     unsafe {
@@ -516,25 +555,25 @@ fn draw(
     path: &Path,
     max: Option<[u32; 2]>,
     font_list: &[u8],
-) -> Result<(image::RgbaImage, Option<[usize; 2]>), ShownText> {
+) -> Result<(image::RgbaImage, Option<[usize; 2]>), DecodeError> {
     use resvg::{tiny_skia, usvg};
     // The SVG and the pictures it takes are read whole as a decode reads its file, which the
     // child's own budget counts. The parent counted the child's memory in its budget before.
     let _job = crate::images::decode::start_decode_job();
-    let mut data = read_limited(path).map_err(|e| ShownText::of_error(&e))?;
+    let mut data = read_limited(path)?;
     // usvg unpacks a .svgz without a limit, and 10 MB of zeros would be 10 GB.
     if data.starts_with(&[0x1f, 0x8b]) {
         data = gunzip(&data, 64 << 20)?;
         // A file gzipped twice is refused, because usvg would unpack the inner one without a
         // limit.
         if data.starts_with(&[0x1f, 0x8b]) {
-            return Err(ShownText::untranslated("SVG gzipped twice"));
+            let cause = ShownText::untranslated("SVG gzipped twice");
+            return Err(DecodeError::new(DecodeFailure::OfTheFile, cause));
         }
     }
     if entities_too_large(&data) {
-        return Err(ShownText::untranslated(
-            "SVG whose entities would grow too large",
-        ));
+        let cause = ShownText::untranslated("SVG whose entities would grow too large");
+        return Err(DecodeError::new(DecodeFailure::TooLarge, cause));
     }
     // The fonts come from the parent's list, which it read once. A font file is read only when
     // text is drawn with it.
@@ -550,7 +589,7 @@ fn draw(
         image_href_resolver: svg_images(),
         ..usvg::Options::default()
     };
-    let tree = usvg::Tree::from_data(&data, &options).map_err(|e| ShownText::of_error(&e))?;
+    let tree = usvg::Tree::from_data(&data, &options).map_err(|e| DecodeError::of_error(&e))?;
     let size = tree.size();
     // The longer side has at most `LONGEST_SIDE` pixels, because the pixmap is 4 bytes per
     // pixel (60000×60000 would be 14 GB).
@@ -570,8 +609,10 @@ fn draw(
         (size.width() * scale).ceil() as u32,
         (size.height() * scale).ceil() as u32,
     );
-    let mut pixmap = tiny_skia::Pixmap::new(w.max(1), h.max(1))
-        .ok_or(ShownText::untranslated("SVG too large"))?;
+    let mut pixmap = tiny_skia::Pixmap::new(w.max(1), h.max(1)).ok_or(DecodeError::new(
+        DecodeFailure::TooLarge,
+        ShownText::untranslated("SVG too large"),
+    ))?;
     resvg::render(
         &tree,
         tiny_skia::Transform::from_scale(scale, scale),
@@ -588,9 +629,22 @@ fn draw(
             }
         }
     }
-    let img = image::RgbaImage::from_raw(w.max(1), h.max(1), rgba)
-        .ok_or(ShownText::untranslated("SVG size mismatch"))?;
+    let img = image::RgbaImage::from_raw(w.max(1), h.max(1), rgba).ok_or(DecodeError::new(
+        DecodeFailure::OfTheFile,
+        ShownText::untranslated("SVG size mismatch"),
+    ))?;
     Ok((img, own_size))
+}
+
+/// Returns the digit by which a drawing child tells its parent what the reason it has no
+/// picture says about the file, after `ERROR_MARK`.
+fn digit_of_reason(why: DecodeFailure) -> u8 {
+    match why {
+        DecodeFailure::OfTheFile => b'0',
+        DecodeFailure::TooLarge => b'1',
+        DecodeFailure::TimedOut => b'2',
+        DecodeFailure::NotOfTheFile => b'3',
+    }
 }
 
 #[cfg(test)]
@@ -643,8 +697,8 @@ mod tests {
             std::fs::write(&file, text).unwrap();
             let started = Instant::now();
             let why = super::draw_in_child(&file, Some([1920, 1080]), limit).unwrap_err();
-            let ended = why == "SVG needs too much memory to draw"
-                || why.contains(crate::files::external::TIMED_OUT);
+            let ended = why.cause == "SVG needs too much memory to draw"
+                || why.why == crate::images::decode::DecodeFailure::TimedOut;
             assert!(ended, "{name}: {why}");
             assert!(
                 started.elapsed() < 2 * limit,
@@ -658,7 +712,8 @@ mod tests {
         let file = dir.join("repeated.svg");
         let why = super::draw_in_child(&file, Some([1920, 1080]), Duration::from_secs(120));
         let why = why.unwrap_err();
-        assert!(why.contains(crate::files::external::TIMED_OUT), "{why}");
+        let timed_out = crate::images::decode::DecodeFailure::TimedOut;
+        assert_eq!(why.why, timed_out, "{why}");
         assert!(started.elapsed() < Duration::from_secs(60));
         // Red at a quarter of its strength, through two groups at half opacity.
         let few = svg("<g opacity=\"0.5\"><g opacity=\"0.5\">\
@@ -778,29 +833,42 @@ mod tests {
     }
 
     /// What a drawing child wrote is read as its picture, its reason or its end, also after
-    /// other text in front, and a picture cut short is an error rather than a wrong image.
+    /// other text in front, and a picture cut short is an error rather than a wrong image. The
+    /// reason keeps what it says about the file, which the child tells by a digit and never by
+    /// its words.
     #[test]
     fn reads_what_a_drawing_child_wrote() {
+        use super::Ended::{Failed, TimedOut, Well};
+        use crate::images::decode::DecodeFailure;
         let mut out = b"running 1 test\n".to_vec();
         out.extend(super::PICTURE_MARK);
         for n in [2u32, 1, 0, 0] {
             out.extend(n.to_le_bytes());
         }
         out.extend([1, 2, 3, 4, 5, 6, 7, 8, 9]);
-        let (img, own) = super::read_child_answer(out.clone(), "").unwrap();
+        let (img, own) = super::read_child_answer(out.clone(), "", Well).unwrap();
         assert_eq!(img.to_rgba8().into_raw(), [1, 2, 3, 4, 5, 6, 7, 8]);
         assert_eq!(own, None);
         out.truncate(out.len() - 2);
-        assert!(super::read_child_answer(out, "").is_err());
-        let mut out = super::ERROR_MARK.to_vec();
-        out.extend(b"SVG gzipped twice\n");
-        assert_eq!(
-            super::read_child_answer(out, "").unwrap_err(),
-            "SVG gzipped twice"
-        );
-        let timed_out = format!("x\n{}", crate::files::external::TIMED_OUT);
-        let why = super::read_child_answer(Vec::new(), &timed_out).unwrap_err();
-        assert!(why.contains(crate::files::external::TIMED_OUT), "{why}");
+        assert!(super::read_child_answer(out, "", Well).is_err());
+        for (digit, why) in [
+            (b'0', DecodeFailure::OfTheFile),
+            (b'1', DecodeFailure::TooLarge),
+        ] {
+            let mut out = super::ERROR_MARK.to_vec();
+            out.push(digit);
+            out.extend(b"SVG gzipped twice\n");
+            let error = super::read_child_answer(out, "", Failed).unwrap_err();
+            assert_eq!(
+                (error.why, error.cause.as_str()),
+                (why, "SVG gzipped twice")
+            );
+        }
+        let out_of_time = format!("x\n{}", super::OUT_OF_TIME_MARK);
+        let why = super::read_child_answer(Vec::new(), &out_of_time, Failed).unwrap_err();
+        assert_eq!(why.why, DecodeFailure::TimedOut, "{why}");
+        let why = super::read_child_answer(Vec::new(), "x", TimedOut).unwrap_err();
+        assert_eq!(why.why, DecodeFailure::TimedOut, "{why}");
     }
 
     /// A .svgz is unpacked only up to the limit, so a few KB of gzipped zeros cannot take
@@ -820,7 +888,7 @@ mod tests {
         let file = std::env::temp_dir().join(format!("glimt-twice-{}.svgz", std::process::id()));
         std::fs::write(&file, twice.finish().unwrap()).unwrap();
         assert_eq!(
-            super::load(&file, None).err().as_deref(),
+            super::load(&file, None).err().map(|e| e.cause).as_deref(),
             Some("SVG gzipped twice")
         );
         std::fs::remove_file(file).unwrap();
@@ -937,7 +1005,8 @@ mod tests {
         // The check refuses it, before usvg does. It is not refused by usvg after expanding it,
         // nor by a timing that a busy machine running every test at once can miss.
         let why = super::load(&file, None).err().unwrap();
-        assert_eq!(why, "SVG whose entities would grow too large");
+        assert_eq!(why.cause, "SVG whose entities would grow too large");
+        assert_eq!(why.why, crate::images::decode::DecodeFailure::TooLarge);
         let fine = "<?xml version=\"1.0\"?><!DOCTYPE svg [<!ENTITY ns \"http://www.w3.org/2000/svg\">]>\
                     <svg xmlns=\"&ns;\" width=\"10\" height=\"10\"><desc>a &amp; b</desc></svg>";
         let file = dir.join("fine.svg");

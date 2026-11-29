@@ -83,7 +83,7 @@ fn thumbnail_in(
     // A JPEG at 1/8 while decoding: under 1 MB for a 12 MP photo instead of 38. A decoder that
     // panics on the file fails here, inside, so the failure is marked like any other and the
     // file is not decoded again at every visit.
-    let made = crate::images::decode::catch_panic_as_error(|| {
+    let made = crate::images::decode::catch_panic_as_decode_error(|| {
         let (img, icc, _) = crate::images::decode::decode_shrunk(path, [size, size], rotate)?;
         Ok(crate::images::colour::to_srgb(img, icc.as_deref()).into_rgba8())
     });
@@ -101,7 +101,7 @@ fn thumbnail_in(
             Ok(img) if rotate => drop(write_thumbnail(file, img, &uri, stamp)),
             Ok(_) => {}
             // Not told: the failure mark is made again next time, as the thumbnail above is.
-            Err(e) if should_mark_failed(path, e) => drop(write_thumbnail(
+            Err(e) if should_mark_failed(path, e.why) => drop(write_thumbnail(
                 failed,
                 &image::RgbaImage::new(1, 1),
                 &uri,
@@ -110,7 +110,7 @@ fn thumbnail_in(
             Err(_) => {}
         }
     }
-    made
+    made.map_err(ShownText::from)
 }
 
 /// `<cache>/normal/<md5 of the URI>.png`
@@ -352,21 +352,21 @@ pub(crate) fn md5(data: &[u8]) -> [u8; 16] {
     out
 }
 
-/// Returns whether a file that gave `error` is marked as having no thumbnail. Not when ffmpeg or an
-/// added format is not there: it may be installed later; nor when the file could not be read
-/// (a share or a stick away for a moment): the system's errors say "(os error N)", a file that
-/// is no picture does not. A program that read from such a share says so in its own words, and
-/// is not marked either. Others are marked, or tried again on every visit (2,000 TypeScript
-/// sources named .ts, which are video endings too, would start ffmpeg 4,000 times).
+/// Returns whether a file whose decode failed for `why` is marked as having no thumbnail. Not
+/// when the failure says nothing about the file: ffmpeg or an added format not there, which may
+/// be installed later, or a file that could not be read (a share or a stick away for a
+/// moment). Others are marked, or tried again on every visit (2,000 TypeScript sources named
+/// .ts, which are video endings too, would start ffmpeg 4,000 times).
 ///
 /// A file whose program was ended by the time limit is marked the second time only, because the
 /// first time may have been a share that woke slowly. A file made to stall the program would
 /// otherwise cost a worker the whole limit at every visit.
-/// What a failure says about the file is told by `decode::failure_of`, the rule that Check
-/// Images follows too. A file larger than Glimt decodes is marked, as it fails again.
-fn should_mark_failed(path: &Path, error: &str) -> bool {
+/// What a failure says about the file is set where the decode failed (`decode::DecodeError`),
+/// the reason Check Images follows too. A file larger than Glimt decodes is marked, as it
+/// fails again.
+fn should_mark_failed(path: &Path, why: crate::images::decode::DecodeFailure) -> bool {
     use crate::images::decode::DecodeFailure;
-    match crate::images::decode::failure_of(path, error) {
+    match why {
         DecodeFailure::OfTheFile | DecodeFailure::TooLarge => true,
         DecodeFailure::TimedOut => {
             let mut timed_out = lock_even_if_poisoned(&TIMED_OUT_ONCE);
@@ -448,26 +448,18 @@ mod tests {
     /// ffmpeg not installed is no reason to give up on a file; ffmpeg failing on it is.
     #[test]
     fn tells_a_missing_program_from_a_bad_file() {
-        // A photo whose share went away for a moment is tried again; a broken one is not.
+        use crate::images::decode::DecodeFailure::{NotOfTheFile, OfTheFile, TimedOut, TooLarge};
+        // A photo whose share went away for a moment, or whose program is not there, is tried
+        // again; a broken one is not, nor one larger than Glimt decodes.
         let jpg = std::path::Path::new("/a.jpg");
-        let away = std::io::Error::from_raw_os_error(5).to_string();
-        assert!(!super::should_mark_failed(jpg, &away));
-        // So is a video whose program said the share failed.
-        let mp4 = std::path::Path::new("/a.mp4");
-        assert!(!super::should_mark_failed(
-            mp4,
-            "/a.mp4: Input/output error"
-        ));
+        assert!(!super::should_mark_failed(jpg, NotOfTheFile));
+        assert!(super::should_mark_failed(jpg, OfTheFile));
+        assert!(super::should_mark_failed(jpg, TooLarge));
         // One that ran out of time is tried once more, as a share may have woken slowly, and
         // marked when it runs out of time again.
         let slow = std::path::Path::new("/glimt-test-timed-out-twice.mp4");
-        let timed_out = crate::files::external::TIMED_OUT;
-        assert!(!super::should_mark_failed(slow, timed_out));
-        assert!(super::should_mark_failed(slow, timed_out));
-        assert!(super::should_mark_failed(
-            jpg,
-            "Format error decoding Jpeg: invalid marker"
-        ));
+        assert!(!super::should_mark_failed(slow, TimedOut));
+        assert!(super::should_mark_failed(slow, TimedOut));
     }
 
     /// Thumbnails broken in thousands of ways, as the shared cache may hold them: their source

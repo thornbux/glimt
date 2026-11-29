@@ -2,7 +2,7 @@
 //! and those that could not be checked.
 
 use crate::files::file_io::{FileFingerprint, fingerprint_of_file_read, same_fingerprint};
-use crate::images::decode::DecodeFailure;
+use crate::images::decode::{DecodeError, DecodeFailure};
 use crate::support::format::{ShownText, count, escaped_name, thousands};
 use crate::support::lang::tr;
 use crate::support::threads::{self, Busy};
@@ -23,9 +23,9 @@ pub(crate) struct ImageCheck {
     working: Arc<AtomicUsize>,
     stop: Arc<std::sync::atomic::AtomicBool>,
     total: usize,
-    /// Each file that failed: its name in the list, why, whether that is the file's fault, and
-    /// its fingerprint, taken before it was read.
-    found_rx: Receiving<(OsString, ShownText, bool, Option<FileFingerprint>)>,
+    /// Each file that failed: its name in the list, why, and its fingerprint, taken before it
+    /// was read.
+    found_rx: Receiving<(OsString, DecodeError, Option<FileFingerprint>)>,
     /// The broken ones found: (name in the list, why, fingerprint before it was read).
     broken: Vec<(OsString, ShownText, Option<FileFingerprint>)>,
     /// The broken files that are still as the check read them, which Select Them selects once
@@ -184,8 +184,7 @@ impl crate::App {
                     };
                     let read_as = fingerprint_of_file_read(path);
                     if let Err(why) = decode::check_decodes(path) {
-                        let is_broken = decode::failure_of(path, &why) == DecodeFailure::OfTheFile;
-                        let _ = tx.send((name.clone(), why, is_broken, read_as));
+                        let _ = tx.send((name.clone(), why, read_as));
                     }
                     done.fetch_add(1, Ordering::Relaxed);
                 }
@@ -196,15 +195,19 @@ impl crate::App {
     }
 
     /// Takes the failures that the check's threads found: a broken file is listed and marked
-    /// in the file list, and one that could not be checked is only listed.
+    /// in the file list, and one that could not be checked is only listed. A file too large
+    /// for Glimt may be a good image, and a time limit or a failure that says nothing about
+    /// the file says nothing of its being broken.
     fn take_found(&mut self, check: &mut ImageCheck) {
-        while let Took::Answer((name, why, is_broken, read_as)) = check.found_rx.next() {
-            match is_broken {
-                true => {
+        while let Took::Answer((name, why, read_as)) = check.found_rx.next() {
+            match why.why {
+                DecodeFailure::OfTheFile => {
                     self.broken_files.insert(name.clone());
-                    check.broken.push((name, why, read_as));
+                    check.broken.push((name, why.cause, read_as));
                 }
-                false => check.unchecked.push((name, why)),
+                DecodeFailure::TooLarge | DecodeFailure::TimedOut | DecodeFailure::NotOfTheFile => {
+                    check.unchecked.push((name, why.cause))
+                }
             }
         }
     }
