@@ -4274,3 +4274,18 @@ msgstr "{program} falhou ou não terminou a tempo"
 #, fuzzy
 msgid "A job that Glimt stopped during holds these files until a later start can finish it"
 msgstr "Uma tarefa durante a qual o Glimt parou retém estes arquivos até que uma inicialização posterior possa concluí-la"
+
+#: src/images/decode.rs
+#, fuzzy
+msgid "image too large ({size})"
+msgstr "imagem grande demais ({size})"
+
+#: src/images/added_formats.rs
+#, fuzzy
+msgid "{name}: image too large"
+msgstr "{name}: imagem grande demais"
+
+#: src/images/svg.rs
+#, fuzzy
+msgid "drawing the SVG did not end in time"
+msgstr "o desenho do SVG não terminou a tempo"

@@ -310,6 +310,12 @@ pub(crate) const MANUAL: &[(&str, &str)] = &[
          files by hand. Nothing is renamed or deleted then. A new name that starts with a dot, \
          of a file or a folder, is refused unless View → Show Hidden Files is on, as the list \
          would hide it.\n\n\
+         When Glimt was stopped in the middle of a Move, a delete or another job on files (a \
+         crash, kill -9, a power cut), the next start puts it right: the marks and stars follow \
+         the files moved and are forgotten for those deleted, and those files wait until it has. \
+         When it cannot finish one, because it cannot tell that the card the job worked on is the \
+         one there now, it keeps the job for a later start, says so, and refuses to change those \
+         files until then; keywords, comments and alt text are still written.\n\n\
          File → Open Recent has the last ten folders and collections opened, in every window; \
          Clear Recent there empties it, and Preferences can keep none at all.\n\n\
          File → Open With (also in the right-click menu) opens them in another application, such \
@@ -339,7 +345,7 @@ pub(crate) const MANUAL: &[(&str, &str)] = &[
          and date:2024.. leave one end open. The day is the EXIF date original as the camera \
          wrote it, or for a file without one its modification time in the computer's local time. \
          A date has no spaces, so the words after it search the names (date:2024 beach).\n\n\
-         The .* button beside the field (or the setting in Preferences → File List) makes the \
+         The .* button beside the field (or the setting in Preferences → File list) makes the \
          field a regular expression always, from the first letter and in list order, as Geeqie's \
          file filter; Case beside it then tells upper and lower case apart. Plain words then find \
          the names that contain them, but . ( ) [ ] + * ? | ^ $ and \\ have their meaning in a \

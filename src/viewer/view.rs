@@ -2441,7 +2441,7 @@ pub(crate) fn spawn_decoders(
             let read = crate::files::file_io::fingerprint(&path);
             // The histogram here too, so the UI thread never walks the pixels.
             let result = Some(
-                catch_panic_as_error(|| decode(&path, max_box, rotated, page.0)).map(
+                catch_panic_as_error(|| Ok(decode(&path, max_box, rotated, page.0)?)).map(
                     |(frames, orig, pages)| {
                         let hist = histogram(&frames[0].0);
                         (frames, orig, hist, pages)

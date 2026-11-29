@@ -4262,3 +4262,18 @@ msgstr "{program} mislukt of niet op tijd klaar"
 #, fuzzy
 msgid "A job that Glimt stopped during holds these files until a later start can finish it"
 msgstr "Een taak waarin Glimt stopte, houdt deze bestanden vast tot een latere start hem kan afmaken"
+
+#: src/images/decode.rs
+#, fuzzy
+msgid "image too large ({size})"
+msgstr "afbeelding te groot ({size})"
+
+#: src/images/added_formats.rs
+#, fuzzy
+msgid "{name}: image too large"
+msgstr "{name}: afbeelding te groot"
+
+#: src/images/svg.rs
+#, fuzzy
+msgid "drawing the SVG did not end in time"
+msgstr "het tekenen van de SVG werd niet op tijd klaar"

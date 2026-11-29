@@ -4262,3 +4262,18 @@ msgstr "{program} epäonnistui tai ei päättynyt ajoissa"
 #, fuzzy
 msgid "A job that Glimt stopped during holds these files until a later start can finish it"
 msgstr "Työ, jonka aikana Glimt pysähtyi, pitää nämä tiedostot, kunnes myöhempi käynnistys voi viedä sen loppuun"
+
+#: src/images/decode.rs
+#, fuzzy
+msgid "image too large ({size})"
+msgstr "kuva on liian suuri ({size})"
+
+#: src/images/added_formats.rs
+#, fuzzy
+msgid "{name}: image too large"
+msgstr "{name}: kuva on liian suuri"
+
+#: src/images/svg.rs
+#, fuzzy
+msgid "drawing the SVG did not end in time"
+msgstr "SVG:n piirtäminen ei päättynyt ajoissa"

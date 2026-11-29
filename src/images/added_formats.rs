@@ -20,6 +20,8 @@
 //! at most `MAX_DECODE_BYTES` bytes, as ffmpeg has, and at most the memory of the setting
 //! `added_format_memory_mb`, which it finds in `GLIMT_FORMAT_MEMORY_MB`.
 
+use crate::files::external::Ended;
+use crate::images::decode::{DecodeError, DecodeFailure};
 use crate::support::format::ShownText;
 use crate::support::format::escaped_name;
 use std::path::{Path, PathBuf};
@@ -61,7 +63,7 @@ impl AddedFormat {
     }
 
     /// The image the command writes for `path`.
-    pub fn decode(&self, path: &Path) -> Result<image::DynamicImage, ShownText> {
+    pub fn decode(&self, path: &Path) -> Result<image::DynamicImage, DecodeError> {
         let memory_mb = MEMORY_LIMIT_MB.load(Ordering::Relaxed);
         self.run(path, crate::files::external::PROGRAM_TIME_LIMIT, memory_mb)
     }
@@ -73,9 +75,9 @@ impl AddedFormat {
         path: &Path,
         limit: Duration,
         memory_mb: usize,
-    ) -> Result<image::DynamicImage, ShownText> {
+    ) -> Result<image::DynamicImage, DecodeError> {
         // Absolute, so the path never reads as an option or as ImageMagick's "format:" prefix.
-        let path = std::path::absolute(path).map_err(|e| ShownText::of_error(&e))?;
+        let path = std::path::absolute(path)?;
         let args = self.arguments(&path);
         let program = PathBuf::from(&args[0]);
         let local = self.dir.join(&program);
@@ -107,29 +109,31 @@ impl AddedFormat {
             .args(&args[1..])
             .spawn()
             .map_err(|e| {
-                crate::untranslated!("{name} ({program}): {e}", name, program = program_name, e)
+                let cause = crate::untranslated!(
+                    "{name} ({program}): {e}",
+                    name,
+                    program = program_name,
+                    e
+                );
+                DecodeError::with_reason_of(&e, cause)
             })?;
-        let named = |e: ShownText| crate::untranslated!("{name}: {e}", name, e);
+        let named = |e: DecodeError| {
+            DecodeError::new(
+                e.why,
+                crate::untranslated!("{name}: {e}", name, e = e.cause),
+            )
+        };
         let mut input = crate::images::decode::DecodeInput::reserve(0).map_err(named)?;
-        let (image, err, ok) =
+        let (image, err, ended) =
             crate::files::external::counted_output_of(&mut child, max, limit, |length| {
                 input.grow_to(length, max).is_ok()
             });
-        let image = image.ok_or_else(|| crate::untranslated!("{name}: image too large", name))?;
-        if !ok || image.is_empty() {
-            let error =
-                crate::files::external::last_line(&err, ShownText::untranslated("no image"));
-            if !ok && ran_out_of_memory(&err) {
-                let mb = memory_mb;
-                return Err(crate::tf!(
-                    "{name} ran out of memory under its limit of {mb} MB (Preferences → Memory \
-                     and CPU): {error}",
-                    name,
-                    mb,
-                    error
-                ));
-            }
-            return Err(crate::untranslated!("{name}: {error}", name, error));
+        let image = image.ok_or_else(|| {
+            let cause = crate::tf!("{name}: image too large", name);
+            DecodeError::new(DecodeFailure::TooLarge, cause)
+        })?;
+        if ended != Ended::Well || image.is_empty() {
+            return Err(failure_of_program(&name, &err, ended, memory_mb));
         }
 
         let image = input.holding(image).map_err(named)?;
@@ -171,10 +175,37 @@ pub fn set_memory_limit(mb: usize) {
     MEMORY_LIMIT_MB.store(mb, Ordering::Relaxed);
 }
 
+/// Returns the failure of the added format `name`, whose program ended as `ended`, with the
+/// error output `err`, and wrote no image. Its reason is set here, from how the program ended
+/// and from its own words (`ran_out_of_memory`, `decode::told_by_program`), never from the
+/// cause, which is told in the user's language.
+fn failure_of_program(name: &ShownText, err: &str, ended: Ended, memory_mb: usize) -> DecodeError {
+    let error = crate::files::external::last_line(err, ShownText::untranslated("no image"));
+    if ended != Ended::Well && ran_out_of_memory(err) {
+        let mb = memory_mb;
+        let cause = crate::tf!(
+            "{name} ran out of memory under its limit of {mb} MB (Preferences → Memory \
+             and CPU): {error}",
+            name,
+            mb,
+            error
+        );
+        return DecodeError::new(DecodeFailure::TooLarge, cause);
+    }
+    let (why, error) = match ended {
+        Ended::TimedOut => (
+            DecodeFailure::TimedOut,
+            ShownText::untranslated(crate::files::external::TIMED_OUT),
+        ),
+        Ended::Well | Ended::Failed => (crate::images::decode::told_by_program(err), error),
+    };
+    DecodeError::new(why, crate::untranslated!("{name}: {error}", name, error))
+}
+
 /// Returns whether the error output `err` of a program that failed says that it ran out of
 /// memory: an allocation that failed (C's "Cannot allocate memory", Python's MemoryError, C++'s
 /// bad_alloc), or Java or a loader that could not reserve or map its space under the limit.
-pub(crate) fn ran_out_of_memory(err: &str) -> bool {
+fn ran_out_of_memory(err: &str) -> bool {
     let err = err.to_lowercase();
     ["memory", "alloc", "reserve", "failed to map"]
         .iter()
@@ -274,7 +305,7 @@ mod tests {
         drop(job);
         // Nothing written: an error that names the format.
         let empty = super::parse("Name=Empty\nExtensions=xyz\nExec=true %f", &dir).unwrap();
-        assert!(empty.decode(&file).unwrap_err().starts_with("Empty"));
+        assert!(empty.decode(&file).unwrap_err().cause.starts_with("Empty"));
         let slow = "Name=Slow\nExtensions=xyz\nExec=sh -c \"sleep 30\" %f";
         let slow = super::parse(slow, &dir).unwrap();
         let start = std::time::Instant::now();
@@ -282,9 +313,10 @@ mod tests {
             .run(&file, Duration::from_millis(300), 4096)
             .unwrap_err();
         assert_eq!(
-            error,
+            error.cause,
             format!("Slow: {}", crate::files::external::TIMED_OUT)
         );
+        assert_eq!(error.why, crate::images::decode::DecodeFailure::TimedOut);
         assert!(start.elapsed() < Duration::from_secs(5));
         // One that ignores TERM: killed a second later.
         let stubborn = "Name=Stubborn\nExtensions=xyz\nExec=sh -c \"trap '' TERM; sleep 30\" %f";
@@ -308,25 +340,33 @@ mod tests {
         let limit = "Name=Limit\nExtensions=xyz\n\
                      Exec=sh -c \"echo $(ulimit -v) $GLIMT_FORMAT_MEMORY_MB >&2; exit 1\" %f";
         let limit = super::parse(limit, &dir).unwrap();
-        assert_eq!(limit.decode(&file).unwrap_err(), "Limit: 4194304 4096");
+        assert_eq!(
+            limit.decode(&file).unwrap_err().cause,
+            "Limit: 4194304 4096"
+        );
         let ten_seconds = Duration::from_secs(10);
         let error = limit.run(&file, ten_seconds, 1500).unwrap_err();
-        assert_eq!(error, "Limit: 1536000 1500");
+        assert_eq!(error.cause, "Limit: 1536000 1500");
         // A program that ran out of memory is told so, with the limit that stopped it.
         let full = "Name=Full\nExtensions=xyz\n\
                     Exec=sh -c \"echo x: Cannot allocate memory >&2; exit 1\" %f";
         let full = super::parse(full, &dir).unwrap();
+        let error = full.run(&file, ten_seconds, 1500).unwrap_err();
         assert_eq!(
-            full.run(&file, ten_seconds, 1500).unwrap_err(),
+            error.cause,
             "Full ran out of memory under its limit of 1500 MB (Preferences → Memory and CPU): \
              x: Cannot allocate memory"
         );
+        assert_eq!(error.why, crate::images::decode::DecodeFailure::TooLarge);
         // A %f inside a quoted word, a shell script here, stays as it is. Before, the file's
         // name was put into the script's text, and a downloaded x$(cmd).xyz ran cmd.
         let quoted = "Name=Quoted\nExtensions=xyz\nExec=sh -c \": %f; exit 1\" %f";
         let quoted = super::parse(quoted, &dir).unwrap();
         let injected = dir.join("x$(echo injected >&2).xyz");
-        assert_eq!(quoted.decode(&injected).unwrap_err(), "Quoted: no image");
+        assert_eq!(
+            quoted.decode(&injected).unwrap_err().cause,
+            "Quoted: no image"
+        );
         assert!(super::parse("Name=No file\nExtensions=xyz\nExec=cat", &dir).is_none());
         assert!(super::parse("Name=No ext\nExec=cat %f", Path::new("/")).is_none());
         std::fs::remove_dir_all(dir).unwrap();
@@ -394,9 +434,11 @@ mod tests {
 
     /// A format whose program is not installed, or whose script lacks a module, fails with an
     /// error that says nothing about the file. Before, the shell's "exec: convert: not found"
-    /// was taken for a broken file, and Check Images listed every such file as broken.
+    /// was taken for a broken file, and Check Images listed every such file as broken. The
+    /// reason is set from the program's own words, not from the cause told to the user.
     #[test]
     fn a_missing_program_or_module_is_not_the_files_fault() {
+        use crate::images::decode::DecodeFailure::{NotOfTheFile, OfTheFile};
         let dir =
             std::env::temp_dir().join(format!("glimt-test-no-program-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
@@ -412,10 +454,7 @@ mod tests {
         for exec in missing {
             let format = super::parse(&format!("Name=X\nExtensions=xyz\n{exec}"), &dir).unwrap();
             let error = format.run(&file, ten_seconds, 4096).unwrap_err();
-            assert!(
-                crate::images::decode::program_missing(&error),
-                "{exec}: {error}"
-            );
+            assert_eq!(error.why, NotOfTheFile, "{exec}: {}", error.cause);
         }
         // A program that ran and found the file broken says so.
         let broken =
@@ -423,7 +462,7 @@ mod tests {
         let error = super::parse(broken, &dir)
             .unwrap()
             .run(&file, ten_seconds, 4096);
-        assert!(!crate::images::decode::program_missing(&error.unwrap_err()));
+        assert_eq!(error.unwrap_err().why, OfTheFile);
         std::fs::remove_dir_all(dir).unwrap();
     }
 

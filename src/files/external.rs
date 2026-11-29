@@ -4,6 +4,8 @@
 //! formats, and `stoppable_command` starts a program that can be stopped with everything it
 //! started.
 
+#[cfg(any(feature = "video", feature = "heic", feature = "avif"))]
+use crate::images::decode::{DecodeError, DecodeFailure};
 use crate::model::listing::{AVIF_EXTS, HEIC_EXTS, has_ext};
 use crate::support::format::ShownText;
 use crate::support::format::escaped_name;
@@ -28,9 +30,8 @@ const FILES_ONLY: [&str; 4] = [
 /// can keep it busy for good, and the decoder thread with it.
 pub const PROGRAM_TIME_LIMIT: std::time::Duration = std::time::Duration::from_secs(30);
 
-/// The line `output_of` adds to a program's errors when the time limit ended it. A thumbnail is
-/// marked as failed over it only the second time, because a share that wakes slowly may answer
-/// the next time.
+/// The line `output_of` adds to a program's errors when the time limit ended it, and the cause
+/// of a decode whose program did not end in time.
 pub(crate) const TIMED_OUT: &str = "did not end in time";
 
 /// Ends the process group of `pid` once it has gone `limit` without progress, unless it is
@@ -121,6 +122,18 @@ struct WatchdogState {
     fed: std::sync::Mutex<std::time::Instant>,
 }
 
+/// How a program that `counted_output_of` ran ended.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Ended {
+    /// It ended well.
+    Well,
+    /// It failed, or it was stopped for its output (too much, or refused by the count).
+    Failed,
+    /// Its time limit ended it (`Watchdog::gave_up`). A busy computer or a share that woke
+    /// slowly can cause that too, not only the file it read.
+    TimedOut,
+}
+
 /// A mounted share's local path. `Err(None)` means a login is needed, and `Err(Some)` says why
 /// the mount failed.
 pub type Mounted = Result<PathBuf, Option<ShownText>>;
@@ -146,7 +159,7 @@ pub fn ffmpeg_frame(
     path: &Path,
     at: &str,
     max: Option<[u32; 2]>,
-) -> Result<image::DynamicImage, ShownText> {
+) -> Result<image::DynamicImage, DecodeError> {
     match ffmpeg_scale_filter(max) {
         Some(scale) => ffmpeg_ppm(path, &["-ss", at], &["-vf", &scale], max),
         None => ffmpeg_ppm(path, &["-ss", at], &[], max),
@@ -179,13 +192,16 @@ fn ffmpeg_scale_filter(max: Option<[u32; 2]>) -> Option<String> {
 pub fn decode_heif(
     path: &Path,
     max: Option<[u32; 2]>,
-) -> Result<(image::DynamicImage, Option<[usize; 2]>), ShownText> {
+) -> Result<(image::DynamicImage, Option<[usize; 2]>), DecodeError> {
     let mut child = stoppable_command("ffprobe")
         .args(["-v", "error", "-show_stream_groups", "-of", "compact"])
         .args(FILES_ONLY)
         .arg(path)
         .spawn()
-        .map_err(|e| crate::tf!("HEIC and AVIF need ffprobe (ffmpeg): {e}", e))?;
+        .map_err(|e| {
+            let cause = crate::tf!("HEIC and AVIF need ffprobe (ffmpeg): {e}", e);
+            DecodeError::with_reason_of(&e, cause)
+        })?;
     let (probe, _, _) = output_of(&mut child, 1 << 20, PROGRAM_TIME_LIMIT);
     let probe = probe.unwrap_or_default();
     let probe = String::from_utf8_lossy(&probe);
@@ -417,25 +433,31 @@ pub fn stop_process_group(pid: u32) {
 /// What `child` writes, at most `max` bytes, its errors, and whether it ended well. When it
 /// writes more, it is stopped and the output is `None`. Its errors are read beside its output,
 /// so neither pipe can fill and stop both. `child` was started with `stoppable_command`, and a
-/// `Watchdog` stops its group after `limit`.
+/// `Watchdog` stops its group after `limit`. Then its errors end with the line `TIMED_OUT`,
+/// which is told as its last line.
 pub fn output_of(
     child: &mut std::process::Child,
     max: u64,
     limit: std::time::Duration,
 ) -> (Option<Vec<u8>>, String, bool) {
-    counted_output_of(child, max, limit, |_| true)
+    let (out, mut err, ended) = counted_output_of(child, max, limit, |_| true);
+    if ended == Ended::TimedOut {
+        err = format!("{err}\n{TIMED_OUT}");
+    }
+    (out, err, ended == Ended::Well)
 }
 
 /// What `child` writes, as `output_of` gives it, with `count` told the length of the output
-/// each time it grows. When `count` refuses it, the program is stopped and the output is
-/// `None`, as when it writes too much. A decode counts the output in its budget this way while
-/// the program still writes.
+/// each time it grows, and how it ended. When `count` refuses it, the program is stopped and
+/// the output is `None`, as when it writes too much. A decode counts the output in its budget
+/// this way while the program still writes. A decode with nothing to count passes a `count`
+/// that takes every length, for the time limit told apart from a failure.
 pub fn counted_output_of(
     child: &mut std::process::Child,
     max: u64,
     limit: std::time::Duration,
     mut count: impl FnMut(u64) -> bool,
-) -> (Option<Vec<u8>>, String, bool) {
+) -> (Option<Vec<u8>>, String, Ended) {
     use std::io::Read;
     let group = -(child.id() as i32);
     let watchdog = Watchdog::new(child.id(), limit);
@@ -476,11 +498,13 @@ pub fn counted_output_of(
     // A helper the program left behind may hold its errors open, so they are waited for only
     // a moment, as `wait_telling` does.
     let wait = std::time::Duration::from_millis(500);
-    let mut err = (errors.and_then(|rx| rx.recv_timeout(wait).ok())).unwrap_or_default();
-    if gave_up {
-        err = format!("{err}\n{TIMED_OUT}");
-    }
-    ((!large).then_some(out), err, ok)
+    let err = (errors.and_then(|rx| rx.recv_timeout(wait).ok())).unwrap_or_default();
+    let ended = match (ok, gave_up) {
+        (true, _) => Ended::Well,
+        (false, true) => Ended::TimedOut,
+        (false, false) => Ended::Failed,
+    };
+    ((!large).then_some(out), err, ended)
 }
 
 /// The last `keep` bytes or so that `from` writes, as text even where it is not UTF-8 (a file
@@ -516,7 +540,7 @@ pub fn ffmpeg_ppm(
     before: &[&str],
     after: &[&str],
     max: Option<[u32; 2]>,
-) -> Result<image::DynamicImage, ShownText> {
+) -> Result<image::DynamicImage, DecodeError> {
     use crate::images::decode::{DecodeInput, MAX_DECODE_BYTES};
     // The frame is no larger than Glimt decodes and comes within `PROGRAM_TIME_LIMIT`, because a
     // crafted file could otherwise keep ffmpeg busy for good, or hand over gigabytes. A frame
@@ -536,11 +560,25 @@ pub fn ffmpeg_ppm(
         .args(after)
         .args(["-frames:v", "1", "-f", "image2pipe", "-vcodec", "ppm", "-"])
         .spawn()
-        .map_err(|e| crate::tf!("video, HEIC and AVIF need ffmpeg: {e}", e))?;
-    let (frame, err, ok) = output_of(&mut child, limit, PROGRAM_TIME_LIMIT);
-    let frame = frame.ok_or(ShownText::untranslated("image too large"))?;
-    if !ok || frame.is_empty() {
-        return Err(last_line(&err, ShownText::untranslated("no frame")));
+        .map_err(|e| {
+            let cause = crate::tf!("video, HEIC and AVIF need ffmpeg: {e}", e);
+            DecodeError::with_reason_of(&e, cause)
+        })?;
+    let (frame, err, ended) = counted_output_of(&mut child, limit, PROGRAM_TIME_LIMIT, |_| true);
+    let frame = frame.ok_or(DecodeError::new(
+        DecodeFailure::TooLarge,
+        ShownText::untranslated("image too large"),
+    ))?;
+    if ended != Ended::Well || frame.is_empty() {
+        return Err(match ended {
+            Ended::TimedOut => {
+                DecodeError::new(DecodeFailure::TimedOut, ShownText::untranslated(TIMED_OUT))
+            }
+            Ended::Well | Ended::Failed => DecodeError::new(
+                crate::images::decode::told_by_program(&err),
+                last_line(&err, ShownText::untranslated("no frame")),
+            ),
+        });
     }
     crate::images::decode::from_memory(&input.holding(frame)?)
 }
@@ -1183,14 +1221,14 @@ mod tests {
             .unwrap();
         let mut has_waited = false;
         let limit = std::time::Duration::from_millis(500);
-        let (out, err, ok) = super::counted_output_of(&mut child, 1 << 20, limit, |_| {
+        let (out, err, ended) = super::counted_output_of(&mut child, 1 << 20, limit, |_| {
             if !has_waited {
                 has_waited = true;
                 std::thread::sleep(std::time::Duration::from_millis(1500));
             }
             true
         });
-        assert!(ok, "{err}");
+        assert_eq!(ended, super::Ended::Well, "{err}");
         assert_eq!(out.map(|out| out.len()), Some(200_000));
     }
 
