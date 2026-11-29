@@ -11,15 +11,15 @@ and versions follow [Semantic Versioning](https://semver.org/).
   renamed, moved or deleted at its new name while the next start still looked at the Move's log
   (on a share that did not answer, say), and its marks and stars stayed at its old name without
   a word. Now every file waits until the start has read the job logs that a kill left, and the
-  files those logs name wait until the start has decided their logs, or for the rest of the
-  session when it keeps a log for a later start: a rename, move, copy, delete, tool, crop, turn
-  saved, mark or star on one, a copy, move, rename, save or new folder that would take its
-  name, or stars imported from Lightroom, is refused with a notice, and a crop or Copy for
-  Sharing takes its name for one already taken. The names of a delete for good that was cut
-  short wait the same way, for the rest of the session in which a start found its photo gone, as
-  only the next start finishes it. Keywords, comments and alt text are still written to its
-  sidecar. A photo that another program moved or deleted at its new name before the start is now
-  told, and its marks stay at its old name.
+  files those logs name wait until the start has decided about them, or for the rest of the
+  session when it keeps them in a log for a later start: a rename, move, copy, delete, tool,
+  crop, turn saved, mark or star on one, a copy, move, rename, save or new folder that would
+  take its name, or stars imported from Lightroom, is refused with a notice, and a crop, Export
+  Frames or Copy for Sharing takes its name for one already taken. The name of a photo that a
+  delete for good cut short waits the same way, for the rest of the session in which a start
+  found the photo gone, as only the next start finishes it. Keywords, comments and alt text are
+  still written to its sidecar. A photo that another program moved or deleted at its new name
+  before the start is now told, and its marks stay at its old name.
 - After Glimt was stopped during a Move, another photo put at a moved photo's old name before
   the next start (a camera gives its names again) took the moved photo's marks and stars. Now
   the marks follow the moved photo when its new name holds it, and the other photo keeps its
