@@ -17,6 +17,11 @@ and versions follow [Semantic Versioning](https://semver.org/).
   Keywords, comments and alt text are still written to its sidecar. A photo that another
   program moved or deleted at its new name before the start is now told, and its marks stay at
   its old name.
+- After Glimt was stopped during a Move, another photo put at a moved photo's old name before
+  the next start (a camera gives its names again) took the moved photo's marks and stars. Now
+  the marks follow the moved photo when its new name holds it, and the other photo keeps its
+  own sidecar. When the new name holds nothing, the marks stay at the old name, and the file
+  there is told.
 
 ## [0.110.0] - 2026-11-28
 
