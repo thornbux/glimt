@@ -566,10 +566,10 @@ arm becomes a method.
   and a cause with no words of its own through `untranslated!` (a name or a program joined to
   the system's or a library's error, `"{name}: {e}"`, or a command line to type), which fills
   its `{name}`s as `tf!` does and is for causes only, never for words of the interface. A
-  cause with English words of its own is a `tf!`, unless code reads those words, as
-  `decode::failure_of` and `--remote`'s answers do, where it stays English. New code never
-  reads text meant for the user to decide anything: the reason is a type, and the text is
-  made from it (`decode::failure_of`'s reading of "too large" is #338, the old form). A file's
+  cause with English words of its own is a `tf!`, unless code reads those words, as scripts
+  read `--remote`'s answers, where it stays English. New code never reads text meant for the
+  user to decide anything: the reason is a type, and the text is made from it, as
+  `decode::DecodeError` carries a decode's reason beside its cause (#338). A file's
   or folder's name or path in it, or in a label, goes through
   `format::escaped_name` (or `App::name`, `file_io::shown_path`, which use it), which writes
   line breaks and marks of direction as escapes, so a planted name cannot add lines of its own
