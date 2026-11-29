@@ -5,6 +5,19 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed
+
+- After Glimt was stopped during a Move, a photo that the Move had already moved could be
+  renamed, moved or deleted at its new name while the next start still looked at the Move's log
+  (on a share that did not answer, say), and its marks and stars stayed at its old name without
+  a word. Now every file waits until the start has read the job logs that a kill left, and the
+  files those logs name wait until the start has decided their logs, or for the rest of the
+  session when it keeps a log for a later start: a rename, move, copy, delete, tool, crop, turn
+  saved, mark or star on one, or stars imported from Lightroom, is refused with a notice.
+  Keywords, comments and alt text are still written to its sidecar. A photo that another
+  program moved or deleted at its new name before the start is now told, and its marks stay at
+  its old name.
+
 ## [0.110.0] - 2026-11-28
 
 ### Changed
