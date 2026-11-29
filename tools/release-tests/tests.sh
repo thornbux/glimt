@@ -540,6 +540,12 @@ until_listed() {
 }
 until_file() { until_ok "[ -e \"$1\" ]" ${2:-10}; }
 until_gone() { until_ok "[ ! -e \"$1\" ]" ${2:-10}; }
+# until_at_rest: waits until the window started last ($GPID) has no work left, up to 90 s; false
+# when the time is up. `--wait` answers once no place is opened, no folder read, no thread works
+# for the window and no file is written (answer_awaited_outcomes). After a start, that includes
+# the start's look at the job logs a kill left, and the marks and log removals that follow it
+# (FileOperations::new). `title` sets the title that Preferences gives already.
+until_at_rest() { timeout 90 $BIN --name $GPID --wait --remote title >/dev/null 2>&1; }
 # The colour at X,Y of a screenshot: red, green, blue, yellow, magenta, cyan or other.
 colour() {
     pixel $1 $2 $3 | {
@@ -5433,7 +5439,7 @@ for v in new old; do
     for i in $(seq -w 1 200); do printf '0\t3\t%s/%s.jpg\n' $d $i; done >$MARKS
     config
     start $d
-    sleep 2
+    until_listed $d/200.jpg
     key ctrl+a
     answer $to
     echo /killed-$v >/tmp/lossy-slow
@@ -5442,7 +5448,7 @@ for v in new old; do
     kill -9 $GPID; wait $GPID 2>/dev/null
     rm -f /tmp/lossy-slow
     moved=$(ls $to | grep -c 'jpg$')
-    start $to; sleep 2; quit         # a new start, which may put things right
+    start $to; until_at_rest; quit  # a new start, which may put things right
     got=$(python3 - $d $to $MARKS <<'PY'
 import os, sys
 d, to, marks = sys.argv[1:]
@@ -5490,8 +5496,8 @@ with open(marks, "w") as m:
 PY
     config sort_ascending=false
     start $d
-    sleep 2
-    key ctrl+a; key ctrl+r; sleep 1; key ctrl+a
+    until_listed $d/10000.jpg
+    key ctrl+a; key ctrl+r; until_ok '[ -n "$(where "OK (Enter)")" ]'; key ctrl+a
     xdotool type --delay 30 '#####'; sleep 0.4
     xdotool key Return
     python3 -c "
@@ -5507,10 +5513,10 @@ os.kill(pid, signal.SIGKILL)" $d $GPID
     # The plan is a job log in jobs/, and nothing is in the old renames/.
     logged="$(find $XDG_STATE_HOME/glimt/jobs -type f 2>/dev/null | wc -l | tr -d ' ') $(find $XDG_STATE_HOME/glimt/renames -type f 2>/dev/null | wc -l | tr -d ' ')"
     start $d
-    sleep 3
+    until_ok '[ -n "$(where "Finish the renaming")" ]' 30
     menu "Finish the renaming"
     until_ok "! ls -A $d | grep -q '^\.' && [ -z \"\$(find $XDG_STATE_HOME/glimt/renames $XDG_STATE_HOME/glimt/jobs -type f)\" ]" 60
-    sleep 1
+    until_at_rest
     quit
     # Named: files NNNNN.jpg; renamed: NNNNN.jpg holds photo 10001 - NNNNN; starred: its stars on it.
     got=$(python3 - $d $MARKS <<'PY'
@@ -5574,13 +5580,14 @@ for v in new old; do
     for i in $(seq -w 1 100); do printf '0\t3\t%s/%s.jpg\n' $d $i; done >$MARKS
     config
     start $d
-    sleep 2
+    until_listed $d/100.jpg
     key ctrl+a
     answer $to
     key ctrl+m
     # The Move is over when its log is gone and the stars are at the new names.
     until_ok "[ \$(ls $to | grep -c 'jpg\$') = 100 ] && [ -z \"\$(find $XDG_STATE_HOME/glimt/jobs -type f 2>/dev/null)\" ] && [ \$(grep -c '$to/' $MARKS) = 100 ]" 120
-    sleep 1
+    # The window has taken the Move's report, so its Undo is in place, and listed again.
+    until_at_rest
     echo /undo-killed-to-$v >/tmp/lossy-slow
     key ctrl+z
     # Looked at every 0.1 s for up to two minutes. With each photo about 2.5 s on its way back,
@@ -5591,7 +5598,7 @@ for v in new old; do
     slow_reads=$(grep -c "^READ /undo-killed-to-$v/" /tmp/lossyfs.log)
     rm -f /tmp/lossy-slow
     logged=$(find $XDG_STATE_HOME/glimt/jobs -maxdepth 1 -type f 2>/dev/null | wc -l | tr -d ' ')
-    start $d; sleep 2; quit         # a new start, which puts the Undo right
+    start $d; until_at_rest; quit   # a new start, which puts the Undo right
     got=$(python3 - $d $to $MARKS <<'PY'
 import os, sys
 d, to, marks = sys.argv[1:]
@@ -5689,7 +5696,7 @@ time.sleep(120)" &
             until_file /tmp/locks-held
         fi
         start $d
-        sleep 2
+        until_listed $d/1000.jpg
         key ctrl+a
         if [ $how = trash ]; then key Delete; else key shift+Delete; fi
         # Killed once 30 photos went, while the gio of a chunk runs, or for the delete once
@@ -5713,12 +5720,14 @@ os.kill(pid, signal.SIGKILL)" $d $GPID $how)
         wait $GPID 2>/dev/null
         pkill -9 -f /tmp/stub/gio
         [ -n "$locker" ] && { kill $locker; wait $locker 2>/dev/null; }
-        sleep 0.5
+        # Counted once every stand-in gio has ended, and the mv it had started, which a kill of
+        # the gio leaves running.
+        until_ok "! pgrep -f '/tmp/stub/gio|$trash/files/'" 5
         gone=$((1000 - $(ls $d | grep -c 'jpg$')))
         # A later photo copied in, before the next start, at the name of the first that went.
         first=$(ls $d | grep 'jpg$' | comm -23 /tmp/killed-names - | head -1)
         [ -n "$first" ] && convert -size 64x64 xc:red $d/$first
-        start $d; sleep 3; quit         # a new start, which may put things right
+        start $d; until_at_rest; quit   # a new start, which may put things right
         logs_left=$(ls $XDG_STATE_HOME/glimt/jobs $XDG_STATE_HOME/glimt/deletes 2>/dev/null | grep -cv -e '^$' -e ':$' -e '^files$' -e '^collections$' -e '^aside$' -e '^kept$')
         # Left: names of photos that went that still have stars or a sidecar. Later: whether the
         # later photo has stars, and whether it has a sidecar. Bare: photos still there without
@@ -5796,7 +5805,7 @@ for v in new old; do
     for i in $(seq -w 1 200); do printf '0\t3\t%s/%s.jpg\n' $d $i; done >$MARKS
     config
     BIN=/opt/glimt-old start $d
-    sleep 2
+    BIN=/opt/glimt-old until_listed $d/200.jpg
     key ctrl+a
     answer $to
     echo /old-log-$v >/tmp/lossy-slow
@@ -5809,7 +5818,7 @@ for v in new old; do
             $(find $XDG_STATE_HOME/glimt/jobs -maxdepth 1 -type f 2>/dev/null | wc -l)))
     }
     old_logs=$(move_logs)
-    BIN=$second start $to; sleep 2; BIN=$second quit
+    BIN=$second start $to; BIN=$second until_at_rest; BIN=$second quit
     got=$(python3 - $d $to $MARKS <<'PY'
 import os, sys
 d, to, marks = sys.argv[1:]
@@ -5863,8 +5872,9 @@ with open(marks, "w") as m:
 PY
     config sort_ascending=false
     BIN=/opt/glimt-old start $d
-    sleep 2
-    key ctrl+a; key ctrl+r; sleep 1; key ctrl+a
+    BIN=/opt/glimt-old until_listed $d/2000.jpg
+    key ctrl+a; key ctrl+r; BIN=/opt/glimt-old until_ok '[ -n "$(where "OK (Enter)")" ]'
+    key ctrl+a
     xdotool type --delay 30 '####'; sleep 0.4
     xdotool key Return
     python3 -c "
@@ -5880,10 +5890,10 @@ os.kill(pid, signal.SIGKILL)" $d $GPID
     old_plans=$(find $XDG_STATE_HOME/glimt/renames $XDG_STATE_HOME/glimt/jobs -maxdepth 1 -type f \
         ! -name .lock 2>/dev/null | wc -l | tr -d ' ')
     BIN=$second start $d
-    sleep 3
+    BIN=$second until_ok '[ -n "$(where "Finish the renaming")" ]' 30
     BIN=$second menu "Finish the renaming"
     until_ok "! ls -A $d | grep -q '^\.' && [ -z \"\$(find $XDG_STATE_HOME/glimt/renames $XDG_STATE_HOME/glimt/jobs -type f ! -name .lock)\" ]" 60
-    sleep 1
+    BIN=$second until_at_rest
     BIN=$second quit
     # Named: files NNNN.jpg; renamed: NNNN.jpg holds photo 2001 - NNNN; starred: its stars on it.
     got=$(python3 - $d $MARKS <<'PY'
@@ -5967,7 +5977,7 @@ kill_and_take_out() {
     stick off
     expect "$1: the stick taken out, its mount point left empty" \
         "$(mountpoint -q /mnt/stick || ls -A /mnt/stick | wc -l | tr -d ' ')" 0
-    start /tmp/stick-elsewhere; sleep 3; quit
+    start /tmp/stick-elsewhere; until_at_rest; quit
     LOGS_LEFT=$(job_logs) STARRED_LEFT=$(starred)
     [ "$2" = - ] || expect "$1 killed, started without the stick: the log kept, every mark kept" \
         "$logs $LOGS_LEFT $STARRED_LEFT" "1 1 $2"
@@ -6050,7 +6060,7 @@ else
     wait $watcher
     moved=$(ls $to | grep -c 'jpg$')
     kill_and_take_out Move 100
-    start /tmp/stick-elsewhere; sleep 3; quit
+    start /tmp/stick-elsewhere; until_at_rest; quit
     expect "Move killed with $moved of 100 moved, the stick back: each photo with its stars and its collection entry, the log gone" \
         "$(python3 /tmp/stick-check.py $MARKS $saved $d $to) $(job_logs)" \
         "100 100 100 0 0 0"
@@ -6094,7 +6104,7 @@ while time.time() < end:
         for i in $(seq 100); do pgrep -f /tmp/stub/gio >/dev/null || break; sleep 0.05; done
         gone=$((1000 - $(ls $d | grep -c 'jpg$')))
         kill_and_take_out "$how" 1000
-        start /tmp/stick-elsewhere; sleep 3; quit
+        start /tmp/stick-elsewhere; until_at_rest; quit
         there=$((1000 - gone))
         expect "$how killed with $gone of 1000 gone, the stick back: each photo there with its stars and collection entry, none left for one that went, the log gone" \
             "$(python3 /tmp/stick-check.py $MARKS $shown $d) $(job_logs)" \
@@ -6118,7 +6128,8 @@ while time.time() < end:
     start $shown
     key ctrl+a; key ctrl+d
     until_ok "[ -z \"\$(ls $d)\" ] && [ \$(ls $trash/files | wc -l) = 2000 ]" 90
-    sleep 2
+    # The window has taken the Move to Trash's report, so its Undo is in place.
+    until_at_rest
     rm -f /tmp/undo-watched
     python3 -c "
 import ctypes, os, signal, struct, sys
@@ -6140,6 +6151,7 @@ os.kill(pid, signal.SIGKILL)" $d $GPID &
     watcher=$!
     until_file /tmp/undo-watched
     key ctrl+z
+    # The watcher's time limit, not a wait: an Undo that never brings five back ends it.
     ( sleep 30; kill $watcher 2>/dev/null ) &
     wait $watcher
     back=$(ls $d | grep -c 'jpg$')
@@ -6151,7 +6163,7 @@ os.kill(pid, signal.SIGKILL)" $d $GPID &
     expect "Undo killed with $back back, started without the stick: the log and marks kept, or the stars given to the photos back" \
         "$logs $([ $LOGS_LEFT = 1 ] && [ $STARRED_LEFT = $at_kill ] || { [ $LOGS_LEFT = 0 ] && [ $STARRED_LEFT = $back ]; } && echo yes)" "1 yes"
     note "Undo: logs left $LOGS_LEFT, starred $STARRED_LEFT"
-    start /tmp/stick-elsewhere; sleep 3; quit
+    start /tmp/stick-elsewhere; until_at_rest; quit
     expect "Undo from the trash killed with $back of 1000 back, the stick back: each photo back with its stars and collection entry, the log gone" \
         "$(python3 /tmp/stick-check.py $MARKS $shown $d) $(job_logs)" \
         "$back $back $back 0 0 0"
@@ -6173,20 +6185,22 @@ os.kill(pid, signal.SIGKILL)" $d $GPID &
         config confirm_trash=false
         start /mnt/stick
         hold_lock $(dirname $MARKS)/.marks.lock
-        rclick Album; sleep 1
+        rclick Album; until_ok '[ -n "$(where "Rename Folder…")" ]'
         if [ $how = rename ]; then
             menu "Rename Folder…"; key ctrl+a
             xdotool type --delay 30 Renamed; sleep 0.4; xdotool key Return
         else
             menu "Move Folder to Trash…"; key Return
         fi
+        # The kill comes once the folder went, with no other wait. The log holds every record
+        # from before the folder went, a start decides by the names, and the lock held keeps the
+        # marks back until the kill.
         until_ok "[ ! -e $d ]" 30
-        sleep 1
         expect "folder $how: the folder went before the kill" "$([ ! -e $d ] && echo yes)" yes
         # Its marks wait for the lock, so the job log is still there: the restart must follow.
         expect "folder $how: its job log still there at the kill" "$(job_logs)" 1
         kill_and_take_out "folder $how" 20
-        start /tmp/stick-elsewhere; sleep 3; quit
+        start /tmp/stick-elsewhere; until_at_rest; quit
         if [ $how = rename ]; then
             expect "Rename Folder killed, the stick back: each photo with its stars and collection entry at the new name, the log gone" \
                 "$(python3 /tmp/stick-check.py $MARKS $saved /mnt/stick/Renamed) $(job_logs)" \
@@ -6214,7 +6228,7 @@ with open(marks, "w") as m:
 PY
     config sort_ascending=false
     start $d
-    key ctrl+a; key ctrl+r; sleep 1; key ctrl+a
+    key ctrl+a; key ctrl+r; until_ok '[ -n "$(where "OK (Enter)")" ]'; key ctrl+a
     xdotool type --delay 30 '####'; sleep 0.4
     xdotool key Return
     python3 -c "
@@ -6230,10 +6244,10 @@ while time.time() < end:
     expect "Rename Many killed, started without the stick: every mark kept" \
         "$(awk -F'\t' 'NF == 3' $MARKS | wc -l | tr -d ' ')" 2000
     start $d
-    sleep 3
+    until_ok '[ -n "$(where "Finish the renaming")" ]' 30
     menu "Finish the renaming"
     until_ok "! ls -A $d | grep -q '^\.' && [ \$(find $XDG_STATE_HOME/glimt/jobs -maxdepth 1 -type f | wc -l) = 0 ]" 60
-    sleep 1
+    until_at_rest
     quit
     got=$(python3 - $d $MARKS <<'PY'
 import os, sys
@@ -7423,7 +7437,7 @@ for v in new old; do
     sum=$(md5sum <$d/a.png)
     config save_orientation=true
     start $d/a.png
-    sleep 2
+    until_listed $d/a.png
     python3 -c "
 import os, signal, sys, time
 d, pid = sys.argv[1], int(sys.argv[2])
@@ -7436,7 +7450,7 @@ os.kill(pid, signal.SIGKILL)" $d $GPID &
     wait $killer
     wait $GPID 2>/dev/null
     left=$(ls -A $d | grep -c '^\.glimt-tmp')
-    start $d; sleep 2; quit         # a new start, which may clean up
+    start $d; until_at_rest; quit   # a new start, which may clean up
     after=$(ls -A $d | grep -c '^\.')
     shape=$(identify -format '%wx%h' $d/a.png 2>/dev/null)
     got=$( { [ "$(md5sum <$d/a.png)" = "$sum" ] || \
@@ -7460,7 +7474,7 @@ os.kill(pid, signal.SIGKILL)" $d $GPID &
     done >$MARKS
     config xmp_stars=true
     start $d
-    sleep 2
+    until_listed $d/3000.jpg
     key ctrl+a
     kill_once_rewritten "$d/*.xmp"
     key alt+3
@@ -7535,10 +7549,10 @@ subprocess.run(["sqlite3", f"{d}/Catalog.lrcat"], input="\n".join(sql), text=Tru
 PY
     config
     start $d/photos
-    sleep 2
+    until_listed $d/photos/3000.jpg
     answer $d/Catalog.lrcat
-    menu File "Import Lightroom Catalog…"; sleep 3
-    menu Next; sleep 3
+    menu File "Import Lightroom Catalog…"; until_ok '[ -n "$(where Next)" ]' 30
+    menu Next; until_ok '[ -n "$(where Import)" ]' 30
     kill_once_rewritten "$d/photos/*.xmp"
     menu Import
     wait $killer
