@@ -9509,10 +9509,11 @@ fn read_build_settings(path: &Path, into: &mut Vec<(String, String)>) {
 
 /// Returns whether turning off the lint `name` turns off one that `the_lints_stay_on` holds:
 /// the lint itself, or a group that has it (`style` has `disallowed_methods`, `restriction` has
-/// the others, and `all` has `style`). `disallowed_method` is the old name of
-/// `disallowed_methods`, which clippy still takes.
+/// the others, and `all` has `style`). Clippy still takes the old names of three of them:
+/// `disallowed_method` of `disallowed_methods`, `option_unwrap_used` and `result_unwrap_used` of
+/// `unwrap_used`, and `option_expect_used` and `result_expect_used` of `expect_used`.
 fn holds_a_kept_lint(name: &str) -> bool {
-    const KEPT: [&str; 10] = [
+    const KEPT: [&str; 14] = [
         "unsafe_code",
         "clippy",
         "clippy::all",
@@ -9523,6 +9524,10 @@ fn holds_a_kept_lint(name: &str) -> bool {
         "clippy::expect_used",
         "clippy::disallowed_methods",
         "clippy::disallowed_method",
+        "clippy::option_unwrap_used",
+        "clippy::result_unwrap_used",
+        "clippy::option_expect_used",
+        "clippy::result_expect_used",
     ];
     KEPT.contains(&name.replace('-', "_").as_str())
 }
@@ -9648,8 +9653,9 @@ fn a_call_commented_out_of_clippy_toml_is_not_refused() {
 /// Returns the lines of `text` that turn off one of the lints of `the_lints_stay_on` for a
 /// whole module (`#![allow(…)]`, unless only for the tests), or for a whole `impl`, `trait` or
 /// `mod`, or that turn off a lint group that holds one of them anywhere. An attribute is read
-/// whole, also when rustfmt has split it over several lines, and a `cfg_attr` counts as being
-/// only for the tests when its condition is just `test`.
+/// whole, also when rustfmt has split it over several lines, and with its blanks taken out, as
+/// `raw_call_allows_in` reads it, so `clippy:: style` is read as `clippy::style`. A `cfg_attr`
+/// counts as being only for the tests when its condition is just `test`.
 fn lints_turned_off_widely(text: &str) -> Vec<usize> {
     const GROUPS: [&str; 4] = [
         "clippy",
@@ -9665,8 +9671,9 @@ fn lints_turned_off_widely(text: &str) -> Vec<usize> {
             continue;
         }
         let (attribute, last) = whole_attribute(&lines, i);
+        let compact: String = attribute.split_whitespace().collect();
         let is_name = |c: char| c.is_alphanumeric() || c == '_' || c == ':';
-        let words: Vec<&str> = (attribute.split(|c| !is_name(c)))
+        let words: Vec<&str> = (compact.split(|c| !is_name(c)))
             .filter(|w| !w.is_empty())
             .collect();
         let lowers = words
@@ -9722,8 +9729,10 @@ fn is_only_for_tests(attribute: &str) -> bool {
 /// The check above finds a lint turned off for a module, for an `impl` (also behind another
 /// attribute), for a `trait` and for a `mod`, one in an attribute split over several lines, one
 /// behind a `cfg_attr` that holds outside the tests too, and a lint group that holds one of them
-/// turned off even for a function. It leaves one turned off for a statement or a function, and
-/// the tests' own `cfg_attr(test, …)`.
+/// turned off even for a function, also with a blank in its name. It finds a lint turned off by
+/// an old name that clippy still takes. It leaves one turned off for a statement or a function,
+/// and the tests' own `cfg_attr(test, …)`. Before, `clippy:: style` (#341 R2-2) and
+/// `result_unwrap_used` (#341 R2-1) passed.
 #[test]
 fn finds_a_lint_turned_off_widely() {
     let text = "#![allow(clippy::disallowed_methods)]\n\
@@ -9738,10 +9747,12 @@ fn finds_a_lint_turned_off_widely() {
         #[allow(clippy::unwrap_used)]\npub trait T {\n}\n\
         #[allow(clippy::style)] // a reason\nfn g() {\n}\n\
         #![allow(clippy::restriction)]\n\
-        #![deny(clippy::all)]\n";
+        #![deny(clippy::all)]\n\
+        #[allow(clippy:: style)] // a reason\nfn h() {\n}\n\
+        #![allow(clippy::result_unwrap_used)]\n";
     assert_eq!(
         lints_turned_off_widely(text),
-        [1, 3, 6, 10, 18, 22, 23, 26, 29]
+        [1, 3, 6, 10, 18, 22, 23, 26, 29, 31, 34]
     );
 }
 
