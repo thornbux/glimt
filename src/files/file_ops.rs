@@ -11712,12 +11712,18 @@ mod tests {
     }
 
     /// A Copy of a file to a free name that a job log the start kept holds is refused, and the
-    /// stars that wait there stay. Risk: a Copy into the folder that a Move cut short had moved a
-    /// photo from removed the stars kept at the photo's old name for a later start (R4-1).
+    /// stars that wait there stay. So are a Rename Folder to such a name and a New Folder at it.
+    /// Risk: a Copy into the folder that a Move cut short had moved a photo from removed the
+    /// stars kept at the photo's old name for a later start (R4-1). Risk: a folder renamed or
+    /// made at the old name of a folder that a Rename Folder cut short renamed made the later
+    /// start take that folder for still there, and the marks kept under it did not follow (R5-2).
     #[test]
     fn a_copy_to_a_name_that_a_kept_job_log_holds_is_refused() {
         let d = contract_folder("copy-to-a-held-name");
         let (photo, old_name) = (d.join("a.png"), d.join("sub/a.png"));
+        // A Rename Folder cut short renamed a folder from `trip`, and `day` is another folder.
+        let (old_folder, day) = (d.join("trip"), d.join("day"));
+        std::fs::create_dir(&day).unwrap();
         let (mut app, ctx) = app_on(&d);
         assert!(run_background_until(&mut app, &ctx, |a| a
             .list
@@ -11732,12 +11738,14 @@ mod tests {
             3,
         );
         let kept_stars = stars(&app, &old_name);
-        // The start kept the Move's log, whose names stay held for the rest of the session.
+        // The start kept the logs of the Move and of the Rename Folder, whose names stay held
+        // for the rest of the session.
         let nothing_looked_at = super::HeldBackFiles {
             paths: std::sync::Arc::default(),
         };
+        let kept = vec![old_name.clone(), old_folder.clone()];
         let _ = app.file_operations.report_tx.send(super::OperationReport {
-            names_held_at_start: Some((nothing_looked_at, vec![old_name.clone()])),
+            names_held_at_start: Some((nothing_looked_at, kept)),
             ..Default::default()
         });
         app.receive_operation_report(&ctx);
@@ -11747,6 +11755,17 @@ mod tests {
         assert!(!old_name.exists(), "copied to a held name");
         assert!(app.notice.text().is_some_and(|t| t.contains("later start")));
         assert_eq!(stars(&app, &old_name), kept_stars);
+        app.dialogs.act_on_folder(day.clone());
+        app.rename_folder(&ctx, "trip");
+        assert!(run_background_until(&mut app, &ctx, |a| !a.working()));
+        assert!(!old_folder.exists(), "a folder renamed to a held name");
+        assert!(app.notice.text().is_some_and(|t| t.contains("later start")));
+        app.notice.clear();
+        app.run(&ctx, crate::ui::actions::Action::NewFolder);
+        app.act_on_prompt_answer(&ctx, crate::ui::dialogs::Prompt::NewFolder, "trip");
+        assert!(run_background_until(&mut app, &ctx, |a| !a.working()));
+        assert!(!old_folder.exists(), "a new folder made at a held name");
+        assert!(app.notice.text().is_some_and(|t| t.contains("later start")));
         std::fs::remove_dir_all(d).unwrap();
     }
 
