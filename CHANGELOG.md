@@ -5,6 +5,16 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed
+
+- Three causes of a failed picture are now told in the language of the interface: a picture
+  larger than Glimt decodes, an added format's image too large, and an SVG whose drawing did
+  not end in time. Check Images and the thumbnails decide by the kind of failure, not by its
+  words, so a translated cause changes nothing in what they do with the file.
+- Check Images lists a picture that the image or TIFF reader refuses by its own memory limit as
+  one that could not be checked, as it lists one larger than Glimt decodes, and no longer as
+  broken.
+
 ## [0.111.0] - 2026-11-29
 
 ### Fixed
