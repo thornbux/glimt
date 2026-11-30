@@ -79,13 +79,18 @@ pub(crate) enum RawCall {
     Look,
     /// A reading of the folder of that name.
     ReadFolder,
+    /// The making of the name new: a file made with create_new, or a hard link.
+    Create,
 }
 
 /// A share that a test puts over its folder, as one that drops for a moment: the looks at the
-/// names it is told of fail with the error it is told, and the folders of those names cannot be
-/// read. A test names the error itself, such as EIO, the lost answer of a share. It counts
-/// the looks at the names in its folder, made by every thread. Its rules go when it is dropped,
-/// and a rule that failed no look then fails the test, as the test tested nothing with it.
+/// names it is told of fail with the error it is told, the folders of those names cannot be
+/// read, and those names cannot be made new. A test names the error itself, such as EIO, the
+/// lost answer of a share. It can do what another program does right before a step, and rename
+/// only by a copy, as a file system without RENAME_NOREPLACE or hard links does. It counts the
+/// looks at the names in its folder, made by every thread. Its rules go when it is dropped, and
+/// a rule that failed nothing, or an action never done, then fails the test, as the test tested
+/// nothing with it.
 pub(crate) struct SimulatedShare {
     dir: std::path::PathBuf,
 }
@@ -101,12 +106,15 @@ impl SimulatedShare {
         shares.push(ShareRules {
             dir: dir.into(),
             rules: Vec::new(),
+            before_steps: Vec::new(),
+            renames_only_by_copy: false,
             looks: 0,
         });
         SimulatedShare { dir: dir.into() }
     }
 
-    /// Makes the looks at the name `name` fail with the error number `errno` from now on.
+    /// Makes the looks at the name `name` fail with the error number `errno` from now on, and
+    /// so its reading as a folder and its making new.
     pub(crate) fn fails(&self, name: &std::path::Path, errno: i32) {
         self.add(vec![name.into()], None, errno);
     }
@@ -122,6 +130,33 @@ impl SimulatedShare {
     ) {
         let names = names.iter().map(|&name| name.into()).collect();
         self.add(names, Some(step.into()), errno);
+    }
+
+    /// Runs `action` once, right before the first step from the name `step` that renames it by
+    /// a copy (`simulated_share_before_step`), as another program could act in that moment.
+    pub(crate) fn does_before_step(
+        &self,
+        step: &std::path::Path,
+        action: impl FnOnce() + Send + 'static,
+    ) {
+        assert!(
+            step.starts_with(&self.dir),
+            "{step:?} is outside {:?}",
+            self.dir
+        );
+        self.with_rules(|share| {
+            share.before_steps.push(BeforeStep {
+                step: step.into(),
+                action: Some(Box::new(action)),
+            });
+        });
+    }
+
+    /// Makes the share's file system one without RENAME_NOREPLACE and hard links, as rclone,
+    /// s3fs and MTP are, so that a rename from a name in its folder is made by a copy. A file
+    /// system's property, it is not checked to have been met, as some work renames nothing.
+    pub(crate) fn renames_only_by_copy(&self) {
+        self.with_rules(|share| share.renames_only_by_copy = true);
     }
 
     /// Returns how many looks at the names in the share's folder were made since it was put
@@ -141,14 +176,21 @@ impl SimulatedShare {
     ) {
         let outside = (names.iter().chain(&after_step)).find(|name| !name.starts_with(&self.dir));
         assert!(outside.is_none(), "{outside:?} is outside {:?}", self.dir);
-        let mut shares = lock_even_if_poisoned(&SHARES);
-        if let Some(share) = shares.iter_mut().find(|share| share.dir == self.dir) {
+        self.with_rules(|share| {
             share.rules.push(Rule {
                 names,
                 after_step,
                 errno,
                 hits: 0,
             });
+        });
+    }
+
+    /// Changes the rules of this share with `change`.
+    fn with_rules(&self, change: impl FnOnce(&mut ShareRules)) {
+        let mut shares = lock_even_if_poisoned(&SHARES);
+        if let Some(share) = shares.iter_mut().find(|share| share.dir == self.dir) {
+            change(share);
         }
     }
 }
@@ -161,9 +203,13 @@ impl Drop for SimulatedShare {
         };
         let share = shares.remove(at);
         drop(shares);
+        let undone = (share.before_steps.iter())
+            .filter(|before| before.action.is_some())
+            .map(|before| std::slice::from_ref(&before.step));
         let unused: Vec<_> = (share.rules.iter())
             .filter(|rule| rule.hits == 0)
-            .map(|rule| &rule.names)
+            .map(|rule| rule.names.as_slice())
+            .chain(undone)
             .collect();
         // A test that failed already is not failed again, which would abort the run.
         if !unused.is_empty() && !std::thread::panicking() {
@@ -175,11 +221,20 @@ impl Drop for SimulatedShare {
     }
 }
 
-/// The rules of one simulated share over the folder `dir`, and the looks it counted.
+/// The rules of one simulated share over the folder `dir`, what it does before a step, whether
+/// it renames only by a copy, and the looks it counted.
 struct ShareRules {
     dir: std::path::PathBuf,
     rules: Vec<Rule>,
+    before_steps: Vec<BeforeStep>,
+    renames_only_by_copy: bool,
     looks: usize,
+}
+
+/// What a simulated share does once right before a step from the name `step`, until it is done.
+struct BeforeStep {
+    step: std::path::PathBuf,
+    action: Option<Box<dyn FnOnce() + Send>>,
 }
 
 /// A rule of a simulated share: the looks at `names` fail with the error number `errno` from the
@@ -342,6 +397,30 @@ pub(crate) fn simulated_share_before(call: RawCall, path: &std::path::Path) -> s
         }
         None => Ok(()),
     }
+}
+
+/// Does what the simulated share over `step` does right before a step from that name, once
+/// (`SimulatedShare::does_before_step`). The action runs without the shares' lock, as it may look
+/// at names in the share itself.
+pub(crate) fn simulated_share_before_step(step: &std::path::Path) {
+    let action = {
+        let mut shares = lock_even_if_poisoned(&SHARES);
+        (shares.iter_mut())
+            .filter(|share| step.starts_with(&share.dir))
+            .flat_map(|share| share.before_steps.iter_mut())
+            .find(|before| before.step == step && before.action.is_some())
+            .and_then(|before| before.action.take())
+    };
+    if let Some(action) = action {
+        action();
+    }
+}
+
+/// Returns whether the simulated share over `path` renames only by a copy
+/// (`SimulatedShare::renames_only_by_copy`). Returns `false` when no share is over `path`.
+pub(crate) fn simulated_share_renames_only_by_copy(path: &std::path::Path) -> bool {
+    let shares = lock_even_if_poisoned(&SHARES);
+    (shares.iter()).any(|share| path.starts_with(&share.dir) && share.renames_only_by_copy)
 }
 
 /// Tells the simulated share over `path` the answer `result` of a step from that name. When the

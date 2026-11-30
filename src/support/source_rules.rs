@@ -1392,18 +1392,18 @@ const ALLOWED_RAW_CALLS: &[(&str, &str, &str)] = &[
     ),
     (
         "files/file_io.rs",
-        "put_file_until_stopped",
-        "a copy's hidden part, made new",
+        "create_copy_at",
+        "a copy Glimt makes new at its name with create_new",
     ),
     (
         "files/file_io.rs",
-        "put_file_until_stopped",
+        "copy_into",
         "the copy's time, as mv keeps it",
     ),
     (
         "files/file_io.rs",
-        "put_file_until_stopped",
-        "the copy's hidden part",
+        "remove_copy_made",
+        "a copy Glimt made at a name it made new with create_new",
     ),
     (
         "files/file_io.rs",
