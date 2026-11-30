@@ -18,16 +18,34 @@ and versions follow [Semantic Versioning](https://semver.org/).
   hotspot, are now listed as broken, and no longer as not checked.
 - An added format whose program the time limit stopped is told as not ended in time, also when
   it wrote a word such as "memory" before, and no longer as out of memory under its limit.
+- On NFS and sshfs, which rename a file by a hard link and an unlink, a file of another user
+  that the system will not link (protected_hardlinks, on by default) is no longer renamed, moved
+  within the share or put in its trash by hand: the rename is refused and told, and both names
+  stay as they were. So is a rename whose link is refused for another reason, such as no right
+  to the folder or too many links, and one whose link loses its answer is told as such. Before,
+  such a file was renamed after a look, which could write over a file that another program put
+  at the new name. A folder is renamed as before.
 
 ### Fixed
 
 - On a cloud folder or a phone whose file system has neither RENAME_NOREPLACE nor hard links
-  (rclone, s3fs, MTP), a file renamed, moved there, put in its trash or back, or written anew no
-  longer writes over a file that another program puts at its new name in that moment. A file
-  there is renamed by a copy to its new name, made new so that nothing there is written over,
-  and its old name unlinked, which takes as long as a copy and cannot be stopped midway; a new
-  file written there is copied once more to take its name. A folder is renamed as before, after
-  a look. A symbolic link there is no longer renamed: its rename is refused.
+  (rclone, s3fs, MTP), a file renamed or moved there, put in its trash or back, and a new file
+  written there (a copy, Save As, a new sidecar or collection) no longer write over a file that
+  another program puts at that name in that moment. Such a file is copied to its new name, made
+  new there so that nothing is written over, and its old name is then unlinked: this takes as
+  long as a copy and cannot be stopped midway, and a new file written there is copied once more
+  to take its name. A folder is renamed as before, after a look. A symbolic link there is no
+  longer renamed, moved or put in the trash: its rename is refused.
+- A file copied, moved to another disk or renamed by a copy is now looked at under its new
+  name once the copy is closed, and the step goes on only when the look finds all that was
+  written; every file Glimt writes (a sidecar, a collection, the settings, a thumbnail, a PDF)
+  takes its name only after such a look. On a mount that sends a file when it is closed (rclone
+  with its default cache mode, MTP), an upload that failed at that moment went unseen: a photo
+  moved there from another disk was removed from its old place though it never arrived whole,
+  and a file cut short could take its name. Now the step fails and is told, the original keeps
+  its name, and a copy that its name surely holds cut short is taken away. A Copy To, Move or
+  Back Up into such a mount also closes the copy before it takes its name, as the rename there
+  is a copy that reads it.
 
 ## [0.111.0] - 2026-11-29
 
