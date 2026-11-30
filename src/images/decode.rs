@@ -1523,13 +1523,14 @@ fn bmp_failure<'a>(file: impl ImageBytes<'a>, e: DecodeError) -> DecodeError {
 }
 
 /// Returns the failure to tell when the image crate refused a file with `first` and the decoder
-/// tried after it failed with `fallback`. The image crate's failure says what is wrong with the
-/// file, unless the fallback's read of the file failed. Such a read says nothing about the file,
-/// so a share that dropped while the fallback read it does not make a good file count as broken.
+/// tried after it failed with `fallback`. The image crate refuses the files it does not take,
+/// so its failure says only that the file is not one of its kinds. The fallback reads the file
+/// itself, so when it says the file is not broken (too large, out of time, or a read that
+/// failed, as on a share that dropped), that is told, and a good file does not count as broken.
 fn failure_of_a_fallback(first: DecodeError, fallback: DecodeError) -> DecodeError {
-    match fallback.why == DecodeFailure::NotOfTheFile {
-        true => fallback,
-        false => first,
+    match fallback.why {
+        DecodeFailure::OfTheFile => first,
+        DecodeFailure::TooLarge | DecodeFailure::TimedOut | DecodeFailure::NotOfTheFile => fallback,
     }
 }
 
@@ -3541,9 +3542,9 @@ mod tests {
         assert_eq!(error.why, super::DecodeFailure::TooLarge, "{}", error.cause);
     }
 
-    /// A fallback decoder whose read of the file failed tells that failure, as it says nothing
-    /// about the file, and otherwise the image crate's own failure tells. Risk: a good grey TIFF
-    /// that the tiff crate reads on a share that drops is listed as broken.
+    /// A fallback decoder that finds the file too large, or whose read of it failed, tells
+    /// that, and otherwise the image crate's own failure tells. Risk: a good grey TIFF that the
+    /// tiff crate reads on a share that drops, or one over the decode limit, is listed as broken.
     #[test]
     fn a_fallback_whose_read_failed_says_nothing_about_the_file() {
         use super::{DecodeError, DecodeFailure};
@@ -3559,6 +3560,11 @@ mod tests {
         assert_eq!(
             super::failure_of_a_fallback(refused(), bad_page()),
             refused()
+        );
+        let too_large = || DecodeError::new(DecodeFailure::TooLarge, ShownText::untranslated("d"));
+        assert_eq!(
+            super::failure_of_a_fallback(refused(), too_large()),
+            too_large()
         );
     }
 
