@@ -1401,7 +1401,7 @@ const ALLOWED_RAW_CALLS: &[(&str, &str, &str)] = &[
     (
         "files/file_io.rs",
         "create_copy_at",
-        "a copy Glimt makes new at its name with create_new",
+        "a copy's hidden part, made new",
     ),
     (
         "files/file_io.rs",
@@ -1411,7 +1411,7 @@ const ALLOWED_RAW_CALLS: &[(&str, &str, &str)] = &[
     (
         "files/file_io.rs",
         "remove_copy_made",
-        "a copy Glimt made at a name it made new with create_new",
+        "a copy's hidden part, or a file Glimt wrote cut short",
     ),
     (
         "files/file_io.rs",

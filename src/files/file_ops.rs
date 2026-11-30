@@ -7505,33 +7505,8 @@ mod tests {
     /// until it does.
     #[test]
     fn file_operations_keep_their_contract() {
-        keep_the_contract(false);
-    }
-
-    /// The contract holds on a file system with neither RENAME_NOREPLACE nor hard links, as
-    /// rclone, s3fs and MTP are, where a file is renamed by a copy to its new name, made new
-    /// there, and its old name unlinked (#326).
-    /// Risk: an operation on a cloud folder leaves a file without its sidecar, its marks or its
-    /// name.
-    #[test]
-    fn file_operations_keep_their_contract_where_renames_copy() {
-        keep_the_contract(true);
-    }
-
-    /// Runs each operation of the contract on a folder of its own, under a simulated share that
-    /// renames only by a copy when `renames_by_copy`, and checks what follows the files.
-    fn keep_the_contract(renames_by_copy: bool) {
         for (name, op, check) in contract_ops() {
-            let word = match renames_by_copy {
-                true => format!("{name}-by-copy"),
-                false => name.to_owned(),
-            };
-            let d = contract_folder(&word.replace(' ', "-"));
-            let share = renames_by_copy.then(|| {
-                let share = crate::support::test_support::SimulatedShare::over(&d);
-                share.renames_only_by_copy();
-                share
-            });
+            let d = contract_folder(&name.replace(' ', "-"));
             let gif = d.join("g.gif");
             let mut enc = image::codecs::gif::GifEncoder::new(std::fs::File::create(&gif).unwrap());
             for c in [10u8, 200] {
@@ -7589,7 +7564,6 @@ mod tests {
                 run_background_until(&mut app, &ctx, |app| check(app, &d)),
                 "{name}: what follows the file"
             );
-            drop(share);
             // After "rename folder" the folder is there only under its new name.
             let _ = std::fs::remove_dir_all(renamed(&d));
             let _ = std::fs::remove_dir_all(&d);
@@ -8436,8 +8410,8 @@ mod tests {
     /// A Delete for good whose photo stays, and whose sidecar then cannot be given back its own
     /// name, names the hidden name it stays under and keeps its log, so that the next start gives
     /// it back. Here the folder sync before the photo's delete fails, and the sidecar's name
-    /// cannot be made again on a file system that renames by a link. Before, the error named only
-    /// the sidecar, and the sidecar stayed hidden for good.
+    /// cannot be looked at on a file system that renames only after a look. Before, the error
+    /// named only the sidecar, and the sidecar stayed hidden for good.
     #[test]
     fn a_delete_for_good_whose_sidecar_cannot_come_back_names_the_hidden_sidecar() {
         use crate::files::file_io::{FOLDER_SYNC_FAILS_IN, RENAME_WAYS_MISSING};
@@ -8450,8 +8424,7 @@ mod tests {
         let mut log = super::journal::start_delete_log(&logs, "delete", None).unwrap();
         log.note(std::slice::from_ref(&a));
         FOLDER_SYNC_FAILS_IN.set(Some(dir.clone()));
-        // A link, so that the set-aside needs no folder sync of its own, which fails here.
-        RENAME_WAYS_MISSING.set(1);
+        RENAME_WAYS_MISSING.set(2);
         let share = crate::support::test_support::SimulatedShare::over(&dir);
         share.fails_after_step(&side, &[&side], libc::EIO);
         let mut errors = Vec::new();
@@ -8490,7 +8463,7 @@ mod tests {
         let (_, picked) = picked.wait_for_fingerprints();
         let mut log = super::journal::start_delete_log(&logs, "delete", None).unwrap();
         log.note(std::slice::from_ref(&a));
-        // The rename back makes the sidecar's name new, and that fails.
+        // The rename back looks at the sidecar's name first, and that look fails.
         RENAME_WAYS_MISSING.set(2);
         let share = crate::support::test_support::SimulatedShare::over(&dir);
         share.fails_after_step(&a, &[&a, &side], libc::EIO);

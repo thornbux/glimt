@@ -3,8 +3,7 @@
 //! reading the trash folders' own files.
 
 use crate::files::file_io::{
-    Checked, FileFingerprint, PendingSync, StandsAlone, StepError, own_uid, rename_never_over,
-    shown_path,
+    Checked, FileFingerprint, PendingSync, StandsAlone, StepError, rename_never_over, shown_path,
 };
 use crate::support::format::ShownText;
 use crate::{files::config, model::collections, tf};
@@ -937,6 +936,15 @@ fn top_of_file_system(real_folder: &Path) -> Option<PathBuf> {
         top = up;
     }
     Some(top.to_path_buf())
+}
+
+/// Returns the user ID that Glimt runs as, or `None` when it cannot be read.
+fn own_uid() -> Option<u32> {
+    use std::os::unix::fs::MetadataExt;
+    crate::files::file_io::look_through(Path::new("/proc/self"))
+        .metadata()
+        .map(|m| m.uid())
+        .ok()
 }
 
 /// Opens `dir` as a trash folder at the top of a file system, when it may be used as one, as

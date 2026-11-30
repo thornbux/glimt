@@ -164,9 +164,9 @@
       <rect x="490" y="678" width="220" height="138" rx="6" fill="#f6f8fa" stroke="#1f2328" stroke-width="1.5"/>
       <text x="502" y="699" font-size="13" font-weight="700" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace">rename_never_over</text>
       <text x="502" y="719">renameat2 with</text>
-      <text x="502" y="735">RENAME_NOREPLACE, or a link</text>
-      <text x="502" y="751">and an unlink, or a copy</text>
-      <text x="502" y="767">made new: never over a file</text>
+      <text x="502" y="735">RENAME_NOREPLACE; where the</text>
+      <text x="502" y="751">disk cannot, a hard link and</text>
+      <text x="502" y="767">an unlink: never over a file</text>
       <text x="502" y="783">another window just put there</text>
       <text x="502" y="805" fill="#57606a">files/file_io.rs</text>
 

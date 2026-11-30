@@ -3447,7 +3447,3 @@ msgstr ""
 #: src/images/svg.rs
 msgid "drawing the SVG did not end in time"
 msgstr ""
-
-#: src/files/file_io.rs
-msgid "the file system here ({kind}) renames a file only by a hard link, which the system does not allow for another user's file ({e})"
-msgstr ""
