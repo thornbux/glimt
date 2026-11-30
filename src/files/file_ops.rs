@@ -9172,11 +9172,12 @@ mod tests {
             ..app.shown_copy()
         };
         let at_pick = crate::files::file_io::fingerprint(&gif);
-        *crate::support::threads::lock_even_if_poisoned(&crate::images::save::LOOK_FAILS) =
-            Some(gif.clone());
+        crate::support::threads::lock_even_if_poisoned(&crate::images::save::LOOK_FAILS)
+            .push(gif.clone());
         app.export_frames(&ctx, gif.clone(), Some(0), (gif.clone(), at_pick), how);
         let told = run_background_until(&mut app, &ctx, |app| app.window.failed_writes_told() > 0);
-        *crate::support::threads::lock_even_if_poisoned(&crate::images::save::LOOK_FAILS) = None;
+        crate::support::threads::lock_even_if_poisoned(&crate::images::save::LOOK_FAILS)
+            .retain(|f| *f != gif);
         assert!(told);
         assert_eq!(std::fs::read(&gif).unwrap(), before);
         std::fs::remove_dir_all(d).unwrap();

@@ -92,12 +92,13 @@ pub(crate) const MAX_JPEG_EXIF: usize = 65_527;
 /// hold the old orientation.
 const DROPPED_PHOTOSHOP_RESOURCES: [u16; 4] = [0x0409, 0x040C, 0x0422, 0x0424];
 
-/// Makes a look at this name in `same_file` fail with an error other than NotFound, as on a
-/// share that drops for a moment. It holds for every thread, so that it also reaches the
-/// background thread of Save This Frame, and each test names a file of its own.
+/// Makes a look at each of these names in `same_file` fail with an error other than NotFound, as
+/// on a share that drops for a moment. It holds for every thread, so that it also reaches the
+/// background thread of Save This Frame. Each test puts its own name and takes only that one
+/// out, so that tests that run at the same time never take each other's.
 #[cfg(test)]
-pub(crate) static LOOK_FAILS: std::sync::Mutex<Option<std::path::PathBuf>> =
-    std::sync::Mutex::new(None);
+pub(crate) static LOOK_FAILS: std::sync::Mutex<Vec<std::path::PathBuf>> =
+    std::sync::Mutex::new(Vec::new());
 
 /// Swaps the names of each pair, once, right after `CopyAs::is_still_the_file_shown` found the
 /// file at the name looked at still the one shown, as another program that renames files in that
@@ -1246,7 +1247,10 @@ pub(crate) fn same_file(a: &Path, b: &Path) -> std::io::Result<bool> {
 /// Looks at `p` for `same_file`, which a test can make fail (`LOOK_FAILS`).
 fn look_in_same_file(p: &Path) -> std::io::Result<std::fs::Metadata> {
     #[cfg(test)]
-    if crate::support::threads::lock_even_if_poisoned(&LOOK_FAILS).as_deref() == Some(p) {
+    if crate::support::threads::lock_even_if_poisoned(&LOOK_FAILS)
+        .iter()
+        .any(|f| f == p)
+    {
         return Err(std::io::Error::other("the share stopped answering"));
     }
     crate::files::file_io::look_through(p).metadata()
@@ -3496,9 +3500,9 @@ mod tests {
             webp_quality: 90,
             strip: true,
         };
-        *crate::support::threads::lock_even_if_poisoned(&super::LOOK_FAILS) = Some(a.clone());
+        crate::support::threads::lock_even_if_poisoned(&super::LOOK_FAILS).push(a.clone());
         let saved = super::save_as(&a, &how, &a, fingerprint(&a));
-        *crate::support::threads::lock_even_if_poisoned(&super::LOOK_FAILS) = None;
+        crate::support::threads::lock_even_if_poisoned(&super::LOOK_FAILS).retain(|f| *f != a);
         assert!(saved.is_err());
         assert_eq!(std::fs::read(&a).unwrap(), before);
         std::fs::remove_dir_all(dir).unwrap();

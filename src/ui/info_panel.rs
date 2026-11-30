@@ -64,10 +64,12 @@ pub(crate) enum Drawn {
 pub(crate) struct MetadataEdit {
     pub(crate) path: PathBuf,
     /// The identity of the file it was read from, as the look before the read found it, or the
-    /// list's where that look could not tell (`IdentityRead::or_listed`). Its save is refused
-    /// when another file has taken the name since. What the list knows of the
-    /// file is asked at the save (`ListedFile::read_for_an_edit`), not kept from the read, as the
-    /// list may have been checked or replaced in between.
+    /// list's where that look could not tell (`IdentityRead::or_listed`). It is none where the
+    /// list knows the file by none and has checked its entries (`IdentityRead::kept_when`), as
+    /// on a FAT card. When it is known, its save is refused when another file has taken the name
+    /// since. What the list knows of the file is asked at the save
+    /// (`ListedFile::read_for_an_edit`), not kept from the read, as the list may have been
+    /// checked or replaced in between.
     pub(crate) identity: IdentityRead,
     keywords: String,
     comment: String,
