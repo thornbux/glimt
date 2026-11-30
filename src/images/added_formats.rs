@@ -178,25 +178,26 @@ pub fn set_memory_limit(mb: usize) {
 /// Returns the failure of the added format `name`, whose program ended as `ended`, with the
 /// error output `err`, and wrote no image. Its reason is set here, from how the program ended
 /// and from its own words (`ran_out_of_memory`, `decode::told_by_program`), never from the
-/// cause, which is told in the user's language.
+/// cause, which is told in the user's language. A program that the time limit ended did not
+/// end in time, whatever it wrote before, as in Glimt 0.111.
 fn failure_of_program(name: &ShownText, err: &str, ended: Ended, memory_mb: usize) -> DecodeError {
     let error = crate::files::external::last_line(err, ShownText::untranslated("no image"));
-    if ended != Ended::Well && ran_out_of_memory(err) {
-        let mb = memory_mb;
-        let cause = crate::tf!(
-            "{name} ran out of memory under its limit of {mb} MB (Preferences → Memory \
-             and CPU): {error}",
-            name,
-            mb,
-            error
-        );
-        return DecodeError::new(DecodeFailure::TooLarge, cause);
-    }
     let (why, error) = match ended {
         Ended::TimedOut => (
             DecodeFailure::TimedOut,
             ShownText::untranslated(crate::files::external::TIMED_OUT),
         ),
+        Ended::Failed if ran_out_of_memory(err) => {
+            let mb = memory_mb;
+            let cause = crate::tf!(
+                "{name} ran out of memory under its limit of {mb} MB (Preferences → Memory \
+                 and CPU): {error}",
+                name,
+                mb,
+                error
+            );
+            return DecodeError::new(DecodeFailure::TooLarge, cause);
+        }
         Ended::Well | Ended::Failed => (crate::images::decode::told_by_program(err), error),
     };
     DecodeError::new(why, crate::untranslated!("{name}: {error}", name, error))
@@ -306,7 +307,9 @@ mod tests {
         // Nothing written: an error that names the format.
         let empty = super::parse("Name=Empty\nExtensions=xyz\nExec=true %f", &dir).unwrap();
         assert!(empty.decode(&file).unwrap_err().cause.starts_with("Empty"));
-        let slow = "Name=Slow\nExtensions=xyz\nExec=sh -c \"sleep 30\" %f";
+        // What it wrote before the time limit ended it changes nothing, also a word of memory.
+        // Before, such a program was taken to have run out of memory, and was too large.
+        let slow = "Name=Slow\nExtensions=xyz\nExec=sh -c \"echo reserve memory >&2; sleep 30\" %f";
         let slow = super::parse(slow, &dir).unwrap();
         let start = std::time::Instant::now();
         let error = slow
