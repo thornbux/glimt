@@ -2967,7 +2967,8 @@ mod tests {
         app.remote_command(&ctx, "run First").unwrap();
         assert_eq!(app.list.shown(), 0);
         let none = crate::files::file_io::PickedFiles::new(Vec::new());
-        let asked = crate::ui::dialogs::Asked::new(0, vec!["a.png".into()], None, none);
+        let a = crate::model::list::FileId::in_a_test("a.png", None);
+        let asked = crate::ui::dialogs::Asked::new(0, vec![a], None, none);
         let rename = crate::ui::dialogs::Prompt::Rename;
         app.dialogs.ask_about(asked, rename, "a.png".into());
         app.remote_command(&ctx, "run WindowTitle").unwrap_err();
@@ -3238,7 +3239,8 @@ mod tests {
             assert!(why.is_some_and(|w| !w.is_empty()), "{command}");
         }
         let none = crate::files::file_io::PickedFiles::new(Vec::new());
-        let asked = crate::ui::dialogs::Asked::new(0, vec!["a.png".into()], None, none);
+        let a = crate::model::list::FileId::in_a_test("a.png", None);
+        let asked = crate::ui::dialogs::Asked::new(0, vec![a], None, none);
         app.dialogs
             .ask_about(asked, crate::ui::dialogs::Prompt::Rename, "a.png".into());
         let refused = answer(&mut app, "run First");

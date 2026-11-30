@@ -9,6 +9,7 @@ use crate::files::file_io::{FileFingerprint, PickedFiles, Transfer, fingerprint,
 use crate::files::file_ops::{
     FilesMoved, NOT_ON_FAT, OperationReport, Removal, fat_file_system_type,
 };
+use crate::model::list::FileId;
 use crate::model::listing::pattern_name;
 use crate::support::format::{ShownText, count, escaped_file_name, escaped_name};
 use crate::support::lang::tr;
@@ -146,31 +147,33 @@ pub(crate) enum Prompt {
     WindowName,
 }
 
-/// The files a dialog asks about, by their names in the list, where the list was, and how many
-/// selected files the search hid and the question leaves out. `App::ask_about_targets` makes it,
-/// and a dialog about files opens only with one. So no such dialog opens without the files its
-/// answer acts on. The files' fingerprints are taken while it is open (`picked`), so that the
-/// answer leaves alone a file that another has replaced meanwhile.
+/// The files a dialog asks about, by their names and identities in the list, where the list
+/// was, and how many selected files the search hid and the question leaves out.
+/// `App::ask_about_targets` makes it, and a dialog about files opens only with one. So no such
+/// dialog opens without the files its answer acts on. The answer finds them again in the list
+/// of the moment (`App::asked_targets`), but not under a name that another file has taken
+/// meanwhile. The files' fingerprints are taken while it is open (`picked`), so that the answer
+/// leaves alone a file that another has replaced meanwhile.
 pub(crate) struct Asked {
     opened_folder_hash: u64,
-    names: Vec<OsString>,
+    files: Vec<FileId>,
     left_out: Option<ShownText>,
     picked: PickedFiles,
 }
 
 impl Asked {
-    /// The files `names` asked about while the list showed what `opened_folder_hash` stands
+    /// The files `files` asked about while the list showed what `opened_folder_hash` stands
     /// for, with `left_out`, the text that tells of the selected files the question leaves out.
     /// `picked` are the same files by their paths.
     pub(crate) fn new(
         opened_folder_hash: u64,
-        names: Vec<OsString>,
+        files: Vec<FileId>,
         left_out: Option<ShownText>,
         picked: PickedFiles,
     ) -> Asked {
         Asked {
             opened_folder_hash,
-            names,
+            files,
             left_out,
             picked,
         }
@@ -336,15 +339,16 @@ impl Dialogs {
         self.asked.as_ref()?.left_out.as_ref()
     }
 
-    /// Returns the names of the files asked about, which the dialog names while it is open.
-    pub(crate) fn asked_names(&self) -> &[OsString] {
-        self.asked.as_ref().map_or(&[], |asked| &asked.names)
+    /// Returns the files asked about, which the dialog names while it is open.
+    pub(crate) fn asked_files(&self) -> &[FileId] {
+        self.asked.as_ref().map_or(&[], |asked| &asked.files)
     }
 
-    /// The files asked about, taken for the answer to act on: where the list was, their names
-    /// and the files picked. Returns `None` when no dialog asked about files.
-    pub(crate) fn take_asked(&mut self) -> Option<(u64, Vec<OsString>, PickedFiles)> {
-        (self.asked.take()).map(|a| (a.opened_folder_hash, a.names, a.picked))
+    /// The files asked about, taken for the answer to act on: where the list was, the files by
+    /// their names and identities, and the files picked. Returns `None` when no dialog asked
+    /// about files.
+    pub(crate) fn take_asked(&mut self) -> Option<(u64, Vec<FileId>, PickedFiles)> {
+        (self.asked.take()).map(|a| (a.opened_folder_hash, a.files, a.picked))
     }
 
     /// Asks for a new name for the folder `dir`.
@@ -414,7 +418,7 @@ impl crate::App {
     /// Asks for Rename Many's pattern for the files `asked`. The file system of the first
     /// file's folder is looked up once, in the background, for the preview of its new name.
     pub(crate) fn ask_rename_many(&mut self, asked: Asked) {
-        let first = (asked.names.first()).map(|n| self.folder.dir().join(n));
+        let first = (asked.files.first()).map(|f| self.folder.dir().join(f.name()));
         let folder = first
             .as_deref()
             .and_then(Path::parent)
@@ -756,15 +760,16 @@ impl crate::App {
                 Prompt::Rename => tr("New file name:").to_owned(),
                 Prompt::NewCollection => tf!(
                     "Name of a new collection with {count}:",
-                    count = count(self.dialogs.asked_names().len(), "image")
+                    count = count(self.dialogs.asked_files().len(), "image")
                 ),
                 Prompt::RenameMany => tf!(
                     "New names for {count} (* = old name, # = number, ### = 001):",
-                    count = count(self.dialogs.asked_names().len(), "file")
+                    count = count(self.dialogs.asked_files().len(), "file")
                 ),
             };
             // The first new name, so the pattern can be checked before renaming.
-            let first = (self.dialogs.asked_names().first()).map(|n| self.folder.dir().join(n));
+            let first =
+                (self.dialogs.asked_files().first()).map(|f| self.folder.dir().join(f.name()));
             self.dialogs.receive_fat_file_system_type();
             let fat = self.dialogs.fat_file_system_type.clone();
             let mut answer = None;
@@ -1133,8 +1138,8 @@ impl crate::App {
     /// the files asked about, not the selection now, which a refresh or a script may have
     /// changed while the dialog was open.
     fn delete_dialog_subject(&self) -> ShownText {
-        match self.dialogs.asked_names() {
-            [name] => tf!("\"{name}\"", name = self.name_shown(name)),
+        match self.dialogs.asked_files() {
+            [file] => tf!("\"{name}\"", name = self.name_shown(file.name())),
             many => count(many.len(), "file"),
         }
     }
@@ -2080,7 +2085,8 @@ mod tests {
         // Only whether the dialog answers is tested here: what it then deletes is
         // file_ops.rs's `asks_to_delete_for_good_what_the_trash_refused_on_a_network_mount`.
         let none = crate::files::file_io::PickedFiles::new(Vec::new());
-        let asked = super::Asked::new(0, vec!["a.png".into()], None, none);
+        let a = crate::model::list::FileId::in_a_test("a.png", None);
+        let asked = super::Asked::new(0, vec![a], None, none);
         app.dialogs
             .confirm_delete_instead(asked, "fuse.rclone".into());
         // Each key is (pressed, repeat). egui takes a press of a key that is down as a repeat.

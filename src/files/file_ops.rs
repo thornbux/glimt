@@ -1060,10 +1060,10 @@ impl crate::App {
         targets: &[usize],
         seen: Option<&crate::files::file_io::AsSeen>,
     ) -> Asked {
-        let names = targets.iter().map(|&i| self.list.files()[i].clone());
+        let files = targets.iter().filter_map(|&i| self.list.file_id(i));
         let picked = self.picked_targets(targets, seen);
         let left_out = self.hidden_selection_notice();
-        Asked::new(self.opened_folder_hash(), names.collect(), left_out, picked)
+        Asked::new(self.opened_folder_hash(), files.collect(), left_out, picked)
     }
 
     /// Returns whether no file of `paths`, or in a folder of them, is being saved turned or changed
@@ -1528,7 +1528,7 @@ impl crate::App {
         let listed = shown.iter().map(|&i| self.listed_file(i)).collect();
         let asked = Asked::new(
             self.opened_folder_hash(),
-            names,
+            shown.iter().filter_map(|&i| self.list.file_id(i)).collect(),
             None,
             PickedFiles::listed_as_seen(listed, &seen),
         );
@@ -5969,7 +5969,7 @@ mod tests {
         app.run(&ctx, crate::ui::actions::Action::SelectAll);
         let targets = app.targets().unwrap();
         app.start_rename(&ctx, targets);
-        assert_eq!(app.dialogs.asked_names(), ["a.png"]);
+        assert_eq!(app.dialogs.asked_files()[0].name(), "a.png");
         // Another program deletes a.png, and the list follows.
         std::fs::remove_file(d.join("a.png")).unwrap();
         app.remove_indices(&ctx, &[0]);
@@ -10381,7 +10381,7 @@ mod tests {
             .send(refused(vec![dir.join("a.png")]))
             .unwrap();
         assert!(run_background_until(&mut app, &ctx, |app| app.modal_open()));
-        assert_eq!(app.dialogs.asked_names(), ["a.png"]);
+        assert_eq!(app.dialogs.asked_files()[0].name(), "a.png");
         let (found, picked) = app.asked_targets().unwrap();
         assert_eq!(found.to_vec(), vec![0]);
         app.notice.clear();
@@ -12004,8 +12004,8 @@ mod tests {
         for removal in [super::Removal::ForGood, super::Removal::Trash] {
             let (dir, picked) = picked_then_swapped(&format!("delete-swapped-{removal:?}"));
             let (mut app, ctx) = app_on(&dir);
-            let asked =
-                super::Asked::new(app.opened_folder_hash(), vec!["a.png".into()], None, picked);
+            let a = crate::model::list::FileId::in_a_test("a.png", None);
+            let asked = super::Asked::new(app.opened_folder_hash(), vec![a], None, picked);
             app.dialogs.confirm_delete(asked, removal);
             let (targets, picked) = app.asked_targets().unwrap();
             app.delete_now(&ctx, removal, targets, picked);
@@ -12028,8 +12028,8 @@ mod tests {
             let (dir, picked) = picked_then_swapped(&format!("rename-swapped-{many}"));
             let (mut app, ctx) = app_on(&dir);
             app.list.select([0].into());
-            let asked =
-                super::Asked::new(app.opened_folder_hash(), vec!["a.png".into()], None, picked);
+            let a = crate::model::list::FileId::in_a_test("a.png", None);
+            let asked = super::Asked::new(app.opened_folder_hash(), vec![a], None, picked);
             app.dialogs.ask_about(asked, prompt, "a.png".into());
             app.act_on_prompt_answer(&ctx, prompt, if many { "x#" } else { "c.png" });
             assert!(run_background_until(&mut app, &ctx, |app| !app.working()

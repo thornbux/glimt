@@ -3,6 +3,7 @@
 
 use crate::files::file_io::{FileFingerprint, fingerprint_of_file_read, same_fingerprint};
 use crate::images::decode::{DecodeError, DecodeFailure};
+use crate::model::list::FileId;
 use crate::support::format::{ShownText, count, escaped_name, thousands};
 use crate::support::lang::tr;
 use crate::support::threads::{self, Busy};
@@ -10,7 +11,7 @@ use crate::support::threads::{Receiving, Took, Working, answer_channel, backgrou
 use crate::ui::menus::{DrawShown, ShownProgress};
 use crate::{images::decode, tf};
 use eframe::egui;
-use std::ffi::OsString;
+use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, mpsc};
@@ -23,18 +24,20 @@ pub(crate) struct ImageCheck {
     working: Arc<AtomicUsize>,
     stop: Arc<std::sync::atomic::AtomicBool>,
     total: usize,
-    /// Each file that failed: its name in the list, why, and its fingerprint, taken before it
-    /// was read.
-    found_rx: Receiving<(OsString, DecodeError, Option<FileFingerprint>)>,
-    /// The broken ones found: (name in the list, why, fingerprint before it was read).
-    broken: Vec<(OsString, ShownText, Option<FileFingerprint>)>,
+    /// Each file that failed, by its name and identity in the list, why it failed, and its
+    /// fingerprint, taken before it was read.
+    found_rx: Receiving<(FileId, DecodeError, Option<FileFingerprint>)>,
+    /// The broken files found, each with why and its fingerprint before it was read. They are
+    /// found again in the list by their names and identities (`List::places_of`), as a listing
+    /// may have moved them since, and another file may have taken a name.
+    broken: Vec<(FileId, ShownText, Option<FileFingerprint>)>,
     /// The broken files that are still as the check read them, which Select Them selects once
     /// they have been looked at in the background (`start_selecting_broken`).
-    still_broken: Receiving<(Vec<OsString>, Working)>,
+    still_broken: Receiving<(Vec<FileId>, Working)>,
     /// The files that could not be checked, for a reason that says nothing about the file,
-    /// such as ffmpeg not installed or a share away for a moment: (name in the list, why).
-    /// They are not marked broken, as a user who trusts the mark may delete them.
-    unchecked: Vec<(OsString, ShownText)>,
+    /// such as ffmpeg not installed or a share away for a moment, each with why. They are not
+    /// marked broken, as a user who trusts the mark may delete them.
+    unchecked: Vec<(FileId, ShownText)>,
 }
 
 impl ImageCheck {
@@ -109,22 +112,23 @@ impl crate::App {
                     rows,
                     |ui, rows| {
                         for i in rows {
-                            let (name, text) = match c.broken.get(i) {
-                                Some((name, why, _)) => {
-                                    (name, tf!("{name}: {e}", name = escaped_name(name), e = why))
+                            let (file, text) = match c.broken.get(i) {
+                                Some((file, why, _)) => {
+                                    let name = escaped_name(file.name());
+                                    (file, tf!("{name}: {e}", name, e = why))
                                 }
                                 None => {
-                                    let (name, why) = &c.unchecked[i - c.broken.len()];
+                                    let (file, why) = &c.unchecked[i - c.broken.len()];
                                     let text = tf!(
                                         "{name}: could not be checked: {why}",
-                                        name = escaped_name(name),
+                                        name = escaped_name(file.name()),
                                         why
                                     );
-                                    (name, text)
+                                    (file, text)
                                 }
                             };
                             if crate::ui::menus::selectable(ui, false, &text).clicked() {
-                                show = Some(name.clone());
+                                show = Some(file.clone());
                             }
                         }
                     },
@@ -133,8 +137,8 @@ impl crate::App {
         if start {
             check = Some(self.start_check(ctx));
         }
-        if let Some(name) = show
-            && let Some(i) = self.list.files().iter().position(|f| *f == name)
+        if let Some(file) = show
+            && let Some(i) = self.list.places_of(&[file]).into_iter().flatten().next()
         {
             self.show_file(ctx, i);
         }
@@ -153,9 +157,9 @@ impl crate::App {
     /// each taking the next file until all are done or Stop is pressed.
     pub(crate) fn start_check(&mut self, ctx: &egui::Context) -> ImageCheck {
         self.broken_files.clear();
-        let files: Arc<Vec<(OsString, PathBuf)>> = Arc::new(
+        let files: Arc<Vec<(FileId, PathBuf)>> = Arc::new(
             (0..self.list.files().len())
-                .map(|i| (self.list.files()[i].clone(), self.path(i)))
+                .filter_map(|i| Some((self.list.file_id(i)?, self.path(i))))
                 .collect(),
         );
         let threads = background_threads().min(files.len().max(1));
@@ -179,12 +183,12 @@ impl crate::App {
             let pointer = Working::new(&self.busy);
             threads::spawn(Busy::Pointer(pointer, ctx), move || {
                 while !stop.load(Ordering::Relaxed) {
-                    let Some((name, path)) = files.get(next.fetch_add(1, Ordering::Relaxed)) else {
+                    let Some((file, path)) = files.get(next.fetch_add(1, Ordering::Relaxed)) else {
                         break;
                     };
                     let read_as = fingerprint_of_file_read(path);
                     if let Err(why) = decode::check_decodes(path) {
-                        let _ = tx.send((name.clone(), why, read_as));
+                        let _ = tx.send((file.clone(), why, read_as));
                     }
                     done.fetch_add(1, Ordering::Relaxed);
                 }
@@ -199,14 +203,14 @@ impl crate::App {
     /// for Glimt may be a good image, and a time limit or a failure that says nothing about
     /// the file says nothing of its being broken.
     fn take_found(&mut self, check: &mut ImageCheck) {
-        while let Took::Answer((name, why, read_as)) = check.found_rx.next() {
+        while let Took::Answer((file, why, read_as)) = check.found_rx.next() {
             match why.why {
                 DecodeFailure::OfTheFile => {
-                    self.broken_files.insert(name.clone());
-                    check.broken.push((name, why.cause, read_as));
+                    self.broken_files.insert(file.name().to_os_string());
+                    check.broken.push((file, why.cause, read_as));
                 }
                 DecodeFailure::TooLarge | DecodeFailure::TimedOut | DecodeFailure::NotOfTheFile => {
-                    check.unchecked.push((name, why.cause))
+                    check.unchecked.push((file, why.cause))
                 }
             }
         }
@@ -218,21 +222,21 @@ impl crate::App {
     /// is neither selected nor marked broken any more.
     fn start_selecting_broken(&mut self, check: &mut ImageCheck) {
         let dir = self.folder.dir().to_path_buf();
-        let read: Vec<(OsString, Option<FileFingerprint>)> = (check.broken.iter())
-            .map(|(name, _, read_as)| (name.clone(), *read_as))
+        let read: Vec<(FileId, Option<FileFingerprint>)> = (check.broken.iter())
+            .map(|(file, _, read_as)| (file.clone(), *read_as))
             .collect();
         let (tx, rx) = answer_channel(&self.busy);
         let ctx = self.ctx.clone();
         threads::spawn(
             Busy::ShownBy("the answer's, until the window has selected the files"),
             move || {
-                let is_as_read = |name: &OsString, read_as: Option<FileFingerprint>| {
-                    let now = fingerprint_of_file_read(&dir.join(name));
+                let is_as_read = |file: &FileId, read_as: Option<FileFingerprint>| {
+                    let now = fingerprint_of_file_read(&dir.join(file.name()));
                     matches!((read_as, now), (Some(a), Some(b)) if same_fingerprint(a, b))
                 };
                 let unchanged = (read.into_iter())
-                    .filter(|(name, read_as)| is_as_read(name, *read_as))
-                    .map(|(name, _)| name)
+                    .filter(|(file, read_as)| is_as_read(file, *read_as))
+                    .map(|(file, _)| file)
                     .collect();
                 let _ = tx.send(unchanged);
                 ctx.request_repaint();
@@ -242,18 +246,24 @@ impl crate::App {
     }
 
     /// Selects the broken files that are still as the check read them, once the look of
-    /// `start_selecting_broken` has answered, and forgets the mark of the others.
+    /// `start_selecting_broken` has answered, and forgets the mark of the others. Each is found
+    /// in the list by its name and identity, so a name that another file has taken since the
+    /// look is not selected.
     fn select_still_broken(&mut self, ctx: &egui::Context, check: &mut ImageCheck) {
         let Took::Answer((unchanged, _working)) = check.still_broken.take() else {
             return;
         };
-        let unchanged: std::collections::HashSet<OsString> = unchanged.into_iter().collect();
-        check.broken.retain(|(name, ..)| unchanged.contains(name));
-        self.broken_files.retain(|name| unchanged.contains(name));
-        let broken = (self.list.files().iter().enumerate())
-            .filter(|(_, f)| self.broken_files.contains(*f))
-            .map(|(i, _)| i)
+        let unchanged: HashSet<FileId> = unchanged.into_iter().collect();
+        check.broken.retain(|(file, ..)| unchanged.contains(file));
+        let names: HashSet<&std::ffi::OsStr> = unchanged.iter().map(FileId::name).collect();
+        self.broken_files
+            .retain(|name| names.contains(name.as_os_str()));
+        // A file whose mark a change of it took away since (`forget_names`) is not selected.
+        let marked: Vec<FileId> = (check.broken.iter().map(|(file, ..)| file))
+            .filter(|file| self.broken_files.contains(file.name()))
+            .cloned()
             .collect();
+        let broken = self.list.places_of(&marked).into_iter().flatten().collect();
         self.select_for_action(ctx, broken);
     }
 }
@@ -316,9 +326,9 @@ mod tests {
         }
         drop(share);
         app.take_found(&mut check);
-        let unchecked: Vec<_> = check.unchecked.iter().map(|(name, _)| name).collect();
+        let unchecked: Vec<_> = check.unchecked.iter().map(|(f, _)| f.name()).collect();
         assert_eq!(unchecked, ["away.png"]);
-        let broken: Vec<_> = check.broken.iter().map(|(name, ..)| name).collect();
+        let broken: Vec<_> = check.broken.iter().map(|(f, ..)| f.name()).collect();
         assert_eq!(broken, ["text.png"]);
         assert_eq!(app.broken_files.len(), 1);
         assert!(app.broken_files.contains(std::ffi::OsStr::new("text.png")));

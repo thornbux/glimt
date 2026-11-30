@@ -8,7 +8,7 @@ use crate::support::format::ShownText;
 use crate::ui::file_list::RubberBand;
 use eframe::egui;
 use std::collections::{BTreeSet, HashMap, HashSet};
-use std::ffi::OsString;
+use std::ffi::{OsStr, OsString};
 use std::path::PathBuf;
 
 /// An image decoded for the view: the shown one or a neighbour read ahead, at the size shown or
@@ -88,6 +88,33 @@ impl ListedIdentity {
     #[cfg(test)]
     pub(crate) fn in_a_test(identity: Identity) -> ListedIdentity {
         ListedIdentity(identity)
+    }
+}
+
+/// A file of the list by its name and the identity its listing gave it. A place in the list
+/// holds only for the list it was taken in, so what keeps a file past that (a question that
+/// waits for its answer, a check in the background) keeps a `FileId`, and finds the file again
+/// in the list of the moment with `List::places_of`. Only the list makes one (`List::file_id`),
+/// so its identity is always the listing's.
+#[derive(Clone, Debug, Eq, Hash, PartialEq)]
+pub(crate) struct FileId {
+    name: OsString,
+    identity: Identity,
+}
+
+impl FileId {
+    /// The file's name in the list.
+    pub(crate) fn name(&self) -> &OsStr {
+        &self.name
+    }
+
+    /// The file `name` with the identity `identity`, in a test, which makes its files itself.
+    #[cfg(test)]
+    pub(crate) fn in_a_test(name: &str, identity: Identity) -> FileId {
+        FileId {
+            name: name.into(),
+            identity,
+        }
     }
 }
 
@@ -302,6 +329,26 @@ impl List {
             .union(&self.hidden_selected)
             .copied()
             .collect()
+    }
+
+    /// Returns the file at place `i` by its name and identity, to find it again after the list
+    /// has changed, or `None` past the end of the list.
+    pub(crate) fn file_id(&self, i: usize) -> Option<FileId> {
+        Some(FileId {
+            name: self.files().get(i)?.clone(),
+            identity: self.identity(i),
+        })
+    }
+
+    /// Returns the place in the list of each file of `ids`, or `None` for one the list lacks,
+    /// also for a name that another file has taken since its id was made. This is the one way
+    /// from a file kept past a change of the list back to a place. It is one pass over the
+    /// names, so it is called once for each change of the list or answer, never in each frame.
+    pub(crate) fn places_of(&self, ids: &[FileId]) -> Vec<Option<usize>> {
+        let wanted: Vec<_> = (ids.iter())
+            .map(|id| Some((&id.name, id.identity)))
+            .collect();
+        places_in(&self.rows, &wanted)
     }
 
     /// Returns the place in `rows`, the rows of a list that replaces this one, of the file at
@@ -988,6 +1035,33 @@ mod tests {
         assert_eq!(named(app.list.selected()), ["cherry.jpg", "cherry2.jpg"]);
         assert_eq!(named(app.list.hidden_selected()), ["apple.jpg"]);
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// A file kept by its name and identity is found at its place in the list, but not under
+    /// a name that another file has taken since. One with no identity is found by its name
+    /// alone, and two kept of one name are both found.
+    /// Risk: a file kept past a change of the list is found again as another file.
+    #[test]
+    fn places_of_finds_a_file_by_its_name_and_identity() {
+        use super::FileId;
+        let id = std::num::NonZeroU64::new;
+        let list = super::List {
+            rows: crate::model::listing::Rows::unsorted(vec![
+                ("a".into(), id(1)),
+                ("b".into(), id(2)),
+                ("c".into(), None),
+            ]),
+            ..Default::default()
+        };
+        let kept = [
+            FileId::in_a_test("b", id(2)),
+            FileId::in_a_test("a", id(9)),
+            FileId::in_a_test("c", id(3)),
+            FileId::in_a_test("d", None),
+            FileId::in_a_test("b", None),
+        ];
+        let found = [Some(1), None, Some(2), None, Some(1)];
+        assert_eq!(list.places_of(&kept), found);
     }
 
     #[test]

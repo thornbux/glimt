@@ -535,9 +535,9 @@ arm becomes a method.
   `replace_list` (the decoded images), so a name that another file has taken since keeps nothing
   of the file it held. `List::replacing` names every field, so a new one does not compile until
   it is given its fate. New code that keeps a file past the frame it was found in (across a
-  wait, a thread, a listing) carries the file's name and identity (`PickedFiles`,
-  `ListedFile`), never its place in the list: places went stale in #285, in `Targets` and in
-  0.105's lost keyword edit.
+  wait, a thread, a listing) carries the file's name and identity (`list::FileId`, found again
+  with `List::places_of`, or `PickedFiles`, `ListedFile`), never its place in the list: places
+  went stale in #285, in `Targets` and in 0.105's lost keyword edit.
 - **A command-line option or `--remote` command** (asked for first, as it is frozen): its line
   in `START_OPTIONS` or `COMMANDS`, its reading in `Start::parse` or `remote_command`, its name
   at the end of `src/frozen-1.0.txt`, the man page `docs/glimt.1`, and the help.

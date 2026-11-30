@@ -11,7 +11,6 @@ use crate::ui::actions::Action;
 use crate::ui::file_list::SizeDue;
 use crate::viewer::view::Viewing;
 use eframe::egui;
-use std::collections::HashSet;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc;
@@ -435,18 +434,16 @@ impl crate::App {
     }
 
     /// The places now of the files the dialog asked about that are still in the list, and the
-    /// files as they were picked, with their fingerprints. Returns `None`, with a notice, when
-    /// none of them is, or when another folder or collection is shown.
+    /// files as they were picked, with their fingerprints. A name that another file has taken
+    /// since the question is not one of them. Returns `None`, with a notice, when none of them
+    /// is, or when another folder or collection is shown.
     pub(crate) fn asked_targets(&mut self) -> Option<(Targets, PickedFiles)> {
-        let (opened_folder_hash, names, picked) = self.dialogs.take_asked()?;
-        let names: HashSet<OsString> = names.into_iter().collect();
-        let found: Vec<usize> = match opened_folder_hash == self.opened_folder_hash() {
-            true => (self.list.files().iter().enumerate())
-                .filter(|(_, f)| names.contains(*f))
-                .map(|(i, _)| i)
-                .collect(),
+        let (opened_folder_hash, files, picked) = self.dialogs.take_asked()?;
+        let mut found: Vec<usize> = match opened_folder_hash == self.opened_folder_hash() {
+            true => self.list.places_of(&files).into_iter().flatten().collect(),
             false => Vec::new(),
         };
+        found.sort_unstable();
         if found.is_empty() {
             self.notice.give_error(tr(
                 "The files asked about are no longer in the list: nothing was done",
@@ -731,6 +728,46 @@ mod tests {
         assert_eq!(app.hidden_selection_notice(), None);
         app.request_delete(&ctx, crate::files::file_ops::Removal::Trash);
         assert_eq!(app.dialogs.asked_left_out(), None);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// A question's answer finds the files it asked about by their names and identities, so a
+    /// name that another file took while it was open, and the folder was read again, is left
+    /// out. Before, the answer found the files by name, the other file among them: a delete or
+    /// rename then left it alone as changed, and New Collection took it in.
+    /// Risk: an answer that takes in the photo that took the name of the one asked about.
+    #[test]
+    fn an_answer_leaves_out_a_name_another_file_took_meanwhile() {
+        let dir =
+            std::env::temp_dir().join(format!("glimt-test-asked-taken-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        for name in ["a.png", "b.png", "c.png"] {
+            std::fs::write(dir.join(name), name).unwrap();
+        }
+        let (mut app, ctx) = app_on(&dir);
+        assert!(crate::support::test_support::run_background_until(
+            &mut app,
+            &ctx,
+            |a| !a.folder.is_listing()
+        ));
+        let listed = |names: [&str; 3]| {
+            let identity = |n: &str| crate::files::file_io::identity_of(&dir.join(n));
+            names
+                .map(|n| (std::ffi::OsString::from(n), identity(n)))
+                .to_vec()
+        };
+        app.take_listed_files(&ctx, listed(["a.png", "b.png", "c.png"]), true);
+        app.list.select([0, 1].into());
+        app.config.confirm_trash = true;
+        app.request_delete(&ctx, crate::files::file_ops::Removal::Trash);
+        // Another program gives a.png's name to c.png, and the folder is read again.
+        std::fs::rename(dir.join("a.png"), dir.join("t.png")).unwrap();
+        std::fs::rename(dir.join("c.png"), dir.join("a.png")).unwrap();
+        app.take_listed_files(&ctx, listed(["a.png", "b.png", "t.png"]), true);
+        assert_eq!(
+            app.asked_targets().map(|(found, _)| found.to_vec()),
+            Some(vec![1])
+        );
         std::fs::remove_dir_all(dir).unwrap();
     }
 
