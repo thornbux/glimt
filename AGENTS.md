@@ -1079,7 +1079,8 @@ making new (`RawCall::Create`: a file made with create_new, or a hard link), fro
 (`fails`) or once a step from a name was done, a copy of it closed among them
 (`fails_after_step`). The share can also do what another program does right before a rename
 by a copy (`does_before_step`), rename only by a copy, as a file system without
-RENAME_NOREPLACE or hard links does (`renames_only_by_copy`), and count the looks made. A rule
+RENAME_NOREPLACE or hard links does (`renames_only_by_copy`), hold another user's files, to
+which the system refuses a link (`holds_another_users_files`), and count the looks made. A rule
 that never fired, a look not failed or an action not done, fails the test when the share is
 dropped.
 

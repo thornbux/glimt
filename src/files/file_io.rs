@@ -1638,9 +1638,11 @@ fn look(path: &Path, follow: bool) -> std::io::Result<std::fs::Metadata> {
 /// Rename `from` to `to`, never over a file or folder there, also one another window put there
 /// a moment ago: in one step where the file system can (RENAME_NOREPLACE); where it cannot (FAT,
 /// NTFS or exFAT through FUSE, some shares), a link, which never replaces a file, and then the
-/// old name unlinked; where links cannot be made either (rclone, s3fs, MTP), a file copied to
-/// its new name made new and its old name unlinked (`rename_by_copy`), and a folder renamed
-/// after looking first. The one
+/// old name unlinked; where the file system has no links either (rclone, s3fs, MTP), a file
+/// copied to its new name made new and its old name unlinked (`rename_by_copy`), and a folder
+/// renamed after looking first. A link refused for another reason refuses the rename of a file:
+/// another user's file, to which the system allows no link (NFS, sshfs), would else become this
+/// user's in a copy. The one
 /// way Glimt renames: a file moved, a copy or a new file given its name, a folder, a collection,
 /// a file back from the trash. A rename that failed but was done all the same counts as done
 /// (`done_after_all`), when `to` holds what `from` held. A rename is not tried when the look at
@@ -1665,8 +1667,11 @@ pub(crate) fn rename_never_over(from: Checked<'_>, to: &Path) -> Result<Renamed,
     // What `from` holds is looked at once, right before the rename, so that after a lost answer
     // it can be told from a file or folder that another program put at `to` meanwhile (#176).
     // A rename after a failed look could be done without Glimt knowing it (#275).
-    let (before, kind) = match looked(from, false) {
-        Ok(meta) => (BeforeRename::of(from, &meta), meta.file_type()),
+    let (before, kind, owner) = match looked(from, false) {
+        Ok(meta) => {
+            use std::os::unix::fs::MetadataExt;
+            (BeforeRename::of(from, &meta), meta.file_type(), meta.uid())
+        }
         // A look whose answer may have been lost loses its number, so that the caller takes
         // the rename for not done. Any other error is the look's own, with its number, which a
         // caller may judge by (a name too long for a sidecar).
@@ -1676,6 +1681,13 @@ pub(crate) fn rename_never_over(from: Checked<'_>, to: &Path) -> Result<Renamed,
         }
         Err(e) => return Err(StepError::new(e, from, to)),
     };
+    // The files of a test's share that holds another user's files have an owner that is no
+    // user's ((uid_t)-1), and the system refuses a link to them.
+    #[cfg(test)]
+    let of_another_user =
+        crate::support::test_support::simulated_share_holds_another_users_files(from);
+    #[cfg(test)]
+    let owner = if of_another_user { u32::MAX } else { owner };
     let one_step = match missing {
         0 => rename_noreplace(from, to),
         _ => Err(Unsupported.into()),
@@ -1685,7 +1697,7 @@ pub(crate) fn rename_never_over(from: Checked<'_>, to: &Path) -> Result<Renamed,
     let link = || match missing {
         #[allow(clippy::disallowed_methods)] // a link, which never replaces a file
         0 | 1 => std::fs::hard_link(from, to),
-        _ => Err(Unsupported.into()),
+        _ => Err(std::io::Error::from_raw_os_error(libc::ENOSYS)),
     };
     #[cfg(test)]
     let link = || {
@@ -1694,6 +1706,10 @@ pub(crate) fn rename_never_over(from: Checked<'_>, to: &Path) -> Result<Renamed,
             false => Ok(()),
         };
         let made = crate::support::test_support::simulated_share_before(RawCall::Create, to);
+        let made = made.and_then(|()| match of_another_user {
+            true => Err(std::io::Error::from_raw_os_error(libc::EPERM)),
+            false => Ok(()),
+        });
         made.and_then(|()| link()).and_then(answer)
     };
     let renamed = match one_step {
@@ -1722,7 +1738,15 @@ pub(crate) fn rename_never_over(from: Checked<'_>, to: &Path) -> Result<Renamed,
             Err(_) if kind.is_dir() => {
                 std::fs::rename(from, to).map_err(|e| explain_rename_error(e, to))
             }
-            Err(_) => rename_by_copy(from, to, kind),
+            Err(e) if has_no_hard_links(&e, || own_uid() == Some(owner)) => {
+                rename_by_copy(from, to, kind)
+            }
+            Err(e) if e.raw_os_error() == Some(libc::EPERM) => {
+                Err(link_refused_to_another_users_file(e, to))
+            }
+            // No right to the folder, too many links or a lost answer: the link's own error,
+            // which `may_have_been_done` judges.
+            Err(e) => Err(e),
         },
         done => done,
     };
@@ -1808,6 +1832,30 @@ fn unlink_linked(from: &Path, to: &Path) -> std::io::Result<()> {
         e
     );
     Err(std::io::Error::new(e.kind(), MayBeUnderBothNames(text)))
+}
+
+/// Returns whether the error `e` of a hard link that was refused says that the file system has
+/// none, so that a rename there may be made by a copy (`rename_by_copy`): ENOSYS or EOPNOTSUPP,
+/// or EPERM for a file of this user's own (`is_own`, asked only then), which the system answers
+/// where a file system has no link (vfat). The system also refuses with EPERM a link to another
+/// user's file that this user may not write (protected_hardlinks), where the file system has
+/// links. Any other error says nothing of links.
+fn has_no_hard_links(e: &std::io::Error, is_own: impl FnOnce() -> bool) -> bool {
+    match e.raw_os_error() {
+        Some(libc::ENOSYS | libc::EOPNOTSUPP) => true,
+        Some(libc::EPERM) => is_own(),
+        _ => false,
+    }
+}
+
+/// Returns the user ID that Glimt runs as, the owner the system gives /proc/self, or `None`
+/// when it cannot be read.
+pub(crate) fn own_uid() -> Option<u32> {
+    use std::os::unix::fs::MetadataExt;
+    look_through(Path::new("/proc/self"))
+        .metadata()
+        .map(|m| m.uid())
+        .ok()
 }
 
 /// Returns whether the unlink that gave the error `e` surely removed nothing, as the kernel
@@ -2077,11 +2125,7 @@ fn explain_rename_error(e: std::io::Error, to: &Path) -> std::io::Error {
     // file system.
     match e.raw_os_error() {
         Some(18 | 38 | 95) => {
-            let kind = file_system_type(to.parent().unwrap_or(to));
-            let kind = (kind.as_deref()).map_or(
-                crate::support::format::ShownText::untranslated("?"),
-                shown_type,
-            );
+            let kind = shown_type_where(to);
             std::io::Error::new(
                 e.kind(),
                 crate::tf!(
@@ -2093,6 +2137,34 @@ fn explain_rename_error(e: std::io::Error, to: &Path) -> std::io::Error {
         }
         _ => e,
     }
+}
+
+/// Returns the error of a rename of the file at `to`'s folder whose hard link the system
+/// refused with `e`, EPERM, as the file is another user's (protected_hardlinks). Where a file
+/// system has no RENAME_NOREPLACE (NFS, sshfs), a link and an unlink are the only rename that
+/// goes over no file, and a copy would give the file a new owner and split it from its other
+/// names, so the rename is refused with nothing done. The words name the type of the mount, and
+/// the system's own words follow in brackets. The kind stays.
+fn link_refused_to_another_users_file(e: std::io::Error, to: &Path) -> std::io::Error {
+    let kind = shown_type_where(to);
+    std::io::Error::new(
+        e.kind(),
+        crate::tf!(
+            "the file system here ({kind}) renames a file only by a hard link, which the system does not allow for another user's file ({e})",
+            kind,
+            e
+        ),
+    )
+}
+
+/// Returns the type of the file system of the folder that holds `to`, as the user is shown it
+/// (`shown_type`), or "?" when it cannot be read.
+fn shown_type_where(to: &Path) -> crate::support::format::ShownText {
+    let kind = file_system_type(to.parent().unwrap_or(to));
+    (kind.as_deref()).map_or(
+        crate::support::format::ShownText::untranslated("?"),
+        shown_type,
+    )
 }
 
 /// Returns the type of the file system that `path` is on, as /proc/self/mountinfo names it:
@@ -5387,6 +5459,48 @@ mod tests {
         assert_eq!(text(&free), "a");
         assert_eq!(meta.permissions().mode() & 0o777, 0o640);
         assert_eq!(meta.modified().unwrap(), time);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// Where a rename is a link and an unlink (NFS, sshfs), a link that the system refuses to
+    /// another user's file (protected_hardlinks) refuses the rename, told by its reason, and both
+    /// names stay as they were. Only a link that a file system without links refuses (ENOSYS,
+    /// EOPNOTSUPP, or EPERM for this user's own file) makes a copy instead, and no other refusal
+    /// does. Before, every refused link made a copy, which gave another user's photo a new owner
+    /// and split it from its other names.
+    /// Risk: a rename on a family NAS makes another user's photo this user's, or unreadable.
+    #[test]
+    fn a_link_refused_to_another_users_file_refuses_the_rename() {
+        let dir =
+            std::env::temp_dir().join(format!("glimt-test-link-refused-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let (a, b) = (dir.join("a.jpg"), dir.join("b.jpg"));
+        std::fs::write(&a, "a").unwrap();
+        let share = crate::support::test_support::SimulatedShare::over(&dir);
+        share.holds_another_users_files();
+        super::RENAME_WAYS_MISSING.set(1);
+        let renamed = super::rename_never_over(super::Checked::in_a_test(&a), &b);
+        super::RENAME_WAYS_MISSING.set(0);
+        drop(share);
+        let e = renamed.unwrap_err();
+        assert!(!e.may_have_been_done());
+        assert!(e.to_string().contains("another user's file"), "{e}");
+        assert_eq!(std::fs::read_to_string(&a).unwrap(), "a");
+        assert!(super::is_surely_gone(&b));
+        let refused = std::io::Error::from_raw_os_error;
+        for (errno, is_own, has_none) in [
+            (libc::ENOSYS, false, true),
+            (libc::EOPNOTSUPP, false, true),
+            (libc::EPERM, true, true),
+            (libc::EPERM, false, false),
+            (libc::EACCES, true, false),
+            (libc::EMLINK, true, false),
+            (libc::EIO, true, false),
+        ] {
+            let judged = super::has_no_hard_links(&refused(errno), || is_own);
+            assert_eq!(judged, has_none, "{errno}");
+        }
         std::fs::remove_dir_all(dir).unwrap();
     }
 
