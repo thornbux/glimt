@@ -358,9 +358,11 @@ impl crate::App {
             // one read, which such a file system may make up anew at each look. An entry that no
             // listing has checked has no identity from the list, so it keeps the one read: an
             // edit of it is written with that identity checked when its list goes away
-            // (`end_sidecar_writes_waiting_for_the_list`).
-            let read_identity =
-                read_identity.kept_when(identity.is_some() || self.list.has_unchecked_entries());
+            // (`end_sidecar_writes_waiting_for_the_list`). A read whose look could not tell, as
+            // on a share that dropped, takes the list's identity, so that its edit is checked.
+            let listed = self.list.listed_identity(self.list.shown());
+            let read_identity = (read_identity.or_listed(listed))
+                .kept_when(identity.is_some() || self.list.has_unchecked_entries());
             // Kept while being edited: the reader may answer for the image again. An answer of
             // another file under the name replaces it.
             if (self.info_panel.metadata_edit.as_ref()).is_none_or(|m| {
@@ -1674,6 +1676,45 @@ mod tests {
         for d in [&dir, &other] {
             std::fs::remove_dir_all(d).unwrap();
         }
+    }
+
+    /// An edit whose read could not look at its file, as on a share that dropped for a moment,
+    /// is checked against the file the list showed. Risk: it was saved unchecked, and a keyword
+    /// typed then went into the sidecar of a file another program put at the name.
+    #[test]
+    fn an_edit_whose_look_failed_takes_the_lists_identity() {
+        let dir =
+            std::env::temp_dir().join(format!("glimt-test-edit-unseen-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        image::RgbImage::new(4, 4).save(dir.join("a.png")).unwrap();
+        let (mut app, ctx) = app_on(&dir);
+        // The folder is read again only for a refusal (`ListIsOld`), not for the change.
+        app.config.auto_refresh = false;
+        let a = app.path(0);
+        assert!(
+            app.list.identity(0).is_some(),
+            "the listing gave no identity"
+        );
+        let share = crate::support::test_support::SimulatedShare::over(a.parent().unwrap());
+        share.fails(&a, libc::EIO);
+        read_panel(&mut app, &ctx);
+        drop(share);
+        std::fs::rename(&a, dir.join("kept.png")).unwrap();
+        image::RgbImage::new(2, 2).save(&a).unwrap();
+        let before = app.folder.whole_listings();
+        app.info_panel.metadata_edit.as_mut().unwrap().keywords = "beach".into();
+        app.save_metadata_edit(&ctx);
+        assert!(run_background_until(&mut app, &ctx, |a| {
+            !a.file_operations.is_writing_sidecars()
+        }));
+        assert!(std::fs::symlink_metadata(crate::metadata::xmp::sidecar(&a)).is_err());
+        let refused = |a: &crate::App| a.folder.whole_listings() > before;
+        assert!(
+            run_background_until(&mut app, &ctx, refused),
+            "not read again"
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     /// An extended description written to the shown file behind the panel's back, as another

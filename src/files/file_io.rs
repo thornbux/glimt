@@ -455,7 +455,7 @@ impl ListedFile {
     ) -> Self {
         ListedFile {
             path,
-            listed_as: ListedAs::Listed(identity.0),
+            listed_as: ListedAs::Listed(identity.identity()),
             list_is_old: list_is_old.clone(),
         }
     }
@@ -561,30 +561,61 @@ pub(crate) enum Unlisted {
 /// the thread that read it, before the read. Only that look makes one, so that an edit of the
 /// file is never saved with another identity, or none, than its read found
 /// (`ListedFile::read_for_an_edit`).
-pub(crate) struct IdentityRead(Identity);
+pub(crate) struct IdentityRead(FoundAtRead);
+
+/// What the look before the info panel's read found at the file's name.
+#[derive(Clone, Copy)]
+enum FoundAtRead {
+    /// The identity of what is at the name, as its folder entry gives it, or `None` when
+    /// nothing is there.
+    Known(Identity),
+    /// The look failed otherwise, as on a share that dropped for a moment, so it cannot tell.
+    CannotTell,
+}
 
 impl IdentityRead {
-    /// Looks up the identity of the file at `path` (`identity_of`). It waits for the disk, so it
-    /// is called in the thread that reads the file.
+    /// Looks up the identity of the file at `path`, as `identity_of` does, and keeps a look that
+    /// failed apart from one that found nothing. It waits for the disk, so it is called in the
+    /// thread that reads the file.
     pub(crate) fn looked_up(path: &Path) -> IdentityRead {
-        IdentityRead(identity_of(path))
+        IdentityRead(match look_at(path) {
+            Look::There(meta, _) => FoundAtRead::Known(identity_from_metadata(path, &meta)),
+            Look::Gone(_) => FoundAtRead::Known(None),
+            Look::CannotTell(..) => FoundAtRead::CannotTell,
+        })
+    }
+
+    /// Takes `listed`, the identity the list gives the file, when the read's look could not
+    /// tell what is at the name. An edit of it is then checked against the file the list
+    /// showed, where it was saved unchecked.
+    pub(crate) fn or_listed(self, listed: crate::model::list::ListedIdentity) -> IdentityRead {
+        IdentityRead(FoundAtRead::Known(match self.0 {
+            FoundAtRead::Known(identity) => identity,
+            FoundAtRead::CannotTell => listed.identity(),
+        }))
     }
 
     /// Keeps the identity when `keep` holds, and else forgets it, so that a file whose list knows
     /// it by none is not told apart by one a file system may make up anew at each look.
     pub(crate) fn kept_when(self, keep: bool) -> IdentityRead {
-        IdentityRead(self.0.filter(|_| keep))
+        IdentityRead(match self.0 {
+            FoundAtRead::Known(identity) => FoundAtRead::Known(identity.filter(|_| keep)),
+            FoundAtRead::CannotTell => FoundAtRead::CannotTell,
+        })
     }
 
     /// Returns the identity the read looked up, or `None` when it is not known.
     pub(crate) fn identity(&self) -> Identity {
-        self.0
+        match self.0 {
+            FoundAtRead::Known(identity) => identity,
+            FoundAtRead::CannotTell => None,
+        }
     }
 
     /// The identity `identity` in a test, which stands in for the reader.
     #[cfg(test)]
     pub(crate) fn in_a_test(identity: Identity) -> IdentityRead {
-        IdentityRead(identity)
+        IdentityRead(FoundAtRead::Known(identity))
     }
 }
 
