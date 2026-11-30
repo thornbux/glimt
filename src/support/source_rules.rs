@@ -8838,7 +8838,8 @@ fn statement_from(lines: &[String], at: usize) -> String {
 /// with `?` (or `.ok()?`) right after it, or is matched on NotFound, says which way a failed
 /// look counts.
 /// Before, only listed spellings were found, and `.ok().is_none()` and `if let Err(_) =`
-/// passed, and so did `!matches!(look_at(p), Look::There(_))` until 0.112 (#336.1).
+/// passed, and so did `!matches!(look_at(p), Look::There(_))` until 0.112 (#336.1), also with
+/// the look named by its path (`file_io::look_at`).
 fn drops_the_error_of_a_look(statement: &str) -> bool {
     if statement.contains("NotFound") {
         return false;
@@ -8877,8 +8878,11 @@ fn drops_the_error_of_a_look(statement: &str) -> bool {
             if before.ends_with(is_word_char) && !before.ends_with("symlink_") {
                 return false;
             }
-            // A `Look` in a `matches!` is a yes or no, which a failed look answers no.
-            let is_matched = look.starts_with("look_") && before.trim_end().ends_with("matches!(");
+            // A `Look` in a `matches!` is a yes or no, which a failed look answers no. The look
+            // is read also when named by its path (`file_io::look_at`).
+            let unqualified = before.trim_end_matches(|c: char| is_word_char(c) || c == ':');
+            let is_matched =
+                look.starts_with("look_") && unqualified.trim_end().ends_with("matches!(");
             let mut depth = 1;
             let rest = &statement[at + found.len()..];
             let close = rest.char_indices().find(|&(_, c)| {
@@ -8967,9 +8971,10 @@ fn finds_a_failed_look_taken_for_its_kind() {
 
 /// The check above finds a look whose failure is taken for "gone" or "no link" in any spelling:
 /// `.ok().is_none()`, `if let Err(_) =`, a `match` with `Err(_)` or `_`, a `let Look::There(…)
-/// else`, and a `Look` in a `matches!`, also when rustfmt put it on the line after. It passes a
-/// link asked of a metadata read already, also on the next line, and a match on NotFound or on
-/// each answer. Before, each of these found here passed, the `matches!` until 0.112 (#336.1).
+/// else`, and a `Look` in a `matches!`, also when rustfmt put it on the line after and when the
+/// look is named by its path. It passes a link asked of a metadata read already, also on the
+/// next line, and a match on NotFound or on each answer. Before, each of these found here passed,
+/// the `matches!` until 0.112 (#336.1), also with the look named by its path.
 /// Risk: `!matches!(look_at(p), Look::There(_))` takes a share that dropped for a moment for a
 /// name that is gone.
 #[test]
@@ -8989,8 +8994,13 @@ fn finds_a_failed_look_in_any_spelling() {
         match look_at(p) {\n        Look::There(m, _) => m.is_dir(),\n        \
         Look::Gone(_) | Look::CannotTell(..) => false,\n    }\n    \
         let gone = !matches!(look_at(p), Look::There(_));\n    if !matches!(\n        \
-        look_through(p),\n        Look::There(..)\n    ) {}\n}\n";
-    assert_eq!(looks_that_guess(text), [3, 4, 5, 20, 24, 26, 31, 33]);
+        look_through(p),\n        Look::There(..)\n    ) {}\n    \
+        let gone = !matches!(crate::files::file_io::look_at(p), Look::There(_));\n    \
+        if !matches!(\n        file_io::look_through(p),\n        Look::There(..)\n    ) {}\n}\n";
+    assert_eq!(
+        looks_that_guess(text),
+        [3, 4, 5, 20, 24, 26, 31, 33, 36, 38]
+    );
 }
 
 /// Returns where `line` names the method `name`, in each spelling: called on a value
