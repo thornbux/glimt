@@ -35,6 +35,14 @@ and versions follow [Semantic Versioning](https://semver.org/).
   with "The metadata edited for 1 file was not saved, as the list no longer has them". Before,
   they went into the sidecar of that other file. Where the folder's file system keeps no inodes
   (a FAT card), nothing tells the two files apart, and the edit is saved as before.
+- Keywords, a comment or alt text typed in the info panel for a photo that the panel could not
+  look at when it read it, as on a share that dropped for a moment, are checked against the file
+  the folder's listing found at the name, as an edit read without such a failure is. When
+  another program has put another file at the name since, the edit is not saved, "NAME: another
+  file has taken its name: the folder is read again" is told, and the folder is read again.
+  Before, the edit was saved unchecked, into the sidecar of that other file. Where the listing
+  knows the file by no inode (a FAT card) or has not checked the entries of a collection or saved
+  file list yet, the edit is saved as before.
 
 ## [0.112.0] - 2026-11-30
 
