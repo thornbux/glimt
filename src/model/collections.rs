@@ -290,13 +290,14 @@ impl crate::App {
         let replaced = any && !picked.iter().all(|i| selected.contains(i));
         let moved = picked.iter().filter(|_| !selected.is_empty() || replaced);
         let hidden = self.list.hidden_selected().iter().filter(|_| !replaced);
-        let names = self.list.names_with_identities(moved.chain(hidden));
+        // The new list carries this selection to the files' new places.
+        let kept = moved.chain(hidden).copied().collect();
+        self.list.select(kept);
         let files = order
             .iter()
             .map(|&i| (self.list.files()[i].clone(), self.list.identity(i)))
             .collect();
         self.replace_files(ctx, files, shown);
-        self.reselect(ctx, &names);
         self.save_collection_order();
     }
 

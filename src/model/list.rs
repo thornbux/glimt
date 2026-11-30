@@ -3,11 +3,11 @@
 
 use crate::files::file_io::{FileFingerprint, Identity, is_another_file};
 use crate::images::decode::HistogramCounts;
-use crate::model::listing::{ListedName, Rows};
+use crate::model::listing::{ListedName, PlacesMoved, Rows};
 use crate::support::format::ShownText;
 use crate::ui::file_list::RubberBand;
 use eframe::egui;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::ffi::OsString;
 use std::path::PathBuf;
 
@@ -91,10 +91,28 @@ impl ListedIdentity {
     }
 }
 
+/// What a new list carries over of what the list before it held by place: the selection, the
+/// panes and the image a slideshow showed last (`List::replacing`), and the decoded images and
+/// the decodes on their way (`App::replace_list`).
+pub(crate) enum Carry<'a> {
+    /// The same files, read again or put in another order. Each is found again by its name. The
+    /// selection also by its identity, so that a name another file has taken since is not
+    /// selected.
+    ByName,
+    /// A part of a tree merged into the list (`Rows::merged`). Each goes where the merge put its
+    /// row, with no look at a name, as the part brought only names the list lacked.
+    Moved(&'a PlacesMoved),
+    /// A folder or collection opened. Nothing is selected in it. The panes and the image a
+    /// slideshow showed last are found again by name, which only the same folder or collection
+    /// opened again has.
+    Opened,
+}
+
 /// The file list and everything that holds a place in it: made anew when the list is another
-/// (`replace_files`), so nothing indexed into one list can outlive it, whatever field comes
-/// next. What follows a file from one list to the next (the shown image, the selection, the
-/// panes, the decoded images) is carried over by name there, in the one place.
+/// (`List::replacing`), so nothing indexed into one list can outlive it. What follows a file
+/// from one list to the next (the shown image, the selection, the panes, the decoded images) is
+/// carried over by its name and identity there. Every field is named there, so a new field
+/// does not compile until it is given its fate.
 #[derive(Default)]
 pub(crate) struct List {
     /// The images in `dir`, file name only (the full path is built on demand by `path`), which
@@ -285,15 +303,46 @@ impl List {
             .collect()
     }
 
-    /// Returns the files at `places` by name, each with the identity it was listed with, for a
-    /// new list to select them again (`App::reselect`). A place past the end is left out.
-    pub(crate) fn names_with_identities<'a>(
+    /// Returns the place in `rows`, the rows of a list that replaces this one, of the file at
+    /// each of `places` in this one, as `carry` says, or `None` for one that `rows` lack. A file
+    /// is found by its name alone, also when another file has taken it since. The caller judges
+    /// what it carries by the file it finds (`App::replace_list`).
+    pub(crate) fn places_by_name_in(
         &self,
-        places: impl IntoIterator<Item = &'a usize>,
-    ) -> HashMap<OsString, Identity> {
-        (places.into_iter())
-            .filter_map(|&i| Some((self.files().get(i)?.clone(), self.identity(i))))
-            .collect()
+        rows: &Rows,
+        places: &[usize],
+        carry: &Carry,
+    ) -> Vec<Option<usize>> {
+        let held: Vec<(usize, Identity)> = places.iter().map(|&i| (i, None)).collect();
+        self.places_in_rows(rows, &held, carry)
+    }
+
+    /// Returns the place in `rows`, the rows of a list that replaces this one, of the file at
+    /// each place of `held` in this one, or `None` for one that `rows` lack. Through where a
+    /// part moved the rows (`Carry::Moved`) each takes a few comparisons. Otherwise each is
+    /// found by its name, and a name whose file is not the identity held with it is not found.
+    /// An identity of `None` finds any file of the name.
+    fn places_in_rows(
+        &self,
+        rows: &Rows,
+        held: &[(usize, Identity)],
+        carry: &Carry,
+    ) -> Vec<Option<usize>> {
+        let name_at = |i: usize| self.files().get(i);
+        match carry {
+            Carry::Moved(moved) => (held.iter())
+                .map(|&(i, _)| {
+                    let k = moved.new_place(i)?;
+                    (name_at(i).is_some() && name_at(i) == rows.files().get(k)).then_some(k)
+                })
+                .collect(),
+            Carry::ByName | Carry::Opened => {
+                let wanted: Vec<_> = (held.iter())
+                    .map(|&(i, identity)| Some((name_at(i)?, identity)))
+                    .collect();
+                places_in(rows, &wanted)
+            }
+        }
     }
 
     /// Where the Shift selection made by the keys last ended.
@@ -367,16 +416,66 @@ impl List {
         self.version
     }
 
-    /// A new list of `rows`. Nothing of the list before is in it but its version, which goes
-    /// up, so what was worked out from the old places can tell that it is old, and whether its
-    /// entries are still unchecked.
-    pub(crate) fn replacing(old: &List, rows: Rows) -> List {
+    /// A new list of `rows` in place of `old`, which shows the file at place `shown`. The
+    /// selection, the panes and the image a slideshow showed last go to their files' places in
+    /// it, as `carry` says, in one pass over the names or none. Of the rest of `old`, only its
+    /// versions, which go up, so that what was worked out from the old places can tell that it
+    /// is old, and whether its entries are still unchecked. Every field is named here, so a new
+    /// field does not compile until it is given its fate.
+    pub(crate) fn replacing(old: &List, rows: Rows, shown: usize, carry: Carry) -> List {
+        // The selected files keep their identities, so that a name another file has taken
+        // since is not selected. The user picked the file it held, not the one that holds it
+        // now (another window's Rename Many gave the name to the next photo). The panes show
+        // whatever file has the name now, as the shown image does.
+        let selection = (old.selected.iter().chain(&old.hidden_selected))
+            .filter(|_| !matches!(carry, Carry::Opened))
+            .map(|&i| (i, old.identity(i)));
+        let mut held: Vec<(usize, Identity)> = selection.collect();
+        let selected_count = held.len();
+        held.extend(old.panes.iter().map(|&i| (i, None)));
+        held.push((old.last_slide, None));
+        let mut places = old.places_in_rows(&rows, &held, &carry).into_iter();
+        let mut selected: Vec<usize> = places.by_ref().take(selected_count).flatten().collect();
+        selected.sort_unstable();
+        let panes: Vec<usize> = places.by_ref().take(old.panes.len()).flatten().collect();
+        // A slideshow of one pane at a time goes on from the image it showed last, or else from
+        // the last pane or the shown image.
+        let last_slide = (places.next().flatten())
+            .or(panes.last().copied())
+            .unwrap_or(shown);
         List {
             rows,
-            version: old.version + 1,
+            shown,
+            selected: selected.into_iter().collect(),
+            // The search, which runs again on the new list (`update_search`), sets the selected
+            // files it hides apart again.
+            hidden_selected: BTreeSet::new(),
+            anchor: None,
+            range_end: None,
+            panes,
+            // `App::replace_list` carries the decoded images and the decodes on their way, as it
+            // checks each against the file at its new place.
+            loaded_images: HashMap::new(),
+            // An image that could not be decoded is decoded again.
+            decode_errors: HashMap::new(),
+            full_resolution_errors: HashMap::new(),
+            decodes_pending: HashMap::new(),
+            // The search runs again on the new list.
+            matches: None,
+            is_match: Vec::new(),
             matches_version: old.matches_version + 1,
+            match_size: 0,
+            rubber_band: None,
+            dragging: None,
+            last_slide,
+            // Pan view names its cells again in its next frame.
+            pan_thumbs: Vec::new(),
+            // A tree's part carries them by name (`take_listing`).
+            sizes_and_dates: HashMap::new(),
+            version: old.version + 1,
             has_unchecked_entries: old.has_unchecked_entries,
-            ..Default::default()
+            #[cfg(feature = "marks")]
+            selected_by_mark: None,
         }
     }
 
@@ -754,6 +853,33 @@ impl List {
 /// A file of the list and its row among the search matches (`None`: not among them).
 pub(crate) type FileRow = (usize, Option<usize>);
 
+/// Returns the place in `rows` of each file of `wanted`, a name with the identity its file
+/// must have, or `None` for one that the rows lack or whose name another file has taken
+/// (`is_another_file`). An identity of `None` finds any file of the name. It is one pass over
+/// the rows, which ends when every file is found.
+fn places_in(rows: &Rows, wanted: &[Option<(&OsString, Identity)>]) -> Vec<Option<usize>> {
+    let mut found = vec![None; wanted.len()];
+    // The first file wanted of each name, and for each file the next one of the same name.
+    let mut first: HashMap<&OsString, usize> = HashMap::with_capacity(wanted.len());
+    let mut next_of_name: Vec<Option<usize>> = vec![None; wanted.len()];
+    for (j, (name, _)) in (wanted.iter().enumerate().rev()).filter_map(|(j, w)| Some((j, (*w)?))) {
+        next_of_name[j] = first.insert(name, j);
+    }
+    for (k, name) in rows.files().iter().enumerate() {
+        if first.is_empty() {
+            break;
+        }
+        let mut next = first.remove(name);
+        while let Some(j) = next {
+            if wanted[j].is_some_and(|(_, identity)| !is_another_file(identity, rows.identity(k))) {
+                found[j] = Some(k);
+            }
+            next = next_of_name[j];
+        }
+    }
+    found
+}
+
 /// `map` with the entries at the sorted places `removed` left out, and the others moved down to
 /// their places once those are gone.
 fn without_indices<T>(map: HashMap<usize, T>, removed: &[usize]) -> HashMap<usize, T> {
@@ -773,13 +899,10 @@ mod tests {
         const FATE: &[(&str, &str)] = &[
             ("rows", "the new list, each row with its identity and key"),
             ("shown", "carried by name: the file shown"),
-            (
-                "selected",
-                "carried by name by the callers that keep it (reselect)",
-            ),
+            ("selected", "carried by name and identity (List::replacing)"),
             (
                 "hidden_selected",
-                "carried by name with the selection (selected_with_hidden)",
+                "carried with the selection, set apart by the search",
             ),
             ("anchor", "reset"),
             ("range_end", "reset"),

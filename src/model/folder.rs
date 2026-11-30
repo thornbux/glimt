@@ -8,7 +8,7 @@ use crate::files::external::{Login, gio_mount};
 use crate::files::file_io::{
     ListIsOld, forget_passing_identities, is_another_file, look_at, look_through,
 };
-use crate::model::list::{List, LoadedImage};
+use crate::model::list::{Carry, List, LoadedImage};
 use crate::model::listing::{
     FolderReadWhole, FoldersRead, ListedName, ListingCounter, ListingProgress, NameHashes,
     ReadWhole, Rows, SortKey, Types, Unread, is_listed, list_folder_counted, walk, walk_tree,
@@ -1628,7 +1628,7 @@ impl crate::App {
         self.folder.dir = dir.clone();
         self.remember_recent(&dir);
         let files = shown.iter().map(|name| (name.clone(), None)).collect();
-        self.replace_files(ctx, files, shown);
+        self.replace_list(ctx, Rows::unsorted(files), shown, Carry::Opened);
         self.folder.lists_tree_in_parts = true;
         self.start_listing(ctx);
         self.start_watching(ctx);
@@ -1759,7 +1759,7 @@ impl crate::App {
         self.folder.folders.clear();
         let first = files.first().cloned();
         let files = files.into_iter().map(|f| (f, None)).collect();
-        self.replace_files(ctx, files, first);
+        self.replace_list(ctx, Rows::unsorted(files), first, Carry::Opened);
         self.list.set_unchecked_entries(true);
         self.start_listing(ctx);
         self.start_watching(ctx);
@@ -1792,7 +1792,7 @@ impl crate::App {
         self.forget_old_list(ctx);
         self.folder.dir = PathBuf::from("/");
         self.folder.folders = folders;
-        self.replace_files(ctx, Vec::new(), None);
+        self.replace_list(ctx, Rows::default(), None, Carry::Opened);
         self.start_listing(ctx);
         self.start_watching(ctx);
         self.update_window_title(ctx);
@@ -2495,7 +2495,7 @@ impl crate::App {
             return;
         }
         let first = rows.files().first().cloned();
-        self.replace_list(ctx, rows, first.clone(), None);
+        self.replace_list(ctx, rows, first.clone(), Carry::Opened);
         self.list.set_unchecked_entries(true);
         self.folder.first_part_shown = first;
     }
@@ -2587,18 +2587,20 @@ impl crate::App {
             shown = shown.map(|name| self.next_name_that_stays(name, shown_before, &rows));
         }
         let first = self.list.files().is_empty() && !whole;
+        let read = after_a_part.then(|| self.list.take_sizes_and_dates());
         // A refresh keeps the selection, so Delete or Move after it still acts on what was
         // picked. The selected files that the search hides stay selected too.
-        let picked = (self.list).names_with_identities(&self.list.selected_with_hidden());
-        let read = after_a_part.then(|| self.list.take_sizes_and_dates());
-        self.replace_list(ctx, rows, shown, moved);
+        let carry = match &moved {
+            Some(moved) => Carry::Moved(moved),
+            None => Carry::ByName,
+        };
+        self.replace_list(ctx, rows, shown, carry);
         if let Some(read) = read {
             self.list.keep_sizes_and_dates(read);
         }
         if first {
             self.folder.first_part_shown = self.list.files().get(self.list.shown()).cloned();
         }
-        self.reselect(ctx, &picked);
         if whole && std::mem::take(&mut self.folder.sort_collection) {
             self.save_collection_order();
         }
@@ -2671,14 +2673,11 @@ impl crate::App {
         self.slideshow.follow_renames(&renames);
         if let Some(rows) = in_order {
             let shown = self.list.files().get(self.list.shown()).cloned();
-            let selected = self.list.selected_with_hidden();
-            let selected = self.list.names_with_identities(&selected);
             // The list is still the one listed, in its sort order, so a listing that follows
             // may keep that order as before.
             let listed_as = self.folder.listed_as.take();
-            self.replace_list(ctx, rows, shown, None);
+            self.replace_list(ctx, rows, shown, Carry::ByName);
             self.folder.listed_as = listed_as;
-            self.reselect(ctx, &selected);
             return;
         }
         self.update_search(ctx);
@@ -2712,53 +2711,32 @@ impl crate::App {
         self.selection_changed(ctx);
     }
 
-    /// Selects again by name, after the list was read again or put in another order, so a
-    /// Delete or Move after it still acts on what was picked. A name that another file has
-    /// taken since is not selected, because the user picked the file it held, not the one
-    /// that holds it now (another window's Rename Many gave the name to the next photo).
-    pub(crate) fn reselect(
-        &mut self,
-        ctx: &egui::Context,
-        names: &HashMap<OsString, crate::files::file_io::Identity>,
-    ) {
-        if names.is_empty() {
-            return;
-        }
-        let places = (self.list.files().iter().enumerate())
-            .filter(|&(i, f)| {
-                (names.get(f)).is_some_and(|&old| !is_another_file(old, self.list.identity(i)))
-            })
-            .map(|(i, _)| i)
-            .collect();
-        self.set_selection(ctx, places);
-    }
-
-    /// Replaces the file list and goes to `shown` (otherwise the first image). Textures are
-    /// kept for the files they were made from, at their new places, by name and identity, and so
-    /// are the decodes still being made. All other state based on places is reset. When the
+    /// Replaces the file list with the same files, read again or put in another order, and goes
+    /// to `shown` (otherwise the first image). Textures are kept for the files they were made
+    /// from, at their new places, by name and identity, and so are the decodes still being made
+    /// and the selection (`List::replacing`). All other state based on places is reset. When the
     /// same file is still shown (a refresh, or the list put in another order), it keeps its
-    /// zoom, turn and place. A name that another file has taken since (another
-    /// window's Rename Many swapped two names) keeps nothing of the file it held.
+    /// zoom, turn and place. A name that another file has taken since (another window's Rename
+    /// Many swapped two names) keeps nothing of the file it held.
     pub(crate) fn replace_files(
         &mut self,
         ctx: &egui::Context,
         files: Vec<ListedName>,
         shown: Option<OsString>,
     ) {
-        self.replace_list(ctx, Rows::unsorted(files), shown, None);
+        self.replace_list(ctx, Rows::unsorted(files), shown, Carry::ByName);
     }
 
-    /// Replaces the file list with `rows` as `replace_files` does. `moved` says where the names
-    /// of the list went when a part of a tree was merged into it (`Rows::merged`). What is held
-    /// by place then goes to its new place through it, with no look at a name, and no name can
-    /// have been taken by another file, as the part brought only names the list lacked. Without
-    /// it, what is held by place goes by name.
+    /// Replaces the file list with `rows` as `replace_files` does, carrying what is held by
+    /// place as `carry` says: by name, through where a part of a tree moved the names
+    /// (`Rows::merged`) with no look at a name, or without the selection for a folder or
+    /// collection opened.
     fn replace_list(
         &mut self,
         ctx: &egui::Context,
         rows: Rows,
         shown: Option<OsString>,
-        moved: Option<listing::PlacesMoved>,
+        carry: Carry,
     ) {
         // The list may have another order (a collection's), so only a listing in sort order sets
         // this again.
@@ -2770,7 +2748,7 @@ impl crate::App {
         // otherwise go to the image shown in its place.
         let new = rows.files();
         let found = match shown_stays {
-            true => places_in_new_list(self.list.files(), new, &[old_shown], moved.as_ref())[0],
+            true => self.list.places_by_name_in(&rows, &[old_shown], &carry)[0],
             false => (shown.as_ref()).and_then(|p| new.iter().position(|f| f == p)),
         };
         let still = shown_stays
@@ -2789,50 +2767,38 @@ impl crate::App {
         // after a delete.
         let loaded_images: Vec<(usize, LoadedImage)> =
             self.list.take_loaded_images().into_iter().collect();
-        // The panes are kept too, because their places belong to other files in the new list,
-        // but their files do not change. So is the image that a slideshow of one pane at a time
-        // showed last, because it goes on from there, while the panes it keeps stay as they are.
-        let panes = self.list.panes().to_vec();
         // A name that another file has taken since keeps nothing that was read of the file it
         // held: its thumbnail, size and date, its part of the exif: index and its Pan view date.
-        let taken = match moved {
-            Some(_) => Vec::new(),
-            None => self.list.names_another_file_took(&rows),
+        let taken = match carry {
+            Carry::Moved(_) => Vec::new(),
+            Carry::ByName | Carry::Opened => self.list.names_another_file_took(&rows),
         };
         if !taken.is_empty() {
             let taken: HashSet<&OsString> = taken.iter().collect();
             let old = self.list.files();
             decodes.retain(|((i, _), _)| old.get(*i).is_none_or(|name| !taken.contains(name)));
         }
-        // Where each of them goes in the new list, in this order: the decodes, the decoded
-        // images, the panes and the last slide.
+        // Where each of them goes in the new list, in this order: the decodes and the decoded
+        // images.
         let old_places: Vec<usize> = (decodes.iter().map(|((i, _), _)| *i))
             .chain(loaded_images.iter().map(|(i, _)| *i))
-            .chain(panes.iter().copied())
-            .chain([self.list.last_slide()])
             .collect();
-        let new_places =
-            places_in_new_list(self.list.files(), rows.files(), &old_places, moved.as_ref());
+        let new_places = self.list.places_by_name_in(&rows, &old_places, &carry);
         let mut new_places = new_places.into_iter();
         // A new List means every place held in the old one goes with it, whatever field holds
-        // it. Only what is carried over above comes back.
-        self.list = List::replacing(&self.list, rows);
+        // it. Only what is carried over comes back: the selection, the panes and the image a
+        // slideshow of one pane at a time showed last go to their files' new places there. The
+        // shown file is set there before anything refills the list, because with Compare on a
+        // `refill_preload` at place 0 would drop the decode of the image shown.
+        let shown = found.unwrap_or(0);
+        self.list = List::replacing(&self.list, rows, shown, carry);
         if !taken.is_empty() {
             let dir = self.folder.dir().to_path_buf();
             self.forget_names(&taken.iter().map(|name| dir.join(name)).collect::<Vec<_>>());
         }
-        // The shown file is set before anything refills the list, because with Compare on a
-        // `refill_preload` at place 0 would drop the decode of the image shown.
-        let shown = found.unwrap_or(0);
-        self.list.set_shown(shown);
         self.index_new_names();
         let asked: Vec<_> = decodes.into_iter().zip(&mut new_places).collect();
         let kept: Vec<_> = loaded_images.into_iter().zip(&mut new_places).collect();
-        let panes: Vec<usize> = (&mut new_places).take(panes.len()).flatten().collect();
-        let last = new_places.next().flatten();
-        let last = last.or(panes.last().copied()).unwrap_or(shown);
-        self.list.set_panes(panes);
-        self.list.set_last_slide(last);
         for ((_, loaded), i) in kept {
             if let Some(i) = i.filter(|&i| {
                 self.is_file(i, &loaded.path)
@@ -3001,40 +2967,6 @@ impl crate::App {
         }
         self.start_listing(ctx);
     }
-}
-
-/// Returns the place in `new`, the new list, of the name at each of `places` of `old`, the list
-/// before, or `None` for one that `new` lacks. Through `moved`, where the names went when a part
-/// was merged into the list, each takes a few comparisons. Otherwise the names are looked for in
-/// one pass over `new`, which ends when every one is found.
-fn places_in_new_list(
-    old: &[OsString],
-    new: &[OsString],
-    places: &[usize],
-    moved: Option<&listing::PlacesMoved>,
-) -> Vec<Option<usize>> {
-    let same = |i: usize, k: usize| {
-        old.get(i)
-            .is_some_and(|name| new.get(k).is_some_and(|f| f == name))
-    };
-    if let Some(moved) = moved {
-        let place = |&i: &usize| moved.new_place(i).filter(|&k| same(i, k));
-        return places.iter().map(place).collect();
-    }
-    let mut found = vec![None; places.len()];
-    let mut wanted: HashMap<&OsString, Vec<usize>> = HashMap::new();
-    for (j, name) in (places.iter().enumerate()).filter_map(|(j, &i)| Some((j, old.get(i)?))) {
-        wanted.entry(name).or_default().push(j);
-    }
-    for (k, f) in new.iter().enumerate() {
-        if wanted.is_empty() {
-            break;
-        }
-        for j in wanted.remove(f).unwrap_or_default() {
-            found[j] = Some(k);
-        }
-    }
-    found
 }
 
 /// Returns what each of `rows` is sorted by, in an order that looks at the files, by the hash
