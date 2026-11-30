@@ -1460,6 +1460,7 @@ fn load_unturned<'a>(
     // The image crate holds a JPEG's bytes while it decodes, and they count in this job beside
     // its pixels: `image_reader` counts a file's, and a `Source` is counted already.
     let reader = file.image_reader()?;
+    let format = reader.format();
     let dec = reader.into_decoder().map_err(DecodeError::from);
     // Grey TIFFs that the image crate does not take (floats, signed) go through the tiff crate.
     let mut dec = match dec {
@@ -1468,6 +1469,7 @@ fn load_unturned<'a>(
                 .map(|(img, icc)| (img, icc, upright, None))
                 .map_err(|_| e);
         }
+        Err(e) if format == Some(image::ImageFormat::Bmp) => return Err(bmp_failure(file, e)),
         dec => dec?,
     };
     // One EXIF block, as the info panel reads it, gives both the turn and the colour space.
@@ -1489,6 +1491,33 @@ fn load_unturned<'a>(
         img = tone_mapped(img.into_rgb32f());
     }
     Ok((img, icc, turn, None))
+}
+
+/// Returns the failure `e` of the image crate on the BMP `file`, as too large when the BMP's
+/// header claims a side over 65,535 pixels. The crate refuses such a BMP by a limit of its own,
+/// whose kind it keeps private, though the BMP may be a good image, such as a long strip. So
+/// the sides in the header tell it, never the crate's words, which Glimt 0.111 read.
+fn bmp_failure<'a>(file: impl ImageBytes<'a>, e: DecodeError) -> DecodeError {
+    let head = match file.first_bytes(26) {
+        Ok(head) => head,
+        Err(read) => return DecodeError::from(read),
+    };
+    let le32 = |at: usize| {
+        let bytes = head.get(at..at + 4)?;
+        Some(i32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]))
+    };
+    // The crate reads 32-bit sides from the headers of 40 bytes and more. The header of 12
+    // bytes holds 16-bit sides, which never pass the limit.
+    let is_over_its_limit = head.starts_with(b"BM")
+        && matches!(
+            (le32(14), le32(18), le32(22)),
+            (Some(40 | 52 | 56 | 108 | 124), Some(w), Some(h))
+                if w >= 0 && (w > 0xFFFF || h > 0xFFFF)
+        );
+    match is_over_its_limit {
+        true => DecodeError::new(DecodeFailure::TooLarge, e.cause),
+        false => e,
+    }
 }
 
 /// A JPEG, or the preview in a RAW file, decoded at 1/2, 1/4 or 1/8 of its size when that still
@@ -2672,9 +2701,12 @@ mod tests {
         }
     }
 
-    /// A damaged TIFF or ICO is refused or shown as far as it goes, never a panic.
+    /// A damaged TIFF or ICO is refused or shown as far as it goes, and the header of a damaged
+    /// BMP is read for its sides, never a panic.
     #[test]
     fn survives_broken_tiffs() {
+        use super::DecodeFailure::OfTheFile;
+        use crate::support::format::ShownText;
         let dir = std::env::temp_dir().join(format!("glimt-test-btiff-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let mut tiff = Vec::new();
@@ -2696,6 +2728,16 @@ mod tests {
             for k in 0..super::pages(&file) {
                 let _ = super::page_of(&file, k);
             }
+        }
+        let file = dir.join("a.bmp");
+        let mut bmp = Vec::new();
+        image::RgbImage::new(16, 8)
+            .write_to(&mut std::io::Cursor::new(&mut bmp), image::ImageFormat::Bmp)
+            .unwrap();
+        for bytes in crate::support::test_support::broken(&bmp) {
+            std::fs::write(&file, &bytes).unwrap();
+            let refused = super::DecodeError::new(OfTheFile, ShownText::untranslated("refused"));
+            let _ = super::bmp_failure(file.as_path(), refused);
         }
         std::fs::remove_dir_all(dir).unwrap();
     }
@@ -3465,6 +3507,25 @@ mod tests {
             red > 200 && green > 200 && blue < 60,
             "{red} {green} {blue}"
         );
+    }
+
+    /// A BMP with a side over 65,535 pixels, which the image crate refuses by a limit of its
+    /// own, could not be checked, as in 0.111, and is not called broken. Risk: a good BMP of a
+    /// long strip is listed as broken.
+    #[test]
+    fn a_bmp_over_its_readers_own_limit_is_too_large() {
+        let name = format!("glimt-test-wide-bmp-{}.bmp", std::process::id());
+        let file = std::env::temp_dir().join(name);
+        let mut header = b"BM".to_vec();
+        for word in [0, 0, 54, 40, 70_000, 100] {
+            header.extend_from_slice(&u32::to_le_bytes(word));
+        }
+        header.extend_from_slice(&[1, 0, 24, 0]);
+        header.resize(54, 0);
+        std::fs::write(&file, &header).unwrap();
+        let error = super::check_decodes(&file).unwrap_err();
+        std::fs::remove_file(&file).unwrap();
+        assert_eq!(error.why, super::DecodeFailure::TooLarge, "{}", error.cause);
     }
 
     /// A file whose look failed, as on a share that dropped for a moment, fails to decode with
