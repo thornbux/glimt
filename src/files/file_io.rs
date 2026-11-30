@@ -1769,10 +1769,11 @@ pub(crate) fn rename_never_over(from: Checked<'_>, to: &Path) -> Result<Renamed,
 /// A link is not renamed, as its copy would be the file it points to: it is refused as on a
 /// file system that cannot rename it.
 // shortcut: another computer that writes the same name in the same cloud folder in the same
-// moment is not chased, as the mount's cache may not show it; a kill during the copy leaves the
-// file whole at its old name and a part at the new one, which the next action at that name finds
-// taken; the copy cannot be stopped midway; a new file written into such a mount is copied a
-// second time to take its name; and a link there is not renamed. These are a limit decided in
+// moment is not chased, as the mount's cache may not show it; the look at the copy trusts the
+// size the mount shows; a kill before `from` is unlinked leaves the file whole at its old name
+// and a part or a whole copy at the new one, which the next action at that name finds taken;
+// the copy cannot be stopped midway; a new file written into such a mount is copied a second
+// time to take its name; and a link there is not renamed. These are a limit decided in
 // AGENTS.md; do more if such a file system gains RENAME_NOREPLACE or hard links.
 fn rename_by_copy(from: &Path, to: &Path, kind: std::fs::FileType) -> std::io::Result<()> {
     if !kind.is_file() {

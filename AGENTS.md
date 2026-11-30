@@ -913,13 +913,21 @@ The limits decided:
   RENAME_NOREPLACE (NFSv3, or FAT, NTFS and exFAT through FUSE), a hard link that another program
   makes at the new name between Glimt's look and its link counts as the rename done. Both names
   are then one file, so nothing is lost.
-- Where a file system has neither RENAME_NOREPLACE nor hard links (rclone, s3fs, MTP), a file is
-  renamed by a copy to its new name, made new there with create_new, and its old name unlinked,
-  so no file that a program of this computer puts at the new name is written over. Another
-  computer that writes the same name in the same cloud folder in the same moment is not chased,
-  as the mount's cache may not show it. A kill during the copy leaves the file whole at its old
-  name and a part at the new one, which the next action at that name finds taken. A symbolic
-  link there is not renamed: its rename is refused.
+- Where a file system has neither RENAME_NOREPLACE nor hard links (rclone, s3fs, MTP), which
+  Glimt knows only by the answer to a link (ENOSYS, EOPNOTSUPP, or EPERM for this user's own
+  file), a file is renamed by a copy to its new name, made new there with create_new, and its
+  old name is unlinked only once a look at the new name, after the copy was closed, finds all
+  that was written. So no file that a program of this computer puts at the new name is written
+  over. Another computer that writes the same name in the same cloud folder in the same moment
+  is not chased, as the mount's cache may not show it. The look trusts the size that the mount
+  shows: a mount that shows the size written for an upload that failed is not caught. A kill
+  before the old name is unlinked leaves the file whole at its old name, with its marks, and a
+  part or a whole copy at the new one, which the next action at that name finds taken. A
+  symbolic link there is not renamed: its rename is refused.
+- Where a file system has hard links but no RENAME_NOREPLACE (NFS, sshfs), a file whose link
+  is refused otherwise, such as another user's file that the system will not link
+  (protected_hardlinks), is not renamed, moved within it or put in its trash by hand: its rename
+  is refused and told, and both names stay as they were.
 - On NFS, the attribute cache can make Glimt refuse once to write a sidecar or collection that
   nobody changed, as changed after its read. The next edit takes a new look and goes through.
 - When two windows change one collection's order within the moment before the other's watcher
