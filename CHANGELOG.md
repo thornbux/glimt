@@ -5,6 +5,13 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed
+
+- Files that leave the list no longer take the rest of the selection with them. When Show
+  Hidden Files is turned off, the Types menu leaves out a type, a Delete or Move takes files out
+  of the list, or Collection → Remove takes them out of the collection, the other selected files
+  stay selected, also those the search hides. Before, nothing was selected after it.
+
 ## [0.112.0] - 2026-11-30
 
 ### Changed
