@@ -849,7 +849,8 @@ pub(crate) fn thread_cpu_us() -> u64 {
 /// waited for the work takes its failure first, and the window `ctx` is then asked for a frame,
 /// so the busy pointer goes at once. This is the one way work that writes is run in a thread
 /// (`source_rules::writing_threads_tell_what_they_did`). Before, a panic outside a catch ended
-/// such a thread with nothing told: no report, no Undo, and a close went ahead.
+/// such a thread with nothing told: no report, no Undo, and a close went ahead. The folders that
+/// the work's sidecar locks look up are kept for this work alone (`xmp::FoldersOfOneJob`).
 pub(crate) fn told_work(
     notices: NoticeSender,
     ctx: &eframe::egui::Context,
@@ -858,6 +859,9 @@ pub(crate) fn told_work(
 ) -> impl FnOnce() + Send + 'static {
     let ctx = ctx.clone();
     move || {
+        // The folders of the sidecars that the work locks are looked up once for the work, and
+        // again by the next work on this thread (#171).
+        let _folders = crate::metadata::xmp::FoldersOfOneJob::for_this_job();
         let broke = || {
             Some(Told::FailedWrite(Failure::from(crate::support::lang::tr(
                 "A change could not be saved, because Glimt met an error while writing it",

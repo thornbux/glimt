@@ -248,10 +248,6 @@ thread_local! {
     // NFS mount, so that a test needs no share.
     pub(crate) static ON_A_SHARE_IN_A_TEST: std::cell::RefCell<Option<PathBuf>> =
         const { std::cell::RefCell::new(None) };
-    // Makes `done_after_all` on this thread take every name for a name on a file system of
-    // this type, such as fuse.rclone, so that a test needs no such mount.
-    pub(crate) static FILE_SYSTEM_IN_A_TEST: std::cell::RefCell<Option<String>> =
-        const { std::cell::RefCell::new(None) };
     // The errors that `save_failed` told for this thread's test. They do not go to the window's
     // own slot in tests, where another test's window would take them as its notice. Each list is
     // leaked, so that the writer thread can tell a test's errors to that test's list.
@@ -385,7 +381,7 @@ pub(crate) type FileFingerprint = (Option<(u64, u64)>, u64, (i64, i64));
 /// A file's identity as its folder listed it: the inode of its folder entry, which comes with its
 /// name, so no file is looked at for it. It is `None` where it is not known: a name the list got
 /// otherwise than from a listing, a file Glimt itself wrote anew since, or a file system that
-/// does not keep a file's inode (`has_lasting_inodes`). An unknown identity is never taken for
+/// does not keep a file's inode (`DiskFacts::inodes_last`). An unknown identity is never taken for
 /// another file's (`is_another_file`).
 pub(crate) type Identity = Option<std::num::NonZeroU64>;
 
@@ -867,8 +863,7 @@ impl PickedFingerprints {
                 {
                     return Err(changed_meanwhile());
                 }
-                let kind = file_system_type(path);
-                let keeps_inodes = kind.is_some_and(|kind| has_lasting_inodes(&kind));
+                let keeps_inodes = disk_facts(path).inodes_last();
                 return is_still_the_folder(path, picked, keeps_inodes, &self.list_is_old);
             }
             (Picked::File(picked), listed) => (picked, listed),
@@ -904,6 +899,47 @@ impl Picked {
 
 /// A write queued for a `start_ordered_worker` thread.
 pub type QueuedWrite = Box<dyn FnOnce() + Send>;
+
+/// What is known about the disk that a path is on, from the type of its file system in the
+/// mount table. Only file_io makes it (`disk_facts`, and `forget_passing_identities` for a
+/// listing), so that every place that asks a question about the disk gets the same answer.
+#[derive(Clone, Copy)]
+pub(crate) struct DiskFacts {
+    inodes: Inodes,
+}
+
+impl DiskFacts {
+    /// Returns the facts of a file system of type `kind`, as the mount table or udev names it.
+    /// A `kind` of `None` means that the type could not be read, because the mount table could
+    /// not be read or holds no mount for the path.
+    fn of_type(kind: Option<&str>) -> Self {
+        let inodes = match kind {
+            Some(kind) if has_lasting_inodes(kind) => Inodes::Last,
+            Some(_) => Inodes::MayChange,
+            None => Inodes::NotKnown,
+        };
+        DiskFacts { inodes }
+    }
+
+    /// Returns whether the file system keeps a file's inode for as long as the file is there,
+    /// and gives its folder entries the inode the file has. A file system whose type could not
+    /// be read counts as one that does not.
+    pub(crate) fn inodes_last(self) -> bool {
+        match self.inodes {
+            Inodes::Last => true,
+            Inodes::MayChange | Inodes::NotKnown => false,
+        }
+    }
+}
+
+/// Whether a file system keeps a file's inode (`has_lasting_inodes`), or whether that cannot be
+/// told because its type could not be read.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Inodes {
+    Last,
+    MayChange,
+    NotKnown,
+}
 
 /// A line of /proc/self/mountinfo: one mount.
 struct Mount<'a> {
@@ -1358,7 +1394,7 @@ impl BeforeRename {
     }
 
     /// Returns whether `to` holds what `from` held before the rename. Where the file system keeps
-    /// a file's inode (`has_lasting_inodes`), that is a folder or file of the same device and
+    /// a file's inode (`DiskFacts::inodes_last`), that is a folder or file of the same device and
     /// inode, and a file of the same size and time too. Elsewhere, a folder at `to` counts as the
     /// folder, as a folder's time and size change with each file that comes or goes, and NFS
     /// caches them. A file there must have the same size and device, and the time it had or a
@@ -1373,7 +1409,7 @@ impl BeforeRename {
             return false;
         }
         let before = self.fingerprint;
-        if keeps_inodes_at(from) {
+        if disk_facts(from).inodes_last() {
             return before.0.is_some()
                 && before.0 == now.0
                 && (self.is_folder || same_fingerprint(before, now));
@@ -3490,8 +3526,10 @@ pub(crate) fn still_listed(
 }
 
 /// Forgets the identities in `files`, names relative to `dir`, of the files on a file system
-/// that does not keep a file's inode for as long as the file is there. The mount table is read
-/// and parsed once, and each folder of the names is looked up once in it.
+/// that does not keep a file's inode for as long as the file is there (`DiskFacts`). The mount
+/// table is read and parsed once, and each folder of the names is looked up once in it. The
+/// type is the mount's own, so that a disk through FUSE counts as "fuseblk", whose inodes may
+/// change, not as the type udev found on the disk.
 pub(crate) fn forget_passing_identities(
     dir: &Path,
     files: &mut [crate::model::listing::ListedName],
@@ -3511,7 +3549,7 @@ pub(crate) fn forget_passing_identities(
             }
             let keeps = *lasting.entry(folder).or_insert_with(|| {
                 let kind = file_system_type_among(&mounts, &dir.join(folder), |_| None);
-                kind.is_some_and(|kind| has_lasting_inodes(&kind))
+                DiskFacts::of_type(kind.as_deref()).inodes_last()
             });
             last = Some((folder, keeps));
             keeps
@@ -3529,7 +3567,7 @@ pub(crate) fn forget_passing_identities(
 /// and exFAT make up an inode each time a file is read into memory, and FUSE and SMB mounts may
 /// too, so a file there would be taken for another one. Any type not known to keep it counts
 /// as one that does not, and its files are not told apart by identity.
-pub(crate) fn has_lasting_inodes(kind: &str) -> bool {
+fn has_lasting_inodes(kind: &str) -> bool {
     matches!(
         kind,
         "ext2"
@@ -3550,14 +3588,14 @@ pub(crate) fn has_lasting_inodes(kind: &str) -> bool {
     )
 }
 
-/// Returns whether the file system that `path` is on keeps a file's inode (`has_lasting_inodes`).
-/// In a test, the file system in `FILE_SYSTEM_IN_A_TEST` counts instead of the real one.
-fn keeps_inodes_at(path: &Path) -> bool {
-    #[cfg(test)]
-    if let Some(kind) = FILE_SYSTEM_IN_A_TEST.with_borrow(Clone::clone) {
-        return has_lasting_inodes(&kind);
-    }
-    file_system_type(path).is_some_and(|kind| has_lasting_inodes(&kind))
+/// Returns what is known about the disk that `path` is on (`DiskFacts`), from the type of its
+/// file system as `file_system_type` gives it, with the type udev found on a disk through FUSE.
+/// A test gives its folder a type with `file_ops::test_mount` instead. It reads the mount table
+/// each time, and no answer is kept for later by the folder's device, as a folder can be
+/// mounted anew with another file system at the same device number.
+pub(crate) fn disk_facts(path: &Path) -> DiskFacts {
+    let kind = crate::files::file_ops::file_system_type_or_test(path);
+    DiskFacts::of_type(kind.as_deref())
 }
 
 /// Returns the name that udev gives in /dev/disk/by-uuid to the volume whose block device has
@@ -4846,7 +4884,8 @@ mod tests {
     /// either. Before, the copy counted, and any folder at the new name did.
     #[test]
     fn a_rename_whose_answer_was_lost_is_done_only_with_its_file_at_the_new_name() {
-        use super::{ANSWER_LOST_AT, BeforeRename, FILE_SYSTEM_IN_A_TEST, done_after_all};
+        use super::{ANSWER_LOST_AT, BeforeRename, done_after_all};
+        use crate::files::file_ops::test_mount;
         let dir =
             std::env::temp_dir().join(format!("glimt-test-lost-other-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
@@ -4887,18 +4926,18 @@ mod tests {
         same_time(&b, &a);
         let before = BeforeRename::of(&a, &std::fs::symlink_metadata(&a).unwrap());
         std::fs::remove_file(&a).unwrap();
-        FILE_SYSTEM_IN_A_TEST.set(Some("ext4".into()));
+        test_mount(&dir, Some("ext4"));
         let copy_counted = done_after_all(lost(), &a, Some((&b, before)));
-        FILE_SYSTEM_IN_A_TEST.set(None);
+        test_mount(&dir, None);
         assert!(copy_counted.is_err());
         // Another folder at a folder's new name is not the folder either.
         let before = BeforeRename::of(&moved, &std::fs::symlink_metadata(&moved).unwrap());
         // Moved away first, so that the new folder cannot be given its inode.
         std::fs::rename(&moved, dir.join("away")).unwrap();
         std::fs::create_dir(&moved).unwrap();
-        FILE_SYSTEM_IN_A_TEST.set(Some("ext4".into()));
+        test_mount(&dir, Some("ext4"));
         let other_folder_counted = done_after_all(lost(), &sub, Some((&moved, before)));
-        FILE_SYSTEM_IN_A_TEST.set(None);
+        test_mount(&dir, None);
         assert!(other_folder_counted.is_err());
         std::fs::remove_dir_all(dir).unwrap();
     }
@@ -4934,7 +4973,8 @@ mod tests {
     /// rename never counted as done there, as the time it had never matched (#276).
     #[test]
     fn a_rename_that_gave_its_file_a_new_time_counts_as_done() {
-        use super::{BeforeRename, FILE_SYSTEM_IN_A_TEST, done_after_all};
+        use super::{BeforeRename, done_after_all};
+        use crate::files::file_ops::test_mount;
         let dir = std::env::temp_dir().join(format!("glimt-test-new-time-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
@@ -4951,9 +4991,9 @@ mod tests {
         std::fs::rename(&a, &b).unwrap();
         set_time(&b, std::time::SystemTime::now());
         let judged = |kind: &str| {
-            FILE_SYSTEM_IN_A_TEST.set(Some(kind.into()));
+            test_mount(&dir, Some(kind));
             let judged = done_after_all(lost(), &a, Some((&b, before)));
-            FILE_SYSTEM_IN_A_TEST.set(None);
+            test_mount(&dir, None);
             judged.is_ok()
         };
         assert!(judged("fuse.rclone"));
@@ -5083,6 +5123,37 @@ mod tests {
         assert_eq!(super::MOUNT_TABLES_PARSED.get(), 1);
     }
 
+    /// The facts of a disk follow its file system's type: its inodes last only on a type known to
+    /// keep them, and a type that could not be read is a case of its own, which every place that
+    /// asks takes for inodes that may change. FAT, exFAT, CIFS with noserverino, FUSE and a type
+    /// Glimt does not know may make inode numbers up, so a file or folder there would be taken
+    /// for another one.
+    #[test]
+    fn a_disks_inodes_last_only_where_its_file_system_keeps_them() {
+        use super::{DiskFacts, Inodes};
+        let facts = |kind| {
+            let facts = DiskFacts::of_type(kind);
+            (facts.inodes, facts.inodes_last())
+        };
+        let unknown = "a-type-glimt-does-not-know";
+        for kind in [
+            "vfat",
+            "exfat",
+            "cifs",
+            "fuse.sshfs",
+            "fuse.rclone",
+            "fuseblk",
+            unknown,
+        ] {
+            assert_eq!(facts(Some(kind)), (Inodes::MayChange, false), "{kind}");
+        }
+        for kind in ["ext4", "btrfs", "xfs", "tmpfs", "overlay", "nfs4"] {
+            assert_eq!(facts(Some(kind)), (Inodes::Last, true), "{kind}");
+        }
+        // The mount table could not be read.
+        assert_eq!(facts(None), (Inodes::NotKnown, false));
+    }
+
     /// A time cut to what FAT (2 s), exFAT (10 ms), NTFS (100 ns) or a FUSE mount (1 s) keeps
     /// is the same time as kept, either way round, and a time 2 seconds or more off is not.
     #[test]
@@ -5129,7 +5200,7 @@ mod tests {
             list_is_old: Default::default(),
             kept_beside: Default::default(),
         };
-        if super::file_system_type(&dir).is_some_and(|kind| super::has_lasting_inodes(&kind)) {
+        if super::disk_facts(&dir).inodes_last() {
             fingerprints.still_the_one_picked(&dir).unwrap();
         }
         std::fs::remove_dir_all(dir).unwrap();
