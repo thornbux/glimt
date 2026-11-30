@@ -99,6 +99,15 @@ const DROPPED_PHOTOSHOP_RESOURCES: [u16; 4] = [0x0409, 0x040C, 0x0422, 0x0424];
 pub(crate) static LOOK_FAILS: std::sync::Mutex<Option<std::path::PathBuf>> =
     std::sync::Mutex::new(None);
 
+/// Swaps the names of each pair, once, right after `CopyAs::is_still_the_file_shown` found the
+/// file at the name looked at still the one shown, as another program that renames files in that
+/// moment. It holds for every thread, so that it reaches the background thread of Export Frames.
+// shortcut: a hook of its own beside LOOK_FAILS; it moves into `test_support::SimulatedShare` as
+// a rule (names swapped right after a look) when the share's tests next change.
+#[cfg(test)]
+pub(crate) static SWAPPED_AFTER_LOOK: std::sync::Mutex<Option<SwappedAfterLook>> =
+    std::sync::Mutex::new(None);
+
 // Makes `same_file_by_opening` on this thread find this name gone, while a look still finds it,
 // as on a share whose cache still shows a name that the server removed.
 #[cfg(test)]
@@ -147,15 +156,46 @@ pub struct CopyAs {
 
 impl CopyAs {
     /// Looks whether the file at `path` is still the one whose picture was shown. Returns the
-    /// error to tell when another file has taken its name or it was written since.
+    /// error to tell when another file has taken its name or it was written since. A copy or a
+    /// frame is made only of what was read before this look, as a file that takes the name after
+    /// it would else give its part (#198).
     pub fn is_still_the_file_shown(&self, path: &Path) -> Result<(), ShownText> {
         let Some(read) = self.read else {
             return Ok(());
         };
         let known = crate::files::file_io::KnownAs::fingerprint(read);
-        crate::files::file_io::is_still_the_file(path, known)
+        let looked = crate::files::file_io::is_still_the_file(path, known)
             .map(|_| ())
-            .map_err(|e| ShownText::of_error(&e))
+            .map_err(|e| ShownText::of_error(&e));
+        #[cfg(test)]
+        tests::swap_after_look(path);
+        looked
+    }
+}
+
+/// The name a test's look is at, and the pairs of names swapped right after it
+/// (`SWAPPED_AFTER_LOOK`).
+#[cfg(test)]
+pub(crate) type SwappedAfterLook = (
+    std::path::PathBuf,
+    Vec<(std::path::PathBuf, std::path::PathBuf)>,
+);
+
+/// A copy of an image made in memory (`copy_bytes`), or a frame of it (`frame_png`), to be saved
+/// as a file (`save_copy_with_sidecar`): its bytes, and the sidecar of the image it was made
+/// from, which is none when stripped and for a frame. Every part of a copy was read before the
+/// one look that found the image still the one shown (`CopyAs::is_still_the_file_shown`), so no
+/// part is of a file that took the name after that look (#198).
+pub struct MadeCopy {
+    pub bytes: Vec<u8>,
+    sidecar: Option<Vec<u8>>,
+}
+
+impl MadeCopy {
+    /// The copy `bytes` with the sidecar `sidecar`, in a test.
+    #[cfg(test)]
+    pub(crate) fn in_a_test(bytes: Vec<u8>, sidecar: Option<Vec<u8>>) -> MadeCopy {
+        MadeCopy { bytes, sidecar }
     }
 }
 
@@ -678,16 +718,31 @@ fn replace_with_sidecar_locked<'a>(
     Ok(())
 }
 
-/// The copy of `path` that `how` asks for, encoded, and its format. It has its profile, and
-/// unless stripped its EXIF (upright) and XMP. JPEG and a lossy WebP are at their quality (the
-/// WebP through ffmpeg), and PNG and lossless WebP are without loss.
-pub fn copy_bytes(path: &Path, how: &CopyAs) -> Result<(Vec<u8>, Format), ShownText> {
+/// The copy of `path` that `how` asks for, encoded, with the sidecar of `path` unless stripped,
+/// and its format. It has its profile, and unless stripped its EXIF (upright) and XMP. JPEG and a
+/// lossy WebP are at their quality (the WebP through ffmpeg), and PNG and lossless WebP are
+/// without loss.
+pub fn copy_bytes(path: &Path, how: &CopyAs) -> Result<(MadeCopy, Format), ShownText> {
     // The file read counts in the decodes' budget until the copy is made.
     let _job = start_decode_job();
-    match source_of_copy(path)? {
+    let (bytes, format) = match source_of_copy(path)? {
         Some(source) => copy_from(&source, Some(&source), how),
         None => copy_from(path, None, how),
-    }
+    }?;
+    // A sidecar that cannot be read leaves no copy, and one that is a link counts as none,
+    // because what it points to (a private key) is not the photo's.
+    let sidecar = match how.strip {
+        true => None,
+        false => crate::metadata::xmp::own_sidecar(path).map_err(|e| {
+            let side = crate::metadata::xmp::sidecar(path);
+            crate::untranslated!("{name}: {e}", name = escaped_name(&side), e)
+        })?,
+    };
+    // The file is looked at once, after every read of it and of its sidecar, so a file that
+    // took the name before a read or during one is refused, and nothing is read after the look.
+    // A file too large to be read whole is read twice, for its pixels and for its metadata.
+    how.is_still_the_file_shown(path)?;
+    Ok((MadeCopy { bytes, sidecar }, format))
 }
 
 /// Reads the file at `path` that a copy is made of, once (`Source`). Returns `None` for a file
@@ -744,15 +799,13 @@ fn copy_from<'a>(
 
 /// The pixels of `file` as `how` asks for them, with its ICC profile. That is the page shown,
 /// turned as shown, the part, and smaller. Every copy of the shown image starts from these,
-/// whether it is saved or put on the clipboard.
+/// whether it is saved or put on the clipboard. The caller looks at the file after its last read
+/// of it (`CopyAs::is_still_the_file_shown`).
 fn pixels<'a>(
     file: impl ImageBytes<'a>,
     how: &CopyAs,
 ) -> Result<(image::DynamicImage, Option<Vec<u8>>), ShownText> {
     let (img, icc) = crate::images::decode::load_page(file, how.page, how.rotate)?;
-    // The file is looked at after it was read, so a file that took the name before the read or
-    // during it is refused alike.
-    how.is_still_the_file_shown(file.path())?;
     let mut img = turned(img, how.turns, how.mirrored);
     if let Some([x, y, width, height]) = how.crop {
         if width == 0 || height == 0 || x + width > img.width() || y + height > img.height() {
@@ -770,15 +823,22 @@ fn pixels<'a>(
 /// It is turned as the view showed it (`how`), as Save As turns its copy. Before, a frame
 /// saved from a turned view came out unturned. It goes through `encode` as every copy does, so
 /// a 32-bit float page is written in 16 bits.
-pub fn frame_png(img: image::DynamicImage, how: &CopyAs) -> Result<Vec<u8>, ShownText> {
+pub fn frame_png(img: image::DynamicImage, how: &CopyAs) -> Result<MadeCopy, ShownText> {
     let img = turned(img, how.turns, how.mirrored);
-    encode(None, img, None, None, None, Encoding::Png, false, 0)
+    let bytes = encode(None, img, None, None, None, Encoding::Png, false, 0)?;
+    Ok(MadeCopy {
+        bytes,
+        sidecar: None,
+    })
 }
 
 /// The image as `how` shows it, in sRGB, for Edit → Copy Image. That copied the image
 /// unturned, and only its first page.
 pub fn shown_image(path: &Path, how: &CopyAs) -> Result<image::DynamicImage, ShownText> {
     let (img, icc) = pixels(path, how)?;
+    // The file is looked at after it was read, so a file that took the name before the read or
+    // during it is refused alike.
+    how.is_still_the_file_shown(path)?;
     Ok(crate::images::colour::to_srgb(img, icc.as_deref()))
 }
 
@@ -823,7 +883,7 @@ pub fn save_cropped(
     how: &CopyAs,
     held_at_start: &std::collections::HashSet<std::path::PathBuf>,
 ) -> Result<(std::path::PathBuf, Option<ShownText>), ShownText> {
-    let (out, format) = copy_bytes(path, how)?;
+    let (copy, format) = copy_bytes(path, how)?;
     // The original's own spelling (.jpeg, .JPG) where the format is the same.
     let ext = match path.extension().and_then(|e| e.to_str()) {
         Some(e) if how.format.is_none() && Format::of(path) == format && format != Format::Png => {
@@ -841,7 +901,7 @@ pub fn save_cropped(
         if held_at_start.contains(&new) {
             continue;
         }
-        match save_copy_with_sidecar(path, &new, &out, None, how.strip) {
+        match save_copy_with_sidecar(&copy, &new, None) {
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
             Err(e) => return Err(ShownText::of_error(&e)),
             Ok(sidecar_failed) => return Ok((new, sidecar_failed)),
@@ -850,13 +910,13 @@ pub fn save_cropped(
     unreachable!()
 }
 
-/// Saves a copy of `path`, encoded as `out`, as `new`. It goes over a file there only when
-/// `replace` is that file's fingerprint, taken when the file dialog asked about it, and only
-/// while the file there is still that one. The copy gets `path`'s sidecar, or none when
-/// `strip` or when `path` has none. A sidecar at `new`'s name belongs to the replaced file, and
-/// its keywords and comment are not the copy's. So it is set aside before the copy takes the
-/// name, put back when the rename surely failed, and removed after it. When a share cannot tell
-/// whether the rename was done, the error names where it was set aside. The copy's is made new,
+/// Saves `copy`, a copy of an image, as `new`. It goes over a file there only when `replace` is
+/// that file's fingerprint, taken when the file dialog asked about it, and only while the file
+/// there is still that one. The copy gets the sidecar read with it, or none when it has none. A
+/// sidecar at `new`'s name belongs to the replaced file, and its keywords and comment are not
+/// the copy's. So it is set aside before the copy takes the name, put back when the rename surely
+/// failed, and removed after it. When a share cannot tell whether the rename was done, the error
+/// names where it was set aside. The copy's is made new,
 /// never written through a link there, which a downloaded folder may have pointed at any file of
 /// the user's (~/.bashrc). A name without a file but with a sidecar is not free: that sidecar
 /// was left without its image, and may be the only copy of its keywords. A copy whose sidecar is
@@ -864,11 +924,9 @@ pub fn save_cropped(
 /// is the one way a copy is saved, for Crop, Save As and Save This Frame. Returns, when the copy
 /// was saved but its sidecar could not be written, why, as the copy is there all the same.
 pub(crate) fn save_copy_with_sidecar(
-    path: &Path,
+    copy: &MadeCopy,
     new: &Path,
-    out: &[u8],
     replace: Option<crate::files::file_io::FileFingerprint>,
-    strip: bool,
 ) -> std::io::Result<Option<ShownText>> {
     use std::io::Write;
     // The lock of the copy's sidecar is held, as every writer of a sidecar holds it. A keyword
@@ -878,13 +936,7 @@ pub(crate) fn save_copy_with_sidecar(
     // the same sidecar lock number would wait for it. The lock is taken before the image takes
     // its name and is held until the copy's sidecar is in place.
     let mut lock = None;
-    // The sidecar is read before the copy is written, so one that cannot be read leaves no copy
-    // behind. A sidecar that is a link counts as none, because what it points to (a private key)
-    // is not the photo's.
-    let source = match strip {
-        true => None,
-        false => crate::metadata::xmp::own_sidecar(path)?,
-    };
+    let (out, source) = (&copy.bytes, copy.sidecar.clone());
     let side = crate::metadata::xmp::sidecar(new);
     let named =
         |e: std::io::Error| std::io::Error::new(e.kind(), format!("{}: {e}", escaped_name(&side)));
@@ -1355,10 +1407,9 @@ pub fn save_as(
     {
         return Err(tr("choose another name: the image itself is not changed"));
     }
-    let (out, _) = copy_bytes(path, how)?;
-    let sidecar_failed =
-        save_copy_with_sidecar(path, &to, &out, at_pick.filter(|_| matches), how.strip)
-            .map_err(|e| crate::untranslated!("{name}: {e}", name = escaped_name(&to), e))?;
+    let (copy, _) = copy_bytes(path, how)?;
+    let sidecar_failed = save_copy_with_sidecar(&copy, &to, at_pick.filter(|_| matches))
+        .map_err(|e| crate::untranslated!("{name}: {e}", name = escaped_name(&to), e))?;
     Ok((to, sidecar_failed))
 }
 
@@ -3156,7 +3207,7 @@ mod tests {
                 .set_len(length)
                 .unwrap();
             let how = copy_as(Some(super::Format::Jpeg), false);
-            let copy = super::copy_bytes(&path, &how).map(|(out, _)| out);
+            let copy = super::copy_bytes(&path, &how).map(|(out, _)| out.bytes);
             kept.push((
                 name,
                 copy.map(|out| out.windows(8).any(|w| w == b"KeptWord")),
@@ -3255,9 +3306,13 @@ mod tests {
         let refused = super::save_rotated(&file, false, 1, false, 90).unwrap_err();
         assert!(refused.contains("a.png"), "{refused}");
         assert_eq!(std::fs::read(&file).unwrap(), png);
-        let refused = super::copy_bytes(&file, &copy_as(None, false)).unwrap_err();
+        let refused = super::copy_bytes(&file, &copy_as(None, false))
+            .map(drop)
+            .unwrap_err();
         assert!(refused.contains("a.png"), "{refused}");
-        super::copy_bytes(&file, &copy_as(None, true)).unwrap();
+        super::copy_bytes(&file, &copy_as(None, true))
+            .map(drop)
+            .unwrap();
         std::fs::remove_dir_all(dir).unwrap();
     }
 
@@ -4001,6 +4056,19 @@ mod tests {
         assert_eq!(image::image_dimensions(&long).unwrap(), (8, 8));
         assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 2);
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// Swaps the pairs of names of `SWAPPED_AFTER_LOOK` when it names `path` as the name looked
+    /// at, once.
+    pub(super) fn swap_after_look(path: &std::path::Path) {
+        let swap = crate::support::threads::lock_even_if_poisoned(&super::SWAPPED_AFTER_LOOK)
+            .take_if(|s| s.0 == path);
+        for (a, b) in swap.map(|s| s.1).unwrap_or_default() {
+            let aside = a.with_extension("swapping");
+            for (from, to) in [(&a, &aside), (&b, &a), (&aside, &b)] {
+                std::fs::rename(from, to).unwrap();
+            }
+        }
     }
 
     /// The copy of the whole image in `format` (`None` for the original's), with its metadata
@@ -4796,13 +4864,44 @@ mod tests {
         std::fs::write(crate::metadata::xmp::sidecar(&a), "a's").unwrap();
         take_saves_failed();
         FOLDER_SYNC_FAILS_IN.set(Some(dir.clone()));
-        let saved = super::save_copy_with_sidecar(&a, &b, b"x", None, false);
+        let sidecar = crate::metadata::xmp::own_sidecar(&a).unwrap();
+        let copy = super::MadeCopy::in_a_test(b"x".to_vec(), sidecar);
+        let saved = super::save_copy_with_sidecar(&copy, &b, None);
         FOLDER_SYNC_FAILS_IN.set(None);
         assert_eq!(saved.unwrap(), None);
         assert_eq!(std::fs::read(&b).unwrap(), b"x");
         let side = std::fs::read_to_string(crate::metadata::xmp::sidecar(&b)).unwrap();
         assert_eq!(side, "a's");
         assert_eq!(take_saves_failed().len(), 1);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// A copy takes the sidecar of the photo whose pixels it took, also when another photo took
+    /// the name and the sidecar right after the look at the photo. Risk (#198): the sidecar was
+    /// read after the look, so the copy got the other photo's keywords.
+    #[test]
+    fn a_copy_takes_no_sidecar_of_a_file_put_at_the_name_after_its_look() {
+        use crate::support::threads::lock_even_if_poisoned;
+        let dir = std::env::temp_dir().join(format!("glimt-copy-swapped-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let (a, b, c) = (dir.join("a.png"), dir.join("b.png"), dir.join("c.png"));
+        let side = crate::metadata::xmp::sidecar;
+        for (photo, width, words) in [(&a, 4, "a's"), (&b, 5, "b's")] {
+            image::RgbImage::new(width, 3).save(photo).unwrap();
+            std::fs::write(side(photo), words).unwrap();
+        }
+        let how = super::CopyAs {
+            read: crate::files::file_io::fingerprint(&a),
+            ..copy_as(None, false)
+        };
+        let swapped = vec![(a.clone(), b.clone()), (side(&a), side(&b))];
+        *lock_even_if_poisoned(&super::SWAPPED_AFTER_LOOK) = Some((a.clone(), swapped));
+        let saved = super::save_as(&a, &how, &c, None);
+        assert!(lock_even_if_poisoned(&super::SWAPPED_AFTER_LOOK).is_none());
+        assert_eq!(saved.unwrap().0, c);
+        assert_eq!(image::image_dimensions(&c).unwrap(), (4, 3));
+        assert_eq!(std::fs::read_to_string(side(&c)).unwrap(), "a's");
         std::fs::remove_dir_all(dir).unwrap();
     }
 
@@ -4822,7 +4921,9 @@ mod tests {
         let saver = {
             let (a, b) = (a.clone(), b.clone());
             crate::support::threads::spawn_in_a_test(move || {
-                super::save_copy_with_sidecar(&a, &b, b"x", None, false)
+                let sidecar = crate::metadata::xmp::own_sidecar(&a).unwrap();
+                let copy = super::MadeCopy::in_a_test(b"x".to_vec(), sidecar);
+                super::save_copy_with_sidecar(&copy, &b, None)
             })
         };
         let written = || {

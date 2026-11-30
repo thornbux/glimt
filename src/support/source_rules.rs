@@ -6024,7 +6024,7 @@ fn derived_files_take_metadata_in_one_place() {
             "own_sidecar(",
             &[
                 ("metadata/xmp.rs", ""),
-                ("images/save.rs", "save_copy_with_sidecar"),
+                ("images/save.rs", "copy_bytes"),
                 ("images/save.rs", "derive_sidecar"),
                 ("images/save.rs", "shared_metadata"),
             ],

@@ -3200,6 +3200,11 @@ impl crate::App {
                             stopped.store(true, Ordering::Relaxed);
                             return Err(job.stopped_text());
                         }
+                        // Each frame is looked at after it was read and before it is written, so no
+                        // frame of a file that took the name after the look above is saved as one
+                        // shown (#198).
+                        how.is_still_the_file_shown(&path)
+                            .map_err(|e| tf!("{name}: {e}", name = escaped_name(&path), e))?;
                         let file = match only {
                             Some(_) => to.clone(),
                             None => folder.join(named(&format!("-{:03}.png", k + 1))),
@@ -3211,12 +3216,10 @@ impl crate::App {
                         crate::images::save::frame_png(img, &how)
                             .and_then(|png| {
                                 let replace = at_pick.filter(|_| only.is_some());
-                                // Stripped, a frame gets no sidecar that could fail.
-                                crate::images::save::save_copy_with_sidecar(
-                                    &path, &file, &png, replace, true,
-                                )
-                                .map_err(|e| ShownText::of_error(&e))
-                                .and_then(|sidecar_failed| sidecar_failed.map_or(Ok(()), Err))
+                                // A frame gets no sidecar that could fail.
+                                crate::images::save::save_copy_with_sidecar(&png, &file, replace)
+                                    .map_err(|e| ShownText::of_error(&e))
+                                    .and_then(|sidecar_failed| sidecar_failed.map_or(Ok(()), Err))
                             })
                             .map_err(|e| tf!("{name}: {e}", name = escaped_name(file), e))
                     })
@@ -9118,6 +9121,30 @@ mod tests {
         app.export_frames(&ctx, gif, Some(1), (out.clone(), None), how);
         assert!(run_background_until(&mut app, &ctx, |_| out.exists()));
         assert_eq!(image::image_dimensions(&out).unwrap(), (2, 4));
+        std::fs::remove_dir_all(d).unwrap();
+    }
+
+    /// Export Frames saves no frame of a file that took the name right after the look at it.
+    /// Risk (#198): the look came before the frames were read, so the other file's frames were
+    /// saved as the ones shown.
+    #[test]
+    fn export_frames_saves_no_frame_of_a_file_put_at_the_name_after_its_look() {
+        let d = contract_folder("frames-swapped");
+        let (a, b) = (d.join("a.png"), d.join("b.png"));
+        // Another size, so that the two never share a fingerprint.
+        image::RgbImage::new(5, 3).save(&b).unwrap();
+        let (mut app, ctx) = app_on(&d);
+        let how = crate::images::save::CopyAs {
+            read: crate::files::file_io::fingerprint(&a),
+            ..app.shown_copy()
+        };
+        let swap = &crate::images::save::SWAPPED_AFTER_LOOK;
+        *lock_even_if_poisoned(swap) = Some((a.clone(), vec![(a.clone(), b.clone())]));
+        app.export_frames(&ctx, a.clone(), None, (d.clone(), None), how);
+        assert!(run_background_until(&mut app, &ctx, |app| !app.working()));
+        assert!(lock_even_if_poisoned(swap).is_none(), "never looked at");
+        assert!(std::fs::symlink_metadata(d.join("a-frames").join("a-001.png")).is_err());
+        assert_eq!(app.window.failed_writes_told(), 1);
         std::fs::remove_dir_all(d).unwrap();
     }
 

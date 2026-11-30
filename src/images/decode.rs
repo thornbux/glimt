@@ -3031,7 +3031,7 @@ mod tests {
             strip: false,
         };
         let (png, _) = crate::images::save::copy_bytes(&path, &how).unwrap();
-        let copy = image::ImageReader::new(std::io::Cursor::new(png)).with_guessed_format();
+        let copy = image::ImageReader::new(std::io::Cursor::new(png.bytes)).with_guessed_format();
         let mut copy = copy.unwrap().into_decoder().unwrap();
         assert!(copy.icc_profile().unwrap().is_some());
         std::fs::remove_dir_all(dir).unwrap();

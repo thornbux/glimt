@@ -3709,14 +3709,8 @@ mod tests {
         )
         .unwrap();
         let asked = crate::files::file_io::fingerprint(&p("b.png"));
-        crate::images::save::save_copy_with_sidecar(
-            &p("x.png"),
-            &p("b.png"),
-            &png(4, 4),
-            asked,
-            true,
-        )
-        .unwrap();
+        let copy = crate::images::save::MadeCopy::in_a_test(png(4, 4), None);
+        crate::images::save::save_copy_with_sidecar(&copy, &p("b.png"), asked).unwrap();
         let (plan, moves, done) = (super::cut_short_plans(&plans).into_iter())
             .find(|(_, moves, _)| moves[0].0 == p("a.png"))
             .expect("the plan is kept");

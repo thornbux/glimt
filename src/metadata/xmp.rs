@@ -3978,7 +3978,9 @@ mod tests {
             std::fs::symlink_metadata(sidecar(&b)).is_err(),
             "copied through the link"
         );
-        crate::images::save::save_copy_with_sidecar(&a, &c, b"x", None, false).unwrap();
+        let read = super::own_sidecar(&a).unwrap();
+        let copy = crate::images::save::MadeCopy::in_a_test(b"x".to_vec(), read);
+        crate::images::save::save_copy_with_sidecar(&copy, &c, None).unwrap();
         assert!(
             std::fs::symlink_metadata(sidecar(&c)).is_err(),
             "landed through the link"
