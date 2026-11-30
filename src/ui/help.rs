@@ -313,9 +313,13 @@ pub(crate) const MANUAL: &[(&str, &str)] = &[
          When Glimt was stopped in the middle of a Move, a delete or another job on files (a \
          crash, kill -9, a power cut), the next start puts it right: the marks and stars follow \
          the files moved and are forgotten for those deleted, and those files wait until it has. \
-         When it cannot finish one, because it cannot tell that the card the job worked on is the \
-         one there now, it keeps the job for a later start, says so, and refuses to change those \
-         files until then; keywords, comments and alt text are still written.\n\n\
+         When it cannot finish one yet, because it cannot be sure what became of a file (on a \
+         card or stick that is not there or may not be the one the job worked on, or on a share \
+         that does not answer), it keeps the job for a later start and says so. Until then it \
+         refuses to rename, move, copy, delete, crop or turn those files, to run a tool on them \
+         or to change their marks and stars, and to put another file or folder at their names (a \
+         crop, Export Frames or Copy for Sharing gives its file another name instead); keywords, \
+         comments and alt text are still written.\n\n\
          File → Open Recent has the last ten folders and collections opened, in every window; \
          Clear Recent there empties it, and Preferences can keep none at all.\n\n\
          File → Open With (also in the right-click menu) opens them in another application, such \
