@@ -15,6 +15,16 @@ and versions follow [Semantic Versioning](https://semver.org/).
   one that could not be checked, as it lists one larger than Glimt decodes, and no longer as
   broken.
 
+### Fixed
+
+- On a cloud folder or a phone whose file system has neither RENAME_NOREPLACE nor hard links
+  (rclone, s3fs, MTP), a file renamed, moved there, put in its trash or back, or written anew no
+  longer writes over a file that another program puts at its new name in that moment. A file
+  there is renamed by a copy to its new name, made new so that nothing there is written over,
+  and its old name unlinked, which takes as long as a copy and cannot be stopped midway; a new
+  file written there is copied once more to take its name. A folder is renamed as before, after
+  a look. A symbolic link there is no longer renamed: its rename is refused.
+
 ## [0.111.0] - 2026-11-29
 
 ### Fixed
