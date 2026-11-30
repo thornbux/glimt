@@ -6002,9 +6002,9 @@ mod tests {
         Box<dyn Iterator<Item = Result<crate::model::listing::WalkedFolder, super::Unread>>>;
 
     /// The walk of the folder shown as the listing thread walks it (`listing::walk`), with its
-    /// links followed inside the tree, each folder read once by its file id and the hidden ones
-    /// left out, except that a folder named `locked` cannot be read, as one without permission
-    /// on a share (the tests run as root, which reads every folder).
+    /// links followed inside the tree, each folder read once by its disk identity and the hidden
+    /// ones left out, except that a folder named `locked` cannot be read, as one without
+    /// permission on a share (the tests run as root, which reads every folder).
     fn walk_of(app: &crate::App) -> Walk {
         let list = |path: &std::path::Path, types| match path.file_name() == Some("locked".as_ref())
         {
