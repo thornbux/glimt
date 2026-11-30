@@ -215,7 +215,8 @@ impl Drop for SimulatedShare {
         // A test that failed already is not failed again, which would abort the run.
         if !unused.is_empty() && !std::thread::panicking() {
             panic!(
-                "rules of the share over {:?} that failed no look: {unused:?}",
+                "rules of the share over {:?} that never fired, a look not failed or an action \
+                 not done: {unused:?}",
                 self.dir
             );
         }
@@ -789,7 +790,7 @@ mod tests {
     /// reaches fails the test when the share is dropped.
     /// Risk: a test whose rule no code reaches passes without testing anything.
     #[test]
-    #[should_panic(expected = "failed no look")]
+    #[should_panic(expected = "never fired")]
     fn a_rule_that_fails_no_look_fails_the_test() {
         let id = std::process::id();
         let dir = std::env::temp_dir().join(format!("glimt-test-share-unused-{id}"));

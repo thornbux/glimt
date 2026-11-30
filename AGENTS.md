@@ -1074,8 +1074,14 @@ such a test, in the tests of the module the fix is in, not in main.rs
 
 A share that drops for a moment is played in a unit test by
 `crate::support::test_support::SimulatedShare::over(dir)`, whose rules file_io takes before the
-disk's answer, from every thread: a look that fails, from now on or once a step was done, and a
-count of the looks made. A rule that failed no look fails the test when the share is dropped.
+disk's answer, from every thread. A rule fails a name's look, the reading of its folder and its
+making new (`RawCall::Create`: a file made with create_new, or a hard link), from now on
+(`fails`) or once a step from a name was done, a copy of it closed among them
+(`fails_after_step`). The share can also do what another program does right before a rename
+by a copy (`does_before_step`), rename only by a copy, as a file system without
+RENAME_NOREPLACE or hard links does (`renames_only_by_copy`), and count the looks made. A rule
+that never fired, a look not failed or an action not done, fails the test when the share is
+dropped.
 
 A fix in the window code that a unit test cannot reach (painting, keys, clicks) gets a check in
 `tools/release-tests/tests.sh`. The check does the steps with keys, `--remote` and clicks by
