@@ -11,6 +11,14 @@ and versions follow [Semantic Versioning](https://semver.org/).
   Hidden Files is turned off, the Types menu leaves out a type, a Delete or Move takes files out
   of the list, or Collection → Remove takes them out of the collection, the other selected files
   stay selected, also those the search hides. Before, nothing was selected after it.
+- The answer to a question about files (Delete, Rename, Rename Many, New Collection, and the
+  delete for good of what the trash refused) finds each file again by its name and, where the
+  folder's listing knows it, its inode. A name that another program gave to another file while
+  the question was open, and the folder was read again, is left out, as a file gone meanwhile
+  is: in silence while other files asked about are still there, and with "The files asked about
+  are no longer in the list: nothing was done" when none is. Before, it was found by its name:
+  Delete and Rename then left that other file alone as changed and said so, and New Collection
+  took it in.
 
 ## [0.112.0] - 2026-11-30
 
