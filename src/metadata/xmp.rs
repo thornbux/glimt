@@ -1047,7 +1047,7 @@ pub(crate) fn lock_file_number(hash: u64) -> u64 {
 }
 
 /// Returns who the folder of the sidecar `side` is (`save::disk_identity`). Where its file system
-/// makes up its inode numbers (`has_lasting_inodes`), that is the folder's real path, with its
+/// makes up its inode numbers (`DiskFacts::inodes_last`), that is the folder's real path, with its
 /// links resolved, as an `Err`. Returns `None` when the folder cannot be looked at.
 ///
 /// The type of the file system is found for the real path, because the identity follows links
@@ -1063,11 +1063,15 @@ fn folder_id(side: &Path) -> Option<DiskIdentity> {
     )
 }
 
-/// Returns `folder_id` of `folder`, whose metadata the caller looked up as `meta`.
+/// Returns `folder_id` of `folder`, whose metadata the caller looked up as `meta`. A sidecar's
+/// lock goes by its folder's inode only where the inodes last (`DiskFacts::inodes_last`). FAT,
+/// exFAT, CIFS with noserverino and sshfs make inode numbers up, and they can change while the
+/// path stays, so two writers of one sidecar there could take two locks. There a sidecar is
+/// locked by its real path, which never changes, as every sidecar was by its path before 0.82.
 fn folder_id_from(folder: &Path, meta: &std::fs::Metadata) -> Option<DiskIdentity> {
     let real = crate::model::listing::real_dir(folder);
-    let kind = crate::files::file_ops::file_system_type_or_test(&real);
-    Some(match is_known_by_inode(kind.as_deref()) {
+    let inodes_last = crate::files::file_io::disk_facts(&real).inodes_last();
+    Some(match inodes_last {
         true => crate::images::save::disk_identity_from_metadata(folder, meta),
         false => Err(real),
     })
@@ -1077,14 +1081,6 @@ fn folder_id_from(folder: &Path, meta: &std::fs::Metadata) -> Option<DiskIdentit
 fn folder_of(side: &Path) -> &Path {
     let folder = side.parent().filter(|f| !f.as_os_str().is_empty());
     folder.unwrap_or(Path::new("."))
-}
-
-/// Whether a sidecar's lock goes by its folder's inode on a file system of type `kind`. FAT,
-/// exFAT, CIFS with noserverino and sshfs make inode numbers up, and they can change while the
-/// path stays, so two writers of one sidecar there could take two locks. There a sidecar is
-/// locked by its real path, which never changes, as every sidecar was by its path before 0.82.
-fn is_known_by_inode(kind: Option<&str>) -> bool {
-    kind.is_some_and(crate::files::file_io::has_lasting_inodes)
 }
 
 /// Returns FNV-1a of who the folder of the sidecar `side` is, `folder` (`folder_id`), and of
@@ -2218,19 +2214,26 @@ mod tests {
     /// and by its path without it.
     #[test]
     fn a_sidecar_is_locked_by_its_real_path_where_inodes_change() {
-        for kind in ["vfat", "exfat", "fuse.sshfs", "cifs", "fuseblk"] {
-            assert!(!super::is_known_by_inode(Some(kind)), "{kind}");
-        }
-        assert!(!super::is_known_by_inode(None));
-        for kind in ["ext4", "btrfs", "xfs", "tmpfs", "overlay", "nfs4"] {
-            assert!(super::is_known_by_inode(Some(kind)), "{kind}");
-        }
         let dir = std::env::temp_dir().join(format!("glimt-test-lock-fat-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let (card, link) = (dir.join("card"), dir.join("link"));
         std::fs::create_dir_all(&card).unwrap();
         std::os::unix::fs::symlink(&card, &link).unwrap();
         let card = crate::model::listing::real_dir(&card);
+        // A file system whose type could not be read is in `DiskFacts`' own test, as no test
+        // can make the mount table unreadable for one folder.
+        let folder_id_on = |kind: &str| {
+            crate::files::file_ops::test_mount(&card, Some(kind));
+            let id = super::folder_id(&super::sidecar(&card.join("a.jpg")));
+            crate::files::file_ops::test_mount(&card, None);
+            id
+        };
+        for kind in ["vfat", "exfat", "fuse.sshfs", "cifs", "fuseblk"] {
+            assert_eq!(folder_id_on(kind), Some(Err(card.clone())), "{kind}");
+        }
+        for kind in ["ext4", "btrfs", "xfs", "tmpfs", "overlay", "nfs4"] {
+            assert!(matches!(folder_id_on(kind), Some(Ok(_))), "{kind}");
+        }
         crate::files::file_ops::test_mount(&card, Some("vfat"));
         let real = super::sidecar(&card.join("a.jpg"));
         let by_path = super::sidecar_hash(&real, None);

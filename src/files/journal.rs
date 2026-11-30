@@ -1626,7 +1626,7 @@ fn sidecars_back_from_the_trash(stayed: &[PathBuf], since: std::time::SystemTime
 
 /// Returns the `folder` record of `folder`, with its device and inode now, and `None` where the
 /// look fails. The inode is 0, which no folder has, where its file system does not keep a
-/// folder's inode across mounts (FAT, exFAT, `has_lasting_inodes`) or its type is not known.
+/// folder's inode across mounts (FAT, exFAT, `DiskFacts::inodes_last`) or its type is not known.
 /// Then only the device is compared.
 ///
 /// An `in-file-system` record follows where the folder is in its file system
@@ -1640,8 +1640,7 @@ fn sidecars_back_from_the_trash(stayed: &[PathBuf], since: std::time::SystemTime
 /// block device whose medium is known (`medium_of`), which tells the card from another one in the
 /// same reader also where no volume can be read, as in a Flatpak's sandbox.
 fn folder_record(folder: &Path) -> Vec<Record> {
-    let kind = crate::files::file_ops::file_system_type_or_test(folder);
-    let is_lasting = (kind.as_deref()).is_some_and(crate::files::file_io::has_lasting_inodes);
+    let is_lasting = crate::files::file_io::disk_facts(folder).inodes_last();
     let Some((Some((device, inode)), _, _)) =
         crate::files::file_io::fingerprint_of_file_read(folder)
     else {
