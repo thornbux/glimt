@@ -1952,9 +1952,10 @@ pub fn holds_links(folder: &Path) -> bool {
 /// a link as what it points to. Only files are images: a folder named 2019.jpg is a folder, and
 /// a pipe or a link to /dev/zero named a.jpg would block or fill memory when read.
 pub fn kind(entry: &std::fs::DirEntry) -> (bool, bool) {
-    match entry.file_type() {
+    use crate::files::file_io::Look;
+    match crate::files::file_io::entry_kind(entry) {
         // A link that cannot be followed is neither, so it is not read as an image or folder.
-        Ok(kind) if kind.is_symlink() => {
+        Look::There(kind, _) if kind.is_symlink() => {
             let path = entry.path();
             let is_file = crate::files::file_io::is_surely_file(&path);
             if is_file && let Some(folder) = path.parent() {
@@ -1965,8 +1966,8 @@ pub fn kind(entry: &std::fs::DirEntry) -> (bool, bool) {
                 !is_file && crate::files::file_io::is_surely_dir(&path),
             )
         }
-        Ok(kind) => (kind.is_file(), kind.is_dir()),
-        Err(_) => (false, false),
+        Look::There(kind, _) => (kind.is_file(), kind.is_dir()),
+        Look::Gone(_) | Look::CannotTell(..) => (false, false),
     }
 }
 

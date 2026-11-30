@@ -1997,7 +1997,7 @@ fn open_regular_with_flags(
             *n += 1;
         }
     });
-    let meta = file.metadata()?;
+    let meta = crate::files::file_io::look_at_open(&file).metadata()?;
     if !meta.is_file() {
         return Err(std::io::Error::new(
             std::io::ErrorKind::InvalidInput,
@@ -3537,10 +3537,10 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let file = dir.join("away.png");
         image::RgbImage::new(4, 4).save(&file).unwrap();
-        let looks_fail = &crate::files::file_io::LOOKS_FAIL;
-        lock_even_if_poisoned(looks_fail).push(file.clone());
+        let share = crate::support::test_support::SimulatedShare::over(&dir);
+        share.fails(&file, libc::EIO);
         let why = super::check_decodes(&file).unwrap_err();
-        lock_even_if_poisoned(looks_fail).retain(|p| *p != file);
+        drop(share);
         assert_eq!(why.why, super::DecodeFailure::NotOfTheFile);
         assert_eq!(super::check_decodes(&file), Ok(()));
         std::fs::remove_dir_all(dir).unwrap();

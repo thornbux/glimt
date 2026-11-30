@@ -567,13 +567,11 @@ fn highest_neutral_number(folder: &Path, path: &Path) -> usize {
     // In tests, a folder whose looks fail cannot be read either, as the tests run as root,
     // who can read a drop box.
     #[cfg(test)]
-    let read =
-        match (crate::support::threads::lock_even_if_poisoned(&crate::files::file_io::LOOKS_FAIL))
-            .contains(&folder.to_path_buf())
-        {
-            true => Err(std::io::Error::from_raw_os_error(libc::EACCES)),
-            false => read,
-        };
+    let read = crate::support::test_support::simulated_share_before(
+        crate::support::test_support::RawCall::ReadFolder,
+        folder,
+    )
+    .and(read);
     let Ok(entries) = read else {
         return highest_neutral_number_by_looks(folder, path);
     };
@@ -864,14 +862,15 @@ mod tests {
         std::fs::write(out.join("image-99999999999.png"), b"").unwrap();
         for job in [1001, 1002] {
             let mut outcome = super::SharingOutcome::default();
-            crate::files::file_io::LOOKS_MADE.set(0);
+            let share = crate::support::test_support::SimulatedShare::over(&dir);
             outcome.copy_into(
                 (&a, &|_| Ok(())),
                 (&out, &Default::default()),
                 &Default::default(),
                 super::Naming::Neutral,
             );
-            let looks = crate::files::file_io::LOOKS_MADE.get();
+            let looks = share.looks_made();
+            drop(share);
             assert!(looks < 10, "{looks} looks");
             assert_eq!((outcome.copied, outcome.names_taken), (1, 0));
             assert!(outcome.errors.is_empty(), "{:?}", outcome.errors);
@@ -887,8 +886,6 @@ mod tests {
     /// image-1, which took minutes on a share (#220).
     #[test]
     fn neutral_names_go_past_names_taken_in_a_folder_that_cannot_be_read() {
-        use crate::files::file_io::LOOKS_FAIL;
-        use crate::support::threads::lock_even_if_poisoned;
         let dir =
             std::env::temp_dir().join(format!("glimt-test-sharing-drop-{}", std::process::id()));
         let out = dir.join("out");
@@ -898,24 +895,24 @@ mod tests {
         for n in 1..=1000 {
             std::fs::write(out.join(format!("image-{n}.png")), b"").unwrap();
         }
-        lock_even_if_poisoned(&LOOKS_FAIL).push(out.clone());
         for job in [1001, 1002] {
             let mut outcome = super::SharingOutcome::default();
-            crate::files::file_io::LOOKS_MADE.set(0);
+            let share = crate::support::test_support::SimulatedShare::over(&dir);
+            share.fails(&out, libc::EIO);
             outcome.copy_into(
                 (&a, &|_| Ok(())),
                 (&out, &Default::default()),
                 &Default::default(),
                 super::Naming::Neutral,
             );
-            let looks = crate::files::file_io::LOOKS_MADE.get();
+            let looks = share.looks_made();
+            drop(share);
             assert!(looks < 40, "{looks} looks");
             assert_eq!((outcome.copied, outcome.names_taken), (1, 0));
             assert!(outcome.errors.is_empty(), "{:?}", outcome.errors);
             let made = out.join(format!("image-{job}.png"));
             assert_eq!(image::image_dimensions(made).unwrap(), (4, 4));
         }
-        lock_even_if_poisoned(&LOOKS_FAIL).retain(|p| p != &out);
         std::fs::remove_dir_all(dir).unwrap();
     }
 
@@ -924,8 +921,6 @@ mod tests {
     /// both were told as "the folder has files of those names", which the user could not find.
     #[test]
     fn a_name_with_only_a_sidecar_is_told_by_that_sidecar() {
-        use crate::files::file_io::LOOKS_FAIL;
-        use crate::support::threads::lock_even_if_poisoned;
         let dir = std::env::temp_dir().join(format!(
             "glimt-test-sharing-leftover-{}",
             std::process::id()
@@ -937,7 +932,8 @@ mod tests {
         image::RgbImage::new(4, 4).save(&b).unwrap();
         let leftover = out.join("a.png.xmp");
         std::fs::write(&leftover, "left").unwrap();
-        lock_even_if_poisoned(&LOOKS_FAIL).push(out.join("b.png"));
+        let share = crate::support::test_support::SimulatedShare::over(&dir);
+        share.fails(&out.join("b.png"), libc::EIO);
         let mut outcome = super::SharingOutcome::default();
         outcome.copy_into(
             (&a, &|_| Ok(())),
@@ -951,7 +947,7 @@ mod tests {
             &Default::default(),
             super::Naming::Own,
         );
-        lock_even_if_poisoned(&LOOKS_FAIL).retain(|p| !p.starts_with(&out));
+        drop(share);
         assert_eq!((outcome.copied, outcome.names_taken), (0, 0));
         let told = super::ShownText::join(&outcome.errors, &super::ShownText::untranslated("\n"));
         assert!(

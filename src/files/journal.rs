@@ -1031,7 +1031,8 @@ pub fn jobs_cut_short_holding_their_names(
                 None => LogAfterTheStart::Kept(names),
             },
             ReadAtStart::Delete => {
-                let time = found.log.file().metadata().and_then(|m| m.modified()).ok();
+                let opened = crate::files::file_io::look_at_open(found.log.file());
+                let time = opened.metadata().and_then(|m| m.modified()).ok();
                 let records = delete_records(found.job, &found.records);
                 let jobs = dir.to_path_buf();
                 let (log, gone, left) = put_right_a_delete(found.log, records, time, jobs);
@@ -2017,8 +2018,9 @@ fn note_written_anew_in_job_logs(dir: &Path, path: &Path, before: FileFingerprin
     use crate::files::job_log::{LogRead, read_job_log_without_lock};
     let mut now = None;
     for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
-        // A pipe or a link planted in the state folder is no plan.
-        if !entry.file_type().is_ok_and(|kind| kind.is_file()) {
+        // A pipe or a link planted in the state folder is no plan, nor is an entry whose kind
+        // cannot be told.
+        if !crate::files::file_io::entry_kind(&entry).is_surely_file() {
             continue;
         }
         // It is looked at without its lock first, so that a save waits for no running job's.
@@ -2227,8 +2229,11 @@ pub fn cut_short_plans(dir: &Path) -> Vec<CutShort> {
     entries
         .filter_map(|e| {
             // A pipe or a link planted in the state folder is no plan, and opening a pipe would
-            // hold the start for good. It reads no more than a decode would.
-            e.file_type().ok().filter(|kind| kind.is_file())?;
+            // hold the start for good. It reads no more than a decode would. An entry whose kind
+            // cannot be told is passed over too.
+            crate::files::file_io::entry_kind(&e)
+                .is_surely_file()
+                .then_some(())?;
             let (file, read) = read_job_log(&e.path()).ok()?;
             // A plan another window was finishing is skipped. That window deletes the plan
             // before it lets go of the lock, so a file opened just before then is no longer linked.
@@ -2877,14 +2882,18 @@ fn holds_an_old_log(folder: &Path) -> AtStart<bool> {
         let read = std::fs::read_dir(dir).map_err(|_| CannotTell)?;
         read.collect::<std::io::Result<_>>().map_err(|_| CannotTell)
     };
+    let kind_of = |entry: &std::fs::DirEntry| match crate::files::file_io::entry_kind(entry) {
+        Look::There(kind, _) => Ok(kind),
+        Look::Gone(_) | Look::CannotTell(..) => Err(CannotTell),
+    };
     for entry in entries(folder)? {
-        let kind = entry.file_type().map_err(|_| CannotTell)?;
+        let kind = kind_of(&entry)?;
         let name = entry.file_name();
         if !kind.is_dir() || !OLD_LISTS_FOLDERS.iter().any(|lists| name == *lists) {
             return Ok(true);
         }
         for list in entries(&entry.path())? {
-            let kind = list.file_type().map_err(|_| CannotTell)?;
+            let kind = kind_of(&list)?;
             if !kind.is_file() || list.file_name() != OLD_LISTS_LOCK {
                 return Ok(true);
             }
@@ -2898,7 +2907,10 @@ fn holds_an_old_log(folder: &Path) -> AtStart<bool> {
 /// skip such a file, as one they cannot read, and `leave_names` keeps the plan and says why.
 fn is_linked(file: &File) -> std::io::Result<bool> {
     use std::os::unix::fs::MetadataExt;
-    Ok(file.metadata()?.nlink() > 0)
+    Ok(crate::files::file_io::look_at_open(file)
+        .metadata()?
+        .nlink()
+        > 0)
 }
 
 #[cfg(test)]
@@ -3550,8 +3562,6 @@ mod tests {
     /// the failed look was told as NotFound, and the step ran without its check.
     #[test]
     fn a_photo_that_cannot_be_looked_at_stops_the_repair() {
-        use crate::files::file_io::LOOKS_FAIL;
-        use crate::support::threads::lock_even_if_poisoned;
         let dir = std::env::temp_dir().join(format!("glimt-test-plan-eio-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let (plans, p) = (dir.join("plans"), |n: &str| dir.join(n));
@@ -3568,9 +3578,10 @@ mod tests {
         plan.count_step_done();
         plan.keep_on_disk();
         let (plan, moves, done) = super::cut_short_plans(&plans).remove(0);
-        lock_even_if_poisoned(&LOOKS_FAIL).push(p("b.jpg"));
+        let share = crate::support::test_support::SimulatedShare::over(&dir);
+        share.fails(&p("b.jpg"), libc::EIO);
         let repaired = super::repair_cut_short(&plan, &moves, done, true);
-        lock_even_if_poisoned(&LOOKS_FAIL).retain(|f| *f != p("b.jpg"));
+        drop(share);
         assert_eq!(repaired, Some((0, 1)));
         assert_eq!(std::fs::read_to_string(p("b.jpg")).unwrap(), "a");
         assert_eq!(super::cut_short_plans(&plans).len(), 1);
@@ -3828,8 +3839,6 @@ mod tests {
     /// without a word, and the plan was removed, so the photo lost its marks for good.
     #[test]
     fn leaving_the_names_follows_a_file_that_cannot_be_looked_at() {
-        use crate::files::file_io::LOOKS_FAIL;
-        use crate::support::threads::lock_even_if_poisoned;
         let dir =
             std::env::temp_dir().join(format!("glimt-test-plan-leave-eio-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
@@ -3847,10 +3856,11 @@ mod tests {
         plan.count_step_done();
         plan.keep_on_disk();
         let (plan, moves, done) = super::cut_short_plans(&plans).remove(0);
-        lock_even_if_poisoned(&LOOKS_FAIL).push(p("b.jpg"));
+        let share = crate::support::test_support::SimulatedShare::over(&dir);
+        share.fails(&p("b.jpg"), libc::EIO);
         let _ = crate::files::file_io::take_saves_failed();
         let followed = super::leave_names(&plan, &moves, done).ok();
-        lock_even_if_poisoned(&LOOKS_FAIL).retain(|f| *f != p("b.jpg"));
+        drop(share);
         assert_eq!(followed, Some(vec![(p("a.jpg"), p("b.jpg"))]));
         let told = crate::files::file_io::take_saves_failed();
         assert!(told.iter().any(|t| t.contains("b.jpg")), "{told:?}");
@@ -3863,8 +3873,6 @@ mod tests {
     /// nothing was there.
     #[test]
     fn leaving_the_names_keeps_the_marks_of_a_photo_back_at_its_old_name() {
-        use crate::files::file_io::LOOKS_FAIL;
-        use crate::support::threads::lock_even_if_poisoned;
         let dir =
             std::env::temp_dir().join(format!("glimt-test-plan-back-eio-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
@@ -3891,9 +3899,10 @@ mod tests {
             super::repair_cut_short(&plan, &moves, done, true),
             Some((1, 1))
         );
-        lock_even_if_poisoned(&LOOKS_FAIL).push(p("Trip_2.jpg"));
+        let share = crate::support::test_support::SimulatedShare::over(&dir);
+        share.fails(&p("Trip_2.jpg"), libc::EIO);
         let followed = super::leave_names(&plan, &moves, done).ok();
-        lock_even_if_poisoned(&LOOKS_FAIL).retain(|f| *f != p("Trip_2.jpg"));
+        drop(share);
         assert_eq!(followed, Some(vec![(p("IMG_1.jpg"), p("Trip_1.jpg"))]));
         std::fs::remove_dir_all(dir).unwrap();
     }
@@ -4778,17 +4787,16 @@ mod tests {
     /// over the sidecar and the log went, so it stayed hidden for good without a word.
     #[test]
     fn a_hidden_sidecar_that_cannot_be_looked_at_keeps_its_log() {
-        use crate::files::file_io::LOOKS_FAIL;
-        use crate::support::threads::lock_even_if_poisoned;
         let dir = crate::support::test_support::contract_folder("start-hidden-unseen");
         let logs = dir.join("logs");
         let a = dir.join("a.png");
         let side = crate::metadata::xmp::sidecar(&a);
         let hidden = crate::files::file_io::tmp_path(&side);
         leave_a_killed_log(&logs, &a, &hidden);
-        lock_even_if_poisoned(&LOOKS_FAIL).push(hidden.clone());
+        let share = crate::support::test_support::SimulatedShare::over(&dir);
+        share.fails(&hidden, libc::EIO);
         let found = super::delete_jobs_cut_short(&logs);
-        lock_even_if_poisoned(&LOOKS_FAIL).retain(|p| *p != hidden);
+        drop(share);
         assert_eq!(let_go(found), 1);
         assert_eq!(
             let_go(super::delete_jobs_cut_short(&logs)),
@@ -5467,8 +5475,6 @@ mod tests {
     /// out, and the log went with the marks of a file that may have moved.
     #[test]
     fn a_killed_move_whose_old_name_cannot_be_looked_at_keeps_its_log() {
-        use crate::files::file_io::LOOKS_FAIL;
-        use crate::support::threads::lock_even_if_poisoned;
         let dir = crate::support::test_support::contract_folder("start-old-name-unread");
         let (nas, jobs, away) = (dir.join("nas"), dir.join("jobs"), dir.join("away"));
         let (a, moved) = (dir.join("a.jpg"), nas.join("a.jpg"));
@@ -5481,9 +5487,10 @@ mod tests {
         std::fs::rename(&a, &moved).unwrap();
         std::fs::rename(&moved, away.join("a.jpg")).unwrap();
         super::ON_ANOTHER_DEVICE.with_borrow_mut(|folders| folders.push(nas.clone()));
-        lock_even_if_poisoned(&LOOKS_FAIL).push(a.clone());
+        let share = crate::support::test_support::SimulatedShare::over(&dir);
+        share.fails(&a, libc::EIO);
         let (moves, _, _) = super::jobs_cut_short(&jobs);
-        lock_even_if_poisoned(&LOOKS_FAIL).retain(|p| *p != a);
+        drop(share);
         super::ON_ANOTHER_DEVICE.with_borrow_mut(Vec::clear);
         assert!(
             moves.is_empty(),

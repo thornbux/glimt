@@ -959,7 +959,9 @@ fn own_uid() -> Option<u32> {
 fn open_top_trash(dir: &Path, uid: Option<u32>, sticky: bool) -> Option<std::fs::File> {
     use std::os::unix::fs::MetadataExt;
     let opened = crate::files::file_io::open_folder_not_through_link(dir).ok()?;
-    let meta = opened.metadata().ok()?;
+    let meta = crate::files::file_io::look_at_open(&opened)
+        .metadata()
+        .ok()?;
     let is_usable = meta.is_dir()
         && uid.is_none_or(|uid| meta.uid() == uid)
         && (!sticky || meta.mode() & 0o1000 != 0);
@@ -1017,7 +1019,7 @@ mod tests {
     /// Risk: a share's cached name makes a file that went to the trash count as one that stayed.
     #[test]
     fn a_trash_that_lost_its_answer_is_told_as_one_that_may_have_gone() {
-        use crate::files::file_io::{ANSWER_LOST_AT, LOOKS_FAIL_ONCE_DONE_AT};
+        use crate::files::file_io::ANSWER_LOST_AT;
         let dir = std::env::temp_dir().join(format!(
             "glimt-test-trash-answer-lost-{}",
             std::process::id()
@@ -1026,9 +1028,10 @@ mod tests {
         let file = dir.join("a.png");
         std::fs::write(&file, "x").unwrap();
         ANSWER_LOST_AT.set(Some(file.clone()));
-        LOOKS_FAIL_ONCE_DONE_AT.set(Some((file.clone(), vec![file.clone()])));
+        let share = crate::support::test_support::SimulatedShare::over(&dir);
+        share.fails_after_step(&file, &[&file], libc::EIO);
         let failed = super::trash(&[crate::files::file_io::Checked::in_a_test(&file)]);
-        LOOKS_FAIL_ONCE_DONE_AT.set(None);
+        drop(share);
         ANSWER_LOST_AT.set(None);
         assert_eq!(failed.len(), 1, "{failed:?}");
         assert!(failed[0].1.may_have_been_done());

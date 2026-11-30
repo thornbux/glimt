@@ -8,6 +8,8 @@
 //! share that stopped answering does not hold the settings. `flush` waits for both before Glimt
 //! ends.
 
+#[cfg(test)]
+use crate::support::test_support::RawCall;
 use crate::support::threads::lock_even_if_poisoned;
 use crate::support::threads::{self, Busy};
 use crate::viewer::view::Failure;
@@ -153,13 +155,6 @@ static OWN_FILES_WRITER: std::sync::OnceLock<std::sync::mpsc::Sender<QueuedWrite
 static USER_FOLDERS_WRITER: std::sync::OnceLock<std::sync::mpsc::Sender<QueuedWrite>> =
     std::sync::OnceLock::new();
 
-/// The names whose look fails in tests, as on a share that dropped for a moment (`look`). A
-/// folder named here cannot be read by Copy for Sharing either (`highest_neutral_number`). It is
-/// shared by every thread, as the work that looks runs in threads of its own, and each test puts
-/// only names in its own folder here.
-#[cfg(test)]
-pub(crate) static LOOKS_FAIL: std::sync::Mutex<Vec<PathBuf>> = std::sync::Mutex::new(Vec::new());
-
 /// The saves that replaced a file with other names (hard links) since the window last told of
 /// them, from any thread.
 #[cfg(not(test))]
@@ -179,6 +174,10 @@ pub static WRITING: std::sync::LazyLock<std::sync::Arc<std::sync::atomic::Atomic
 #[cfg(test)]
 pub static WRITING: WritesOfThisThread = WritesOfThisThread;
 
+// shortcut: the fault hooks of the tests in this block, and `FINGERPRINT_STALLS`, are each a
+// hook of its own beside the simulated share's table (`test_support::SimulatedShare`); each
+// moves into that table when its tests next change.
+//
 // The folders that `sync_folder` synced on this thread, so that a test can see that a
 // rename was made to last. A power cut cannot be simulated in a test.
 #[cfg(test)]
@@ -208,15 +207,6 @@ thread_local! {
     // thread be done and then fail with EIO (`answer_lost_in_a_test`).
     pub(crate) static ANSWER_LOST_AT: std::cell::RefCell<Option<PathBuf>> =
         const { std::cell::RefCell::new(None) };
-    // The names whose looks fail (`LOOKS_FAIL`) from the moment a delete for good on this
-    // thread has deleted a file, as on a share that drops right after it answered the delete.
-    pub(crate) static LOOKS_FAIL_ONCE_DELETED: std::cell::RefCell<Vec<PathBuf>> =
-        const { std::cell::RefCell::new(Vec::new()) };
-    // The names whose looks fail (`LOOKS_FAIL`) from the moment a step on this thread from the
-    // first name was done (`answer_lost_in_a_test`, and a rename by `rename_never_over` in any
-    // of its ways), as on a share that drops right after the step.
-    pub(crate) static LOOKS_FAIL_ONCE_DONE_AT: std::cell::RefCell<Option<(PathBuf, Vec<PathBuf>)>> =
-        const { std::cell::RefCell::new(None) };
     // Makes a move by `put_file_until_stopped` on this thread a copy and an unlink, as a move
     // to another disk is, so that a test needs no second disk.
     pub(crate) static MOVES_CROSS_DEVICES: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
@@ -224,9 +214,6 @@ thread_local! {
     // so that a test can do there what a sync client could do in that moment.
     pub(crate) static AFTER_OPEN_TO_COPY: std::cell::RefCell<Option<Box<dyn FnOnce()>>> =
         const { std::cell::RefCell::new(None) };
-    // How many names `look` looked at on this thread, so that a test can see that a check that
-    // can tell nothing does not wait for the disk.
-    pub(crate) static LOOKS_MADE: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     // How many files `write_beside_without_folder_sync` synced on this thread, so that a test
     // can see that files written in a batch are put on disk together, not one by one.
     pub(crate) static FILES_SYNCED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
@@ -1424,21 +1411,24 @@ impl Readers {
     }
 }
 
-/// What a look at a name found, made only by `look_at` and `look_through`. Only NotFound means
-/// that nothing is there. Any other failed look, such as a share that dropped for a moment, an
-/// error of the disk or no permission, says nothing either way and keeps its error, so that the
-/// caller names which way it counts and can tell it. Each variant holds a proof of its own
+/// What a look at a name found, made only by `look_at` and `look_through`, and by
+/// `look_at_entry`, `entry_kind` and `look_at_open` for an entry of a folder read and a file
+/// already open. What the look read is `T`: the metadata, or an entry's kind alone. Only
+/// NotFound means that nothing is there. Any other failed look, such as a share that dropped for
+/// a moment, an error of the disk or no permission, says nothing either way and keeps its error,
+/// so that the caller names which way it counts and can tell it. Each variant holds a proof of
+/// its own
 /// (`SeenGone`, `SeenThere`, `SeenCannotTell`) whose field is private, and only `Look::of`
 /// makes one. So another module matches a `Look` but cannot build one, such as a `Gone` from
 /// the error of a `DirEntry` that may not be NotFound. The proofs are three types, none of them
 /// `Clone` or `Default`, so that the proof taken out of one answer cannot build another: a
 /// `CannotTell`'s proof cannot make a `Gone`.
 #[must_use]
-pub(crate) enum Look {
+pub(crate) enum Look<T = std::fs::Metadata> {
     /// The system said that nothing is at the name (NotFound).
     Gone(SeenGone),
     /// Something is at the name, with what the look read of it.
-    There(std::fs::Metadata, SeenThere),
+    There(T, SeenThere),
     /// The look failed otherwise, so nothing is known of the name.
     CannotTell(std::io::Error, SeenCannotTell),
 }
@@ -1453,9 +1443,20 @@ impl Look {
             Look::CannotTell(e, _) => Err(e),
         }
     }
+}
 
+impl Look<std::fs::FileType> {
+    /// Returns whether the entry is surely a file: its kind was read, and it is a file. An entry
+    /// whose kind cannot be told counts as no file, so a reading of Glimt's own folder passes
+    /// over it as over a pipe or a link planted there.
+    pub(crate) fn is_surely_file(&self) -> bool {
+        matches!(self, Look::There(kind, _) if kind.is_file())
+    }
+}
+
+impl<T> Look<T> {
     /// Returns the answer that the result of a look gives.
-    fn of(looked: std::io::Result<std::fs::Metadata>) -> Self {
+    fn of(looked: std::io::Result<T>) -> Self {
         match looked {
             Ok(meta) => Look::There(meta, SeenThere(())),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Look::Gone(SeenGone(())),
@@ -1576,16 +1577,38 @@ pub(crate) fn look_through(path: &Path) -> Look {
     Look::of(look(path, true))
 }
 
-/// Looks at the name `path`, through a link when `follow`. In tests, a name in `LOOKS_FAIL`
-/// fails with EIO, as a share that dropped for a moment does. This is the one raw look of
-/// Glimt; the rest asks `look_at` or `look_through`, which say which way a failed look counts.
+/// Looks at the entry `entry` of a folder read, not through a link, as `look_at` looks at a
+/// name.
+pub(crate) fn look_at_entry(entry: &std::fs::DirEntry) -> Look {
+    #[allow(clippy::disallowed_methods)] // the one look at a folder's entry, which answers a Look
+    let looked = entry.metadata();
+    Look::of(looked)
+}
+
+/// Returns the kind of the entry `entry` of a folder read, as the reading of the folder gave it,
+/// so that a listing of 500,000 files looks at no name. Where the file system gave no kind, the
+/// name is looked at, not through a link. A link is answered as a link.
+pub(crate) fn entry_kind(entry: &std::fs::DirEntry) -> Look<std::fs::FileType> {
+    #[allow(clippy::disallowed_methods)] // the one kind of a folder's entry, which answers a Look
+    let looked = entry.file_type();
+    Look::of(looked)
+}
+
+/// Looks at the file `file`, which is open already (fstat). It names no path, so a file that has
+/// taken the name since `file` was opened does not answer for it.
+pub(crate) fn look_at_open(file: &std::fs::File) -> Look {
+    #[allow(clippy::disallowed_methods)] // the one look at an open file, which answers a Look
+    let looked = file.metadata();
+    Look::of(looked)
+}
+
+/// Looks at the name `path`, through a link when `follow`. In tests, the simulated share over
+/// its folder answers first (`test_support::SimulatedShare`), and fails the look when one of its
+/// rules says so. This is the one raw look of Glimt; the rest asks `look_at` or `look_through`,
+/// which say which way a failed look counts.
 fn look(path: &Path, follow: bool) -> std::io::Result<std::fs::Metadata> {
     #[cfg(test)]
-    LOOKS_MADE.set(LOOKS_MADE.get() + 1);
-    #[cfg(test)]
-    if lock_even_if_poisoned(&LOOKS_FAIL).iter().any(|p| p == path) {
-        return Err(std::io::Error::from_raw_os_error(libc::EIO));
-    }
+    crate::support::test_support::simulated_share_before(RawCall::Look, path)?;
     #[allow(clippy::disallowed_methods)] // the one raw look, which look_at and look_through wrap
     match follow {
         true => std::fs::metadata(path),
@@ -1596,7 +1619,9 @@ fn look(path: &Path, follow: bool) -> std::io::Result<std::fs::Metadata> {
 /// Rename `from` to `to`, never over a file or folder there, also one another window put there
 /// a moment ago: in one step where the file system can (RENAME_NOREPLACE); where it cannot (FAT,
 /// NTFS or exFAT through FUSE, some shares), a link, which never replaces a file, and then the
-/// old name unlinked; where links cannot be made either, a rename after looking first. The one
+/// old name unlinked; where links cannot be made either (rclone, s3fs, MTP), a file copied to
+/// its new name made new and its old name unlinked (`rename_by_copy`), and a folder renamed
+/// after looking first. The one
 /// way Glimt renames: a file moved, a copy or a new file given its name, a folder, a collection,
 /// a file back from the trash. A rename that failed but was done all the same counts as done
 /// (`done_after_all`), when `to` holds what `from` held. A rename is not tried when the look at
@@ -1612,14 +1637,17 @@ pub(crate) fn rename_never_over(from: Checked<'_>, to: &Path) -> Result<Renamed,
     use std::io::ErrorKind::{AlreadyExists, CrossesDevices, Unsupported};
     let from = from.path;
     #[cfg(test)]
-    let missing = RENAME_WAYS_MISSING.get();
+    let missing = match crate::support::test_support::simulated_share_renames_only_by_copy(from) {
+        true => 2,
+        false => RENAME_WAYS_MISSING.get(),
+    };
     #[cfg(not(test))]
     let missing = 0;
     // What `from` holds is looked at once, right before the rename, so that after a lost answer
     // it can be told from a file or folder that another program put at `to` meanwhile (#176).
     // A rename after a failed look could be done without Glimt knowing it (#275).
-    let before = match looked(from, false) {
-        Ok(meta) => BeforeRename::of(from, &meta),
+    let (before, kind) = match looked(from, false) {
+        Ok(meta) => (BeforeRename::of(from, &meta), meta.file_type()),
         // A look whose answer may have been lost loses its number, so that the caller takes
         // the rename for not done. Any other error is the look's own, with its number, which a
         // caller may judge by (a name too long for a sidecar).
@@ -1646,7 +1674,8 @@ pub(crate) fn rename_never_over(from: Checked<'_>, to: &Path) -> Result<Renamed,
             true => Err(AlreadyExists.into()),
             false => Ok(()),
         };
-        link().and_then(answer)
+        let made = crate::support::test_support::simulated_share_before(RawCall::Create, to);
+        made.and_then(|()| link()).and_then(answer)
     };
     let renamed = match one_step {
         Err(e) if e.kind() == Unsupported => match link() {
@@ -1666,23 +1695,57 @@ pub(crate) fn rename_never_over(from: Checked<'_>, to: &Path) -> Result<Renamed,
                 unlink_linked(from, to)
             }
             Err(e) if matches!(e.kind(), AlreadyExists | CrossesDevices) => Err(e),
-            // A name whose look failed counts as there, as does a link that points nowhere.
-            Err(_) if !is_surely_gone(to) => Err(AlreadyExists.into()),
-            // shortcut: a file that another program puts at `to` between the look and the
-            // rename is written over. rclone, s3fs and MTP offer no way to rename without that
-            // race; do more if one of them gains RENAME_NOREPLACE or hard links.
+            // A folder is renamed after a look, as a rename never puts it over a file, nor over a
+            // folder that holds anything. A name whose look failed counts as there, as does a
+            // link that points nowhere.
+            Err(_) if kind.is_dir() && !is_surely_gone(to) => Err(AlreadyExists.into()),
             #[allow(clippy::disallowed_methods)] // its last fallback, a rename after looking
-            Err(_) => std::fs::rename(from, to).map_err(|e| explain_rename_error(e, to)),
+            Err(_) if kind.is_dir() => {
+                std::fs::rename(from, to).map_err(|e| explain_rename_error(e, to))
+            }
+            Err(_) => rename_by_copy(from, to, kind),
         },
         done => done,
     };
     #[cfg(test)]
-    if renamed.is_ok() {
-        looks_fail_once_done_in_a_test(from);
-    }
+    crate::support::test_support::simulated_share_after_step(from, &renamed);
     (done_after_all(renamed, from, Some((to, before))))
         .map(|()| Renamed(()))
         .map_err(|e| StepError::new(e, from, to))
+}
+
+/// Renames the file `from`, of the kind `kind` that the look before the rename read, to `to`,
+/// where the file system has neither RENAME_NOREPLACE nor hard links (rclone, s3fs, MTP), never
+/// over a file there. The file is copied to `to`, made new there with create_new, as a move to
+/// another disk copies it (`copy_into`), so a file that another program puts at `to` meanwhile
+/// makes the name taken and is not written over (#326). The copy is on disk with its folder, and
+/// `from` is looked at for the file copied (`still_the_file_copied`), before `from` is unlinked.
+/// A copy that fails is taken away from `to`. A link is not renamed, as its copy would be the
+/// file it points to: it is refused as on a file system that cannot rename it.
+// shortcut: another computer that writes the same name in the same cloud folder in the same
+// moment is not chased, as the mount's cache may not show it; a kill during the copy leaves the
+// file whole at its old name and a part at the new one, which the next action at that name finds
+// taken; the copy cannot be stopped midway; a new file written into such a mount is copied a
+// second time to take its name; and a link there is not renamed. These are a limit decided in
+// AGENTS.md; do more if such a file system gains RENAME_NOREPLACE or hard links.
+fn rename_by_copy(from: &Path, to: &Path, kind: std::fs::FileType) -> std::io::Result<()> {
+    if !kind.is_file() {
+        let not_renamed = std::io::Error::from_raw_os_error(libc::EOPNOTSUPP);
+        return Err(explain_rename_error(not_renamed, to));
+    }
+    #[cfg(test)]
+    crate::support::test_support::simulated_share_before_step(from);
+    let at_open = {
+        let mut out = create_copy_at(to)?;
+        copy_into(from, &mut out, Transfer::Move, &|| false)
+    };
+    if at_open.is_err() {
+        remove_copy_made(to);
+    }
+    let at_open = at_open?;
+    sync_folder_of(to)?;
+    still_the_file_copied(from, to, at_open)?;
+    unlink_linked(from, to)
 }
 
 /// Unlinks `from`, which is now also at `to`. A move is all or nothing, so a file that surely
@@ -1707,7 +1770,7 @@ fn unlink_linked(from: &Path, to: &Path) -> std::io::Result<()> {
     let Err(e) = unlinked else {
         return Ok(());
     };
-    if matches!(look_at(from), Look::Gone(_)) {
+    if is_surely_gone(from) {
         return Ok(());
     }
     if unlink_was_refused(&e) {
@@ -1859,45 +1922,19 @@ pub(crate) fn where_a_step_left_the_file(from: &Path, to: &Path) -> StepLeft {
 }
 
 /// Returns `result` as a lost answer, EIO, when the step on `path` was done and `path` is the
-/// name in `ANSWER_LOST_AT`, as a share does that did the step and lost its answer. A step done
-/// makes the looks fail that `LOOKS_FAIL_ONCE_DONE_AT` names for `path`.
+/// name in `ANSWER_LOST_AT`, as a share does that did the step and lost its answer. The
+/// simulated share over `path` is told of the step first (`simulated_share_after_step`).
 #[cfg(test)]
 pub(crate) fn answer_lost_in_a_test(
     path: &Path,
     result: std::io::Result<()>,
 ) -> std::io::Result<()> {
-    if result.is_ok() {
-        looks_fail_once_done_in_a_test(path);
-    }
+    crate::support::test_support::simulated_share_after_step(path, &result);
     match result {
         Ok(()) if ANSWER_LOST_AT.with_borrow(|at| at.as_deref() == Some(path)) => {
             Err(std::io::Error::from_raw_os_error(libc::EIO))
         }
         result => result,
-    }
-}
-
-/// Makes the looks at the names that `LOOKS_FAIL_ONCE_DONE_AT` names for `path` fail from now
-/// on, as a step on `path` was done.
-#[cfg(test)]
-fn looks_fail_once_done_in_a_test(path: &Path) {
-    let names = LOOKS_FAIL_ONCE_DONE_AT.with_borrow_mut(|at| match at.take() {
-        Some((done_at, names)) if done_at == path => names,
-        other => {
-            *at = other;
-            Vec::new()
-        }
-    });
-    lock_even_if_poisoned(&LOOKS_FAIL).extend(names);
-}
-
-/// Makes the looks at the names in `LOOKS_FAIL_ONCE_DELETED` fail from now on, when `removed`,
-/// the answer of a delete for good, says that the file was deleted.
-#[cfg(test)]
-pub(crate) fn looks_fail_once_deleted_in_a_test(removed: &std::io::Result<()>) {
-    if removed.is_ok() {
-        let names = LOOKS_FAIL_ONCE_DELETED.take();
-        lock_even_if_poisoned(&LOOKS_FAIL).extend(names);
     }
 }
 
@@ -2046,8 +2083,8 @@ fn explain_rename_error(e: std::io::Error, to: &Path) -> std::io::Error {
 /// ntfs-3g, is only "fuseblk" there, so its type is the one udev found on the disk when udev
 /// knows it (not in a container or a Flatpak without the devices).
 pub(crate) fn file_system_type(path: &Path) -> Option<String> {
-    use crate::images::decode::{read_limited, read_text};
-    let mounts = read_limited("/proc/self/mountinfo").ok()?;
+    use crate::images::decode::read_text;
+    let mounts = read_mount_table().ok()?;
     file_system_type_in(&mounts, path, |dev| {
         let udev = read_text(format!("/run/udev/data/b{}", String::from_utf8_lossy(dev))).ok()?;
         file_system_type_in_udev(&udev)
@@ -2059,7 +2096,7 @@ pub(crate) fn file_system_type(path: &Path) -> Option<String> {
 /// the disk. That is the type of the driver that serves the mount, which decides what its sync
 /// does (`is_put_on_disk_by_one_sync`). Returns `None` when that cannot be read.
 pub(crate) fn mounted_type(path: &Path) -> Option<String> {
-    let mounts = crate::images::decode::read_limited("/proc/self/mountinfo").ok()?;
+    let mounts = read_mount_table().ok()?;
     mounted_type_in(&mounts, path)
 }
 
@@ -2068,7 +2105,7 @@ pub(crate) fn mounted_type(path: &Path) -> Option<String> {
 /// folder for each share in it, so a path there is in the folder of its share. Returns `None`
 /// when that cannot be read. The path is taken as it is, as in `file_system_type`.
 pub(crate) fn mount_point_of(path: &Path) -> Option<PathBuf> {
-    let mounts = crate::images::decode::read_limited("/proc/self/mountinfo").ok()?;
+    let mounts = read_mount_table().ok()?;
     mount_point_in(&mounts, path)
 }
 
@@ -2090,7 +2127,7 @@ fn mount_point_in(mountinfo: &[u8], path: &Path) -> Option<PathBuf> {
 /// table cannot be read or does not tell. The path is taken as it is, as in
 /// `file_system_type`.
 pub(crate) fn path_in_file_system(path: &Path) -> Option<PathBuf> {
-    let mounts = crate::images::decode::read_limited("/proc/self/mountinfo").ok()?;
+    let mounts = read_mount_table().ok()?;
     path_in_file_system_in(&mounts, path)
 }
 
@@ -2171,7 +2208,7 @@ fn names_another_computer(source: &str) -> bool {
 /// /proc/self/mountinfo names them, a disk through FUSE as "fuseblk". Returns none when the
 /// table cannot be read. The path is taken as it is, as in `file_system_type`.
 pub(crate) fn mounted_types_below(dir: &Path) -> Vec<String> {
-    let mountinfo = crate::images::decode::read_limited("/proc/self/mountinfo").unwrap_or_default();
+    let mountinfo = read_mount_table().unwrap_or_default();
     mounted_types_below_in(&mountinfo, dir)
 }
 
@@ -2196,6 +2233,14 @@ fn file_system_type_in(
     device_type: impl Fn(&[u8]) -> Option<String>,
 ) -> Option<String> {
     file_system_type_among(&mounts_in(mountinfo), path, device_type)
+}
+
+/// Reads the mount table, /proc/self/mountinfo, the system's own file of each mount's place,
+/// type and source. It is the one read of that file, and the check of the reads on a share
+/// (`source_rules::background_reads_on_a_share_go_through_the_gate`) knows it by its name for
+/// no read of the user's files.
+fn read_mount_table() -> std::io::Result<Vec<u8>> {
+    crate::images::decode::read_limited("/proc/self/mountinfo")
 }
 
 /// Returns the mounts of `mountinfo`, the bytes of /proc/self/mountinfo, each line that is whole.
@@ -2276,7 +2321,7 @@ fn mount_holding<'a>(mounts: &'a [Mount<'a>], path: &Path) -> Option<&'a Mount<'
 /// Flatpak made of a host's folder at its own path, and also when /proc/self/mountinfo cannot be
 /// read or does not tell. The path is taken as it is, as in `file_system_type`.
 pub(crate) fn is_mounted_whole(path: &Path) -> bool {
-    let mounts = crate::images::decode::read_limited("/proc/self/mountinfo").unwrap_or_default();
+    let mounts = read_mount_table().unwrap_or_default();
     is_mounted_whole_in(&mounts, path)
 }
 
@@ -2454,7 +2499,6 @@ pub(crate) fn put_file_until_stopped(
 ) -> Result<Renamed, StepError> {
     let from = checked.path;
     use std::io::ErrorKind::AlreadyExists;
-    use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
     // Returns the fingerprint of the file at `from` as it was when it was opened to be copied.
     let copy = || -> std::io::Result<FileFingerprint> {
         if !is_surely_gone(to) {
@@ -2466,53 +2510,15 @@ pub(crate) fn put_file_until_stopped(
         // pulled out leaves the part under this hidden name, and nothing removes it later; a
         // sweep of .glimt-tmp-* at the next start if those are ever seen in numbers.
         let part = tmp_path(to);
-        // Private while written: a private photo copied into a shared folder is not readable
-        // there until it gets its own permissions below.
-        #[allow(clippy::disallowed_methods)] // a copy's hidden part, made new
-        let mut out = std::fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .mode(0o600)
-            .open(&part)?;
-        // Its time kept, as mv does (sorting by date), and on disk before it takes its name.
-        let copied = crate::images::decode::open_regular(from)
-            .and_then(|mut f| {
-                // The mode and time are those of the file opened, not of whatever has the name
-                // after the copy. So is the fingerprint by which a move tells before it unlinks
-                // the name that it still holds the file copied, as a new version saved at the
-                // name right after the open would else pass that look (#175).
-                #[cfg(test)]
-                if let Some(hook) = AFTER_OPEN_TO_COPY.take() {
-                    hook();
-                }
-                let meta = f.metadata()?;
-                let at_open = fingerprint_from(from, &meta);
-                copy_until_stopped(&mut f, &mut out, is_stopped)?;
-                Ok((meta, at_open))
-            })
-            .and_then(|(meta, at_open)| {
-                // Its read, write and run bits, as cp gives them: not set-user-ID, set-group-ID
-                // or sticky, which a copy owned by this user would carry for its owner.
-                let mode = std::fs::Permissions::from_mode(meta.mode() & 0o777);
-                // Through the open file, so that a link put at the part's name meanwhile is
-                // not followed to a file of the user's.
-                out.set_permissions(mode)?;
-                #[allow(clippy::disallowed_methods)] // the copy's time, as mv keeps it
-                out.set_modified(meta.modified()?)?;
-                // A copy leaves the ACL, as cp does without -p, and a move keeps it, as mv does.
-                copy_extended_attributes(from, &out, transfer == Transfer::Move);
-                out.sync_all().map(|()| at_open)
-            })
-            .and_then(|at_open| {
-                let part = Checked::own(&part);
-                // The copy's new name, handed on as the copy's own `Renamed`.
-                let renamed = rename_never_over(part, to).map_err(StepError::into_io_error);
-                renamed.map(|Renamed(())| at_open)
-            });
-        #[allow(clippy::disallowed_methods)] // the copy's hidden part
-        // Not told: a copy that failed is told by its own error, and a copy that took its name
-        // has no part left to remove.
-        let _ = std::fs::remove_file(&part);
+        let mut out = create_copy_at(&part)?;
+        let copied = copy_into(from, &mut out, transfer, is_stopped).and_then(|at_open| {
+            let part = Checked::own(&part);
+            // The copy's new name, handed on as the copy's own `Renamed`.
+            let renamed = rename_never_over(part, to).map_err(StepError::into_io_error);
+            renamed.map(|Renamed(())| at_open)
+        });
+        // A copy that took its name has no part left to remove.
+        remove_copy_made(&part);
         copied
     };
     if transfer == Transfer::Copy {
@@ -2542,6 +2548,67 @@ pub(crate) fn put_file_until_stopped(
             .map_err(|e| StepError::new(e, from, to)),
         done => done,
     }
+}
+
+/// Makes the name `name` new for a copy (create_new), private while it is written, so that a
+/// private photo copied into a shared folder is not readable there until it gets its own
+/// permissions (`copy_into`). Returns AlreadyExists when the name is taken, also by a link that
+/// points nowhere, so that nothing there is written over.
+fn create_copy_at(name: &Path) -> std::io::Result<std::fs::File> {
+    use std::os::unix::fs::OpenOptionsExt;
+    #[cfg(test)]
+    crate::support::test_support::simulated_share_before(RawCall::Create, name)?;
+    #[allow(clippy::disallowed_methods)] // a copy Glimt makes new at its name with create_new
+    let created = (std::fs::OpenOptions::new().write(true).create_new(true))
+        .mode(0o600)
+        .open(name);
+    created
+}
+
+/// Copies the file at `from` into `out`, a copy that `create_copy_at` made new, and stops inside
+/// a large file when `is_stopped` says so. The copy gets the mode and time of the file opened,
+/// its extended attributes (with its ACL for a move, as mv keeps it), and is put on disk.
+/// Returns the fingerprint of the file at `from` as it was when it was opened.
+fn copy_into(
+    from: &Path,
+    out: &mut std::fs::File,
+    transfer: Transfer,
+    is_stopped: &dyn Fn() -> bool,
+) -> std::io::Result<FileFingerprint> {
+    use std::os::unix::fs::{MetadataExt, PermissionsExt};
+    // Its time kept, as mv does (sorting by date), and on disk before it takes its name.
+    let mut f = crate::images::decode::open_regular(from)?;
+    // The mode and time are those of the file opened, not of whatever has the name after the
+    // copy. So is the fingerprint by which a move tells before it unlinks the name that it still
+    // holds the file copied, as a new version saved at the name right after the open would else
+    // pass that look (#175).
+    #[cfg(test)]
+    if let Some(hook) = AFTER_OPEN_TO_COPY.take() {
+        hook();
+    }
+    let meta = look_at_open(&f).metadata()?;
+    let at_open = fingerprint_from(from, &meta);
+    copy_until_stopped(&mut f, out, is_stopped)?;
+    // Its read, write and run bits, as cp gives them: not set-user-ID, set-group-ID or sticky,
+    // which a copy owned by this user would carry for its owner.
+    let mode = std::fs::Permissions::from_mode(meta.mode() & 0o777);
+    // Through the open file, so that a link put at the copy's name meanwhile is not followed to
+    // a file of the user's.
+    out.set_permissions(mode)?;
+    #[allow(clippy::disallowed_methods)] // the copy's time, as mv keeps it
+    out.set_modified(meta.modified()?)?;
+    // A copy leaves the ACL, as cp does without -p, and a move keeps it, as mv does.
+    copy_extended_attributes(from, out, transfer == Transfer::Move);
+    out.sync_all().map(|()| at_open)
+}
+
+/// Removes the copy at `name` that `create_copy_at` made new a moment before, when the copy
+/// failed or did not take its own name. A copy that took its name has left nothing here.
+fn remove_copy_made(name: &Path) {
+    #[allow(clippy::disallowed_methods)] // a copy Glimt made at a name it made new with create_new
+    // Not told: a copy that failed is told by its own error, and one that took its name has
+    // nothing left here to remove.
+    let _ = std::fs::remove_file(name);
 }
 
 /// Looks, right before a move to another disk unlinks `from`, whether `from` still holds the
@@ -2961,7 +3028,7 @@ fn open_to_lock(path: &Path, options: &mut std::fs::OpenOptions) -> std::io::Res
     let file = (options.read(true).append(true))
         .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
         .open(path)?;
-    if !file.metadata()?.is_file() {
+    if !look_at_open(&file).metadata()?.is_file() {
         return Err(std::io::Error::other(format!(
             "{}: not a regular file",
             shown_path(path)
@@ -3400,8 +3467,7 @@ pub(crate) fn forget_passing_identities(
     dir: &Path,
     files: &mut [crate::model::listing::ListedName],
 ) {
-    use crate::images::decode::read_limited;
-    let mountinfo = read_limited("/proc/self/mountinfo").unwrap_or_default();
+    let mountinfo = read_mount_table().unwrap_or_default();
     let mounts = mounts_in(&mountinfo);
     let mut lasting: std::collections::HashMap<&Path, bool> = Default::default();
     let mut last: Option<(&Path, bool)> = None;
@@ -4173,22 +4239,22 @@ mod tests {
     /// forgotten, looked at each of them in the thread of Glimt's own files.
     #[test]
     fn a_check_that_knows_nothing_does_not_look() {
-        use super::{KnownAs, LOOKS_MADE, is_still_the_file};
-        let path = std::path::Path::new("/");
+        use super::{KnownAs, is_still_the_file};
+        let id = std::process::id();
+        let path = &std::env::temp_dir().join(format!("glimt-test-knows-nothing-{id}"));
+        std::fs::create_dir_all(path).unwrap();
+        let share = crate::support::test_support::SimulatedShare::over(path);
         let flag = super::ListIsOld::default();
-        let before = LOOKS_MADE.get();
         assert!(is_still_the_file(path, KnownAs::listed(None, &flag)).is_ok());
-        assert_eq!(
-            LOOKS_MADE.get(),
-            before,
-            "a check that knows nothing looked"
-        );
+        assert_eq!(share.looks_made(), 0, "a check that knows nothing looked");
         let known = super::identity_of(path);
         assert!(is_still_the_file(path, KnownAs::listed(known, &flag)).is_ok());
         assert!(
-            LOOKS_MADE.get() > before + 1,
+            share.looks_made() > 1,
             "a check that knows the inode did not look"
         );
+        drop(share);
+        std::fs::remove_dir_all(path).unwrap();
     }
 
     /// The system's list of mounts and udev's file of a disk, damaged in any way, are read
@@ -5206,33 +5272,57 @@ mod tests {
         std::fs::remove_dir_all(dir).unwrap();
     }
 
-    /// Where neither RENAME_NOREPLACE nor links can be made (rclone, s3fs, MTP), the rename after
-    /// looking takes a name for free only when the look said NotFound. A link that points
-    /// nowhere, which `exists` took for no file, and a name whose look failed are not renamed
-    /// over.
+    /// Where neither RENAME_NOREPLACE nor links can be made (rclone, s3fs, MTP), a file is
+    /// renamed by a copy to its new name, made new there, and its old name unlinked: it keeps
+    /// its content, mode and time. A name that is taken is not written over: a file there, a link
+    /// that points nowhere, and a file that another program puts there right before the step. A
+    /// link is not renamed there, and both its names stay as they were. Before, the last way
+    /// renamed after a look at the new name, and wrote over a file put there after the look
+    /// (#326).
+    /// Risk: a rename on a cloud folder writes over a file that another program put at its name.
     #[test]
-    fn the_last_way_to_rename_goes_over_no_name_it_could_not_see() {
-        use super::{LOOKS_FAIL, RENAME_WAYS_MISSING};
+    fn the_last_way_to_rename_goes_over_no_name() {
+        use std::os::unix::fs::PermissionsExt;
         let dir =
             std::env::temp_dir().join(format!("glimt-test-look-first-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
-        let (a, link, unseen) = (dir.join("a.jpg"), dir.join("link.jpg"), dir.join("c.jpg"));
+        let p = |name: &str| dir.join(name);
+        let (a, link, taken, put, free) =
+            (p("a.jpg"), p("l.jpg"), p("c.jpg"), p("d.jpg"), p("e.jpg"));
         std::fs::write(&a, "a").unwrap();
-        std::fs::write(&unseen, "c").unwrap();
-        std::os::unix::fs::symlink(dir.join("nowhere"), &link).unwrap();
-        crate::support::threads::lock_even_if_poisoned(&LOOKS_FAIL).push(unseen.clone());
-        RENAME_WAYS_MISSING.set(2);
-        let over_link = super::rename_never_over(super::Checked::in_a_test(&a), &link);
-        let over_unseen = super::rename_never_over(super::Checked::in_a_test(&a), &unseen);
-        RENAME_WAYS_MISSING.set(0);
-        crate::support::threads::lock_even_if_poisoned(&LOOKS_FAIL).retain(|p| *p != unseen);
+        std::fs::set_permissions(&a, std::fs::Permissions::from_mode(0o640)).unwrap();
+        let time = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_500_000_000);
+        let opened = std::fs::File::options().write(true).open(&a).unwrap();
+        opened.set_modified(time).unwrap();
+        std::fs::write(&taken, "c").unwrap();
+        std::os::unix::fs::symlink(p("nowhere"), &link).unwrap();
+        let share = crate::support::test_support::SimulatedShare::over(&dir);
+        share.renames_only_by_copy();
+        let put_there = put.clone();
+        share.does_before_step(&a, move || std::fs::write(put_there, "d").unwrap());
+        let rename = |from: &std::path::Path, to: &std::path::Path| {
+            super::rename_never_over(super::Checked::in_a_test(from), to)
+        };
+        let over_put = rename(&a, &put);
+        let over_link = rename(&a, &link);
+        let over_taken = rename(&a, &taken);
+        let link_moved = rename(&link, &free);
+        let renamed = rename(&a, &free);
+        drop(share);
         let text = |p: &std::path::Path| std::fs::read_to_string(p).unwrap();
-        assert!(over_link.unwrap_err().is_name_taken());
-        assert!(over_unseen.unwrap_err().is_name_taken());
+        for refused in [over_put, over_link, over_taken] {
+            assert!(refused.unwrap_err().is_name_taken());
+        }
+        assert_eq!((text(&put), text(&taken)), ("d".into(), "c".into()));
         assert!(std::fs::symlink_metadata(&link).unwrap().is_symlink());
-        assert_eq!(text(&unseen), "c");
-        assert_eq!(text(&a), "a");
+        assert!(!link_moved.unwrap_err().may_have_been_done());
+        assert!(renamed.is_ok());
+        assert!(super::is_surely_gone(&a));
+        let meta = std::fs::metadata(&free).unwrap();
+        assert_eq!(text(&free), "a");
+        assert_eq!(meta.permissions().mode() & 0o777, 0o640);
+        assert_eq!(meta.modified().unwrap(), time);
         std::fs::remove_dir_all(dir).unwrap();
     }
 
@@ -5546,10 +5636,11 @@ mod tests {
         let (path, tmp) = (dir.join("a.xmp"), dir.join(".a.xmp.tmp"));
         std::fs::write(&path, "old").unwrap();
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
-        crate::support::threads::lock_even_if_poisoned(&super::LOOKS_FAIL).push(path.clone());
+        let share = crate::support::test_support::SimulatedShare::over(&dir);
+        share.fails(&path, libc::EIO);
         let made = super::create_temp_beside(super::Readers::AsUsual, &tmp, &path);
         let checked = super::check_writable(&path);
-        crate::support::threads::lock_even_if_poisoned(&super::LOOKS_FAIL).retain(|p| *p != path);
+        drop(share);
         assert!(made.is_err() && checked.is_err());
         assert!(super::is_surely_gone(&tmp));
         let made = super::create_temp_beside(super::Readers::AsUsual, &tmp, &path).unwrap();

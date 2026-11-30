@@ -2386,8 +2386,8 @@ mod tests {
         // A name on a share that does not answer was there when the record was made, so the
         // marks follow the file there, and that is told.
         std::fs::write(p("unanswered.jpg"), "d").unwrap();
-        crate::support::threads::lock_even_if_poisoned(&crate::files::file_io::LOOKS_FAIL)
-            .push(p("unanswered.jpg"));
+        let share = crate::support::test_support::SimulatedShare::over(&dir);
+        share.fails(&p("unanswered.jpg"), libc::EIO);
         let line = |stars: u8, n: &str| format!("0\t{stars}\t{}\n", p(n).display());
         let text = [
             line(1, "a.jpg"),
@@ -2435,8 +2435,7 @@ mod tests {
         assert_eq!(written.get(&p("d.jpg")), None);
         assert_eq!(written.get(&p("unanswered.jpg")), Some(&(0, 4)));
         assert_eq!(written.get(&p("made.jpg")), Some(&(0, 5)));
-        crate::support::threads::lock_even_if_poisoned(&crate::files::file_io::LOOKS_FAIL)
-            .retain(|n| *n != p("unanswered.jpg"));
+        drop(share);
         let told = crate::files::file_io::take_saves_failed();
         assert!(
             told.iter().any(|t| t.contains("unanswered.jpg")),
@@ -2450,8 +2449,6 @@ mod tests {
     /// so a got b's marks, and a's own were lost.
     #[test]
     fn a_swap_with_a_failed_look_keeps_both_photos_marks() {
-        use crate::files::file_io::LOOKS_FAIL;
-        use crate::support::threads::lock_even_if_poisoned;
         let dir =
             std::env::temp_dir().join(format!("glimt-test-marks-swap-eio-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
@@ -2460,7 +2457,8 @@ mod tests {
         std::fs::write(p("b.jpg"), "a").unwrap();
         let line = |stars: u8, n: &str| format!("0\t{stars}\t{}\n", p(n).display());
         std::fs::write(&file, line(1, "a.jpg") + &line(2, "b.jpg")).unwrap();
-        lock_even_if_poisoned(&LOOKS_FAIL).push(p("b.jpg"));
+        let share = crate::support::test_support::SimulatedShare::over(&dir);
+        share.fails(&p("b.jpg"), libc::EIO);
         let swap = vec![(p("a.jpg"), p("b.jpg")), (p("b.jpg"), p("a.jpg"))];
         super::write(
             &file,
@@ -2471,7 +2469,7 @@ mod tests {
                 Default::default(),
             )],
         );
-        lock_even_if_poisoned(&LOOKS_FAIL).retain(|n| *n != p("b.jpg"));
+        drop(share);
         let written = super::parse(&std::fs::read(&file).unwrap());
         assert_eq!(written.get(&p("a.jpg")), Some(&(0, 2)));
         assert_eq!(written.get(&p("b.jpg")), Some(&(0, 1)));

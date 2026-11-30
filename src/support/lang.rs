@@ -31,9 +31,9 @@ macro_rules! tf {
 
 /// Returns the cause of a failure that has no translation, with its `{name}`s filled in as
 /// `tf!` fills them. It is for a cause with no words of its own, such as a name joined to the
-/// system's error ("{name}: {e}"), and for one whose English words code reads, such as "image
-/// too large ({size})", which `decode::failure_of` judges by. A cause with other words of its
-/// own goes through `tf!`, and so does every word that a user reads as the interface.
+/// system's error ("{name}: {e}"), and for one whose English words code reads, such as an
+/// answer of `--remote`, which scripts read. A cause with other words of its own goes through
+/// `tf!`, and so does every word that a user reads as the interface.
 #[macro_export]
 macro_rules! untranslated {
     ($text:literal $(, $name:ident $(= $value:expr)?)* $(,)?) => {{

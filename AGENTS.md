@@ -339,7 +339,7 @@ holds only its `mod` lines, and a new module goes into the folder of what it doe
 | `src/files/journal.rs` | Rename Many's steps on disk, put right at the next start after a crash, a Move's log, by which the marks and collections follow the files moved before a kill, a delete's log, by which the marks of the files deleted before a kill are forgotten, and the old logs' folders of Glimt 0.92, removed when empty (`clear_old_log_folders`) |
 | `src/support.rs` | **The support/ folder:** what the rest is built on |
 | `src/support/test_hooks.rs` | The release tests' hook (feature `test-hooks`): where a widget was drawn (`noted`) |
-| `src/support/test_support.rs` | What tests start from: `app_on`, `contract_folder`, `broken` |
+| `src/support/test_support.rs` | What tests start from: `app_on`, `contract_folder`, `broken`, `SimulatedShare` |
 | `src/support/threads.rs` | Threads: how many for each kind of work, `Receiving`, `AnswerSender`, `catch_panic` |
 | `src/support/format.rs` | Text for the user: sizes, counts, times, templates |
 | `src/support/lang.rs` | The languages: the `.po` files, `tr`/`tf!`, the plural rules |
@@ -566,10 +566,10 @@ arm becomes a method.
   and a cause with no words of its own through `untranslated!` (a name or a program joined to
   the system's or a library's error, `"{name}: {e}"`, or a command line to type), which fills
   its `{name}`s as `tf!` does and is for causes only, never for words of the interface. A
-  cause with English words of its own is a `tf!`, unless code reads those words, as
-  `decode::failure_of` and `--remote`'s answers do, where it stays English. New code never
-  reads text meant for the user to decide anything: the reason is a type, and the text is
-  made from it (`decode::failure_of`'s reading of "too large" is #338, the old form). A file's
+  cause with English words of its own is a `tf!`, unless code reads those words, as scripts
+  read `--remote`'s answers, where it stays English. New code never reads text meant for the
+  user to decide anything: the reason is a type, and the text is made from it, as
+  `decode::DecodeError` carries a decode's reason beside its cause (#338). A file's
   or folder's name or path in it, or in a label, goes through
   `format::escaped_name` (or `App::name`, `file_io::shown_path`, which use it), which writes
   line breaks and marks of direction as escapes, so a planted name cannot add lines of its own
@@ -711,8 +711,10 @@ arm becomes a method.
     A file is deleted for good only with `file_io::remove_checked`. A name picked to save at
     carries the fingerprint of the file there, and is written with
     `file_io::write_picked_name`. Glimt's own files are removed with `file_io::remove_own`, or
-    by a raw call whose `#[allow]` reason starts with "Glimt's own:"
-    (`source_rules::destructive_acts_check_the_file_is_still_the_one_picked`). A job log, a plan
+    by a raw call whose `#[allow]` reason starts with "Glimt's own:", which a row of
+    `source_rules::ALLOWED_RAW_CALLS` holds
+    (`source_rules::destructive_acts_check_the_file_is_still_the_one_picked` reads the acts that
+    take a `Checked`). A job log, a plan
     of Rename Many or a folder of the old logs found without one goes only through
     `job_log::remove_job_log`, which takes a `job_log::Sure` that only a sure answer
     (`job_log::AtStart`) makes, so a start that cannot tell keeps the log
@@ -722,20 +724,21 @@ arm becomes a method.
     marks behind, and a failed look keeps them with it and is told), whether
     it is a file or a folder with `is_surely_file` or `is_surely_dir`, and whether it is a link
     with `is_link`, never with `exists()`, `Path::is_file`, `Path::is_dir`,
-    `metadata(…).is_err()`, `.is_ok()`, `let Ok(m) = metadata(…) else`, or a look at the
-    metadata asked its kind without passing its error on with `?` (such as
-    `.is_ok_and(|m| m.is_dir())` or `matches!(metadata(p), Ok(m) if m.is_file())`), which take
-    a share that dropped for a moment for a file that is gone. Only NotFound means gone. A metadata or file type that has been read is named `m`,
-    `meta` or `kind`, so the check tells it from a path
-    (`source_rules::gone_means_not_found`). Any other look at a name, for its kind or a value
+    `metadata(…).is_err()`, `.is_ok()`, `let Ok(m) = metadata(…) else`, a `matches!` over a
+    look, or a look at the metadata asked its kind without passing its error on with `?` (such
+    as `.is_ok_and(|m| m.is_dir())`), which take a share that dropped for a moment for a file
+    that is gone. Only NotFound means gone (`source_rules::gone_means_not_found`, which reads a
+    `Look` folded into a yes or no; clippy.toml refuses the raw looks). Any other look at a name, for its kind or a value
     such as its size or time, is `file_io::look_at` (the name itself) or `look_through`
     (through a link), which answer a `file_io::Look`: `Gone` (NotFound), `There` with what the
     look read, or `CannotTell` with its error. Its `metadata()` gives a value of the file. A
     match on it names each answer, never `_ =>` or `let Look::There(…) else`. clippy.toml refuses
     the raw looks (`std::fs::metadata`, `symlink_metadata`, and `Path`'s `metadata`,
     `symlink_metadata`, `exists`, `try_exists`, `is_file`, `is_dir` and `is_symlink`) outside
-    `file_io::look`. A look at a file already open (`File::metadata`) or at an entry of a folder
-    read (`DirEntry::metadata`, `file_type`) names no path, and is not refused;
+    `file_io::look`. A look at a file already open is `file_io::look_at_open`, a look at an entry
+    of a folder read is `look_at_entry`, and an entry's kind alone, which needs no look at the
+    name, is `entry_kind`. Each answers a `Look` too, and clippy.toml refuses the raw calls
+    (`File::metadata`, `DirEntry::metadata` and `DirEntry::file_type`);
   - start one of Glimt's own programs with `external::command` or `stoppable_command` (inside
     a Flatpak's sandbox), and one of the user's with `host_command` or `stoppable_host_command`
     (on the host). Wait for it only with `run_limited`, `short_output_of`, `output_of` or a
@@ -910,6 +913,13 @@ The limits decided:
   RENAME_NOREPLACE (NFSv3, or FAT, NTFS and exFAT through FUSE), a hard link that another program
   makes at the new name between Glimt's look and its link counts as the rename done. Both names
   are then one file, so nothing is lost.
+- Where a file system has neither RENAME_NOREPLACE nor hard links (rclone, s3fs, MTP), a file is
+  renamed by a copy to its new name, made new there with create_new, and its old name unlinked,
+  so no file that a program of this computer puts at the new name is written over. Another
+  computer that writes the same name in the same cloud folder in the same moment is not chased,
+  as the mount's cache may not show it. A kill during the copy leaves the file whole at its old
+  name and a part at the new one, which the next action at that name finds taken. A symbolic
+  link there is not renamed: its rename is refused.
 - On NFS, the attribute cache can make Glimt refuse once to write a sidecar or collection that
   nobody changed, as changed after its read. The next edit takes a new look and goes through.
 - When two windows change one collection's order within the moment before the other's watcher
@@ -1061,6 +1071,11 @@ without a window: `crate::support::test_support::app_on(dir)` makes an `App` on
 `egui::Context::default()` with settings of its own, listed, in milliseconds. A fix there gets
 such a test, in the tests of the module the fix is in, not in main.rs
 (`source_rules::tests_sit_beside_their_code`).
+
+A share that drops for a moment is played in a unit test by
+`crate::support::test_support::SimulatedShare::over(dir)`, whose rules file_io takes before the
+disk's answer, from every thread: a look that fails, from now on or once a step was done, and a
+count of the looks made. A rule that failed no look fails the test when the share is dropped.
 
 A fix in the window code that a unit test cannot reach (painting, keys, clicks) gets a check in
 `tools/release-tests/tests.sh`. The check does the steps with keys, `--remote` and clicks by
