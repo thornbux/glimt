@@ -1474,6 +1474,25 @@ pub(crate) struct SeenThere(());
 /// The proof that a look failed otherwise than with NotFound, made only by `Look::of`.
 pub(crate) struct SeenCannotTell(());
 
+/// A copy that `copy_into` wrote and closed: the fingerprint of the file copied as it was when
+/// it was opened, and the number of bytes written. The fingerprint, which the look before the
+/// source's unlink needs (`still_the_file_copied`), comes out only through `whole_at`. So no
+/// copy is counted on before its writer is closed and its name has been looked at.
+#[must_use = "a copy is counted on only once whole_at has looked at its name"]
+struct CopyWritten {
+    at_open: FileFingerprint,
+    written: u64,
+}
+
+impl CopyWritten {
+    /// Looks whether the name `name`, which the copy made new or took never over another file,
+    /// holds all of it (`holds_all_written`). Returns the fingerprint of the file copied as it
+    /// was when it was opened, and else the look's error. The source is not touched either way.
+    fn whole_at(self, name: &Path) -> std::io::Result<FileFingerprint> {
+        holds_all_written(name, self.written).map(|()| self.at_open)
+    }
+}
+
 /// Returns whether nothing is at `path`: the system said that the name is not there (NotFound).
 /// Any other failed look, such as a share that dropped for a moment, an error of the disk or no
 /// permission, says nothing, so the name counts as there. A step that removes, renames over or
@@ -1619,9 +1638,11 @@ fn look(path: &Path, follow: bool) -> std::io::Result<std::fs::Metadata> {
 /// Rename `from` to `to`, never over a file or folder there, also one another window put there
 /// a moment ago: in one step where the file system can (RENAME_NOREPLACE); where it cannot (FAT,
 /// NTFS or exFAT through FUSE, some shares), a link, which never replaces a file, and then the
-/// old name unlinked; where links cannot be made either (rclone, s3fs, MTP), a file copied to
-/// its new name made new and its old name unlinked (`rename_by_copy`), and a folder renamed
-/// after looking first. The one
+/// old name unlinked; where the file system has no links either (rclone, s3fs, MTP), a file
+/// copied to its new name made new and its old name unlinked (`rename_by_copy`), and a folder
+/// renamed after looking first. A link refused for another reason refuses the rename of a file:
+/// another user's file, to which the system allows no link (NFS, sshfs), would else become this
+/// user's in a copy. The one
 /// way Glimt renames: a file moved, a copy or a new file given its name, a folder, a collection,
 /// a file back from the trash. A rename that failed but was done all the same counts as done
 /// (`done_after_all`), when `to` holds what `from` held. A rename is not tried when the look at
@@ -1646,8 +1667,11 @@ pub(crate) fn rename_never_over(from: Checked<'_>, to: &Path) -> Result<Renamed,
     // What `from` holds is looked at once, right before the rename, so that after a lost answer
     // it can be told from a file or folder that another program put at `to` meanwhile (#176).
     // A rename after a failed look could be done without Glimt knowing it (#275).
-    let (before, kind) = match looked(from, false) {
-        Ok(meta) => (BeforeRename::of(from, &meta), meta.file_type()),
+    let (before, kind, owner) = match looked(from, false) {
+        Ok(meta) => {
+            use std::os::unix::fs::MetadataExt;
+            (BeforeRename::of(from, &meta), meta.file_type(), meta.uid())
+        }
         // A look whose answer may have been lost loses its number, so that the caller takes
         // the rename for not done. Any other error is the look's own, with its number, which a
         // caller may judge by (a name too long for a sidecar).
@@ -1657,6 +1681,13 @@ pub(crate) fn rename_never_over(from: Checked<'_>, to: &Path) -> Result<Renamed,
         }
         Err(e) => return Err(StepError::new(e, from, to)),
     };
+    // The files of a test's share that holds another user's files have an owner that is no
+    // user's ((uid_t)-1), and the system refuses a link to them.
+    #[cfg(test)]
+    let of_another_user =
+        crate::support::test_support::simulated_share_holds_another_users_files(from);
+    #[cfg(test)]
+    let owner = if of_another_user { u32::MAX } else { owner };
     let one_step = match missing {
         0 => rename_noreplace(from, to),
         _ => Err(Unsupported.into()),
@@ -1666,7 +1697,7 @@ pub(crate) fn rename_never_over(from: Checked<'_>, to: &Path) -> Result<Renamed,
     let link = || match missing {
         #[allow(clippy::disallowed_methods)] // a link, which never replaces a file
         0 | 1 => std::fs::hard_link(from, to),
-        _ => Err(Unsupported.into()),
+        _ => Err(std::io::Error::from_raw_os_error(libc::ENOSYS)),
     };
     #[cfg(test)]
     let link = || {
@@ -1675,6 +1706,10 @@ pub(crate) fn rename_never_over(from: Checked<'_>, to: &Path) -> Result<Renamed,
             false => Ok(()),
         };
         let made = crate::support::test_support::simulated_share_before(RawCall::Create, to);
+        let made = made.and_then(|()| match of_another_user {
+            true => Err(std::io::Error::from_raw_os_error(libc::EPERM)),
+            false => Ok(()),
+        });
         made.and_then(|()| link()).and_then(answer)
     };
     let renamed = match one_step {
@@ -1703,7 +1738,15 @@ pub(crate) fn rename_never_over(from: Checked<'_>, to: &Path) -> Result<Renamed,
             Err(_) if kind.is_dir() => {
                 std::fs::rename(from, to).map_err(|e| explain_rename_error(e, to))
             }
-            Err(_) => rename_by_copy(from, to, kind),
+            Err(e) if has_no_hard_links(&e, || own_uid() == Some(owner)) => {
+                rename_by_copy(from, to, kind)
+            }
+            Err(e) if e.raw_os_error() == Some(libc::EPERM) => {
+                Err(link_refused_to_another_users_file(e, to))
+            }
+            // No right to the folder, too many links or a lost answer: the link's own error,
+            // which `may_have_been_done` judges.
+            Err(e) => Err(e),
         },
         done => done,
     };
@@ -1718,15 +1761,19 @@ pub(crate) fn rename_never_over(from: Checked<'_>, to: &Path) -> Result<Renamed,
 /// where the file system has neither RENAME_NOREPLACE nor hard links (rclone, s3fs, MTP), never
 /// over a file there. The file is copied to `to`, made new there with create_new, as a move to
 /// another disk copies it (`copy_into`), so a file that another program puts at `to` meanwhile
-/// makes the name taken and is not written over (#326). The copy is on disk with its folder, and
-/// `from` is looked at for the file copied (`still_the_file_copied`), before `from` is unlinked.
-/// A copy that fails is taken away from `to`. A link is not renamed, as its copy would be the
-/// file it points to: it is refused as on a file system that cannot rename it.
+/// makes the name taken and is not written over (#326). Before `from` is unlinked, the copy is
+/// closed and `to` is looked at for all of it (`CopyWritten::whole_at`), the copy is on disk with
+/// its folder, and `from` is looked at for the file copied (`still_the_file_copied`). A copy
+/// that fails, or that `to` surely holds cut short, is taken away from `to`, and `from` keeps
+/// its name.
+/// A link is not renamed, as its copy would be the file it points to: it is refused as on a
+/// file system that cannot rename it.
 // shortcut: another computer that writes the same name in the same cloud folder in the same
-// moment is not chased, as the mount's cache may not show it; a kill during the copy leaves the
-// file whole at its old name and a part at the new one, which the next action at that name finds
-// taken; the copy cannot be stopped midway; a new file written into such a mount is copied a
-// second time to take its name; and a link there is not renamed. These are a limit decided in
+// moment is not chased, as the mount's cache may not show it; the look at the copy trusts the
+// size the mount shows; a kill before `from` is unlinked leaves the file whole at its old name
+// and a part or a whole copy at the new one, which the next action at that name finds taken;
+// the copy cannot be stopped midway; a new file written into such a mount is copied a second
+// time to take its name; and a link there is not renamed. These are a limit decided in
 // AGENTS.md; do more if such a file system gains RENAME_NOREPLACE or hard links.
 fn rename_by_copy(from: &Path, to: &Path, kind: std::fs::FileType) -> std::io::Result<()> {
     if !kind.is_file() {
@@ -1735,14 +1782,11 @@ fn rename_by_copy(from: &Path, to: &Path, kind: std::fs::FileType) -> std::io::R
     }
     #[cfg(test)]
     crate::support::test_support::simulated_share_before_step(from);
-    let at_open = {
-        let mut out = create_copy_at(to)?;
-        copy_into(from, &mut out, Transfer::Move, &|| false)
-    };
-    if at_open.is_err() {
+    let copied = copy_into(from, create_copy_at(to)?, Transfer::Move, &|| false);
+    if copied.is_err() {
         remove_copy_made(to);
     }
-    let at_open = at_open?;
+    let at_open = copied?.whole_at(to)?;
     sync_folder_of(to)?;
     still_the_file_copied(from, to, at_open)?;
     unlink_linked(from, to)
@@ -1789,6 +1833,30 @@ fn unlink_linked(from: &Path, to: &Path) -> std::io::Result<()> {
         e
     );
     Err(std::io::Error::new(e.kind(), MayBeUnderBothNames(text)))
+}
+
+/// Returns whether the error `e` of a hard link that was refused says that the file system has
+/// none, so that a rename there may be made by a copy (`rename_by_copy`): ENOSYS or EOPNOTSUPP,
+/// or EPERM for a file of this user's own (`is_own`, asked only then), which the system answers
+/// where a file system has no link (vfat). The system also refuses with EPERM a link to another
+/// user's file that this user may not write (protected_hardlinks), where the file system has
+/// links. Any other error says nothing of links.
+fn has_no_hard_links(e: &std::io::Error, is_own: impl FnOnce() -> bool) -> bool {
+    match e.raw_os_error() {
+        Some(libc::ENOSYS | libc::EOPNOTSUPP) => true,
+        Some(libc::EPERM) => is_own(),
+        _ => false,
+    }
+}
+
+/// Returns the user ID that Glimt runs as, the owner the system gives /proc/self, or `None`
+/// when it cannot be read.
+pub(crate) fn own_uid() -> Option<u32> {
+    use std::os::unix::fs::MetadataExt;
+    look_through(Path::new("/proc/self"))
+        .metadata()
+        .map(|m| m.uid())
+        .ok()
 }
 
 /// Returns whether the unlink that gave the error `e` surely removed nothing, as the kernel
@@ -2058,11 +2126,7 @@ fn explain_rename_error(e: std::io::Error, to: &Path) -> std::io::Error {
     // file system.
     match e.raw_os_error() {
         Some(18 | 38 | 95) => {
-            let kind = file_system_type(to.parent().unwrap_or(to));
-            let kind = (kind.as_deref()).map_or(
-                crate::support::format::ShownText::untranslated("?"),
-                shown_type,
-            );
+            let kind = shown_type_where(to);
             std::io::Error::new(
                 e.kind(),
                 crate::tf!(
@@ -2074,6 +2138,34 @@ fn explain_rename_error(e: std::io::Error, to: &Path) -> std::io::Error {
         }
         _ => e,
     }
+}
+
+/// Returns the error of a rename of the file at `to`'s folder whose hard link the system
+/// refused with `e`, EPERM, as the file is another user's (protected_hardlinks). Where a file
+/// system has no RENAME_NOREPLACE (NFS, sshfs), a link and an unlink are the only rename that
+/// goes over no file, and a copy would give the file a new owner and split it from its other
+/// names, so the rename is refused with nothing done. The words name the type of the mount, and
+/// the system's own words follow in brackets. The kind stays.
+fn link_refused_to_another_users_file(e: std::io::Error, to: &Path) -> std::io::Error {
+    let kind = shown_type_where(to);
+    std::io::Error::new(
+        e.kind(),
+        crate::tf!(
+            "the file system here ({kind}) renames a file only by a hard link, which the system does not allow for another user's file ({e})",
+            kind,
+            e
+        ),
+    )
+}
+
+/// Returns the type of the file system of the folder that holds `to`, as the user is shown it
+/// (`shown_type`), or "?" when it cannot be read.
+fn shown_type_where(to: &Path) -> crate::support::format::ShownText {
+    let kind = file_system_type(to.parent().unwrap_or(to));
+    (kind.as_deref()).map_or(
+        crate::support::format::ShownText::untranslated("?"),
+        shown_type,
+    )
 }
 
 /// Returns the type of the file system that `path` is on, as /proc/self/mountinfo names it:
@@ -2510,16 +2602,20 @@ pub(crate) fn put_file_until_stopped(
         // pulled out leaves the part under this hidden name, and nothing removes it later; a
         // sweep of .glimt-tmp-* at the next start if those are ever seen in numbers.
         let part = tmp_path(to);
-        let mut out = create_copy_at(&part)?;
-        let copied = copy_into(from, &mut out, transfer, is_stopped).and_then(|at_open| {
+        // The part's writer is closed before the part takes its name, as a mount that sends a
+        // file at its close (rclone, MTP) may not let it be read or renamed whole before then.
+        let copied = copy_into(from, create_copy_at(&part)?, transfer, is_stopped);
+        let copied = copied.and_then(|copied| {
             let part = Checked::own(&part);
             // The copy's new name, handed on as the copy's own `Renamed`.
             let renamed = rename_never_over(part, to).map_err(StepError::into_io_error);
-            renamed.map(|Renamed(())| at_open)
+            renamed.map(|Renamed(())| copied)
         });
         // A copy that took its name has no part left to remove.
         remove_copy_made(&part);
-        copied
+        // The size is that written from `from`, so a part that its own close did not send whole
+        // is found here too.
+        copied?.whole_at(to)
     };
     if transfer == Transfer::Copy {
         return copy()
@@ -2568,13 +2664,14 @@ fn create_copy_at(name: &Path) -> std::io::Result<std::fs::File> {
 /// Copies the file at `from` into `out`, a copy that `create_copy_at` made new, and stops inside
 /// a large file when `is_stopped` says so. The copy gets the mode and time of the file opened,
 /// its extended attributes (with its ACL for a move, as mv keeps it), and is put on disk.
-/// Returns the fingerprint of the file at `from` as it was when it was opened.
+/// `out` is closed when this returns, as it is taken whole. Returns the copy written, whose
+/// name its caller looks at before it counts on the copy (`CopyWritten::whole_at`).
 fn copy_into(
     from: &Path,
-    out: &mut std::fs::File,
+    mut out: std::fs::File,
     transfer: Transfer,
     is_stopped: &dyn Fn() -> bool,
-) -> std::io::Result<FileFingerprint> {
+) -> std::io::Result<CopyWritten> {
     use std::os::unix::fs::{MetadataExt, PermissionsExt};
     // Its time kept, as mv does (sorting by date), and on disk before it takes its name.
     let mut f = crate::images::decode::open_regular(from)?;
@@ -2588,7 +2685,7 @@ fn copy_into(
     }
     let meta = look_at_open(&f).metadata()?;
     let at_open = fingerprint_from(from, &meta);
-    copy_until_stopped(&mut f, out, is_stopped)?;
+    let written = copy_until_stopped(&mut f, &mut out, is_stopped)?;
     // Its read, write and run bits, as cp gives them: not set-user-ID, set-group-ID or sticky,
     // which a copy owned by this user would carry for its owner.
     let mode = std::fs::Permissions::from_mode(meta.mode() & 0o777);
@@ -2598,12 +2695,40 @@ fn copy_into(
     #[allow(clippy::disallowed_methods)] // the copy's time, as mv keeps it
     out.set_modified(meta.modified()?)?;
     // A copy leaves the ACL, as cp does without -p, and a move keeps it, as mv does.
-    copy_extended_attributes(from, out, transfer == Transfer::Move);
-    out.sync_all().map(|()| at_open)
+    copy_extended_attributes(from, &out, transfer == Transfer::Move);
+    out.sync_all()?;
+    drop(out);
+    // A copy closed is a step from `from` for a test's simulated share, whose rules can then
+    // fail the looks at the copy's name, as a mount whose upload at the close failed.
+    #[cfg(test)]
+    crate::support::test_support::simulated_share_after_step(from, &Ok(()));
+    Ok(CopyWritten { at_open, written })
+}
+
+/// Looks whether the name `name`, where Glimt wrote a file whole (a copy, a temporary file) and
+/// has closed its writer, holds all of it: a regular file of `written` bytes. The standard
+/// library drops the error of a close. On a mount that sends a file at its close (rclone with
+/// its default --vfs-cache-mode off, MTP), where a sync does nothing, an upload that failed
+/// shows only at this look. Returns EIO, as a sync that failed does, when the name is gone,
+/// holds no regular file or a file of another size, and the look's own error when the look
+/// failed. A file of another size there is surely the one written, cut short, and is removed
+/// (`remove_copy_made`). The rest is left as it is, as nothing can tell what is there.
+fn holds_all_written(name: &Path, written: u64) -> std::io::Result<()> {
+    let short = match look_at(name) {
+        Look::There(meta, _) if meta.is_file() && meta.len() == written => return Ok(()),
+        Look::There(meta, _) => meta.is_file(),
+        Look::Gone(_) => false,
+        Look::CannotTell(e, _) => return Err(e),
+    };
+    if short {
+        remove_copy_made(name);
+    }
+    Err(std::io::Error::from_raw_os_error(libc::EIO))
 }
 
 /// Removes the copy at `name` that `create_copy_at` made new a moment before, when the copy
-/// failed or did not take its own name. A copy that took its name has left nothing here.
+/// failed, did not take its own name or is not whole there. A copy that took its name has left
+/// nothing here.
 fn remove_copy_made(name: &Path) {
     #[allow(clippy::disallowed_methods)] // a copy Glimt made at a name it made new with create_new
     // Not told: a copy that failed is told by its own error, and one that took its name has
@@ -2638,14 +2763,16 @@ fn still_the_file_copied(from: &Path, to: &Path, at_open: FileFingerprint) -> st
 
 /// Copies all of `from` to `to` in parts, and stops before the next part when `is_stopped`
 /// says so. Each part is an `io::copy`, which the kernel does without passing the bytes
-/// through Glimt where it can. Returns `Interrupted` when stopped.
+/// through Glimt where it can. Returns the number of bytes copied, and `Interrupted` when
+/// stopped.
 fn copy_until_stopped(
     from: &mut std::fs::File,
     to: &mut std::fs::File,
     is_stopped: &dyn Fn() -> bool,
-) -> std::io::Result<()> {
+) -> std::io::Result<u64> {
     // Small in the tests, so that a stop inside a file needs no file of many megabytes.
     const PART: u64 = if cfg!(test) { 4 << 10 } else { 8 << 20 };
+    let mut copied = 0;
     loop {
         if is_stopped() {
             let stopped = StoppedByTheUser;
@@ -2654,8 +2781,9 @@ fn copy_until_stopped(
                 stopped,
             ));
         }
-        if crate::images::decode::copy_limited(from, to, PART)? == 0 {
-            return Ok(());
+        match crate::images::decode::copy_limited(from, to, PART)? {
+            0 => return Ok(copied),
+            part => copied += part,
         }
     }
 }
@@ -3930,7 +4058,10 @@ pub fn write_beside_without_sync(
     write_beside_without_sync_for(Readers::AsUsual, tmp, path, write, give_name)
 }
 
-/// `write_beside_without_sync`, with the temporary file made for `readers`.
+/// `write_beside_without_sync`, with the temporary file made for `readers`. The temporary file
+/// takes its name only once its writer is closed and a look finds all that was written at `tmp`
+/// (`holds_all_written`), so that no file cut short at its close, as on a mount that sends a
+/// file then (rclone, MTP), is renamed or copied into its place.
 fn write_beside_without_sync_for(
     readers: Readers,
     tmp: &Path,
@@ -3938,8 +4069,14 @@ fn write_beside_without_sync_for(
     write: impl FnOnce(&mut std::fs::File) -> std::io::Result<()>,
     give_name: impl FnOnce(&Path) -> std::io::Result<()>,
 ) -> std::io::Result<()> {
-    let written = create_temp_beside(readers, tmp, path).and_then(|mut f| write(&mut f));
-    let result = written.and_then(|_| give_name(tmp));
+    // The size written, as the open file has it, also where the writer moved back to fill in a
+    // header. The writer is closed at the end of the closure.
+    let written = create_temp_beside(readers, tmp, path).and_then(|mut f| {
+        write(&mut f)?;
+        look_at_open(&f).metadata().map(|meta| meta.len())
+    });
+    let written = written.and_then(|size| holds_all_written(tmp, size));
+    let result = written.and_then(|()| give_name(tmp));
     // A rename that may have been done is no reason to remove `tmp`. On cifs, a rename over a
     // file it refuses deletes that file and tries again, and when that try loses its answer,
     // `tmp` may be the last copy of the file. Only the rename itself says so, by the error's
@@ -5326,6 +5463,94 @@ mod tests {
         std::fs::remove_dir_all(dir).unwrap();
     }
 
+    /// Where a rename is a link and an unlink (NFS, sshfs), a link that the system refuses to
+    /// another user's file (protected_hardlinks) refuses the rename, told by its reason, and both
+    /// names stay as they were. Only a link that a file system without links refuses (ENOSYS,
+    /// EOPNOTSUPP, or EPERM for this user's own file) makes a copy instead, and no other refusal
+    /// does. Before, every refused link made a copy, which gave another user's photo a new owner
+    /// and split it from its other names.
+    /// Risk: a rename on a family NAS makes another user's photo this user's, or unreadable.
+    #[test]
+    fn a_link_refused_to_another_users_file_refuses_the_rename() {
+        let dir =
+            std::env::temp_dir().join(format!("glimt-test-link-refused-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let (a, b) = (dir.join("a.jpg"), dir.join("b.jpg"));
+        std::fs::write(&a, "a").unwrap();
+        let share = crate::support::test_support::SimulatedShare::over(&dir);
+        share.holds_another_users_files();
+        super::RENAME_WAYS_MISSING.set(1);
+        let renamed = super::rename_never_over(super::Checked::in_a_test(&a), &b);
+        super::RENAME_WAYS_MISSING.set(0);
+        drop(share);
+        let e = renamed.unwrap_err();
+        assert!(!e.may_have_been_done());
+        assert!(e.to_string().contains("another user's file"), "{e}");
+        assert_eq!(std::fs::read_to_string(&a).unwrap(), "a");
+        assert!(super::is_surely_gone(&b));
+        let refused = std::io::Error::from_raw_os_error;
+        for (errno, is_own, has_none) in [
+            (libc::ENOSYS, false, true),
+            (libc::EOPNOTSUPP, false, true),
+            (libc::EPERM, true, true),
+            (libc::EPERM, false, false),
+            (libc::EACCES, true, false),
+            (libc::EMLINK, true, false),
+            (libc::EIO, true, false),
+        ] {
+            let judged = super::has_no_hard_links(&refused(errno), || is_own);
+            assert_eq!(judged, has_none, "{errno}");
+        }
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// A rename by a copy, and a move to another disk, unlink the old name only once a look at
+    /// the new one, after the copy's writer is closed, finds a file of the size written. A look
+    /// that fails there, as on a mount whose upload at the close failed, keeps both names, and
+    /// the failure may have been done, as after a failed sync. A name gone is no whole copy
+    /// either, and a copy that its name surely holds cut short is taken away. Before, the close's
+    /// answer was dropped and the new name was not looked at, so the old name was unlinked.
+    /// Risk: a photo moved onto rclone or a phone is lost when its upload fails at the close.
+    #[test]
+    fn a_copy_is_counted_on_only_once_its_name_holds_it_whole() {
+        let dir =
+            std::env::temp_dir().join(format!("glimt-test-copy-whole-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let (a, b, c, d) = (dir.join("a"), dir.join("b"), dir.join("c"), dir.join("d"));
+        std::fs::write(&a, "a").unwrap();
+        std::fs::write(&c, "c").unwrap();
+        let text = |p: &std::path::Path| std::fs::read_to_string(p).unwrap();
+        let share = crate::support::test_support::SimulatedShare::over(&dir);
+        share.renames_only_by_copy();
+        share.fails_after_step(&a, &[&b], libc::EIO);
+        let renamed = super::rename_never_over(super::Checked::in_a_test(&a), &b);
+        assert_eq!((text(&a), text(&b)), ("a".into(), "a".into()));
+        assert!(renamed.unwrap_err().may_have_been_done());
+        drop(share);
+        // A move to another disk, into a folder that renames as usual: the copy's name is
+        // looked at after the part took it.
+        let share = crate::support::test_support::SimulatedShare::over(&dir);
+        share.fails_after_step(&c, &[&d], libc::EIO);
+        super::MOVES_CROSS_DEVICES.set(true);
+        let moved = super::put_file(super::Checked::in_a_test(&c), &d, super::Transfer::Move);
+        super::MOVES_CROSS_DEVICES.set(false);
+        assert_eq!((text(&c), text(&d)), ("c".into(), "c".into()));
+        assert!(moved.unwrap_err().may_have_been_done());
+        drop(share);
+        let written = |written| super::CopyWritten {
+            at_open: (None, 0, (0, 0)),
+            written,
+        };
+        // The copy that the failed rename left at `b`, whole, then taken for one cut short.
+        assert!(written(1).whole_at(&b).is_ok());
+        assert!(written(2).whole_at(&b).is_err());
+        assert!(super::is_surely_gone(&b));
+        assert!(written(1).whole_at(&b).is_err());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
     /// A new file and a file replaced are on disk with their names when the call returns: the
     /// folder that holds each is synced. A copy is not, as nothing counts on its name. A move to
     /// another disk syncs the copy's folder before it unlinks the source, which a test cannot
@@ -5548,6 +5773,36 @@ mod tests {
         let e = moved.unwrap_err().to_string();
         assert!(e.contains("under both names"), "{e}");
         assert_eq!(std::fs::read_to_string(&a).unwrap(), "the new version");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// A file written beside its name takes the name only once a look finds its temporary file,
+    /// closed, whole. A look that fails there, as on a mount whose upload at the close failed,
+    /// leaves the name as it was and removes the temporary file. Before, the temporary file was
+    /// given its name without a look, whole or cut short.
+    /// Risk: a sidecar cut short at its close on rclone or a phone takes its photo's name.
+    #[test]
+    fn a_file_written_beside_takes_its_name_only_whole() {
+        use std::io::Write;
+        let dir =
+            std::env::temp_dir().join(format!("glimt-test-temp-whole-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let (tmp, path) = (dir.join("tmp"), dir.join("a.jpg.xmp"));
+        let share = crate::support::test_support::SimulatedShare::over(&dir);
+        share.fails(&tmp, libc::EIO);
+        // A rename that does not look at the temporary file itself, as on such a mount.
+        let written = super::write_beside(
+            super::Readers::AsUsual,
+            &tmp,
+            &path,
+            |f| f.write_all(b"x"),
+            |tmp| std::fs::rename(tmp, &path),
+        );
+        assert!(written.is_err());
+        assert!(super::is_surely_gone(&path));
+        drop(share);
+        assert!(super::is_surely_gone(&tmp));
         std::fs::remove_dir_all(dir).unwrap();
     }
 

@@ -4277,3 +4277,8 @@ msgstr "{name}: myndin er of stór"
 #, fuzzy
 msgid "drawing the SVG did not end in time"
 msgstr "teikning SVG-myndarinnar lauk ekki í tæka tíð"
+
+#: src/files/file_io.rs
+#, fuzzy
+msgid "the file system here ({kind}) renames a file only by a hard link, which the system does not allow for another user's file ({e})"
+msgstr "skráakerfið hér ({kind}) endurnefnir skrá aðeins með hörðum tengli, sem kerfið leyfir ekki fyrir skrá annars notanda ({e})"

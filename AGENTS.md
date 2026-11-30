@@ -913,13 +913,21 @@ The limits decided:
   RENAME_NOREPLACE (NFSv3, or FAT, NTFS and exFAT through FUSE), a hard link that another program
   makes at the new name between Glimt's look and its link counts as the rename done. Both names
   are then one file, so nothing is lost.
-- Where a file system has neither RENAME_NOREPLACE nor hard links (rclone, s3fs, MTP), a file is
-  renamed by a copy to its new name, made new there with create_new, and its old name unlinked,
-  so no file that a program of this computer puts at the new name is written over. Another
-  computer that writes the same name in the same cloud folder in the same moment is not chased,
-  as the mount's cache may not show it. A kill during the copy leaves the file whole at its old
-  name and a part at the new one, which the next action at that name finds taken. A symbolic
-  link there is not renamed: its rename is refused.
+- Where a file system has neither RENAME_NOREPLACE nor hard links (rclone, s3fs, MTP), which
+  Glimt knows only by the answer to a link (ENOSYS, EOPNOTSUPP, or EPERM for this user's own
+  file), a file is renamed by a copy to its new name, made new there with create_new, and its
+  old name is unlinked only once a look at the new name, after the copy was closed, finds all
+  that was written. So no file that a program of this computer puts at the new name is written
+  over. Another computer that writes the same name in the same cloud folder in the same moment
+  is not chased, as the mount's cache may not show it. The look trusts the size that the mount
+  shows: a mount that shows the size written for an upload that failed is not caught. A kill
+  before the old name is unlinked leaves the file whole at its old name, with its marks, and a
+  part or a whole copy at the new one, which the next action at that name finds taken. A
+  symbolic link there is not renamed: its rename is refused.
+- Where a file system has hard links but no RENAME_NOREPLACE (NFS, sshfs), a file whose link
+  is refused otherwise, such as another user's file that the system will not link
+  (protected_hardlinks), is not renamed, moved within it or put in its trash by hand: its rename
+  is refused and told, and both names stay as they were.
 - On NFS, the attribute cache can make Glimt refuse once to write a sidecar or collection that
   nobody changed, as changed after its read. The next edit takes a new look and goes through.
 - When two windows change one collection's order within the moment before the other's watcher
@@ -1074,8 +1082,15 @@ such a test, in the tests of the module the fix is in, not in main.rs
 
 A share that drops for a moment is played in a unit test by
 `crate::support::test_support::SimulatedShare::over(dir)`, whose rules file_io takes before the
-disk's answer, from every thread: a look that fails, from now on or once a step was done, and a
-count of the looks made. A rule that failed no look fails the test when the share is dropped.
+disk's answer, from every thread. A rule fails a name's look, the reading of its folder and its
+making new (`RawCall::Create`: a file made with create_new, or a hard link), from now on
+(`fails`) or once a step from a name was done, a copy of it closed among them
+(`fails_after_step`). The share can also do what another program does right before a rename
+by a copy (`does_before_step`), rename only by a copy, as a file system without
+RENAME_NOREPLACE or hard links does (`renames_only_by_copy`), hold another user's files, to
+which the system refuses a link (`holds_another_users_files`), and count the looks made. A rule
+that never fired, a look not failed or an action not done, fails the test when the share is
+dropped.
 
 A fix in the window code that a unit test cannot reach (painting, keys, clicks) gets a check in
 `tools/release-tests/tests.sh`. The check does the steps with keys, `--remote` and clicks by

@@ -86,11 +86,11 @@ pub(crate) enum RawCall {
 /// A share that a test puts over its folder, as one that drops for a moment: the looks at the
 /// names it is told of fail with the error it is told, the folders of those names cannot be
 /// read, and those names cannot be made new. A test names the error itself, such as EIO, the
-/// lost answer of a share. It can do what another program does right before a step, and rename
-/// only by a copy, as a file system without RENAME_NOREPLACE or hard links does. It counts the
-/// looks at the names in its folder, made by every thread. Its rules go when it is dropped, and
-/// a rule that failed nothing, or an action never done, then fails the test, as the test tested
-/// nothing with it.
+/// lost answer of a share. It can do what another program does right before a step, rename
+/// only by a copy, as a file system without RENAME_NOREPLACE or hard links does, and hold
+/// another user's files, to which the system refuses a link. It counts the looks at the names
+/// in its folder, made by every thread. Its rules go when it is dropped, and a rule that failed
+/// nothing, or an action never done, then fails the test, as the test tested nothing with it.
 pub(crate) struct SimulatedShare {
     dir: std::path::PathBuf,
 }
@@ -108,6 +108,7 @@ impl SimulatedShare {
             rules: Vec::new(),
             before_steps: Vec::new(),
             renames_only_by_copy: false,
+            holds_another_users_files: false,
             looks: 0,
         });
         SimulatedShare { dir: dir.into() }
@@ -121,7 +122,8 @@ impl SimulatedShare {
 
     /// Makes the looks at the names `names` fail with the error number `errno` from the moment a
     /// step from the name `step` was done (`simulated_share_after_step`), as on a share that
-    /// drops right after the step.
+    /// drops right after the step. A copy of `step` closed counts as such a step, so that the
+    /// looks at the copy's name can fail as on a mount whose upload at the close failed.
     pub(crate) fn fails_after_step(
         &self,
         step: &std::path::Path,
@@ -157,6 +159,14 @@ impl SimulatedShare {
     /// system's property, it is not checked to have been met, as some work renames nothing.
     pub(crate) fn renames_only_by_copy(&self) {
         self.with_rules(|share| share.renames_only_by_copy = true);
+    }
+
+    /// Makes the files in the share's folder another user's, which this user may not write, so
+    /// that the system refuses a hard link from one of them with EPERM (protected_hardlinks), as
+    /// on an NFS or sshfs share, where a rename is a link and an unlink. A property of the files,
+    /// it is not checked to have been met.
+    pub(crate) fn holds_another_users_files(&self) {
+        self.with_rules(|share| share.holds_another_users_files = true);
     }
 
     /// Returns how many looks at the names in the share's folder were made since it was put
@@ -214,7 +224,8 @@ impl Drop for SimulatedShare {
         // A test that failed already is not failed again, which would abort the run.
         if !unused.is_empty() && !std::thread::panicking() {
             panic!(
-                "rules of the share over {:?} that failed no look: {unused:?}",
+                "rules of the share over {:?} that never fired, a look not failed or an action \
+                 not done: {unused:?}",
                 self.dir
             );
         }
@@ -222,12 +233,13 @@ impl Drop for SimulatedShare {
 }
 
 /// The rules of one simulated share over the folder `dir`, what it does before a step, whether
-/// it renames only by a copy, and the looks it counted.
+/// it renames only by a copy, whether its files are another user's, and the looks it counted.
 struct ShareRules {
     dir: std::path::PathBuf,
     rules: Vec<Rule>,
     before_steps: Vec<BeforeStep>,
     renames_only_by_copy: bool,
+    holds_another_users_files: bool,
     looks: usize,
 }
 
@@ -421,6 +433,13 @@ pub(crate) fn simulated_share_before_step(step: &std::path::Path) {
 pub(crate) fn simulated_share_renames_only_by_copy(path: &std::path::Path) -> bool {
     let shares = lock_even_if_poisoned(&SHARES);
     (shares.iter()).any(|share| path.starts_with(&share.dir) && share.renames_only_by_copy)
+}
+
+/// Returns whether the files of the simulated share over `path` are another user's
+/// (`SimulatedShare::holds_another_users_files`). Returns `false` when no share is over `path`.
+pub(crate) fn simulated_share_holds_another_users_files(path: &std::path::Path) -> bool {
+    let shares = lock_even_if_poisoned(&SHARES);
+    (shares.iter()).any(|share| path.starts_with(&share.dir) && share.holds_another_users_files)
 }
 
 /// Tells the simulated share over `path` the answer `result` of a step from that name. When the
@@ -788,7 +807,7 @@ mod tests {
     /// reaches fails the test when the share is dropped.
     /// Risk: a test whose rule no code reaches passes without testing anything.
     #[test]
-    #[should_panic(expected = "failed no look")]
+    #[should_panic(expected = "never fired")]
     fn a_rule_that_fails_no_look_fails_the_test() {
         let id = std::process::id();
         let dir = std::env::temp_dir().join(format!("glimt-test-share-unused-{id}"));

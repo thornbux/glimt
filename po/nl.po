@@ -4277,3 +4277,8 @@ msgstr "{name}: afbeelding te groot"
 #, fuzzy
 msgid "drawing the SVG did not end in time"
 msgstr "het tekenen van de SVG werd niet op tijd klaar"
+
+#: src/files/file_io.rs
+#, fuzzy
+msgid "the file system here ({kind}) renames a file only by a hard link, which the system does not allow for another user's file ({e})"
+msgstr "het bestandssysteem hier ({kind}) hernoemt een bestand alleen via een harde link, die het systeem niet toestaat voor het bestand van een andere gebruiker ({e})"

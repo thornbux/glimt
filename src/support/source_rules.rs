@@ -1186,12 +1186,20 @@ const TEXT_SEARCHES: [(&str, usize); 34] = [
 ];
 
 /// The calls that look at a name, as `drops_the_error_of_a_look` and `kept_looks_that_guess`
-/// read them: `file_io::look_at` and `look_through` (whose `Look` holds the rule in its type,
-/// but a `_ =>` arm, a `let Look::There(…) else` or a `matches!` still folds a failed look into
-/// an answer), and the `metadata()` of a `Look`. `metadata(` also matches the raw looks, which
-/// clippy.toml refuses outside `file_io::look`; `exists(` and `try_exists(`, which only a raw
-/// look has, are no longer read (0.112).
-const LOOKS_AT_A_NAME: [&str; 3] = ["look_at(", "look_through(", "metadata("];
+/// read them: `file_io::look_at` and `look_through`, and the looks at a folder's entry and at an
+/// open file, `entry_kind`, `look_at_entry` and `look_at_open` (whose `Look` holds the rule in
+/// its type, but a `_ =>` arm, a `let Look::There(…) else` or a `matches!` still folds a failed
+/// look into an answer), and the `metadata()` of a `Look`. `metadata(` also matches the raw
+/// looks, which clippy.toml refuses outside `file_io::look`; `exists(` and `try_exists(`, which
+/// only a raw look has, are no longer read (0.112).
+const LOOKS_AT_A_NAME: [&str; 6] = [
+    "look_at(",
+    "look_through(",
+    "entry_kind(",
+    "look_at_entry(",
+    "look_at_open(",
+    "metadata(",
+];
 
 /// The helpers that look at a name for another reason than to judge where a failed step left a
 /// file (`steps_judged_by_looks`), each as its file and name, with that reason. Approved by the
@@ -8838,7 +8846,8 @@ fn statement_from(lines: &[String], at: usize) -> String {
 /// with `?` (or `.ok()?`) right after it, or is matched on NotFound, says which way a failed
 /// look counts.
 /// Before, only listed spellings were found, and `.ok().is_none()` and `if let Err(_) =`
-/// passed, and so did `!matches!(look_at(p), Look::There(_))` until 0.112 (#336.1).
+/// passed, and so did `!matches!(look_at(p), Look::There(_))` until 0.112 (#336.1), also with
+/// the look named by its path (`file_io::look_at`).
 fn drops_the_error_of_a_look(statement: &str) -> bool {
     if statement.contains("NotFound") {
         return false;
@@ -8869,16 +8878,18 @@ fn drops_the_error_of_a_look(statement: &str) -> bool {
     let guesses_without_error = ["let Ok(", "Err(_", "Err(..)", "_ =>", "let Look::There("]
         .iter()
         .any(|c| statement.contains(c));
-    // `file_io::look_at` and `look_through` answer a `Look`, whose `metadata()` is read as a
-    // look of its own.
+    // Every look but `metadata(` answers a `Look`.
     LOOKS_AT_A_NAME.iter().any(|look| {
+        let is_a_look = *look != "metadata(";
         (statement.match_indices(look)).any(|(at, found)| {
             let before = &statement[..at];
             if before.ends_with(is_word_char) && !before.ends_with("symlink_") {
                 return false;
             }
-            // A `Look` in a `matches!` is a yes or no, which a failed look answers no.
-            let is_matched = look.starts_with("look_") && before.trim_end().ends_with("matches!(");
+            // A `Look` in a `matches!` is a yes or no, which a failed look answers no. The look
+            // is read also when named by its path (`file_io::look_at`).
+            let unqualified = before.trim_end_matches(|c: char| is_word_char(c) || c == ':');
+            let is_matched = is_a_look && unqualified.trim_end().ends_with("matches!(");
             let mut depth = 1;
             let rest = &statement[at + found.len()..];
             let close = rest.char_indices().find(|&(_, c)| {
@@ -8893,9 +8904,12 @@ fn drops_the_error_of_a_look(statement: &str) -> bool {
             let after = &after[..after.find(';').unwrap_or(after.len())];
             // `.ok()?` passes the failure on as `None`.
             let chained: String = after.chars().filter(|c| !c.is_whitespace()).collect();
+            // A `Look`'s `metadata()` is read as a look of its own, and its `is_surely_file()`
+            // is an answer named for the way a failed look counts.
             !(chained.starts_with('?')
                 || chained.starts_with(".ok()?")
-                || (look.starts_with("look_") && chained.starts_with(".metadata()")))
+                || (is_a_look
+                    && (chained.starts_with(".metadata()") || chained.starts_with(".is_surely_"))))
                 && (is_matched
                     || asks_the_result(after)
                     || gives_a_value_of_its_own(after)
@@ -8967,9 +8981,13 @@ fn finds_a_failed_look_taken_for_its_kind() {
 
 /// The check above finds a look whose failure is taken for "gone" or "no link" in any spelling:
 /// `.ok().is_none()`, `if let Err(_) =`, a `match` with `Err(_)` or `_`, a `let Look::There(…)
-/// else`, and a `Look` in a `matches!`, also when rustfmt put it on the line after. It passes a
-/// link asked of a metadata read already, also on the next line, and a match on NotFound or on
-/// each answer. Before, each of these found here passed, the `matches!` until 0.112 (#336.1).
+/// else`, and a `Look` in a `matches!`, also when rustfmt put it on the line after and when the
+/// look is named by its path, and each of these over a look at a folder's entry or an open file
+/// (`entry_kind`, `look_at_entry`, `look_at_open`). It passes a link asked of a metadata read
+/// already, also on the next line, a match on NotFound or on each answer, and a `Look`'s own
+/// `is_surely_file()`. Before, each of these found here passed, the `matches!` until 0.112
+/// (#336.1), also with the look named by its path, and the looks at an entry or an open file
+/// until 0.112, which made them answer a `Look`.
 /// Risk: `!matches!(look_at(p), Look::There(_))` takes a share that dropped for a moment for a
 /// name that is gone.
 #[test]
@@ -8989,8 +9007,19 @@ fn finds_a_failed_look_in_any_spelling() {
         match look_at(p) {\n        Look::There(m, _) => m.is_dir(),\n        \
         Look::Gone(_) | Look::CannotTell(..) => false,\n    }\n    \
         let gone = !matches!(look_at(p), Look::There(_));\n    if !matches!(\n        \
-        look_through(p),\n        Look::There(..)\n    ) {}\n}\n";
-    assert_eq!(looks_that_guess(text), [3, 4, 5, 20, 24, 26, 31, 33]);
+        look_through(p),\n        Look::There(..)\n    ) {}\n    \
+        let gone = !matches!(crate::files::file_io::look_at(p), Look::There(_));\n    \
+        if !matches!(\n        file_io::look_through(p),\n        Look::There(..)\n    ) {}\n    \
+        match file_io::entry_kind(&e) {\n        Look::There(k, _) => k.is_dir(),\n        \
+        _ => false,\n    }\n    \
+        let f = matches!(entry_kind(&e), Look::There(k, _) if k.is_file());\n    \
+        let Look::There(m, _) = look_at_open(&f) else {\n    \
+        let gone = matches!(file_io::look_at_entry(&e), Look::Gone(_));\n    \
+        if !file_io::entry_kind(&e).is_surely_file() {}\n}\n";
+    assert_eq!(
+        looks_that_guess(text),
+        [3, 4, 5, 20, 24, 26, 31, 33, 36, 38, 41, 45, 46, 47]
+    );
 }
 
 /// Returns where `line` names the method `name`, in each spelling: called on a value
