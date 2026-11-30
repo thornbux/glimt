@@ -1475,13 +1475,15 @@ pub(crate) struct SeenThere(());
 pub(crate) struct SeenCannotTell(());
 
 /// A copy that `copy_into` wrote and closed: the fingerprint of the file copied as it was when
-/// it was opened, and the number of bytes written. The fingerprint, which the look before the
-/// source's unlink needs (`still_the_file_copied`), comes out only through `whole_at`. So no
-/// copy is counted on before its writer is closed and its name has been looked at.
+/// it was opened, the number of bytes written, and what the copy's writer found of the copy
+/// before the close. The fingerprint, which the look before the source's unlink needs
+/// (`still_the_file_copied`), comes out only through `whole_at`. So no copy is counted on before
+/// its writer is closed and its name has been looked at.
 #[must_use = "a copy is counted on only once whole_at has looked at its name"]
 struct CopyWritten {
     at_open: FileFingerprint,
     written: u64,
+    writer: std::fs::Metadata,
 }
 
 impl CopyWritten {
@@ -1489,7 +1491,7 @@ impl CopyWritten {
     /// holds all of it (`holds_all_written`). Returns the fingerprint of the file copied as it
     /// was when it was opened, and else the look's error. The source is not touched either way.
     fn whole_at(self, name: &Path) -> std::io::Result<FileFingerprint> {
-        holds_all_written(name, self.written).map(|()| self.at_open)
+        holds_all_written(name, self.written, &self.writer).map(|()| self.at_open)
     }
 }
 
@@ -2580,30 +2582,45 @@ fn copy_into(
     // A copy leaves the ACL, as cp does without -p, and a move keeps it, as mv does.
     copy_extended_attributes(from, &out, transfer == Transfer::Move);
     out.sync_all()?;
+    // The copy itself, by which a copy cut short at its name is told from a file that another
+    // program put there meanwhile (`holds_all_written`).
+    let writer = look_at_open(&out).metadata()?;
     drop(out);
     // A copy closed is a step from `from` for a test's simulated share, whose rules can then
     // fail the looks at the copy's name, as a mount whose upload at the close failed.
     #[cfg(test)]
     crate::support::test_support::simulated_share_after_step(from, &Ok(()));
-    Ok(CopyWritten { at_open, written })
+    Ok(CopyWritten {
+        at_open,
+        written,
+        writer,
+    })
 }
 
 /// Looks whether the name `name`, where Glimt wrote a file whole (a copy, a temporary file) and
-/// has closed its writer, holds all of it: a regular file of `written` bytes. The standard
-/// library drops the error of a close. On a mount that sends a file at its close (rclone with
-/// its default --vfs-cache-mode off, MTP), where a sync does nothing, an upload that failed
-/// shows only at this look. Returns EIO, as a sync that failed does, when the name is gone,
-/// holds no regular file or a file of another size, and the look's own error when the look
-/// failed. A file of another size there is surely the one written, cut short, and is removed
-/// (`remove_copy_made`). The rest is left as it is, as nothing can tell what is there.
-fn holds_all_written(name: &Path, written: u64) -> std::io::Result<()> {
-    let short = match look_at(name) {
+/// has closed its writer, holds all of it: a regular file of `written` bytes. `writer` is what
+/// the writer's own look found of the file before the close. The standard library drops the
+/// error of a close. On a mount that sends a file at its close (rclone with its default
+/// --vfs-cache-mode off, MTP), where a sync does nothing, an upload that failed shows only at
+/// this look. Returns EIO, as a sync that failed does, when the name is gone, holds no regular
+/// file or a file of another size, and the look's own error when the look failed. A file of
+/// another size there is removed (`remove_copy_made`) only when it has the device and inode of
+/// the file written, as it is then that file cut short. Another file, such as one that another
+/// program renamed onto the name meanwhile, or one on a file system that gives every file inode
+/// 0, is left as it is.
+fn holds_all_written(name: &Path, written: u64, writer: &std::fs::Metadata) -> std::io::Result<()> {
+    use crate::images::save::file_id_from_metadata;
+    let found = match look_at(name) {
         Look::There(meta, _) if meta.is_file() && meta.len() == written => return Ok(()),
-        Look::There(meta, _) => meta.is_file(),
-        Look::Gone(_) => false,
+        Look::There(meta, _) => meta,
+        Look::Gone(_) => return Err(std::io::Error::from_raw_os_error(libc::EIO)),
         Look::CannotTell(e, _) => return Err(e),
     };
-    if short {
+    let written_id = file_id_from_metadata(name, writer).ok();
+    if found.is_file()
+        && written_id.is_some()
+        && written_id == file_id_from_metadata(name, &found).ok()
+    {
         remove_copy_made(name);
     }
     Err(std::io::Error::from_raw_os_error(libc::EIO))
@@ -3953,13 +3970,13 @@ fn write_beside_without_sync_for(
     write: impl FnOnce(&mut std::fs::File) -> std::io::Result<()>,
     give_name: impl FnOnce(&Path) -> std::io::Result<()>,
 ) -> std::io::Result<()> {
-    // The size written, as the open file has it, also where the writer moved back to fill in a
-    // header. The writer is closed at the end of the closure.
+    // The file written, as the open file has it, with its size also where the writer moved back
+    // to fill in a header. The writer is closed at the end of the closure.
     let written = create_temp_beside(readers, tmp, path).and_then(|mut f| {
         write(&mut f)?;
-        look_at_open(&f).metadata().map(|meta| meta.len())
+        look_at_open(&f).metadata()
     });
-    let written = written.and_then(|size| holds_all_written(tmp, size));
+    let written = written.and_then(|writer| holds_all_written(tmp, writer.len(), &writer));
     let result = written.and_then(|()| give_name(tmp));
     // A rename that may have been done is no reason to remove `tmp`. On cifs, a rename over a
     // file it refuses deletes that file and tries again, and when that try loses its answer,
@@ -5328,9 +5345,12 @@ mod tests {
     /// copy's writer is closed, finds a file of the size written. A look that fails there, as on
     /// a mount whose upload at the close failed, keeps both names, and the failure may have been
     /// done, as after a failed sync. A name gone is no whole copy either, and a copy that its name
-    /// surely holds cut short is taken away. Before, the close's answer was dropped and the new
-    /// name was not looked at, so the old name was unlinked.
-    /// Risk: a photo moved onto rclone or a phone is lost when its upload fails at the close.
+    /// holds cut short is taken away. A file of another size that another program renamed onto
+    /// the copy's name is kept. Before, the close's answer was dropped and the new name was not
+    /// looked at, so the old name was unlinked, and then any file of another size there was
+    /// taken for the copy cut short and removed.
+    /// Risk: a photo moved onto rclone or a phone is lost when its upload fails at the close, or
+    /// another program's file at its name is removed.
     #[test]
     fn a_copy_is_counted_on_only_once_its_name_holds_it_whole() {
         let dir =
@@ -5349,15 +5369,31 @@ mod tests {
         assert_eq!((text(&c), text(&d)), ("c".into(), "c".into()));
         assert!(moved.unwrap_err().may_have_been_done());
         drop(share);
-        let written = |written| super::CopyWritten {
-            at_open: (None, 0, (0, 0)),
-            written,
+        // Copies of `c` as a move makes them, each at a name of its own.
+        let copied = |to: &std::path::Path| {
+            let out = super::create_copy_at(to).unwrap();
+            super::copy_into(&c, out, super::Transfer::Move, &|| false).unwrap()
         };
-        // The copy that the failed move left at `d`, whole, then taken for one cut short.
-        assert!(written(1).whole_at(&d).is_ok());
-        assert!(written(2).whole_at(&d).is_err());
-        assert!(super::is_surely_gone(&d));
-        assert!(written(1).whole_at(&d).is_err());
+        let (e, f, g, h) = (dir.join("e"), dir.join("f"), dir.join("g"), dir.join("h"));
+        assert!(copied(&e).whole_at(&e).is_ok());
+        let short = copied(&f);
+        std::fs::File::options()
+            .write(true)
+            .open(&f)
+            .unwrap()
+            .set_len(0)
+            .unwrap();
+        assert!(short.whole_at(&f).is_err());
+        assert!(super::is_surely_gone(&f));
+        let gone = copied(&g);
+        std::fs::remove_file(&g).unwrap();
+        assert!(gone.whole_at(&g).is_err());
+        // Another program renames a file of its own onto the copy's name.
+        let replaced = copied(&h);
+        std::fs::write(&e, "another").unwrap();
+        std::fs::rename(&e, &h).unwrap();
+        assert!(replaced.whole_at(&h).is_err());
+        assert_eq!(text(&h), "another");
         std::fs::remove_dir_all(dir).unwrap();
     }
 
