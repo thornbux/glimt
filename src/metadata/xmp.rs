@@ -59,12 +59,14 @@ thread_local! {
     /// under the sidecar's lock, and the refusal of that check.
     static WRITING_FOR: std::cell::RefCell<Option<(ListedFile, Option<ShownText>)>> =
         const { std::cell::RefCell::new(None) };
-    /// The folders whose sidecars this thread locked one at a time (`lock_sidecar`), each with
-    /// who it was when it was looked at (`disk_identity`) and who it is for its sidecars' locks
-    /// (`folder_id`). A folder that is still who it was is not looked at again, so stars set on
-    /// 500,000 files of one folder read the mount table once, not once for each file.
-    static FOLDERS_LOCKED: std::cell::RefCell<FoldersLocked> =
-        std::cell::RefCell::new(std::collections::HashMap::new());
+    /// The folders whose sidecars this thread's job locked one at a time (`lock_sidecar`), each
+    /// with who it was when it was looked at (`disk_identity`) and who it is for its sidecars'
+    /// locks (`folder_id`), while the job holds `FoldersOfOneJob`. A folder that is still who it
+    /// was is not looked at again within the job, so stars set on 500,000 files of one folder
+    /// read the mount table once, not once for each file. It is `None` outside a job, where
+    /// each lock looks its folder up.
+    static FOLDERS_OF_THE_JOB: std::cell::RefCell<Option<FoldersLocked>> =
+        const { std::cell::RefCell::new(None) };
     /// How many times this thread read a sidecar (`own_sidecar`), for the test that a writer
     /// reads it once.
     #[cfg(test)]
@@ -224,9 +226,32 @@ pub(crate) type SidecarLock = (Option<std::fs::File>, std::sync::MutexGuard<'sta
 /// reads the mount table, so a Move of 500,000 files of one folder reads it once.
 pub(crate) type FolderIds = std::collections::HashMap<PathBuf, Option<DiskIdentity>>;
 
-/// The folders of `FOLDERS_LOCKED`, each with who it was when it was looked at and its
+/// The folders of `FOLDERS_OF_THE_JOB`, each with who it was when it was looked at and its
 /// `folder_id`.
 type FoldersLocked = std::collections::HashMap<PathBuf, (DiskIdentity, Option<DiskIdentity>)>;
+
+/// Keeps the folders that the sidecar locks of this thread look up (`FOLDERS_OF_THE_JOB`) for
+/// one job, from `for_this_job` until it is dropped at the job's end (`threads::told_work`).
+/// The next job on the same thread looks each folder up again, as the folder may since have
+/// been mounted anew with another file system at the same device and inode, or a link to it
+/// pointed elsewhere. Before, the sidecar writer's thread, which lasts the whole session, kept
+/// the lock it first found for a folder (#171). It is not `Send`, so it is dropped on the
+/// thread whose folders it keeps.
+pub(crate) struct FoldersOfOneJob(std::marker::PhantomData<*const ()>);
+
+impl FoldersOfOneJob {
+    /// Starts keeping the folders that this thread's sidecar locks look up, for one job.
+    pub(crate) fn for_this_job() -> Self {
+        FOLDERS_OF_THE_JOB.set(Some(FoldersLocked::new()));
+        FoldersOfOneJob(std::marker::PhantomData)
+    }
+}
+
+impl Drop for FoldersOfOneJob {
+    fn drop(&mut self) {
+        FOLDERS_OF_THE_JOB.set(None);
+    }
+}
 
 /// The RAW files and Adobe sidecars of each folder that one operation looks at, by their name
 /// stem (`adobe_stem`). A folder is read once for the whole operation, and only when a RAW file
@@ -871,24 +896,31 @@ fn lock_by_hash(dir: Option<&Path>, hash: u64) -> SidecarLock {
 }
 
 /// Returns `folder_id` of the folder of the sidecar `side`. The folder is looked at once for
-/// each file, as in 0.82, and its `folder_id` is worked out again only when this thread has not
-/// seen it before or another folder has taken its place since (`FOLDERS_LOCKED`). So the mount
-/// table is not read for each file of a write over many files. Returns `None` when the folder
-/// cannot be looked at.
+/// each file, as in 0.82, and its `folder_id` is worked out again only when this thread's job
+/// has not seen it before or another folder has taken its place since (`FOLDERS_OF_THE_JOB`).
+/// So the mount table is not read for each file of a write over many files. Outside a job it is
+/// worked out for each file. Returns `None` when the folder cannot be looked at.
+///
+/// shortcut: within one job, a folder mounted anew at the same device and inode keeps the lock
+/// it had at the job's start; look it up for each file if a remount in the middle of a job is
+/// seen to take two locks.
 fn known_folder_id(side: &Path) -> Option<DiskIdentity> {
     let folder = folder_of(side);
     let meta = crate::files::file_io::look_through(folder)
         .metadata()
         .ok()?;
     let now = crate::images::save::disk_identity_from_metadata(folder, &meta);
-    FOLDERS_LOCKED.with_borrow_mut(|known| {
+    FOLDERS_OF_THE_JOB.with_borrow_mut(|known| {
+        let Some(known) = known else {
+            return folder_id_from(folder, &meta);
+        };
         if let Some((was, id)) = known.get(folder)
             && *was == now
         {
             return id.clone();
         }
         let id = folder_id_from(folder, &meta);
-        // shortcut: past 4,096 folders the thread forgets them all, so the map stays small;
+        // shortcut: past 4,096 folders the job forgets them all, so the map stays small;
         // forget only the oldest instead if a write over more folders is seen to slow down.
         if known.len() >= 4096 {
             known.clear();
@@ -2278,10 +2310,10 @@ mod tests {
     }
 
     /// Stars, keywords, tags and a comment written to many files of one folder, one file at a
-    /// time as `write_sidecars` writes them, read the mount table for their locks once, not
-    /// once for each file. A folder that another has taken the place of is looked up again.
-    /// Before, each file's lock read and parsed /proc/self/mountinfo again, which for 500,000
-    /// files took tens of seconds more than 0.82.
+    /// time in one job as `write_sidecars` writes them, read the mount table for their locks
+    /// once, not once for each file. A folder that another has taken the place of is looked up
+    /// again. Before, each file's lock read and parsed /proc/self/mountinfo again, which for
+    /// 500,000 files took tens of seconds more than 0.82.
     #[test]
     fn sidecar_writes_of_one_folder_read_the_mount_table_once() {
         use crate::files::file_io::MOUNT_TABLES_PARSED;
@@ -2290,6 +2322,8 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         let photos = dir.join("photos");
         std::fs::create_dir_all(&photos).unwrap();
+        // The job that `threads::told_work` runs each write in.
+        let _job = super::FoldersOfOneJob::for_this_job();
         MOUNT_TABLES_PARSED.set(0);
         for i in 0..20 {
             let file = photos.join(format!("{i}.jpg"));
@@ -2318,6 +2352,65 @@ mod tests {
         crate::files::file_ops::test_mount(&real, None);
         assert_eq!(known, fresh);
         assert_eq!(known, Some(Err(real)));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// Each job of the sidecar writer, whose thread lasts the whole session, looks the folders of
+    /// its sidecars up again. So a folder mounted anew with another file system at the same
+    /// device and inode gets the lock that another window's fresh look gives its sidecar. Before,
+    /// the thread kept the lock it found first for the rest of the session, and two windows
+    /// could write one sidecar at once (#171).
+    #[test]
+    fn each_sidecar_job_looks_its_folders_up_again() {
+        use crate::support::test_support::{app_on, run_background_until, unlisted_with};
+        let dir =
+            std::env::temp_dir().join(format!("glimt-test-lock-remount-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::model::listing::real_dir(&dir);
+        let photo = dir.join("a.jpg");
+        std::fs::write(&photo, "jpg").unwrap();
+        let side = super::sidecar(&photo);
+        let (mut app, ctx) = app_on(&dir);
+        // Each job sends the hash by which `lock_sidecar` would lock the photo's sidecar in it.
+        let (locked_by, hashes) = std::sync::mpsc::channel();
+        let lock_in_a_job = |app: &mut crate::App| {
+            let locked_by = locked_by.clone();
+            app.write_sidecars(
+                &ctx,
+                "Keywords",
+                unlisted_with(vec![(photo.clone(), ())]),
+                move |p, _| {
+                    let side = super::sidecar(p);
+                    let hash = super::sidecar_hash(&side, super::known_folder_id(&side).as_ref());
+                    locked_by.send(hash).unwrap();
+                    Ok(())
+                },
+                |_, _| None,
+            );
+        };
+        // Another window's fresh look at the sidecar's folder, as it locks the sidecar.
+        let fresh = || super::sidecar_hash(&side, super::folder_id(&side).as_ref());
+        let wait = std::time::Duration::from_secs(5);
+        let done = |app: &crate::App| !app.file_operations.is_writing_sidecars();
+        crate::files::file_ops::test_mount(&dir, Some("ext4"));
+        lock_in_a_job(&mut app);
+        let first = hashes.recv_timeout(wait);
+        assert!(run_background_until(&mut app, &ctx, done));
+        // The folder is now a FAT card at the same device and inode, whose sidecars are locked
+        // by their real paths.
+        crate::files::file_ops::test_mount(&dir, Some("vfat"));
+        lock_in_a_job(&mut app);
+        let second = hashes.recv_timeout(wait);
+        let fresh_on_fat = fresh();
+        crate::files::file_ops::test_mount(&dir, None);
+        assert_ne!(first.unwrap(), fresh_on_fat);
+        assert_eq!(
+            second.unwrap(),
+            fresh_on_fat,
+            "the second job took another lock"
+        );
+        assert!(run_background_until(&mut app, &ctx, done));
         std::fs::remove_dir_all(dir).unwrap();
     }
 
