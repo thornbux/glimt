@@ -1485,21 +1485,11 @@ struct CopyWritten {
 }
 
 impl CopyWritten {
-    /// Looks whether the name `name`, where the copy is now, holds all of it: a regular file of
-    /// the size written. The standard library drops the error of a close. On a mount that sends
-    /// a file at its close (rclone with its default --vfs-cache-mode off, MTP), where a sync
-    /// does nothing, an upload that failed shows only at this look. Returns the fingerprint of
-    /// the file copied as it was when it was opened. Returns EIO, as a sync that failed does,
-    /// when the name is gone or holds another size, and the look's own error when the look
-    /// failed. Nothing is removed then, so the source keeps its name and the copy stays.
+    /// Looks whether the name `name`, which the copy made new or took never over another file,
+    /// holds all of it (`holds_all_written`). Returns the fingerprint of the file copied as it
+    /// was when it was opened, and else the look's error. The source is not touched either way.
     fn whole_at(self, name: &Path) -> std::io::Result<FileFingerprint> {
-        match look_at(name) {
-            Look::There(meta, _) if meta.is_file() && meta.len() == self.written => {
-                Ok(self.at_open)
-            }
-            Look::There(..) | Look::Gone(_) => Err(std::io::Error::from_raw_os_error(libc::EIO)),
-            Look::CannotTell(e, _) => Err(e),
-        }
+        holds_all_written(name, self.written).map(|()| self.at_open)
     }
 }
 
@@ -1750,7 +1740,8 @@ pub(crate) fn rename_never_over(from: Checked<'_>, to: &Path) -> Result<Renamed,
 /// makes the name taken and is not written over (#326). Before `from` is unlinked, the copy is
 /// closed and `to` is looked at for all of it (`CopyWritten::whole_at`), the copy is on disk with
 /// its folder, and `from` is looked at for the file copied (`still_the_file_copied`). A copy
-/// that fails is taken away from `to`, and one that `to` does not hold whole keeps both names.
+/// that fails, or that `to` surely holds cut short, is taken away from `to`, and `from` keeps
+/// its name.
 /// A link is not renamed, as its copy would be the file it points to: it is refused as on a
 /// file system that cannot rename it.
 // shortcut: another computer that writes the same name in the same cloud folder in the same
@@ -2641,8 +2632,30 @@ fn copy_into(
     Ok(CopyWritten { at_open, written })
 }
 
+/// Looks whether the name `name`, where Glimt wrote a file whole (a copy, a temporary file) and
+/// has closed its writer, holds all of it: a regular file of `written` bytes. The standard
+/// library drops the error of a close. On a mount that sends a file at its close (rclone with
+/// its default --vfs-cache-mode off, MTP), where a sync does nothing, an upload that failed
+/// shows only at this look. Returns EIO, as a sync that failed does, when the name is gone,
+/// holds no regular file or a file of another size, and the look's own error when the look
+/// failed. A file of another size there is surely the one written, cut short, and is removed
+/// (`remove_copy_made`). The rest is left as it is, as nothing can tell what is there.
+fn holds_all_written(name: &Path, written: u64) -> std::io::Result<()> {
+    let short = match look_at(name) {
+        Look::There(meta, _) if meta.is_file() && meta.len() == written => return Ok(()),
+        Look::There(meta, _) => meta.is_file(),
+        Look::Gone(_) => false,
+        Look::CannotTell(e, _) => return Err(e),
+    };
+    if short {
+        remove_copy_made(name);
+    }
+    Err(std::io::Error::from_raw_os_error(libc::EIO))
+}
+
 /// Removes the copy at `name` that `create_copy_at` made new a moment before, when the copy
-/// failed or did not take its own name. A copy that took its name has left nothing here.
+/// failed, did not take its own name or is not whole there. A copy that took its name has left
+/// nothing here.
 fn remove_copy_made(name: &Path) {
     #[allow(clippy::disallowed_methods)] // a copy Glimt made at a name it made new with create_new
     // Not told: a copy that failed is told by its own error, and one that took its name has
@@ -5371,9 +5384,9 @@ mod tests {
     /// A rename by a copy, and a move to another disk, unlink the old name only once a look at
     /// the new one, after the copy's writer is closed, finds a file of the size written. A look
     /// that fails there, as on a mount whose upload at the close failed, keeps both names, and
-    /// the failure may have been done, as after a failed sync. A name gone or of another size
-    /// is no whole copy either. Before, the close's answer was dropped and the new name was not
-    /// looked at, so the old name was unlinked.
+    /// the failure may have been done, as after a failed sync. A name gone is no whole copy
+    /// either, and a copy that its name surely holds cut short is taken away. Before, the close's
+    /// answer was dropped and the new name was not looked at, so the old name was unlinked.
     /// Risk: a photo moved onto rclone or a phone is lost when its upload fails at the close.
     #[test]
     fn a_copy_is_counted_on_only_once_its_name_holds_it_whole() {
@@ -5406,9 +5419,11 @@ mod tests {
             at_open: (None, 0, (0, 0)),
             written,
         };
-        assert!(written(1).whole_at(&a).is_ok());
-        assert!(written(2).whole_at(&a).is_err());
-        assert!(written(1).whole_at(&dir.join("gone")).is_err());
+        // The copy that the failed rename left at `b`, whole, then taken for one cut short.
+        assert!(written(1).whole_at(&b).is_ok());
+        assert!(written(2).whole_at(&b).is_err());
+        assert!(super::is_surely_gone(&b));
+        assert!(written(1).whole_at(&b).is_err());
         std::fs::remove_dir_all(dir).unwrap();
     }
 
