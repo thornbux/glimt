@@ -6096,7 +6096,7 @@ mod tests {
         Box::new(crate::model::listing::walk_by(
             app.folder.dir(),
             app.shown_types(),
-            crate::images::save::file_id,
+            crate::images::save::disk_identity,
             |p| std::fs::canonicalize(p),
             list,
         ))

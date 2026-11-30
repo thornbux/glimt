@@ -379,7 +379,7 @@ impl OtherNames {
 /// The inode stays the same through a rename on one disk. FAT, exFAT and FUSE without use_ino may
 /// give the same file another inode later, so there the size and time tell the file instead. The
 /// device and inode are `None` where the file system gives every file inode 0
-/// (`save::file_id_from_metadata`), and then only the size and time tell the file.
+/// (`save::disk_identity_from_metadata`), and then only the size and time tell the file.
 pub(crate) type FileFingerprint = (Option<(u64, u64)>, u64, (i64, i64));
 
 /// A file's identity as its folder listed it: the inode of its folder entry, which comes with its
@@ -2609,17 +2609,17 @@ fn copy_into(
 /// program renamed onto the name meanwhile, or one on a file system that gives every file inode
 /// 0, is left as it is.
 fn holds_all_written(name: &Path, written: u64, writer: &std::fs::Metadata) -> std::io::Result<()> {
-    use crate::images::save::file_id_from_metadata;
+    use crate::images::save::disk_identity_from_metadata;
     let found = match look_at(name) {
         Look::There(meta, _) if meta.is_file() && meta.len() == written => return Ok(()),
         Look::There(meta, _) => meta,
         Look::Gone(_) => return Err(std::io::Error::from_raw_os_error(libc::EIO)),
         Look::CannotTell(e, _) => return Err(e),
     };
-    let written_id = file_id_from_metadata(name, writer).ok();
+    let written_id = disk_identity_from_metadata(name, writer).ok();
     if found.is_file()
         && written_id.is_some()
-        && written_id == file_id_from_metadata(name, &found).ok()
+        && written_id == disk_identity_from_metadata(name, &found).ok()
     {
         remove_copy_made(name);
     }
@@ -3470,7 +3470,7 @@ pub(crate) fn identity_of(path: &Path) -> Identity {
 /// Returns the identity of the file at `path` from its metadata `meta`, which the caller looked
 /// up without following a link. Returns `None` for inode 0.
 pub(crate) fn identity_from_metadata(path: &Path, meta: &std::fs::Metadata) -> Identity {
-    let id = crate::images::save::file_id_from_metadata(path, meta).ok()?;
+    let id = crate::images::save::disk_identity_from_metadata(path, meta).ok()?;
     std::num::NonZeroU64::new(id.1)
 }
 
@@ -3702,7 +3702,7 @@ fn fingerprint_looked(path: &Path, follow: bool) -> std::io::Result<FileFingerpr
 /// up itself, such as that of a file it opened.
 fn fingerprint_from(path: &Path, m: &std::fs::Metadata) -> FileFingerprint {
     use std::os::unix::fs::MetadataExt;
-    let key = crate::images::save::file_id_from_metadata(path, m).ok();
+    let key = crate::images::save::disk_identity_from_metadata(path, m).ok();
     (key, m.len(), (m.mtime(), m.mtime_nsec()))
 }
 

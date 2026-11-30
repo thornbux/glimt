@@ -208,9 +208,9 @@ enum Encoding {
 /// across and down is swapped (`png_with_chunks`).
 type Metadata = (Option<Vec<u8>>, Option<Vec<u8>>, bool);
 
-/// What tells one file or folder from every other, as `file_id` gives it: its device and
+/// What tells one file or folder from every other, as `disk_identity` gives it: its device and
 /// inode, or its real path where the file system gives every file inode 0.
-pub(crate) type FileId = Result<(u64, u64), std::path::PathBuf>;
+pub(crate) type DiskIdentity = Result<(u64, u64), std::path::PathBuf>;
 
 /// How a file Glimt writes came from the image it was made from, which decides what it keeps of
 /// that image's metadata. Every writer of such a file goes through `derived_metadata`,
@@ -1177,7 +1177,7 @@ pub(crate) fn same_file(a: &Path, b: &Path) -> std::io::Result<bool> {
     use std::os::unix::fs::MetadataExt;
     let named = |p: &Path| match look_in_same_file(p) {
         Ok(m) => Ok(Some((
-            file_id_from_metadata(p, &m),
+            disk_identity_from_metadata(p, &m),
             (m.len(), m.mtime(), m.mtime_nsec()),
         ))),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
@@ -1214,7 +1214,7 @@ pub(crate) fn same_file_by_opening<'a>(kept: &Path, second: &'a Path) -> Option<
 
 /// Opens the file at `p` and returns its key and its (size, modification time in seconds and
 /// nanoseconds), for `same_named`. Returns `None` when it cannot be opened.
-fn opened(p: &Path) -> Option<(FileId, (u64, i64, i64))> {
+fn opened(p: &Path) -> Option<(DiskIdentity, (u64, i64, i64))> {
     use std::os::unix::fs::MetadataExt;
     #[cfg(test)]
     if GONE_FROM_THE_SERVER.with_borrow(|gone| gone.as_deref() == Some(p)) {
@@ -1222,7 +1222,7 @@ fn opened(p: &Path) -> Option<(FileId, (u64, i64, i64))> {
     }
     let (_file, m) = crate::images::decode::open_regular_with_metadata(p).ok()?;
     Some((
-        file_id_from_metadata(p, &m),
+        disk_identity_from_metadata(p, &m),
         (m.len(), m.mtime(), m.mtime_nsec()),
     ))
 }
@@ -1234,8 +1234,8 @@ fn opened(p: &Path) -> Option<(FileId, (u64, i64, i64))> {
 /// for a second name of the same file. Where the file system gives no inode, two names that
 /// differ only in case are one file when the file system ignores case (`case_folded`).
 fn same_named(
-    (id_a, at_a): (FileId, (u64, i64, i64)),
-    (id_b, at_b): (FileId, (u64, i64, i64)),
+    (id_a, at_a): (DiskIdentity, (u64, i64, i64)),
+    (id_b, at_b): (DiskIdentity, (u64, i64, i64)),
 ) -> bool {
     at_a == at_b
         && match (id_a, id_b) {
@@ -1284,11 +1284,11 @@ fn case_folded(a: &Path, b: &Path) -> bool {
     listed != [true, true]
 }
 
-/// Returns what tells the file or folder at `path` from every other (`FileId`). Every
+/// Returns what tells the file or folder at `path` from every other (`DiskIdentity`). Every
 /// comparison of two files or folders by who they are goes through it. Returns `None` when the
 /// file cannot be looked up.
-pub(crate) fn file_id(path: &Path) -> Option<FileId> {
-    Some(file_id_from_metadata(
+pub(crate) fn disk_identity(path: &Path) -> Option<DiskIdentity> {
+    Some(disk_identity_from_metadata(
         path,
         &crate::files::file_io::look_through(path).metadata().ok()?,
     ))
@@ -1297,16 +1297,16 @@ pub(crate) fn file_id(path: &Path) -> Option<FileId> {
 /// Returns the id of `path` from its metadata `meta`, which the caller looked up itself, for
 /// example without following a link. The inode is read here and in no other place, so no
 /// comparison can take inode 0 for one file (clippy.toml refuses the inode elsewhere).
-pub(crate) fn file_id_from_metadata(path: &Path, meta: &std::fs::Metadata) -> FileId {
+pub(crate) fn disk_identity_from_metadata(path: &Path, meta: &std::fs::Metadata) -> DiskIdentity {
     use std::os::unix::fs::MetadataExt;
     #[allow(clippy::disallowed_methods)] // the one place an inode tells files apart
-    file_id_from_inode(path, (meta.dev(), meta.ino()))
+    disk_identity_from_inode(path, (meta.dev(), meta.ino()))
 }
 
 /// Returns the identity of the file that the folder entry `entry` names: the inode the entry
 /// gives with the name, so no file is looked at. Returns `None` for inode 0. A listing of
 /// 500,000 files cannot look at each file, so the inode is read here as well as in
-/// `file_id_from_metadata`, and in no other place.
+/// `disk_identity_from_metadata`, and in no other place.
 pub(crate) fn identity_of_entry(entry: &std::fs::DirEntry) -> crate::files::file_io::Identity {
     use std::os::unix::fs::DirEntryExt;
     #[allow(clippy::disallowed_methods)] // a folder entry's inode, which costs no look at the file
@@ -1318,7 +1318,7 @@ pub(crate) fn identity_of_entry(entry: &std::fs::DirEntry) -> crate::files::file
 /// But sshfs with `-o use_ino` and some other mounts give every file inode 0, so the pair
 /// would make all their files one, and the real path tells them apart instead. A test gives
 /// such ids through this function.
-pub(crate) fn file_id_from_inode(path: &Path, id: (u64, u64)) -> FileId {
+pub(crate) fn disk_identity_from_inode(path: &Path, id: (u64, u64)) -> DiskIdentity {
     match id.1 {
         0 => Err(crate::model::listing::real_dir(path)),
         _ => Ok(id),
@@ -4893,12 +4893,12 @@ mod tests {
         std::fs::write(&a, "x").unwrap();
         std::fs::write(&b, "x").unwrap();
         std::os::unix::fs::symlink("a.jpg", &link).unwrap();
-        let file_id = |p: &std::path::Path| super::file_id_from_inode(p, (1, 0));
-        assert_ne!(file_id(&a), file_id(&b));
-        assert_eq!(file_id(&a), file_id(&link));
+        let disk_identity = |p: &std::path::Path| super::disk_identity_from_inode(p, (1, 0));
+        assert_ne!(disk_identity(&a), disk_identity(&b));
+        assert_eq!(disk_identity(&a), disk_identity(&link));
         assert_eq!(
-            super::file_id_from_inode(&a, (1, 7)),
-            super::file_id_from_inode(&b, (1, 7))
+            super::disk_identity_from_inode(&a, (1, 7)),
+            super::disk_identity_from_inode(&b, (1, 7))
         );
         assert!(super::same_file(&a, &link).unwrap() && !super::same_file(&a, &b).unwrap());
         // Only a name that is not there answers "not the same". A look that fails otherwise

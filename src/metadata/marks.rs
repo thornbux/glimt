@@ -495,7 +495,8 @@ fn read_marks_file(file: &Path) -> Option<HashMap<PathBuf, (u8, u8)>> {
 fn file_stamp(file: &Path) -> Option<FileStamp> {
     use std::os::unix::fs::MetadataExt;
     let m = crate::files::file_io::look_through(file).metadata().ok()?;
-    #[allow(clippy::disallowed_methods)] // never tells two files apart, which is save::file_id's
+    #[allow(clippy::disallowed_methods)]
+    // never tells two files apart, which is save::disk_identity's
     Some((m.ino(), m.modified().ok()?))
 }
 
@@ -563,7 +564,7 @@ fn move_marks_file(old: &Path, new: &Path) -> MarksMove {
         let m = crate::files::file_io::look_through(file)
             .metadata()
             .map_err(|e| ShownText::of_error(&e))?;
-        Ok(crate::images::save::file_id_from_metadata(file, &m))
+        Ok(crate::images::save::disk_identity_from_metadata(file, &m))
     })
 }
 
@@ -572,7 +573,7 @@ fn move_marks_file(old: &Path, new: &Path) -> MarksMove {
 fn move_marks_file_by(
     old: &Path,
     new: &Path,
-    identity: impl Fn(&Path) -> Result<crate::images::save::FileId, ShownText>,
+    identity: impl Fn(&Path) -> Result<crate::images::save::DiskIdentity, ShownText>,
 ) -> MarksMove {
     use crate::files::file_io::{is_surely_gone, lock_or_tell};
     // One file under both names has nothing to move.
@@ -653,9 +654,9 @@ fn link_old_name(old: &Path, new: &Path) -> MarksMove {
 /// $XDG_STATE_HOME and $XDG_DATA_HOME are one folder or one is a link to the other, or the link
 /// to `new` that the move leaves at `old`, also while no file is at `new`.
 fn is_one_file(old: &Path, new: &Path) -> bool {
-    use crate::images::save::file_id;
+    use crate::images::save::disk_identity;
     is_link_to(old, new)
-        || matches!((file_id(old), file_id(new)), (Some(Ok(a)), Some(Ok(b))) if a == b)
+        || matches!((disk_identity(old), disk_identity(new)), (Some(Ok(a)), Some(Ok(b))) if a == b)
 }
 
 /// Returns whether `old` is a link to `new`, as the move of the marks file leaves it.

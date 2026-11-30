@@ -7,7 +7,7 @@
 
 use crate::files::config::fits_on_a_line;
 use crate::files::file_io::{Checked, IfMissing, ListedFile, StandsAlone, Transfer, put_file};
-use crate::images::save::FileId;
+use crate::images::save::DiskIdentity;
 use crate::metadata::xmp_packet::Packet;
 use crate::support::format::ShownText;
 use crate::support::format::escaped_name;
@@ -60,7 +60,7 @@ thread_local! {
     static WRITING_FOR: std::cell::RefCell<Option<(ListedFile, Option<ShownText>)>> =
         const { std::cell::RefCell::new(None) };
     /// The folders whose sidecars this thread locked one at a time (`lock_sidecar`), each with
-    /// who it was when it was looked at (`file_id`) and who it is for its sidecars' locks
+    /// who it was when it was looked at (`disk_identity`) and who it is for its sidecars' locks
     /// (`folder_id`). A folder that is still who it was is not looked at again, so stars set on
     /// 500,000 files of one folder read the mount table once, not once for each file.
     static FOLDERS_LOCKED: std::cell::RefCell<FoldersLocked> =
@@ -222,11 +222,11 @@ pub(crate) type SidecarLock = (Option<std::fs::File>, std::sync::MutexGuard<'sta
 /// The folders of the sidecars that one operation locks, each with who it is (`folder_id`).
 /// Each folder is looked at once for the whole operation, as finding its file system's type
 /// reads the mount table, so a Move of 500,000 files of one folder reads it once.
-pub(crate) type FolderIds = std::collections::HashMap<PathBuf, Option<FileId>>;
+pub(crate) type FolderIds = std::collections::HashMap<PathBuf, Option<DiskIdentity>>;
 
 /// The folders of `FOLDERS_LOCKED`, each with who it was when it was looked at and its
 /// `folder_id`.
-type FoldersLocked = std::collections::HashMap<PathBuf, (FileId, Option<FileId>)>;
+type FoldersLocked = std::collections::HashMap<PathBuf, (DiskIdentity, Option<DiskIdentity>)>;
 
 /// The RAW files and Adobe sidecars of each folder that one operation looks at, by their name
 /// stem (`adobe_stem`). A folder is read once for the whole operation, and only when a RAW file
@@ -875,12 +875,12 @@ fn lock_by_hash(dir: Option<&Path>, hash: u64) -> SidecarLock {
 /// seen it before or another folder has taken its place since (`FOLDERS_LOCKED`). So the mount
 /// table is not read for each file of a write over many files. Returns `None` when the folder
 /// cannot be looked at.
-fn known_folder_id(side: &Path) -> Option<FileId> {
+fn known_folder_id(side: &Path) -> Option<DiskIdentity> {
     let folder = folder_of(side);
     let meta = crate::files::file_io::look_through(folder)
         .metadata()
         .ok()?;
-    let now = crate::images::save::file_id_from_metadata(folder, &meta);
+    let now = crate::images::save::disk_identity_from_metadata(folder, &meta);
     FOLDERS_LOCKED.with_borrow_mut(|known| {
         if let Some((was, id)) = known.get(folder)
             && *was == now
@@ -1046,14 +1046,14 @@ pub(crate) fn lock_file_number(hash: u64) -> u64 {
     hash % LOCK_FILES
 }
 
-/// Returns who the folder of the sidecar `side` is (`save::file_id`). Where its file system
+/// Returns who the folder of the sidecar `side` is (`save::disk_identity`). Where its file system
 /// makes up its inode numbers (`has_lasting_inodes`), that is the folder's real path, with its
 /// links resolved, as an `Err`. Returns `None` when the folder cannot be looked at.
 ///
 /// The type of the file system is found for the real path, because the identity follows links
 /// too. When it was found for the path as written, a link into a FAT card took the type of the
 /// folder that holds the link, and a sidecar on the card had a lock by inode and another by path.
-fn folder_id(side: &Path) -> Option<FileId> {
+fn folder_id(side: &Path) -> Option<DiskIdentity> {
     let folder = folder_of(side);
     folder_id_from(
         folder,
@@ -1064,11 +1064,11 @@ fn folder_id(side: &Path) -> Option<FileId> {
 }
 
 /// Returns `folder_id` of `folder`, whose metadata the caller looked up as `meta`.
-fn folder_id_from(folder: &Path, meta: &std::fs::Metadata) -> Option<FileId> {
+fn folder_id_from(folder: &Path, meta: &std::fs::Metadata) -> Option<DiskIdentity> {
     let real = crate::model::listing::real_dir(folder);
     let kind = crate::files::file_ops::file_system_type_or_test(&real);
     Some(match is_known_by_inode(kind.as_deref()) {
-        true => crate::images::save::file_id_from_metadata(folder, meta),
+        true => crate::images::save::disk_identity_from_metadata(folder, meta),
         false => Err(real),
     })
 }
@@ -1095,7 +1095,7 @@ fn is_known_by_inode(kind: Option<&str>) -> bool {
 /// sidecar's path. There a link to the folder takes the same lock, but each bind mount of it
 /// has a real path, and so a lock, of its own. A folder that could not be looked at is taken by
 /// the sidecar's path as written.
-pub(crate) fn sidecar_hash(side: &Path, folder: Option<&FileId>) -> u64 {
+pub(crate) fn sidecar_hash(side: &Path, folder: Option<&DiskIdentity>) -> u64 {
     use std::os::unix::ffi::OsStrExt;
     let name = side.file_name().unwrap_or_default().as_bytes();
     let bytes = match folder {
@@ -1363,7 +1363,7 @@ fn has_another_raw(
         false => {
             let identity = |p: &Path| {
                 let meta = crate::files::file_io::look_at(p).metadata().ok()?;
-                Some(crate::images::save::file_id_from_metadata(p, &meta))
+                Some(crate::images::save::disk_identity_from_metadata(p, &meta))
             };
             let own = identity(path);
             others.any(|other| identity(&other).is_some_and(|i| Some(i) != own))

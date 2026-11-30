@@ -465,7 +465,7 @@ pub(crate) fn find(
     // The same file reached twice, by a link to it, through a linked folder or through a bind
     // mount, would be its own "duplicate", and checked and trashed the only copy would go: each
     // file once. Hard links of one file are one file too, since trashing one frees nothing.
-    let ids = on_all_cores(&paths, progress, crate::images::save::file_id);
+    let ids = on_all_cores(&paths, progress, crate::images::save::disk_identity);
     let mut seen = std::collections::HashSet::new();
     let paths: Vec<PathBuf> = (paths.into_iter().zip(ids))
         .filter_map(|(path, id)| {

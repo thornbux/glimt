@@ -3,7 +3,7 @@
 
 use crate::files::external::{is_heif, is_video};
 use crate::files::file_io::Identity;
-use crate::images::save::FileId;
+use crate::images::save::DiskIdentity;
 use crate::support::threads::lock_even_if_poisoned;
 use crate::viewer::view::Failure;
 use crate::{images::raw, metadata::exif};
@@ -1575,29 +1575,29 @@ pub fn walk(dir: &Path, types: Types) -> impl Iterator<Item = Result<WalkedFolde
     walk_by(
         dir,
         types,
-        crate::images::save::file_id,
+        crate::images::save::disk_identity,
         |p| std::fs::canonicalize(p),
         list_folder,
     )
 }
 
-/// Walks the tree as `walk` does, with `file_id` telling the folders apart, `canonical`
+/// Walks the tree as `walk` does, with `disk_identity` telling the folders apart, `canonical`
 /// giving a link's real path and `list` reading a folder. A test can then give the ids that a
 /// file system without unique inodes has, a real path that cannot be worked out, and a file
 /// made while a folder is read.
 pub(crate) fn walk_by<Id, Real, List>(
     dir: &Path,
     types: Types,
-    file_id: Id,
+    disk_identity: Id,
     canonical: Real,
     list: List,
 ) -> impl Iterator<Item = Result<WalkedFolder, Unread>> + use<Id, Real, List>
 where
-    Id: Fn(&Path) -> Option<FileId>,
+    Id: Fn(&Path) -> Option<DiskIdentity>,
     Real: Fn(&Path) -> std::io::Result<PathBuf>,
     List: Fn(&Path, Types) -> std::io::Result<(Vec<PathBuf>, Vec<ListedName>)>,
 {
-    walk_by_from((dir, Path::new("")), types, file_id, canonical, list)
+    walk_by_from((dir, Path::new("")), types, disk_identity, canonical, list)
 }
 
 /// Walks the tree at `dir` as `walk_by` does, but only the folder `from` in it, a path relative
@@ -1608,20 +1608,20 @@ where
 pub(crate) fn walk_by_from<Id, Real, List>(
     (dir, from): (&Path, &Path),
     types: Types,
-    file_id: Id,
+    disk_identity: Id,
     canonical: Real,
     list: List,
 ) -> impl Iterator<Item = Result<WalkedFolder, Unread>> + use<Id, Real, List>
 where
-    Id: Fn(&Path) -> Option<FileId>,
+    Id: Fn(&Path) -> Option<DiskIdentity>,
     Real: Fn(&Path) -> std::io::Result<PathBuf>,
     List: Fn(&Path, Types) -> std::io::Result<(Vec<PathBuf>, Vec<ListedName>)>,
 {
     let start = from.to_path_buf();
     let (dir, mut todo) = (dir.to_path_buf(), vec![start.clone()]);
     let mut failed = false;
-    let mut seen: HashSet<FileId> = HashSet::new();
-    let folder_id = move |full: &Path| file_id(full).unwrap_or_else(|| Err(real_dir(full)));
+    let mut seen: HashSet<DiskIdentity> = HashSet::new();
+    let folder_id = move |full: &Path| disk_identity(full).unwrap_or_else(|| Err(real_dir(full)));
     let real = real_dir(&dir);
     std::iter::from_fn(move || {
         loop {
@@ -1859,7 +1859,7 @@ pub fn walk_tree(
     let walked = walk_by_from(
         (dir, from),
         types,
-        crate::images::save::file_id,
+        crate::images::save::disk_identity,
         canonical,
         list,
     );
@@ -2680,7 +2680,7 @@ mod tests {
         let walked = super::walk_by_from(
             (&dir, from),
             types,
-            crate::images::save::file_id,
+            crate::images::save::disk_identity,
             real,
             super::list_folder,
         );
@@ -2732,11 +2732,11 @@ mod tests {
             videos: true,
             hidden: false,
         };
-        let file_id =
-            |p: &std::path::Path| Some(crate::images::save::file_id_from_inode(p, (1, 0)));
+        let disk_identity =
+            |p: &std::path::Path| Some(crate::images::save::disk_identity_from_inode(p, (1, 0)));
         let real = |p: &std::path::Path| std::fs::canonicalize(p);
         let mut files: Vec<std::path::PathBuf> =
-            super::walk_by(&dir, types, file_id, real, super::list_folder)
+            super::walk_by(&dir, types, disk_identity, real, super::list_folder)
                 .map(Result::unwrap)
                 .flat_map(|(rel, _, files, _)| files.into_iter().map(move |f| rel.join(f.0)))
                 .collect();
@@ -2775,7 +2775,7 @@ mod tests {
                 false => super::list_folder(folder, types),
             };
             let found: Vec<_> =
-                super::walk_by(&dir, types, crate::images::save::file_id, real, list)
+                super::walk_by(&dir, types, crate::images::save::disk_identity, real, list)
                     .map(|w| w.map(|(rel, _, files, _)| (rel, files.len())))
                     .map(|w| w.map_err(|(path, e)| (path, e.kind())))
                     .collect();
@@ -2844,7 +2844,7 @@ mod tests {
             false => super::list_folder_counted(folder, types, &counted),
         };
         let real = |p: &std::path::Path| std::fs::canonicalize(p);
-        let walked = super::walk_by(&dir, types, crate::images::save::file_id, real, list);
+        let walked = super::walk_by(&dir, types, crate::images::save::disk_identity, real, list);
         assert_eq!(walked.count(), 4);
         assert_eq!(progress.folders_and_images(), (3, 3));
         // A folder whose reading fails after two images is taken back out with them.
@@ -2889,7 +2889,7 @@ mod tests {
         let files: Vec<std::path::PathBuf> = super::walk_by(
             &dir,
             types,
-            crate::images::save::file_id,
+            crate::images::save::disk_identity,
             real,
             super::list_folder,
         )
@@ -2954,7 +2954,7 @@ mod tests {
         };
         let real = |p: &std::path::Path| std::fs::canonicalize(p);
         for (rel, _, files, modified) in
-            super::walk_by(&dir, types, crate::images::save::file_id, real, list)
+            super::walk_by(&dir, types, crate::images::save::disk_identity, real, list)
                 .map(Result::unwrap)
         {
             assert!(files.is_empty());

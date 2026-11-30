@@ -165,9 +165,9 @@ const RETIRED_NAMES: &[&str] = &[
     "MAX_DECODE",              // MAX_DECODE_BYTES
     "MAX_ANIMATION",           // MAX_ANIMATION_BYTES
     "stem_and",                // stem_with_suffix
-    "file_key",                // file_id
-    "meta_key",                // file_id_from_metadata
-    "key_of",                  // file_id_from_inode
+    "file_key",                // disk_identity
+    "meta_key",                // disk_identity_from_metadata
+    "key_of",                  // disk_identity_from_inode
     "replace_holding_sidecar", // replace_with_sidecar_locked
     "like_srgb",               // is_like_srgb
     "worth_marking",           // should_mark_failed
@@ -270,7 +270,7 @@ const RETIRED_IN_FILE: &[(&str, &str)] = &[
     ("features/remote.rs", "unanswered"),   // timed_out
     ("features/tools.rs", "Running"),       // RunningTools
     ("features/tools.rs", "takes"),         // handles_name
-    ("files/backup.rs", "FileKey"),         // FileId
+    ("files/backup.rs", "FileKey"),         // DiskIdentity
     ("files/config.rs", "LOCKED"),          // SETTINGS_LOCKED
     ("files/config.rs", "SAVED"),           // LAST_SAVED_TEXT
     ("files/config.rs", "pos"),             // position
@@ -337,7 +337,7 @@ const RETIRED_IN_FILE: &[(&str, &str)] = &[
     ("images/decode.rs", "heif"),           // decode_heif
     ("images/decode.rs", "open_file"),      // open_regular_with_metadata
     ("images/decode.rs", "survive"),        // catch_panic_as_error
-    ("images/save.rs", "FileKey"),          // FileId
+    ("images/save.rs", "FileKey"),          // DiskIdentity
     ("images/save.rs", "Held"),             // SidecarLock
     ("images/save.rs", "Kind"),             // Encoding
     ("images/save.rs", "LIMIT"),            // PROGRAM_TIME_LIMIT
@@ -420,7 +420,7 @@ const RETIRED_IN_FILE: &[(&str, &str)] = &[
     ("model/list.rs", "shows"),             // shows_file
     ("model/list.rs", "slots"),             // loaded_images
     ("model/list.rs", "transparent"),       // has_transparency
-    ("model/listing.rs", "FileKey"),        // FileId
+    ("model/listing.rs", "FileKey"),        // DiskIdentity
     ("model/search.rs", "caught"),          // catch_panic
     ("model/search.rs", "settle"),          // repair_cut_short, run_background_until
     ("model/search.rs", "stopped"),         // is_stopped, tell_background_stopped
@@ -1562,7 +1562,7 @@ const ALLOWED_RAW_CALLS: &[(&str, &str, &str)] = &[
     ),
     (
         "images/save.rs",
-        "file_id_from_metadata",
+        "disk_identity_from_metadata",
         "the one place an inode tells files apart",
     ),
     (
@@ -1595,7 +1595,7 @@ const ALLOWED_RAW_CALLS: &[(&str, &str, &str)] = &[
     (
         "metadata/marks.rs",
         "file_stamp",
-        "never tells two files apart, which is save::file_id's",
+        "never tells two files apart, which is save::disk_identity's",
     ),
     (
         "metadata/marks.rs",

@@ -3,7 +3,7 @@
 
 use crate::files::config::xdg_dir;
 use crate::files::file_io::{is_surely_dir, is_surely_gone};
-use crate::images::save::{FileId, file_id};
+use crate::images::save::{DiskIdentity, disk_identity};
 use crate::support::format::{count, escaped_name, local_time};
 use crate::support::lang::tr;
 use std::path::{Path, PathBuf};
@@ -32,7 +32,7 @@ pub fn own_folders() -> Vec<(&'static str, PathBuf)> {
 /// so are the files and folders directly in `from` named in `leave_out`, which are not looked at.
 pub fn copy_tree(from: &Path, to: &Path, leave_out: &[&str]) -> std::io::Result<usize> {
     std::fs::create_dir_all(to)?;
-    let mut above = Vec::from_iter(file_id(from));
+    let mut above = Vec::from_iter(disk_identity(from));
     let copied = copy_into(from, to, &ids_above(to), &mut above, leave_out)?;
     // The name of `to` itself is on disk too.
     crate::files::file_io::sync_folder_of(to)?;
@@ -41,12 +41,12 @@ pub fn copy_tree(from: &Path, to: &Path, leave_out: &[&str]) -> std::io::Result<
 
 /// Copies what is in `from` to `to`, made, but not the names in `leave_out`. `target` holds the
 /// folders the copy goes into, and `above` the folders being copied that hold `from`, by
-/// `file_id`.
+/// `disk_identity`.
 fn copy_into(
     from: &Path,
     to: &Path,
-    target: &[FileId],
-    above: &mut Vec<FileId>,
+    target: &[DiskIdentity],
+    above: &mut Vec<DiskIdentity>,
     leave_out: &[&str],
 ) -> std::io::Result<usize> {
     std::fs::create_dir_all(to)?;
@@ -70,7 +70,7 @@ fn copy_into(
             Ok(meta) => meta,
         };
         if meta.is_dir() {
-            let Some(id) = file_id(&source) else {
+            let Some(id) = disk_identity(&source) else {
                 continue;
             };
             // A link to a folder that holds the backup would copy the backup into itself.
@@ -128,7 +128,7 @@ pub(crate) fn back_up_to(
     }
     // Inside one of the folders it copies, the backup would copy itself until paths are too long.
     let target = ids_above(dir);
-    let inside_own = |d: &Path| file_id(d).is_some_and(|id| target.contains(&id));
+    let inside_own = |d: &Path| disk_identity(d).is_some_and(|id| target.contains(&id));
     if let Some((_, inside)) = own.iter().find(|(_, d)| inside_own(d)) {
         return Err(crate::tf!(
             "A backup cannot go inside {folder}, which it copies",
@@ -199,13 +199,13 @@ fn new_backup_folder(dir: &Path, date: &str) -> std::io::Result<PathBuf> {
     unreachable!("a backup folder is found before the numbers run out")
 }
 
-/// Returns the folders that hold `path`, itself among them, by `file_id`: those above it
+/// Returns the folders that hold `path`, itself among them, by `disk_identity`: those above it
 /// as it is written, and those above the place it really is when a link leads there.
-fn ids_above(path: &Path) -> Vec<FileId> {
+fn ids_above(path: &Path) -> Vec<DiskIdentity> {
     let written = std::path::absolute(path).unwrap_or_else(|_| path.to_owned());
     let real = path.canonicalize().unwrap_or_else(|_| written.clone());
     (written.ancestors().chain(real.ancestors()))
-        .filter_map(file_id)
+        .filter_map(disk_identity)
         .collect()
 }
 

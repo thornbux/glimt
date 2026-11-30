@@ -10130,10 +10130,11 @@ mod tests {
     /// inodes 0 were equal, so any file there was taken for the moved one and moved back.
     #[test]
     fn undo_of_a_move_tells_files_without_inodes_apart() {
-        // `fingerprint` gives no device and inode where `save::file_id_from_metadata` gives a path
-        // for inode 0.
+        // `fingerprint` gives no device and inode where `save::disk_identity_from_metadata` gives
+        // a path for inode 0.
         assert!(
-            crate::images::save::file_id_from_inode(std::path::Path::new("/a"), (1, 0)).is_err()
+            crate::images::save::disk_identity_from_inode(std::path::Path::new("/a"), (1, 0))
+                .is_err()
         );
         let (moved, other) = ((None, 1, (5, 0)), (None, 7, (9, 0)));
         assert!(
