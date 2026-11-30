@@ -308,8 +308,9 @@ impl crate::App {
     }
 
     /// Selects the files at `places` and nothing else, and tells what follows the selection
-    /// (`selection_changed`). This is the one way a whole selection is set, so no writer can
-    /// leave out the title, the range's end or the size in the status bar.
+    /// (`selection_changed`). This is the one way the window sets a whole selection, so no
+    /// writer can leave out the title, the range's end or the size in the status bar. A new list
+    /// carries its own (`List::replacing`), and `replace_list` tells what follows it.
     pub(crate) fn set_selection(
         &mut self,
         ctx: &egui::Context,

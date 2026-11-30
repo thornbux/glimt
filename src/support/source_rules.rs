@@ -213,7 +213,7 @@ const RETIRED_NAMES: &[&str] = &[
     "is_unlocked",       // open_if_unlocked
     "background_paths",  // held_back_files
     "renamed_in_place",  // note_names_changed
-    "places_changed",    // forget_places
+    "places_changed",    // List::remove
     "keep_full_only",    // keep_full_resolution_only
     "forget_decoded",    // forget_loaded_images
     "request_exif",      // request_and_take_exif

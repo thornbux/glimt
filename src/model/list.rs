@@ -937,7 +937,8 @@ pub(crate) type FileRow = (usize, Option<usize>);
 /// the rows, which ends when every file is found.
 fn places_in(rows: &Rows, wanted: &[Option<(&OsString, Identity)>]) -> Vec<Option<usize>> {
     let mut found = vec![None; wanted.len()];
-    // The first file wanted of each name, and for each file the next one of the same name.
+    // `first` holds the first file wanted of each name, and `next_of_name` holds for each file
+    // the next one of the same name.
     let mut first: HashMap<&OsString, usize> = HashMap::with_capacity(wanted.len());
     let mut next_of_name: Vec<Option<usize>> = vec![None; wanted.len()];
     for (j, (name, _)) in (wanted.iter().enumerate().rev()).filter_map(|(j, w)| Some((j, (*w)?))) {

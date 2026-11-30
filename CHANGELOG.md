@@ -18,7 +18,8 @@ and versions follow [Semantic Versioning](https://semver.org/).
   is: in silence while other files asked about are still there, and with "The files asked about
   are no longer in the list: nothing was done" when none is. Before, it was found by its name:
   Delete and Rename then left that other file alone as changed and said so, and New Collection
-  took it in.
+  took it in. In the same way, a click on a row of Check Images whose name another file has taken
+  since the check shows nothing, where it showed that other file.
 
 ### Fixed
 
