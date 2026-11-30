@@ -2159,9 +2159,10 @@ fi
 
 section "the usual operations on an rclone mount and on an sftp:// folder Glimt mounts with gio"
 # Network and cloud folders through FUSE (#30). rclone with its local backend has neither
-# RENAME_NOREPLACE nor hard links, so a rename there is the fallback that looks first. gvfsd-fuse,
-# where Glimt's own smb:// and sftp:// folders are, has RENAME_NOREPLACE but no hard links. Both
-# need /dev/fuse, which run.sh gives this part with --privileged.
+# RENAME_NOREPLACE nor hard links, so a file renamed there is copied to its new name, made new
+# there, and its old name unlinked (#326). gvfsd-fuse, where Glimt's own smb:// and sftp://
+# folders are, has RENAME_NOREPLACE but no hard links. Both need /dev/fuse, which run.sh gives
+# this part with --privileged.
 fuse=yes
 # on_mount NAME DIR [START LOCAL]: Rename, stars, a keyword, Move and its Undo, the trash, and
 # Rename Many in DIR, which START (default DIR) opens. The pictures are made in LOCAL
@@ -2208,6 +2209,17 @@ if ! grep -q " /tmp/rclone fuse.rclone " /proc/mounts; then
     fail "no rclone mount: run.sh's containers need --privileged for /dev/fuse"
 else
     on_mount rclone /tmp/rclone/photos
+    # A Move from another disk into the mount is a copy and an unlink. rclone, with its default
+    # --vfs-cache-mode off, uploads a file at its close and may refuse to read it while its
+    # writer is open, so the copy is closed before it takes its name, and the source is unlinked
+    # only once that name holds the whole copy.
+    l=/tmp/rclone-local; mkdir -p $l; convert -size 64x64 xc:blue $l/m.jpg
+    cp $l/m.jpg /tmp/rclone-m.jpg
+    start $l; until_current $l/m.jpg 30
+    answer /tmp/rclone/photos; key ctrl+m; until_gone $l/m.jpg 20
+    quit
+    expect "rclone: a Move from another disk, whole on the server and gone here" \
+        "$(cmp -s /tmp/rclone-m.jpg /tmp/rclone-back/photos/m.jpg && echo whole) $(ls $l)" "whole "
     fusermount3 -uz /tmp/rclone
 fi
 # gio needs a session bus. gvfsd-fuse, which the bus starts, mounts under this XDG_RUNTIME_DIR.

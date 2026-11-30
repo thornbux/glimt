@@ -1474,6 +1474,35 @@ pub(crate) struct SeenThere(());
 /// The proof that a look failed otherwise than with NotFound, made only by `Look::of`.
 pub(crate) struct SeenCannotTell(());
 
+/// A copy that `copy_into` wrote and closed: the fingerprint of the file copied as it was when
+/// it was opened, and the number of bytes written. The fingerprint, which the look before the
+/// source's unlink needs (`still_the_file_copied`), comes out only through `whole_at`. So no
+/// copy is counted on before its writer is closed and its name has been looked at.
+#[must_use = "a copy is counted on only once whole_at has looked at its name"]
+struct CopyWritten {
+    at_open: FileFingerprint,
+    written: u64,
+}
+
+impl CopyWritten {
+    /// Looks whether the name `name`, where the copy is now, holds all of it: a regular file of
+    /// the size written. The standard library drops the error of a close. On a mount that sends
+    /// a file at its close (rclone with its default --vfs-cache-mode off, MTP), where a sync
+    /// does nothing, an upload that failed shows only at this look. Returns the fingerprint of
+    /// the file copied as it was when it was opened. Returns EIO, as a sync that failed does,
+    /// when the name is gone or holds another size, and the look's own error when the look
+    /// failed. Nothing is removed then, so the source keeps its name and the copy stays.
+    fn whole_at(self, name: &Path) -> std::io::Result<FileFingerprint> {
+        match look_at(name) {
+            Look::There(meta, _) if meta.is_file() && meta.len() == self.written => {
+                Ok(self.at_open)
+            }
+            Look::There(..) | Look::Gone(_) => Err(std::io::Error::from_raw_os_error(libc::EIO)),
+            Look::CannotTell(e, _) => Err(e),
+        }
+    }
+}
+
 /// Returns whether nothing is at `path`: the system said that the name is not there (NotFound).
 /// Any other failed look, such as a share that dropped for a moment, an error of the disk or no
 /// permission, says nothing, so the name counts as there. A step that removes, renames over or
@@ -1718,10 +1747,12 @@ pub(crate) fn rename_never_over(from: Checked<'_>, to: &Path) -> Result<Renamed,
 /// where the file system has neither RENAME_NOREPLACE nor hard links (rclone, s3fs, MTP), never
 /// over a file there. The file is copied to `to`, made new there with create_new, as a move to
 /// another disk copies it (`copy_into`), so a file that another program puts at `to` meanwhile
-/// makes the name taken and is not written over (#326). The copy is on disk with its folder, and
-/// `from` is looked at for the file copied (`still_the_file_copied`), before `from` is unlinked.
-/// A copy that fails is taken away from `to`. A link is not renamed, as its copy would be the
-/// file it points to: it is refused as on a file system that cannot rename it.
+/// makes the name taken and is not written over (#326). Before `from` is unlinked, the copy is
+/// closed and `to` is looked at for all of it (`CopyWritten::whole_at`), the copy is on disk with
+/// its folder, and `from` is looked at for the file copied (`still_the_file_copied`). A copy
+/// that fails is taken away from `to`, and one that `to` does not hold whole keeps both names.
+/// A link is not renamed, as its copy would be the file it points to: it is refused as on a
+/// file system that cannot rename it.
 // shortcut: another computer that writes the same name in the same cloud folder in the same
 // moment is not chased, as the mount's cache may not show it; a kill during the copy leaves the
 // file whole at its old name and a part at the new one, which the next action at that name finds
@@ -1735,14 +1766,11 @@ fn rename_by_copy(from: &Path, to: &Path, kind: std::fs::FileType) -> std::io::R
     }
     #[cfg(test)]
     crate::support::test_support::simulated_share_before_step(from);
-    let at_open = {
-        let mut out = create_copy_at(to)?;
-        copy_into(from, &mut out, Transfer::Move, &|| false)
-    };
-    if at_open.is_err() {
+    let copied = copy_into(from, create_copy_at(to)?, Transfer::Move, &|| false);
+    if copied.is_err() {
         remove_copy_made(to);
     }
-    let at_open = at_open?;
+    let at_open = copied?.whole_at(to)?;
     sync_folder_of(to)?;
     still_the_file_copied(from, to, at_open)?;
     unlink_linked(from, to)
@@ -2510,16 +2538,20 @@ pub(crate) fn put_file_until_stopped(
         // pulled out leaves the part under this hidden name, and nothing removes it later; a
         // sweep of .glimt-tmp-* at the next start if those are ever seen in numbers.
         let part = tmp_path(to);
-        let mut out = create_copy_at(&part)?;
-        let copied = copy_into(from, &mut out, transfer, is_stopped).and_then(|at_open| {
+        // The part's writer is closed before the part takes its name, as a mount that sends a
+        // file at its close (rclone, MTP) may not let it be read or renamed whole before then.
+        let copied = copy_into(from, create_copy_at(&part)?, transfer, is_stopped);
+        let copied = copied.and_then(|copied| {
             let part = Checked::own(&part);
             // The copy's new name, handed on as the copy's own `Renamed`.
             let renamed = rename_never_over(part, to).map_err(StepError::into_io_error);
-            renamed.map(|Renamed(())| at_open)
+            renamed.map(|Renamed(())| copied)
         });
         // A copy that took its name has no part left to remove.
         remove_copy_made(&part);
-        copied
+        // The size is that written from `from`, so a part that its own close did not send whole
+        // is found here too.
+        copied?.whole_at(to)
     };
     if transfer == Transfer::Copy {
         return copy()
@@ -2568,13 +2600,14 @@ fn create_copy_at(name: &Path) -> std::io::Result<std::fs::File> {
 /// Copies the file at `from` into `out`, a copy that `create_copy_at` made new, and stops inside
 /// a large file when `is_stopped` says so. The copy gets the mode and time of the file opened,
 /// its extended attributes (with its ACL for a move, as mv keeps it), and is put on disk.
-/// Returns the fingerprint of the file at `from` as it was when it was opened.
+/// `out` is closed when this returns, as it is taken whole. Returns the copy written, whose
+/// name its caller looks at before it counts on the copy (`CopyWritten::whole_at`).
 fn copy_into(
     from: &Path,
-    out: &mut std::fs::File,
+    mut out: std::fs::File,
     transfer: Transfer,
     is_stopped: &dyn Fn() -> bool,
-) -> std::io::Result<FileFingerprint> {
+) -> std::io::Result<CopyWritten> {
     use std::os::unix::fs::{MetadataExt, PermissionsExt};
     // Its time kept, as mv does (sorting by date), and on disk before it takes its name.
     let mut f = crate::images::decode::open_regular(from)?;
@@ -2588,7 +2621,7 @@ fn copy_into(
     }
     let meta = look_at_open(&f).metadata()?;
     let at_open = fingerprint_from(from, &meta);
-    copy_until_stopped(&mut f, out, is_stopped)?;
+    let written = copy_until_stopped(&mut f, &mut out, is_stopped)?;
     // Its read, write and run bits, as cp gives them: not set-user-ID, set-group-ID or sticky,
     // which a copy owned by this user would carry for its owner.
     let mode = std::fs::Permissions::from_mode(meta.mode() & 0o777);
@@ -2598,8 +2631,14 @@ fn copy_into(
     #[allow(clippy::disallowed_methods)] // the copy's time, as mv keeps it
     out.set_modified(meta.modified()?)?;
     // A copy leaves the ACL, as cp does without -p, and a move keeps it, as mv does.
-    copy_extended_attributes(from, out, transfer == Transfer::Move);
-    out.sync_all().map(|()| at_open)
+    copy_extended_attributes(from, &out, transfer == Transfer::Move);
+    out.sync_all()?;
+    drop(out);
+    // A copy closed is a step from `from` for a test's simulated share, whose rules can then
+    // fail the looks at the copy's name, as a mount whose upload at the close failed.
+    #[cfg(test)]
+    crate::support::test_support::simulated_share_after_step(from, &Ok(()));
+    Ok(CopyWritten { at_open, written })
 }
 
 /// Removes the copy at `name` that `create_copy_at` made new a moment before, when the copy
@@ -2638,14 +2677,16 @@ fn still_the_file_copied(from: &Path, to: &Path, at_open: FileFingerprint) -> st
 
 /// Copies all of `from` to `to` in parts, and stops before the next part when `is_stopped`
 /// says so. Each part is an `io::copy`, which the kernel does without passing the bytes
-/// through Glimt where it can. Returns `Interrupted` when stopped.
+/// through Glimt where it can. Returns the number of bytes copied, and `Interrupted` when
+/// stopped.
 fn copy_until_stopped(
     from: &mut std::fs::File,
     to: &mut std::fs::File,
     is_stopped: &dyn Fn() -> bool,
-) -> std::io::Result<()> {
+) -> std::io::Result<u64> {
     // Small in the tests, so that a stop inside a file needs no file of many megabytes.
     const PART: u64 = if cfg!(test) { 4 << 10 } else { 8 << 20 };
+    let mut copied = 0;
     loop {
         if is_stopped() {
             let stopped = StoppedByTheUser;
@@ -2654,8 +2695,9 @@ fn copy_until_stopped(
                 stopped,
             ));
         }
-        if crate::images::decode::copy_limited(from, to, PART)? == 0 {
-            return Ok(());
+        match crate::images::decode::copy_limited(from, to, PART)? {
+            0 => return Ok(copied),
+            part => copied += part,
         }
     }
 }
@@ -5323,6 +5365,50 @@ mod tests {
         assert_eq!(text(&free), "a");
         assert_eq!(meta.permissions().mode() & 0o777, 0o640);
         assert_eq!(meta.modified().unwrap(), time);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// A rename by a copy, and a move to another disk, unlink the old name only once a look at
+    /// the new one, after the copy's writer is closed, finds a file of the size written. A look
+    /// that fails there, as on a mount whose upload at the close failed, keeps both names, and
+    /// the failure may have been done, as after a failed sync. A name gone or of another size
+    /// is no whole copy either. Before, the close's answer was dropped and the new name was not
+    /// looked at, so the old name was unlinked.
+    /// Risk: a photo moved onto rclone or a phone is lost when its upload fails at the close.
+    #[test]
+    fn a_copy_is_counted_on_only_once_its_name_holds_it_whole() {
+        let dir =
+            std::env::temp_dir().join(format!("glimt-test-copy-whole-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let (a, b, c, d) = (dir.join("a"), dir.join("b"), dir.join("c"), dir.join("d"));
+        std::fs::write(&a, "a").unwrap();
+        std::fs::write(&c, "c").unwrap();
+        let text = |p: &std::path::Path| std::fs::read_to_string(p).unwrap();
+        let share = crate::support::test_support::SimulatedShare::over(&dir);
+        share.renames_only_by_copy();
+        share.fails_after_step(&a, &[&b], libc::EIO);
+        let renamed = super::rename_never_over(super::Checked::in_a_test(&a), &b);
+        assert_eq!((text(&a), text(&b)), ("a".into(), "a".into()));
+        assert!(renamed.unwrap_err().may_have_been_done());
+        drop(share);
+        // A move to another disk, into a folder that renames as usual: the copy's name is
+        // looked at after the part took it.
+        let share = crate::support::test_support::SimulatedShare::over(&dir);
+        share.fails_after_step(&c, &[&d], libc::EIO);
+        super::MOVES_CROSS_DEVICES.set(true);
+        let moved = super::put_file(super::Checked::in_a_test(&c), &d, super::Transfer::Move);
+        super::MOVES_CROSS_DEVICES.set(false);
+        assert_eq!((text(&c), text(&d)), ("c".into(), "c".into()));
+        assert!(moved.unwrap_err().may_have_been_done());
+        drop(share);
+        let written = |written| super::CopyWritten {
+            at_open: (None, 0, (0, 0)),
+            written,
+        };
+        assert!(written(1).whole_at(&a).is_ok());
+        assert!(written(2).whole_at(&a).is_err());
+        assert!(written(1).whole_at(&dir.join("gone")).is_err());
         std::fs::remove_dir_all(dir).unwrap();
     }
 

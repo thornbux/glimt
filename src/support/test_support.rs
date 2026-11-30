@@ -121,7 +121,8 @@ impl SimulatedShare {
 
     /// Makes the looks at the names `names` fail with the error number `errno` from the moment a
     /// step from the name `step` was done (`simulated_share_after_step`), as on a share that
-    /// drops right after the step.
+    /// drops right after the step. A copy of `step` closed counts as such a step, so that the
+    /// looks at the copy's name can fail as on a mount whose upload at the close failed.
     pub(crate) fn fails_after_step(
         &self,
         step: &std::path::Path,
