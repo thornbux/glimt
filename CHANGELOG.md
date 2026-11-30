@@ -43,6 +43,13 @@ and versions follow [Semantic Versioning](https://semver.org/).
   Before, the edit was saved unchecked, into the sidecar of that other file. Where the listing
   knows the file by no inode (a FAT card) or has not checked the entries of a collection or saved
   file list yet, the edit is saved as before.
+- Export Frames and Save This Frame look whether the image is still the one shown after each
+  frame is read, before it is saved, and stop with "Could not save the frames: NAME: the file was
+  changed meanwhile" when another file has taken its name. Before, they looked only before the
+  frames were read, so the frames of a file put at the name in that moment were saved. Save As
+  and Crop read the image's sidecar, and the metadata of an image too large to be read whole,
+  before they look, so a copy no longer takes them from another photo put at the name right
+  after the look.
 
 ## [0.112.0] - 2026-11-30
 
