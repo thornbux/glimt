@@ -3985,7 +3985,10 @@ pub fn write_beside_without_sync(
     write_beside_without_sync_for(Readers::AsUsual, tmp, path, write, give_name)
 }
 
-/// `write_beside_without_sync`, with the temporary file made for `readers`.
+/// `write_beside_without_sync`, with the temporary file made for `readers`. The temporary file
+/// takes its name only once its writer is closed and a look finds all that was written at `tmp`
+/// (`holds_all_written`), so that no file cut short at its close, as on a mount that sends a
+/// file then (rclone, MTP), is renamed or copied into its place.
 fn write_beside_without_sync_for(
     readers: Readers,
     tmp: &Path,
@@ -3993,8 +3996,14 @@ fn write_beside_without_sync_for(
     write: impl FnOnce(&mut std::fs::File) -> std::io::Result<()>,
     give_name: impl FnOnce(&Path) -> std::io::Result<()>,
 ) -> std::io::Result<()> {
-    let written = create_temp_beside(readers, tmp, path).and_then(|mut f| write(&mut f));
-    let result = written.and_then(|_| give_name(tmp));
+    // The size written, as the open file has it, also where the writer moved back to fill in a
+    // header. The writer is closed at the end of the closure.
+    let written = create_temp_beside(readers, tmp, path).and_then(|mut f| {
+        write(&mut f)?;
+        look_at_open(&f).metadata().map(|meta| meta.len())
+    });
+    let written = written.and_then(|size| holds_all_written(tmp, size));
+    let result = written.and_then(|()| give_name(tmp));
     // A rename that may have been done is no reason to remove `tmp`. On cifs, a rename over a
     // file it refuses deletes that file and tries again, and when that try loses its answer,
     // `tmp` may be the last copy of the file. Only the rename itself says so, by the error's
@@ -5649,6 +5658,36 @@ mod tests {
         let e = moved.unwrap_err().to_string();
         assert!(e.contains("under both names"), "{e}");
         assert_eq!(std::fs::read_to_string(&a).unwrap(), "the new version");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// A file written beside its name takes the name only once a look finds its temporary file,
+    /// closed, whole. A look that fails there, as on a mount whose upload at the close failed,
+    /// leaves the name as it was and removes the temporary file. Before, the temporary file was
+    /// given its name without a look, whole or cut short.
+    /// Risk: a sidecar cut short at its close on rclone or a phone takes its photo's name.
+    #[test]
+    fn a_file_written_beside_takes_its_name_only_whole() {
+        use std::io::Write;
+        let dir =
+            std::env::temp_dir().join(format!("glimt-test-temp-whole-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let (tmp, path) = (dir.join("tmp"), dir.join("a.jpg.xmp"));
+        let share = crate::support::test_support::SimulatedShare::over(&dir);
+        share.fails(&tmp, libc::EIO);
+        // A rename that does not look at the temporary file itself, as on such a mount.
+        let written = super::write_beside(
+            super::Readers::AsUsual,
+            &tmp,
+            &path,
+            |f| f.write_all(b"x"),
+            |tmp| std::fs::rename(tmp, &path),
+        );
+        assert!(written.is_err());
+        assert!(super::is_surely_gone(&path));
+        drop(share);
+        assert!(super::is_surely_gone(&tmp));
         std::fs::remove_dir_all(dir).unwrap();
     }
 
