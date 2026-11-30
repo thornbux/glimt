@@ -3067,7 +3067,8 @@ impl crate::App {
     /// shown now, has no entries to check, and waits for no later list (#263). An entry that the
     /// checked list no longer has, such as a folder, is left out and told. One it has is sent
     /// with the identity the listing gave it, which the write's thread checks
-    /// (`ListedFile::check`).
+    /// (`ListedFile::check`). An edit known by the identity its read looked up is left out and
+    /// told too when the listing found another file at its name (`ListedFile::settled_on`).
     fn send_sidecar_writes_waiting_for_the_list(&mut self, ctx: &egui::Context) {
         if self.file_operations.renaming.is_some() {
             return;
@@ -3091,9 +3092,11 @@ impl crate::App {
                 .enumerate()
             {
                 let name = file.path().strip_prefix(self.folder.dir()).ok();
-                match (is_entry, name.and_then(|n| places.get(n.as_os_str()))) {
+                let found_at = name.and_then(|n| places.get(n.as_os_str()));
+                let settled = found_at.and_then(|&i| file.settled_on(self.list.listed_identity(i)));
+                match (is_entry, settled) {
                     (false, _) => files.push((file.clone(), k)),
-                    (true, Some(&i)) => files.push((self.listed_file(i), k)),
+                    (true, Some(settled)) => files.push((settled, k)),
                     (true, None) => left_out += 1,
                 }
             }
@@ -5183,6 +5186,47 @@ mod tests {
         }));
         assert!(std::fs::symlink_metadata(edited(&dir.join("a.png"))).is_ok());
         assert!(std::fs::symlink_metadata(edited(&dir.join("sub"))).is_err());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// An edit read from a collection's entry before its listing is written only on the file its
+    /// read found. Risk (#332): another program put a file at the name between the panel's read
+    /// and the listing, the edit took the listing's identity of that file, and its keyword went
+    /// into that file's sidecar.
+    #[test]
+    fn a_waiting_edit_keeps_the_identity_its_read_found() {
+        use crate::files::file_io::{IdentityRead, ListedFile, identity_of};
+        let dir = contract_folder("sidecar-settled-read");
+        let a = dir.join("a.png");
+        let read = IdentityRead::in_a_test(identity_of(&a));
+        // The photo read keeps its inode under another name, so the file put at its name
+        // surely has another one.
+        std::fs::rename(&a, dir.join("kept.png")).unwrap();
+        image::RgbImage::new(4, 4).save(&a).unwrap();
+        std::fs::write(dir.join("show.m3u"), "a.png\n").unwrap();
+        let (mut app, ctx) = app_on(&dir);
+        crate::support::test_support::open_now(&mut app, &ctx, dir.join("show.m3u"));
+        assert!(app.list.has_unchecked_entries());
+        // The entry as the collection names it, by its real path.
+        let entry = app.path(0);
+        assert_eq!(entry.file_name(), a.file_name());
+        let file = ListedFile::read_for_an_edit(entry.clone(), &read, app.folder.list_is_old());
+        let edited = |p: &std::path::Path| PathBuf::from(format!("{}.edited", p.display()));
+        app.write_sidecars(
+            &ctx,
+            "Keywords",
+            vec![(file, ())],
+            move |p, ()| {
+                std::fs::write(edited(p), "")
+                    .map_err(|e| crate::support::format::ShownText::of_error(&e))
+            },
+            |_, _| None,
+        );
+        assert!(run_background_until(&mut app, &ctx, |app| {
+            !app.list.has_unchecked_entries() && !app.file_operations.is_writing_sidecars()
+        }));
+        assert!(std::fs::symlink_metadata(edited(&entry)).is_err());
+        assert_eq!(app.window.failed_writes_told(), 1);
         std::fs::remove_dir_all(dir).unwrap();
     }
 

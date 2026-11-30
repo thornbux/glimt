@@ -471,6 +471,22 @@ impl ListedFile {
         }
     }
 
+    /// This file as the listing that checked its list found it at its name, known there by
+    /// `listed`, which only the list makes. It takes the listing's identity, as the file of a
+    /// checked list does, also where the listing knows it by none. Returns `None` when the
+    /// file was known by an identity of its own (the one the info panel's read looked up) and
+    /// the listing found another file at the name: a write of what was read of the one would
+    /// else land on the other (#332).
+    pub(crate) fn settled_on(&self, listed: crate::model::list::ListedIdentity) -> Option<Self> {
+        match self.listed_as {
+            ListedAs::Listed(own) if is_another_file(own, listed.identity()) => None,
+            ListedAs::Listed(_) | ListedAs::UncheckedEntry => Some(ListedFile {
+                listed_as: ListedAs::Listed(listed.identity()),
+                ..self.clone()
+            }),
+        }
+    }
+
     /// This file at its new place `path` after a rename, with what the list knew of it kept.
     pub(crate) fn moved_to(&self, path: PathBuf) -> Self {
         ListedFile {
