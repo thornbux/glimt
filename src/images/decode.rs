@@ -1467,7 +1467,7 @@ fn load_unturned<'a>(
         Err(e) if has_ext(path, crate::model::listing::TIFF_LIKE) => {
             return tiff_page(file, 0)
                 .map(|(img, icc)| (img, icc, upright, None))
-                .map_err(|_| e);
+                .map_err(|page| failure_of_a_fallback(e, page));
         }
         Err(e) if format == Some(image::ImageFormat::Bmp) => return Err(bmp_failure(file, e)),
         dec => dec?,
@@ -1497,6 +1497,8 @@ fn load_unturned<'a>(
 /// header claims a side over 65,535 pixels. The crate refuses such a BMP by a limit of its own,
 /// whose kind it keeps private, though the BMP may be a good image, such as a long strip. So
 /// the sides in the header tell it, never the crate's words, which Glimt 0.111 read.
+// shortcut: the image crate's own limit of 65,535 pixels a side is written here again; when an
+// update of image changes its BMP limit, change it here too.
 fn bmp_failure<'a>(file: impl ImageBytes<'a>, e: DecodeError) -> DecodeError {
     let head = match file.first_bytes(26) {
         Ok(head) => head,
@@ -1517,6 +1519,17 @@ fn bmp_failure<'a>(file: impl ImageBytes<'a>, e: DecodeError) -> DecodeError {
     match is_over_its_limit {
         true => DecodeError::new(DecodeFailure::TooLarge, e.cause),
         false => e,
+    }
+}
+
+/// Returns the failure to tell when the image crate refused a file with `first` and the decoder
+/// tried after it failed with `fallback`. The image crate's failure says what is wrong with the
+/// file, unless the fallback's read of the file failed. Such a read says nothing about the file,
+/// so a share that dropped while the fallback read it does not make a good file count as broken.
+fn failure_of_a_fallback(first: DecodeError, fallback: DecodeError) -> DecodeError {
+    match fallback.why == DecodeFailure::NotOfTheFile {
+        true => fallback,
+        false => first,
     }
 }
 
@@ -2704,7 +2717,7 @@ mod tests {
     /// A damaged TIFF or ICO is refused or shown as far as it goes, and the header of a damaged
     /// BMP is read for its sides, never a panic.
     #[test]
-    fn survives_broken_tiffs() {
+    fn survives_broken_tiffs_icos_and_bmps() {
         use super::DecodeFailure::OfTheFile;
         use crate::support::format::ShownText;
         let dir = std::env::temp_dir().join(format!("glimt-test-btiff-{}", std::process::id()));
@@ -3526,6 +3539,27 @@ mod tests {
         let error = super::check_decodes(&file).unwrap_err();
         std::fs::remove_file(&file).unwrap();
         assert_eq!(error.why, super::DecodeFailure::TooLarge, "{}", error.cause);
+    }
+
+    /// A fallback decoder whose read of the file failed tells that failure, as it says nothing
+    /// about the file, and otherwise the image crate's own failure tells. Risk: a good grey TIFF
+    /// that the tiff crate reads on a share that drops is listed as broken.
+    #[test]
+    fn a_fallback_whose_read_failed_says_nothing_about_the_file() {
+        use super::{DecodeError, DecodeFailure};
+        use crate::support::format::ShownText;
+        let refused = || DecodeError::new(DecodeFailure::OfTheFile, ShownText::untranslated("a"));
+        let not_read =
+            || DecodeError::new(DecodeFailure::NotOfTheFile, ShownText::untranslated("b"));
+        let bad_page = || DecodeError::new(DecodeFailure::OfTheFile, ShownText::untranslated("c"));
+        assert_eq!(
+            super::failure_of_a_fallback(refused(), not_read()),
+            not_read()
+        );
+        assert_eq!(
+            super::failure_of_a_fallback(refused(), bad_page()),
+            refused()
+        );
     }
 
     /// A file whose look failed, as on a share that dropped for a moment, fails to decode with
