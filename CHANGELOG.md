@@ -13,12 +13,13 @@ and versions follow [Semantic Versioning](https://semver.org/).
   not by its words, so a translated cause changes nothing in what they do with the file.
 - Check Images lists a picture that the image, TIFF or JPEG XL reader refuses by its own memory
   limit as one that could not be checked, as it lists one larger than Glimt decodes, and no
-  longer as broken. So does a grey TIFF that Glimt reads with the TIFF reader alone (floats,
-  signed values, 2 or 4 bits) when it is larger than Glimt decodes, or when its read failed, as
-  on a share that dropped; the thumbnail of one whose read failed is no longer marked failed. A
-  PNM or HDR picture whose header claims a size too large to be counted, and an ICO whose entry
-  claims too many colour planes or bits per pixel or too large a hotspot, are now listed as
-  broken, and no longer as not checked.
+  longer as broken. The same holds for a TIFF that the image reader does not take, which Glimt
+  then tries with the TIFF reader (such as grey of floats, of signed or 32-bit integers, or of
+  2 or 4 bits, which it shows that way), when the TIFF reader finds it larger than Glimt
+  decodes, or its read failed, as on a share that dropped; the thumbnail of one whose read
+  failed is no longer marked failed. A PNM or HDR picture whose header claims a size too large
+  to be counted, and an ICO whose entry claims too many colour planes or bits per pixel or too
+  large a hotspot, are now listed as broken, and no longer as not checked.
 - An added format whose program the time limit stopped is told as not ended in time, also when
   it wrote a word such as "memory" before, and no longer as out of memory under its limit.
 

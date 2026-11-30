@@ -3961,7 +3961,8 @@ pub fn write_beside_without_sync(
 
 /// `write_beside_without_sync`, with the temporary file made for `readers`. The temporary file
 /// takes its name only once its writer is closed and a look finds all that was written at `tmp`
-/// (`holds_all_written`), so that no file cut short at its close is renamed into its place.
+/// (`holds_all_written`), so that a file that the look finds cut short is not renamed into its
+/// place.
 fn write_beside_without_sync_for(
     readers: Readers,
     tmp: &Path,
@@ -3977,8 +3978,9 @@ fn write_beside_without_sync_for(
     });
     // shortcut: on a FUSE mount without its writeback cache, the look after the close may be
     // answered from the kernel's cache of the look at the open file, for a second (rclone's
-    // --attr-timeout), and gvfsd-fuse sends a file only after the close has returned; a statx
-    // with AT_STATX_FORCE_SYNC if a file cut short is ever seen to take its name on such a mount.
+    // --attr-timeout), and gvfsd-fuse sends a file only after the close has returned; if a file
+    // cut short is ever seen to take its name on such a mount, a statx with AT_STATX_FORCE_SYNC
+    // gets past the cache, and gvfsd-fuse needs a wait for its release, which no call gives.
     let written = written.and_then(|writer| holds_all_written(tmp, writer.len(), &writer));
     let result = written.and_then(|()| give_name(tmp));
     // A rename that may have been done is no reason to remove `tmp`. On cifs, a rename over a
