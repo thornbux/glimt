@@ -81,6 +81,11 @@ thread_local! {
     /// The part of `INPUT_HOLDS` that this thread's decode job read whole outside a
     /// `DecodeInput` (`count_whole_read`). It counts until the job ends.
     static JOB_INPUT: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    /// Whether a read or seek of an image's file (`ImageFile`) failed with an error of the
+    /// system in this thread's decode job. A failed decode in the job then says nothing about
+    /// the file (`DecodeFailure::of_error`). It is set back when the outermost job starts and
+    /// when it ends, so a worker that decodes the next file judges that file on its own.
+    static READ_FAILED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 // The budget of this thread, when it was given one. The tests run side by side in one process,
@@ -166,13 +171,18 @@ pub enum DecodeFailure {
 }
 
 impl DecodeFailure {
-    /// Returns what the error `e` of the system or of a library says about the file, by the
-    /// types of `e` and of its causes, never by its words. A failed decode inside it keeps its
-    /// reason. An error of the system with an error number says nothing about the file, as a
-    /// share that dropped for a moment gives one, and so does a library that read through it.
-    /// A file refused for its size, and a library's own limit, are too large. Anything else
-    /// is the file's.
+    /// Returns what the error `e` of the system or of a library says about the file. When a
+    /// read of the image's file failed with an error of the system in this decode job
+    /// (`ImageFile`), it says nothing about the file, whatever `e` says, because a library may
+    /// lose that error or keep only its words. Otherwise the types of `e` and of its causes
+    /// tell it, never their words. A failed decode inside it keeps its reason. An error of the
+    /// system with an error number says nothing about the file, as a share that dropped for a
+    /// moment gives one. A file refused for its size, and a library's own limit, are too
+    /// large. Anything else is the file's.
     fn of_error(e: &(dyn std::error::Error + 'static)) -> DecodeFailure {
+        if READ_FAILED.get() {
+            return DecodeFailure::NotOfTheFile;
+        }
         if let Some(decode) = e.downcast_ref::<DecodeError>() {
             return decode.why;
         }
@@ -419,6 +429,7 @@ impl Drop for DecodeJobBudget {
     fn drop(&mut self) {
         if self.is_outermost {
             INPUT_HOLDS.set(INPUT_HOLDS.get() - JOB_INPUT.take());
+            READ_FAILED.set(false);
             JOB_HOLDS.take();
             budget().give_back(JOB_NUMBER.take());
         }
@@ -552,6 +563,51 @@ impl std::ops::Deref for Source {
     }
 }
 
+/// An image's file as a library reads it (`open_image_file`). A read or seek of it that fails
+/// with an error of the system, as on a share that dropped for a moment, is noted for this
+/// thread's decode job (`READ_FAILED`), so the decode's failure says nothing about the file.
+/// The library's error is not asked, because a library may drop the error it got, as qoi does,
+/// or keep only its words. Judged by the library's error alone, a good QOI whose share dropped
+/// while it was read was broken to Check Images. A file cut short fails no read: its reads come
+/// to an end, and the library's error tells that. Bytes read whole first (`DecodeInput`,
+/// `Source`) are decoded from memory, where no read fails in the middle of a decode, and their
+/// read's own error keeps its number.
+pub(crate) struct ImageFile<R = std::fs::File> {
+    reader: R,
+    /// The file's length when it was opened, for a read of the rest of it (`read_to_end`).
+    length: u64,
+}
+
+impl<R: std::io::Read + std::io::Seek> std::io::Read for ImageFile<R> {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        noted_if_failed(self.reader.read(buf))
+    }
+
+    /// Reads the rest of the file into room for all of it, taken at once, as `File`'s own way
+    /// does. The image crate's JPEG decoder reads the file whole this way, and the decodes'
+    /// budget counts the file's length (`count_whole_read`). Room grown as it fills, as `Read`
+    /// would grow it, may take up to twice that.
+    fn read_to_end(&mut self, buf: &mut Vec<u8>) -> std::io::Result<usize> {
+        let at = noted_if_failed(self.reader.stream_position())?;
+        buf.try_reserve(self.length.saturating_sub(at) as usize)?;
+        let (start, mut chunk) = (buf.len(), [0; 64 << 10]);
+        loop {
+            match self.read(&mut chunk) {
+                Ok(0) => return Ok(buf.len() - start),
+                Ok(n) => buf.extend_from_slice(&chunk[..n]),
+                Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+                Err(e) => return Err(e),
+            }
+        }
+    }
+}
+
+impl<R: std::io::Seek> std::io::Seek for ImageFile<R> {
+    fn seek(&mut self, pos: std::io::SeekFrom) -> std::io::Result<u64> {
+        noted_if_failed(self.reader.seek(pos))
+    }
+}
+
 /// Where a reader of an image takes its bytes from. That is the file at a path, opened by each
 /// read as the view, the panel and the sort by date read it, or a `Source` read once for a turn
 /// or a copy, whose reads cannot fail. The readers of pixels and metadata take either, so that
@@ -591,14 +647,14 @@ pub(crate) trait ImageBytes<'a>: Copy {
 }
 
 impl<'a> ImageBytes<'a> for &'a Path {
-    type Reader = std::io::BufReader<std::fs::File>;
+    type Reader = std::io::BufReader<ImageFile>;
 
     fn path(self) -> &'a Path {
         self
     }
 
     fn open_reader(self) -> std::io::Result<Self::Reader> {
-        open_regular(self).map(std::io::BufReader::new)
+        open_image_file(self)
     }
 
     fn first_bytes(self, max: u64) -> std::io::Result<std::borrow::Cow<'a, [u8]>> {
@@ -630,7 +686,7 @@ impl<'a> ImageBytes<'a> for &'a Path {
 }
 
 impl<'a> ImageBytes<'a> for &'a PathBuf {
-    type Reader = std::io::BufReader<std::fs::File>;
+    type Reader = std::io::BufReader<ImageFile>;
 
     fn path(self) -> &'a Path {
         self
@@ -741,6 +797,7 @@ fn own_budget() -> &'static DecodeBudget {
 pub fn start_decode_job() -> DecodeJobBudget {
     let is_outermost = JOB_HOLDS.get().is_none();
     if is_outermost {
+        READ_FAILED.set(false);
         JOB_HOLDS.set(Some(0));
         JOB_NUMBER.set(NEXT_JOB.fetch_add(1, Ordering::Relaxed));
     }
@@ -958,10 +1015,10 @@ fn ico_size<'a>(file: impl ImageBytes<'a>, k: usize) -> Result<image::DynamicIma
 
 /// The number of pages (images) in a TIFF file. It reads only their directories.
 pub fn tiff_pages(path: &Path) -> usize {
-    let Ok(file) = open_regular(path) else {
+    let Ok(file) = open_image_file(path) else {
         return 1;
     };
-    let Ok(mut dec) = tiff::decoder::Decoder::new(std::io::BufReader::new(file)) else {
+    let Ok(mut dec) = tiff::decoder::Decoder::new(file) else {
         return 1;
     };
     // Each page's header can point at one shared table, which the tiff crate reads again for
@@ -1118,7 +1175,7 @@ fn tone_mapped(img: image::Rgb32FImage) -> image::DynamicImage {
 fn animated_frames(path: &Path) -> Option<Animated> {
     use image::{AnimationDecoder, ImageDecoder};
     let ext = path.extension()?.to_str()?.to_ascii_lowercase();
-    let file = std::io::BufReader::new(open_regular(path).ok()?);
+    let file = open_image_file(path).ok()?;
     // The decoders get their own limit on what they allocate (512 MB, as `MAX_DECODE_BYTES`), so a
     // damaged frame header that claims gigabytes is an error, not a failed allocation that ends
     // Glimt.
@@ -1282,8 +1339,7 @@ pub fn icc_profile(path: &Path) -> Option<Vec<u8>> {
     let _job = start_decode_job();
     #[cfg(feature = "jxl")]
     if has_ext(path, crate::model::listing::JXL_EXTS) {
-        let file = std::io::BufReader::new(open_regular(path).ok()?);
-        let mut dec = jxl_oxide::integration::JxlDecoder::new(file).ok()?;
+        let mut dec = jxl_oxide::integration::JxlDecoder::new(open_image_file(path).ok()?).ok()?;
         return dec.icc_profile().ok().flatten();
     }
     if crate::files::external::is_heif(path) {
@@ -1928,6 +1984,29 @@ pub(crate) fn open_regular(path: impl AsRef<Path>) -> std::io::Result<std::fs::F
     open_regular_with_metadata(path.as_ref()).map(|(file, _)| file)
 }
 
+/// Opens the image at `path` to be read by a library (`open_regular_with_metadata`), as an
+/// `ImageFile`, which notes a read of it that fails.
+fn open_image_file(path: &Path) -> std::io::Result<std::io::BufReader<ImageFile>> {
+    let (reader, meta) = open_regular_with_metadata(path)?;
+    let length = meta.len();
+    Ok(std::io::BufReader::new(ImageFile { reader, length }))
+}
+
+/// Returns `result`, a read or seek of an image's file, and notes it for this thread's decode
+/// job when it failed with an error number of the system (`READ_FAILED`). An error without
+/// one, such as the end of the data that a reader of a file cut short meets, says something
+/// about the file, and is not noted. Outside a decode job nothing is noted, as no decode there
+/// would ask.
+fn noted_if_failed<T>(result: std::io::Result<T>) -> std::io::Result<T> {
+    if let Err(e) = &result
+        && e.raw_os_error().is_some()
+        && JOB_HOLDS.get().is_some()
+    {
+        READ_FAILED.set(true);
+    }
+    result
+}
+
 /// Returns an image's width and height as stored, read from its header where it can be: a
 /// JPEG's from its first part, a camera RAW's from the preview it is shown by (its own header
 /// gives the size of a small thumbnail), others from the decoder's header. An EXIF orientation
@@ -1971,7 +2050,7 @@ fn jpeg_head_size(path: &Path) -> Option<(u32, u32)> {
 /// a read of the whole file (`count_whole_read`): in a decode job only, until the job ends.
 pub(crate) fn image_reader(
     path: impl AsRef<Path>,
-) -> std::io::Result<image::ImageReader<std::io::BufReader<std::fs::File>>> {
+) -> std::io::Result<image::ImageReader<std::io::BufReader<ImageFile>>> {
     let path = path.as_ref();
     let (reader, whole_read) = image_reader_and_whole_read(path)?;
     if whole_read > 0 {
@@ -1990,8 +2069,12 @@ pub(crate) fn image_format(path: &Path) -> std::io::Result<Option<image::ImageFo
 /// (the file's length for a JPEG, else 0), which a decode counts as its input.
 fn image_reader_and_whole_read(
     path: &Path,
-) -> std::io::Result<(image::ImageReader<std::io::BufReader<std::fs::File>>, u64)> {
+) -> std::io::Result<(image::ImageReader<std::io::BufReader<ImageFile>>, u64)> {
     let (file, meta) = open_regular_with_metadata(path)?;
+    let file = ImageFile {
+        reader: file,
+        length: meta.len(),
+    };
     let reader = image::ImageReader::new(std::io::BufReader::new(file));
     let reader = with_format_guessed(reader, path)?;
     // The image crate's JPEG decoder reads the whole file before any of its limits apply, so a
@@ -3313,6 +3396,75 @@ mod tests {
         std::fs::remove_file(&file).unwrap();
         assert!(!error.cause.contains("too large"), "{}", error.cause);
         assert_eq!(error.why, super::DecodeFailure::TooLarge);
+    }
+
+    /// A read of an image's file that fails with an error of the system, as on a share that
+    /// dropped for a moment, says nothing about the file, also through a library that drops
+    /// the error, as qoi does. A file cut short, whose reads come to an end, is the file's, and
+    /// the note of a failed read ends with its decode job, so the next file a worker decodes is
+    /// judged on its own. Risk: Check Images calls a good QOI on a share broken, and its
+    /// thumbnail is marked failed for good.
+    #[test]
+    fn a_read_that_failed_says_nothing_about_the_file() {
+        use super::DecodeFailure::{NotOfTheFile, OfTheFile};
+        use std::io::{Read, Seek};
+        /// A file whose reads past `cut` fail with EIO when `fails`, or end there when not.
+        struct CutAt {
+            data: std::io::Cursor<Vec<u8>>,
+            cut: u64,
+            fails: bool,
+        }
+        impl Read for CutAt {
+            fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+                let room = (self.cut.saturating_sub(self.data.position()) as usize).min(buf.len());
+                match (room, self.fails) {
+                    (0, true) => Err(std::io::Error::from_raw_os_error(libc::EIO)),
+                    (0, false) => Ok(0),
+                    _ => self.data.read(&mut buf[..room]),
+                }
+            }
+        }
+        impl Seek for CutAt {
+            fn seek(&mut self, to: std::io::SeekFrom) -> std::io::Result<u64> {
+                self.data.seek(to)
+            }
+        }
+        let rgb = |x: u32, y: u32| image::Rgb([x as u8 * 4, y as u8 * 4, 7]);
+        let picture = image::RgbImage::from_fn(64, 64, rgb);
+        // Decodes the picture in `format` through an `ImageFile`, cut at half when `is_cut`.
+        let decode = |format: image::ImageFormat, is_cut: bool, fails: bool| {
+            let mut bytes = std::io::Cursor::new(Vec::new());
+            picture.write_to(&mut bytes, format).unwrap();
+            let data = bytes.into_inner();
+            let length = data.len() as u64;
+            let file = CutAt {
+                data: std::io::Cursor::new(data),
+                cut: if is_cut { length / 2 } else { length },
+                fails,
+            };
+            let _job = super::start_decode_job();
+            let reader = std::io::BufReader::new(super::ImageFile {
+                reader: file,
+                length,
+            });
+            let decoder = image::ImageReader::with_format(reader, format).into_decoder();
+            let decoded = decoder.map_err(super::DecodeError::from);
+            decoded.and_then(super::from_decoder)
+        };
+        for format in [image::ImageFormat::Qoi, image::ImageFormat::Png] {
+            let away = decode(format, true, true).unwrap_err().why;
+            assert_eq!(away, NotOfTheFile, "{format:?} on a share away");
+            assert!(!super::READ_FAILED.get(), "the note ends with its job");
+            let cut_short = decode(format, true, false).unwrap_err().why;
+            assert_eq!(cut_short, OfTheFile, "{format:?} cut short");
+        }
+        // A JPEG, which the image crate reads whole (`ImageFile::read_to_end`), comes whole.
+        let jpeg = decode(image::ImageFormat::Jpeg, false, false).unwrap();
+        let [red, green, blue] = jpeg.to_rgb8().get_pixel(63, 63).0;
+        assert!(
+            red > 200 && green > 200 && blue < 60,
+            "{red} {green} {blue}"
+        );
     }
 
     /// A file whose look failed, as on a share that dropped for a moment, fails to decode with
