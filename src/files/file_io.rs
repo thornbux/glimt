@@ -2582,8 +2582,8 @@ fn copy_into(
     // A copy leaves the ACL, as cp does without -p, and a move keeps it, as mv does.
     copy_extended_attributes(from, &out, transfer == Transfer::Move);
     out.sync_all()?;
-    // The copy itself, by which a copy cut short at its name is told from a file that another
-    // program put there meanwhile (`holds_all_written`).
+    // The writer's look at the copy itself tells a copy cut short at its name from a file that
+    // another program put there meanwhile (`holds_all_written`).
     let writer = look_at_open(&out).metadata()?;
     drop(out);
     // A copy closed is a step from `from` for a test's simulated share, whose rules can then
@@ -3961,8 +3961,7 @@ pub fn write_beside_without_sync(
 
 /// `write_beside_without_sync`, with the temporary file made for `readers`. The temporary file
 /// takes its name only once its writer is closed and a look finds all that was written at `tmp`
-/// (`holds_all_written`), so that no file cut short at its close, as on a mount that sends a
-/// file then (rclone, MTP), is renamed or copied into its place.
+/// (`holds_all_written`), so that no file cut short at its close is renamed into its place.
 fn write_beside_without_sync_for(
     readers: Readers,
     tmp: &Path,
@@ -3976,6 +3975,10 @@ fn write_beside_without_sync_for(
         write(&mut f)?;
         look_at_open(&f).metadata()
     });
+    // shortcut: on a FUSE mount without its writeback cache, the look after the close may be
+    // answered from the kernel's cache of the look at the open file, for a second (rclone's
+    // --attr-timeout), and gvfsd-fuse sends a file only after the close has returned; a statx
+    // with AT_STATX_FORCE_SYNC if a file cut short is ever seen to take its name on such a mount.
     let written = written.and_then(|writer| holds_all_written(tmp, writer.len(), &writer));
     let result = written.and_then(|()| give_name(tmp));
     // A rename that may have been done is no reason to remove `tmp`. On cifs, a rename over a

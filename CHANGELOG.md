@@ -13,9 +13,12 @@ and versions follow [Semantic Versioning](https://semver.org/).
   not by its words, so a translated cause changes nothing in what they do with the file.
 - Check Images lists a picture that the image, TIFF or JPEG XL reader refuses by its own memory
   limit as one that could not be checked, as it lists one larger than Glimt decodes, and no
-  longer as broken. A PNM or HDR picture whose header claims a size too large to be counted,
-  and an ICO whose entry claims too many colour planes or bits per pixel or too large a
-  hotspot, are now listed as broken, and no longer as not checked.
+  longer as broken. So does a grey TIFF that Glimt reads with the TIFF reader alone (floats,
+  signed values, 2 or 4 bits) when it is larger than Glimt decodes, or when its read failed, as
+  on a share that dropped; the thumbnail of one whose read failed is no longer marked failed. A
+  PNM or HDR picture whose header claims a size too large to be counted, and an ICO whose entry
+  claims too many colour planes or bits per pixel or too large a hotspot, are now listed as
+  broken, and no longer as not checked.
 - An added format whose program the time limit stopped is told as not ended in time, also when
   it wrote a word such as "memory" before, and no longer as out of memory under its limit.
 
@@ -24,15 +27,14 @@ and versions follow [Semantic Versioning](https://semver.org/).
 - A file copied, or moved to another disk (Copy To, Move and Back Up, and the sidecars that go
   with them), is now looked at under its new name once its copy is closed, and the step goes on
   only when the look finds a file of all that was copied: a move removes the original only then.
-  Every file Glimt writes whole (a sidecar, a collection, the settings, a thumbnail, a PDF) takes
-  its name only once a look at its temporary file, after it is closed, finds all that was
-  written. On a mount that sends a file when it is closed (rclone with its default cache mode,
-  MTP), an upload that failed at that moment went unseen: a photo moved there from another disk
-  was removed from its old place though it never arrived whole, and a file cut short could take
-  its name. Now the step fails and is told: a move keeps the original at its name, and a file
-  written leaves its name as it was. A copy cut short at its new name is taken away only while
-  that name still holds the copy Glimt wrote; a file that another program put there meanwhile
-  is kept. The copy is also closed before it takes its new name.
+  On a mount that sends a file when it is closed (rclone with its default cache mode, MTP), an
+  upload that failed at that moment went unseen, and a photo moved there from another disk was
+  removed from its old place though it never arrived whole. Now the move fails and is told, and
+  the original keeps its name. A copy cut short at its new name is taken away only while that
+  name still holds the copy Glimt wrote; a file that another program put there meanwhile is
+  kept. The copy is also closed before it takes its new name, and every file Glimt writes whole
+  (a sidecar, a collection, the settings, a thumbnail, a PDF) takes its name only once a look at
+  its temporary file, after it is closed, finds all that was written.
 
 ## [0.111.0] - 2026-11-29
 
