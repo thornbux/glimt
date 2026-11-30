@@ -515,9 +515,9 @@ impl List {
 
     /// Takes the files at the sorted places `removed` out of the list in one pass. What the
     /// others hold by place goes to their new places: the shown image (the next file that stays
-    /// when it is one of them), the decoded images and their errors, and the image a slideshow
-    /// showed last. The panes are cleared, so `refill_preload` fills them again from the list as
-    /// it is. What cannot follow its files so is let go: the selection, the anchor and the end
+    /// when it is one of them), the selection, the decoded images and their errors, and the
+    /// image a slideshow showed last. The panes are cleared, so `refill_preload` fills them again
+    /// from the list as it is. What cannot follow its files so is let go: the anchor and the end
     /// of a Shift range, a rectangle or a collection drag, the decodes on their way, which
     /// `refill_preload` asks for again, and the selection Select Mark made. The search runs
     /// again after it (`App::remove_indices`), and the version goes up. Every field is named
@@ -554,8 +554,11 @@ impl List {
         let new_place = |i: usize| i - removed.partition_point(|&r| r < i);
         rows.remove_places(removed);
         *shown = new_place(*shown).min(rows.len().saturating_sub(1));
-        selected.clear();
-        hidden_selected.clear();
+        // The rest of the selection stays selected. Before, files that left the list (Show
+        // Hidden Files turned off, a type left out, a delete or move of some of them) took the
+        // whole selection with them.
+        *selected = without_places(selected, removed);
+        *hidden_selected = without_places(hidden_selected, removed);
         (*anchor, *range_end) = (None, None);
         panes.clear();
         *loaded_images = without_indices(std::mem::take(loaded_images), removed);
@@ -908,6 +911,22 @@ fn places_in(rows: &Rows, wanted: &[Option<(&OsString, Identity)>]) -> Vec<Optio
     found
 }
 
+/// Returns `places` without those at the sorted places `removed`, and the others moved down to
+/// their places once those are gone. It is one pass over both, so a selection of 500,000 files
+/// costs no search for each.
+fn without_places(places: &BTreeSet<usize>, removed: &[usize]) -> BTreeSet<usize> {
+    let mut gone = removed.iter().copied().peekable();
+    let mut before = 0;
+    (places.iter())
+        .filter_map(|&i| {
+            while gone.next_if(|&r| r < i).is_some() {
+                before += 1;
+            }
+            (gone.peek() != Some(&i)).then(|| i - before)
+        })
+        .collect()
+}
+
 /// `map` with the entries at the sorted places `removed` left out, and the others moved down to
 /// their places once those are gone.
 fn without_indices<T>(map: HashMap<usize, T>, removed: &[usize]) -> HashMap<usize, T> {
@@ -935,6 +954,47 @@ mod tests {
         app.pan_view(&ctx);
         assert_eq!(app.list.files().len(), 1);
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// Files taken out of the list (here a hidden file, as Show Hidden Files is off) leave the
+    /// rest of the selection selected, also the selected files the search hides, each at its
+    /// file's new place. Before, the whole selection was let go.
+    /// Risk: a selection that moves onto other files when files before them leave the list.
+    #[test]
+    fn files_that_leave_the_list_keep_the_rest_of_the_selection() {
+        use crate::support::test_support::app_on;
+        let dir = std::env::temp_dir().join(format!("glimt-test-rest-kept-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (mut app, ctx) = app_on(&dir);
+        let names = [
+            ".apple.jpg",
+            "apple.jpg",
+            "banana.jpg",
+            "cherry.jpg",
+            "cherry2.jpg",
+        ];
+        app.list.set_files(names.iter().map(Into::into).collect());
+        app.list.select([0, 1, 3, 4].into());
+        app.search.set_query("cherry");
+        app.update_search(&ctx);
+        app.config.show_hidden = false;
+        app.leave_out_names_not_shown(&ctx);
+        let named = |places: &std::collections::BTreeSet<usize>| -> Vec<_> {
+            places
+                .iter()
+                .map(|&i| app.list.files()[i].clone())
+                .collect()
+        };
+        assert_eq!(named(app.list.selected()), ["cherry.jpg", "cherry2.jpg"]);
+        assert_eq!(named(app.list.hidden_selected()), ["apple.jpg"]);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn without_places_shifts_down() {
+        let places = std::collections::BTreeSet::from([0, 1, 2, 4, 6, 7]);
+        let expected = std::collections::BTreeSet::from([0, 2, 3]);
+        assert_eq!(super::without_places(&places, &[1, 2, 4, 5]), expected);
     }
 
     #[test]

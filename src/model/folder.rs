@@ -2823,7 +2823,7 @@ impl crate::App {
 
     /// Takes the files at the sorted places `removed` out of the list in one pass, and moves
     /// what the others hold by place with them (`List::remove`). Neighbours' textures are kept,
-    /// so the next image shows without decoding again.
+    /// so the next image shows without decoding again, and so is the rest of the selection.
     pub(crate) fn remove_indices(&mut self, ctx: &egui::Context, removed: &[usize]) {
         let gone = removed.binary_search(&self.list.shown()).is_ok();
         if gone {
