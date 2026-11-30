@@ -6013,7 +6013,8 @@ mod tests {
         app.run(&ctx, crate::ui::actions::Action::SelectAll);
         let targets = app.targets().unwrap();
         app.start_rename(&ctx, targets);
-        assert_eq!(app.dialogs.asked_files()[0].name(), "a.png");
+        let asked: Vec<_> = app.dialogs.asked_files().iter().map(|f| f.name()).collect();
+        assert_eq!(asked, ["a.png"]);
         // Another program deletes a.png, and the list follows.
         std::fs::remove_file(d.join("a.png")).unwrap();
         app.remove_indices(&ctx, &[0]);
@@ -10425,7 +10426,8 @@ mod tests {
             .send(refused(vec![dir.join("a.png")]))
             .unwrap();
         assert!(run_background_until(&mut app, &ctx, |app| app.modal_open()));
-        assert_eq!(app.dialogs.asked_files()[0].name(), "a.png");
+        let asked: Vec<_> = app.dialogs.asked_files().iter().map(|f| f.name()).collect();
+        assert_eq!(asked, ["a.png"]);
         let (found, picked) = app.asked_targets().unwrap();
         assert_eq!(found.to_vec(), vec![0]);
         app.notice.clear();

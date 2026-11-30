@@ -917,8 +917,9 @@ impl Picked {
 pub type QueuedWrite = Box<dyn FnOnce() + Send>;
 
 /// What is known about the disk that a path is on, from the type of its file system in the
-/// mount table. Only file_io makes it (`disk_facts`, and `forget_passing_identities` for a
-/// listing), so that every place that asks a question about the disk gets the same answer.
+/// mount table, by one table of types (`has_lasting_inodes`). Only file_io makes it:
+/// `disk_facts` with the type udev found on a disk through FUSE, and
+/// `forget_passing_identities` for a listing with the mount's own type, "fuseblk".
 #[derive(Clone, Copy)]
 pub(crate) struct DiskFacts {
     inodes: Inodes,

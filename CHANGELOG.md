@@ -18,7 +18,17 @@ and versions follow [Semantic Versioning](https://semver.org/).
   is: in silence while other files asked about are still there, and with "The files asked about
   are no longer in the list: nothing was done" when none is. Before, it was found by its name:
   Delete and Rename then left that other file alone as changed and said so, and New Collection
-  took it in.
+  took it in. In the same way, a click on a row of Check Images whose name another file has taken
+  since the check shows nothing, where it showed that other file.
+
+### Fixed
+
+- Keywords, comments, alt text and stars, also those of a Lightroom import, look up the
+  folder of each sidecar again for each change, as another window does. Before, a window kept
+  what it found for a folder the first time for the rest of the session, also after another
+  disk was mounted there with the same device and folder numbers, and could then take another
+  sidecar lock than a window started later: the two could write one sidecar at once, and one
+  change could be lost.
 
 ## [0.112.0] - 2026-11-30
 

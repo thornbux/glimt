@@ -207,7 +207,7 @@ enum RowOrder {
     ByKey((Sort, bool, bool), Vec<SortKey>),
 }
 
-/// Where a part's rows go among a list's rows (`Rows::places_of`).
+/// Where a part's rows go among a list's rows (`Rows::places_of_part`).
 enum Places {
     /// The part is in another order than the list.
     Refused,
@@ -508,7 +508,7 @@ impl Rows {
     /// looks at the files, the rows are placed by their keys, which are of that one order in
     /// both. Before, a part could be placed by the keys of another order than its own.
     pub fn merged(&self, new: Rows, read: &ReadWhole) -> Result<(Rows, PlacesMoved), Rows> {
-        let (gone, at) = match self.places_of(&new, read) {
+        let (gone, at) = match self.places_of_part(&new, read) {
             Places::Refused => return Err(new),
             Places::AsTheyAre => return Ok((self.clone(), PlacesMoved::default())),
             Places::Moved(gone, at) => (gone, at),
@@ -526,7 +526,7 @@ impl Rows {
     /// of copying them, for rows that the caller owns, such as the list's rows put in another
     /// order. Returns `new` back when it is in another order than these rows.
     pub fn merged_into(self, new: Rows, read: &ReadWhole) -> Result<Rows, Rows> {
-        let (gone, at) = match self.places_of(&new, read) {
+        let (gone, at) = match self.places_of_part(&new, read) {
             Places::Refused => return Err(new),
             Places::AsTheyAre => return Ok(self),
             Places::Moved(gone, at) => (gone, at),
@@ -557,7 +557,7 @@ impl Rows {
 
     /// Returns where the rows of `new`, a part, go among these rows, and which of these the
     /// folders it `read` whole no longer hold (`merged`).
-    fn places_of(&self, new: &Rows, read: &ReadWhole) -> Places {
+    fn places_of_part(&self, new: &Rows, read: &ReadWhole) -> Places {
         let same_order = match (&self.order, &new.order) {
             (RowOrder::ByName(a), RowOrder::ByName(b))
             | (RowOrder::ByKey(a, _), RowOrder::ByKey(b, _)) => a == b,

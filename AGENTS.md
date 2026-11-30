@@ -531,10 +531,11 @@ arm becomes a method.
 - **State indexed into the file list** (a `usize` or a set of them that means "this file")
   goes into `List` (list.rs), never into `App`. A new list is a new `List`, so such state
   cannot outlive the list it was made for. What should follow a file to the new list is carried
-  over by the file's name and identity in `List::replacing` (the selection, the panes) and
-  `replace_list` (the decoded images), so a name that another file has taken since keeps nothing
-  of the file it held. `List::replacing` names every field, so a new one does not compile until
-  it is given its fate. New code that keeps a file past the frame it was found in (across a
+  over in `List::replacing` (the selection by name and identity, the panes and the last slide
+  by name) and `replace_list` (the decoded images and the decodes on their way, by name, each
+  checked against the file it finds), so a name that another file has taken since keeps nothing
+  of the file it held. `List::replacing` and `List::remove` name every field, so a new one does
+  not compile until it is given its fate in both. New code that keeps a file past the frame it was found in (across a
   wait, a thread, a listing) carries the file's name and identity (`list::FileId`, found again
   with `List::places_of`, or `PickedFiles`, `ListedFile`), never its place in the list: places
   went stale in #285, in `Targets` and in 0.105's lost keyword edit.
