@@ -111,8 +111,9 @@ pub(crate) enum Carry<'a> {
 /// The file list and everything that holds a place in it: made anew when the list is another
 /// (`List::replacing`), so nothing indexed into one list can outlive it. What follows a file
 /// from one list to the next (the shown image, the selection, the panes, the decoded images) is
-/// carried over by its name and identity there. Every field is named there, so a new field
-/// does not compile until it is given its fate.
+/// carried over by its name and identity there. When files are taken out of the list in place,
+/// what holds a place goes to its file's new place in `List::remove`. Every field is named in
+/// both, so a new field does not compile until it is given its fate in each.
 #[derive(Default)]
 pub(crate) struct List {
     /// The images in `dir`, file name only (the full path is built on demand by `path`), which
@@ -512,37 +513,64 @@ impl List {
         self.rows = Rows::default();
     }
 
-    /// Takes the files at the sorted places `removed` out of the list in one pass. The decoded
-    /// images and the decode errors of the others move to their new places, and the panes are
-    /// cleared, so `refill_preload` fills them again from the list as it is.
+    /// Takes the files at the sorted places `removed` out of the list in one pass. What the
+    /// others hold by place goes to their new places: the shown image (the next file that stays
+    /// when it is one of them), the decoded images and their errors, and the image a slideshow
+    /// showed last. The panes are cleared, so `refill_preload` fills them again from the list as
+    /// it is. What cannot follow its files so is let go: the selection, the anchor and the end
+    /// of a Shift range, a rectangle or a collection drag, the decodes on their way, which
+    /// `refill_preload` asks for again, and the selection Select Mark made. The search runs
+    /// again after it (`App::remove_indices`), and the version goes up. Every field is named
+    /// here, so a new field does not compile until it is given its fate.
     pub(crate) fn remove(&mut self, removed: &[usize]) {
-        self.rows.remove_places(removed);
-        self.loaded_images = without_indices(std::mem::take(&mut self.loaded_images), removed);
-        self.decode_errors = without_indices(std::mem::take(&mut self.decode_errors), removed);
-        self.full_resolution_errors =
-            without_indices(std::mem::take(&mut self.full_resolution_errors), removed);
-        self.panes.clear();
+        let List {
+            rows,
+            shown,
+            selected,
+            hidden_selected,
+            anchor,
+            range_end,
+            panes,
+            loaded_images,
+            decode_errors,
+            full_resolution_errors,
+            decodes_pending,
+            // The search runs again on the list as it is.
+            matches: _,
+            is_match: _,
+            matches_version: _,
+            match_size: _,
+            rubber_band,
+            dragging,
+            last_slide,
+            pan_thumbs,
+            // These are by name, not by place.
+            sizes_and_dates: _,
+            version,
+            has_unchecked_entries: _,
+            #[cfg(feature = "marks")]
+            selected_by_mark,
+        } = self;
+        let new_place = |i: usize| i - removed.partition_point(|&r| r < i);
+        rows.remove_places(removed);
+        *shown = new_place(*shown).min(rows.len().saturating_sub(1));
+        selected.clear();
+        hidden_selected.clear();
+        (*anchor, *range_end) = (None, None);
+        panes.clear();
+        *loaded_images = without_indices(std::mem::take(loaded_images), removed);
+        *decode_errors = without_indices(std::mem::take(decode_errors), removed);
+        *full_resolution_errors = without_indices(std::mem::take(full_resolution_errors), removed);
+        decodes_pending.clear();
+        (*rubber_band, *dragging) = (None, None);
+        *last_slide = new_place(*last_slide);
         // The cells pan view drew are named again in its next frame. Before, they were kept, and
         // pan view read a place past the end of the shorter list, and the window crashed.
-        self.pan_thumbs.clear();
-        self.last_slide -= removed.partition_point(|&r| r < self.last_slide);
-    }
-
-    /// Lets go of everything that holds a place in the list, because files were taken out of
-    /// it and its places shifted: the selection, the anchor, a rectangle or a collection drag,
-    /// and the decodes in flight. The version goes up.
-    pub(crate) fn forget_places(&mut self) {
-        self.version += 1;
-        self.selected.clear();
-        self.hidden_selected.clear();
-        self.anchor = None;
-        self.range_end = None;
-        self.rubber_band = None;
-        self.dragging = None;
-        self.decodes_pending.clear();
+        pan_thumbs.clear();
+        *version += 1;
         #[cfg(feature = "marks")]
         {
-            self.selected_by_mark = None;
+            *selected_by_mark = None;
         }
     }
 
@@ -890,124 +918,6 @@ fn without_indices<T>(map: HashMap<usize, T>, removed: &[usize]) -> HashMap<usiz
 
 #[cfg(test)]
 mod tests {
-    /// Every field of `List` says what becomes of it when a new list replaces the old one
-    /// (`List::replacing` and `App::replace_files`). A slideshow's last slide was dropped, because
-    /// nobody chose for it. A new field fails here until it is carried by name or its reset is
-    /// meant, and written in this table.
-    #[test]
-    fn every_field_is_carried_or_reset_on_a_new_list() {
-        const FATE: &[(&str, &str)] = &[
-            ("rows", "the new list, each row with its identity and key"),
-            ("shown", "carried by name: the file shown"),
-            ("selected", "carried by name and identity (List::replacing)"),
-            (
-                "hidden_selected",
-                "carried with the selection, set apart by the search",
-            ),
-            ("anchor", "reset"),
-            ("range_end", "reset"),
-            ("panes", "carried by name"),
-            ("loaded_images", "carried by name"),
-            ("decode_errors", "reset: decoded again"),
-            ("full_resolution_errors", "reset: decoded again"),
-            ("decodes_pending", "carried by name"),
-            ("matches", "worked out again: update_search"),
-            ("is_match", "worked out again with the matches"),
-            ("matches_version", "goes up in List::replacing"),
-            ("match_size", "worked out again: update_search"),
-            ("rubber_band", "reset"),
-            ("dragging", "reset"),
-            ("last_slide", "carried by name"),
-            (
-                "pan_thumbs",
-                "reset: pan view names them again in its next frame",
-            ),
-            (
-                "sizes_and_dates",
-                "reset, but carried by name from a tree's part (take_listed_files)",
-            ),
-            ("version", "goes up in List::replacing"),
-            ("has_unchecked_entries", "carried by List::replacing"),
-            ("selected_by_mark", "reset"),
-        ];
-        let sources = crate::support::source_rules::sources();
-        let text = &sources
-            .iter()
-            .find(|(n, _)| n == "model/list.rs")
-            .unwrap()
-            .1;
-        let body = text.split("pub(crate) struct List {").nth(1).unwrap();
-        let body = body.split("\n}").next().unwrap();
-        let fields: Vec<&str> = (body.lines())
-            .map(str::trim)
-            .filter(|l| !l.starts_with("//") && l.contains(':'))
-            .map(|l| l.split(':').next().unwrap())
-            .collect();
-        let named: Vec<&str> = FATE.iter().map(|f| f.0).collect();
-        assert_eq!(fields, named);
-    }
-
-    /// Every field of the list says what happens to it when files are taken out of the list in
-    /// place (`List::remove`, then `forget_places`), and the function named there touches it.
-    /// So a new field that holds a place in the list cannot keep a place past the end of a
-    /// shorter list, as `pan_thumbs` did, and pan view crashed the window after a Move.
-    #[test]
-    fn every_field_follows_files_taken_out_of_the_list() {
-        const ON_REMOVE: &[(&str, &str)] = &[
-            ("rows", "remove"),
-            ("shown", "set by remove_indices"),
-            ("selected", "forget_places"),
-            ("hidden_selected", "forget_places"),
-            ("anchor", "forget_places"),
-            ("range_end", "forget_places"),
-            ("panes", "remove"),
-            ("loaded_images", "remove"),
-            ("decode_errors", "remove"),
-            ("full_resolution_errors", "remove"),
-            ("decodes_pending", "forget_places"),
-            ("matches", "worked out again: update_search"),
-            ("is_match", "worked out again: update_search"),
-            ("matches_version", "goes up in update_search"),
-            ("match_size", "worked out again: update_search"),
-            ("rubber_band", "forget_places"),
-            ("dragging", "forget_places"),
-            ("last_slide", "remove"),
-            ("pan_thumbs", "remove"),
-            ("sizes_and_dates", "not a place: by name"),
-            ("version", "forget_places"),
-            ("has_unchecked_entries", "not a place"),
-            ("selected_by_mark", "forget_places"),
-        ];
-        let sources = crate::support::source_rules::sources();
-        let text = &sources
-            .iter()
-            .find(|(n, _)| n == "model/list.rs")
-            .unwrap()
-            .1;
-        let body = text.split("pub(crate) struct List {").nth(1).unwrap();
-        let body = body.split("\n}").next().unwrap();
-        let fields: Vec<&str> = (body.lines())
-            .map(str::trim)
-            .filter(|l| !l.starts_with("//") && l.contains(':'))
-            .map(|l| l.split(':').next().unwrap())
-            .collect();
-        let named: Vec<&str> = ON_REMOVE.iter().map(|f| f.0).collect();
-        assert_eq!(fields, named);
-        let function = |name: &str| {
-            let start = format!("pub(crate) fn {name}(");
-            let from = text.split(start.as_str()).nth(1).unwrap();
-            from.split("\n    }\n").next().unwrap().to_owned()
-        };
-        for (field, fate) in ON_REMOVE {
-            if *fate == "remove" || *fate == "forget_places" {
-                assert!(
-                    function(fate).contains(&format!("self.{field}")),
-                    "{fate} does not touch {field}"
-                );
-            }
-        }
-    }
-
     /// Pan view takes the cells it drew last frame after files left the list, as after a Move,
     /// without reading a place past the end of the shorter list. Before, the window crashed.
     #[test]

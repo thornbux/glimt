@@ -2701,16 +2701,6 @@ impl crate::App {
         self.list.files().iter().position(|f| f == name)
     }
 
-    /// Lets go of what holds places in the list, after files were taken out of it and its
-    /// places shifted. This is the one place for it. (A list read again gets a new `List`
-    /// instead.) It covers the selection (told to the status bar), the anchor, a rectangle or
-    /// a collection drag, and the decodes in flight. Those have old places, so they are
-    /// rejected by path when they arrive, and `refill_preload` asks for them again.
-    pub(crate) fn list_changed(&mut self, ctx: &egui::Context) {
-        self.list.forget_places();
-        self.selection_changed(ctx);
-    }
-
     /// Replaces the file list with the same files, read again or put in another order, and goes
     /// to `shown` (otherwise the first image). Textures are kept for the files they were made
     /// from, at their new places, by name and identity, and so are the decodes still being made
@@ -2831,8 +2821,9 @@ impl crate::App {
         self.notice.put_back(notice);
     }
 
-    /// Remove the (sorted) indices from the list in one pass and shift index-based state
-    /// accordingly. Neighbours' textures are kept, so the next image shows without decoding again.
+    /// Takes the files at the sorted places `removed` out of the list in one pass, and moves
+    /// what the others hold by place with them (`List::remove`). Neighbours' textures are kept,
+    /// so the next image shows without decoding again.
     pub(crate) fn remove_indices(&mut self, ctx: &egui::Context, removed: &[usize]) {
         let gone = removed.binary_search(&self.list.shown()).is_ok();
         if gone {
@@ -2840,19 +2831,14 @@ impl crate::App {
             self.viewing = Viewing::default();
         }
         let version = self.list.version();
-        // The next remaining file after the shown one, or the last. It is set in the list before
+        // The list shows the next remaining file after the shown one, or the last, before
         // anything reads it, because with Compare on `refill_preload` at the old place would drop
         // the decode of the image shown.
-        let shown = self.list.shown() - removed.partition_point(|&r| r < self.list.shown());
-        // The panes' places belong to other files now, so they are filled again from the list
-        // as it is.
         self.list.remove(removed);
-        self.list
-            .set_shown(shown.min(self.list.files().len().saturating_sub(1)));
         // The search runs first, because with Compare on the selection refills, and the compared
         // image and the neighbours are counted among the matches, not in the whole folder.
         self.update_search(ctx);
-        self.list_changed(ctx);
+        self.selection_changed(ctx);
         self.follow_list_in_slideshow();
         if let Some(pan) = &mut self.pan_view {
             pan.follow(removed, version, self.list.version());
