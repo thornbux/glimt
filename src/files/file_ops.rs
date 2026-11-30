@@ -9139,10 +9139,13 @@ mod tests {
             ..app.shown_copy()
         };
         let swap = &crate::images::save::SWAPPED_AFTER_LOOK;
-        *lock_even_if_poisoned(swap) = Some((a.clone(), vec![(a.clone(), b.clone())]));
+        lock_even_if_poisoned(swap).push((a.clone(), vec![(a.clone(), b.clone())]));
         app.export_frames(&ctx, a.clone(), None, (d.clone(), None), how);
         assert!(run_background_until(&mut app, &ctx, |app| !app.working()));
-        assert!(lock_even_if_poisoned(swap).is_none(), "never looked at");
+        assert!(
+            !lock_even_if_poisoned(swap).iter().any(|s| s.0 == a),
+            "never looked at"
+        );
         assert!(std::fs::symlink_metadata(d.join("a-frames").join("a-001.png")).is_err());
         assert_eq!(app.window.failed_writes_told(), 1);
         std::fs::remove_dir_all(d).unwrap();

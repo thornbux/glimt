@@ -102,11 +102,13 @@ pub(crate) static LOOK_FAILS: std::sync::Mutex<Option<std::path::PathBuf>> =
 /// Swaps the names of each pair, once, right after `CopyAs::is_still_the_file_shown` found the
 /// file at the name looked at still the one shown, as another program that renames files in that
 /// moment. It holds for every thread, so that it reaches the background thread of Export Frames.
+/// Each test puts its own entry, by the name it looks at, so that tests that run at the same time
+/// never take each other's.
 // shortcut: a hook of its own beside LOOK_FAILS; it moves into `test_support::SimulatedShare` as
 // a rule (names swapped right after a look) when the share's tests next change.
 #[cfg(test)]
-pub(crate) static SWAPPED_AFTER_LOOK: std::sync::Mutex<Option<SwappedAfterLook>> =
-    std::sync::Mutex::new(None);
+pub(crate) static SWAPPED_AFTER_LOOK: std::sync::Mutex<Vec<SwappedAfterLook>> =
+    std::sync::Mutex::new(Vec::new());
 
 // Makes `same_file_by_opening` on this thread find this name gone, while a look still finds it,
 // as on a share whose cache still shows a name that the server removed.
@@ -4061,8 +4063,13 @@ mod tests {
     /// Swaps the pairs of names of `SWAPPED_AFTER_LOOK` when it names `path` as the name looked
     /// at, once.
     pub(super) fn swap_after_look(path: &std::path::Path) {
-        let swap = crate::support::threads::lock_even_if_poisoned(&super::SWAPPED_AFTER_LOOK)
-            .take_if(|s| s.0 == path);
+        let swap = {
+            let mut all =
+                crate::support::threads::lock_even_if_poisoned(&super::SWAPPED_AFTER_LOOK);
+            all.iter()
+                .position(|s| s.0 == path)
+                .map(|at| all.remove(at))
+        };
         for (a, b) in swap.map(|s| s.1).unwrap_or_default() {
             let aside = a.with_extension("swapping");
             for (from, to) in [(&a, &aside), (&b, &a), (&aside, &b)] {
@@ -4896,9 +4903,12 @@ mod tests {
             ..copy_as(None, false)
         };
         let swapped = vec![(a.clone(), b.clone()), (side(&a), side(&b))];
-        *lock_even_if_poisoned(&super::SWAPPED_AFTER_LOOK) = Some((a.clone(), swapped));
+        lock_even_if_poisoned(&super::SWAPPED_AFTER_LOOK).push((a.clone(), swapped));
         let saved = super::save_as(&a, &how, &c, None);
-        assert!(lock_even_if_poisoned(&super::SWAPPED_AFTER_LOOK).is_none());
+        let left = lock_even_if_poisoned(&super::SWAPPED_AFTER_LOOK)
+            .iter()
+            .any(|s| s.0 == a);
+        assert!(!left, "never looked at");
         assert_eq!(saved.unwrap().0, c);
         assert_eq!(image::image_dimensions(&c).unwrap(), (4, 3));
         assert_eq!(std::fs::read_to_string(side(&c)).unwrap(), "a's");

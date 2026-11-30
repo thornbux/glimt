@@ -557,10 +557,13 @@ pub(crate) enum Unlisted {
     Test,
 }
 
-/// The identity of a file as the info panel's read looked it up (`IdentityRead::looked_up`), in
-/// the thread that read it, before the read. Only that look makes one, so that an edit of the
-/// file is never saved with another identity, or none, than its read found
-/// (`ListedFile::read_for_an_edit`).
+/// The identity of a file as the look before the info panel's read found it
+/// (`IdentityRead::looked_up`), in the thread that read it: the identity of what was at the
+/// name, none when nothing was there, or that the look could not tell. Only that look makes
+/// one. At the answer, a look that could not tell takes the identity the list gives the file
+/// (`or_listed`), and the identity is forgotten where the list knows the file by none and has
+/// checked its entries (`kept_when`). So an edit of the file is saved with the identity its
+/// read found, or the list's where the read could not tell (`ListedFile::read_for_an_edit`).
 pub(crate) struct IdentityRead(FoundAtRead);
 
 /// What the look before the info panel's read found at the file's name.

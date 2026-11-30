@@ -29,12 +29,13 @@ and versions follow [Semantic Versioning](https://semver.org/).
   disk was mounted there with the same device and folder numbers, and could then take another
   sidecar lock than a window started later: the two could write one sidecar at once, and one
   change could be lost.
-- Keywords, a comment or alt text typed in the info panel while the entries of a collection or
-  of a saved file list are still being checked wait for the listing, as before, and are then
-  left out when another program put another file at the photo's name after the panel read it,
-  with "The metadata edited for 1 file was not saved, as the list no longer has them". Before,
-  they went into the sidecar of that other file. Where the folder's file system keeps no inodes
-  (a FAT card), nothing tells the two files apart, and the edit is saved as before.
+- Keywords, a comment or alt text from the info panel that are saved while the entries of a
+  collection or of a saved file list are still being checked wait for the listing, as before,
+  and are then left out when another program put another file at the photo's name after the
+  panel read it, with "The metadata edited for 1 file was not saved, as the list no longer has
+  them". Before, they went into the sidecar of that other file. Where the folder's file system
+  keeps no inodes (a FAT card), nothing tells the two files apart, and the edit is saved as
+  before.
 - Keywords, a comment or alt text typed in the info panel for a photo that the panel could not
   look at when it read it, as on a share that dropped for a moment, are checked against the file
   the folder's listing found at the name, as an edit read without such a failure is. When
