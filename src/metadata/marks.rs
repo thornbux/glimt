@@ -1080,8 +1080,9 @@ fn write(file: &Path, changes: Vec<Edit>) {
         ours
     });
     // Ours alone, the window's marks are the file now; else it is read again.
-    // shortcut: the file is looked at just after the lock is let go; a window that wrote in that
-    // moment goes unseen until the file changes again.
+    // shortcut: the file is looked at just after the lock is let go, so a window that wrote in
+    // that moment goes unseen until the file changes again; look at it under the lock, in the
+    // edit, if a mark is ever seen to be missed so.
     let now = matches!(result, Ok(true))
         .then(|| file_stamp(file))
         .flatten();
