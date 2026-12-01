@@ -7,10 +7,11 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
-- An SVG whose gradients link to each other in a loop, or whose clip paths clip each other in
-  a ring, is drawn at once without the part that loops (resvg 0.50). Before, the first took 30
-  seconds and was then refused as not drawn in time, and the second was refused because the
-  program that draws it ran out of stack.
+- An SVG in which a shape's gradient links into a loop of other gradients, or in which clip
+  paths clip each other in a ring through the shapes inside them, is drawn at once without the
+  part that loops (resvg 0.50). Before, the first took 30 seconds and was then refused as not
+  drawn in time, and the second was refused because the program that draws it ran out of
+  stack.
 - Keywords, a comment or alt text typed in the info panel are checked against the file the
   panel read also when it read the photo before the folder's listing knew its inode number: a
   photo that Glimt had just written anew (a turn saved, a tool's change), before the folder was
@@ -28,9 +29,9 @@ and versions follow [Semantic Versioning](https://semver.org/).
 - Rename Many: when the names are left as they are after a swap cut short, the sidecar of one
   photo of the swap is no longer moved to the other. Before, a sidecar that a failed step left at
   its photo's old name, which the other photo was to take, could be moved to that other photo as
-  if another window had written it there. A sidecar that another window wrote at one of the
-  swap's names for the photo that had none now stays at its name too, beside the file that has
-  that name.
+  if another window had written it there. A sidecar that another window wrote for the photo
+  that had none, at a name that the plan moved the other photo's sidecar from or to, now stays
+  at that name too.
 
 ## [0.113.0] - 2026-11-30
 
