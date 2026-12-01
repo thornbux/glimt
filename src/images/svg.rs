@@ -728,6 +728,51 @@ mod tests {
         std::fs::remove_dir_all(dir).unwrap();
     }
 
+    /// An SVG whose references loop is drawn at once, without the part that loops. With resvg
+    /// 0.49, a loop of xlink:href among gradients that leaves out the first one kept the child
+    /// busy until its time limit (resvg #1191), and clip paths that clip each other ended it
+    /// with a stack overflow (resvg #1194). A downloaded SVG could do either.
+    #[test]
+    fn draws_an_svg_whose_references_loop() {
+        let dir = std::env::temp_dir().join(format!("glimt-test-svg-loop-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let svg = |body: &str| {
+            format!(
+                "<svg xmlns=\"http://www.w3.org/2000/svg\" \
+                 xmlns:xlink=\"http://www.w3.org/1999/xlink\" width=\"100\" height=\"100\">\
+                 {body}</svg>"
+            )
+        };
+        // The gradient drawn links to "a", which links to "b", which links back to "a". It has
+        // two stops, as one stop would make it a plain colour that needs nothing from the links.
+        let gradients = svg("<linearGradient id=\"a\" xlink:href=\"#b\"/>\
+             <linearGradient id=\"b\" xlink:href=\"#a\"/>\
+             <linearGradient id=\"c\" xlink:href=\"#a\">\
+             <stop offset=\"0\" stop-color=\"white\"/><stop offset=\"1\"/></linearGradient>\
+             <rect width=\"100\" height=\"100\" fill=\"url(#c)\"/>");
+        // Three clip paths in a ring, reached through a mask, as in the W3C's test
+        // clip-path-recursion-001.svg.
+        let clips = svg(
+            "<clipPath id=\"a\"><rect width=\"1\" height=\"1\" clip-path=\"url(#c)\"/>\
+             </clipPath><clipPath id=\"b\">\
+             <rect width=\"100\" height=\"100\" clip-path=\"url(#a)\"/></clipPath>\
+             <clipPath id=\"c\"><rect width=\"1\" height=\"1\" clip-path=\"url(#b)\"/></clipPath>\
+             <mask id=\"m\" x=\"0\" y=\"0\" width=\"1\" height=\"1\" \
+             maskContentUnits=\"objectBoundingBox\">\
+             <rect width=\"1\" height=\"1\" clip-path=\"url(#c)\"/></mask>\
+             <circle r=\"500\" mask=\"url(#m)\"/>",
+        );
+        let limit = Duration::from_secs(5);
+        for (name, text) in [("gradients.svg", gradients), ("clips.svg", clips)] {
+            let file = dir.join(name);
+            std::fs::write(&file, text).unwrap();
+            if let Err(why) = super::draw_in_child(&file, Some([100, 100]), limit) {
+                panic!("{name}: {why}");
+            }
+        }
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
     /// An SVG with a clip group and an opacity group over the whole of it is drawn at the
     /// largest size, as a zoom to 100 % or Save As asks for. Before, the child had 512 MB
     /// whatever the size, and a clip group at 8192 pixels needs some 830 MB.
