@@ -10,6 +10,9 @@ use crate::files::file_io::{
     put_file_until_stopped, rename_never_over, same_fingerprint,
 };
 use crate::files::job_log::Direction;
+use crate::files::transfer_plan::{
+    FileIs, Leaving, is_another_of_its_stem_to_come, raw_files_by_stem,
+};
 use crate::files::trash::{TrashMove, restore, restore_noting, trash_dirs};
 use crate::images::decode::catch_panic_as_error;
 use crate::images::save::save_rotated;
@@ -268,14 +271,6 @@ impl FilesMoved {
             FilesMoved::ByTheJob(_, pairs) | FilesMoved::FromARecord(pairs) => pairs,
         }
     }
-}
-
-/// Where a file is after one of its sidecars could not follow it (`follow_or_go_back`): back at
-/// the name it was moved from, or still at its new one.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) enum FileIs {
-    Back,
-    AtNewName,
 }
 
 /// A file moved or renamed, `(from, to, fingerprint)`, as Undo puts it back. The fingerprint is
@@ -4691,20 +4686,18 @@ fn put_files(
     let mut names = xmp::AdobeNames::arriving(paths.iter().map(target_of));
     let mut sidecar_names = xmp::AdobeNames::leaving(paths);
     // The RAW files that leave with this move: those that went and those yet to come. One
-    // that could not go is taken out, so that its stem's sidecar stays beside it.
-    let mut moving: HashSet<&PathBuf> = paths
-        .iter()
-        .filter(|_| transfer == Transfer::Move)
-        .collect();
-    let mut stems_to_come = raw_files_by_stem(moving.iter().copied());
-    let none_leaving = HashSet::new();
+    // that could not go stays, so that its stem's sidecar stays beside it.
+    let mut leaving = Leaving::new(paths, transfer);
     let (mut folders, mut pending) = (xmp::FolderIds::new(), PendingSync::new());
     for path in paths.iter().take_while(|_| !job.is_stopped()) {
         let target = target_of(path);
         let put_one = || {
             #[cfg(test)]
             crate::support::threads::panic_in_a_test_at(path);
-            let another_to_come = is_another_of_its_stem_to_come(path, &mut stems_to_come);
+            // A RAW file with another of its name stem still to come takes only its own
+            // sidecar, at once, so that a kill never leaves the two apart. Adobe's sidecar of
+            // the stem goes with the last of them, as only then is it known which went.
+            let leaving_now = leaving.reached(path);
             let mut failed = |at: &Path, e: std::io::Error| {
                 errors.push(tf!("{name}: {e}", name = escaped_name(at), e));
             };
@@ -4720,12 +4713,12 @@ fn put_files(
                 .still_the_one_picked(path)
                 .map_err(|e| failed(path, e))
             else {
-                moving.remove(path);
+                leaving.stays(path);
                 return;
             };
             if let Some(at) = name_in_the_way(&target, &HashSet::new(), &mut names) {
                 failed(&at, std::io::ErrorKind::AlreadyExists.into());
-                moving.remove(path);
+                leaving.stays(path);
             } else if let Err(e) = {
                 // The file is written down before it goes, so that a kill leaves none gone
                 // without its line.
@@ -4744,20 +4737,13 @@ fn put_files(
                 if !is_stop {
                     failed(&target, e);
                 }
-                moving.remove(path);
+                leaving.stays(path);
             } else if let Err((back, told)) = {
-                // A RAW file with another of its name stem still to come takes only its own
-                // sidecar, at once, so that a kill never leaves the two apart. Adobe's sidecar
-                // of the stem goes with the last of them, as only then is it known which went.
-                let leaving = match another_to_come {
-                    true => &none_leaving,
-                    false => &moving,
-                };
                 let log = move_log.as_deref_mut();
                 follow_or_go_back(
                     (path, &target),
                     transfer,
-                    leaving,
+                    leaving_now,
                     (&mut sidecar_names, log),
                 )
             } {
@@ -4765,7 +4751,7 @@ fn put_files(
                 // old name never picks up a sidecar left behind.
                 errors.extend(told);
                 match back {
-                    FileIs::Back => drop(moving.remove(path)),
+                    FileIs::Back => leaving.stays(path),
                     FileIs::AtNewName => put.push((path.clone(), target.clone())),
                 }
             } else {
@@ -4783,7 +4769,7 @@ fn put_files(
             let left = crate::files::file_io::where_a_step_left_the_file(path, &target);
             match transfer == Transfer::Move && left == crate::files::file_io::StepLeft::AtNewName {
                 true => put.push((path.clone(), target)),
-                false => drop(moving.remove(path)),
+                false => leaving.stays(path),
             }
         }
         job.count_done(1);
@@ -4798,34 +4784,6 @@ fn put_files(
         errors.push(tf!("{name}: {e}", name = escaped_name(dest), e));
     }
     (errors, put)
-}
-
-/// Counts the RAW files of each name stem among `paths`. Lightroom's sidecar of a stem belongs to
-/// neither of two RAW files, so while a move has another of them yet to come, it does not know
-/// whether the sidecar leaves (`is_another_of_its_stem_to_come`).
-fn raw_files_by_stem<'a>(
-    paths: impl Iterator<Item = &'a PathBuf>,
-) -> HashMap<(PathBuf, String), usize> {
-    let mut to_come: HashMap<(PathBuf, String), usize> = HashMap::new();
-    for (dir, stem) in paths.filter_map(|p| xmp::adobe_stem(p)) {
-        *to_come.entry((dir.to_owned(), stem)).or_default() += 1;
-    }
-    to_come
-}
-
-/// Counts `path` as reached in `to_come`, from `raw_files_by_stem`. Returns whether another RAW
-/// file of its name stem is still to come. The file then takes only its own sidecar, and the
-/// last of them takes the stem's, once the move knows which of them went.
-fn is_another_of_its_stem_to_come(
-    path: &Path,
-    to_come: &mut HashMap<(PathBuf, String), usize>,
-) -> bool {
-    let stem = xmp::adobe_stem(path).map(|(dir, stem)| (dir.to_owned(), stem));
-    stem.and_then(|stem| to_come.get_mut(&stem))
-        .is_some_and(|n| {
-            *n = n.saturating_sub(1);
-            *n > 0
-        })
 }
 
 /// Moves the files of an Undo of a move back to where they came from, each with its sidecar.
@@ -4843,20 +4801,19 @@ fn move_back(pairs: Vec<Moved>, mut move_log: Option<&mut journal::MoveLog>) -> 
     let mut sidecar_names = xmp::AdobeNames::leaving(&moving_back);
     // The files that go back with this Undo: those that went and those yet to come. One that
     // stays is taken out, so that its stem's sidecar stays beside it.
-    let mut moving: HashSet<&PathBuf> = moving_back.iter().collect();
-    let mut stems_to_come = raw_files_by_stem(moving_back.iter());
-    let none_leaving = HashSet::new();
+    let mut leaving = Leaving::new(&moving_back, Transfer::Move);
     let mut folders = xmp::FolderIds::new();
     // The moves back, renames whose folders are synced once each below.
     let mut pending = PendingSync::new();
     for (from, to, at_move) in pairs {
-        let another_to_come = is_another_of_its_stem_to_come(&to, &mut stems_to_come);
+        // As in `put_files`, Adobe's sidecar of a stem goes with the last of its RAW files.
+        let leaving_now = leaving.reached(&to);
         let _lock = xmp::lock_sidecar_among(&to, &mut folders);
         // Another program may have put another file at `to` since the move.
         let Some(checked) = crate::files::file_io::still_as_fingerprinted(&to, at_move) else {
             let other = tr("another file has taken its place");
             errors.push(tf!("{name}: {e}", name = escaped_name(&to), e = other));
-            moving.remove(&to);
+            leaving.stays(&to);
             continue;
         };
         let result = match name_in_the_way(&from, &HashSet::new(), &mut names) {
@@ -4875,22 +4832,17 @@ fn move_back(pairs: Vec<Moved>, mut move_log: Option<&mut journal::MoveLog>) -> 
                 put.map_err(|e| (from.clone(), e))
             }
         };
-        // As in `put_files`, Adobe's sidecar of a stem goes with the last of its RAW files.
-        let leaving = match another_to_come {
-            true => &none_leaving,
-            false => &moving,
-        };
         match result {
             Ok(()) => {
                 let how = (&mut sidecar_names, move_log.as_deref_mut());
-                match follow_or_go_back((&to, &from), Transfer::Move, leaving, how) {
+                match follow_or_go_back((&to, &from), Transfer::Move, leaving_now, how) {
                     Ok(()) => back.push((to, from)),
                     // The file went back to its sidecars at `to`, and the Undo stays to be tried
                     // again. A look at it that failed is no answer that it is gone, so the Undo
                     // keeps the fingerprint of the move, which a file moved back and forth keeps.
                     Err((FileIs::Back, told)) => {
                         errors.extend(told);
-                        moving.remove(&to);
+                        leaving.stays(&to);
                         let now = fingerprint(&to).unwrap_or(at_move);
                         left.push((from, to, now));
                     }
@@ -4903,7 +4855,7 @@ fn move_back(pairs: Vec<Moved>, mut move_log: Option<&mut journal::MoveLog>) -> 
             }
             Err((at, e)) => {
                 errors.push(tf!("{name}: {e}", name = escaped_name(at), e));
-                moving.remove(&to);
+                leaving.stays(&to);
                 left.push((from, to, at_move));
             }
         }
@@ -4924,24 +4876,28 @@ fn move_back(pairs: Vec<Moved>, mut move_log: Option<&mut journal::MoveLog>) -> 
 }
 
 /// Lets the sidecars of the file just put from `from` at `to` follow it (`xmp::follow`). When
-/// one cannot, the file goes back first, and the sidecars that followed are taken back only once
-/// it is there, each of them also after one that failed. When the file cannot go back, those
-/// sidecars stay with it at `to`. So the file always ends with every sidecar that could reach
-/// it. A sidecar whose move may have been done (a share that lost its answer) may be at both
-/// names or at the new one, so it is put where the file ends (`sidecar_where_the_file_is`). A
-/// sidecar that was copied, as it could not be moved, is still at its old name, where the next
-/// file of that name would take it. It is told too, with the file at `to`, unless the file went
-/// back. Returns, when a sidecar could not follow, whether the file is back at `from`, with the
-/// errors to tell, each saying where the file and that sidecar are. A file whose way back may
-/// have been done (a share that lost its answer) counts as back, so that its marks stay at
-/// `from`, and its step in `log` keeps the log for the next start, which finds where it is.
+/// one cannot, the file goes back first, and what is done then is decided on values
+/// (`transfer_plan::after_failure`): the sidecars that followed are taken back only once it is
+/// there, each of them also after one that failed, and when it cannot go back, those sidecars
+/// stay with it at `to`. So the file always ends with every sidecar that could reach it. A
+/// sidecar whose move may have been done (a share that lost its answer) may be at both names or
+/// at the new one, so it is put where the file ends (`finish_sidecar_step`). A sidecar that was
+/// copied, as it could not be moved, is still at its old name, where the next file of that name
+/// would take it. It is told too, with the file at `to`, unless the file went back. Returns, when
+/// a sidecar could not follow, whether the file is back at `from`, with the errors to tell, each
+/// saying where the file and that sidecar are. A file whose way back may have been done (a share
+/// that lost its answer) counts as back, so that its marks stay at `from`, and its step in `log`
+/// keeps the log for the next start, which finds where it is.
 fn follow_or_go_back(
     (from, to): (&Path, &Path),
     transfer: Transfer,
     moving: &HashSet<&PathBuf>,
     (names, log): (&mut xmp::AdobeNames, Option<&mut journal::MoveLog>),
 ) -> Result<(), (FileIs, Vec<ShownText>)> {
-    use crate::files::file_io::{KnownAs, fingerprint_or_error, is_still_the_file, put_file_back};
+    use crate::files::file_io::{
+        KnownAs, fingerprint_or_error, is_still_the_file, may_have_been_done, put_file_back,
+    };
+    use crate::files::transfer_plan::{SidecarAfter, SidecarFailed, StepFailed, WayBack};
     // The file is looked at before its sidecars follow, which may take a while, so that only
     // this file goes back, not one that another program put at `to` meanwhile. A look that
     // failed tells nothing, and the file stays.
@@ -4956,103 +4912,68 @@ fn follow_or_go_back(
         }
         Err(not) => not,
     };
-    let file = escaped_name(from);
     let put_back = at_put
         .and_then(|at_put| is_still_the_file(to, KnownAs::fingerprint(at_put)))
         .and_then(|checked| put_file_back(from, checked, transfer).map_err(std::io::Error::from));
-    let Err(error) = put_back else {
-        let mut told = Vec::new();
-        for (side, at, went) in not.followed.into_iter().rev() {
-            let sidecar = Checked::sidecar_found(&at);
-            if let Err(e) = crate::files::file_io::put_file_back(&side, sidecar, went) {
-                let (side, at) = (escaped_name(side), escaped_name(at));
-                told.push(tf!(
-                    "{file} went back, but its sidecar {side} could not ({e}), so the sidecar is at {at}",
-                    file,
-                    side,
-                    e,
-                    at
-                ));
+    // The way back is judged by `to`, the name it took the file from.
+    let way_back = match &put_back {
+        Ok(()) => WayBack::Went,
+        Err(error) if may_have_been_done(error, to) => WayBack::MayHaveBeenDone,
+        Err(_) => WayBack::Refused,
+    };
+    let judged: Vec<StepFailed> = (not.failed.iter())
+        .map(|(side, _, e)| StepFailed::judged(may_have_been_done(e, side)))
+        .collect();
+    let recovery = crate::files::transfer_plan::after_failure(transfer, way_back, &judged);
+    // The put-back is the step written down last, taken back from its new name.
+    if let (Some(log), Err(error)) = (log, &put_back)
+        && recovery.notes_the_way_back_failed
+    {
+        log.note_last_step_failed(Direction::Back, error);
+    }
+    let mut not_back = Vec::new();
+    if recovery.followed_go_back {
+        for (side, at, went) in not.followed.iter().rev() {
+            let sidecar = Checked::sidecar_found(at);
+            if let Err(e) = put_file_back(side, sidecar, *went) {
+                not_back.push((side.as_path(), at.as_path(), std::io::Error::from(e)));
             }
         }
-        // The window shows the first error, so a sidecar apart from its file comes first, and
-        // then the file is not said to be with its sidecar.
-        // Each sidecar is put beside the file, also after one that could not be.
-        let beside: Vec<bool> = (not.failed.iter())
-            .map(|(side, at, e)| {
-                transfer == Transfer::Copy || sidecar_where_the_file_is((side, at), e, FileIs::Back)
-            })
-            .collect();
-        let is_whole = told.is_empty() && !beside.contains(&false);
-        told.extend(not.failed.iter().map(|(_, at, e)| {
-            let side = escaped_name(at);
-            match is_whole {
-                true => tf!(
-                    "{side}: {e}, so {file} stays where it was, with its sidecar",
-                    side,
-                    e,
-                    file
-                ),
-                false => tf!("{name}: {e}", name = side, e),
-            }
-        }));
-        return Err((FileIs::Back, told));
-    };
-    // The put-back is the step written down last, taken back from its new name.
-    if let Some(log) = log {
-        log.note_last_step_failed(Direction::Back, &error);
     }
-    let file_is = match crate::files::file_io::may_have_been_done(&error, to) {
-        true => FileIs::Back,
-        false => FileIs::AtNewName,
-    };
-    let to = escaped_name(to);
-    let told = (not.failed.iter())
-        .filter(|(side, at, e)| transfer == Transfer::Copy || !sidecar_where_the_file_is((side, at), e, FileIs::AtNewName))
-        .map(|(side, at, e)| {
-            // A move that may have been done and could not be finished may have left the
-            // sidecar at either name, or lost it on the way.
-            let is_in_doubt = transfer == Transfer::Move && crate::files::file_io::may_have_been_done(e, side);
-            let (side, at) = (escaped_name(side), escaped_name(at));
-            match is_in_doubt {
-                true => tf!(
-                    "{side} could not follow {file} ({e}), and {file} could not go back ({error}), so the file is at {to}, and this sidecar may be at {side} or at {at}, or at neither; check both names",
-                    side,
-                    file,
-                    e,
-                    error,
-                    to,
-                    at
-                ),
-                false => tf!(
-                    "{side} could not follow {file} ({e}), and {file} could not go back ({error}), so the file is at {to} and this sidecar at {side}",
-                    side,
-                    file,
-                    e,
-                    error,
-                    to
-                ),
-            }
+    // Each sidecar is put beside the file, also after one that could not be.
+    let failed: Vec<SidecarFailed> = (not.failed.iter().zip(judged).zip(&recovery.failed))
+        .map(|(((side, at, error), failed), after)| SidecarFailed {
+            side,
+            at,
+            error,
+            failed,
+            is_beside: match *after {
+                SidecarAfter::Stays { is_beside } => is_beside,
+                SidecarAfter::FinishedToward(toward) => finish_sidecar_step((side, at), toward),
+            },
         })
-        .chain(not.left_behind.iter().map(|l| l.told()))
         .collect();
-    Err((file_is, told))
+    let left_behind = match recovery.followed_go_back {
+        true => Vec::new(),
+        false => not.left_behind.iter().map(|l| l.told()).collect(),
+    };
+    let told = crate::files::transfer_plan::told_after_failure(
+        (from, to, transfer),
+        put_back.as_ref().err(),
+        &not_back,
+        &failed,
+        left_behind,
+    );
+    Err((recovery.file_is, told))
 }
 
-/// Puts the sidecar whose move from `side` to `at` failed with `e` beside its file, at `side`
-/// when the file went back (`file_is`) and otherwise at `at`. A move that may have been done
-/// may have left it at both names, one file under two, or only at the new one, which
-/// `journal::finish_step` puts right. A move refused for sure left the sidecar at `side`, and it
-/// is not touched. Returns whether the sidecar is surely beside the file now.
-fn sidecar_where_the_file_is(
-    (side, at): (&Path, &Path),
-    e: &std::io::Error,
-    file_is: FileIs,
-) -> bool {
-    if !crate::files::file_io::may_have_been_done(e, side) {
-        return file_is == FileIs::Back;
-    }
-    let (away, beside) = match file_is {
+/// Finishes the move of a sidecar from `side` to `at` whose step may have been done, so that it
+/// is under one name alone: `side` when its file went back (`toward` is `FileIs::Back`), and
+/// otherwise `at`. It may be under both names, one file under two, or only under the new one,
+/// which `journal::finish_step` puts right. Returns whether the sidecar is surely there alone
+/// now.
+fn finish_sidecar_step((side, at): (&Path, &Path), toward: FileIs) -> bool {
+    let (away, beside) = match toward {
         FileIs::Back => (at, side),
         FileIs::AtNewName => (side, at),
     };

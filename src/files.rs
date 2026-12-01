@@ -12,4 +12,5 @@ pub(crate) mod job_log;
 pub(crate) mod journal;
 #[cfg(feature = "portals")]
 pub(crate) mod portal;
+pub(crate) mod transfer_plan;
 pub(crate) mod trash;

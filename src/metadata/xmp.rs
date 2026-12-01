@@ -7,6 +7,7 @@
 
 use crate::files::config::fits_on_a_line;
 use crate::files::file_io::{Checked, IfMissing, ListedFile, StandsAlone, Transfer, put_file};
+use crate::files::transfer_plan::{self, AfterSidecarStep, SidecarStep, StepFailed};
 use crate::images::save::DiskIdentity;
 use crate::metadata::xmp_packet::Packet;
 use crate::support::format::ShownText;
@@ -1460,31 +1461,30 @@ pub fn follow(
         // One that cannot be looked at may be a link, so it is not copied, and its failure is
         // told as the sidecar's.
         let is_link = crate::files::file_io::is_link(side)?;
-        if is_link && transfer == Transfer::Copy {
-            return Ok(None);
-        }
+        let step = transfer_plan::sidecar_step(is_link, transfer);
         // The sidecar goes as the file went. It is on disk before the original goes, and never
-        // over a sidecar there, which belongs to another file or is a copy kept on purpose. A
-        // sidecar that cannot be moved (someone else's in a shared folder) is copied, so the
-        // keywords go with the photo. It is left at its old name too, which the caller tells. A
-        // move whose answer was lost may have been done, a link's too, so it is neither tried
-        // again as a copy nor counted as left behind, which would only find the sidecar at both
-        // names or at neither, and hide the lost answer. Its caller settles where it is (#282).
+        // over a sidecar there, which belongs to another file or is a copy kept on purpose. What
+        // is done when it cannot go is decided on values (`after_sidecar_step_failed`).
         let sidecar = || Checked::sidecar_found(side);
-        let moved = match is_link {
-            true => crate::files::file_io::rename_never_over(sidecar(), to),
-            false => crate::files::file_io::put_file(sidecar(), to, transfer),
+        let moved = match step {
+            SidecarStep::LinkStays => return Ok(None),
+            SidecarStep::LinkMoved => crate::files::file_io::rename_never_over(sidecar(), to),
+            SidecarStep::Put(how) => put_file(sidecar(), to, how),
         };
-        match moved {
-            Err(e) if transfer == Transfer::Move && e.may_have_been_done() => Err(e.into()),
-            Err(error) if is_link => Ok(Some((Transfer::Move, Some(error.into())))),
-            Err(error) if transfer == Transfer::Move => (put_file(sidecar(), to, Transfer::Copy))
+        let error = match moved {
+            Ok(renamed) => {
+                renamed.stands_alone(StandsAlone::SidecarAfterItsFile);
+                return Ok(Some((transfer, None)));
+            }
+            Err(error) => error,
+        };
+        let failed = StepFailed::judged(error.may_have_been_done());
+        match transfer_plan::after_sidecar_step_failed(step, transfer, failed) {
+            AfterSidecarStep::CouldNotFollow => Err(error.into()),
+            AfterSidecarStep::LinkLeftBehind => Ok(Some((Transfer::Move, Some(error.into())))),
+            AfterSidecarStep::CopiedInstead => (put_file(sidecar(), to, Transfer::Copy))
                 .map(|copied| copied.stands_alone(StandsAlone::SidecarAfterItsFile))
                 .map(|()| Some((Transfer::Copy, Some(error.into()))))
-                .map_err(std::io::Error::from),
-            done => done
-                .map(|renamed| renamed.stands_alone(StandsAlone::SidecarAfterItsFile))
-                .map(|()| Some((transfer, None)))
                 .map_err(std::io::Error::from),
         }
     };
