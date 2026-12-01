@@ -381,8 +381,9 @@ pub(crate) type FileFingerprint = (Option<(u64, u64)>, u64, (i64, i64));
 /// A file's identity as its folder listed it: the inode of its folder entry, which comes with its
 /// name, so no file is looked at for it. It is `None` where it is not known: a name the list got
 /// otherwise than from a listing, a file Glimt itself wrote anew since, or a file system that
-/// does not keep a file's inode (`DiskFacts::inodes_last`). An unknown identity is never taken for
-/// another file's (`is_another_file`).
+/// does not keep a file's inode (`DiskFacts::inodes_last`). The list tells these apart for a file
+/// it shows (`list::IdentityInTheList`). An unknown identity is never taken for another file's
+/// (`is_another_file`).
 pub(crate) type Identity = Option<std::num::NonZeroU64>;
 
 /// Whether a write found another file under a name than the one a window's list showed there
@@ -473,18 +474,23 @@ impl ListedFile {
 
     /// This file as the listing that checked its list found it at its name, known there by
     /// `listed`, which only the list makes. It takes the listing's identity, as the file of a
-    /// checked list does, also where the listing knows it by none. Returns `None` when the
-    /// file was known by an identity of its own (the one the info panel's read looked up) and
-    /// the listing found another file at the name: a write of what was read of the one would
-    /// else land on the other (#332).
+    /// checked list does, also where the listing knows it by none on its disk. Where Glimt wrote
+    /// the file anew since the listing, it keeps an identity of its own, as its disk keeps
+    /// inodes (#348). Returns `None` when the file was known by an identity of its own (the one
+    /// the info panel's read looked up) and the listing found another file at the name: a write
+    /// of what was read of the one would else land on the other (#332).
     pub(crate) fn settled_on(&self, listed: crate::model::list::ListedIdentity) -> Option<Self> {
-        match self.listed_as {
-            ListedAs::Listed(own) if is_another_file(own, listed.identity()) => None,
-            ListedAs::Listed(_) | ListedAs::UncheckedEntry => Some(ListedFile {
-                listed_as: ListedAs::Listed(listed.identity()),
-                ..self.clone()
-            }),
-        }
+        use crate::model::list::IdentityInTheList;
+        let own = self.identity();
+        let settled = match listed.in_the_list() {
+            IdentityInTheList::Known(_) if is_another_file(own, listed.identity()) => return None,
+            IdentityInTheList::Known(_) | IdentityInTheList::NoneOnThisDisk => listed.identity(),
+            IdentityInTheList::ForgottenUntilListed => own,
+        };
+        Some(ListedFile {
+            listed_as: ListedAs::Listed(settled),
+            ..self.clone()
+        })
     }
 
     /// This file at its new place `path` after a rename, with what the list knew of it kept.
@@ -561,9 +567,10 @@ pub(crate) enum Unlisted {
 /// (`IdentityRead::looked_up`), in the thread that read it: the identity of what was at the
 /// name, none when nothing was there, or that the look could not tell. Only that look makes
 /// one. At the answer, a look that could not tell takes the identity the list gives the file
-/// (`or_listed`), and the identity is forgotten where the list knows the file by none and has
-/// checked its entries (`kept_when`). So an edit of the file is saved with the identity its
-/// read found, or the list's where the read could not tell (`ListedFile::read_for_an_edit`).
+/// (`or_listed`), and the identity is forgotten where the list has checked its entries and knows
+/// the file by none on its disk (`kept_when`, `list::IdentityInTheList`). So an edit of the file
+/// is saved with the identity its read found, or the list's where the read could not tell
+/// (`ListedFile::read_for_an_edit`).
 pub(crate) struct IdentityRead(FoundAtRead);
 
 /// What the look before the info panel's read found at the file's name.
@@ -5206,6 +5213,34 @@ mod tests {
         }
         // The mount table could not be read.
         assert_eq!(facts(None), (Inodes::NotKnown, false));
+    }
+
+    /// An edit that waited for its list to be checked keeps the identity its read looked up
+    /// where Glimt wrote the file anew since the listing, takes the listing's where it knows the
+    /// same one, takes none where the disk keeps none, and is left out where the listing found
+    /// another file. Risk: settled on none, the edit was written unchecked to whatever file
+    /// another program put at the name (#348).
+    #[test]
+    fn an_edit_settled_on_a_file_written_anew_keeps_the_identity_read() {
+        use crate::model::list::{Carry, List};
+        let id = std::num::NonZeroU64::new;
+        let rows = [
+            ("anew", id(1)),
+            ("fat", None),
+            ("other", id(2)),
+            ("same", id(7)),
+        ];
+        let rows = rows.map(|(name, identity)| (std::ffi::OsString::from(name), identity));
+        let rows = crate::model::listing::Rows::unsorted(rows.to_vec());
+        let mut list = List::replacing(&List::default(), rows, 0, Carry::Opened);
+        list.forget_identities(&[std::ffi::OsStr::new("anew")].into());
+        let read = super::IdentityRead::in_a_test(id(7));
+        let edit = super::ListedFile::read_for_an_edit("/a".into(), &read, &Default::default());
+        let settled = |i| (edit.settled_on(list.listed_identity(i))).map(|file| file.identity());
+        assert_eq!(settled(0), Some(id(7)));
+        assert_eq!(settled(1), Some(None));
+        assert_eq!(settled(2), None);
+        assert_eq!(settled(3), Some(id(7)));
     }
 
     /// A time cut to what FAT (2 s), exFAT (10 ms), NTFS (100 ns) or a FUSE mount (1 s) keeps

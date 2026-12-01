@@ -8,6 +8,7 @@ use crate::images::colour::colour_source;
 #[cfg(feature = "marks")]
 use crate::metadata::marks;
 use crate::metadata::xmp::KeywordChange;
+use crate::model::list::IdentityInTheList;
 use crate::model::selection::Targets;
 use crate::support::format::{ShownText, count, human_size, thousands};
 use crate::support::lang::tr;
@@ -65,10 +66,10 @@ pub(crate) struct MetadataEdit {
     pub(crate) path: PathBuf,
     /// The identity of the file it was read from, as the look before the read found it, or the
     /// list's where that look could not tell (`IdentityRead::or_listed`). It is none where the
-    /// list knows the file by none and has checked its entries (`IdentityRead::kept_when`), as
-    /// on a FAT card. When it is known, its save is refused when another file has taken the name
-    /// since. What the list knows of the file is asked at the save
-    /// (`ListedFile::read_for_an_edit`), not kept from the read, as the list may have been
+    /// list has checked its entries and knows the file by none on its disk
+    /// (`IdentityRead::kept_when`), as on a FAT card. When it is known, its save is refused when
+    /// another file has taken the name since. What the list knows of the file is asked at the
+    /// save (`ListedFile::read_for_an_edit`), not kept from the read, as the list may have been
     /// checked or replaced in between.
     pub(crate) identity: IdentityRead,
     keywords: String,
@@ -361,11 +362,16 @@ impl crate::App {
             // one read, which such a file system may make up anew at each look. An entry that no
             // listing has checked has no identity from the list, so it keeps the one read: an
             // edit of it is written with that identity checked when its list goes away
-            // (`end_sidecar_writes_waiting_for_the_list`). A read whose look could not tell, as
-            // on a share that dropped, takes the list's identity, so that its edit is checked.
+            // (`end_sidecar_writes_waiting_for_the_list`). So does a file that Glimt wrote anew
+            // since the listing, on a disk that keeps inodes (#348). A read whose look could not
+            // tell, as on a share that dropped, takes the list's identity, so that its edit is
+            // checked.
             let listed = self.list.listed_identity(self.list.shown());
-            let read_identity = (read_identity.or_listed(listed))
-                .kept_when(identity.is_some() || self.list.has_unchecked_entries());
+            let keep = match listed.in_the_list() {
+                IdentityInTheList::Known(_) | IdentityInTheList::ForgottenUntilListed => true,
+                IdentityInTheList::NoneOnThisDisk => self.list.has_unchecked_entries(),
+            };
+            let read_identity = read_identity.or_listed(listed).kept_when(keep);
             // Kept while being edited: the reader may answer for the image again. An answer of
             // another file under the name replaces it.
             if (self.info_panel.metadata_edit.as_ref()).is_none_or(|m| {
@@ -1717,6 +1723,44 @@ mod tests {
             run_background_until(&mut app, &ctx, refused),
             "not read again"
         );
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// An edit read from a file that Glimt wrote anew, before the listing that follows, keeps
+    /// the identity its read looked up, on a disk that keeps inodes. Risk: the list forgot the
+    /// file's identity until that listing, the read's was dropped as on a FAT card, and a
+    /// keyword typed then went into the sidecar of a file another program put at the name
+    /// (#348).
+    #[test]
+    fn an_edit_of_a_file_glimt_wrote_anew_keeps_the_identity_read() {
+        let dir = std::env::temp_dir().join(format!("glimt-test-edit-anew-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        image::RgbImage::new(4, 4).save(dir.join("a.png")).unwrap();
+        let (mut app, ctx) = app_on(&dir);
+        // The folder is read again only for a refusal (`ListIsOld`), not for the changes.
+        app.config.auto_refresh = false;
+        let a = app.path(0);
+        assert!(
+            app.list.identity(0).is_some(),
+            "the listing gave no identity"
+        );
+        // Glimt writes the file anew under another inode, as a turn saved does.
+        image::RgbImage::new(3, 3)
+            .save(dir.join("new.png"))
+            .unwrap();
+        std::fs::rename(dir.join("new.png"), &a).unwrap();
+        app.files_changed(&ctx, std::slice::from_ref(&a));
+        read_panel(&mut app, &ctx);
+        // Another program puts another file at the name before the listing.
+        std::fs::rename(&a, dir.join("kept.png")).unwrap();
+        image::RgbImage::new(2, 2).save(&a).unwrap();
+        app.info_panel.metadata_edit.as_mut().unwrap().keywords = "beach".into();
+        app.save_metadata_edit(&ctx);
+        assert!(run_background_until(&mut app, &ctx, |a| {
+            !a.file_operations.is_writing_sidecars()
+        }));
+        assert!(std::fs::symlink_metadata(crate::metadata::xmp::sidecar(&a)).is_err());
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

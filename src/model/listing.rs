@@ -489,13 +489,16 @@ impl Rows {
         Some(sorted)
     }
 
-    /// Forgets the identities of the files named `names`, in one pass over the rows.
-    pub fn forget_identities(&mut self, names: &HashSet<&OsStr>) {
+    /// Forgets the identities of the files named `names`, in one pass over the rows. Returns the
+    /// names of those that had one.
+    pub fn forget_identities(&mut self, names: &HashSet<&OsStr>) -> Vec<OsString> {
+        let mut forgotten = Vec::new();
         for (name, identity) in self.files.iter().zip(&mut self.identities) {
-            if names.contains(name.as_os_str()) {
-                *identity = None;
+            if names.contains(name.as_os_str()) && identity.take().is_some() {
+                forgotten.push(name.clone());
             }
         }
+        forgotten
     }
 
     /// Merges `new`, a part of a tree of only images that these rows lack, into these rows, the
