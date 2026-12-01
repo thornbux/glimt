@@ -1517,7 +1517,7 @@ mod tests {
     /// Takes what the marks file's reads in the background give, until none runs.
     fn settled(marks: &mut super::Marks) {
         for _ in 0..10 {
-            crate::files::file_io::flush();
+            crate::files::file_io::wait_for_queued_writes();
             marks.receive();
             if marks.read_again.is_none() {
                 break;
@@ -1545,7 +1545,7 @@ mod tests {
         // The file is read before this window rates a.png, and the rating is written after
         // that read, as the writer's thread does them in that order.
         marks.refresh();
-        crate::files::file_io::flush();
+        crate::files::file_io::wait_for_queued_writes();
         marks.rate(
             &crate::support::test_support::unlisted(std::slice::from_ref(&a)),
             4,
@@ -1719,14 +1719,14 @@ mod tests {
         app.list
             .set_files(["a.jpg", "b.jpg"].iter().map(Into::into).collect());
         app.run(&ctx, crate::ui::actions::Action::SelectMark1);
-        crate::files::file_io::flush();
+        crate::files::file_io::wait_for_queued_writes();
         app.receive_answers(&ctx);
         assert_eq!(app.list.selected(), &[1].into());
         // A selection the user changed before the read came back is left as it is.
         std::fs::write(&file, format!("1\t0\t{}\n", dir.join("a.jpg").display())).unwrap();
         app.run(&ctx, crate::ui::actions::Action::SelectMark1);
         app.list.select([0, 1].into());
-        crate::files::file_io::flush();
+        crate::files::file_io::wait_for_queued_writes();
         app.receive_answers(&ctx);
         assert_eq!(app.list.selected(), &[0, 1].into());
         super::TEST_FILE.with(|f| *f.borrow_mut() = None);
@@ -1748,7 +1748,7 @@ mod tests {
         ctx.set_request_repaint_callback(move |_| set.store(true, Ordering::Relaxed));
         let mut marks = super::read_marks().repainting(&ctx);
         marks.refresh();
-        crate::files::file_io::flush();
+        crate::files::file_io::wait_for_queued_writes();
         assert!(asked.load(Ordering::Relaxed), "no frame asked for");
         settled(&mut marks);
         super::TEST_FILE.with(|f| *f.borrow_mut() = None);

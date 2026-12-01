@@ -1149,7 +1149,11 @@ mod tests {
         })
         .unwrap();
         assert!(imported.contains("still being written"), "{imported}");
-        crate::files::file_io::flush();
+        assert!(crate::support::test_support::run_background_until(
+            &mut app,
+            &ctx,
+            |a| !a.file_operations.is_writing_sidecars()
+        ));
         std::fs::remove_dir_all(dir).unwrap();
     }
 }
