@@ -174,7 +174,15 @@ fn put_photos(
             match follow_or_go_back((path, &target), transfer, leaving_now, how) {
                 Ok(()) => PhotoOutcome::AtNewName(Vec::new()),
                 Err((FileIs::AtNewName, told)) => PhotoOutcome::AtNewName(told),
-                Err((FileIs::Back, told)) => PhotoOutcome::WentBack(told, fingerprint(path)),
+                Err((FileIs::Back, told)) => {
+                    // Only the Undo of a Move keeps the photo, with its fingerprint there. A
+                    // Move or a Copy makes no look at its old name, right after a step failed.
+                    let now = match fingerprints {
+                        Fingerprints::AtTheMove(_) => fingerprint(path),
+                        Fingerprints::Picked(_) => None,
+                    };
+                    PhotoOutcome::WentBack(told, now)
+                }
             }
         };
         let outcome = match job {

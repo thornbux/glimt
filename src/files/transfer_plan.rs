@@ -51,7 +51,8 @@ pub(crate) enum PhotoOutcome {
     /// could not.
     AtNewName(Vec<ShownText>),
     /// It went back to its old name, as a sidecar could not follow it, with the texts to tell
-    /// and its fingerprint there, when a look found one.
+    /// and its fingerprint there, which the Undo of a Move keeps. It is `None` when no look
+    /// found one, and for a Move or a Copy, which makes no look, as they do not read it.
     WentBack(Vec<ShownText>, Option<FileFingerprint>),
     /// It stayed at its old name, before or at its own step.
     Stayed(Stayed),
