@@ -2390,8 +2390,9 @@ fn names_of_each_file(moves: &[(PathBuf, PathBuf)]) -> Vec<Vec<&Path>> {
 /// are. A sidecar is looked for at a hidden name of the photo, where an undo in the window cut
 /// short leaves it, and at its first or last name, when no file is there. This is the rule of
 /// the window's undo (`unplanned_sidecar_follows`), so a sidecar written at a photo's new name
-/// follows the photo also after a kill, whichever way the start ends the plan. Each failure is
-/// told.
+/// follows the photo also after a kill, whichever way the start ends the plan. A name that the
+/// plan moves a sidecar through is passed over, as the sidecar there may be another photo's.
+/// Each failure is told.
 fn unplanned_sidecars_follow_their_photos<'a>(
     moves: &'a [(PathBuf, PathBuf)],
     photo_now: impl Fn(&[&'a Path]) -> Option<&'a Path>,
@@ -2402,6 +2403,16 @@ fn unplanned_sidecars_follow_their_photos<'a>(
         .iter()
         .filter_map(|names| names.first().copied())
         .collect();
+    let is_sidecar = |p: &Path| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("xmp"));
+    // Every name of a sidecar that the plan moves, from its first to its last. A swap gives a
+    // photo's other end to the other photo, so the sidecar at one may be the one the plan moved
+    // for that photo. Taken for one that another window wrote, it went to this photo when the
+    // names were left after a swap cut short (#321).
+    let planned_sidecars: HashSet<&Path> = (files.iter())
+        .filter(|names| names.first().is_some_and(|&first| is_sidecar(first)))
+        .flatten()
+        .copied()
+        .collect();
     let mut names = xmp::AdobeNames::default();
     let mut folders = xmp::FolderIds::new();
     for file in &files {
@@ -2410,10 +2421,7 @@ fn unplanned_sidecars_follow_their_photos<'a>(
             continue;
         };
         // A sidecar's own steps, and a photo whose sidecar the plan moved, are passed over.
-        let is_sidecar = first
-            .extension()
-            .is_some_and(|e| e.eq_ignore_ascii_case("xmp"));
-        if is_sidecar || firsts.contains(xmp::sidecar(first).as_path()) {
+        if is_sidecar(first) || firsts.contains(xmp::sidecar(first).as_path()) {
             continue;
         }
         let is_hidden = |p: &Path| {
@@ -2423,7 +2431,10 @@ fn unplanned_sidecars_follow_their_photos<'a>(
         // The other end of a swap holds another photo again, whose sidecar it may be.
         let left_at: Vec<&Path> = (file.iter().copied())
             .filter(|&n| n != at && (is_hidden(n) || is_an_end(n)) && is_surely_gone(n))
-            .filter(|&n| !is_surely_gone(&xmp::sidecar(n)))
+            .filter(|&n| {
+                let side = xmp::sidecar(n);
+                !planned_sidecars.contains(side.as_path()) && !is_surely_gone(&side)
+            })
             .collect();
         if left_at.is_empty() || !is_surely_there(at) {
             continue;
@@ -3789,6 +3800,48 @@ mod tests {
             ("a".into(), "b, edited".into(), "c".into())
         );
         assert!(!b.exists() && !d.exists());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// Leaving the names after a swap cut short keeps the sidecar that the plan moves for one
+    /// photo where it is: here the photo with a sidecar went to its hidden name, its sidecar's
+    /// step failed, and Glimt was killed while the window put the names back. Risk: the sidecar
+    /// lay at the sidecar's name of the other photo's new name, and was given to the other
+    /// photo as one that another window wrote (#321).
+    #[test]
+    fn leaving_the_names_gives_no_photo_the_sidecar_planned_for_another() {
+        let dir = std::env::temp_dir().join(format!("glimt-test-plan-321-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let (plans, p) = (dir.join("plans"), |n: &str| dir.join(n));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(p("a.jpg"), "a").unwrap();
+        std::fs::write(p("a.jpg.xmp"), "a's keywords").unwrap();
+        std::fs::write(p("b.jpg"), "b").unwrap();
+        let hidden = |k: usize| p(&format!("{}x-{k}", super::HIDDEN_NAME));
+        // The swap of a.jpg, with its sidecar, and b.jpg, as Rename Many plans it.
+        let moves = vec![
+            (p("a.jpg"), hidden(0)),
+            (p("a.jpg.xmp"), hidden(1)),
+            (p("b.jpg"), hidden(2)),
+            (hidden(0), p("b.jpg")),
+            (hidden(1), p("b.jpg.xmp")),
+            (hidden(2), p("a.jpg")),
+        ];
+        let mut plan = super::start_journal(&plans, &moves).unwrap();
+        super::rename_step(
+            crate::files::file_io::Checked::in_a_test(&moves[0].0),
+            &moves[0].1,
+        )
+        .unwrap()
+        .in_a_test();
+        plan.count_step_done();
+        plan.keep_on_disk();
+        let (plan, moves, done) = super::cut_short_plans(&plans).remove(0);
+        assert!(super::leave_names(&plan, &moves, done).is_ok());
+        assert!(!plan.exists());
+        let text = |n: &str| std::fs::read_to_string(p(n)).ok();
+        assert_eq!(text("a.jpg.xmp").as_deref(), Some("a's keywords"));
+        assert_eq!(text("b.jpg.xmp"), None);
         std::fs::remove_dir_all(dir).unwrap();
     }
 
