@@ -364,7 +364,7 @@ fn put_back(
             let came_back = rename_never_over(in_the_trash, &side.from);
             if let Err(e) = came_back.map(|put_back| pending.add(put_back)) {
                 let told = crate::tf!("{name}: {e}", name = shown_path(&side.from), e);
-                match sidecar_back_after_all(&side, &e) {
+                match sidecar_back_after_all(&side, &e, &mut pending) {
                     Some(true) => {
                         out.push(side);
                         continue;
@@ -456,21 +456,26 @@ fn is_out_already(step: &TrashEntry, came_out: &HashSet<PathBuf>) -> bool {
     came_out.contains(&step.from) && crate::files::file_io::is_surely_gone(&step.file)
 }
 
-/// Settles where the sidecar `side` is after its rename out of the trash failed with `e`.
+/// Settles where the sidecar `side` is after its rename out of the trash failed with `e`. Its
+/// step, when done, is taken into the batch `pending`, whose folders the put back syncs.
 /// Returns `Some(true)` when it is out at its own name alone, `Some(false)` when it is surely
 /// still in the trash, and `None` when it may be at either name or is at neither, lost on the
 /// way. A rename that may have been done may have left it at both names, one file under two,
 /// which `journal::finish_step` puts right. Only sure looks at both names tell the rest
 /// (`StepError::where_the_file_is`): a failed look tells nothing, also not that the sidecar is
 /// out.
-fn sidecar_back_after_all(side: &TrashEntry, e: &StepError) -> Option<bool> {
+fn sidecar_back_after_all(
+    side: &TrashEntry,
+    e: &StepError,
+    pending: &mut PendingSync,
+) -> Option<bool> {
     use crate::files::file_io::StepLeft;
     if !e.may_have_been_done() {
         return Some(false);
     }
     // The sidecar is in the trash, as for the rename out of it that failed (`put_back`).
     let in_the_trash = Checked::in_the_trash(InTheTrash(&side.file));
-    match crate::files::journal::finish_step(in_the_trash, &side.from) {
+    match crate::files::journal::finish_step(in_the_trash, &side.from, pending) {
         StepLeft::AtNewName => Some(true),
         StepLeft::AtOldName => Some(false),
         StepLeft::CannotTell => None,
@@ -1073,7 +1078,14 @@ mod tests {
         };
         let lost = std::io::Error::from_raw_os_error(libc::EIO);
         let lost = crate::files::file_io::StepError::in_a_test(lost, &side.file, &side.from);
-        assert_eq!(super::sidecar_back_after_all(&side, &lost), None);
+        assert_eq!(
+            super::sidecar_back_after_all(
+                &side,
+                &lost,
+                &mut crate::files::file_io::PendingSync::new()
+            ),
+            None
+        );
     }
 
     /// A `.trashinfo` file damaged in any way is read without a panic, and a whole one gives

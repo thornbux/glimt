@@ -1478,7 +1478,8 @@ pub(crate) fn sidecars_of(paths: &[PathBuf]) -> Vec<PathBuf> {
 /// `names` holds the folders that the operation has read already. `moving` are all the files
 /// that a move takes, so that two RAW files of one name stem moved together take Adobe's
 /// sidecar with the first of them, whatever their order. A copy passes none, because both
-/// files stay, and the sidecar then stays theirs alone.
+/// files stay, and the sidecar then stays theirs alone. Its caller syncs the folders of a
+/// sidecar moved, before a later step counts on the move.
 pub fn follow(
     from: &Path,
     to: &Path,
@@ -1515,7 +1516,7 @@ pub fn follow(
         let error = match put {
             Ok(renamed) => {
                 if let Some(renamed) = renamed {
-                    renamed.stands_alone(StandsAlone::SidecarAfterItsFile);
+                    renamed.stands_alone(StandsAlone::SyncedByItsCaller);
                 }
                 return Ok(Some((transfer, None)));
             }

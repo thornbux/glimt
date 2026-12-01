@@ -1906,7 +1906,10 @@ fn can_be_looked_at(path: &Path) -> AtStart<()> {
 /// Moves each sidecar that a Move killed between a photo and its sidecars left at the photo's
 /// old name to the photo, for the files that `went`, as the Move would have. Otherwise the next
 /// file of that old name would pick up the keywords. A sidecar never goes over one at the new
-/// name (`xmp::follow`), and one that cannot follow is told as a failed write.
+/// name (`xmp::follow`), and one that cannot follow is told as a failed write. The folders of
+/// both names of each are synced before this returns, so before the move log can go: a power
+/// cut after the log's removal would otherwise leave a sidecar at the old name with no log to
+/// put it right (#337).
 fn sidecars_follow_the_files_that_went(went: &[(PathBuf, PathBuf)]) {
     use crate::metadata::xmp;
     let moving: std::collections::HashSet<&PathBuf> = went.iter().map(|(from, _)| from).collect();
@@ -1935,6 +1938,14 @@ fn sidecars_follow_the_files_that_went(went: &[(PathBuf, PathBuf)]) {
         }
         for left in left_behind {
             crate::files::file_io::save_failed(left.told());
+        }
+    }
+    let both_names = went.iter().flat_map(|(from, to)| [from, to]);
+    let folders: HashSet<&Path> = both_names.filter_map(|name| name.parent()).collect();
+    for folder in folders {
+        if let Err(e) = crate::files::file_io::sync_folder(folder) {
+            let name = escaped_name(folder);
+            crate::files::file_io::save_failed(crate::tf!("{name}: {e}", name, e));
         }
     }
 }
@@ -2319,13 +2330,17 @@ pub fn rename_step(
 /// be changed, as for the failed step it finishes. Returns where the file is then: at `b` alone,
 /// at the old name alone, or neither, as a failed look tells nothing, and a file at neither name
 /// was lost on the way.
-pub fn finish_step(checked: Checked<'_>, b: &Path) -> crate::files::file_io::StepLeft {
+pub fn finish_step(
+    checked: Checked<'_>,
+    b: &Path,
+    pending: &mut crate::files::file_io::PendingSync,
+) -> crate::files::file_io::StepLeft {
     // A step that failed again, also one that may have been done, is judged by sure looks at
     // both names (`StepError::where_the_file_is`), because a share may lose the file in a
     // failed rename.
     match rename_step(checked, b) {
         Ok(renamed) => {
-            renamed.stands_alone(StandsAlone::SyncedByItsCaller);
+            pending.add(renamed);
             crate::files::file_io::StepLeft::AtNewName
         }
         Err(e) => e.where_the_file_is(),
@@ -2985,11 +3000,32 @@ mod tests {
         let (a, b) = (dir.join("a.jpg.xmp"), dir.join("b.jpg.xmp"));
         use crate::files::file_io::Checked;
         use crate::files::file_io::StepLeft::{AtNewName, CannotTell};
-        assert_eq!(super::finish_step(Checked::in_a_test(&a), &b), CannotTell);
+        assert_eq!(
+            super::finish_step(
+                Checked::in_a_test(&a),
+                &b,
+                &mut crate::files::file_io::PendingSync::new()
+            ),
+            CannotTell
+        );
         std::fs::write(&b, "b").unwrap();
-        assert_eq!(super::finish_step(Checked::in_a_test(&a), &b), AtNewName);
+        assert_eq!(
+            super::finish_step(
+                Checked::in_a_test(&a),
+                &b,
+                &mut crate::files::file_io::PendingSync::new()
+            ),
+            AtNewName
+        );
         std::fs::write(&a, "a").unwrap();
-        assert_eq!(super::finish_step(Checked::in_a_test(&a), &b), CannotTell);
+        assert_eq!(
+            super::finish_step(
+                Checked::in_a_test(&a),
+                &b,
+                &mut crate::files::file_io::PendingSync::new()
+            ),
+            CannotTell
+        );
         assert!(a.exists() && b.exists());
         std::fs::remove_dir_all(dir).unwrap();
     }
@@ -3021,7 +3057,11 @@ mod tests {
 
     /// A Move killed after a photo went and before its sidecar did leaves the sidecar at the old
     /// name. The next start moves it to the photo, but never over a sidecar at the new name.
-    /// Before, the sidecar stayed behind, and the photo had no keywords.
+    /// Before, the sidecar stayed behind, and the photo had no keywords. The sidecar's move is
+    /// on disk with the folders of both of its names before the log can go. Before, nothing
+    /// synced them, so a power cut after the log's removal could bring the sidecar back to its
+    /// old name, with no log to put it right (#337).
+    /// Risk: a sidecar apart from its photo after a kill and a power cut.
     #[test]
     fn a_sidecar_left_by_a_killed_move_follows_its_photo() {
         let dir =
@@ -3041,8 +3081,20 @@ mod tests {
             std::fs::rename(from.join(n), to.join(n)).unwrap();
         }
         drop(log);
+        crate::files::file_io::STEPS_AND_SYNCS.take();
         let found = super::move_jobs_cut_short(&logs);
+        let steps = crate::files::file_io::STEPS_AND_SYNCS.take();
         assert_eq!(found.len(), 1);
+        let moved = steps
+            .iter()
+            .position(|step| *step == ("renamed", to.join("a.jpg.xmp")));
+        let moved = moved.unwrap_or_else(|| panic!("{steps:?}"));
+        for folder in [&from, &to] {
+            assert!(
+                steps[moved..].contains(&("synced", folder.clone())),
+                "{steps:?}"
+            );
+        }
         let read = |p: std::path::PathBuf| std::fs::read_to_string(p).unwrap();
         assert_eq!(read(to.join("a.jpg.xmp")), "a.jpg.xmp");
         assert!(!from.join("a.jpg.xmp").exists());

@@ -170,7 +170,7 @@ fn put_photos(
             }
             // The file and its sidecars go together or not at all, so a later file of the
             // old name never picks up a sidecar left behind.
-            let how = (&mut sidecar_names, log.as_deref_mut());
+            let how = (&mut sidecar_names, log.as_deref_mut(), &mut pending);
             match follow_or_go_back((path, &target), transfer, leaving_now, how) {
                 Ok(()) => PhotoOutcome::AtNewName(Vec::new()),
                 Err((FileIs::AtNewName, told)) => PhotoOutcome::AtNewName(told),
@@ -197,21 +197,38 @@ fn put_photos(
         }
         outcomes.push((target, outcome));
     }
-    // A move on one disk is a rename, which is on disk only with its folder. The marks and
-    // collections follow the new names once the report arrives, so after a stick pulled out
-    // the file and its marks must not be under different names. Each folder is synced once.
-    let syncs = pending.into_syncs();
-    let went = (outcomes.iter()).filter(|(_, outcome)| outcome.is_put(transfer));
-    let folders: HashSet<&Path> = (went.filter(|_| transfer == Transfer::Move))
-        .filter_map(|(to, _)| to.parent())
-        .collect();
+    let errors = sync_the_folders_of(from, &outcomes, transfer, pending.into_syncs());
+    (outcomes, errors)
+}
+
+/// Syncs the folders of the photos of a Move or its Undo, `from` and what became of each
+/// (`outcomes`), once each, through `syncs`, after every step of their batch. A move on one disk is
+/// a rename, which is on disk only with its folder. The marks and collections follow the new names
+/// once the report arrives, so after a stick pulled out the file and its marks must not be under
+/// different names. A photo that went back may have had a sidecar's step finished after its own way
+/// back, in either folder, so both of its folders are synced (#337). A copy renames nothing that a
+/// later step counts on. Returns the errors to tell.
+fn sync_the_folders_of(
+    from: &[PathBuf],
+    outcomes: &[(PathBuf, PhotoOutcome)],
+    transfer: Transfer,
+    syncs: crate::files::file_io::FolderSyncs,
+) -> Vec<ShownText> {
+    let moved = (from.iter().zip(outcomes)).filter(|_| transfer == Transfer::Move);
+    let folders: HashSet<&Path> = (moved.flat_map(|(path, (to, outcome))| match outcome {
+        PhotoOutcome::WentBack(..) => vec![path.parent(), to.parent()],
+        outcome if outcome.is_put(transfer) => vec![to.parent()],
+        _ => Vec::new(),
+    }))
+    .flatten()
+    .collect();
     let mut errors = Vec::new();
     for folder in folders {
         if let Err(e) = syncs.sync_folder(folder) {
             errors.push(tf!("{name}: {e}", name = escaped_name(folder), e));
         }
     }
-    (outcomes, errors)
+    errors
 }
 
 /// Lets the sidecars of the file just put from `from` at `to` follow it (`xmp::follow`). When
@@ -232,7 +249,11 @@ fn follow_or_go_back(
     (from, to): (&Path, &Path),
     transfer: Transfer,
     moving: &HashSet<&PathBuf>,
-    (names, log): (&mut xmp::AdobeNames, Option<&mut journal::MoveLog>),
+    (names, log, pending): (
+        &mut xmp::AdobeNames,
+        Option<&mut journal::MoveLog>,
+        &mut PendingSync,
+    ),
 ) -> Result<(), (FileIs, Vec<ShownText>)> {
     use crate::files::file_io::{
         KnownAs, fingerprint_or_error, is_still_the_file, may_have_been_done, put_file_back,
@@ -289,7 +310,9 @@ fn follow_or_go_back(
             failed,
             is_beside: match *after {
                 SidecarAfter::Stays { is_beside } => is_beside,
-                SidecarAfter::FinishedToward(toward) => finish_sidecar_step((side, at), toward),
+                SidecarAfter::FinishedToward(toward) => {
+                    finish_sidecar_step((side, at), toward, pending)
+                }
             },
         })
         .collect();
@@ -310,9 +333,13 @@ fn follow_or_go_back(
 /// Finishes the move of a sidecar from `side` to `at` whose step may have been done, so that it
 /// is under one name alone: `side` when its file went back (`toward` is `FileIs::Back`), and
 /// otherwise `at`. It may be under both names, one file under two, or only under the new one,
-/// which `journal::finish_step` puts right. Returns whether the sidecar is surely there alone
-/// now.
-fn finish_sidecar_step((side, at): (&FoundSidecar, &FoundSidecar), toward: FileIs) -> bool {
+/// which `journal::finish_step` puts right. Its step is taken into the batch `pending`, whose
+/// folders `put_photos` syncs. Returns whether the sidecar is surely there alone now.
+fn finish_sidecar_step(
+    (side, at): (&FoundSidecar, &FoundSidecar),
+    toward: FileIs,
+    pending: &mut PendingSync,
+) -> bool {
     let (away, beside) = match toward {
         FileIs::Back => (at, side),
         FileIs::AtNewName => (side, at),
@@ -320,11 +347,13 @@ fn finish_sidecar_step((side, at): (&FoundSidecar, &FoundSidecar), toward: FileI
     // The sidecar was found beside its file when the move started, and its new name is the
     // one the move gave it (`xmp::follow`).
     let sidecar = Checked::sidecar_found(away);
-    journal::finish_step(sidecar, beside.path()) == crate::files::file_io::StepLeft::AtNewName
+    let left = journal::finish_step(sidecar, beside.path(), pending);
+    left == crate::files::file_io::StepLeft::AtNewName
 }
 
 #[cfg(test)]
 mod tests {
+    use crate::files::file_io::PendingSync;
     use crate::support::test_support::contract_folder;
     use std::path::PathBuf;
 
@@ -563,7 +592,7 @@ mod tests {
                 (&photo, &to.join("a.cr2")),
                 super::Transfer::Move,
                 &moving,
-                (&mut Default::default(), None),
+                (&mut Default::default(), None, &mut PendingSync::new()),
             );
             UNLINK_FAILS.set(None);
             RENAME_WAYS_MISSING.set(0);
@@ -618,7 +647,7 @@ mod tests {
                 (&photo, &to.join("a.jpg")),
                 super::Transfer::Move,
                 &moving,
-                (&mut Default::default(), None),
+                (&mut Default::default(), None, &mut PendingSync::new()),
             );
             UNLINK_FAILS.set(None);
             RENAME_WAYS_MISSING.set(0);
@@ -636,6 +665,57 @@ mod tests {
                 true => assert!(told[0].contains("with its sidecar"), "{told:?}"),
                 false => assert!(told.is_empty(), "{told:?}"),
             }
+        }
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// A Move whose photo went back after its sidecar's move may have been done finishes the
+    /// sidecar's step beside the photo, and syncs the folders of both of the photo's names after
+    /// that step, before the move log can go. Before, only the photo's own way back synced its
+    /// folder, before the sidecar's step, so a power cut after the log's removal could leave the
+    /// sidecar apart from the photo (#337).
+    /// Risk: a sidecar's step after a lost answer undone by a power cut once the log is gone.
+    #[test]
+    fn a_sidecar_finished_beside_a_photo_that_went_back_is_synced() {
+        use crate::files::file_io::{RENAME_WAYS_MISSING, STEPS_AND_SYNCS, UNLINK_FAILS};
+        let dir =
+            std::env::temp_dir().join(format!("glimt-test-side-back-sync-{}", std::process::id()));
+        let (from, to) = (dir.join("from"), dir.join("to"));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&from).unwrap();
+        std::fs::create_dir_all(&to).unwrap();
+        std::fs::write(from.join("a.jpg"), "photo").unwrap();
+        std::fs::write(from.join("a.jpg.xmp"), "own").unwrap();
+        let paths = [from.join("a.jpg")];
+        let picked = crate::files::file_io::PickedFiles::new(paths.to_vec());
+        let (_, picked) = picked.wait_for_fingerprints();
+        let writes = crate::files::file_ops::JobWrites::TheFiles;
+        let job = super::Job::new("Moving", 1, writes, Vec::new());
+        // The sidecar is linked at its new name, and the unlink of its old one loses its answer.
+        RENAME_WAYS_MISSING.set(1);
+        UNLINK_FAILS.set(Some((from.join("a.jpg.xmp"), libc::EIO)));
+        STEPS_AND_SYNCS.take();
+        let how = (super::Transfer::Move, None);
+        let (errors, put) = super::put_files(&paths, (&picked, &to), how, &job);
+        UNLINK_FAILS.set(None);
+        RENAME_WAYS_MISSING.set(0);
+        let steps = STEPS_AND_SYNCS.take();
+        assert!(put.is_empty(), "{errors:?}");
+        assert_eq!(
+            std::fs::read_to_string(from.join("a.jpg.xmp")).unwrap(),
+            "own"
+        );
+        assert!(!to.join("a.jpg.xmp").exists(), "{steps:?}");
+        // The sidecar's second name at the new one was taken away after the photo went back.
+        let finished = steps
+            .iter()
+            .position(|step| *step == ("removed", to.join("a.jpg.xmp")));
+        let finished = finished.unwrap_or_else(|| panic!("{steps:?}"));
+        for folder in [&from, &to] {
+            assert!(
+                steps[finished..].contains(&("synced", folder.clone())),
+                "{steps:?}"
+            );
         }
         std::fs::remove_dir_all(dir).unwrap();
     }
@@ -667,7 +747,7 @@ mod tests {
             (&photo, &to.join("a.jpg")),
             super::Transfer::Move,
             &moving,
-            (&mut Default::default(), None),
+            (&mut Default::default(), None, &mut PendingSync::new()),
         );
         ANSWER_LOST_AT.set(None);
         drop(share);
@@ -702,7 +782,7 @@ mod tests {
             (&photo, &to.join("a.jpg")),
             super::Transfer::Move,
             &std::collections::HashSet::from([&photo]),
-            (&mut Default::default(), None),
+            (&mut Default::default(), None, &mut PendingSync::new()),
         );
         UNLINK_FAILS.set(None);
         RENAME_WAYS_MISSING.set(0);
@@ -734,7 +814,7 @@ mod tests {
             (&photo, &to.join("a.jpg")),
             super::Transfer::Move,
             &std::collections::HashSet::from([&photo]),
-            (&mut Default::default(), None),
+            (&mut Default::default(), None, &mut PendingSync::new()),
         );
         let Err((super::FileIs::AtNewName, told)) = &result else {
             panic!("{result:?}")
@@ -773,7 +853,11 @@ mod tests {
             (&photo, &moved),
             super::Transfer::Move,
             &std::collections::HashSet::from([&photo]),
-            (&mut Default::default(), Some(&mut log)),
+            (
+                &mut Default::default(),
+                Some(&mut log),
+                &mut PendingSync::new(),
+            ),
         );
         LOOK_FAILS.set(None);
         ANSWER_LOST_AT.set(None);
@@ -815,7 +899,11 @@ mod tests {
             (&photo, &moved),
             super::Transfer::Move,
             &std::collections::HashSet::from([&photo]),
-            (&mut Default::default(), Some(&mut log)),
+            (
+                &mut Default::default(),
+                Some(&mut log),
+                &mut PendingSync::new(),
+            ),
         );
         LOOK_NOT_FOUND_AT.set(None);
         ON_A_SHARE_IN_A_TEST.set(None);
@@ -1428,7 +1516,7 @@ mod tests {
                 (&photo, &to.join("a.jpg")),
                 transfer,
                 &moving,
-                (&mut Default::default(), None),
+                (&mut Default::default(), None, &mut PendingSync::new()),
             );
             RENAME_WAYS_MISSING.set(0);
             UNLINK_FAILS.set(None);

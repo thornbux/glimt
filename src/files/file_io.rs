@@ -182,6 +182,11 @@ pub static WRITING: WritesOfThisThread = WritesOfThisThread;
 // rename was made to last. A power cut cannot be simulated in a test.
 #[cfg(test)]
 thread_local! {
+    // The names that a step on this thread gave a file (`rename_never_over`, "renamed") or took
+    // away (`remove_checked`, "removed"), and the folders it synced ("synced"), in their order,
+    // so that a test sees a folder synced after the steps in it that a later step counts on.
+    pub(crate) static STEPS_AND_SYNCS: std::cell::RefCell<Vec<(&'static str, PathBuf)>> =
+        const { std::cell::RefCell::new(Vec::new()) };
     pub(crate) static FOLDERS_SYNCED: std::cell::RefCell<Vec<PathBuf>> =
         const { std::cell::RefCell::new(Vec::new()) };
     // Makes `sync_folder_of` on this thread fail as a disk that fails would, for the tests of
@@ -1353,23 +1358,17 @@ pub(crate) enum StandsAlone {
     /// A file put into the trash by hand on its own disk, whose .trashinfo is synced with the
     /// batch's.
     IntoTheTrash,
-    /// A sidecar that followed its file (`xmp::follow`). A Move and its Undo sync the folder of
-    /// the batch after it (`put_files`, `move_back`). The start's repair of a Move cut short
-    /// (`journal::sidecars_follow_the_files_that_went`) syncs no folder before the move log
-    /// goes, as in 0.108 (issue #337).
-    SidecarAfterItsFile,
     /// A collection renamed: one step, after which nothing counts on the new name.
     CollectionRenamed,
     /// A copy given its name (`copy_whole`). A copy leaves its source, so nothing is lost when
     /// its name does not reach the disk, and a move to another disk syncs the copy's folder
     /// itself before it removes the source (`move_never_over_until_stopped`).
     Copy,
-    /// A step of Rename Many, or one finished or repaired after a lost answer
-    /// (`journal::finish_step`, `repair_step`, `unplanned_sidecar_follows`), whose caller syncs
-    /// the folders of all its steps after them: `journal::sync_folders` for a plan, the trash's
-    /// put back for each folder, a move for its batch. A sidecar finished beside a file that
-    /// went back (`transfer_steps::finish_sidecar_step` toward `FileIs::Back`) is in a folder that
-    /// neither a Move nor its Undo syncs, so nothing syncs it, as in 0.108 (issue #337).
+    /// A step of Rename Many, or one repaired at a start or by the window's undo of it
+    /// (`repair_step`, `unplanned_sidecar_follows`), or a sidecar that followed its file
+    /// (`xmp::follow`), whose caller syncs the folders of all its steps after them:
+    /// `journal::sync_folders` for a plan, `put_photos` for a Move and its Undo, and the start's
+    /// repair of a Move cut short before its log can go (`sidecars_follow_the_files_that_went`).
     SyncedByItsCaller,
     /// A step whose file was under both names, finished by taking the old one away
     /// (`Renamed::by_removing_second_name`), so the file stays at the name it had.
@@ -1855,7 +1854,12 @@ pub(crate) fn rename_never_over(from: Checked<'_>, to: &Path) -> Result<Renamed,
     };
     #[cfg(test)]
     crate::support::test_support::simulated_share_after_step(from, &renamed);
-    (done_after_all(renamed, from, Some((to, before))))
+    let renamed = done_after_all(renamed, from, Some((to, before)));
+    #[cfg(test)]
+    if renamed.is_ok() {
+        STEPS_AND_SYNCS.with_borrow_mut(|steps| steps.push(("renamed", to.to_owned())));
+    }
+    renamed
         .map(|()| Renamed(()))
         .map_err(|e| StepError::new(e, from, to))
 }
@@ -2148,6 +2152,8 @@ fn sync_of_the_whole_commits(kind: &str) -> bool {
 fn sync_folder_or_its_file_system(folder: &Path, whole_file_system: bool) -> std::io::Result<()> {
     #[cfg(test)]
     FOLDERS_SYNCED.with_borrow_mut(|synced| synced.push(folder.to_owned()));
+    #[cfg(test)]
+    STEPS_AND_SYNCS.with_borrow_mut(|steps| steps.push(("synced", folder.to_owned())));
     #[cfg(test)]
     if FOLDER_SYNC_FAILS.get()
         || FOLDER_SYNC_FAILS_IN.with_borrow(|failing| failing.as_deref() == Some(folder))
@@ -2622,7 +2628,12 @@ pub(crate) fn put_file_back(from: &Path, at: Checked<'_>, was: Transfer) -> Resu
 /// Deletes the file at the name `checked` for good, without the trash.
 pub(crate) fn remove_checked(checked: Checked<'_>) -> std::io::Result<()> {
     #[allow(clippy::disallowed_methods)] // the one delete of a user's file, looked at right before
-    std::fs::remove_file(checked.path)
+    let removed = std::fs::remove_file(checked.path);
+    #[cfg(test)]
+    if removed.is_ok() {
+        STEPS_AND_SYNCS.with_borrow_mut(|steps| steps.push(("removed", checked.path.to_owned())));
+    }
+    removed
 }
 
 /// Copies `from` to `to` as `copy_never_over` does, and stops inside a large file when `is_stopped`
