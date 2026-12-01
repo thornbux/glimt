@@ -3495,7 +3495,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
 ==============================================================================
-fast_image_resize 6.1.0 (LICENSE-APACHE)
+fast_image_resize 6.2.0 (LICENSE-APACHE)
 ------------------------------------------------------------------------------
 
 Apache License
@@ -3701,7 +3701,7 @@ Apache License
    limitations under the License.
 
 ==============================================================================
-fast_image_resize 6.1.0 (LICENSE-MIT)
+fast_image_resize 6.2.0 (LICENSE-MIT)
 ------------------------------------------------------------------------------
 
 MIT License
