@@ -1,0 +1,68 @@
+# The release tests (tools/release-tests/run.sh, docs/RELEASING.md) on GitHub's runners: every
+# night on main, on every push to a release branch, and by hand. A run builds the commit, the last
+# release and the fixed reference in Docker and checks them under a virtual X display. A check
+# that fails now and then fails the run as any other does, with no retry (AGENTS.md, *Tests*).
+name: Release tests
+
+on:
+  schedule:
+    - cron: "37 1 * * *"
+  push:
+    branches: ["release-[0-9]*"]
+  workflow_dispatch:
+
+# A new push to a release branch makes its earlier run moot.
+concurrency:
+  group: release-tests-${{ github.ref_name }}
+  cancel-in-progress: true
+
+# Reads the code only; actions from others are pinned to a commit, as in release.yml.
+permissions:
+  contents: read
+
+# Every step's script runs in bash with pipefail (GitHub's `bash` shell), so that a command
+# that fails inside a pipe or a $( ) fails its step, instead of leaving an empty value.
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  release-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          # run.sh finds the last release among the tags before the commit, and builds it and
+          # the reference from their tags.
+          fetch-depth: 0
+      # A run needs about 25 GB in Docker, and the runner has less free: the toolchains and
+      # images that came with it, which the tests do not use, go.
+      - name: Free disk space
+        run: |
+          df -h /
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup \
+              /opt/hostedtoolcache /usr/share/swift /usr/local/share/powershell \
+              /usr/local/share/chromium /opt/microsoft /opt/google
+          docker system prune -af >/dev/null
+          df -h /
+      - run: tools/release-tests/run.sh 2>&1 | tee release-tests.log
+      - if: always()
+        run: df -h / && docker system df
+      # The whole log, and each part's, for every run; the screenshots of the steps only when
+      # a check failed, to look at.
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-tests-log
+          path: |
+            release-tests.log
+            ~/.cache/glimt-release-tests/*.log
+          if-no-files-found: error
+      - if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-tests-screenshots
+          path: ~/.cache/glimt-release-tests/out
+          if-no-files-found: ignore
