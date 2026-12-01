@@ -1101,7 +1101,7 @@ mod tests {
             tree.contains(&other) && tree.contains(&mine)
         };
         let shown = run_background_until(&mut app, &ctx, has_both);
-        crate::files::file_io::flush();
+        crate::files::file_io::wait_for_queued_writes();
         change(Vec::new(), Some(other.clone()));
         change(Vec::new(), Some(mine.clone()));
         std::fs::remove_dir_all(&dir).unwrap();

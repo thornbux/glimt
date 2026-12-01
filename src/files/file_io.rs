@@ -6107,7 +6107,7 @@ mod tests {
             .recv_timeout(std::time::Duration::from_secs(2))
             .is_ok();
         release.send(()).unwrap();
-        super::flush();
+        super::wait_for_queued_writes();
         assert!(own_write_is_done);
     }
 
@@ -6140,7 +6140,7 @@ mod tests {
         super::flush_within(std::time::Duration::from_millis(50));
         assert_eq!(super::take_saves_failed().len(), 1);
         release.send(()).unwrap();
-        super::flush();
+        super::wait_for_queued_writes();
         assert!(super::take_saves_failed().is_empty());
     }
 

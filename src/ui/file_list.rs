@@ -2891,7 +2891,7 @@ mod tests {
             shown.contains(&other) && shown.contains(&mine)
         };
         let shown = crate::support::test_support::run_background_until(&mut app, &ctx, has_both);
-        crate::files::file_io::flush();
+        crate::files::file_io::wait_for_queued_writes();
         change(None, Some(&other));
         change(None, Some(&mine));
         std::fs::remove_dir_all(&dir).unwrap();
