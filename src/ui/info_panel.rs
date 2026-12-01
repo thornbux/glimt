@@ -67,9 +67,10 @@ pub(crate) struct MetadataEdit {
     /// The identity of the file it was read from, as the look before the read found it, or the
     /// list's where that look could not tell (`IdentityRead::or_listed`). It is none where the
     /// listing found no identity on the file's disk (`IdentityRead::kept_when`), as on a FAT
-    /// card. When it is known, its save is refused when another file has taken the name since.
-    /// What the list knows of the file is asked at the save (`ListedFile::read_for_an_edit`),
-    /// not kept from the read, as the list may have been checked or replaced in between.
+    /// card, also when the listing comes after the read (`request_and_take_exif`). When it is
+    /// known, its save is refused when another file has taken the name since. What the list
+    /// knows of the file is asked at the save (`ListedFile::read_for_an_edit`), not kept from
+    /// the read, as the list may have been checked or replaced in between.
     pub(crate) identity: IdentityRead,
     keywords: String,
     comment: String,
@@ -306,6 +307,19 @@ impl crate::App {
         self.info_panel.drawn_at = Instant::now();
         self.reread_when_written();
         let path = self.path(self.list.shown());
+        // A file whose listing found no identity on its disk (on a FAT card, say) is not told
+        // apart by an identity that a read looked up before the listing came, as such a file
+        // system may make up another one once the file has left its cache. So the edit read
+        // from it forgets that identity, as a read after the listing would not have kept it
+        // (`kept_when`). The identity read counts only in the moment before the listing.
+        let listed = self.list.listed_identity(self.list.shown());
+        if listed.in_the_list() == IdentityInTheList::NoneOnThisDisk
+            && let Some(edit) = (self.info_panel.metadata_edit)
+                .take_if(|edit| edit.path == path && edit.identity.identity().is_some())
+        {
+            let identity = edit.identity.kept_when(false);
+            self.info_panel.metadata_edit = Some(MetadataEdit { identity, ..edit });
+        }
         // A file whose name another file has taken since is another image, read anew.
         let identity = self.list.identity(self.list.shown());
         let is_another = |file: &Path, of: Identity| file != path || is_another_file(of, identity);
@@ -1797,6 +1811,48 @@ mod tests {
             !a.file_operations.is_writing_sidecars() && !a.folder.is_listing()
         }));
         assert!(std::fs::symlink_metadata(crate::metadata::xmp::sidecar(&a)).is_err());
+        for d in [&dir, &start] {
+            std::fs::remove_dir_all(d).unwrap();
+        }
+    }
+
+    /// An edit read before the listing forgets the identity its read looked up once the
+    /// listing finds none on the file's disk, as on a FAT card. A whole listing whose rows have
+    /// no identity stands in for such a card's listing, as `forget_passing_identities` leaves
+    /// them so there, and the file put anew under another inode stands in for the inode such a
+    /// file system makes up anew once the file has left its cache. Risk: an edit typed long
+    /// after a photo on a card was opened was refused as of another file, and had to be typed
+    /// again.
+    #[test]
+    fn an_edit_forgets_the_identity_read_when_the_listing_finds_none() {
+        let dir = std::env::temp_dir().join(format!("glimt-test-edit-none-{}", std::process::id()));
+        let start = dir.with_extension("start");
+        for d in [&dir, &start] {
+            let _ = std::fs::remove_dir_all(d);
+            std::fs::create_dir_all(d).unwrap();
+        }
+        image::RgbImage::new(4, 4).save(dir.join("a.png")).unwrap();
+        let (mut app, ctx) = app_on(&start);
+        app.config.auto_refresh = false;
+        let a = crate::model::listing::real_dir(&dir).join("a.png");
+        crate::support::test_support::open_now(&mut app, &ctx, a.clone());
+        read_panel(&mut app, &ctx);
+        let read = app.info_panel.metadata_edit.as_ref().unwrap();
+        assert!(
+            read.identity.identity().is_some(),
+            "the read kept no identity"
+        );
+        app.take_listed_files(&ctx, vec![("a.png".into(), None)], true);
+        app.request_and_take_exif(&ctx);
+        // The same picture under another inode.
+        std::fs::copy(&a, dir.join("copy.png")).unwrap();
+        std::fs::rename(dir.join("copy.png"), &a).unwrap();
+        app.info_panel.metadata_edit.as_mut().unwrap().keywords = "beach".into();
+        app.save_metadata_edit(&ctx);
+        assert!(run_background_until(&mut app, &ctx, |a| {
+            !a.file_operations.is_writing_sidecars() && !a.folder.is_listing()
+        }));
+        assert_eq!(crate::metadata::xmp::read(&a).keywords, ["beach"]);
         for d in [&dir, &start] {
             std::fs::remove_dir_all(d).unwrap();
         }
