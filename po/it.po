@@ -3951,6 +3951,16 @@ msgstr "{side} non ha potuto seguire {file} ({e}), e {file} non ha potuto tornar
 msgid "{side} could not follow {file} ({e}), and {file} could not go back ({error}), so the file is at {to}, and this sidecar may be at {side} or at {at}, or at neither; check both names"
 msgstr "{side} non ha potuto seguire {file} ({e}), e {file} non ha potuto tornare ({error}), quindi il file è in {to}, e questo file sidecar può essere in {side} o in {at}, o in nessuno dei due; controlla entrambi i nomi"
 
+#: src/files/transfer_plan.rs
+#, fuzzy
+msgid "{side} could not follow {file} ({e}), and whether {file} went back is not known ({error}), so the file may be at {file} or at {to}, and this sidecar is at {side}; check both names"
+msgstr "{side} non ha potuto seguire {file} ({e}), e non si sa se {file} sia tornato ({error}), quindi il file può essere in {file} o in {to}, e questo file sidecar è in {side}; controlla entrambi i nomi"
+
+#: src/files/transfer_plan.rs
+#, fuzzy
+msgid "{side} could not follow {file} ({e}), and whether {file} went back is not known ({error}), so the file may be at {file} or at {to}, and this sidecar at {side} or at {at}, or at neither; check both names"
+msgstr "{side} non ha potuto seguire {file} ({e}), e non si sa se {file} sia tornato ({error}), quindi il file può essere in {file} o in {to}, e questo file sidecar in {side} o in {at}, o in nessuno dei due; controlla entrambi i nomi"
+
 #: src/files/file_io.rs
 #, fuzzy
 msgid "Could not look at {name}: {e}. Its marks and collection entries followed it there all the same, as the file was there before."

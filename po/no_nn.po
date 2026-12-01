@@ -3963,6 +3963,16 @@ msgstr "{side} kunne ikkje følgje {file} ({e}), og {file} kunne ikkje flyttast 
 msgid "{side} could not follow {file} ({e}), and {file} could not go back ({error}), so the file is at {to}, and this sidecar may be at {side} or at {at}, or at neither; check both names"
 msgstr "{side} kunne ikkje følgje {file} ({e}), og {file} kunne ikkje flyttast tilbake ({error}), så fila er i {to}, og denne sidefila kan vere i {side} eller i {at}, eller i ingen av dei; sjekk begge namna"
 
+#: src/files/transfer_plan.rs
+#, fuzzy
+msgid "{side} could not follow {file} ({e}), and whether {file} went back is not known ({error}), so the file may be at {file} or at {to}, and this sidecar is at {side}; check both names"
+msgstr "{side} kunne ikkje følgje {file} ({e}), og det er ukjent om {file} vart flytt tilbake ({error}), så fila kan vere i {file} eller i {to}, og denne sidefila er i {side}; sjekk begge namna"
+
+#: src/files/transfer_plan.rs
+#, fuzzy
+msgid "{side} could not follow {file} ({e}), and whether {file} went back is not known ({error}), so the file may be at {file} or at {to}, and this sidecar at {side} or at {at}, or at neither; check both names"
+msgstr "{side} kunne ikkje følgje {file} ({e}), og det er ukjent om {file} vart flytt tilbake ({error}), så fila kan vere i {file} eller i {to}, og denne sidefila i {side} eller i {at}, eller i ingen av dei; sjekk begge namna"
+
 #: src/files/file_io.rs
 #, fuzzy
 msgid "Could not look at {name}: {e}. Its marks and collection entries followed it there all the same, as the file was there before."

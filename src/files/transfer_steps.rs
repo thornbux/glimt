@@ -218,7 +218,8 @@ fn put_photos(
 /// a sidecar could not follow, whether the file is back at `from`, with the errors to tell, each
 /// saying where the file and that sidecar are. A file whose way back may have been done (a share
 /// that lost its answer) counts as back, so that its marks stay at `from`, and its step in `log`
-/// keeps the log for the next start, which finds where it is.
+/// keeps the log for the next start, which finds where it is. Its sidecars that could not follow
+/// stay where their steps left them, and are told at both of its names.
 fn follow_or_go_back(
     (from, to): (&Path, &Path),
     transfer: Transfer,
@@ -249,8 +250,8 @@ fn follow_or_go_back(
     // The way back is judged by `to`, the name it took the file from.
     let way_back = match &put_back {
         Ok(()) => WayBack::Went,
-        Err(error) if may_have_been_done(error, to) => WayBack::MayHaveBeenDone,
-        Err(_) => WayBack::Refused,
+        Err(error) if may_have_been_done(error, to) => WayBack::MayHaveBeenDone(error),
+        Err(error) => WayBack::Refused(error),
     };
     let judged: Vec<StepFailed> = (not.failed.iter())
         .map(|(side, _, e)| StepFailed::judged(may_have_been_done(e, side)))
@@ -290,7 +291,7 @@ fn follow_or_go_back(
     };
     let told = crate::files::transfer_plan::told_after_failure(
         (from, to, transfer),
-        put_back.as_ref().err(),
+        way_back,
         &not_back,
         &failed,
         left_behind,
@@ -1270,10 +1271,10 @@ mod tests {
     /// Each row: how the sidecar of a photo already at its new name failed to follow it, how the
     /// photo's way back went, and then where the photo counts as being, what its old folder and
     /// its new one hold, and words of each error told. Rows for a Move and for a Copy.
-    /// Risk: after a failure, the photo and its sidecar end apart, or are told otherwise than
-    /// before, once a pure decision after a failure takes over.
+    /// Risk: after a failure, the photo and its sidecar end apart, or the user is not told where
+    /// they may be.
     #[test]
-    fn after_a_sidecar_failed_the_photo_and_its_sidecar_end_as_before() {
+    fn where_the_photo_and_its_sidecar_end_after_the_sidecar_failed() {
         use super::FileIs::{AtNewName, Back};
         use super::Transfer::{Copy, Move};
         use crate::files::file_io::{
@@ -1310,6 +1311,7 @@ mod tests {
         );
         let with_sidecar = "stays where it was, with its sidecar";
         let at_side = "and this sidecar at";
+        let not_known = "went back is not known";
         let both = ["a.jpg.xmp=own", "a.jpg=photo"];
         let rows: [Row; 9] = [
             (
@@ -1337,7 +1339,7 @@ mod tests {
                 Back,
                 &["a.jpg.xmp=own"],
                 &["a.jpg.xmp=other", "a.jpg=photo"],
-                &[at_side],
+                &[not_known],
             ),
             (Move, lost, goes, Back, &both, &[], &[with_sidecar]),
             (
@@ -1349,9 +1351,18 @@ mod tests {
                 &both,
                 &[],
             ),
-            // The photo counts as back at its old name, but its sidecar is finished at the new
-            // one, and nothing is told.
-            (Move, lost, in_doubt, Back, &[], &both, &[]),
+            // The photo counts as back at its old name, and may be at either name, so its
+            // sidecar stays at both names, where its failed step left it, and both are told.
+            // Before, the sidecar was finished at the new name, and nothing was told.
+            (
+                Move,
+                lost,
+                in_doubt,
+                Back,
+                &["a.jpg.xmp=own"],
+                &both,
+                &[not_known],
+            ),
             (
                 Copy,
                 sidecar_name_taken,
@@ -1377,7 +1388,7 @@ mod tests {
                 Back,
                 &both,
                 &["a.jpg.xmp=other", "a.jpg=photo"],
-                &[at_side],
+                &[not_known],
             ),
         ];
         let dir = std::env::temp_dir().join(format!(

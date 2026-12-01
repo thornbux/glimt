@@ -3963,6 +3963,16 @@ msgstr "{side} não pôde acompanhar {file} ({e}), e {file} não pôde voltar ({
 msgid "{side} could not follow {file} ({e}), and {file} could not go back ({error}), so the file is at {to}, and this sidecar may be at {side} or at {at}, or at neither; check both names"
 msgstr "{side} não pôde acompanhar {file} ({e}), e {file} não pôde voltar ({error}), então o arquivo está em {to}, e este arquivo XMP associado pode estar em {side} ou em {at}, ou em nenhum dos dois; verifique os dois nomes"
 
+#: src/files/transfer_plan.rs
+#, fuzzy
+msgid "{side} could not follow {file} ({e}), and whether {file} went back is not known ({error}), so the file may be at {file} or at {to}, and this sidecar is at {side}; check both names"
+msgstr "{side} não pôde acompanhar {file} ({e}), e não se sabe se {file} voltou ({error}), então o arquivo pode estar em {file} ou em {to}, e este arquivo XMP associado está em {side}; verifique os dois nomes"
+
+#: src/files/transfer_plan.rs
+#, fuzzy
+msgid "{side} could not follow {file} ({e}), and whether {file} went back is not known ({error}), so the file may be at {file} or at {to}, and this sidecar at {side} or at {at}, or at neither; check both names"
+msgstr "{side} não pôde acompanhar {file} ({e}), e não se sabe se {file} voltou ({error}), então o arquivo pode estar em {file} ou em {to}, e este arquivo XMP associado em {side} ou em {at}, ou em nenhum dos dois; verifique os dois nomes"
+
 #: src/files/file_io.rs
 #, fuzzy
 msgid "Could not look at {name}: {e}. Its marks and collection entries followed it there all the same, as the file was there before."

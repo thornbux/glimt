@@ -3951,6 +3951,16 @@ msgstr "{side} no pudo seguir a {file} ({e}), y {file} no pudo volver ({error}),
 msgid "{side} could not follow {file} ({e}), and {file} could not go back ({error}), so the file is at {to}, and this sidecar may be at {side} or at {at}, or at neither; check both names"
 msgstr "{side} no pudo seguir a {file} ({e}), y {file} no pudo volver ({error}), así que el archivo está en {to}, y este archivo complementario puede estar en {side} o en {at}, o en ninguno; compruebe ambos nombres"
 
+#: src/files/transfer_plan.rs
+#, fuzzy
+msgid "{side} could not follow {file} ({e}), and whether {file} went back is not known ({error}), so the file may be at {file} or at {to}, and this sidecar is at {side}; check both names"
+msgstr "{side} no pudo seguir a {file} ({e}), y no se sabe si {file} volvió ({error}), así que el archivo puede estar en {file} o en {to}, y este archivo complementario está en {side}; compruebe ambos nombres"
+
+#: src/files/transfer_plan.rs
+#, fuzzy
+msgid "{side} could not follow {file} ({e}), and whether {file} went back is not known ({error}), so the file may be at {file} or at {to}, and this sidecar at {side} or at {at}, or at neither; check both names"
+msgstr "{side} no pudo seguir a {file} ({e}), y no se sabe si {file} volvió ({error}), así que el archivo puede estar en {file} o en {to}, y este archivo complementario en {side} o en {at}, o en ninguno; compruebe ambos nombres"
+
 #: src/files/file_io.rs
 #, fuzzy
 msgid "Could not look at {name}: {e}. Its marks and collection entries followed it there all the same, as the file was there before."
