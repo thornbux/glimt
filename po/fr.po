@@ -4297,3 +4297,13 @@ msgstr "{file} est revenu, mais on ne sait pas où est son fichier annexe ({e}) 
 #, fuzzy
 msgid "{side} followed {file} to {at}, but whether {file} went back is not known ({error}), so the file may be at {file} or at {to}, and this sidecar is at {at}; check both names"
 msgstr "{side} a suivi {file} dans {at}, mais on ne sait pas si {file} est revenu ({error}), donc le fichier peut être dans {file} ou dans {to}, et ce fichier annexe est dans {at} ; vérifiez les deux noms"
+
+#: src/files/transfer_plan.rs
+#, fuzzy
+msgid "{file} is not the file copied any more ({e}), so its copy {to} was taken back with the copy's sidecars"
+msgstr "{file} n'est plus le fichier copié ({e}), donc sa copie {to} a été retirée avec les fichiers annexes de la copie"
+
+#: src/files/transfer_plan.rs
+#, fuzzy
+msgid "{file} is not the file copied any more ({e}), and its copy {to} could not be taken back ({error}), so check that the copy's sidecars are its own"
+msgstr "{file} n'est plus le fichier copié ({e}), et sa copie {to} n'a pas pu être retirée ({error}), donc vérifiez que les fichiers annexes de la copie sont les siens"

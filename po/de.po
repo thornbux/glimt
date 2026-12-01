@@ -4297,3 +4297,13 @@ msgstr "{file} wurde zurückgebracht, aber es ist nicht bekannt, wo seine Beglei
 #, fuzzy
 msgid "{side} followed {file} to {at}, but whether {file} went back is not known ({error}), so the file may be at {file} or at {to}, and this sidecar is at {at}; check both names"
 msgstr "{side} ist {file} nach {at} gefolgt, aber es ist nicht bekannt, ob {file} zurückkam ({error}), daher kann die Datei in {file} oder in {to} liegen, und diese Begleitdatei liegt in {at}; prüfen Sie beide Namen"
+
+#: src/files/transfer_plan.rs
+#, fuzzy
+msgid "{file} is not the file copied any more ({e}), so its copy {to} was taken back with the copy's sidecars"
+msgstr "{file} ist nicht mehr die kopierte Datei ({e}), daher wurde ihre Kopie {to} mit den Begleitdateien der Kopie zurückgenommen"
+
+#: src/files/transfer_plan.rs
+#, fuzzy
+msgid "{file} is not the file copied any more ({e}), and its copy {to} could not be taken back ({error}), so check that the copy's sidecars are its own"
+msgstr "{file} ist nicht mehr die kopierte Datei ({e}), und ihre Kopie {to} konnte nicht zurückgenommen werden ({error}), daher prüfen Sie, ob die Begleitdateien der Kopie zu ihr gehören"

@@ -4321,3 +4321,13 @@ msgstr "{file} se vrátil, ale není známo, kde je jeho doprovodný soubor ({e}
 #, fuzzy
 msgid "{side} followed {file} to {at}, but whether {file} went back is not known ({error}), so the file may be at {file} or at {to}, and this sidecar is at {at}; check both names"
 msgstr "{side} následoval {file} do {at}, ale není známo, zda se {file} vrátil ({error}), takže soubor může být v {file} nebo v {to} a tento doprovodný soubor je v {at}; zkontrolujte oba názvy"
+
+#: src/files/transfer_plan.rs
+#, fuzzy
+msgid "{file} is not the file copied any more ({e}), so its copy {to} was taken back with the copy's sidecars"
+msgstr "{file} už není zkopírovaný soubor ({e}), takže jeho kopie {to} byla vzata zpět i s doprovodnými soubory kopie"
+
+#: src/files/transfer_plan.rs
+#, fuzzy
+msgid "{file} is not the file copied any more ({e}), and its copy {to} could not be taken back ({error}), so check that the copy's sidecars are its own"
+msgstr "{file} už není zkopírovaný soubor ({e}) a jeho kopii {to} nebylo možné vzít zpět ({error}), takže zkontrolujte, že doprovodné soubory kopie patří k ní"

@@ -3453,3 +3453,11 @@ msgstr "{file} ble flyttet tilbake, men det er ukjent hvor sidefilen er ({e}): d
 #: src/files/transfer_plan.rs
 msgid "{side} followed {file} to {at}, but whether {file} went back is not known ({error}), so the file may be at {file} or at {to}, and this sidecar is at {at}; check both names"
 msgstr "{side} fulgte {file} til {at}, men det er ukjent om {file} ble flyttet tilbake ({error}), så filen kan være i {file} eller i {to}, og denne sidefilen er i {at}; sjekk begge navnene"
+
+#: src/files/transfer_plan.rs
+msgid "{file} is not the file copied any more ({e}), so its copy {to} was taken back with the copy's sidecars"
+msgstr "{file} er ikke lenger filen som ble kopiert ({e}), så kopien {to} ble tatt tilbake sammen med kopiens sidefiler"
+
+#: src/files/transfer_plan.rs
+msgid "{file} is not the file copied any more ({e}), and its copy {to} could not be taken back ({error}), so check that the copy's sidecars are its own"
+msgstr "{file} er ikke lenger filen som ble kopiert ({e}), og kopien {to} kunne ikke tas tilbake ({error}), så sjekk at kopiens sidefiler hører til den"

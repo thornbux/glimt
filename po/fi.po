@@ -4297,3 +4297,13 @@ msgstr "{file} palautettiin, mutta ei tiedetä, missä sen sivutiedosto on ({e})
 #, fuzzy
 msgid "{side} followed {file} to {at}, but whether {file} went back is not known ({error}), so the file may be at {file} or at {to}, and this sidecar is at {at}; check both names"
 msgstr "{side} seurasi tiedostoa {file} kohteeseen {at}, mutta ei tiedetä, palasiko {file} ({error}), joten tiedosto voi olla kohteessa {file} tai kohteessa {to}, ja tämä sivutiedosto on kohteessa {at}; tarkista molemmat nimet"
+
+#: src/files/transfer_plan.rs
+#, fuzzy
+msgid "{file} is not the file copied any more ({e}), so its copy {to} was taken back with the copy's sidecars"
+msgstr "{file} ei ole enää kopioitu tiedosto ({e}), joten sen kopio {to} poistettiin kopion sivutiedostojen kanssa"
+
+#: src/files/transfer_plan.rs
+#, fuzzy
+msgid "{file} is not the file copied any more ({e}), and its copy {to} could not be taken back ({error}), so check that the copy's sidecars are its own"
+msgstr "{file} ei ole enää kopioitu tiedosto ({e}), eikä sen kopiota {to} voitu poistaa ({error}), joten tarkista, että kopion sivutiedostot kuuluvat sille"

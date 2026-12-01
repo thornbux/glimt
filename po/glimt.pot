@@ -3463,3 +3463,11 @@ msgstr ""
 #: src/files/transfer_plan.rs
 msgid "{side} followed {file} to {at}, but whether {file} went back is not known ({error}), so the file may be at {file} or at {to}, and this sidecar is at {at}; check both names"
 msgstr ""
+
+#: src/files/transfer_plan.rs
+msgid "{file} is not the file copied any more ({e}), so its copy {to} was taken back with the copy's sidecars"
+msgstr ""
+
+#: src/files/transfer_plan.rs
+msgid "{file} is not the file copied any more ({e}), and its copy {to} could not be taken back ({error}), so check that the copy's sidecars are its own"
+msgstr ""

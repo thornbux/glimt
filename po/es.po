@@ -4297,3 +4297,13 @@ msgstr "{file} volvió, pero no se sabe dónde está su archivo complementario (
 #, fuzzy
 msgid "{side} followed {file} to {at}, but whether {file} went back is not known ({error}), so the file may be at {file} or at {to}, and this sidecar is at {at}; check both names"
 msgstr "{side} siguió a {file} hasta {at}, pero no se sabe si {file} volvió ({error}), así que el archivo puede estar en {file} o en {to}, y este archivo complementario está en {at}; compruebe ambos nombres"
+
+#: src/files/transfer_plan.rs
+#, fuzzy
+msgid "{file} is not the file copied any more ({e}), so its copy {to} was taken back with the copy's sidecars"
+msgstr "{file} ya no es el archivo copiado ({e}), así que su copia {to} se retiró con los archivos complementarios de la copia"
+
+#: src/files/transfer_plan.rs
+#, fuzzy
+msgid "{file} is not the file copied any more ({e}), and its copy {to} could not be taken back ({error}), so check that the copy's sidecars are its own"
+msgstr "{file} ya no es el archivo copiado ({e}), y su copia {to} no se pudo retirar ({error}), así que compruebe que los archivos complementarios de la copia son suyos"

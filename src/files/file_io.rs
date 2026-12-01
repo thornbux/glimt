@@ -217,6 +217,10 @@ thread_local! {
     pub(crate) static MOVES_CROSS_DEVICES: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     // Runs once right after `copy_whole` on this thread opened the file it copies,
     // so that a test can do there what a sync client could do in that moment.
+    // Runs once right before `copy_into` on this thread opens the file it copies, as another
+    // program that puts another file at the name after the look before the copy.
+    pub(crate) static BEFORE_OPEN_TO_COPY: std::cell::RefCell<Option<Box<dyn FnOnce()>>> =
+        const { std::cell::RefCell::new(None) };
     pub(crate) static AFTER_OPEN_TO_COPY: std::cell::RefCell<Option<Box<dyn FnOnce()>>> =
         const { std::cell::RefCell::new(None) };
     // How many files `write_beside_without_folder_sync` synced on this thread, so that a test
@@ -1039,6 +1043,20 @@ impl std::fmt::Display for MayBeUnderBothNames {
 
 impl std::error::Error for MayBeUnderBothNames {}
 
+/// The error of a copy that found the file it opened not to be the file picked at its name
+/// (`copy_never_over_until_stopped`): another program put another file at the name, or wrote
+/// it, between the look before the copy and the copy's open (#347).
+#[derive(Debug)]
+struct NotTheFilePicked(crate::support::format::ShownText);
+
+impl std::fmt::Display for NotTheFilePicked {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for NotTheFilePicked {}
+
 /// The error of a write that gave the file its name, after which the sync of its folder failed.
 /// The file is there under its name, but the name may not be on the disk yet.
 #[derive(Debug)]
@@ -1182,6 +1200,12 @@ impl StepError {
     /// at the moment of a Stop (#304).
     pub(crate) fn is_interrupted(&self) -> bool {
         (self.error.get_ref()).is_some_and(|inner| inner.is::<StoppedByTheUser>())
+    }
+
+    /// Returns whether a copy refused the file it opened, as it was not the file picked at its
+    /// name (`copy_never_over_until_stopped`). Nothing was put at the new name then.
+    pub(crate) fn is_not_the_file_picked(&self) -> bool {
+        (self.error.get_ref()).is_some_and(|inner| inner.is::<NotTheFilePicked>())
     }
 
     /// Returns whether a name was too long for its file system, so that no file can be there.
@@ -2590,7 +2614,8 @@ fn rename_noreplace(from: &Path, to: &Path) -> std::io::Result<()> {
 /// a folder sync for each file would make a copy of many small files to a USB stick up to twice
 /// as slow. Returns the fingerprint of the file at `from` as it was when it was opened.
 pub(crate) fn copy_never_over(from: &Path, to: &Path) -> Result<FileFingerprint, StepError> {
-    copy_never_over_until_stopped(from, to, &|| false)
+    (copy_whole(from, to, (Transfer::Copy, None), &|| false))
+        .map_err(|e| StepError::new(e, from, to))
 }
 
 /// Moves the file at the name `from` to `to`, never over a file there: a rename with
@@ -2636,15 +2661,22 @@ pub(crate) fn remove_checked(checked: Checked<'_>) -> std::io::Result<()> {
     removed
 }
 
-/// Copies `from` to `to` as `copy_never_over` does, and stops inside a large file when `is_stopped`
-/// says so. The copy is made in parts of a few megabytes, and `is_stopped` is asked before each.
-/// A stopped copy leaves no part of the file at `to`. Returns `Interrupted` when stopped.
+/// Copies `from`, the file the user picked there with the fingerprint `picked`, to `to` as
+/// `copy_never_over` does, and stops inside a large file when `is_stopped` says so. The copy is
+/// made in parts of a few megabytes, and `is_stopped` is asked before each. A stopped copy
+/// leaves no part of the file at `to`. The file opened is held to the one picked before the copy
+/// takes its name (`is_the_file_picked`), so that a file that another program put at the name
+/// after the look before the copy is never copied in its place (#347). Returns `Interrupted`
+/// when stopped, and an error that `StepError::is_not_the_file_picked` tells when the file
+/// opened was another.
 pub(crate) fn copy_never_over_until_stopped(
     from: &Path,
     to: &Path,
+    picked: FileFingerprint,
     is_stopped: &dyn Fn() -> bool,
 ) -> Result<FileFingerprint, StepError> {
-    copy_whole(from, to, Transfer::Copy, is_stopped).map_err(|e| StepError::new(e, from, to))
+    (copy_whole(from, to, (Transfer::Copy, Some(picked)), is_stopped))
+        .map_err(|e| StepError::new(e, from, to))
 }
 
 /// Moves `from` to `to` as `move_never_over` does, and stops inside a large file that is copied to
@@ -2671,7 +2703,7 @@ pub(crate) fn move_never_over_until_stopped(
     match moved {
         // The copy is on disk with its name before the source goes: a stick pulled out right
         // after must not lose both.
-        Err(e) if e.crosses_devices() => (copy_whole(from, to, Transfer::Move, is_stopped))
+        Err(e) if e.crosses_devices() => (copy_whole(from, to, (Transfer::Move, None), is_stopped))
             .and_then(|at_open| sync_folder_of(to).map(|()| at_open))
             .and_then(|at_open| still_the_file_copied(from, to, at_open))
             .and_then(|()| unlink_linked(from, to))
@@ -2683,12 +2715,14 @@ pub(crate) fn move_never_over_until_stopped(
 
 /// Copies the file at `from` to `to` for a copy or a move (`transfer`), never over a file there.
 /// It is written under a hidden name and given its own when whole, so a copy cut short (a full
-/// disk, Glimt closed, a stick pulled out) never looks like the file. Returns the fingerprint of
-/// the file at `from` as it was when it was opened to be copied.
+/// disk, Glimt closed, a stick pulled out) never looks like the file. When the file was picked
+/// with a fingerprint (`picked`), a file opened that is not the one picked is refused before
+/// its copy takes the name (`NotTheFilePicked`). Returns the fingerprint of the file at `from` as
+/// it was when it was opened to be copied.
 fn copy_whole(
     from: &Path,
     to: &Path,
-    transfer: Transfer,
+    (transfer, picked): (Transfer, Option<FileFingerprint>),
     is_stopped: &dyn Fn() -> bool,
 ) -> std::io::Result<FileFingerprint> {
     if !is_surely_gone(to) {
@@ -2701,6 +2735,13 @@ fn copy_whole(
     // The part's writer is closed before the part takes its name, as a mount that sends a file
     // at its close (rclone, MTP) holds it whole only then.
     let copied = copy_into(from, create_copy_at(&part)?, transfer, is_stopped);
+    let copied = copied.and_then(|copied| match picked {
+        Some(picked) if !is_the_file_picked(from, picked, copied.at_open)? => {
+            let not_picked = crate::support::lang::tr("the file was changed meanwhile");
+            Err(std::io::Error::other(NotTheFilePicked(not_picked)))
+        }
+        _ => Ok(copied),
+    });
     let copied = copied.and_then(|copied| {
         // The copy's hidden part, which `create_copy_at` made new just before.
         let part = Checked { path: &part };
@@ -2743,6 +2784,10 @@ fn copy_into(
     is_stopped: &dyn Fn() -> bool,
 ) -> std::io::Result<CopyWritten> {
     use std::os::unix::fs::{MetadataExt, PermissionsExt};
+    #[cfg(test)]
+    if let Some(hook) = BEFORE_OPEN_TO_COPY.take() {
+        hook();
+    }
     // Its time kept, as mv does (sorting by date), and on disk before it takes its name.
     let mut f = crate::images::decode::open_regular(from)?;
     // The mode and time are those of the file opened, not of whatever has the name after the
@@ -2832,11 +2877,8 @@ fn remove_copy_made(name: &Path) {
 // call unlinks a name only while it holds a given file; rename `from` to a hidden name first
 // and look there, if a sync client is ever seen to save in that moment.
 fn still_the_file_copied(from: &Path, to: &Path, at_open: FileFingerprint) -> std::io::Result<()> {
-    let e = match fingerprint_looked(from, true) {
-        Ok(now) if same_fingerprint(at_open, now) => return Ok(()),
-        Ok(_) => changed_meanwhile(),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => gone_meanwhile(),
-        Err(e) => e,
+    let Err(e) = is_still_the_file_copied(from, at_open) else {
+        return Ok(());
     };
     let (from, to) = (shown_path(from), shown_path(to));
     Err(std::io::Error::other(crate::tf!(
@@ -2845,6 +2887,44 @@ fn still_the_file_copied(from: &Path, to: &Path, at_open: FileFingerprint) -> st
         to,
         e
     )))
+}
+
+/// Looks whether `from` still holds the file that a copy opened there, whose fingerprint was
+/// `at_open` then, through a link as the copy opened it. Returns the error to tell when it does
+/// not: another file has its name or it was written since (`changed_meanwhile`), it is gone
+/// (`gone_meanwhile`), or the look failed, with the look's own error.
+pub(crate) fn is_still_the_file_copied(
+    from: &Path,
+    at_open: FileFingerprint,
+) -> std::io::Result<()> {
+    match fingerprint_looked(from, true) {
+        Ok(now) if same_fingerprint(at_open, now) => Ok(()),
+        Ok(_) => Err(changed_meanwhile()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Err(gone_meanwhile()),
+        Err(e) => Err(e),
+    }
+}
+
+/// Returns whether the file that a copy of `from` opened, whose fingerprint was `at_open` then,
+/// is the file picked at that name, whose fingerprint was `picked`. A link was picked by its own
+/// fingerprint, which no file opened through it has: when the name still holds that link, the
+/// file it leads to now is the one picked. Returns the look's error when the name cannot be
+/// looked at.
+// shortcut: a file that a link picked leads to, which another program swaps between the pick
+// and the copy's open, is copied, as the link was picked and not the file; take the file's
+// fingerprint through the link at the pick too if links to photos are ever seen swapped so.
+fn is_the_file_picked(
+    from: &Path,
+    picked: FileFingerprint,
+    at_open: FileFingerprint,
+) -> std::io::Result<bool> {
+    if same_fingerprint(picked, at_open) {
+        return Ok(true);
+    }
+    let meta = looked(from, false)?;
+    let is_the_link_picked =
+        meta.file_type().is_symlink() && same_fingerprint(picked, fingerprint_from(from, &meta));
+    Ok(is_the_link_picked && same_fingerprint(fingerprint_looked(from, true)?, at_open))
 }
 
 /// Copies all of `from` to `to` in parts, and stops before the next part when `is_stopped`
@@ -5795,7 +5875,9 @@ mod tests {
             asked.set(asked.get() + 1);
             asked.get() > 1
         };
-        let stopped = super::copy_never_over_until_stopped(&a, &dir.join("to/a.mp4"), &is_stopped);
+        let picked = super::fingerprint(&a).unwrap();
+        let stopped =
+            super::copy_never_over_until_stopped(&a, &dir.join("to/a.mp4"), picked, &is_stopped);
         assert!(stopped.unwrap_err().is_interrupted());
         assert_eq!(asked.get(), 2, "not stopped inside the file");
         // A share's EINTR is no Stop, also when it comes as the user presses Stop (#304).

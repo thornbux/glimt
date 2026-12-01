@@ -1926,7 +1926,7 @@ fn sidecars_follow_the_files_that_went(went: &[(PathBuf, PathBuf)]) {
             &moving,
             &mut names,
         ) {
-            Ok(left_behind) => (Vec::new(), left_behind),
+            Ok(followed) => (Vec::new(), followed.left_behind),
             Err(not) => (not.failed, not.left_behind),
         };
         for (_, at, error) in failed {

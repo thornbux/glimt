@@ -4297,3 +4297,13 @@ msgstr "{file} è tornato, ma non si sa dove sia il suo file sidecar ({e}): può
 #, fuzzy
 msgid "{side} followed {file} to {at}, but whether {file} went back is not known ({error}), so the file may be at {file} or at {to}, and this sidecar is at {at}; check both names"
 msgstr "{side} ha seguito {file} in {at}, ma non si sa se {file} sia tornato ({error}), quindi il file può essere in {file} o in {to}, e questo file sidecar è in {at}; controlla entrambi i nomi"
+
+#: src/files/transfer_plan.rs
+#, fuzzy
+msgid "{file} is not the file copied any more ({e}), so its copy {to} was taken back with the copy's sidecars"
+msgstr "{file} non è più il file copiato ({e}), quindi la sua copia {to} è stata ritirata con i file sidecar della copia"
+
+#: src/files/transfer_plan.rs
+#, fuzzy
+msgid "{file} is not the file copied any more ({e}), and its copy {to} could not be taken back ({error}), so check that the copy's sidecars are its own"
+msgstr "{file} non è più il file copiato ({e}), e la sua copia {to} non ha potuto essere ritirata ({error}), quindi controlla che i file sidecar della copia siano suoi"

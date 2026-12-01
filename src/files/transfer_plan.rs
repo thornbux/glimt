@@ -457,6 +457,33 @@ pub(crate) fn told_after_failure(
         .collect()
 }
 
+/// Returns the text that tells why the copy at `to` of the photo `file` went back with its
+/// sidecars, or could not, its way back gone as `way_back` says: the name `file` holds another
+/// file since the copy opened it, as `changed` says, so the sidecars copied by their names may be
+/// that file's (#347).
+pub(crate) fn told_when_not_the_file_copied(
+    (file, to): (&Path, &Path),
+    way_back: WayBack,
+    changed: &std::io::Error,
+) -> ShownText {
+    let (file, to) = (escaped_name(file), escaped_name(to));
+    match way_back {
+        WayBack::Went => tf!(
+            "{file} is not the file copied any more ({e}), so its copy {to} was taken back with the copy's sidecars",
+            file,
+            e = changed,
+            to
+        ),
+        WayBack::Refused(error) | WayBack::MayHaveBeenDone(error) => tf!(
+            "{file} is not the file copied any more ({e}), and its copy {to} could not be taken back ({error}), so check that the copy's sidecars are its own",
+            file,
+            e = changed,
+            to,
+            error
+        ),
+    }
+}
+
 /// Returns the texts that tell where the sidecars of the photo `file_name` are, once it went
 /// back after one of them could not follow it: each sidecar that followed and could not be taken
 /// back (`not_back`), and each that could not follow (`failed`). Only when every sidecar is

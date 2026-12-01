@@ -4297,3 +4297,13 @@ msgstr "{file} var færð til baka, en ekki er vitað hvar hliðarskráin er ({e
 #, fuzzy
 msgid "{side} followed {file} to {at}, but whether {file} went back is not known ({error}), so the file may be at {file} or at {to}, and this sidecar is at {at}; check both names"
 msgstr "{side} fylgdi {file} í {at}, en ekki er vitað hvort {file} fór til baka ({error}), svo skráin getur verið í {file} eða í {to}, og þessi hliðarskrá er í {at}; athugaðu bæði nöfnin"
+
+#: src/files/transfer_plan.rs
+#, fuzzy
+msgid "{file} is not the file copied any more ({e}), so its copy {to} was taken back with the copy's sidecars"
+msgstr "{file} er ekki lengur skráin sem var afrituð ({e}), svo afritið {to} var tekið til baka ásamt hliðarskrám afritsins"
+
+#: src/files/transfer_plan.rs
+#, fuzzy
+msgid "{file} is not the file copied any more ({e}), and its copy {to} could not be taken back ({error}), so check that the copy's sidecars are its own"
+msgstr "{file} er ekki lengur skráin sem var afrituð ({e}), og ekki var hægt að taka afritið {to} til baka ({error}), svo athugaðu að hliðarskrár afritsins tilheyri því"

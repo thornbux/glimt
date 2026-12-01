@@ -338,6 +338,16 @@ impl PartialEq<PathBuf> for FoundSidecar {
     }
 }
 
+/// The sidecars of a file that all followed it (`follow`).
+#[derive(Debug)]
+pub struct Followed {
+    /// Each sidecar that followed, `(from, to, how)`, copied or moved, which its caller takes
+    /// back when the file goes back after all (a copy whose file is not the one copied).
+    pub followed: Vec<(PathBuf, FoundSidecar, Transfer)>,
+    /// Each sidecar among those that followed that was copied, as it could not be moved.
+    pub left_behind: Vec<LeftBehind>,
+}
+
 /// The sidecars of a file that could not all follow it (`follow`).
 #[derive(Debug)]
 pub struct NotFollowed {
@@ -1470,11 +1480,11 @@ pub(crate) fn sidecars_of(paths: &[PathBuf]) -> Vec<PathBuf> {
 }
 
 /// Copies or moves the sidecars of `from` (`sidecars_moving_with`) with the file that went to
-/// `to`. Every sidecar is tried, also after one that could not follow. Returns the sidecars
-/// that could not be moved and were copied, which stay at their old names too, for the caller
-/// to tell. Returns, when one could not follow, those that failed and those that followed: the
-/// caller then moves the file back first and takes these back only once it is there, so that
-/// the file and its sidecars end in one place.
+/// `to`. Every sidecar is tried, also after one that could not follow. Returns those that
+/// followed, among them those that could not be moved and were copied, which stay at their old
+/// names too, for the caller to tell. Returns, when one could not follow, those that failed and
+/// those that followed: the caller then moves the file back first and takes these back only
+/// once it is there, so that the file and its sidecars end in one place.
 /// `names` holds the folders that the operation has read already. `moving` are all the files
 /// that a move takes, so that two RAW files of one name stem moved together take Adobe's
 /// sidecar with the first of them, whatever their order. A copy passes none, because both
@@ -1486,14 +1496,14 @@ pub fn follow(
     transfer: Transfer,
     moving: &std::collections::HashSet<&PathBuf>,
     names: &mut AdobeNames,
-) -> Result<Vec<LeftBehind>, NotFollowed> {
+) -> Result<Followed, NotFollowed> {
     // Each sidecar is found here, at the move, not picked before it, so it is the photo's
     // sidecar by what it is now. They are all found before the first of them moves.
     let sidecars = sidecars_moving_with(from, to, moving, names);
     // Each step returns how the sidecar went, copied or moved, with the error of the move when
     // it was copied as it could not be moved, or `None` when nothing was put at its new name.
-    type Followed = Option<(Transfer, Option<std::io::Error>)>;
-    let follow_one = |side: &FoundSidecar, to: &Path| -> std::io::Result<Followed> {
+    type SidecarWent = Option<(Transfer, Option<std::io::Error>)>;
+    let follow_one = |side: &FoundSidecar, to: &Path| -> std::io::Result<SidecarWent> {
         // A link is no sidecar to copy. Moved, it goes as itself on the same disk, or it stays
         // and the caller tells it (`LeftBehind` without a copy). The photo's move goes on.
         // One that cannot be looked at may be a link, so it is not copied, and its failure is
@@ -1557,7 +1567,10 @@ pub fn follow(
         }
     }
     match failed.is_empty() {
-        true => Ok(left_behind),
+        true => Ok(Followed {
+            followed,
+            left_behind,
+        }),
         false => Err(NotFollowed {
             failed,
             followed,

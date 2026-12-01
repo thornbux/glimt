@@ -4297,3 +4297,13 @@ msgstr "{file} flyttades tillbaka, men det är okänt var sidofilen ligger ({e})
 #, fuzzy
 msgid "{side} followed {file} to {at}, but whether {file} went back is not known ({error}), so the file may be at {file} or at {to}, and this sidecar is at {at}; check both names"
 msgstr "{side} följde {file} till {at}, men det är okänt om {file} flyttades tillbaka ({error}), så filen kan ligga i {file} eller i {to}, och denna sidofil ligger i {at}; kontrollera båda namnen"
+
+#: src/files/transfer_plan.rs
+#, fuzzy
+msgid "{file} is not the file copied any more ({e}), so its copy {to} was taken back with the copy's sidecars"
+msgstr "{file} är inte längre filen som kopierades ({e}), så kopian {to} togs tillbaka tillsammans med kopians sidofiler"
+
+#: src/files/transfer_plan.rs
+#, fuzzy
+msgid "{file} is not the file copied any more ({e}), and its copy {to} could not be taken back ({error}), so check that the copy's sidecars are its own"
+msgstr "{file} är inte längre filen som kopierades ({e}), och kopian {to} kunde inte tas tillbaka ({error}), så kontrollera att kopians sidofiler hör till den"

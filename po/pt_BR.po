@@ -4309,3 +4309,13 @@ msgstr "{file} voltou, mas não se sabe onde está seu arquivo XMP associado ({e
 #, fuzzy
 msgid "{side} followed {file} to {at}, but whether {file} went back is not known ({error}), so the file may be at {file} or at {to}, and this sidecar is at {at}; check both names"
 msgstr "{side} acompanhou {file} até {at}, mas não se sabe se {file} voltou ({error}), então o arquivo pode estar em {file} ou em {to}, e este arquivo XMP associado está em {at}; verifique os dois nomes"
+
+#: src/files/transfer_plan.rs
+#, fuzzy
+msgid "{file} is not the file copied any more ({e}), so its copy {to} was taken back with the copy's sidecars"
+msgstr "{file} não é mais o arquivo copiado ({e}), então sua cópia {to} foi retirada com os arquivos XMP associados da cópia"
+
+#: src/files/transfer_plan.rs
+#, fuzzy
+msgid "{file} is not the file copied any more ({e}), and its copy {to} could not be taken back ({error}), so check that the copy's sidecars are its own"
+msgstr "{file} não é mais o arquivo copiado ({e}), e sua cópia {to} não pôde ser retirada ({error}), então verifique se os arquivos XMP associados da cópia são dela"
