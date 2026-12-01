@@ -66,11 +66,10 @@ pub(crate) struct MetadataEdit {
     pub(crate) path: PathBuf,
     /// The identity of the file it was read from, as the look before the read found it, or the
     /// list's where that look could not tell (`IdentityRead::or_listed`). It is none where the
-    /// list has checked its entries and knows the file by none on its disk
-    /// (`IdentityRead::kept_when`), as on a FAT card. When it is known, its save is refused when
-    /// another file has taken the name since. What the list knows of the file is asked at the
-    /// save (`ListedFile::read_for_an_edit`), not kept from the read, as the list may have been
-    /// checked or replaced in between.
+    /// listing found no identity on the file's disk (`IdentityRead::kept_when`), as on a FAT
+    /// card. When it is known, its save is refused when another file has taken the name since.
+    /// What the list knows of the file is asked at the save (`ListedFile::read_for_an_edit`),
+    /// not kept from the read, as the list may have been checked or replaced in between.
     pub(crate) identity: IdentityRead,
     keywords: String,
     comment: String,
@@ -358,18 +357,21 @@ impl crate::App {
             alt_text,
         } in done
         {
-            // A file the list knows by no identity (on a FAT card, say) is not told apart by the
-            // one read, which such a file system may make up anew at each look. An entry that no
-            // listing has checked has no identity from the list, so it keeps the one read: an
-            // edit of it is written with that identity checked when its list goes away
-            // (`end_sidecar_writes_waiting_for_the_list`). So does a file that Glimt wrote anew
-            // since the listing, on a disk that keeps inodes (#348). A read whose look could not
-            // tell, as on a share that dropped, takes the list's identity, so that its edit is
-            // checked.
+            // A file whose listing found no identity on its disk (on a FAT card, say) is not
+            // told apart by the one read, which such a file system may make up anew at each look.
+            // Every other file keeps the identity read. That holds for a file not listed yet,
+            // which has no identity from the list: an entry that no listing has checked, whose
+            // edit is written with the identity read checked when its list goes away
+            // (`end_sidecar_writes_waiting_for_the_list`), and the file given at open, shown
+            // before its folder's listing. It holds too for a file that Glimt wrote anew since
+            // the listing, on a disk that keeps inodes (#348). A read whose look could not tell,
+            // as on a share that dropped, takes the list's identity, so that its edit is checked.
             let listed = self.list.listed_identity(self.list.shown());
             let keep = match listed.in_the_list() {
-                IdentityInTheList::Known(_) | IdentityInTheList::ForgottenUntilListed => true,
-                IdentityInTheList::NoneOnThisDisk => self.list.has_unchecked_entries(),
+                IdentityInTheList::Known(_)
+                | IdentityInTheList::NotListedYet
+                | IdentityInTheList::ForgottenUntilListed => true,
+                IdentityInTheList::NoneOnThisDisk => false,
             };
             let read_identity = read_identity.or_listed(listed).kept_when(keep);
             // Kept while being edited: the reader may answer for the image again. An answer of
@@ -1762,6 +1764,42 @@ mod tests {
         }));
         assert!(std::fs::symlink_metadata(crate::metadata::xmp::sidecar(&a)).is_err());
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// An edit read from the file given at open, shown alone before its folder's listing comes,
+    /// keeps the identity its read looked up. Risk: the file's row had no identity yet, the
+    /// read's was dropped as on a FAT card, and a keyword typed then went into the sidecar of a
+    /// file another program put at the name.
+    #[test]
+    fn an_edit_of_a_file_shown_before_its_listing_keeps_the_identity_read() {
+        let dir =
+            std::env::temp_dir().join(format!("glimt-test-edit-given-{}", std::process::id()));
+        let start = dir.with_extension("start");
+        for d in [&dir, &start] {
+            let _ = std::fs::remove_dir_all(d);
+            std::fs::create_dir_all(d).unwrap();
+        }
+        image::RgbImage::new(4, 4).save(dir.join("a.png")).unwrap();
+        let (mut app, ctx) = app_on(&start);
+        // The folder is read again only for a refusal (`ListIsOld`), not for the change.
+        app.config.auto_refresh = false;
+        let a = crate::model::listing::real_dir(&dir).join("a.png");
+        crate::support::test_support::open_now(&mut app, &ctx, a.clone());
+        assert_eq!(app.list.files(), ["a.png"]);
+        assert!(app.folder.is_listing() && app.list.identity(0).is_none());
+        read_panel(&mut app, &ctx);
+        // Another program puts another file at the name before the listing is taken.
+        std::fs::rename(&a, dir.join("kept.png")).unwrap();
+        image::RgbImage::new(2, 2).save(&a).unwrap();
+        app.info_panel.metadata_edit.as_mut().unwrap().keywords = "beach".into();
+        app.save_metadata_edit(&ctx);
+        assert!(run_background_until(&mut app, &ctx, |a| {
+            !a.file_operations.is_writing_sidecars() && !a.folder.is_listing()
+        }));
+        assert!(std::fs::symlink_metadata(crate::metadata::xmp::sidecar(&a)).is_err());
+        for d in [&dir, &start] {
+            std::fs::remove_dir_all(d).unwrap();
+        }
     }
 
     /// An extended description written to the shown file behind the panel's back, as another

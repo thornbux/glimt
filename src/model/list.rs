@@ -83,7 +83,9 @@ impl ListedIdentity {
     pub(crate) fn identity(&self) -> Identity {
         match self.0 {
             IdentityInTheList::Known(identity) => Some(identity),
-            IdentityInTheList::NoneOnThisDisk | IdentityInTheList::ForgottenUntilListed => None,
+            IdentityInTheList::NoneOnThisDisk
+            | IdentityInTheList::ForgottenUntilListed
+            | IdentityInTheList::NotListedYet => None,
         }
     }
 
@@ -101,16 +103,22 @@ impl ListedIdentity {
 }
 
 /// What the list knows of the identity of a file it shows. A row of the list holds only an
-/// `Identity`, so that 500,000 rows take 8 bytes each, and `List` keeps apart the few names it
-/// forgot the identity of (`List::forget_identities`).
+/// `Identity`, so that 500,000 rows take 8 bytes each. `List` keeps apart the few names it
+/// forgot the identity of (`List::forget_identities`), and the rows that no listing has given an
+/// identity yet.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum IdentityInTheList {
     /// The identity its folder entry gave the file at the listing.
     Known(std::num::NonZeroU64),
-    /// None, because the file's file system does not keep a file's inode
-    /// (`DiskFacts::inodes_last`), or the name came from elsewhere than a listing. An entry of a
-    /// list that no listing has checked yet is one (`List::has_unchecked_entries`).
+    /// None, because the listing found that the file's file system does not keep a file's inode
+    /// (`DiskFacts::inodes_last`).
     NoneOnThisDisk,
+    /// None, because the name came from elsewhere than a listing, and no listing has given the
+    /// file its identity yet. An entry of a list's file that no listing has checked is one
+    /// (`List::has_unchecked_entries`), and so is the file given at open, which is shown alone
+    /// while its folder is listed (`List::note_shown_before_its_listing`). The list does not know
+    /// its disk yet, so an identity looked up meanwhile still tells the file.
+    NotListedYet,
     /// None until the next listing, because Glimt wrote the file anew since (a turn saved, a
     /// tool's change), which may have given it another inode. Its disk keeps inodes, as the
     /// listing knew one, so an identity looked up after the write still tells the file (#348).
@@ -237,6 +245,11 @@ pub(crate) struct List {
     /// so the listing that gives the row its new one ends it, and another folder opened ends
     /// them all.
     forgotten_identities: HashSet<OsString>,
+    /// The name of the file given at open (`glimt photo.jpg`, the file manager), which is shown
+    /// alone at once while its folder is listed. Its row has no identity until the listing's
+    /// whole list comes (`note_listed_whole`), which means not listed yet, not none on its disk.
+    /// It follows a rename, and goes when its row leaves the list or another folder opens.
+    shown_before_its_listing: Option<OsString>,
     /// The mark that Select Mark selected by and the selection it made, kept while the marks
     /// file is read again, so that it selects again by the marks read only when the user has
     /// not changed the selection meanwhile.
@@ -263,12 +276,17 @@ impl List {
     }
 
     /// Returns the identity of the file at place `i` as it was listed, for a file picked in the
-    /// list (`ListedFile::new`), with whether a row without one was forgotten since the listing.
+    /// list (`ListedFile::new`), with why a row without one has none: not listed yet, forgotten
+    /// since the listing, or none on its disk.
     pub(crate) fn listed_identity(&self, i: usize) -> ListedIdentity {
-        let is_forgotten =
-            || (self.files().get(i)).is_some_and(|name| self.forgotten_identities.contains(name));
+        let name = self.files().get(i);
+        let is_shown_before_its_listing =
+            || name.is_some_and(|name| self.shown_before_its_listing.as_ref() == Some(name));
+        let is_not_listed_yet = || self.has_unchecked_entries || is_shown_before_its_listing();
+        let is_forgotten = || name.is_some_and(|name| self.forgotten_identities.contains(name));
         ListedIdentity(match self.rows.identity(i) {
             Some(identity) => IdentityInTheList::Known(identity),
+            None if is_not_listed_yet() => IdentityInTheList::NotListedYet,
             None if is_forgotten() => IdentityInTheList::ForgottenUntilListed,
             None => IdentityInTheList::NoneOnThisDisk,
         })
@@ -339,6 +357,18 @@ impl List {
     pub(crate) fn forget_identities(&mut self, names: &HashSet<&std::ffi::OsStr>) {
         let forgotten = self.rows.forget_identities(names);
         self.forgotten_identities.extend(forgotten);
+    }
+
+    /// Notes that the file named `name`, given at open and shown alone, has no identity because
+    /// its folder's listing has not come yet (`IdentityInTheList::NotListedYet`).
+    pub(crate) fn note_shown_before_its_listing(&mut self, name: OsString) {
+        self.shown_before_its_listing = Some(name);
+    }
+
+    /// Notes that a whole listing gave every row the identity its disk gives it, so that a row
+    /// without one now has none on its disk.
+    pub(crate) fn note_listed_whole(&mut self) {
+        self.shown_before_its_listing = None;
     }
 
     /// The place of the shown image in the list.
@@ -508,8 +538,10 @@ impl List {
     /// selection, the panes and the image a slideshow showed last go to their files' places in
     /// it, as `carry` says, in one pass over the names or none. Of the rest of `old`, only its
     /// versions, which go up, so that what was worked out from the old places can tell that it
-    /// is old, and whether its entries are still unchecked. Every field is named here, so a new
-    /// field does not compile until it is given its fate.
+    /// is old, and whether its entries are still unchecked. For the same folder or collection, it
+    /// also keeps the names whose identity it forgot and the name of the file shown before its
+    /// listing, while the new rows still have them without an identity. Every field is named
+    /// here, so a new field does not compile until it is given its fate.
     pub(crate) fn replacing(old: &List, rows: Rows, shown: usize, carry: Carry) -> List {
         // The selected files keep their identities, so that a name another file has taken
         // since is not selected. The user picked the file it held, not the one that holds it
@@ -532,9 +564,13 @@ impl List {
             .or(panes.last().copied())
             .unwrap_or(shown);
         // A file of another folder or collection with the same name is another file.
-        let forgotten_identities = match carry {
-            Carry::Opened => HashSet::new(),
-            Carry::ByName | Carry::Moved(_) => still_forgotten(&old.forgotten_identities, &rows),
+        let (forgotten_identities, shown_before_its_listing) = match carry {
+            Carry::Opened => (HashSet::new(), None),
+            Carry::ByName | Carry::Moved(_) => (
+                still_forgotten(&old.forgotten_identities, &rows),
+                (old.shown_before_its_listing.clone())
+                    .filter(|name| still_without_identity(name, &rows)),
+            ),
         };
         List {
             rows,
@@ -568,6 +604,7 @@ impl List {
             version: old.version + 1,
             has_unchecked_entries: old.has_unchecked_entries,
             forgotten_identities,
+            shown_before_its_listing,
             #[cfg(feature = "marks")]
             selected_by_mark: None,
         }
@@ -590,7 +627,7 @@ impl List {
 
     /// Gives the file at place `i` the name `name`, because it was renamed or moved within the
     /// list. It keeps its identity, as a rename keeps the inode, and an identity forgotten since
-    /// the listing stays forgotten under its new name.
+    /// the listing stays forgotten under its new name. A file not listed yet stays so too.
     pub(crate) fn rename(&mut self, renames: &[(usize, OsString)]) -> Option<Rows> {
         // All the old names go before the new ones come, as a swap gives each the other's.
         let mut followed = Vec::new();
@@ -602,6 +639,12 @@ impl List {
             }
         }
         self.forgotten_identities.extend(followed);
+        if let Some(not_listed) = &self.shown_before_its_listing
+            && let Some((_, name)) =
+                (renames.iter()).find(|(i, _)| self.rows.files().get(*i) == Some(not_listed))
+        {
+            self.shown_before_its_listing = Some(name.clone());
+        }
         self.rows.rename(renames)
     }
 
@@ -616,6 +659,7 @@ impl List {
     pub(crate) fn forget_files(&mut self) {
         self.rows = Rows::default();
         self.forgotten_identities.clear();
+        self.shown_before_its_listing = None;
     }
 
     /// Takes the files at the sorted places `removed` out of the list in one pass. What the
@@ -654,6 +698,7 @@ impl List {
             version,
             has_unchecked_entries: _,
             forgotten_identities,
+            shown_before_its_listing,
             #[cfg(feature = "marks")]
             selected_by_mark,
         } = self;
@@ -664,6 +709,11 @@ impl List {
             for name in removed.iter().filter_map(|&i| rows.files().get(i)) {
                 forgotten_identities.remove(name);
             }
+        }
+        if (shown_before_its_listing.as_ref())
+            .is_some_and(|name| removed.iter().any(|&i| rows.files().get(i) == Some(name)))
+        {
+            *shown_before_its_listing = None;
         }
         rows.remove_places(removed);
         *shown = new_place(*shown).min(rows.len().saturating_sub(1));
@@ -1010,6 +1060,12 @@ fn still_forgotten(forgotten: &HashSet<OsString>, rows: &Rows) -> HashSet<OsStri
         .collect()
 }
 
+/// Returns whether `rows` hold the name `name` in a row without an identity, as no listing has
+/// given it one yet. It is one pass over the rows.
+fn still_without_identity(name: &OsString, rows: &Rows) -> bool {
+    (rows.files().iter().enumerate()).any(|(i, row)| row == name && rows.identity(i).is_none())
+}
+
 /// Returns the place in `rows` of each file of `wanted`, a name with the identity its file
 /// must have, or `None` for one that the rows lack or whose name another file has taken
 /// (`is_another_file`). An identity of `None` finds any file of the name. It is one pass over
@@ -1167,6 +1223,44 @@ mod tests {
         assert_eq!(kinds(&opened), [NoneOnThisDisk]);
         list.remove(&[0]);
         assert!(list.forgotten_identities.is_empty());
+    }
+
+    /// The file given at open, shown before its folder's listing, counts as not listed yet,
+    /// also under its new name after a rename and in a new list of its folder that still has it
+    /// without an identity, and no longer once the whole listing comes, its row leaves the list
+    /// or another folder opens. An entry of a list's file that no listing has checked counts as
+    /// not listed yet too.
+    /// Risk: a file not listed yet taken for a FAT card's none, and an edit of it saved
+    /// unchecked.
+    #[test]
+    fn a_file_shown_before_its_listing_is_not_listed_yet() {
+        use super::{Carry, IdentityInTheList, IdentityInTheList::*, List};
+        let rows = |names: &[&str]| {
+            let rows = names.iter().map(|&name| (name.into(), None));
+            crate::model::listing::Rows::unsorted(rows.collect())
+        };
+        let kinds = |list: &List| -> Vec<IdentityInTheList> {
+            (0..list.files().len())
+                .map(|i| list.listed_identity(i).in_the_list())
+                .collect()
+        };
+        let mut list = List::replacing(&List::default(), rows(&["a"]), 0, Carry::Opened);
+        list.note_shown_before_its_listing("a".into());
+        assert_eq!(kinds(&list), [NotListedYet]);
+        list.rename(&[(0, "b".into())]);
+        let merged = List::replacing(&list, rows(&["b", "fat"]), 0, Carry::ByName);
+        assert_eq!(kinds(&merged), [NotListedYet, NoneOnThisDisk]);
+        let mut listed = List::replacing(&merged, rows(&["b", "fat"]), 0, Carry::ByName);
+        listed.note_listed_whole();
+        assert_eq!(kinds(&listed), [NoneOnThisDisk, NoneOnThisDisk]);
+        let opened = List::replacing(&merged, rows(&["b"]), 0, Carry::Opened);
+        assert_eq!(kinds(&opened), [NoneOnThisDisk]);
+        let mut left = List::replacing(&merged, rows(&["b", "fat"]), 0, Carry::ByName);
+        left.remove(&[0]);
+        assert_eq!(left.shown_before_its_listing, None);
+        let mut entries = List::replacing(&List::default(), rows(&["c"]), 0, Carry::Opened);
+        entries.set_unchecked_entries(true);
+        assert_eq!(kinds(&entries), [NotListedYet]);
     }
 
     /// A file kept by its name and identity is found at its place in the list, but not under
