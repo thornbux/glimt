@@ -136,7 +136,7 @@ jobs:
       # The pin of install-action covers only the tools its own list holds with their checksums.
       # Without a fallback, a tool it does not know fails here instead of being fetched as the
       # newest build of a third party.
-      - uses: taiki-e/install-action@b80e2bb2635f28eb98b9fce1e2f0887e1535c6b2 # v2.90.0
+      - uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2.90.11
         with:
           tool: cargo-zigbuild,cargo-deb,cargo-audit
           fallback: none
