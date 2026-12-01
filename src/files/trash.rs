@@ -86,6 +86,20 @@ struct TrashPlace {
     folder_from_top: Option<PathBuf>,
 }
 
+/// The proof that the name it holds may be changed because the trash is where the name is: a
+/// file or .trashinfo in a trash folder, which Undo takes back or removes, a file it puts back
+/// there, or a file that `trash` takes there by hand, which its caller gave it as a `Checked`.
+/// Only this module makes one, so no other module can give a user's file as one in the trash
+/// (`Checked::in_the_trash`).
+pub(crate) struct InTheTrash<'a>(&'a Path);
+
+impl<'a> InTheTrash<'a> {
+    /// Returns the name in the trash.
+    pub(crate) fn path(&self) -> &'a Path {
+        self.0
+    }
+}
+
 /// Takes the marks that a delete took away out of `marks`, for its Undo. The marks writer adds
 /// them as it takes them out of the marks file, so this first waits for the writes queued
 /// before it, as long as they take. A writer held by another window's lock or a share that
@@ -323,7 +337,7 @@ fn put_back(
     on_back: &mut dyn FnMut(Restoring),
 ) -> Vec<PathBuf> {
     let rename = |t: &TrashEntry, on_back: &mut dyn FnMut(Restoring)| {
-        rename_never_over(Checked::in_the_trash(&t.file), &t.from).map_err(|e| {
+        rename_never_over(Checked::in_the_trash(InTheTrash(&t.file)), &t.from).map_err(|e| {
             let e = std::io::Error::from(e);
             on_back(Restoring::Failed(&t.file, &t.from, &e));
             crate::tf!("{name}: {e}", name = shown_path(&t.from), e)
@@ -346,7 +360,7 @@ fn put_back(
         // The file first, and then each sidecar that came back with it.
         let mut out = vec![t];
         for side in sides {
-            let in_the_trash = Checked::in_the_trash(&side.file);
+            let in_the_trash = Checked::in_the_trash(InTheTrash(&side.file));
             let came_back = rename_never_over(in_the_trash, &side.from);
             if let Err(e) = came_back.map(|put_back| pending.add(put_back)) {
                 let told = crate::tf!("{name}: {e}", name = shown_path(&side.from), e);
@@ -367,7 +381,7 @@ fn put_back(
                 let file = shown_path(&out[0].from);
                 let mut may_be_back_in = false;
                 while let Some(last) = out.last() {
-                    let back_in = Checked::in_the_trash(&last.from);
+                    let back_in = Checked::in_the_trash(InTheTrash(&last.from));
                     let into_the_trash = rename_never_over(back_in, &last.file);
                     let into_the_trash = into_the_trash
                         .map(|renamed| renamed.stands_alone(StandsAlone::IntoTheTrash));
@@ -455,7 +469,7 @@ fn sidecar_back_after_all(side: &TrashEntry, e: &StepError) -> Option<bool> {
         return Some(false);
     }
     // The sidecar is in the trash, as for the rename out of it that failed (`put_back`).
-    let in_the_trash = Checked::in_the_trash(&side.file);
+    let in_the_trash = Checked::in_the_trash(InTheTrash(&side.file));
     match crate::files::journal::finish_step(in_the_trash, &side.from) {
         StepLeft::AtNewName => Some(true),
         StepLeft::AtOldName => Some(false),
@@ -831,7 +845,7 @@ fn trash_by_hand(trash: &Path, files: &[(&Path, String)]) -> Vec<(PathBuf, std::
         // A test's kill comes here, between one file and the next.
         #[cfg(test)]
         crate::support::threads::panic_in_a_test_at(path);
-        let going = Checked::in_the_trash(path);
+        let going = Checked::in_the_trash(InTheTrash(path));
         let moved = rename_never_over(going, &files_folder.join(&taken));
         if let Err(e) = moved.map(|renamed| renamed.stands_alone(StandsAlone::IntoTheTrash)) {
             // A move that may have been done keeps its .trashinfo, without which no trash view

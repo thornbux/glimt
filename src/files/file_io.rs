@@ -1244,10 +1244,11 @@ impl<'a> Checked<'a> {
         Checked { path }
     }
 
-    /// A file at `path` that `trash::trash` takes to the trash by hand, which its caller gave it
-    /// as a `Checked`; a file in the trash, which Undo takes back; or one it puts back there.
-    pub(crate) fn in_the_trash(path: &'a Path) -> Checked<'a> {
-        Checked { path }
+    /// A name in the trash, as only the trash names one (`trash::InTheTrash`): a file that
+    /// `trash::trash` takes there by hand, which its caller gave it as a `Checked`, a file in the
+    /// trash, which Undo takes back, or one it puts back there.
+    pub(crate) fn in_the_trash(entry: crate::files::trash::InTheTrash<'a>) -> Checked<'a> {
+        Checked { path: entry.path() }
     }
 
     /// The source at `path` of a copy, which the copy does not change.
