@@ -1481,11 +1481,6 @@ const ALLOWED_RAW_CALLS: &[(&str, &str, &str)] = &[
         "a delete log's own file, which keeps its delete's time",
     ),
     (
-        "files/journal.rs",
-        "sidecars_back_from_hiding",
-        "Glimt's own: put aside, of a photo deleted",
-    ),
-    (
         "files/portal.rs",
         "create_unnamed",
         "a file of no name, which only the portal reads",
@@ -1494,16 +1489,6 @@ const ALLOWED_RAW_CALLS: &[(&str, &str, &str)] = &[
         "files/portal.rs",
         "create_unnamed",
         "Glimt's own: the PDF's name, made just now",
-    ),
-    (
-        "files/trash.rs",
-        "put_back",
-        "the .trashinfo of a file put back",
-    ),
-    (
-        "files/trash.rs",
-        "trash_by_hand",
-        "a .trashinfo made just now, of a file not moved",
     ),
     ("images/decode.rs", "read_head", "bounded by take"),
     ("images/decode.rs", "ico_size", "bounded by take"),
@@ -1550,16 +1535,6 @@ const ALLOWED_RAW_CALLS: &[(&str, &str, &str)] = &[
         "images/decode.rs",
         "open_regular_with_flags",
         "the one opening of a file to read it whole",
-    ),
-    (
-        "images/save.rs",
-        "remove_second_name",
-        "a second name of the same file, opened as one",
-    ),
-    (
-        "images/save.rs",
-        "save_copy_with_sidecar",
-        "the replaced file's sidecar, set aside",
     ),
     (
         "images/save.rs",
@@ -7106,7 +7081,7 @@ fn renames_that_later_steps_count_on_are_synced() {
 /// (`unlink_was_refused`). Clippy refuses `std::fs::hard_link`, and its allows in
 /// `rename_never_over` and in `link_socket`, which links Glimt's own socket, are rows of
 /// `ALLOWED_RAW_CALLS`. And a second name of a file is removed only after
-/// `same_file_by_opening`, never after `same_file`, a look. `save::SameFile`, which only
+/// `same_file_by_opening`, never after `same_file`, a look. `file_io::SameFile`, which only
 /// `same_file_by_opening` makes, removes it (`remove_second_name`). This check stays for a raw
 /// removal under an `#[allow]` after `same_file`, which the type cannot stop, because a function
 /// that already holds an allowed `remove_file` needs no new allow to look with `same_file` first.

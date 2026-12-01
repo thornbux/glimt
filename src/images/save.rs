@@ -346,24 +346,6 @@ impl SharedMetadata {
     }
 }
 
-/// The proof that two names are one file, as opening each name found
-/// (`same_file_by_opening`), which alone makes one. A second name of a file is removed only
-/// through it (`remove_second_name`), so that no name goes on a look that a share may answer
-/// from its cache.
-#[must_use]
-pub(crate) struct SameFile<'a> {
-    /// The name to remove, a second name of the file that stays at the other name.
-    second: &'a Path,
-}
-
-impl SameFile<'_> {
-    /// Removes the second name of the file, which stays under the other name.
-    pub(crate) fn remove_second_name(self) -> std::io::Result<()> {
-        #[allow(clippy::disallowed_methods)] // a second name of the same file, opened as one
-        std::fs::remove_file(self.second)
-    }
-}
-
 /// Saves the view's rotation in a PNG or WebP, which have no orientation field to set. The
 /// pixels are turned, and the file is written again with its ICC profile, EXIF block and XMP
 /// (keywords, comment, and alt text other programs wrote into it). PNG and lossless WebP keep
@@ -959,7 +941,7 @@ pub(crate) fn save_copy_with_sidecar(
         // Another file put at the name since the dialog asked is left alone.
         Some(asked_about) => {
             let aside = crate::files::file_io::tmp_path(&side);
-            let mut aside_log = None;
+            let (mut aside_log, mut set_aside_at) = (None, None);
             // The name is looked at first in the step below, as the file the dialog asked about.
             let replaced = crate::files::file_io::replace_what_was_read_with(
                 new,
@@ -982,6 +964,7 @@ pub(crate) fn save_copy_with_sidecar(
                         made
                     });
                     let made = is_set_aside(set_aside, &side, &aside, needs_no_sidecar_there)?;
+                    set_aside_at = made.clone();
                     let (aside, side) = (&aside, &side);
                     // The sidecar is put back, never over one another program wrote meanwhile.
                     Ok(move |failed| match (made, failed) {
@@ -1010,10 +993,12 @@ pub(crate) fn save_copy_with_sidecar(
                 },
             );
             let not_on_disk = crate::files::file_io::named_but_not_on_disk(replaced)?;
-            #[allow(clippy::disallowed_methods)] // the replaced file's sidecar, set aside
-            // Not told: the replaced file's sidecar left under a hidden name takes no file's
-            // place, and the copy is saved.
-            let _ = std::fs::remove_file(&aside);
+            // The replaced file's sidecar, which this save set aside.
+            if let Some(made) = &set_aside_at {
+                // Not told: the replaced file's sidecar left under a hidden name takes no
+                // file's place, and the copy is saved.
+                let _ = crate::files::file_io::remove_checked(Checked::put_aside(made));
+            }
             // A Save As that fails drops its log instead, which stays for the next start: it
             // gives the sidecar back when the replaced file is still there as it was.
             if let Some(log) = aside_log {
@@ -1259,18 +1244,16 @@ fn look_in_same_file(p: &Path) -> std::io::Result<std::fs::Metadata> {
     crate::files::file_io::look_through(p).metadata()
 }
 
-/// Whether `a` and `b` are names of one file, as `same_file` says, but by opening each name
-/// rather than looking it up. On a share, a look may be answered from the cache, which still
-/// shows a name that the server removed when its answer was lost. An open asks the server
-/// (NFS's close-to-open, SMB, SFTP). So a name may be removed as a second name of a file only
-/// when this says so, and a name that cannot be opened counts as not there. Returns the proof
-/// that `second` is a second name of the file at `kept`, which removes it, or `None` when they
-/// are not one file or either cannot be opened.
-pub(crate) fn same_file_by_opening<'a>(kept: &Path, second: &'a Path) -> Option<SameFile<'a>> {
-    let (Some(x), Some(y)) = (opened(kept), opened(second)) else {
-        return None;
+/// Returns whether `a` and `b` are names of one file, as `same_file` says, but by opening each
+/// name rather than looking it up. On a share, a look may be answered from the cache, which
+/// still shows a name that the server removed when its answer was lost. An open asks the server
+/// (NFS's close-to-open, SMB, SFTP). A name that cannot be opened counts as not there. Only
+/// `file_io::same_file_by_opening` asks it, which makes the proof that removes a second name.
+pub(crate) fn are_one_file_by_opening(a: &Path, b: &Path) -> bool {
+    let (Some(x), Some(y)) = (opened(a), opened(b)) else {
+        return false;
     };
-    same_named(x, y).then_some(SameFile { second })
+    same_named(x, y)
 }
 
 /// Opens the file at `p` and returns its key and its (size, modification time in seconds and

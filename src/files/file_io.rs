@@ -1297,6 +1297,24 @@ impl PutAside {
     }
 }
 
+/// The proof that two names are one file, as opening each name found
+/// (`same_file_by_opening`), which alone makes one. A second name of a file is removed only
+/// through it (`remove_second_name`), so that no name goes on a look that a share may answer
+/// from its cache.
+#[must_use]
+pub(crate) struct SameFile<'a> {
+    /// The name to remove, a second name of the file that stays at the other name.
+    second: &'a Path,
+}
+
+impl SameFile<'_> {
+    /// Removes the second name of the file, which stays under the other name, for good: the
+    /// opens found it to be the very file that stays (`remove_checked`).
+    pub(crate) fn remove_second_name(self) -> std::io::Result<()> {
+        remove_checked(Checked { path: self.second })
+    }
+}
+
 /// A rename done: a file given its new name by `rename_never_over`, or by a step built on it
 /// (`move_never_over`, `journal::rename_step`). One rename is one step, so a power cut leaves the
 /// old name or the new one, but a later step that counts on the new name (an unlink, a log removed)
@@ -1312,9 +1330,7 @@ impl Renamed {
     /// Finishes a step whose file is under both names by removing the second name, which
     /// `same` proves is one (`journal::rename_step`). An unlink is a change of names too, which
     /// later steps count on as on a rename.
-    pub(crate) fn by_removing_second_name(
-        same: crate::images::save::SameFile<'_>,
-    ) -> std::io::Result<Renamed> {
+    pub(crate) fn by_removing_second_name(same: SameFile<'_>) -> std::io::Result<Renamed> {
         same.remove_second_name().map(|()| Renamed(()))
     }
 
@@ -1821,10 +1837,7 @@ pub(crate) fn rename_never_over(from: Checked<'_>, to: &Path) -> Result<Renamed,
             // LINK also opens as the file, so it counts as the step done. That is a limit decided
             // in AGENTS.md: both names are one file, so nothing is lost. Do more only if a share
             // answers whether a LINK sent again was the one that made the name.
-            Err(e)
-                if e.kind() == AlreadyExists
-                    && crate::images::save::same_file_by_opening(from, to).is_some() =>
-            {
+            Err(e) if e.kind() == AlreadyExists && same_file_by_opening(from, to).is_some() => {
                 unlink_linked(from, to)
             }
             Err(e) if matches!(e.kind(), AlreadyExists | CrossesDevices) => Err(e),
@@ -1845,6 +1858,15 @@ pub(crate) fn rename_never_over(from: Checked<'_>, to: &Path) -> Result<Renamed,
     (done_after_all(renamed, from, Some((to, before))))
         .map(|()| Renamed(()))
         .map_err(|e| StepError::new(e, from, to))
+}
+
+/// Returns the proof that `second` is a second name of the file at `kept`, which removes it
+/// (`SameFile::remove_second_name`), when opening each name finds one file
+/// (`save::are_one_file_by_opening`). Returns `None` when they are not one file or either
+/// cannot be opened. A name is removed as a second name of a file only after this, never after
+/// a look, which a share may answer from its cache.
+pub(crate) fn same_file_by_opening<'a>(kept: &Path, second: &'a Path) -> Option<SameFile<'a>> {
+    crate::images::save::are_one_file_by_opening(kept, second).then_some(SameFile { second })
 }
 
 /// Puts the sidecar at the name `sidecar` aside at `hidden`, a hidden name beside it

@@ -440,10 +440,10 @@ fn put_back(
             result.is_ok()
         });
         if is_on_disk {
-            #[allow(clippy::disallowed_methods)] // the .trashinfo of a file put back
+            let trashinfo = Checked::in_the_trash(InTheTrash(&t.info));
             // Not told: the file is back, and a .trashinfo left lists nothing, as its file is
             // no longer in the trash.
-            let _ = std::fs::remove_file(&t.info);
+            let _ = crate::files::file_io::remove_checked(trashinfo);
         }
     }
     back
@@ -821,9 +821,10 @@ fn trash_by_hand(trash: &Path, files: &[(&Path, String)]) -> Vec<(PathBuf, std::
         }
     }
     let remove = |trashinfo: &Path| {
-        #[allow(clippy::disallowed_methods)] // a .trashinfo made just now, of a file not moved
+        // A .trashinfo made just now, of a file not moved.
+        let trashinfo = Checked::in_the_trash(InTheTrash(trashinfo));
         // Not told: the file's own failure is told, and a .trashinfo left lists no file.
-        let _ = std::fs::remove_file(trashinfo);
+        let _ = crate::files::file_io::remove_checked(trashinfo);
     };
     let synced = match one_sync {
         true => crate::files::file_io::sync_file_system_of(&info),

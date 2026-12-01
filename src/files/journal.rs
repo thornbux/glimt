@@ -13,6 +13,7 @@
 //! stayed takes back its sidecars that the kill left in the trash, or put aside under a hidden
 //! name.
 
+use crate::files::file_io::same_file_by_opening;
 use crate::files::file_io::{
     Checked, FileFingerprint, Look, StandsAlone, is_surely_dir, is_surely_gone, is_surely_there,
     may_have_been_done,
@@ -23,7 +24,7 @@ use crate::files::job_decisions::{
     Observations, Seen, Tell, delete_records, folders_noted,
 };
 use crate::files::job_log::{AtStart, CannotTell, Direction, JobLog, Record, Sure, remove_job_log};
-use crate::images::save::{same_file, same_file_by_opening};
+use crate::images::save::same_file;
 use crate::support::format::escaped_name;
 use std::collections::{HashMap, HashSet};
 use std::fs::File;
@@ -1550,8 +1551,8 @@ fn sidecars_back_from_hiding(
             }
             continue;
         } else if gone.contains(photo) {
-            #[allow(clippy::disallowed_methods)] // Glimt's own: put aside, of a photo deleted
-            std::fs::remove_file(hidden)
+            // The sidecar put aside of a photo deleted, as the log notes it.
+            crate::files::file_io::remove_checked(Checked::noted_aside(NotedAside(hidden)))
         } else if not_as_left.contains(photo) {
             save_failed(crate::tf!(
                 "{photo} is not there as the delete left it, so its sidecar {sidecar} stays under the hidden name {hidden}",

@@ -694,7 +694,7 @@ arm becomes a method.
     a step that failed is undone unless `file_io::may_have_been_done` says it may have been done, a
     name linked by `rename_never_over` is taken back only when `unlink_was_refused` says the
     unlink surely removed nothing (an unknown error keeps both names), and a second name goes
-    only through the `save::SameFile` that `save::same_file_by_opening` returns
+    only through the `file_io::SameFile` that `file_io::same_file_by_opening` returns
     (`SameFile::remove_second_name`, `source_rules::no_name_is_removed_on_a_cached_look`). Whether a failed step was done is
     judged only by its error in `may_have_been_done` and by the names in `done_after_all`,
     whose rename `rename_never_over` looks at its file right before it and is not tried when
@@ -967,7 +967,7 @@ state cannot be written at all, and never hidden where it showed with an `if` ch
 - a proof that only the step it stands for makes, taken by the act it allows:
   `file_io::Checked`, made by the look at the file or by a maker that names its reason (each
   act on a user's file),
-  `save::SameFile`, made by the look that opens both names (a second name removed), the
+  `file_io::SameFile`, made by the look that opens both names (a second name removed), the
   `#[must_use]` `file_io::Renamed`, made by the rename (handed to its folder's sync), and
   `list::ListedIdentity`, made by the listing (a file picked in the list);
 - a core without I/O that the rest calls, so that its rule is tested on values. New logic that
