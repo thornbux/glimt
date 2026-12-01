@@ -6768,6 +6768,560 @@ mod tests {
         std::fs::remove_dir_all(dir).unwrap();
     }
 
+    /// What the folder `dir` holds, sorted: each name with the text of its file (`a.jpg=photo`),
+    /// a link as `a.jpg.xmp@` and anything else, such as a socket, as `a.jpg.xmp#`.
+    fn contents_of(dir: &std::path::Path) -> Vec<String> {
+        let mut held: Vec<String> = (std::fs::read_dir(dir).unwrap())
+            .map(|entry| {
+                let entry = entry.unwrap();
+                let name = entry.file_name().to_string_lossy().into_owned();
+                let kind = entry.file_type().unwrap();
+                if kind.is_symlink() {
+                    format!("{name}@")
+                } else if kind.is_file() {
+                    let text = std::fs::read_to_string(entry.path()).unwrap();
+                    format!("{name}={text}")
+                } else {
+                    format!("{name}#")
+                }
+            })
+            .collect();
+        held.sort();
+        held
+    }
+
+    /// The names `names` as owned texts, to compare with what `contents_of` returns.
+    fn owned(names: &[&str]) -> Vec<String> {
+        names.iter().map(|name| name.to_string()).collect()
+    }
+
+    /// Each row: the files of a folder, the photos picked in it, and the names in the folder they
+    /// go to after a Move and after a Copy. The Undo of the Move brings every name back.
+    /// Risk: a sidecar left behind for the next photo of its old name, or taken along by a photo
+    /// that does not own it, once the transfer plan decides which sidecars go.
+    #[test]
+    fn each_photo_takes_its_own_sidecars_through_a_move_a_copy_and_its_undo() {
+        // The files, those picked, the names moved, and the names copied.
+        type Names = &'static [&'static str];
+        let rows: [(Names, Names, Names, Names); 8] = [
+            (
+                &["a.jpg", "a.jpg.xmp"],
+                &["a.jpg"],
+                &["a.jpg", "a.jpg.xmp"],
+                &["a.jpg", "a.jpg.xmp"],
+            ),
+            // A JPEG keeps Lightroom's metadata inside, so a.xmp is no sidecar of it.
+            (&["a.jpg", "a.xmp"], &["a.jpg"], &["a.jpg"], &["a.jpg"]),
+            (
+                &["a.cr2", "a.cr2.xmp", "a.xmp"],
+                &["a.cr2"],
+                &["a.cr2", "a.cr2.xmp", "a.xmp"],
+                &["a.cr2", "a.cr2.xmp", "a.xmp"],
+            ),
+            (
+                &["a.CR2", "a.XMP"],
+                &["a.CR2"],
+                &["a.CR2", "a.XMP"],
+                &["a.CR2", "a.XMP"],
+            ),
+            // Adobe's sidecar of two RAW files of one stem goes with the last of them moved, in
+            // either order, and is neither's to copy.
+            (
+                &["a.cr2", "a.nef", "a.xmp"],
+                &["a.cr2", "a.nef"],
+                &["a.cr2", "a.nef", "a.xmp"],
+                &["a.cr2", "a.nef"],
+            ),
+            (
+                &["a.cr2", "a.nef", "a.xmp"],
+                &["a.nef", "a.cr2"],
+                &["a.cr2", "a.nef", "a.xmp"],
+                &["a.cr2", "a.nef"],
+            ),
+            (
+                &["a.cr2", "a.nef", "a.xmp"],
+                &["a.cr2"],
+                &["a.cr2"],
+                &["a.cr2"],
+            ),
+            // A DNG, like a JPEG, has Adobe's metadata inside it.
+            (&["a.dng", "a.xmp"], &["a.dng"], &["a.dng"], &["a.dng"]),
+        ];
+        let dir =
+            std::env::temp_dir().join(format!("glimt-test-own-sidecars-{}", std::process::id()));
+        let (from, to) = (dir.join("from"), dir.join("to"));
+        let names = |d: &std::path::Path| -> Vec<String> {
+            let mut names: Vec<String> = (contents_of(d).into_iter())
+                .map(|held| held.split('=').next().unwrap().to_owned())
+                .collect();
+            names.sort();
+            names
+        };
+        let sorted = |names: &[&str]| -> Vec<String> {
+            let mut names: Vec<String> = names.iter().map(|n| n.to_string()).collect();
+            names.sort();
+            names
+        };
+        for (files, picked, moved, copied) in rows {
+            for transfer in [super::Transfer::Move, super::Transfer::Copy] {
+                let _ = std::fs::remove_dir_all(&dir);
+                std::fs::create_dir_all(&from).unwrap();
+                std::fs::create_dir_all(&to).unwrap();
+                for file in files {
+                    std::fs::write(from.join(file), file).unwrap();
+                }
+                let paths: Vec<PathBuf> = picked.iter().map(|p| from.join(p)).collect();
+                let job = super::Job::new(
+                    "Moving",
+                    paths.len(),
+                    super::JobWrites::TheFiles,
+                    Vec::new(),
+                );
+                let picked_now = crate::files::file_io::PickedFiles::new(paths.clone());
+                let (_, fingerprints) = picked_now.wait_for_fingerprints();
+                let how = (transfer, None);
+                let (errors, put) = super::put_files(&paths, (&fingerprints, &to), how, &job);
+                let case = format!("{transfer:?} of {picked:?} among {files:?}: {errors:?}");
+                assert!(errors.is_empty() && put.len() == paths.len(), "{case}");
+                let (went, stayed): (Vec<&str>, Vec<&str>) = match transfer {
+                    super::Transfer::Move => files.iter().partition(|f| moved.contains(f)),
+                    super::Transfer::Copy => (copied.to_vec(), files.to_vec()),
+                };
+                assert_eq!(names(&to), sorted(&went), "{case}");
+                assert_eq!(names(&from), sorted(&stayed), "{case}");
+                if transfer == super::Transfer::Copy {
+                    continue;
+                }
+                let pairs = (put.iter())
+                    .map(|(f, t)| {
+                        let now = crate::files::file_io::fingerprint(t).unwrap();
+                        (f.clone(), t.clone(), now)
+                    })
+                    .collect();
+                let (back, left, errors) = super::move_back(pairs, None);
+                assert!(
+                    back.len() == paths.len() && left.is_empty(),
+                    "{case}: {errors:?}"
+                );
+                assert!(errors.is_empty(), "{case}: {errors:?}");
+                assert_eq!(names(&from), sorted(files), "{case}");
+                assert!(names(&to).is_empty(), "{case}");
+            }
+        }
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// Each row: a failure at one step of moving `a.jpg` with its sidecar `a.jpg.xmp`, and what a
+    /// Move and a Copy from `from` to `to`, and the Undo of a Move from `to` back to `from`, each
+    /// end with: what the folder the photo leaves and the folder it goes to hold, how the job
+    /// counts the photo, and words of the first error told, `""` when none is told.
+    /// Risk: after a failed step, the photo, its sidecar or its Undo end elsewhere than before,
+    /// or another failure is told, once the transfer plan and its carrying-out take over.
+    #[test]
+    fn each_failed_step_ends_the_photo_and_its_sidecar_as_before() {
+        use crate::files::file_io::{
+            AFTER_OPEN_TO_COPY, MOVES_CROSS_DEVICES, RENAME_WAYS_MISSING, UNLINK_FAILS,
+        };
+        use std::path::Path;
+        use std::sync::atomic::Ordering;
+        #[derive(Clone, Copy, Debug, PartialEq)]
+        enum Way {
+            Move,
+            Copy,
+            Undo,
+        }
+        // A fault made after the pick, in the folder `source` the photo leaves, the folder
+        // `target` it goes to, or through the test hooks, which may stop the job.
+        type Fault = fn(&Path, &Path, &std::sync::Arc<super::Job>);
+        // What the source and the target hold after it, how the photo is counted (`put` or
+        // `stays` by a Move or Copy; `back`, `left` to be undone again or `dropped` by an Undo),
+        // and words of the first error told.
+        type Ended = (
+            &'static [&'static str],
+            &'static [&'static str],
+            &'static str,
+            &'static str,
+        );
+        fn unlink_fails(name: PathBuf, errno: i32) {
+            RENAME_WAYS_MISSING.set(1);
+            UNLINK_FAILS.set(Some((name, errno)));
+        }
+        const PHOTO: &[&str] = &["a.jpg.xmp=own", "a.jpg=photo"];
+        const NONE: &[&str] = &[];
+        let rows: [(&str, Fault, [Ended; 3]); 10] = [
+            (
+                "the photo replaced after its pick",
+                |source, _, _| std::fs::write(source.join("a.jpg"), "other photo").unwrap(),
+                [
+                    (
+                        &["a.jpg.xmp=own", "a.jpg=other photo"],
+                        NONE,
+                        "stays",
+                        "changed meanwhile",
+                    ),
+                    (
+                        &["a.jpg.xmp=own", "a.jpg=other photo"],
+                        NONE,
+                        "stays",
+                        "changed meanwhile",
+                    ),
+                    (
+                        &["a.jpg.xmp=own", "a.jpg=other photo"],
+                        NONE,
+                        "dropped",
+                        "another file has taken its place",
+                    ),
+                ],
+            ),
+            (
+                "the new name taken",
+                |_, target, _| std::fs::write(target.join("a.jpg"), "taken").unwrap(),
+                [
+                    (PHOTO, &["a.jpg=taken"], "stays", "already exists"),
+                    (PHOTO, &["a.jpg=taken"], "stays", "already exists"),
+                    (PHOTO, &["a.jpg=taken"], "left", "already exists"),
+                ],
+            ),
+            (
+                "a sidecar at the new name",
+                |_, target, _| std::fs::write(target.join("a.jpg.xmp"), "taken").unwrap(),
+                [
+                    (PHOTO, &["a.jpg.xmp=taken"], "stays", "already exists"),
+                    (PHOTO, &["a.jpg.xmp=taken"], "stays", "already exists"),
+                    (PHOTO, &["a.jpg.xmp=taken"], "left", "already exists"),
+                ],
+            ),
+            (
+                "the photo's step refused",
+                |source, _, _| unlink_fails(source.join("a.jpg"), libc::EPERM),
+                [
+                    (PHOTO, NONE, "stays", "not permitted"),
+                    (PHOTO, PHOTO, "put", ""),
+                    (PHOTO, NONE, "left", "not permitted"),
+                ],
+            ),
+            (
+                "the photo's step done with its answer lost",
+                |source, _, _| unlink_fails(source.join("a.jpg"), libc::EIO),
+                [
+                    (PHOTO, &["a.jpg=photo"], "stays", "under both names"),
+                    (PHOTO, PHOTO, "put", ""),
+                    (PHOTO, &["a.jpg=photo"], "left", "under both names"),
+                ],
+            ),
+            (
+                "the sidecar's step refused, so it is copied",
+                |source, _, _| unlink_fails(source.join("a.jpg.xmp"), libc::EPERM),
+                [
+                    (&["a.jpg.xmp=own"], PHOTO, "put", "still at its old name"),
+                    (PHOTO, PHOTO, "put", ""),
+                    (&["a.jpg.xmp=own"], PHOTO, "back", "still at its old name"),
+                ],
+            ),
+            (
+                "the sidecar's step done with its answer lost",
+                |source, _, _| unlink_fails(source.join("a.jpg.xmp"), libc::EIO),
+                [
+                    (PHOTO, NONE, "stays", "with its sidecar"),
+                    (PHOTO, PHOTO, "put", ""),
+                    (PHOTO, NONE, "left", "with its sidecar"),
+                ],
+            ),
+            (
+                "a sidecar that can be neither moved nor copied",
+                |source, _, _| {
+                    let side = source.join("a.jpg.xmp");
+                    std::fs::remove_file(&side).unwrap();
+                    drop(std::os::unix::net::UnixListener::bind(&side).unwrap());
+                    unlink_fails(side, libc::EPERM);
+                },
+                [
+                    (
+                        &["a.jpg.xmp#", "a.jpg=photo"],
+                        NONE,
+                        "stays",
+                        "stays where it was",
+                    ),
+                    (
+                        &["a.jpg.xmp#", "a.jpg=photo"],
+                        NONE,
+                        "stays",
+                        "stays where it was",
+                    ),
+                    (
+                        &["a.jpg.xmp#", "a.jpg=photo"],
+                        NONE,
+                        "left",
+                        "stays where it was",
+                    ),
+                ],
+            ),
+            (
+                "a sidecar that is a link and cannot move",
+                |source, _, _| {
+                    let side = source.join("a.jpg.xmp");
+                    std::fs::remove_file(&side).unwrap();
+                    std::os::unix::fs::symlink("elsewhere.xmp", &side).unwrap();
+                    unlink_fails(side, libc::EPERM);
+                },
+                [
+                    (&["a.jpg.xmp@"], &["a.jpg=photo"], "put", "is a link"),
+                    (&["a.jpg.xmp@", "a.jpg=photo"], &["a.jpg=photo"], "put", ""),
+                    (&["a.jpg.xmp@"], &["a.jpg=photo"], "back", "is a link"),
+                ],
+            ),
+            // The Undo has no Stop, and goes on.
+            (
+                "a Stop while the photo is copied to another disk",
+                |_, _, job| {
+                    MOVES_CROSS_DEVICES.set(true);
+                    let job = std::sync::Arc::clone(job);
+                    let stop = move || job.stop_requested.store(true, Ordering::Relaxed);
+                    AFTER_OPEN_TO_COPY.set(Some(Box::new(stop)));
+                },
+                [
+                    (PHOTO, NONE, "stays", ""),
+                    (PHOTO, NONE, "stays", ""),
+                    (NONE, PHOTO, "back", ""),
+                ],
+            ),
+        ];
+        let dir = std::env::temp_dir().join(format!(
+            "glimt-test-each-failed-step-{}",
+            std::process::id()
+        ));
+        let (from, to) = (dir.join("from"), dir.join("to"));
+        let mut wrong = Vec::new();
+        for (fault_name, fault, ends) in rows {
+            let ways = [Way::Move, Way::Copy, Way::Undo].into_iter().zip(ends);
+            for (way, (source_holds, target_holds, counted, told)) in ways {
+                let _ = std::fs::remove_dir_all(&dir);
+                std::fs::create_dir_all(&from).unwrap();
+                std::fs::create_dir_all(&to).unwrap();
+                let (source, target) = match way {
+                    Way::Undo => (&to, &from),
+                    Way::Move | Way::Copy => (&from, &to),
+                };
+                let (photo, put_at) = (source.join("a.jpg"), target.join("a.jpg"));
+                std::fs::write(&photo, "photo").unwrap();
+                std::fs::write(source.join("a.jpg.xmp"), "own").unwrap();
+                let job = super::Job::new("Moving", 1, super::JobWrites::TheFiles, Vec::new());
+                let job = std::sync::Arc::new(job);
+                let picked = crate::files::file_io::PickedFiles::new(vec![photo.clone()]);
+                let (_, picked) = picked.wait_for_fingerprints();
+                let at_move = crate::files::file_io::fingerprint(&photo).unwrap();
+                fault(source, target, &job);
+                let (errors, counted_as) = match way {
+                    Way::Undo => {
+                        let moved = (put_at.clone(), photo.clone(), at_move);
+                        let (back, left, errors) = super::move_back(vec![moved.clone()], None);
+                        let counted_as = match (&back[..], &left[..]) {
+                            ([], []) => "dropped",
+                            ([pair], []) if *pair == (photo.clone(), put_at.clone()) => "back",
+                            ([], [one]) if *one == moved => "left",
+                            _ => panic!("{fault_name}: {back:?} {left:?} {errors:?}"),
+                        };
+                        (errors, counted_as)
+                    }
+                    Way::Move | Way::Copy => {
+                        let transfer = match way {
+                            Way::Move => super::Transfer::Move,
+                            _ => super::Transfer::Copy,
+                        };
+                        let paths = [photo.clone()];
+                        let how = (transfer, None);
+                        let (errors, put) = super::put_files(&paths, (&picked, target), how, &job);
+                        let counted_as = match &put[..] {
+                            [] => "stays",
+                            [pair] if *pair == (photo.clone(), put_at.clone()) => "put",
+                            _ => panic!("{way:?}, {fault_name}: {put:?} {errors:?}"),
+                        };
+                        (errors, counted_as)
+                    }
+                };
+                RENAME_WAYS_MISSING.set(0);
+                UNLINK_FAILS.set(None);
+                MOVES_CROSS_DEVICES.set(false);
+                drop(AFTER_OPEN_TO_COPY.take());
+                let is_told = match told {
+                    "" => errors.is_empty(),
+                    words => errors.first().is_some_and(|e| e.contains(words)),
+                };
+                let ended = (contents_of(source), contents_of(target), counted_as);
+                let expected = (owned(source_holds), owned(target_holds), counted);
+                if ended != expected || !is_told {
+                    wrong.push(format!("{way:?}, {fault_name}: {ended:?} {errors:?}"));
+                }
+            }
+        }
+        std::fs::remove_dir_all(dir).unwrap();
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    }
+
+    /// Each row: how the sidecar of a photo already at its new name failed to follow it, how the
+    /// photo's way back went, and then where the photo counts as being, what its old folder and
+    /// its new one hold, and words of each error told. Rows for a Move and for a Copy.
+    /// Risk: after a failure, the photo and its sidecar end apart, or are told otherwise than
+    /// before, once a pure decision after a failure takes over.
+    #[test]
+    fn after_a_sidecar_failed_the_photo_and_its_sidecar_end_as_before() {
+        use super::FileIs::{AtNewName, Back};
+        use super::Transfer::{Copy, Move};
+        use crate::files::file_io::{
+            LOOK_NOT_FOUND_AT, ON_A_SHARE_IN_A_TEST, RENAME_WAYS_MISSING, UNLINK_FAILS,
+        };
+        use std::path::Path;
+        // A fault made in the photo's old folder `from` or its new one `to`.
+        type Fault = fn(&Path, &Path);
+        // The sidecar's new name is taken, or its move is done and the answer lost.
+        let sidecar_name_taken: Fault =
+            |_, to| std::fs::write(to.join("a.jpg.xmp"), "other").unwrap();
+        let lost: Fault = |from, _| {
+            RENAME_WAYS_MISSING.set(1);
+            UNLINK_FAILS.set(Some((from.join("a.jpg.xmp"), libc::EIO)));
+        };
+        // The way back goes; the old name is taken (a Move) or the original is gone (a Copy); or
+        // the look before it answers NotFound on a share, which may have moved the photo.
+        let goes: Fault = |_, _| {};
+        let old_name_taken: Fault =
+            |from, _| std::fs::write(from.join("a.jpg"), "another").unwrap();
+        let original_gone: Fault = |from, _| std::fs::remove_file(from.join("a.jpg")).unwrap();
+        let in_doubt: Fault = |_, to| {
+            ON_A_SHARE_IN_A_TEST.set(Some(to.to_owned()));
+            LOOK_NOT_FOUND_AT.set(Some(to.join("a.jpg")));
+        };
+        type Row<'a> = (
+            super::Transfer,
+            Fault,
+            Fault,
+            super::FileIs,
+            &'a [&'a str],
+            &'a [&'a str],
+            &'a [&'a str],
+        );
+        let with_sidecar = "stays where it was, with its sidecar";
+        let at_side = "and this sidecar at";
+        let both = ["a.jpg.xmp=own", "a.jpg=photo"];
+        let rows: [Row; 9] = [
+            (
+                Move,
+                sidecar_name_taken,
+                goes,
+                Back,
+                &both,
+                &["a.jpg.xmp=other"],
+                &[with_sidecar],
+            ),
+            (
+                Move,
+                sidecar_name_taken,
+                old_name_taken,
+                AtNewName,
+                &["a.jpg.xmp=own", "a.jpg=another"],
+                &["a.jpg.xmp=other", "a.jpg=photo"],
+                &[at_side],
+            ),
+            (
+                Move,
+                sidecar_name_taken,
+                in_doubt,
+                Back,
+                &["a.jpg.xmp=own"],
+                &["a.jpg.xmp=other", "a.jpg=photo"],
+                &[at_side],
+            ),
+            (Move, lost, goes, Back, &both, &[], &[with_sidecar]),
+            (
+                Move,
+                lost,
+                old_name_taken,
+                AtNewName,
+                &["a.jpg=another"],
+                &both,
+                &[],
+            ),
+            // The photo counts as back at its old name, but its sidecar is finished at the new
+            // one, and nothing is told.
+            (Move, lost, in_doubt, Back, &[], &both, &[]),
+            (
+                Copy,
+                sidecar_name_taken,
+                goes,
+                Back,
+                &both,
+                &["a.jpg.xmp=other"],
+                &[with_sidecar],
+            ),
+            (
+                Copy,
+                sidecar_name_taken,
+                original_gone,
+                AtNewName,
+                &["a.jpg.xmp=own"],
+                &["a.jpg.xmp=other", "a.jpg=photo"],
+                &[at_side],
+            ),
+            (
+                Copy,
+                sidecar_name_taken,
+                in_doubt,
+                Back,
+                &both,
+                &["a.jpg.xmp=other", "a.jpg=photo"],
+                &[at_side],
+            ),
+        ];
+        let dir = std::env::temp_dir().join(format!(
+            "glimt-test-after-a-sidecar-failed-{}",
+            std::process::id()
+        ));
+        let (from, to) = (dir.join("from"), dir.join("to"));
+        let mut wrong = Vec::new();
+        for (row, (transfer, fails, way_back, file_is, from_holds, to_holds, told)) in
+            rows.into_iter().enumerate()
+        {
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(&from).unwrap();
+            std::fs::create_dir_all(&to).unwrap();
+            std::fs::write(to.join("a.jpg"), "photo").unwrap();
+            std::fs::write(from.join("a.jpg.xmp"), "own").unwrap();
+            if transfer == Copy {
+                std::fs::write(from.join("a.jpg"), "photo").unwrap();
+            }
+            fails(&from, &to);
+            way_back(&from, &to);
+            let photo = from.join("a.jpg");
+            let moving = match transfer {
+                Move => std::collections::HashSet::from([&photo]),
+                Copy => std::collections::HashSet::new(),
+            };
+            let result = super::follow_or_go_back(
+                (&photo, &to.join("a.jpg")),
+                transfer,
+                &moving,
+                (&mut Default::default(), None),
+            );
+            RENAME_WAYS_MISSING.set(0);
+            UNLINK_FAILS.set(None);
+            LOOK_NOT_FOUND_AT.set(None);
+            ON_A_SHARE_IN_A_TEST.set(None);
+            let ended = (contents_of(&from), contents_of(&to));
+            let is_as_before = result.as_ref().is_err_and(|(is, said)| {
+                *is == file_is
+                    && said.len() == told.len()
+                    && said
+                        .iter()
+                        .zip(told)
+                        .all(|(said, words)| said.contains(words))
+            });
+            if !is_as_before || ended != (owned(from_holds), owned(to_holds)) {
+                wrong.push(format!("row {row}, {transfer:?}: {result:?} {ended:?}"));
+            }
+        }
+        std::fs::remove_dir_all(dir).unwrap();
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    }
+
     /// A Move to Trash whose sidecar cannot go to the trash takes the photo back out of it, and
     /// says so. Before, the photo stayed in the trash and the sidecar at its old name, where the
     /// next file of that name would pick up its keywords.
