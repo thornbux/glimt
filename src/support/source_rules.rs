@@ -7053,7 +7053,7 @@ fn every_release_in_the_changelog_has_its_link() {
 /// the reason in code (`stands_alone(StandsAlone::…)`). The type stops a rename's result left
 /// unused as a statement, but `let _ =` or a pattern that drops it still compiles, and so does a
 /// batch dropped without `into_syncs`, which this check finds in the function that fills it. So
-/// this check stays, and lists the three ways that hand their `Renamed` to their callers and
+/// this check stays, and lists the four ways that hand their `Renamed` to their callers and
 /// the thumbnail's raw rename, which stands alone outside the type. A
 /// move through `put_file` counts as a rename here, because its move on one disk is a rename
 /// that it does not sync: its caller does, once for the folder of all its moves. A copy
@@ -7065,6 +7065,7 @@ fn renames_that_later_steps_count_on_are_synced() {
     const STANDING_ALONE: &[(&str, &str)] = &[
         ("files/file_io.rs", "rename_never_over"), // the rename itself, synced by its callers
         ("files/file_io.rs", "put_file"),          // its move on one disk, synced by its callers
+        ("files/file_io.rs", "put_aside"),         // a sidecar hidden, handed to its caller
         ("files/journal.rs", "rename_step"),       // a step, synced by `sync_folders` after
         ("images/thumbs.rs", "write_thumbnail"),   // a thumbnail, made again when it is lost
     ];
@@ -7240,8 +7241,9 @@ fn steps_judged_by_looks(
 /// else the first line of its body that calls a step or names one of those types. Returns
 /// `None` when it has none. A step is found by its name alone, however it is imported.
 fn failure_in_hand_from(code: &[String], start: usize, last: usize) -> Option<usize> {
-    const STEPS: [&str; 7] = [
+    const STEPS: [&str; 8] = [
         "rename_never_over",
+        "put_aside",
         "put_file",
         "put_file_until_stopped",
         "put_file_back",
@@ -8465,8 +8467,9 @@ fn destructive_acts_in(text: &str) -> Vec<(String, bool)> {
     // `replace_name` replaces a file as `replace_name_with` does, so a caller that hands it a
     // user's path is an act too. `trash::trash` is found by its name alone, however it is
     // imported (`calls_by_name`). `remove_checked` deletes a file for good, so its callers check.
-    const ACTS: [&str; 9] = [
+    const ACTS: [&str; 10] = [
         "remove_checked(",
+        "put_aside(",
         "put_file_until_stopped(",
         "rename_files(",
         "rename_files_planned_in(",

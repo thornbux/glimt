@@ -363,6 +363,19 @@ impl<'a> PlanStep<'a> {
     }
 }
 
+/// The proof that a name is the hidden name that a delete for good, or Save As, put a sidecar
+/// aside at, as its log notes it (an `aside` record), for the start that puts it right
+/// (`give_back_from_hiding`, `sidecars_back_from_hiding`). Only this module makes one, so no
+/// other module can give a user's file as a sidecar put aside (`Checked::noted_aside`).
+pub(crate) struct NotedAside<'a>(&'a Path);
+
+impl<'a> NotedAside<'a> {
+    /// Returns the hidden name.
+    pub(crate) fn path(&self) -> &'a Path {
+        self.0
+    }
+}
+
 /// The log of a Move while it runs, a job log (`JobLog`) in `jobs/`: a `step` record for each
 /// file, with its old and new name and its fingerprint, written down before the file goes. The
 /// marks and collections follow the files only once the Move has ended, so Glimt killed halfway
@@ -1569,12 +1582,13 @@ fn sidecars_back_from_hiding(
 /// tell it again until the user gives the sidecar back by hand. Each failure is told.
 fn give_back_from_hiding(photo: &Path, side: &Path, hidden: &Path) -> bool {
     use crate::files::file_io::{rename_never_over, save_failed};
+    let noted = || Checked::noted_aside(NotedAside(hidden));
     // Glimt's own: the sidecar it put aside under its temporary name, given back.
-    let given_back = match rename_never_over(Checked::own(hidden), side) {
+    let given_back = match rename_never_over(noted(), side) {
         Ok(renamed) => renamed.sync_folder_of(side),
         // A second name of the sidecar, which `rename_step` takes away as Rename Many's does.
         Err(e) if e.is_name_taken() && same_file_by_opening(hidden, side).is_some() => {
-            (rename_step(Checked::own(hidden), side))
+            (rename_step(noted(), side))
                 .map(|renamed| renamed.stands_alone(StandsAlone::SecondNameRemoved))
                 .map_err(std::io::Error::from)
         }

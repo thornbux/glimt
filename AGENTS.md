@@ -714,8 +714,12 @@ arm becomes a method.
     chooser) are carried as `file_io::PickedFiles`, whose fingerprints are taken in the
     background while the user waits, and the act's thread checks each file with
     `still_the_one_picked` just before it acts. Each act takes the name it changes as the
-    `file_io::Checked` that look returns, or that a maker naming its reason makes
-    (`Checked::sidecar_found`, `own`, `step_of_a_plan`, `in_the_trash`, `source_of_a_copy`).
+    `file_io::Checked` that look returns, or that a maker naming its reason makes from a token
+    that only the module of that reason makes (`Checked::sidecar_found` from
+    `xmp::FoundSidecar`, `step_of_a_plan` from `journal::PlanStep`, `in_the_trash` from
+    `trash::InTheTrash`, `put_aside` from the `file_io::PutAside` of `put_aside`, `noted_aside`
+    from `journal::NotedAside`, `old_marks_file` from `marks::OldMarksFile`), or that file_io
+    hands its caller for a name it made itself (`write_beside`'s temporary name).
     A file is deleted for good only with `file_io::remove_checked`. A name picked to save at
     carries the fingerprint of the file there, and is written with
     `file_io::write_picked_name`. Glimt's own files are removed with `file_io::remove_own`, or

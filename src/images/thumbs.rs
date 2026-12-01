@@ -199,7 +199,7 @@ fn write_thumbnail(
         |tmp| {
             #[allow(clippy::disallowed_methods)]
             // Glimt's own: the cache's file, replaced on purpose.
-            std::fs::rename(tmp, file)
+            std::fs::rename(tmp.path(), file)
         },
     )
 }

@@ -3764,10 +3764,15 @@ fn delete_for_good(
         for (side, hidden) in to_put_aside {
             #[cfg(test)]
             note_synced_at_put_aside(side.path());
-            let put_aside = rename_never_over(Checked::sidecar_found(&side), &hidden);
+            let put_aside =
+                crate::files::file_io::put_aside(Checked::sidecar_found(&side), &hidden);
             let side = side.into_path();
-            match put_aside.map(|renamed| pending.add(renamed)) {
-                Ok(()) => aside.push((side, hidden)),
+            let put_aside = put_aside.map(|(renamed, made)| {
+                pending.add(renamed);
+                made
+            });
+            match put_aside {
+                Ok(made) => aside.push((side, made)),
                 // A share may have hidden it and lost its answer. Nothing guesses, so the user
                 // is told both names, and the log stays for the next start to give it back.
                 Err(e) if e.may_have_been_done() => {
@@ -3811,27 +3816,7 @@ fn delete_for_good(
             if deleted && let Some(log) = log.as_deref_mut() {
                 log.keep_log_for_a_later_start();
             }
-            let has_any_aside = !aside.is_empty();
-            // The renames back, a batch of their own after the sidecars put aside.
-            let mut pending = PendingSync::new();
-            for (side, hidden) in aside.into_iter().rev() {
-                let back = rename_never_over(Checked::own(&hidden), &side);
-                if let Err(e) = back.map(|renamed| pending.add(renamed)) {
-                    // A photo deleted all the same is not kept, so the next start, which finds
-                    // it gone, deletes its hidden sidecar and forgets its marks.
-                    match log.as_deref_mut() {
-                        Some(log) if deleted => log.keep_log_for_a_later_start(),
-                        Some(log) => log.keep_for_a_later_start(p),
-                        None => {}
-                    }
-                    failed(&side, journal::may_be_hidden(e, p, &hidden));
-                }
-            }
-            // The renames back are made lasting before the job ends and its log goes, as the
-            // log may be on another disk, whose removal could reach it before them.
-            if has_any_aside && let Err(e) = pending.into_syncs().sync_folder_of(p) {
-                failed(p, e);
-            }
+            give_back_put_aside(aside, (p, deleted), log.as_deref_mut(), &mut failed);
             leaving.remove(p);
             continue;
         }
@@ -3842,22 +3827,55 @@ fn delete_for_good(
         }
         // Written down before its hidden sidecars go: a step without it keeps them for a start.
         note_gone(log.as_deref_mut(), p);
-        for (side, hidden) in aside {
+        for (side, made) in aside {
             // The sidecar of a file deleted for good, under the hidden name it was put aside at.
-            let removed = crate::files::file_io::remove_checked(Checked::own(&hidden));
+            let removed = crate::files::file_io::remove_checked(Checked::put_aside(&made));
             // In a test the answer is lost by the sidecar's own name, as the hidden one is
             // made here.
             #[cfg(test)]
             let removed = crate::files::file_io::answer_lost_in_a_test(&side, removed);
             // A removal that a share did and lost the answer of is done. Before, the user was
             // told that the sidecar could not be deleted when it was gone.
-            match crate::files::file_io::done_after_all(removed, &hidden, None) {
+            match crate::files::file_io::done_after_all(removed, made.hidden(), None) {
                 Ok(()) => sides.push(side),
                 Err(e) => failed(&side, e),
             }
         }
     }
     (went, sides, left_alone)
+}
+
+/// Gives each sidecar of `aside`, which a delete for good put aside for the photo `p` that stays,
+/// its own name back, last first, as a batch of its own. The batch's folder is synced before the
+/// job ends and its log goes, as the log may be on another disk, whose removal could reach it
+/// before them. A sidecar that cannot come back keeps the log for the next start, which gives
+/// it back to a photo still there, and is told through `failed`. `deleted` says whether the
+/// photo's delete answered done, so that a photo deleted all the same is not kept.
+fn give_back_put_aside(
+    aside: Vec<(PathBuf, crate::files::file_io::PutAside)>,
+    (p, deleted): (&Path, bool),
+    mut log: Option<&mut journal::DeleteLog>,
+    failed: &mut impl FnMut(&Path, std::io::Error),
+) {
+    let has_any_aside = !aside.is_empty();
+    let mut pending = PendingSync::new();
+    for (side, made) in aside.into_iter().rev() {
+        // Glimt's own: the sidecar it put aside under its temporary name, given back.
+        let back = rename_never_over(Checked::put_aside(&made), &side);
+        if let Err(e) = back.map(|renamed| pending.add(renamed)) {
+            // A photo deleted all the same is not kept, so the next start, which finds it gone,
+            // deletes its hidden sidecar and forgets its marks.
+            match log.as_deref_mut() {
+                Some(log) if deleted => log.keep_log_for_a_later_start(),
+                Some(log) => log.keep_for_a_later_start(p),
+                None => {}
+            }
+            failed(&side, journal::may_be_hidden(e, p, made.hidden()));
+        }
+    }
+    if has_any_aside && let Err(e) = pending.into_syncs().sync_folder_of(p) {
+        failed(p, e);
+    }
 }
 
 /// Returns whether the photo `p`, whose delete answered done or was judged done after all
@@ -3910,19 +3928,19 @@ fn note_synced_at_put_aside(side: &Path) {
 fn keep_aside_of_a_photo_gone_without_answer(
     log: Option<&mut journal::DeleteLog>,
     p: &Path,
-    aside: Vec<(PathBuf, PathBuf)>,
+    aside: Vec<(PathBuf, crate::files::file_io::PutAside)>,
     failed: &mut impl FnMut(&Path, std::io::Error),
 ) {
     if let Some(log) = log {
         log.note_kept(p);
     }
-    for (side, hidden) in aside {
+    for (side, made) in aside {
         failed(
             &side,
             journal::may_be_hidden(
                 std::io::Error::from(std::io::ErrorKind::NotFound),
                 p,
-                &hidden,
+                made.hidden(),
             ),
         );
     }

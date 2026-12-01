@@ -1217,10 +1217,11 @@ impl From<StepError> for std::io::Error {
 /// it or rename it. A look right before the act made it
 /// (`PickedFingerprints::still_the_one_picked`, `is_still_the_file`, `ListedFile::check`,
 /// `still_as_fingerprinted`), which found that the name still holds the file picked or read.
-/// Or the act names why it needs no look of its own
-/// (`Checked::sidecar_found`, `own`, `step_of_a_plan`, `in_the_trash`, `source_of_a_copy`). Each
-/// act takes the name it changes as this proof, so that no act goes without one, and the look is
-/// of the very name the act changes.
+/// Or the act names why it needs no look of its own, by a token that only the module of that
+/// reason makes (`Checked::sidecar_found`, `step_of_a_plan`, `in_the_trash`, `put_aside`,
+/// `noted_aside`, `old_marks_file`, `source_of_a_copy`), or file_io made the name itself (a
+/// temporary name that `write_beside` hands its caller). Each act takes the name it changes as
+/// this proof, so that no act goes without one, and the look is of the very name the act changes.
 pub(crate) struct Checked<'a> {
     path: &'a Path,
 }
@@ -1230,12 +1231,6 @@ impl<'a> Checked<'a> {
     /// only xmp.rs names one (`xmp::FoundSidecar`), and so did not pick before a wait.
     pub(crate) fn sidecar_found(found: &'a crate::metadata::xmp::FoundSidecar) -> Checked<'a> {
         Checked { path: found.path() }
-    }
-
-    /// One of Glimt's own files at `path`, or a file it has just made there under a temporary
-    /// name.
-    pub(crate) fn own(path: &'a Path) -> Checked<'a> {
-        Checked { path }
     }
 
     /// The old name of a step of a plan, whose records judge the file, as only the plan names one
@@ -1249,6 +1244,28 @@ impl<'a> Checked<'a> {
     /// trash, which Undo takes back, or one it puts back there.
     pub(crate) fn in_the_trash(entry: crate::files::trash::InTheTrash<'a>) -> Checked<'a> {
         Checked { path: entry.path() }
+    }
+
+    /// A sidecar that the act itself put aside under a hidden name (`put_aside`), which it gives
+    /// back or removes once the act is done.
+    pub(crate) fn put_aside(aside: &'a PutAside) -> Checked<'a> {
+        Checked {
+            path: &aside.hidden,
+        }
+    }
+
+    /// A sidecar that a delete for good put aside under a hidden name, as its log notes it, which
+    /// only the log's reader names (`journal::NotedAside`): the next start gives it back or
+    /// removes it.
+    pub(crate) fn noted_aside(noted: crate::files::journal::NotedAside<'a>) -> Checked<'a> {
+        Checked { path: noted.path() }
+    }
+
+    /// The marks file of Glimt 0.95 or older, at its old name, as only marks.rs names it
+    /// (`marks::OldMarksFile`), which is moved to the new place of Glimt's own marks file.
+    #[cfg(feature = "marks")]
+    pub(crate) fn old_marks_file(file: crate::metadata::marks::OldMarksFile<'a>) -> Checked<'a> {
+        Checked { path: file.path() }
     }
 
     /// The source at `path` of a copy, which the copy does not change.
@@ -1265,6 +1282,22 @@ impl<'a> Checked<'a> {
     /// The name that was looked at, or that needs no look.
     pub(crate) fn path(&self) -> &'a Path {
         self.path
+    }
+}
+
+/// A sidecar that an act put aside under a hidden name beside it (`put_aside`), so that a file
+/// can take its photo's name without it. Only `put_aside` makes one, so the act that put the
+/// sidecar aside is the only one that gives it back or removes it by this proof
+/// (`Checked::put_aside`).
+#[derive(Clone, Debug)]
+pub(crate) struct PutAside {
+    hidden: PathBuf,
+}
+
+impl PutAside {
+    /// Returns the hidden name that the sidecar was put aside at.
+    pub(crate) fn hidden(&self) -> &Path {
+        &self.hidden
     }
 }
 
@@ -1823,6 +1856,19 @@ pub(crate) fn rename_never_over(from: Checked<'_>, to: &Path) -> Result<Renamed,
     (done_after_all(renamed, from, Some((to, before))))
         .map(|()| Renamed(()))
         .map_err(|e| StepError::new(e, from, to))
+}
+
+/// Puts the sidecar at the name `sidecar` aside at `hidden`, a hidden name beside it
+/// (`tmp_path`), never over a file there, as `rename_never_over` does, so that a file can take
+/// its photo's name without it. Returns the rename, which its caller hands to its folder's sync,
+/// and the proof by which the act gives the sidecar back or removes it (`Checked::put_aside`).
+pub(crate) fn put_aside(
+    sidecar: Checked<'_>,
+    hidden: &Path,
+) -> Result<(Renamed, PutAside), StepError> {
+    let renamed = rename_never_over(sidecar, hidden)?;
+    let hidden = hidden.to_path_buf();
+    Ok((renamed, PutAside { hidden }))
 }
 
 /// Unlinks `from`, which is now also at `to`. A move is all or nothing, so a file that surely
@@ -2591,7 +2637,8 @@ pub(crate) fn put_file_until_stopped(
         // file at its close (rclone, MTP) holds it whole only then.
         let copied = copy_into(from, create_copy_at(&part)?, transfer, is_stopped);
         let copied = copied.and_then(|copied| {
-            let part = Checked::own(&part);
+            // The copy's hidden part, which `create_copy_at` made new just before.
+            let part = Checked { path: &part };
             // The copy's new name, handed on as the copy's own `Renamed`.
             let renamed = rename_never_over(part, to).map_err(StepError::into_io_error);
             renamed.map(|Renamed(())| copied)
@@ -3279,7 +3326,8 @@ pub fn replace_name_with<Undo: FnOnce(RenameFailed) -> std::io::Result<()>>(
     before: impl FnOnce() -> std::io::Result<Undo>,
 ) -> std::io::Result<()> {
     let has_other_names = check_writable(path)?;
-    let give_name = |tmp: &Path| {
+    let give_name = |tmp: Checked<'_>| {
+        let tmp = tmp.path;
         let undo = before()?;
         #[allow(clippy::disallowed_methods)]
         // replaces on purpose, the name and never a link's target
@@ -3329,7 +3377,6 @@ pub(crate) fn replace_what_was_read(
             is_still_the_file(path, KnownAs::fingerprint(read)).map(|_| nothing_to_undo)
         }),
         None => write_beside(Readers::AsUsual, &tmp_path(path), path, write, |tmp| {
-            let tmp = Checked::own(tmp);
             let renamed = rename_never_over(tmp, path).map_err(StepError::into_io_error);
             renamed.map(|renamed| renamed.stands_alone(StandsAlone::SyncedByWriteBeside))
         }),
@@ -3371,6 +3418,7 @@ fn replace<Undo: FnOnce(RenameFailed) -> std::io::Result<()>>(
     there()?;
     let has_other_names = existing.is_some() && check_writable(path)?;
     write_beside(readers, &tmp_path(path), path, write, |tmp| {
+        let tmp = tmp.path;
         there()?;
         let undo = before()?;
         // `before` may take a while (a sidecar written under its lock), so the file is looked
@@ -3984,13 +4032,14 @@ fn tell_other_names(path: &Path, has_other_names: bool) {
 /// cut and leave an image and its sidecar out of step. No folder made: a sidecar or a collection
 /// whose folder was renamed meanwhile is not written into a new one of the old name. The one
 /// temp-and-rename for every file Glimt writes: settings, sidecars, collections, a PDF, and a
-/// thumbnail through `write_beside_without_folder_sync`.
+/// thumbnail through `write_beside_without_folder_sync`. `give_name` gets the temporary name as
+/// the proof that it may be changed, as this made the file there itself.
 pub fn write_beside(
     readers: Readers,
     tmp: &Path,
     path: &Path,
     write: impl FnOnce(&mut std::fs::File) -> std::io::Result<()>,
-    give_name: impl FnOnce(&Path) -> std::io::Result<()>,
+    give_name: impl FnOnce(Checked<'_>) -> std::io::Result<()>,
 ) -> std::io::Result<()> {
     write_beside_without_folder_sync_for(readers, tmp, path, write, give_name)?;
     // The file has its name now, which its error says, so that a save can go on with what
@@ -4026,7 +4075,7 @@ pub fn write_beside_without_folder_sync(
     tmp: &Path,
     path: &Path,
     write: impl FnOnce(&mut std::fs::File) -> std::io::Result<()>,
-    give_name: impl FnOnce(&Path) -> std::io::Result<()>,
+    give_name: impl FnOnce(Checked<'_>) -> std::io::Result<()>,
 ) -> std::io::Result<()> {
     write_beside_without_folder_sync_for(Readers::AsUsual, tmp, path, write, give_name)
 }
@@ -4037,7 +4086,7 @@ fn write_beside_without_folder_sync_for(
     tmp: &Path,
     path: &Path,
     write: impl FnOnce(&mut std::fs::File) -> std::io::Result<()>,
-    give_name: impl FnOnce(&Path) -> std::io::Result<()>,
+    give_name: impl FnOnce(Checked<'_>) -> std::io::Result<()>,
 ) -> std::io::Result<()> {
     let write_and_sync = |f: &mut std::fs::File| {
         write(f)?;
@@ -4055,7 +4104,7 @@ pub fn write_beside_without_sync(
     tmp: &Path,
     path: &Path,
     write: impl FnOnce(&mut std::fs::File) -> std::io::Result<()>,
-    give_name: impl FnOnce(&Path) -> std::io::Result<()>,
+    give_name: impl FnOnce(Checked<'_>) -> std::io::Result<()>,
 ) -> std::io::Result<()> {
     write_beside_without_sync_for(Readers::AsUsual, tmp, path, write, give_name)
 }
@@ -4069,7 +4118,7 @@ fn write_beside_without_sync_for(
     tmp: &Path,
     path: &Path,
     write: impl FnOnce(&mut std::fs::File) -> std::io::Result<()>,
-    give_name: impl FnOnce(&Path) -> std::io::Result<()>,
+    give_name: impl FnOnce(Checked<'_>) -> std::io::Result<()>,
 ) -> std::io::Result<()> {
     // The file written, as the open file has it, with its size also where the writer moved back
     // to fill in a header. The writer is closed at the end of the closure.
@@ -4083,7 +4132,8 @@ fn write_beside_without_sync_for(
     // cut short is ever seen to take its name on such a mount, a statx with AT_STATX_FORCE_SYNC
     // gets past the cache, and gvfsd-fuse needs a wait for its release, which no call gives.
     let written = written.and_then(|writer| holds_all_written(tmp, writer.len(), &writer));
-    let result = written.and_then(|()| give_name(tmp));
+    // The file at `tmp` was made new here (`create_temp_beside`), so it may be given its name.
+    let result = written.and_then(|()| give_name(Checked { path: tmp }));
     // A rename that may have been done is no reason to remove `tmp`. On cifs, a rename over a
     // file it refuses deletes that file and tries again, and when that try loses its answer,
     // `tmp` may be the last copy of the file. Only the rename itself says so, by the error's
@@ -4116,7 +4166,7 @@ pub fn create_file(path: &Path, bytes: impl AsRef<[u8]>) -> std::io::Result<()> 
         |tmp| {
             // Glimt's own: the new file under its temporary name, given its name never over a
             // file.
-            let renamed = rename_never_over(Checked::own(tmp), path);
+            let renamed = rename_never_over(tmp, path);
             (renamed.map_err(StepError::into_io_error))
                 .map(|renamed| renamed.stands_alone(StandsAlone::SyncedByWriteBeside))
         },
@@ -5813,7 +5863,7 @@ mod tests {
             &tmp,
             &path,
             |f| f.write_all(b"x"),
-            |tmp| std::fs::rename(tmp, &path),
+            |tmp| std::fs::rename(tmp.path(), &path),
         );
         assert!(written.is_err());
         assert!(super::is_surely_gone(&path));
@@ -5833,7 +5883,7 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let (path, tmp) = (dir.join("a.png"), dir.join(".a.png.tmp"));
         std::fs::write(&path, "old").unwrap();
-        let lost = |_: &std::path::Path| -> std::io::Result<()> {
+        let lost = |_: super::Checked<'_>| -> std::io::Result<()> {
             super::taken_back(
                 std::io::Error::from_raw_os_error(libc::EIO),
                 true,
@@ -5850,7 +5900,7 @@ mod tests {
         );
         assert!(written.is_err());
         assert_eq!(std::fs::read_to_string(&tmp).unwrap(), "new");
-        let refused = |_: &std::path::Path| Err(std::io::Error::from_raw_os_error(libc::EACCES));
+        let refused = |_: super::Checked<'_>| Err(std::io::Error::from_raw_os_error(libc::EACCES));
         let tmp2 = dir.join(".a.png.tmp2");
         assert!(
             super::write_beside(
@@ -5866,7 +5916,7 @@ mod tests {
         // A share's error in a step before the rename (a look at the file) left the file as it
         // was, so `tmp` goes. Before, any such error kept a hidden copy in the user's folder.
         let tmp3 = dir.join(".a.png.tmp3");
-        let look_failed = |_: &std::path::Path| Err(std::io::Error::from_raw_os_error(libc::EIO));
+        let look_failed = |_: super::Checked<'_>| Err(std::io::Error::from_raw_os_error(libc::EIO));
         let written = super::write_beside(
             super::Readers::AsUsual,
             &tmp3,
@@ -5879,7 +5929,7 @@ mod tests {
         // A rename that may have been done keeps `tmp` and names it, also when the undo did
         // nothing. Before, the error did not say where the copy was.
         let tmp4 = dir.join(".a.png.tmp4");
-        let lost = |_: &std::path::Path| -> std::io::Result<()> {
+        let lost = |_: super::Checked<'_>| -> std::io::Result<()> {
             let eio = std::io::Error::from_raw_os_error(libc::EIO);
             super::taken_back(eio, true, (&tmp4, &path), |_| Ok(()))
         };

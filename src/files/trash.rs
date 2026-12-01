@@ -796,8 +796,7 @@ fn trash_by_hand(trash: &Path, files: &[(&Path, String)]) -> Vec<(PathBuf, std::
             // sync for the whole batch, or synced here where that sync does not reach the disk.
             let tmp = crate::files::file_io::tmp_path(&trashinfo);
             let write = |f: &mut std::fs::File| std::io::Write::write_all(f, text.as_bytes());
-            let give_name = |tmp: &Path| {
-                let tmp = Checked::own(tmp);
+            let give_name = |tmp: Checked<'_>| {
                 (rename_never_over(tmp, &trashinfo))
                     .map(|renamed| renamed.stands_alone(StandsAlone::IntoTheTrash))
                     .map_err(std::io::Error::from)

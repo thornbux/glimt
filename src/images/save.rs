@@ -977,15 +977,18 @@ pub(crate) fn save_copy_with_sidecar(
                     // good, so it is written down first, as a delete for good does.
                     aside_log = log_set_aside(new, &side, &aside);
                     let found = crate::metadata::xmp::sidecar_found(new);
-                    let set_aside = rename_never_over(Checked::sidecar_found(&found), &aside)
-                        .map(|renamed| renamed.stands_alone(StandsAlone::SyncedByWriteBeside));
-                    let is_set_aside =
-                        is_set_aside(set_aside, &side, &aside, needs_no_sidecar_there)?;
+                    let set_aside =
+                        crate::files::file_io::put_aside(Checked::sidecar_found(&found), &aside);
+                    let set_aside = set_aside.map(|(renamed, made)| {
+                        renamed.stands_alone(StandsAlone::SyncedByWriteBeside);
+                        made
+                    });
+                    let made = is_set_aside(set_aside, &side, &aside, needs_no_sidecar_there)?;
                     let (aside, side) = (&aside, &side);
                     // The sidecar is put back, never over one another program wrote meanwhile.
-                    Ok(move |failed| match (is_set_aside, failed) {
-                        (true, RenameFailed::NotDone) => {
-                            let put_back = rename_never_over(Checked::own(aside), side);
+                    Ok(move |failed| match (made, failed) {
+                        (Some(made), RenameFailed::NotDone) => {
+                            let put_back = rename_never_over(Checked::put_aside(&made), side);
                             let put_back = put_back.map(|renamed| {
                                 renamed.stands_alone(crate::files::file_io::StandsAlone::TakenBack)
                             });
@@ -1001,9 +1004,9 @@ pub(crate) fn save_copy_with_sidecar(
                                 ))
                             })
                         }
-                        (false, RenameFailed::NotDone) => Ok(()),
-                        (is_set_aside, RenameFailed::MayHaveBeenDone) => {
-                            Err(left_as_it_is(is_set_aside, aside, side))
+                        (None, RenameFailed::NotDone) => Ok(()),
+                        (made, RenameFailed::MayHaveBeenDone) => {
+                            Err(left_as_it_is(made.is_some(), aside, side))
                         }
                     })
                 },
@@ -1054,7 +1057,7 @@ fn write_new_copy(
             let sidecar_lock = lock.insert(crate::metadata::xmp::lock_sidecar(new));
             crate::metadata::xmp::check_no_sidecar(new, has_source, sidecar_lock)?;
             // Glimt's own: the copy under its temporary name, given its name never over a file.
-            (rename_never_over(Checked::own(tmp), new))
+            (rename_never_over(tmp, new))
                 .map(|renamed| renamed.stands_alone(StandsAlone::SyncedByWriteBeside))
                 .map_err(std::io::Error::from)
         },
@@ -1161,31 +1164,31 @@ fn write_copys_sidecar(
     sidecar_failed
 }
 
-/// Returns whether Save As set `side`, the sidecar of the file it replaces, aside at the hidden
-/// name `aside`, from `set_aside`, the result of that rename. A sidecar not there is no sidecar
-/// set aside, and so is one that `needs_no_sidecar_there` says no sidecar can be at. Returns the
-/// error to tell otherwise. Whether the rename may have been done is judged by
-/// `may_have_been_done` alone, after `rename_never_over` judged it by the names
+/// Returns the sidecar that Save As set aside, `side`, the sidecar of the file it replaces, at the
+/// hidden name `aside`, from `set_aside`, the result of that rename. Returns `None` for a sidecar
+/// not there, which is no sidecar set aside, and for one that `needs_no_sidecar_there` says no
+/// sidecar can be at. Returns the error to tell otherwise. Whether the rename may have been done is
+/// judged by `may_have_been_done` alone, after `rename_never_over` judged it by the names
 /// (`done_after_all`): then the user is told both names. NotFound counts as no sidecar only when
 /// the rename surely did nothing, as a share that resent the rename answers ENOENT for a rename
 /// that it did. Before, a NotFound was judged here by looks at the two names, and a hidden name
-/// that a share's cache showed empty counted as no sidecar, which was then removed with the
-/// hidden name after the save.
+/// that a share's cache showed empty counted as no sidecar, which was then removed with the hidden
+/// name after the save.
 fn is_set_aside(
-    set_aside: Result<(), crate::files::file_io::StepError>,
+    set_aside: Result<crate::files::file_io::PutAside, crate::files::file_io::StepError>,
     side: &Path,
     aside: &Path,
     needs_no_sidecar_there: impl Fn(&crate::files::file_io::StepError) -> bool,
-) -> std::io::Result<bool> {
+) -> std::io::Result<Option<crate::files::file_io::PutAside>> {
     match set_aside {
-        Ok(()) => Ok(true),
-        Err(e) if needs_no_sidecar_there(&e) => Ok(false),
+        Ok(made) => Ok(Some(made)),
+        Err(e) if needs_no_sidecar_there(&e) => Ok(None),
         // A share may have set the sidecar aside and lost its answer, which
         // `rename_never_over` could not tell from the names. Nothing is put back on a guess, so
         // the user is told both of its names.
         Err(e) if e.may_have_been_done() => Err(may_be_set_aside(e, side, aside)),
         // The rename surely did nothing, and nothing is at the sidecar's name.
-        Err(e) if e.found_nothing() => Ok(false),
+        Err(e) if e.found_nothing() => Ok(None),
         Err(e) => Err(std::io::Error::other(format!(
             "{}: {e}",
             escaped_name(side)
@@ -4852,17 +4855,20 @@ mod tests {
         };
         let none = |_: &crate::files::file_io::StepError| false;
         ON_A_SHARE_IN_A_TEST.set(Some(dir.clone()));
-        let not_there = crate::files::file_io::rename_never_over(
+        let not_there = crate::files::file_io::put_aside(
             crate::files::file_io::Checked::in_a_test(&side),
             &aside,
         )
-        .map(|renamed| renamed.stands_alone(crate::files::file_io::StandsAlone::TakenBack));
+        .map(|(renamed, made)| {
+            renamed.stands_alone(crate::files::file_io::StandsAlone::TakenBack);
+            made
+        });
         let told = super::is_set_aside(enoent(), &side, &aside, none);
         let no_sidecar = super::is_set_aside(not_there, &side, &aside, none);
         ON_A_SHARE_IN_A_TEST.set(None);
         let told = told.unwrap_err().to_string();
         assert!(told.contains(&aside.display().to_string()), "{told}");
-        assert!(!no_sidecar.unwrap());
+        assert!(no_sidecar.unwrap().is_none());
         std::fs::remove_dir_all(dir).unwrap();
     }
 

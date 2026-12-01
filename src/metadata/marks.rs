@@ -393,6 +393,18 @@ enum MarksMove {
     Failed,
 }
 
+/// The marks file of Glimt 0.95 or older, at its old name, which `move_own_file` moves to the
+/// new place of the marks file. Only this module makes one, so no other module can give a
+/// user's file as the marks file (`Checked::old_marks_file`).
+pub(crate) struct OldMarksFile<'a>(&'a Path);
+
+impl<'a> OldMarksFile<'a> {
+    /// Returns the old name of the marks file.
+    pub(crate) fn path(&self) -> &'a Path {
+        self.0
+    }
+}
+
 /// What a window did, applied to the file as it is then.
 enum Edit {
     /// A change of the files picked, each checked to be the one listed before it is made.
@@ -708,13 +720,14 @@ fn move_own_file(old: &Path, new: &Path) -> std::io::Result<()> {
             new,
         )),
         // Glimt's own: the marks file, under the locks of both places.
-        false => rename_never_over(Checked::own(old), new),
+        false => rename_never_over(Checked::old_marks_file(OldMarksFile(old)), new),
     };
     // Glimt's own: the marks file, under the locks of both places.
     #[cfg(not(test))]
-    let renamed = rename_never_over(Checked::own(old), new);
+    let renamed = rename_never_over(Checked::old_marks_file(OldMarksFile(old)), new);
+    let marks_file = || Checked::old_marks_file(OldMarksFile(old));
     match renamed {
-        Err(e) if e.crosses_devices() => (put_file(Checked::own(old), new, Transfer::Copy))
+        Err(e) if e.crosses_devices() => (put_file(marks_file(), new, Transfer::Copy))
             .map_err(std::io::Error::from)
             .and_then(|copied| copied.sync_folder_of(new))
             .and_then(|()| remove_own(old)),
