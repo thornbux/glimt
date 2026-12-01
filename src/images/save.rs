@@ -976,7 +976,8 @@ pub(crate) fn save_copy_with_sidecar(
                     // A kill before the sidecar is back or removed would leave it hidden for
                     // good, so it is written down first, as a delete for good does.
                     aside_log = log_set_aside(new, &side, &aside);
-                    let set_aside = rename_never_over(Checked::sidecar_found(&side), &aside)
+                    let found = crate::metadata::xmp::sidecar_found(new);
+                    let set_aside = rename_never_over(Checked::sidecar_found(&found), &aside)
                         .map(|renamed| renamed.stands_alone(StandsAlone::SyncedByWriteBeside));
                     let is_set_aside =
                         is_set_aside(set_aside, &side, &aside, needs_no_sidecar_there)?;

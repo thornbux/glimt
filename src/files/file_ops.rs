@@ -3577,7 +3577,7 @@ fn delete_chunk(
     let none_leaving = HashSet::new();
     let mut stems_to_come = raw_files_by_stem(kept.iter());
     let (mut names, mut named) = (xmp::AdobeNames::default(), HashSet::new());
-    let sidecars_of_file: Vec<(PathBuf, Vec<PathBuf>)> = (kept.iter())
+    let found_of_file: Vec<(PathBuf, Vec<xmp::FoundSidecar>)> = (kept.iter())
         .map(|p| {
             let leaving = match is_another_of_its_stem_to_come(p, &mut stems_to_come) {
                 true => &none_leaving,
@@ -3585,18 +3585,18 @@ fn delete_chunk(
             };
             let sides = xmp::sidecars_moving_with(p, p, leaving, &mut names);
             let sides = sides.into_iter().map(|(side, _)| side);
-            let sides = sides.filter(|s| named.insert(s.clone())).collect();
+            let sides = sides
+                .filter(|s| named.insert(s.path().to_path_buf()))
+                .collect();
             (p.clone(), sides)
         })
         .collect();
     // Each file goes as the proof of its look above, in the order of `kept`, after the
     // sidecars found for it now.
     let mut proofs = checked.into_iter();
-    let in_order: Vec<Checked> = (sidecars_of_file.iter())
+    let in_order: Vec<Checked> = (found_of_file.iter())
         .flat_map(|(_, sides)| {
-            let found = sides
-                .iter()
-                .map(|side| Checked::sidecar_found(side.as_path()));
+            let found = sides.iter().map(Checked::sidecar_found);
             found.chain(proofs.next())
         })
         .collect();
@@ -3604,6 +3604,17 @@ fn delete_chunk(
         true => Vec::new(),
         false => crate::files::trash::trash(&in_order),
     };
+    let sidecars_of_file: Vec<(PathBuf, Vec<PathBuf>)> = (found_of_file.into_iter())
+        .map(|(p, sides)| {
+            (
+                p,
+                sides
+                    .into_iter()
+                    .map(xmp::FoundSidecar::into_path)
+                    .collect(),
+            )
+        })
+        .collect();
     // The trash tells each photo that did not surely go, and whether it may have gone all the
     // same. Before, a look at each photo's name judged it, which a share's cache may answer
     // wrongly (#308).
@@ -3752,8 +3763,9 @@ fn delete_for_good(
         let to_put_aside = noted_aside(p, &leaving, &mut names, log.as_deref_mut());
         for (side, hidden) in to_put_aside {
             #[cfg(test)]
-            note_synced_at_put_aside(&side);
+            note_synced_at_put_aside(side.path());
             let put_aside = rename_never_over(Checked::sidecar_found(&side), &hidden);
+            let side = side.into_path();
             match put_aside.map(|renamed| pending.add(renamed)) {
                 Ok(()) => aside.push((side, hidden)),
                 // A share may have hidden it and lost its answer. Nothing guesses, so the user
@@ -3863,14 +3875,19 @@ fn noted_aside(
     leaving: &HashSet<&PathBuf>,
     names: &mut xmp::AdobeNames,
     log: Option<&mut journal::DeleteLog>,
-) -> Vec<(PathBuf, PathBuf)> {
-    let to_put_aside: Vec<(PathBuf, PathBuf)> = (xmp::sidecars_moving_with(p, p, leaving, names)
-        .into_iter())
-    .map(|(side, _)| (crate::files::file_io::tmp_path(&side), side))
-    .map(|(hidden, side)| (side, hidden))
-    .collect();
+) -> Vec<(xmp::FoundSidecar, PathBuf)> {
+    let to_put_aside: Vec<(xmp::FoundSidecar, PathBuf)> =
+        (xmp::sidecars_moving_with(p, p, leaving, names).into_iter())
+            .map(|(side, _)| {
+                let hidden = crate::files::file_io::tmp_path(side.path());
+                (side, hidden)
+            })
+            .collect();
     if let Some(log) = log {
-        log.note_aside(p, &to_put_aside);
+        let noted: Vec<(PathBuf, PathBuf)> = (to_put_aside.iter())
+            .map(|(side, hidden)| (side.path().to_path_buf(), hidden.clone()))
+            .collect();
+        log.note_aside(p, &noted);
     }
     to_put_aside
 }
@@ -4392,7 +4409,8 @@ fn with_their_sidecars(
     let (mut froms, mut tos, mut photo, mut staying) = (vec![], vec![], vec![], vec![]);
     for (p, (f, t)) in from.iter().zip(to).enumerate() {
         let sides = xmp::sidecars_moving_with(f, t, &HashSet::new(), names);
-        let (stay, go): (Vec<_>, Vec<_>) = sides.into_iter().partition(|(f, t)| f == t);
+        let sides = sides.into_iter().map(|(side, to)| (side.into_path(), to));
+        let (stay, go): (Vec<_>, Vec<_>) = sides.partition(|(f, t)| f == t);
         staying.extend(stay.into_iter().map(|(side, _)| side));
         for (f, t) in [(f.clone(), t.clone())].into_iter().chain(go) {
             froms.push(f);

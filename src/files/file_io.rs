@@ -1226,10 +1226,10 @@ pub(crate) struct Checked<'a> {
 }
 
 impl<'a> Checked<'a> {
-    /// A sidecar at `path` that the act found right then beside its photo
-    /// (`xmp::sidecars_moving_with`, `xmp::sidecars_of`), and so did not pick before a wait.
-    pub(crate) fn sidecar_found(path: &'a Path) -> Checked<'a> {
-        Checked { path }
+    /// A sidecar that the act found right then beside its photo, or put at a new name itself, as
+    /// only xmp.rs names one (`xmp::FoundSidecar`), and so did not pick before a wait.
+    pub(crate) fn sidecar_found(found: &'a crate::metadata::xmp::FoundSidecar) -> Checked<'a> {
+        Checked { path: found.path() }
     }
 
     /// One of Glimt's own files at `path`, or a file it has just made there under a temporary

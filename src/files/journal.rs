@@ -1914,7 +1914,7 @@ fn sidecars_follow_the_files_that_went(went: &[(PathBuf, PathBuf)]) {
         for (_, at, error) in failed {
             crate::files::file_io::save_failed(crate::tf!(
                 "{name}: {e}",
-                name = escaped_name(at),
+                name = escaped_name(at.path()),
                 e = error
             ));
         }
@@ -2503,7 +2503,7 @@ pub fn unplanned_sidecar_follows(
     use crate::metadata::xmp;
     let own = xmp::sidecar(now);
     let sides = xmp::sidecars_moving_with(now, to, &HashSet::new(), names);
-    let Some((side, to)) = sides.into_iter().find(|(side, _)| *side == own) else {
+    let Some((side, to)) = sides.into_iter().find(|(side, _)| side.path() == own) else {
         return Ok(());
     };
     match rename_step(Checked::sidecar_found(&side), &to) {
@@ -2512,7 +2512,7 @@ pub fn unplanned_sidecar_follows(
             Ok(())
         }
         Err(e) if e.where_the_file_is() == crate::files::file_io::StepLeft::AtNewName => Ok(()),
-        Err(e) => Err((side, e)),
+        Err(e) => Err((side.into_path(), e)),
     }
 }
 

@@ -308,15 +308,43 @@ struct StemNames {
     sidecars: Vec<std::ffi::OsString>,
 }
 
+/// A sidecar that an act found right then beside its photo (`sidecars_moving_with`,
+/// `sidecar_found`), and so did not pick before a wait, or that it put at a new name itself
+/// (`follow`). Only this module makes one, so no other module can give a user's file as a
+/// sidecar found (`Checked::sidecar_found`).
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct FoundSidecar(PathBuf);
+
+impl FoundSidecar {
+    /// Returns the sidecar's name.
+    pub(crate) fn path(&self) -> &Path {
+        &self.0
+    }
+
+    /// Returns the sidecar's name, for what keeps it past the act, which no longer counts as
+    /// found then.
+    pub(crate) fn into_path(self) -> PathBuf {
+        self.0
+    }
+}
+
+/// A sidecar found is compared with a path in the tests.
+#[cfg(test)]
+impl PartialEq<PathBuf> for FoundSidecar {
+    fn eq(&self, other: &PathBuf) -> bool {
+        self.0 == *other
+    }
+}
+
 /// The sidecars of a file that could not all follow it (`follow`).
 #[derive(Debug)]
 pub struct NotFollowed {
     /// Each sidecar that could not follow, by its name where it stays and by its new name, where
     /// it could not be put, with the error.
-    pub failed: Vec<(PathBuf, PathBuf, std::io::Error)>,
+    pub failed: Vec<(FoundSidecar, FoundSidecar, std::io::Error)>,
     /// Each sidecar that followed, `(from, to, how)`, copied or moved. The caller takes these
     /// back only once the file itself is back, so that they never part from it.
-    pub followed: Vec<(PathBuf, PathBuf, Transfer)>,
+    pub followed: Vec<(PathBuf, FoundSidecar, Transfer)>,
     /// Each sidecar among those that followed that was copied, as it could not be moved.
     pub left_behind: Vec<LeftBehind>,
 }
@@ -1410,7 +1438,7 @@ pub(crate) fn sidecars_moving_with(
     to: &Path,
     ours: &std::collections::HashSet<&PathBuf>,
     names: &mut AdobeNames,
-) -> Vec<(PathBuf, PathBuf)> {
+) -> Vec<(FoundSidecar, PathBuf)> {
     let own = sidecar_of(path).map(|side| (side, sidecar(to)));
     // Adobe's sidecar keeps the case of its extension: IMG_1.XMP goes to IMG_2.XMP.
     let adobe = adobe_sidecars_of(path, ours, names).into_iter();
@@ -1418,7 +1446,14 @@ pub(crate) fn sidecars_moving_with(
         let to = to.with_extension(side.extension().unwrap_or_default());
         (side, to)
     });
-    own.into_iter().chain(adobe).collect()
+    let found = own.into_iter().chain(adobe);
+    found.map(|(side, to)| (FoundSidecar(side), to)).collect()
+}
+
+/// Returns the sidecar of Glimt's of `photo` by its name, found at the act, whether or not a
+/// file is there: Save As sets aside the sidecar of the file it replaces, when there is one.
+pub(crate) fn sidecar_found(photo: &Path) -> FoundSidecar {
+    FoundSidecar(sidecar(photo))
 }
 
 /// Returns each sidecar of `paths` that is there, Glimt's own and Adobe's, for a delete. Each
@@ -1427,7 +1462,7 @@ pub(crate) fn sidecars_of(paths: &[PathBuf]) -> Vec<PathBuf> {
     let mut names = AdobeNames::default();
     let sides: std::collections::BTreeSet<PathBuf> = (paths.iter())
         .flat_map(|path| sidecars_moving_with(path, path, &Default::default(), &mut names))
-        .map(|(side, _)| side)
+        .map(|(side, _)| side.into_path())
         .collect();
     sides.into_iter().collect()
 }
@@ -1455,12 +1490,12 @@ pub fn follow(
     // Each step returns how the sidecar went, copied or moved, with the error of the move when
     // it was copied as it could not be moved, or `None` when nothing was put at its new name.
     type Followed = Option<(Transfer, Option<std::io::Error>)>;
-    let follow_one = |side: &Path, to: &Path| -> std::io::Result<Followed> {
+    let follow_one = |side: &FoundSidecar, to: &Path| -> std::io::Result<Followed> {
         // A link is no sidecar to copy. Moved, it goes as itself on the same disk, or it stays
         // and the caller tells it (`LeftBehind` without a copy). The photo's move goes on.
         // One that cannot be looked at may be a link, so it is not copied, and its failure is
         // told as the sidecar's.
-        let is_link = crate::files::file_io::is_link(side)?;
+        let is_link = crate::files::file_io::is_link(side.path())?;
         let step = transfer_plan::sidecar_step(is_link, transfer);
         // The sidecar goes as the file went. It is on disk before the original goes, and never
         // over a sidecar there, which belongs to another file or is a copy kept on purpose. What
@@ -1492,23 +1527,25 @@ pub fn follow(
     for (side, to) in sidecars {
         match follow_one(&side, &to) {
             Ok(Some((went, not_moved))) => {
+                // The sidecar this act put at its new name is found there by the act.
                 let Some(error) = not_moved else {
-                    followed.push((side, to, went));
+                    followed.push((side.into_path(), FoundSidecar(to), went));
                     continue;
                 };
                 // A link that stayed was not copied, so nothing of it is at `to`.
                 let copy = (went == Transfer::Copy).then(|| to.clone());
                 left_behind.push(LeftBehind {
-                    sidecar: side.clone(),
+                    sidecar: side.path().to_path_buf(),
                     copy,
                     error,
                 });
                 if went == Transfer::Copy {
-                    followed.push((side, to, went));
+                    followed.push((side.into_path(), FoundSidecar(to), went));
                 }
             }
             Ok(None) => {}
-            Err(error) => failed.push((side, to, error)),
+            // Its step at the new name may have been done, so that name is the act's too.
+            Err(error) => failed.push((side, FoundSidecar(to), error)),
         }
     }
     match failed.is_empty() {
@@ -3874,17 +3911,23 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let p = |name: &str| dir.join(name);
+        let moving = |found: Vec<(FoundSidecar, PathBuf)>| -> Vec<(PathBuf, PathBuf)> {
+            found
+                .into_iter()
+                .map(|(side, to)| (side.into_path(), to))
+                .collect()
+        };
         let ours = std::collections::HashSet::new();
         for name in ["IMG_1.CR2", "IMG_1.JPG", "IMG_1.xmp", "IMG_1.CR2.xmp"] {
             std::fs::write(p(name), name).unwrap();
         }
         assert_eq!(
-            sidecars_moving_with(
+            moving(sidecars_moving_with(
                 &p("IMG_1.CR2"),
                 &p("IMG_2.CR2"),
                 &ours,
                 &mut Default::default()
-            ),
+            )),
             [
                 (p("IMG_1.CR2.xmp"), p("IMG_2.CR2.xmp")),
                 (p("IMG_1.xmp"), p("IMG_2.xmp"))
@@ -3915,12 +3958,12 @@ mod tests {
             std::fs::write(p(name), name).unwrap();
         }
         assert_eq!(
-            sidecars_moving_with(
+            moving(sidecars_moving_with(
                 &p("IMG_3.CR2"),
                 &p("IMG_5.CR2"),
                 &ours,
                 &mut Default::default()
-            ),
+            )),
             [(p("IMG_3.XMP"), p("IMG_5.XMP"))]
         );
         assert!(sidecars_of(&[p("IMG_4.CR2")]).is_empty());

@@ -12,6 +12,7 @@ use crate::files::job_log::Direction;
 use crate::files::journal;
 use crate::files::transfer_plan::{FileIs, InTheUndo, Leaving, PhotoOutcome, Stayed};
 use crate::metadata::xmp;
+use crate::metadata::xmp::FoundSidecar;
 use crate::support::format::{ShownText, escaped_name};
 use crate::support::threads::catch_panic;
 use crate::tf;
@@ -254,7 +255,7 @@ fn follow_or_go_back(
         Err(error) => WayBack::Refused(error),
     };
     let judged: Vec<StepFailed> = (not.failed.iter())
-        .map(|(side, _, e)| StepFailed::judged(may_have_been_done(e, side)))
+        .map(|(side, _, e)| StepFailed::judged(may_have_been_done(e, side.path())))
         .collect();
     let recovery = crate::files::transfer_plan::after_failure(transfer, way_back, &judged);
     // The put-back is the step written down last, taken back from its new name.
@@ -268,15 +269,15 @@ fn follow_or_go_back(
         for (side, at, went) in not.followed.iter().rev() {
             let sidecar = Checked::sidecar_found(at);
             if let Err(e) = put_file_back(side, sidecar, *went) {
-                not_back.push((side.as_path(), at.as_path(), std::io::Error::from(e)));
+                not_back.push((side.as_path(), at.path(), std::io::Error::from(e)));
             }
         }
     }
     // Each sidecar is put beside the file, also after one that could not be.
     let failed: Vec<SidecarFailed> = (not.failed.iter().zip(judged).zip(&recovery.failed))
         .map(|(((side, at, error), failed), after)| SidecarFailed {
-            side,
-            at,
+            side: side.path(),
+            at: at.path(),
             error,
             failed,
             is_beside: match *after {
@@ -304,14 +305,15 @@ fn follow_or_go_back(
 /// otherwise `at`. It may be under both names, one file under two, or only under the new one,
 /// which `journal::finish_step` puts right. Returns whether the sidecar is surely there alone
 /// now.
-fn finish_sidecar_step((side, at): (&Path, &Path), toward: FileIs) -> bool {
+fn finish_sidecar_step((side, at): (&FoundSidecar, &FoundSidecar), toward: FileIs) -> bool {
     let (away, beside) = match toward {
         FileIs::Back => (at, side),
         FileIs::AtNewName => (side, at),
     };
-    // The sidecar was found beside its file when the move started (`xmp::follow`).
+    // The sidecar was found beside its file when the move started, and its new name is the
+    // one the move gave it (`xmp::follow`).
     let sidecar = Checked::sidecar_found(away);
-    journal::finish_step(sidecar, beside) == crate::files::file_io::StepLeft::AtNewName
+    journal::finish_step(sidecar, beside.path()) == crate::files::file_io::StepLeft::AtNewName
 }
 
 #[cfg(test)]
