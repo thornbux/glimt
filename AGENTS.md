@@ -727,9 +727,12 @@ arm becomes a method.
     carries the fingerprint of the file there, and is written with
     `file_io::write_picked_name`. Glimt's own files are removed with `file_io::remove_own`, or
     by a raw call whose `#[allow]` reason starts with "Glimt's own:", which a row of
-    `source_rules::ALLOWED_RAW_CALLS` holds
-    (`source_rules::destructive_acts_check_the_file_is_still_the_one_picked` reads the acts that
-    take a `Checked`). A job log, a plan
+    `source_rules::ALLOWED_RAW_CALLS` holds. The types hold this, and no source check reads
+    it: each act takes a `Checked`, Rename Many takes the `PickedFingerprints`, and a file of
+    the user's is replaced only through a form that is given what was read or asked about. A
+    review still looks for what the types let through: a `PickedFiles` or a fingerprint taken
+    right at the act, which any look then passes, file_io itself, which builds `Checked`, and
+    the module of each token (xmp, the trash, journal, marks), which makes its own. A job log, a plan
     of Rename Many or a folder of the old logs found without one goes only through
     `job_log::remove_job_log`, which takes a `job_log::Sure` that only a sure answer
     (`job_log::AtStart`) makes, so a start that cannot tell keeps the log
