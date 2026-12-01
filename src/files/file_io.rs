@@ -1800,8 +1800,10 @@ pub(crate) fn rename_never_over(from: Checked<'_>, to: &Path) -> Result<Renamed,
             // A name whose look failed counts as there, as does a link that points nowhere.
             Err(_) if !is_surely_gone(to) => Err(AlreadyExists.into()),
             // shortcut: a file that another program puts at `to` between the look and the
-            // rename is written over. rclone, s3fs and MTP offer no way to rename without that
-            // race; do more if one of them gains RENAME_NOREPLACE or hard links.
+            // rename is written over (#326, hardening). rclone, s3fs and MTP offer no way to
+            // rename without that race; do more if one of them gains RENAME_NOREPLACE or hard
+            // links, or with a probe of what each device's file system allows, which #326 waits
+            // for.
             #[allow(clippy::disallowed_methods)] // its last fallback, a rename after looking
             Err(_) => std::fs::rename(from, to).map_err(|e| explain_rename_error(e, to)),
         },
@@ -2573,8 +2575,8 @@ pub(crate) fn put_file_until_stopped(
         // Written under a hidden name and given its own when whole: a copy cut short (a full
         // disk, Glimt closed, a stick pulled out) never looks like the file.
         // shortcut: a third close (which waits for nothing), a kill, a power cut or a stick
-        // pulled out leaves the part under this hidden name, and nothing removes it later; a
-        // sweep of .glimt-tmp-* at the next start if those are ever seen in numbers.
+        // pulled out leaves the part under this hidden name, and nothing removes it later;
+        // sweep the .glimt-tmp-* parts at the next start if they are ever seen in numbers.
         let part = tmp_path(to);
         // The part's writer is closed before the part takes its name, as a mount that sends a
         // file at its close (rclone, MTP) holds it whole only then.
@@ -3354,8 +3356,9 @@ fn replace<Undo: FnOnce(RenameFailed) -> std::io::Result<()>>(
             is_still_the_file(path, KnownAs::fingerprint(read)).map(|_| ())
         })
     };
-    // shortcut: `there` is looked at just before the rename, not in the same step; a file that
-    // goes in those microseconds comes back. renameat2 with RENAME_EXCHANGE if that is ever seen.
+    // shortcut: `there` is looked at just before the rename, not in the same step. A file deleted
+    // in those microseconds comes back, and a version that another program saves then is written
+    // over; rename with renameat2's RENAME_EXCHANGE if that is ever seen.
     there()?;
     let has_other_names = existing.is_some() && check_writable(path)?;
     write_beside(readers, &tmp_path(path), path, write, |tmp| {

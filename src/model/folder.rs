@@ -1907,8 +1907,9 @@ impl crate::App {
         self.folder.saved_rx = Receiving::of(saved_rx);
         // A folder read again in EXIF date order (mostly after Glimt's own sidecar writes) keeps
         // the order shown when no name is new, instead of reading every file's EXIF again.
-        // shortcut: the list copied in the UI thread, 7-9 ms for 500,000 names, once per
-        // refresh; share it with the thread (an Arc in List) if folders grow far past that.
+        // shortcut: the list is copied in the UI thread, which takes 7-9 ms for 500,000 names,
+        // once for each refresh in EXIF date order; share it with the thread (an Arc in List) if
+        // folders grow far past that.
         let exif = matches!(
             by,
             listing::Sort::ExifOriginal | listing::Sort::ExifDigitized
@@ -2061,16 +2062,16 @@ impl crate::App {
     /// keys the list lacked or had of another order, and landed in the wrong places.
     fn parts_from(&self, order: (listing::Sort, bool, bool), stop: Arc<AtomicBool>) -> PartsFrom {
         let sends_parts = self.folder.listing_sends_parts;
-        // shortcut: the list's names hashed in the UI thread, about 10 ms and 4 MB for 500,000
-        // names, once for each listing of a tree that sends parts; share the names with the
-        // thread (an Arc in List) if folders grow far past that.
+        // shortcut: the list's names are hashed in the UI thread, which takes about 10 ms and
+        // 4 MB for 500,000 names, once for each listing of a tree that sends parts; share the
+        // names with the thread (an Arc in List) if folders grow far past that.
         let listed_before = match sends_parts {
             true => NameHashes::of(self.list.files()),
             false => NameHashes::default(),
         };
-        // shortcut: the list's names copied in the UI thread, about 10 ms for 500,000 names,
-        // once for a listing of a tree after another order was chosen; share them with the
-        // thread (an Arc in List) if folders grow far past that.
+        // shortcut: the list's names are copied in the UI thread, which takes about 10 ms for
+        // 500,000 names, once for a listing of a tree after another order was chosen; share them
+        // with the thread (an Arc in List) if folders grow far past that.
         let in_another_order = self.list.rows().order() != Some(order);
         let to_sort_anew = match sends_parts && in_another_order {
             true => self.list.listed_names(),

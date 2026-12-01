@@ -579,8 +579,9 @@ impl StatusBar {
     /// sums.
     pub(crate) fn receive_sizes(&mut self) {
         while let Ok((freed, _pointer)) = self.freed_bytes.try_recv() {
-            // shortcut: a delete while the sum is still being computed can make it slightly off;
-            // fine for a status bar figure.
+            // shortcut: a delete while the sum is still being computed can make it slightly off,
+            // which a figure in the status bar allows; sum the folder again after a delete if
+            // the figure must be exact.
             if self.total_size != NOT_COUNTED_ON_A_SHARE {
                 self.total_size = self.total_size.saturating_sub(freed);
             }
@@ -1119,8 +1120,8 @@ impl crate::App {
         }
         // The open folders are rows, so only those on screen are drawn, also when a folder of
         // 100,000 folders is opened. An empty path is a folder still being read.
-        // shortcut: the rows are made again each frame, a lookup for each; keep them until the
-        // tree changes if trees of millions of folders are opened.
+        // shortcut: the rows are made again in each frame, with a lookup for each; keep them
+        // until the tree changes if trees of millions of folders are opened.
         let tree = std::mem::take(&mut self.tree.children);
         let mut rows: Vec<(usize, &Path)> = Vec::new();
         let mut unread = Vec::new();

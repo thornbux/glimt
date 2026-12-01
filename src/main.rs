@@ -428,8 +428,8 @@ impl eframe::App for App {
         self.answer_waiting_selects();
         let ctx = self.ctx.clone();
         self.take_last_reports_before_exit(&ctx);
-        // shortcut: the path is stored as UTF-8, lossless for ordinary paths; store its bytes
-        // if a folder name that is not UTF-8 must be remembered.
+        // shortcut: the path is stored as UTF-8, which loses nothing of an ordinary path; store
+        // its bytes if a folder name that is not UTF-8 must be remembered.
         let mut state = String::new();
         if self.config.remember_folder
             && let Some(last) = self.folder.place_to_remember()

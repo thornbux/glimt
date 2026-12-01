@@ -105,8 +105,9 @@ pub(crate) static LOOK_FAILS: std::sync::Mutex<Vec<std::path::PathBuf>> =
 /// moment. It holds for every thread, so that it reaches the background thread of Export Frames.
 /// Each test puts its own entry, by the name it looks at, so that tests that run at the same time
 /// never take each other's.
-// shortcut: a hook of its own beside LOOK_FAILS; it moves into `test_support::SimulatedShare` as
-// a rule (names swapped right after a look) when the share's tests next change.
+// shortcut: this is a hook of its own beside LOOK_FAILS; it moves into
+// `test_support::SimulatedShare` as a rule (names swapped right after a look) when the share's
+// tests next change.
 #[cfg(test)]
 pub(crate) static SWAPPED_AFTER_LOOK: std::sync::Mutex<Vec<SwappedAfterLook>> =
     std::sync::Mutex::new(Vec::new());
@@ -1308,9 +1309,9 @@ fn same_named(
 /// the name it was made with, so at least one of the two is missing from the listing. Save As
 /// `a.JPG` to `a.jpg` on sshfs with `-o use_ino` from a Mac would otherwise write over the
 /// image with its own copy.
-/// shortcut: the folder is listed whole, which is only done without inodes and for names that
-/// differ only in case; names that differ in Unicode normalization (as APFS ignores) are still
-/// taken for two files, fold that too if such a share is met.
+/// shortcut: the folder is listed whole, which is done only without inodes and for names that
+/// differ only in case. Names that differ in Unicode normalization (which APFS ignores) are still
+/// taken for two files; fold that too if such a share is met.
 fn case_folded(a: &Path, b: &Path) -> bool {
     let name = |p: &Path| {
         p.file_name()
@@ -3277,7 +3278,8 @@ mod tests {
         struct RemovedAtTheEnd(std::path::PathBuf);
         impl Drop for RemovedAtTheEnd {
             fn drop(&mut self) {
-                // Not told: a test's own folder, removed also when the test fails.
+                // Not told: the folder is the test's own, and this removes it also when the test
+                // fails.
                 let _ = std::fs::remove_dir_all(&self.0);
             }
         }

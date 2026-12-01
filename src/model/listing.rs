@@ -2088,7 +2088,8 @@ fn sort_by_names(files: &mut [ListedName], by: Sort, ascending: bool, case: bool
 /// `before` in its order without the names gone, if `listed` has no name it lacks: a folder read
 /// again after a sidecar was written keeps its EXIF date order instead of reading every file.
 /// shortcut: a file whose date changed under the same name keeps its place until Refresh (F5),
-/// the Sort menu or opening the folder again sorts it anew.
+/// the Sort menu or opening the folder again sorts it anew; read again the dates of the files
+/// whose modification time changed, if users miss their new places.
 pub fn kept_order(before: Vec<OsString>, listed: &[ListedName]) -> Option<Vec<ListedName>> {
     let identities: std::collections::HashMap<&OsString, Identity> =
         listed.iter().map(|(f, id)| (f, *id)).collect();

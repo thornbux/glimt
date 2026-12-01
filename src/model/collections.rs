@@ -241,8 +241,9 @@ impl crate::App {
     /// `picked` are the places of the images moved: the targets' places for a key or a menu,
     /// or the images the user dragged. A drag is a pick of its own, which `Targets` does not
     /// hold, so this takes the places themselves.
-    // shortcut: the whole list put together again for each move, some milliseconds for 100,000
-    // images; move the indices alone if collections that large are moved image by image.
+    // shortcut: the whole list is put together again for each move, which takes some
+    // milliseconds for 100,000 images; move the indices alone if collections that large are
+    // moved image by image.
     pub(crate) fn move_in_collection(
         &mut self,
         ctx: &egui::Context,

@@ -1105,8 +1105,8 @@ fn unpacked(packed: &[u8], width: u32, bits: u8) -> Vec<u8> {
 
 /// Grey values of any kind as 0 to 255, from the lowest finite value to the highest. Returns
 /// `None` for the kinds the arms above take.
-// shortcut: lowest to highest, so one stray value can leave the rest dark; stretch between
-// percentiles if such files turn up.
+// shortcut: the values are stretched from the lowest to the highest, so one stray value can
+// leave the rest dark; stretch between percentiles if such files turn up.
 fn stretched(values: tiff::decoder::DecodingResult) -> Option<Vec<u8>> {
     use tiff::decoder::DecodingResult as R;
     fn stretch<T: Copy>(v: &[T], f: impl Fn(T) -> f64) -> Vec<u8> {
@@ -1826,8 +1826,8 @@ fn program_missing(error: &str) -> bool {
 /// never holds (an FF in it is followed by 00 or a restart marker). The marker is looked for from
 /// the image data on, not in the last bytes, because phones put a video of megabytes after it in a
 /// motion photo.
-// shortcut: reads the whole file, as Check Images does each JPEG once; read from the image
-// data's start in blocks if motion photos of hundreds of MB make it slow.
+// shortcut: the whole file is read, once for each JPEG that Check Images checks; read from the
+// image data's start in blocks if motion photos of hundreds of MB make it slow.
 fn is_whole_jpeg_file(path: &Path) -> Result<bool, DecodeError> {
     let data = DecodeInput::read(path)?;
     Ok(crate::images::raw::is_whole_jpeg(&data))
