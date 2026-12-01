@@ -8487,13 +8487,15 @@ fn destructive_acts_in(text: &str) -> Vec<(String, bool)> {
         "rename_step(",
         "put_file_back(",
     ];
-    const CHECKS: [&str; 6] = [
+    const CHECKS: [&str; 7] = [
         "still_the_one_picked(",
         "is_still_the_file(",
         "same_fingerprint(",
         // The same compare, moved into file_io, which makes a `Checked` (move_back).
         "still_as_fingerprinted(",
         "replace_existing(",
+        // Its look, moved into file_io, which makes it before the step it is given (Save As).
+        "replace_what_was_read_with(",
         "same_file_by_opening(",
     ];
     const SIDECAR_FINDERS: [&str; 2] = ["sidecars_moving_with(", "sidecars_of("];

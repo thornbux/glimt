@@ -641,13 +641,14 @@ arm becomes a method.
     and outside one they refuse an image's file;
   - write a file whole or not at all:
     - a new file with `file_io::create_file`;
-    - a file of the user's (a copy saved over one, a sidecar) with `replace_name_with`
-      (`replace_name` in the tests). When the name
-      is a symbolic link, it replaces the link itself, not the file the link points to, and it
-      refuses a read-only file. One that was read first (a sidecar, a collection) is written
-      with `replace_what_was_read`, which leaves it alone when another program changed it
-      after the read, as `replace_name` and a raw `fs::rename` count as acts on a user's file
-      (`destructive_acts_check_the_file_is_still_the_one_picked`);
+    - a file of the user's (a copy saved over one, a sidecar) with `replace_what_was_read`, or
+      `replace_what_was_read_with` for a step before its rename (Save As sets the replaced
+      file's sidecar aside there), each given the fingerprint of the file read or asked about.
+      It is written only while the name still holds that file, so another program's change
+      after the read is never lost, and a name that held nothing gets no file put there since.
+      When the name is a symbolic link, it replaces the link itself, not the file the link
+      points to, and it refuses a read-only file. The replace without a look,
+      `replace_name_with`, is file_io's own (`replace_name` in the tests);
     - Glimt's own files with `replace_file` or `write_atomic`, which follow a symbolic link and
       write its target (`source_rules::only_glimts_own_files_are_written_through_links` lists
       where these are used);

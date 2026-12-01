@@ -960,14 +960,12 @@ pub(crate) fn save_copy_with_sidecar(
         Some(asked_about) => {
             let aside = crate::files::file_io::tmp_path(&side);
             let mut aside_log = None;
-            let replaced = crate::files::file_io::replace_name_with(
+            // The name is looked at first in the step below, as the file the dialog asked about.
+            let replaced = crate::files::file_io::replace_what_was_read_with(
                 new,
+                asked_about,
                 |f| f.write_all(out),
                 || {
-                    crate::files::file_io::is_still_the_file(
-                        new,
-                        crate::files::file_io::KnownAs::fingerprint(asked_about),
-                    )?;
                     lock = Some(crate::metadata::xmp::lock_sidecar(new));
                     // A folder at the sidecar's name is not the replaced file's sidecar.
                     if crate::files::file_io::is_surely_dir(&side) {

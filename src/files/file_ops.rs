@@ -4185,7 +4185,6 @@ fn rename_undoable(
     // This first look leaves out the files changed already. Each file is looked at again under
     // its sidecar's lock, right before it is renamed (`rename_files`), because another window's
     // Rename Many may swap its name meanwhile.
-    let still_picked = |path: &Path| picked.still_the_one_picked(path).map(|_| ());
     let left_alone: Vec<usize> = (0..from.len())
         .filter(|&k| picked.still_the_one_picked(&from[k]).is_err())
         .collect();
@@ -4196,7 +4195,7 @@ fn rename_undoable(
     let (kept_from, kept_to) = pairs.iter().cloned().unzip();
     let result = match pairs.is_empty() {
         true => Ok(()),
-        false => rename_files(kept_from, kept_to, job, &still_picked, marks_at_new_names),
+        false => rename_files(kept_from, kept_to, job, picked, marks_at_new_names),
     };
     // An Undo that failed put the names back, so what it still has to do is the rename it was
     // asked to undo, from the old name to the name the file has now. A file left under a
@@ -4224,20 +4223,20 @@ fn rename_undoable(
 /// Renames `from` to `to` with their sidecars, all or none. It is refused when a new name is
 /// another file's. When names swap, it goes through temporary names. The plan is on disk while
 /// it runs, and a failure is undone. It never replaces a file, also not one that another
-/// program makes meanwhile. Each photo is checked with `still_picked` right before it is
-/// renamed, under its sidecar's lock (`rename_files_planned_in`).
+/// program makes meanwhile. Each photo is checked to be still the one `picked` right before it
+/// is renamed, under its sidecar's lock (`rename_files_planned_in`).
 pub(crate) fn rename_files(
     from: Vec<PathBuf>,
     to: Vec<PathBuf>,
     job: &Job,
-    still_picked: &dyn Fn(&Path) -> std::io::Result<()>,
+    picked: &PickedFingerprints,
     marks_at_new_names: &journal::MarksAtNewNames,
 ) -> Result<(), RenameFailed> {
     rename_files_planned_in(
         crate::files::job_log::jobs_dir(),
         (from, to),
         job,
-        still_picked,
+        picked,
         marks_at_new_names,
     )
 }
@@ -4251,13 +4250,13 @@ pub(crate) fn rename_files(
 /// one photo's locks are held at a time, so a share that stops answering holds up only the
 /// sidecar writes of those locks. Before, the locks of every photo were held for the whole job
 /// (#153). Under its locks, before its first step, the photo is checked to be still the one
-/// picked (`still_picked`) and to have no sidecar written since the plan was made, which would
-/// stay behind under the old name. Either stops the renames, and the steps done go back.
+/// `picked` and to have no sidecar written since the plan was made, which would stay behind
+/// under the old name. Either stops the renames, and the steps done go back.
 fn rename_files_planned_in(
     plans: Option<PathBuf>,
     (photos_from, photos_to): (Vec<PathBuf>, Vec<PathBuf>),
     job: &Job,
-    still_picked: &dyn Fn(&Path) -> std::io::Result<()>,
+    picked: &PickedFingerprints,
     marks_at_new_names: &journal::MarksAtNewNames,
 ) -> Result<(), RenameFailed> {
     // Sidecars go with their files, through the same steps. The folders read for Adobe's
@@ -4304,7 +4303,7 @@ fn rename_files_planned_in(
             locks = lock_photo(p);
             // The second half of a swap takes a photo from its hidden name, which is ours.
             if !swap || k < from.len() {
-                checked = still_as_planned(&photos_from[p], had_sidecar.contains(&p), still_picked);
+                checked = still_as_planned(&photos_from[p], had_sidecar.contains(&p), picked);
             }
         }
         let refused = checked.is_err();
@@ -4440,15 +4439,15 @@ fn with_their_sidecars(
 }
 
 /// Checks the photo at `photo`, under its sidecar's lock right before Rename Many renames it,
-/// to be still the one picked (`still_picked`). When it had no sidecar of Glimt's as the renames
-/// were planned (`had_sidecar`), it checks too that none was written since, as such a sidecar
-/// would stay behind under the old name. Returns the error that stops the renames.
+/// to be still the one `picked`. When it had no sidecar of Glimt's as the renames were planned
+/// (`had_sidecar`), it checks too that none was written since, as such a sidecar would stay
+/// behind under the old name. Returns the error that stops the renames.
 fn still_as_planned(
     photo: &Path,
     had_sidecar: bool,
-    still_picked: &dyn Fn(&Path) -> std::io::Result<()>,
+    picked: &PickedFingerprints,
 ) -> std::io::Result<()> {
-    still_picked(photo)?;
+    picked.still_the_one_picked(photo)?;
     match had_sidecar || xmp::sidecar_of(photo).is_none() {
         true => Ok(()),
         false => Err(crate::files::file_io::changed_meanwhile()),
@@ -5075,13 +5074,15 @@ mod tests {
         std::fs::remove_dir_all(dir).unwrap();
     }
 
-    /// `rename_files` of files that are all still the ones picked.
+    /// `rename_files` of files picked as they are now.
     fn rename_files(
         from: Vec<PathBuf>,
         to: Vec<PathBuf>,
         job: &super::Job,
     ) -> Result<(), super::RenameFailed> {
-        super::rename_files(from, to, job, &|_| Ok(()), &Default::default())
+        let picked = crate::files::file_io::PickedFiles::new(from.clone());
+        let (_, picked) = picked.wait_for_fingerprints();
+        super::rename_files(from, to, job, &picked, &Default::default())
     }
 
     /// Makes `a.jpg` and `b.jpg` in the test's own folder `dir`, with the sidecar `a.jpg.xmp`
@@ -6074,11 +6075,13 @@ mod tests {
         // A file where the plans' folder should be, so that no plan can be made in it.
         std::fs::write(p("plans"), "").unwrap();
         let job = super::Job::new("Renaming", 2, super::JobWrites::TheFiles, Vec::new());
+        let picked = crate::files::file_io::PickedFiles::new(vec![p("a.jpg"), p("b.jpg")]);
+        let (_, picked) = picked.wait_for_fingerprints();
         let refused = super::rename_files_planned_in(
             Some(p("plans")),
             (vec![p("a.jpg"), p("b.jpg")], vec![p("b.jpg"), p("a.jpg")]),
             &job,
-            &|_| Ok(()),
+            &picked,
             &Default::default(),
         );
         let refused = refused.err().unwrap();

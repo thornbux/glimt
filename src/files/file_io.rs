@@ -3310,7 +3310,7 @@ pub fn replace_existing<Undo: FnOnce(RenameFailed) -> std::io::Result<()>>(
 /// A downloaded folder may hold a link to any file of the user's under a photo's name, so a copy
 /// saved over a file there (Save As) and a sidecar are written this way. Only the tests call it
 /// since the lists of the plans of Glimt 0.92 went: the window's code writes through
-/// `replace_name_with`, `replace_existing` and `replace_what_was_read`.
+/// `replace_what_was_read_with`, `replace_existing` and `replace_what_was_read`.
 #[cfg(test)]
 pub fn replace_name(path: &Path, bytes: impl AsRef<[u8]>) -> std::io::Result<()> {
     use std::io::Write;
@@ -3323,11 +3323,11 @@ pub fn replace_name(path: &Path, bytes: impl AsRef<[u8]>) -> std::io::Result<()>
 
 /// Replaces the file named `path` as `replace_name` does, with the contents written by `write`
 /// (a PDF streamed page by page). The step `before` runs after the new file is written whole and
-/// before it takes the name. Save As sets the replaced file's sidecar aside there, so a write
-/// that fails (a full disk) leaves the file and its sidecar as they were, and a sidecar that
-/// cannot be set aside leaves the file. The step returns how to take itself back, which runs
-/// when the rename after it surely was not done (`taken_back`).
-pub fn replace_name_with<Undo: FnOnce(RenameFailed) -> std::io::Result<()>>(
+/// before it takes the name. It is file_io's own, so that no caller replaces a user's file
+/// without the look of its public forms, which are given what was read or asked about
+/// (`replace_what_was_read`, `replace_what_was_read_with`). The step returns how to take itself
+/// back, which runs when the rename after it surely was not done (`taken_back`).
+fn replace_name_with<Undo: FnOnce(RenameFailed) -> std::io::Result<()>>(
     path: &Path,
     write: impl FnOnce(&mut std::fs::File) -> std::io::Result<()>,
     before: impl FnOnce() -> std::io::Result<Undo>,
@@ -3380,14 +3380,31 @@ pub(crate) fn replace_what_was_read(
     write: impl FnOnce(&mut std::fs::File) -> std::io::Result<()>,
 ) -> std::io::Result<()> {
     match read {
-        Some(read) => replace_name_with(path, write, || {
-            is_still_the_file(path, KnownAs::fingerprint(read)).map(|_| nothing_to_undo)
-        }),
+        Some(read) => replace_what_was_read_with(path, read, write, || Ok(nothing_to_undo)),
         None => write_beside(Readers::AsUsual, &tmp_path(path), path, write, |tmp| {
             let renamed = rename_never_over(tmp, path).map_err(StepError::into_io_error);
             renamed.map(|renamed| renamed.stands_alone(StandsAlone::SyncedByWriteBeside))
         }),
     }
+}
+
+/// Writes the file named `path` with the contents written by `write`, as `replace_what_was_read`
+/// does, when it is still the file whose fingerprint `read` was taken before it was read or
+/// asked about. The look is made first in the step before the rename, after the new file is
+/// written whole, and `before` runs right after it, as in `replace_name_with`. Save As sets the
+/// replaced file's sidecar aside there, so a write that fails (a full disk) leaves the file and
+/// its sidecar as they were, a sidecar that cannot be set aside leaves the file, and another
+/// file put at the name since the dialog asked is left alone.
+pub(crate) fn replace_what_was_read_with<Undo: FnOnce(RenameFailed) -> std::io::Result<()>>(
+    path: &Path,
+    read: FileFingerprint,
+    write: impl FnOnce(&mut std::fs::File) -> std::io::Result<()>,
+    before: impl FnOnce() -> std::io::Result<Undo>,
+) -> std::io::Result<()> {
+    replace_name_with(path, write, || {
+        is_still_the_file(path, KnownAs::fingerprint(read))?;
+        before()
+    })
 }
 
 /// Returns the fingerprint of the file at `path` taken before it is read, for
