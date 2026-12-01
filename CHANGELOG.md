@@ -5,6 +5,13 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed
+
+- An SVG whose gradients link to each other in a loop, or whose clip paths clip each other in
+  a ring, is drawn at once without the part that loops (resvg 0.50). Before, the first took 30
+  seconds and was then refused as not drawn in time, and the second was refused because the
+  program that draws it ran out of stack.
+
 ## [0.113.0] - 2026-11-30
 
 ### Changed
