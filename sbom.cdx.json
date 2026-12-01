@@ -1,7 +1,7 @@
 {
  "bomFormat": "CycloneDX",
  "specVersion": "1.5",
- "serialNumber": "urn:uuid:bdfaf101-dda0-5d4d-af7f-8c083d03d360",
+ "serialNumber": "urn:uuid:45047e86-dfdb-5292-82f2-cb5e5d9d72ee",
  "version": 1,
  "metadata": {
   "tools": {
@@ -2135,20 +2135,20 @@
   },
   {
    "type": "library",
-   "bom-ref": "pkg:cargo/flate2@1.1.10",
+   "bom-ref": "pkg:cargo/flate2@1.1.11",
    "name": "flate2",
-   "version": "1.1.10",
+   "version": "1.1.11",
    "description": "DEFLATE compression and decompression exposed as Read/BufRead/Write streams.\nSupports miniz_oxide and multiple zlib implementations. Supports zlib, gzip,\nand raw deflate streams.",
    "licenses": [
     {
      "expression": "MIT OR Apache-2.0"
     }
    ],
-   "purl": "pkg:cargo/flate2@1.1.10",
+   "purl": "pkg:cargo/flate2@1.1.11",
    "hashes": [
     {
      "alg": "SHA-256",
-     "content": "6e634e2e0ebac1ee034020da1ca582e17ffe4e0f5e985823721e168928136dcb"
+     "content": "626d4928326b646e70f65ed36fc7cf9f206bdb68a0019ee7c6b4709da4e084c4"
     }
    ],
    "externalReferences": [
@@ -8159,7 +8159,7 @@
    "dependsOn": []
   },
   {
-   "ref": "pkg:cargo/flate2@1.1.10",
+   "ref": "pkg:cargo/flate2@1.1.11",
    "dependsOn": [
     "pkg:cargo/crc32fast@1.5.4",
     "pkg:cargo/miniz_oxide@0.9.1",
@@ -8287,7 +8287,7 @@
     "pkg:cargo/arboard@3.7.0",
     "pkg:cargo/eframe@0.37.0",
     "pkg:cargo/fast_image_resize@6.1.0",
-    "pkg:cargo/flate2@1.1.10",
+    "pkg:cargo/flate2@1.1.11",
     "pkg:cargo/futures-lite@2.6.1",
     "pkg:cargo/image@0.25.10",
     "pkg:cargo/jpeg-decoder@0.3.2",
@@ -8826,7 +8826,7 @@
     "pkg:cargo/bitflags@2.13.2",
     "pkg:cargo/crc32fast@1.5.4",
     "pkg:cargo/fdeflate@0.3.7",
-    "pkg:cargo/flate2@1.1.10",
+    "pkg:cargo/flate2@1.1.11",
     "pkg:cargo/miniz_oxide@0.8.9"
    ]
   },
@@ -9199,7 +9199,7 @@
    "ref": "pkg:cargo/tiff@0.11.3",
    "dependsOn": [
     "pkg:cargo/fax@0.2.7",
-    "pkg:cargo/flate2@1.1.10",
+    "pkg:cargo/flate2@1.1.11",
     "pkg:cargo/half@2.7.1",
     "pkg:cargo/quick-error@2.0.1",
     "pkg:cargo/weezl@0.1.12",
@@ -9348,7 +9348,7 @@
    "dependsOn": [
     "pkg:cargo/base64@0.23.1",
     "pkg:cargo/data-url@0.3.2",
-    "pkg:cargo/flate2@1.1.10",
+    "pkg:cargo/flate2@1.1.11",
     "pkg:cargo/fontdb@0.24.0",
     "pkg:cargo/harfrust@0.12.0",
     "pkg:cargo/imagesize@0.15.0",

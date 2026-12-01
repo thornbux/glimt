@@ -573,7 +573,7 @@ event-listener 5.4.2 (LICENSE-APACHE)
 fastrand 2.5.0 (LICENSE-APACHE)
 find-msvc-tools 0.1.15 (LICENSE-APACHE)
 fixedbitset 0.5.7 (LICENSE-APACHE)
-flate2 1.1.10 (LICENSE-APACHE)
+flate2 1.1.11 (LICENSE-APACHE)
 futures-lite 2.6.1 (LICENSE-APACHE)
 gethostname 1.1.0 (LICENSE)
 gif 0.14.2 (LICENSE-APACHE)
@@ -3834,7 +3834,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
 ==============================================================================
-flate2 1.1.10 (LICENSE-MIT)
+flate2 1.1.11 (LICENSE-MIT)
 ------------------------------------------------------------------------------
 
 Copyright (c) 2014-2026 Alex Crichton
