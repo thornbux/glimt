@@ -4287,3 +4287,13 @@ msgstr "{name} : image trop grande"
 #, fuzzy
 msgid "drawing the SVG did not end in time"
 msgstr "le dessin du SVG ne s'est pas terminé à temps"
+
+#: src/files/transfer_plan.rs
+#, fuzzy
+msgid "{file} went back, but where its sidecar is is not known ({e}): it may be at {side} or at {at}, or at neither; check both names"
+msgstr "{file} est revenu, mais on ne sait pas où est son fichier annexe ({e}) : il peut être dans {side} ou dans {at}, ou dans aucun des deux ; vérifiez les deux noms"
+
+#: src/files/transfer_plan.rs
+#, fuzzy
+msgid "{side} followed {file} to {at}, but whether {file} went back is not known ({error}), so the file may be at {file} or at {to}, and this sidecar is at {at}; check both names"
+msgstr "{side} a suivi {file} dans {at}, mais on ne sait pas si {file} est revenu ({error}), donc le fichier peut être dans {file} ou dans {to}, et ce fichier annexe est dans {at} ; vérifiez les deux noms"

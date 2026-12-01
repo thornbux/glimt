@@ -4287,3 +4287,13 @@ msgstr "{name}: myndin er of stór"
 #, fuzzy
 msgid "drawing the SVG did not end in time"
 msgstr "teikning SVG-myndarinnar lauk ekki í tæka tíð"
+
+#: src/files/transfer_plan.rs
+#, fuzzy
+msgid "{file} went back, but where its sidecar is is not known ({e}): it may be at {side} or at {at}, or at neither; check both names"
+msgstr "{file} var færð til baka, en ekki er vitað hvar hliðarskráin er ({e}): hún getur verið í {side} eða í {at}, eða í hvorugu; athugaðu bæði nöfnin"
+
+#: src/files/transfer_plan.rs
+#, fuzzy
+msgid "{side} followed {file} to {at}, but whether {file} went back is not known ({error}), so the file may be at {file} or at {to}, and this sidecar is at {at}; check both names"
+msgstr "{side} fylgdi {file} í {at}, en ekki er vitað hvort {file} fór til baka ({error}), svo skráin getur verið í {file} eða í {to}, og þessi hliðarskrá er í {at}; athugaðu bæði nöfnin"

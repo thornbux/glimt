@@ -3455,3 +3455,11 @@ msgstr ""
 #: src/images/svg.rs
 msgid "drawing the SVG did not end in time"
 msgstr ""
+
+#: src/files/transfer_plan.rs
+msgid "{file} went back, but where its sidecar is is not known ({e}): it may be at {side} or at {at}, or at neither; check both names"
+msgstr ""
+
+#: src/files/transfer_plan.rs
+msgid "{side} followed {file} to {at}, but whether {file} went back is not known ({error}), so the file may be at {file} or at {to}, and this sidecar is at {at}; check both names"
+msgstr ""

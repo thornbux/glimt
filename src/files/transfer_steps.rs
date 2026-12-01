@@ -243,8 +243,10 @@ fn sync_the_folders_of(
 /// a sidecar could not follow, whether the file is back at `from`, with the errors to tell, each
 /// saying where the file and that sidecar are. A file whose way back may have been done (a share
 /// that lost its answer) counts as back, so that its marks stay at `from`, and its step in `log`
-/// keeps the log for the next start, which finds where it is. Its sidecars that could not follow
-/// stay where their steps left them, and are told at both of its names.
+/// keeps the log for the next start, which finds where it is. Its sidecars, those that could not
+/// follow and those that did, stay where their steps left them, and are told at both of its
+/// names. A sidecar that followed a file that went back, and whose own way back may have been
+/// done, is finished beside the file, or told at both of its own names.
 fn follow_or_go_back(
     (from, to): (&Path, &Path),
     transfer: Transfer,
@@ -258,7 +260,9 @@ fn follow_or_go_back(
     use crate::files::file_io::{
         KnownAs, fingerprint_or_error, is_still_the_file, may_have_been_done, put_file_back,
     };
-    use crate::files::transfer_plan::{SidecarAfter, SidecarFailed, StepFailed, WayBack};
+    use crate::files::transfer_plan::{
+        FollowedAfter, SidecarAfter, SidecarFailed, StepFailed, WayBack, after_way_back_failed,
+    };
     // The file is looked at before its sidecars follow, which may take a while, so that only
     // this file goes back, not one that another program put at `to` meanwhile. A look that
     // failed tells nothing, and the file stays.
@@ -292,15 +296,35 @@ fn follow_or_go_back(
     {
         log.note_last_step_failed(Direction::Back, error);
     }
+    // A sidecar that followed and whose way back may have been done is finished beside the
+    // photo, as one that could not follow is.
     let mut not_back = Vec::new();
-    if recovery.followed_go_back {
+    if recovery.followed == FollowedAfter::GoBack {
         for (side, at, went) in not.followed.iter().rev() {
-            let sidecar = Checked::sidecar_found(at);
-            if let Err(e) = put_file_back(side, sidecar, *went) {
-                not_back.push((side.as_path(), at.path(), std::io::Error::from(e)));
-            }
+            let Err(e) = put_file_back(side, Checked::sidecar_found(at), *went) else {
+                continue;
+            };
+            let e = std::io::Error::from(e);
+            let failed = StepFailed::judged(may_have_been_done(&e, at.path()));
+            let is_beside = match after_way_back_failed(*went, failed) {
+                SidecarAfter::Stays { is_beside } => is_beside,
+                SidecarAfter::FinishedToward(_) => {
+                    let finished = journal::finish_step(Checked::sidecar_found(at), side, pending);
+                    finished == crate::files::file_io::StepLeft::AtNewName
+                }
+            };
+            not_back.push((side.as_path(), at.path(), e, failed, is_beside));
         }
     }
+    let not_back: Vec<SidecarFailed> = (not_back.iter())
+        .map(|(side, at, error, failed, is_beside)| SidecarFailed {
+            side,
+            at,
+            error,
+            failed: *failed,
+            is_beside: *is_beside,
+        })
+        .collect();
     // Each sidecar is put beside the file, also after one that could not be.
     let failed: Vec<SidecarFailed> = (not.failed.iter().zip(judged).zip(&recovery.failed))
         .map(|(((side, at, error), failed), after)| SidecarFailed {
@@ -316,15 +340,19 @@ fn follow_or_go_back(
             },
         })
         .collect();
-    let left_behind = match recovery.followed_go_back {
-        true => Vec::new(),
-        false => not.left_behind.iter().map(|l| l.told()).collect(),
+    let left_behind = match recovery.followed {
+        FollowedAfter::GoBack => Vec::new(),
+        FollowedAfter::StayWithThePhoto | FollowedAfter::StayAndAreTold => {
+            not.left_behind.iter().map(|l| l.told()).collect()
+        }
     };
+    let followed: Vec<(&Path, &Path)> = (not.followed.iter())
+        .map(|(side, at, _)| (side.as_path(), at.path()))
+        .collect();
     let told = crate::files::transfer_plan::told_after_failure(
         (from, to, transfer),
         way_back,
-        &not_back,
-        &failed,
+        (&not_back, &failed, &followed),
         left_behind,
     );
     Err((recovery.file_is, told))

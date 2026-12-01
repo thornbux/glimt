@@ -193,8 +193,8 @@ pub(crate) enum WayBack<'a> {
 pub(crate) struct Recovery {
     /// Where the photo counts as being, for its marks and its Undo.
     pub(crate) file_is: FileIs,
-    /// Whether the sidecars that followed the photo go back to it, last first.
-    pub(crate) followed_go_back: bool,
+    /// What is done with the sidecars that followed the photo.
+    pub(crate) followed: FollowedAfter,
     /// Whether the log notes that the way back failed, so that it stays for the next start,
     /// which finds where the photo is.
     pub(crate) notes_the_way_back_failed: bool,
@@ -213,14 +213,28 @@ pub(crate) enum SidecarAfter {
     FinishedToward(FileIs),
 }
 
-/// A sidecar that could not follow its photo, as `told_after_failure` tells it: the name where
-/// it stays, the new name where it could not be put, the error, and how its step ended.
+/// What is done with the sidecars that followed a photo, once the photo's way back went as it
+/// went, after another of its sidecars could not follow it (`after_failure`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum FollowedAfter {
+    /// They go back with the photo, last first.
+    GoBack,
+    /// They stay at their new names, with the photo, which surely did not go back.
+    StayWithThePhoto,
+    /// They stay at their new names, as the photo may be at either of its names, and each is
+    /// told with both of the photo's names.
+    StayAndAreTold,
+}
+
+/// A sidecar that could not follow its photo, or that followed it and could not go back with it,
+/// as `told_after_failure` tells it: its old name, its new name, the error of the step that
+/// failed, and how that step ended.
 pub(crate) struct SidecarFailed<'a> {
     pub(crate) side: &'a Path,
     pub(crate) at: &'a Path,
     pub(crate) error: &'a std::io::Error,
     pub(crate) failed: StepFailed,
-    /// Whether it is beside its photo once the recovery was done.
+    /// Whether it is surely beside its photo once the recovery was done.
     pub(crate) is_beside: bool,
 }
 
@@ -304,7 +318,9 @@ pub(crate) fn after_sidecar_step_failed(
 /// the log keeps the log for the next start, which finds where it is. Its sidecars stay where
 /// their steps left them, as neither name is surely the photo's, and are told with both of the
 /// photo's names. Before, they were finished toward its new name, so that a photo back at its
-/// old name could end apart from its sidecar, without a word.
+/// old name could end apart from its sidecar, without a word. The sidecars that followed go back
+/// with a photo that went back, stay with one that surely did not, and stay at their new names,
+/// told, beside one whose way back may have been done. Before, those were told nowhere.
 pub(crate) fn after_failure(
     transfer: Transfer,
     way_back: WayBack,
@@ -327,26 +343,45 @@ pub(crate) fn after_failure(
             (Transfer::Copy, _, _) | (_, _, None) => SidecarAfter::Stays { is_beside: went },
         })
         .collect();
+    let followed = match way_back {
+        WayBack::Went => FollowedAfter::GoBack,
+        WayBack::Refused(_) => FollowedAfter::StayWithThePhoto,
+        WayBack::MayHaveBeenDone(_) => FollowedAfter::StayAndAreTold,
+    };
     Recovery {
         file_is,
-        followed_go_back: went,
+        followed,
         notes_the_way_back_failed: !went,
         failed,
     }
 }
 
+/// Returns what is done with a sidecar that followed its photo, copied or moved as `went` says,
+/// when its way back with the photo failed as `failed` says. A move that may have been done may
+/// have left it under both names or at its old one, so it is finished toward its old name,
+/// beside the photo, which went back, as a sidecar that could not follow is. Before, it was told
+/// as being at its new name, where it may not be. Any other stays where its step left it, at its
+/// new name.
+pub(crate) fn after_way_back_failed(went: Transfer, failed: StepFailed) -> SidecarAfter {
+    match (went, failed) {
+        (Transfer::Move, StepFailed::MayHaveBeenDone) => SidecarAfter::FinishedToward(FileIs::Back),
+        _ => SidecarAfter::Stays { is_beside: false },
+    }
+}
+
 /// Returns the texts that tell where the photo `file`, copied or moved (`transfer`) to `to`, and
 /// its sidecars are after the recovery of `after_failure`, its way back gone as `way_back` says.
-/// `not_back` is each sidecar that followed and could not be taken back with the error,
-/// `failed` each sidecar that could not follow, and `left_behind` the texts of the sidecars that
-/// were copied or left as links and stay at their old names too. The window shows the first
+/// `not_back` is each sidecar that followed and could not be taken back, `failed` each sidecar
+/// that could not follow, `followed` each that followed, by its old and new name, and
+/// `left_behind` the texts of the sidecars that were copied or left as links and stay at their
+/// old names too. Every name that may hold a sidecar apart from its photo is told, and when the
+/// photo's way back may have been done, both of the photo's names too. The window shows the first
 /// text, so a sidecar apart from its photo comes first, and the photo is then not said to be
 /// with its sidecar.
 pub(crate) fn told_after_failure(
     (file, to, transfer): (&Path, &Path, Transfer),
     way_back: WayBack,
-    not_back: &[(&Path, &Path, std::io::Error)],
-    failed: &[SidecarFailed],
+    (not_back, failed, followed): (&[SidecarFailed], &[SidecarFailed], &[(&Path, &Path)]),
     left_behind: Vec<ShownText>,
 ) -> Vec<ShownText> {
     let file_name = escaped_name(file);
@@ -355,6 +390,21 @@ pub(crate) fn told_after_failure(
         WayBack::Refused(error) | WayBack::MayHaveBeenDone(error) => error,
     };
     let to = escaped_name(to);
+    // A sidecar that followed a photo whose way back may have been done stays at its new name,
+    // and the photo may be at either of its names.
+    let followed = (followed.iter()).filter(|_| matches!(way_back, WayBack::MayHaveBeenDone(_)));
+    let followed: Vec<ShownText> = followed
+        .map(|(side, at)| {
+            tf!(
+                "{side} followed {file} to {at}, but whether {file} went back is not known ({error}), so the file may be at {file} or at {to}, and this sidecar is at {at}; check both names",
+                side = escaped_name(side),
+                file = file_name,
+                at = escaped_name(at),
+                error,
+                to
+            )
+        })
+        .collect();
     (failed.iter().filter(|f| !f.is_beside))
         .map(|f| {
             // A move that may have been done and could not be finished may have left the
@@ -401,6 +451,7 @@ pub(crate) fn told_after_failure(
                 ),
             }
         })
+        .chain(followed)
         .chain(left_behind)
         .collect()
 }
@@ -408,36 +459,45 @@ pub(crate) fn told_after_failure(
 /// Returns the texts that tell where the sidecars of the photo `file_name` are, once it went
 /// back after one of them could not follow it: each sidecar that followed and could not be taken
 /// back (`not_back`), and each that could not follow (`failed`). Only when every sidecar is
-/// beside the photo is the photo said to be with its sidecar.
+/// beside the photo is the photo said to be with its sidecar. A sidecar whose step may have been
+/// done and that is not surely beside the photo now may be at either of its names, and is told
+/// at both. Before, it was told at its new name alone.
 fn told_after_going_back(
     file_name: &ShownText,
-    not_back: &[(&Path, &Path, std::io::Error)],
+    not_back: &[SidecarFailed],
     failed: &[SidecarFailed],
 ) -> Vec<ShownText> {
-    let mut told: Vec<ShownText> = (not_back.iter())
-        .map(|(side, at, e)| {
-            let (side, at) = (escaped_name(side), escaped_name(at));
-            tf!(
+    let in_doubt = |f: &SidecarFailed| {
+        tf!(
+            "{file} went back, but where its sidecar is is not known ({e}): it may be at {side} or at {at}, or at neither; check both names",
+            file = file_name,
+            e = f.error,
+            side = escaped_name(f.side),
+            at = escaped_name(f.at)
+        )
+    };
+    let mut told: Vec<ShownText> = (not_back.iter().filter(|f| !f.is_beside))
+        .map(|f| match f.failed {
+            StepFailed::MayHaveBeenDone => in_doubt(f),
+            StepFailed::SurelyNot => tf!(
                 "{file} went back, but its sidecar {side} could not ({e}), so the sidecar is at {at}",
                 file = file_name,
-                side,
-                e,
-                at
-            )
+                side = escaped_name(f.side),
+                e = f.error,
+                at = escaped_name(f.at)
+            ),
         })
         .collect();
     let is_whole = told.is_empty() && failed.iter().all(|f| f.is_beside);
-    told.extend(failed.iter().map(|f| {
-        let side = escaped_name(f.at);
-        match is_whole {
-            true => tf!(
-                "{side}: {e}, so {file} stays where it was, with its sidecar",
-                side,
-                e = f.error,
-                file = file_name
-            ),
-            false => tf!("{name}: {e}", name = side, e = f.error),
-        }
+    told.extend(failed.iter().map(|f| match (is_whole, f.is_beside) {
+        (true, _) => tf!(
+            "{side}: {e}, so {file} stays where it was, with its sidecar",
+            side = escaped_name(f.at),
+            e = f.error,
+            file = file_name
+        ),
+        (false, true) => tf!("{name}: {e}", name = escaped_name(f.at), e = f.error),
+        (false, false) => in_doubt(f),
     }));
     told
 }
@@ -561,70 +621,179 @@ mod tests {
         for (transfer, way_back, failed, file_is, after) in rows {
             let recovery = after_failure(transfer, way_back, failed);
             let went = matches!(way_back, WayBack::Went);
+            let followed = match way_back {
+                WayBack::Went => FollowedAfter::GoBack,
+                WayBack::Refused(_) => FollowedAfter::StayWithThePhoto,
+                WayBack::MayHaveBeenDone(_) => FollowedAfter::StayAndAreTold,
+            };
             let expected = Recovery {
                 file_is,
-                followed_go_back: went,
+                followed,
                 notes_the_way_back_failed: !went,
                 failed: after,
             };
             assert_eq!(recovery, expected, "{transfer:?} {way_back:?} {failed:?}");
         }
+        // A sidecar that followed and whose way back may have been done is finished beside the
+        // photo, when it was moved. Any other stays at its new name.
+        assert_eq!(
+            after_way_back_failed(Move, MayHaveBeenDone),
+            FinishedToward(Back)
+        );
+        for (went, failed) in [
+            (Move, SurelyNot),
+            (Copy, SurelyNot),
+            (Copy, MayHaveBeenDone),
+        ] {
+            assert_eq!(
+                after_way_back_failed(went, failed),
+                stays(false),
+                "{went:?}"
+            );
+        }
     }
 
     /// The contract on values of a photo whose sidecar could not follow: once the recovery is
-    /// done, every sidecar that could not follow is beside the photo, or a text names it. A photo
-    /// that went back with all its sidecars is said to be with its sidecar. One that surely did
-    /// not go back counts as at its new name, and the log keeps its way back. One whose way back
-    /// may have been done may be at either name: it counts as back, the log keeps its way back,
-    /// no sidecar of it is finished toward one of the names, and its text names both of its names
-    /// and each name the sidecar may be at. Each finished step is tried both ways, as one that
-    /// reached the name beside the photo and one that did not.
+    /// done, every sidecar of the photo, one that could not follow and one that followed, is
+    /// surely beside the photo, or a text names every name it may be at, and both of the photo's
+    /// names when the photo's own place is not known. Where the photo and each sidecar are is
+    /// worked out here from what happened (how the way back and each step went, and whether a
+    /// finished step reached its name), not taken from what the plan says of them. A photo that
+    /// went back with all its sidecars is said to be with its sidecar. One that surely did not go
+    /// back counts as at its new name, and the log keeps its way back. One whose way back may
+    /// have been done counts as back, and the log keeps its way back, and no sidecar of it is
+    /// finished toward one of its names. Before, a sidecar that followed was told nowhere when
+    /// the photo's way back may have been done, and one whose own way back may have been done
+    /// was told at its new name alone, as was one that could not follow and whose step could not
+    /// be finished beside the photo that went back.
     /// Risk: a sidecar left apart from its photo without a word, also when the photo's own place
     /// is not known.
     #[test]
     fn after_a_failure_each_sidecar_is_beside_its_photo_or_told() {
+        /// A name of the photo or of a sidecar: its old one or its new one.
+        #[derive(Clone, Copy, Debug, PartialEq)]
+        enum Name {
+            Old,
+            New,
+        }
+        let name_of = |file_is: FileIs| match file_is {
+            Back => Name::Old,
+            AtNewName => Name::New,
+        };
         let (file, to) = (Path::new("/o/a.jpg"), Path::new("/n/a.jpg"));
         let (side, at) = (Path::new("/o/s.xmp"), Path::new("/n/s.xmp"));
+        let (followed_side, followed_at) = (Path::new("/o/f.xmp"), Path::new("/n/f.xmp"));
         let error = std::io::Error::from(std::io::ErrorKind::PermissionDenied);
-        let kinds = [SurelyNot, MayHaveBeenDone];
-        let cases = kinds.iter().flat_map(|f| [(*f, true), (*f, false)]);
         let names = |text: &ShownText, path: &Path| text.contains(&*escaped_name(path));
         let way_backs = [
             WayBack::Went,
             WayBack::Refused(&error),
             WayBack::MayHaveBeenDone(&error),
         ];
+        // How the way back of the sidecar that followed went: `None` when it went.
+        let followed_ways = [None, Some(SurelyNot), Some(MayHaveBeenDone)];
         let rows = [Move, Copy]
             .into_iter()
             .flat_map(|t| way_backs.map(|w| (t, w)));
         for (transfer, way_back) in rows {
-            for (failed, finished) in cases.clone() {
+            let photo = match way_back {
+                WayBack::Went => Some(Name::Old),
+                WayBack::Refused(_) => Some(Name::New),
+                WayBack::MayHaveBeenDone(_) => None,
+            };
+            let ways = [SurelyNot, MayHaveBeenDone].into_iter();
+            let ways = ways.flat_map(|f| followed_ways.map(|w| (f, w)));
+            for ((failed, followed_way), finished) in ways.flat_map(|w| [(w, true), (w, false)]) {
                 let recovery = after_failure(transfer, way_back, &[failed]);
-                let is_beside = match recovery.failed[..] {
-                    [SidecarAfter::Stays { is_beside }] => is_beside,
+                // Where a step that is finished toward a name leaves its sidecar.
+                let finish = |toward: FileIs| match finished {
+                    true => vec![name_of(toward)],
+                    false => vec![Name::Old, Name::New],
+                };
+                // The sidecar that could not follow: a move that may have been done may have
+                // left it at either name, and the recovery may finish it.
+                let failed_at = match (transfer, failed) {
+                    (Move, MayHaveBeenDone) => vec![Name::Old, Name::New],
+                    _ => vec![Name::Old],
+                };
+                let (failed_at, failed_is_beside) = match recovery.failed[..] {
+                    [SidecarAfter::Stays { is_beside }] => (failed_at, is_beside),
                     [SidecarAfter::FinishedToward(toward)] => {
                         assert_eq!(toward, recovery.file_is, "{way_back:?} {recovery:?}");
-                        finished
+                        (finish(toward), finished)
                     }
                     _ => panic!("{recovery:?}"),
+                };
+                // The sidecar that followed is at its new name, and goes back with the photo.
+                let goes_back = recovery.followed == FollowedAfter::GoBack;
+                let (followed_at_names, not_back) = match (goes_back, followed_way) {
+                    (false, _) => (vec![Name::New], None),
+                    (true, None) => (vec![Name::Old], None),
+                    // A move back that may have been done may have left it at either name.
+                    (true, Some(how)) => {
+                        let at_names = match (transfer, how) {
+                            (Move, MayHaveBeenDone) => vec![Name::Old, Name::New],
+                            _ => vec![Name::New],
+                        };
+                        match after_way_back_failed(transfer, how) {
+                            SidecarAfter::Stays { is_beside } => (at_names, Some((how, is_beside))),
+                            SidecarAfter::FinishedToward(toward) => {
+                                (finish(toward), Some((how, finished)))
+                            }
+                        }
+                    }
                 };
                 let seen = SidecarFailed {
                     side,
                     at,
                     error: &error,
                     failed,
-                    is_beside,
+                    is_beside: failed_is_beside,
                 };
+                let not_back: Vec<SidecarFailed> = (not_back.into_iter())
+                    .map(|(how, is_beside)| SidecarFailed {
+                        side: followed_side,
+                        at: followed_at,
+                        error: &error,
+                        failed: how,
+                        is_beside,
+                    })
+                    .collect();
                 let how = (file, to, transfer);
-                let told = told_after_failure(how, way_back, &[], &[seen], Vec::new());
-                let row = format!("{transfer:?} {way_back:?} {failed:?} {finished}: {told:?}");
-                let is_told = told.iter().any(|t| names(t, side) || names(t, at));
-                assert!(is_beside || is_told, "{row}");
+                let lists = (
+                    &not_back[..],
+                    &[seen][..],
+                    &[(followed_side, followed_at)][..],
+                );
+                let told = told_after_failure(how, way_back, lists, Vec::new());
+                let row = format!(
+                    "{transfer:?} {way_back:?} {failed:?} {followed_way:?} {finished}: {told:?}"
+                );
+                // Each sidecar is surely beside the photo, or a text names every name it may
+                // be at, and both of the photo's names when its place is not known.
+                let is_beside = |at_names: &[Name]| photo.is_some_and(|p| at_names == [p]);
+                let sidecars = [
+                    (&failed_at, side, at),
+                    (&followed_at_names, followed_side, followed_at),
+                ];
+                for (at_names, old, new) in sidecars {
+                    let path = |n: &Name| match n {
+                        Name::Old => old,
+                        Name::New => new,
+                    };
+                    let mut places: Vec<&Path> = at_names.iter().map(path).collect();
+                    if photo.is_none() {
+                        places.extend([file, to]);
+                    }
+                    let is_told = told.iter().any(|t| places.iter().all(|p| names(t, p)));
+                    assert!(is_beside(at_names) || is_told, "{at_names:?} {row}");
+                }
                 match way_back {
                     WayBack::Went => {
                         assert_eq!(recovery.file_is, Back, "{row}");
                         let whole = told.iter().all(|t| t.contains("with its sidecar"));
-                        assert_eq!(whole, is_beside, "{row}");
+                        let all_beside = is_beside(&failed_at) && is_beside(&followed_at_names);
+                        assert_eq!(whole, all_beside, "{row}");
                     }
                     WayBack::Refused(_) => {
                         assert_eq!(recovery.file_is, AtNewName, "{row}");
@@ -633,12 +802,6 @@ mod tests {
                     WayBack::MayHaveBeenDone(_) => {
                         assert_eq!(recovery.file_is, Back, "{row}");
                         assert!(recovery.notes_the_way_back_failed, "{row}");
-                        let places: &[&Path] = match (transfer, failed) {
-                            (Move, MayHaveBeenDone) => &[file, to, side, at],
-                            _ => &[file, to, side],
-                        };
-                        let is_named = |t: &ShownText| places.iter().all(|p| names(t, p));
-                        assert!(told.len() == 1 && is_named(&told[0]), "{row}");
                     }
                 }
             }

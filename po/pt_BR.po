@@ -4299,3 +4299,13 @@ msgstr "{name}: imagem grande demais"
 #, fuzzy
 msgid "drawing the SVG did not end in time"
 msgstr "o desenho do SVG não terminou a tempo"
+
+#: src/files/transfer_plan.rs
+#, fuzzy
+msgid "{file} went back, but where its sidecar is is not known ({e}): it may be at {side} or at {at}, or at neither; check both names"
+msgstr "{file} voltou, mas não se sabe onde está seu arquivo XMP associado ({e}): ele pode estar em {side} ou em {at}, ou em nenhum dos dois; verifique os dois nomes"
+
+#: src/files/transfer_plan.rs
+#, fuzzy
+msgid "{side} followed {file} to {at}, but whether {file} went back is not known ({error}), so the file may be at {file} or at {to}, and this sidecar is at {at}; check both names"
+msgstr "{side} acompanhou {file} até {at}, mas não se sabe se {file} voltou ({error}), então o arquivo pode estar em {file} ou em {to}, e este arquivo XMP associado está em {at}; verifique os dois nomes"
