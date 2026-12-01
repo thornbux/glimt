@@ -56,16 +56,19 @@ for Linux in Rust/egui, inspired by Geeqie. Read this before changing anything.
 - **Little memory.** Decode to screen size; full resolution only when zoomed. Preloading has a
   fixed budget (N images on each side). Measure RssAnon before and after changes that touch
   decoding or caches.
-- **The limits a release is held to.** The rule is 1.5 times the last release: the release
-  tests fail when, in a folder of 500,000 files, the first image takes more than 1.5 times the
-  last release's time or RssAnon is more than 1.5 times the last release's, or when sorting
-  3,000 JPEGs by EXIF date takes more than 1.5 times the last release's time. Each is the best
-  of two runs of each version, with a slack of 100 ms or 20 MB (`within` in `tests.sh`;
-  docs/RELEASING.md says how). They also fail when the median frame takes more than 10 ms of
-  the window thread's processor time with all 500,000 files selected. The maintainer sets these
-  numbers, and an agent does not change them. The other timings and
-  memory figures in the release tests (`note` lines) are only printed, to compare: they stop
-  nothing.
+- **The limits a release is held to.** The rule is 1.5 times the last release, and 1.5 times a
+  fixed reference, Glimt 0.110.0 (`reference` in `tools/release-tests/run.sh`), so that
+  slowdowns that each stay within 1.5 times the release before cannot add up past it: the
+  release tests fail when, in a folder of 500,000 files, the first image takes more than 1.5
+  times the last release's time or the reference's, or RssAnon is more than 1.5 times the last
+  release's or the reference's, or when sorting 3,000 JPEGs by EXIF date takes more than 1.5
+  times the last release's time or the reference's. Each is the best of two runs of each
+  version, with a slack of 100 ms or 20 MB (`within` in `tests.sh`; docs/RELEASING.md says how),
+  and every version runs on the same machine in the same run. They also fail when the median
+  frame takes more than 10 ms of the window thread's processor time with all 500,000 files
+  selected. The maintainer sets these numbers, and an agent does not change them. The other
+  timings and memory figures in the release tests (`note` lines) are only printed, to compare:
+  they stop nothing.
 - **Simplest thing that works.** No dependency, abstraction, config option or file before it is
   needed. Prefer the standard library, then crates already in `Cargo.toml`, then a few lines of
   code. Heavy formats go through external programs (ffmpeg) rather than linking codecs.

@@ -1,7 +1,7 @@
 #!/bin/sh
-# Release tests: builds this checkout (or NEW) and the last release (or OLD) with every feature
-# in Docker, and runs tests.sh against them under a virtual X display. Prints PASS or FAIL for
-# each check and the timings of both; screenshots go to the work folder's out/.
+# Release tests: builds this checkout (or NEW), the last release (or OLD) and the fixed reference
+# (below) with every feature in Docker, and runs tests.sh against them under a virtual X display.
+# Prints PASS or FAIL for each check and the timings; screenshots go to the work folder's out/.
 #
 #   tools/release-tests/run.sh [NEW] [OLD]      NEW: a git ref, default HEAD
 #                                               OLD: a git ref, default the tag before NEW
@@ -17,7 +17,7 @@
 #
 # The work folder is under $HOME, as Docker on macOS (colima) only shares the home folder.
 # The volumes glimt-target and glimt-cargo keep the builds and crates between runs, and the
-# build of each OLD by its commit, as a release never changes. The real
+# builds of OLD and of the reference by their commits, as a release never changes. The real
 # files of samples.txt are downloaded once to ~/.cache/glimt-samples.
 set -e
 cd "$(git rev-parse --show-toplevel)"
@@ -48,11 +48,16 @@ if [ -n "$free" ] && [ "$free" -lt 25 ]; then
 fi
 new=${1:-HEAD}
 old=${2:-$(git describe --tags --abbrev=0 "$new^")}
+# The fixed reference, the maintainer's choice: the timings and memory are held to 1.5 times
+# its numbers too, so that slowdowns that each stay within 1.5 times the release before cannot
+# add up past it.
+reference=v0.110.0
 work=${XDG_CACHE_HOME:-$HOME/.cache}/glimt-release-tests
 rm -rf "$work"
-mkdir -p "$work/new" "$work/old" "$work/out"
+mkdir -p "$work/new" "$work/old" "$work/ref" "$work/out"
 git archive "$new" | tar -xm -C "$work/new"
 git archive "$old" | tar -xm -C "$work/old"
+git archive "$reference" | tar -xm -C "$work/ref"
 # The tests of NEW as committed, not the working tree's, so a run checks that commit only.
 cp "$work/new/tools/release-tests/tests.sh" "$work/new/tools/release-tests/samples.txt" "$work/"
 # The seconds each section took in an earlier run, by which the sections are shared out.
@@ -70,7 +75,7 @@ grep -v '^#' "$work/samples.txt" | while read -r name sha url; do
         echo "could not download $name (or its sha256 differs)"
     fi
 done
-echo "new: $(git rev-parse --short "$new") ($new), old: $old, work: $work"
+echo "new: $(git rev-parse --short "$new") ($new), old: $old, reference: $reference, work: $work"
 # Each part keeps about two processors busy (Glimt drawing without a GPU, X, the script) and
 # needs about 2.5 GB: as many as Docker has room for, so a small laptop runs them one at a time.
 cpus=$(docker info --format '{{.NCPU}}')
@@ -153,6 +158,7 @@ if ! docker image inspect $tools >/dev/null 2>&1; then
 fi
 status=0
 docker run --name glimt-release-tests-$$ -e STEP=prepare -e OLD_COMMIT="$(git rev-parse "$old^{commit}")" \
+    -e REF_COMMIT="$(git rev-parse "$reference^{commit}")" \
     -v "$work:/t" -v glimt-target:/work-target -v glimt-cargo:/usr/local/cargo/registry \
     $tools bash /t/tests.sh || status=$?
 docker commit glimt-release-tests-$$ $image >/dev/null || status=1

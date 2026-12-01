@@ -26,9 +26,10 @@ folder() { printf '%s-%s' "$(basename "$1")" "$(printf %s "$1" | cksum | cut -d'
 name=$(folder "$here")
 # Each checkout's build folder stays in glimt-target when its worktree is removed, 1.5 to 4.5 GB
 # each, until the disk is full. --clean keeps those of the worktrees git still knows and
-# run.sh's own (the two builds and the last release's binaries), and removes the rest. A clone
-# of the repository elsewhere is not in this list, so its folder goes and is built again.
-# A checkout's first check does the same (below), so new worktrees do not fill it between runs.
+# run.sh's own (the two builds, and the binaries of the last release and of the fixed
+# reference), and removes the rest. A clone of the repository elsewhere is not in this list, so
+# its folder goes and is built again. A checkout's first check does the same (below), so new
+# worktrees do not fill it between runs.
 kept() {
     local trees tree keep="release-tests-new release-tests-old old-builds"
     trees=$(git worktree list --porcelain) || return 1

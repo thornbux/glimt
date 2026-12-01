@@ -36,25 +36,36 @@ if [ "$(id -u)" = 0 ]; then
     # The end of the tools' block, which run.sh's key of the tools image ends at.
     if [ "$STEP" = tools ]; then touch /opt/tools-installed; exit 0; fi
     # tools/screenshots/run.sh (SHOTS=1) needs only this version.
-    for v in new $([ -z "$SHOTS" ] && echo old); do
-        # The last release built once: kept by its commit, which never changes.
-        kept=/work-target/old-builds/$OLD_COMMIT
-        if [ $v = old ] && [ -n "$OLD_COMMIT" ] && [ -x $kept ]; then
-            echo "-- old: the build kept from an earlier run"
-            cp $kept /opt/glimt-old
+    # ref is the fixed reference of the timings (run.sh's reference).
+    for v in new $([ -z "$SHOTS" ] && echo old ref); do
+        # The last release and the reference built once: kept by their commits, which never
+        # change. The reference is built in the last release's build folder, which holds most of
+        # its crates already, as it is built only once.
+        case $v in
+            new) commit= target=new ;;
+            old) commit=$OLD_COMMIT target=old ;;
+            ref) commit=$REF_COMMIT target=old ;;
+        esac
+        kept=/work-target/old-builds/$commit
+        if [ -n "$commit" ] && [ -x $kept ]; then
+            echo "-- $v: the build kept from an earlier run"
+            cp $kept /opt/glimt-$v
             continue
         fi
         echo "-- building $v"
-        # With the click hook of the tests. Only the last release may be from before it had one:
+        # With the click hook of the tests. Only an older release may be from before it had one:
         # NEW without it would turn every click by text into a failure, so its errors are shown.
-        (cd /t/$v && export CARGO_TARGET_DIR=/work-target/release-tests-$v \
+        (cd /t/$v && export CARGO_TARGET_DIR=/work-target/release-tests-$target \
             && if [ $v = new ]; then cargo build -q --release --locked --features full,test-hooks
                else cargo build -q --release --locked --features full,test-hooks 2>/dev/null \
                    || cargo build -q --release --locked --features full; fi) || exit 1
-        cp /work-target/release-tests-$v/release/glimt /opt/glimt-$v
-        if [ $v = old ] && [ -n "$OLD_COMMIT" ]; then
-            # Only the latest: a release a run is past is not needed again.
-            rm -rf /work-target/old-builds && mkdir /work-target/old-builds && cp /opt/glimt-old $kept
+        cp /work-target/release-tests-$target/release/glimt /opt/glimt-$v
+        if [ -n "$commit" ]; then
+            # Only the last release's and the reference's: a release a run is past is not
+            # needed again.
+            mkdir -p /work-target/old-builds
+            find /work-target/old-builds -type f ! -name "$OLD_COMMIT" ! -name "$REF_COMMIT" -delete
+            cp /opt/glimt-$v $kept
         fi
     done
     [ "$STEP" = prepare ] && exit 0
@@ -7614,7 +7625,9 @@ for s in range(10):
     if s: shutil.copy('/tmp/big-0.jpg', src)
     for i in range(s, 500000, 10):
         os.link(src, f'$big/{i}.jpg')"
-    for run in 1 2; do for v in new old; do
+    # Each run of each version, and of the fixed reference (ref), in turn with the others.
+    note "the reference: $(/opt/glimt-ref --version)"
+    for run in 1 2; do for v in new old ref; do
         as_version $v
         config thumbnails=false
         start $big
@@ -7629,6 +7642,9 @@ for s in range(10):
     expect "first image within 1.5 times the last release's time" \
         "$(within $big_ms_new $big_ms_old 100)" yes
     expect "memory within 1.5 times the last release's" "$(within $big_mb_new $big_mb_old 20)" yes
+    expect "first image within 1.5 times the reference's time" \
+        "$(within $big_ms_new $big_ms_ref 100)" yes
+    expect "memory within 1.5 times the reference's" "$(within $big_mb_new $big_mb_ref 20)" yes
 
     # A saved file list shows the first image at once while the folder is read again: the time
     # to the first image with the list that the run before saved, against the time without one,
@@ -7704,7 +7720,7 @@ for s in range(10):
     exiftool -q -q -overwrite_original \
         '-DateTimeOriginal<${FileName;s/\.jpg//;$_=sprintf("2020:01:01 %02d:%02d:%02d",$_/3600,$_/60%60,$_%60)}' $e
     cat $e/* >/dev/null   # read once, so the first run is not timing the disk
-    for run in 1 2; do for v in new old; do
+    for run in 1 2; do for v in new old ref; do
         as_version $v
         config sort=exif_original thumbnails=false
         start $e
@@ -7715,6 +7731,7 @@ for s in range(10):
     done; done
     as_version new
     expect "sorted within 1.5 times the last release's time" "$(within $exif_ms_new $exif_ms_old 100)" yes
+    expect "sorted within 1.5 times the reference's time" "$(within $exif_ms_new $exif_ms_ref 100)" yes
     rm -rf $e   # 3 GB
 fi
 
