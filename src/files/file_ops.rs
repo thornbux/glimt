@@ -6,12 +6,13 @@
 use crate::files::external;
 use crate::files::file_io::{
     Checked, FileFingerprint, ListedFile, PendingSync, PickedFiles, PickedFingerprints,
-    StandsAlone, StepError, Transfer, done_after_all, fingerprint, is_surely_gone, put_file,
+    StandsAlone, StepError, Transfer, done_after_all, fingerprint, is_surely_gone,
     put_file_until_stopped, rename_never_over, same_fingerprint,
 };
 use crate::files::job_log::Direction;
 use crate::files::transfer_plan::{
-    FileIs, Leaving, is_another_of_its_stem_to_come, raw_files_by_stem,
+    FileIs, InTheUndo, Leaving, PhotoOutcome, Stayed, is_another_of_its_stem_to_come,
+    raw_files_by_stem,
 };
 use crate::files::trash::{TrashMove, restore, restore_noting, trash_dirs};
 use crate::images::decode::catch_panic_as_error;
@@ -293,6 +294,15 @@ type SavedFile = (PathBuf, Result<(), Failure>);
 
 /// A file with the fingerprint it had when it was picked.
 type PickedAs = (PathBuf, FileFingerprint);
+
+/// The fingerprints by which a photo is told apart from another file at its name right before
+/// its step (`put_photos`): those taken when the user picked the photos, for a Move or a Copy,
+/// or the one each photo had at the move that the Undo of a Move takes back, in their order.
+#[derive(Clone, Copy)]
+enum Fingerprints<'a> {
+    Picked(&'a PickedFingerprints),
+    AtTheMove(&'a [FileFingerprint]),
+}
 
 /// What Edit → Undo puts back. It is the last files or folder moved to the trash, the last
 /// files moved, or the last files renamed, each `(from, to, fingerprint)`. The fingerprint
@@ -3381,7 +3391,7 @@ pub(crate) fn put_back(all: &mut Vec<PathBuf>, removed: &[(usize, PathBuf)]) {
 
 /// Returns the text that tells of a file that broke the work on it (a panic caught), whose
 /// change may be half done.
-fn broke_here() -> ShownText {
+pub(crate) fn broke_here() -> ShownText {
     tr("A change could not be saved, because Glimt met an error while writing it")
 }
 
@@ -4671,36 +4681,92 @@ fn names_frames_are_saved_at(
 }
 
 /// Copies or moves `paths` into the folder `dest` for `transfer`, each with its sidecars, until
-/// `job` is stopped. A Move with its log, `move_log`, writes each file down in the log before
-/// it goes. A file that is no longer the one `picked` is left where it is. Returns the errors to
-/// tell and the files put there, `(from, to)`.
+/// `job` is stopped (`put_photos`). A Move with its log, `move_log`, writes each file down in the
+/// log before it goes. A file that is no longer the one `picked` is left where it is. Returns the
+/// errors to tell and the files put there, `(from, to)`.
 fn put_files(
     paths: &[PathBuf],
     (picked, dest): (&PickedFingerprints, &Path),
-    (transfer, mut move_log): (Transfer, Option<&mut journal::MoveLog>),
+    (transfer, move_log): (Transfer, Option<&mut journal::MoveLog>),
     job: &Job,
 ) -> (Vec<ShownText>, Vec<(PathBuf, PathBuf)>) {
+    let to = paths.iter().map(|path| name_put_in(dest, path)).collect();
+    let how = (transfer, move_log);
+    let (outcomes, synced) = put_photos((paths, to), Fingerprints::Picked(picked), how, Some(job));
     let (mut errors, mut put) = (Vec::new(), Vec::new());
+    for (path, (target, outcome)) in paths.iter().zip(outcomes) {
+        let is_put = outcome.is_put(transfer);
+        errors.extend(outcome.told(path, &target));
+        if is_put {
+            put.push((path.clone(), target));
+        }
+    }
+    errors.extend(synced);
+    (errors, put)
+}
+
+/// Moves the files of an Undo of a move back to where they came from, each with its sidecar
+/// (`put_photos`). A file whose place another file has taken since the move is left where it
+/// is, and so is one that cannot go back. Returns the pairs moved back, `(now, before)`, the
+/// files left to be undone again (a name taken, a share that did not answer), and the errors to
+/// tell. A file that another file has replaced is not among those left, as no later Undo can
+/// take it back. Each file is written down in `move_log` before it goes back, as a Move writes
+/// its files, so that the marks and collections of the files moved back before a kill follow
+/// them at the next start.
+fn move_back(pairs: Vec<Moved>, move_log: Option<&mut journal::MoveLog>) -> MovedBack {
+    let (before, (now, at_move)): (Vec<PathBuf>, (Vec<PathBuf>, Vec<FileFingerprint>)) = (pairs
+        .into_iter())
+    .map(|(before, now, at_move)| (before, (now, at_move)))
+    .unzip();
+    let how = (Transfer::Move, move_log);
+    let (outcomes, synced) =
+        put_photos((&now, before), Fingerprints::AtTheMove(&at_move), how, None);
+    let (mut errors, mut back, mut left) = (Vec::new(), Vec::new(), Vec::new());
+    for ((now, at_move), (before, outcome)) in now.iter().zip(at_move).zip(outcomes) {
+        let in_the_undo = outcome.in_the_undo(at_move);
+        errors.extend(outcome.told(now, &before));
+        match in_the_undo {
+            InTheUndo::MovedBack => back.push((now.clone(), before)),
+            InTheUndo::Kept(fingerprint) => left.push((before, now.clone(), fingerprint)),
+            InTheUndo::Dropped => {}
+        }
+    }
+    errors.extend(synced);
+    (back, left, errors)
+}
+
+/// Copies or moves (`transfer`) each photo of `from` to the name at its place in `to`, with its
+/// sidecars. It is the one carrying-out of a Move, a Copy and the Undo of a Move, which
+/// `put_files` and `move_back` call, and what is done and told is decided on values
+/// (`transfer_plan`). Right before its step, under its sidecar lock, each photo is looked at
+/// whether it is still the one its `fingerprints` name. It is written down in `log` before it
+/// goes, so that a kill leaves none gone without its line. `job` is the Move's or the Copy's:
+/// its Stop ends the work between photos and inside a large copy, it counts each photo, and a
+/// photo whose work breaks (a panic) costs only that photo. The Undo of a Move has none: it
+/// cannot be stopped, and a panic ends it whole. Returns what became of each photo, with its new
+/// name, in their order, and the errors of the folders' syncs.
+fn put_photos(
+    (from, to): (&[PathBuf], Vec<PathBuf>),
+    fingerprints: Fingerprints,
+    (transfer, mut log): (Transfer, Option<&mut journal::MoveLog>),
+    job: Option<&Job>,
+) -> (Vec<(PathBuf, PhotoOutcome)>, Vec<ShownText>) {
     // Each folder is read once for the whole job (`xmp::AdobeNames`).
-    let target_of = |path: &PathBuf| name_put_in(dest, path);
-    let mut names = xmp::AdobeNames::arriving(paths.iter().map(target_of));
-    let mut sidecar_names = xmp::AdobeNames::leaving(paths);
+    let mut names = xmp::AdobeNames::arriving(to.iter().cloned());
+    let mut sidecar_names = xmp::AdobeNames::leaving(from);
     // The RAW files that leave with this move: those that went and those yet to come. One
     // that could not go stays, so that its stem's sidecar stays beside it.
-    let mut leaving = Leaving::new(paths, transfer);
+    let mut leaving = Leaving::new(from, transfer);
     let (mut folders, mut pending) = (xmp::FolderIds::new(), PendingSync::new());
-    for path in paths.iter().take_while(|_| !job.is_stopped()) {
-        let target = target_of(path);
-        let put_one = || {
-            #[cfg(test)]
-            crate::support::threads::panic_in_a_test_at(path);
+    let is_stopped = || job.is_some_and(Job::is_stopped);
+    let mut outcomes = Vec::with_capacity(from.len());
+    let photos = from.iter().zip(to).enumerate();
+    for (i, (path, target)) in photos.take_while(|_| !is_stopped()) {
+        let mut put_one = || {
             // A RAW file with another of its name stem still to come takes only its own
-            // sidecar, at once, so that a kill never leaves the two apart. Adobe's sidecar of
-            // the stem goes with the last of them, as only then is it known which went.
+            // sidecar, at once, so that a kill never leaves the two apart. Adobe's sidecar
+            // of the stem goes with the last of them, as only then is it known which went.
             let leaving_now = leaving.reached(path);
-            let mut failed = |at: &Path, e: std::io::Error| {
-                errors.push(tf!("{name}: {e}", name = escaped_name(at), e));
-            };
             // The file is moved first and then its sidecar, and a sidecar that cannot follow
             // takes the file back (`xmp::follow`, `put_file_back`). A move holds the
             // sidecar as a write does, so a write that waited lands on no old name. A copy
@@ -4709,170 +4775,84 @@ fn put_files(
             let _lock =
                 (transfer == Transfer::Move).then(|| xmp::lock_sidecar_among(path, &mut folders));
             // Another window or program may have given the name to another photo meanwhile.
-            let Ok(checked) = picked
-                .still_the_one_picked(path)
-                .map_err(|e| failed(path, e))
-            else {
-                leaving.stays(path);
-                return;
+            let checked = match fingerprints {
+                Fingerprints::Picked(picked) => {
+                    (picked.still_the_one_picked(path)).map_err(Stayed::NotAsPicked)
+                }
+                Fingerprints::AtTheMove(prints) => {
+                    let still = crate::files::file_io::still_as_fingerprinted(path, prints[i]);
+                    still.ok_or(Stayed::Replaced)
+                }
+            };
+            let checked = match checked {
+                Ok(checked) => checked,
+                Err(stayed) => return PhotoOutcome::Stayed(stayed),
             };
             if let Some(at) = name_in_the_way(&target, &HashSet::new(), &mut names) {
-                failed(&at, std::io::ErrorKind::AlreadyExists.into());
-                leaving.stays(path);
-            } else if let Err(e) = {
-                // The file is written down before it goes, so that a kill leaves none gone
-                // without its line.
-                if let Some(log) = move_log.as_deref_mut() {
-                    log.note(path, &target);
-                }
-                put_file_until_stopped(checked, &target, transfer, &|| job.is_stopped())
-                    .map(|renamed| pending.add_unless_a_copy(renamed, transfer))
-            } {
+                return PhotoOutcome::Stayed(Stayed::NameInTheWay(at));
+            }
+            // The file is written down before it goes, so that a kill leaves none gone
+            // without its line.
+            if let Some(log) = log.as_deref_mut() {
+                log.note(path, &target);
+            }
+            let put = put_file_until_stopped(checked, &target, transfer, &is_stopped);
+            if let Err(e) = put.map(|renamed| pending.add_unless_a_copy(renamed, transfer)) {
                 // A file stopped halfway is not there, and the stop itself is told.
-                let is_stop = e.is_interrupted() && job.is_stopped();
+                let is_stop = e.is_interrupted() && is_stopped();
                 let e = std::io::Error::from(e);
-                if let Some(log) = move_log.as_deref_mut() {
+                if let Some(log) = log.as_deref_mut() {
                     log.note_last_step_failed(Direction::Forward, &e);
                 }
-                if !is_stop {
-                    failed(&target, e);
-                }
-                leaving.stays(path);
-            } else if let Err((back, told)) = {
-                let log = move_log.as_deref_mut();
-                follow_or_go_back(
-                    (path, &target),
-                    transfer,
-                    leaving_now,
-                    (&mut sidecar_names, log),
-                )
-            } {
-                // The file and its sidecars go together or not at all, so a later file of the
-                // old name never picks up a sidecar left behind.
-                errors.extend(told);
-                match back {
-                    FileIs::Back => leaving.stays(path),
-                    FileIs::AtNewName => put.push((path.clone(), target.clone())),
-                }
-            } else {
-                put.push((path.clone(), target.clone()));
+                return PhotoOutcome::Stayed(match is_stop {
+                    true => Stayed::Stopped,
+                    false => Stayed::StepFailed(e),
+                });
+            }
+            // The file and its sidecars go together or not at all, so a later file of the
+            // old name never picks up a sidecar left behind.
+            let how = (&mut sidecar_names, log.as_deref_mut());
+            match follow_or_go_back((path, &target), transfer, leaving_now, how) {
+                Ok(()) => PhotoOutcome::AtNewName(Vec::new()),
+                Err((FileIs::AtNewName, told)) => PhotoOutcome::AtNewName(told),
+                Err((FileIs::Back, told)) => PhotoOutcome::WentBack(told, fingerprint(path)),
             }
         };
-        // A file that breaks the work costs only that file. One that went before the panic is
-        // still reported, so that its marks follow it and Undo brings it back.
-        if catch_panic(put_one).is_none() {
-            errors.push(tf!(
-                "{name}: {e}",
-                name = escaped_name(path),
-                e = broke_here()
-            ));
-            let left = crate::files::file_io::where_a_step_left_the_file(path, &target);
-            match transfer == Transfer::Move && left == crate::files::file_io::StepLeft::AtNewName {
-                true => put.push((path.clone(), target)),
-                false => leaving.stays(path),
+        let outcome = match job {
+            // A file that breaks the work costs only that file. One that went before the panic
+            // is still reported, so that its marks follow it and Undo brings it back.
+            Some(job) => {
+                let finished = catch_panic(|| {
+                    #[cfg(test)]
+                    crate::support::threads::panic_in_a_test_at(path);
+                    put_one()
+                });
+                job.count_done(1);
+                let left = || crate::files::file_io::where_a_step_left_the_file(path, &target);
+                finished.unwrap_or_else(|| PhotoOutcome::Broke(left()))
             }
+            None => put_one(),
+        };
+        if !outcome.is_put(transfer) {
+            leaving.stays(path);
         }
-        job.count_done(1);
+        outcomes.push((target, outcome));
     }
-    // A move on one disk is a rename, which is on disk only with its folder. The marks
-    // and collections follow the new names once the report arrives, so after a stick
-    // pulled out the file and its marks must not be under different names.
-    if transfer == Transfer::Move
-        && !put.is_empty()
-        && let Err(e) = pending.into_syncs().sync_folder(dest)
-    {
-        errors.push(tf!("{name}: {e}", name = escaped_name(dest), e));
-    }
-    (errors, put)
-}
-
-/// Moves the files of an Undo of a move back to where they came from, each with its sidecar.
-/// A file whose place another file has taken since the move is left where it is, and so is one
-/// that cannot go back. Returns the pairs moved back, `(now, before)`, the files left to be
-/// undone again (a name taken, a share that did not answer), and the errors to tell. A file
-/// that another file has replaced is not among those left, as no later Undo can take it back.
-/// Each file is written down in `move_log` before it goes back, as a Move writes its files, so
-/// that the marks and collections of the files moved back before a kill follow them at the
-/// next start.
-fn move_back(pairs: Vec<Moved>, mut move_log: Option<&mut journal::MoveLog>) -> MovedBack {
-    let (mut errors, mut back, mut left) = (Vec::new(), Vec::new(), Vec::new());
-    let mut names = xmp::AdobeNames::arriving(pairs.iter().map(|(from, _, _)| from.clone()));
-    let moving_back: Vec<PathBuf> = pairs.iter().map(|(_, now, _)| now.clone()).collect();
-    let mut sidecar_names = xmp::AdobeNames::leaving(&moving_back);
-    // The files that go back with this Undo: those that went and those yet to come. One that
-    // stays is taken out, so that its stem's sidecar stays beside it.
-    let mut leaving = Leaving::new(&moving_back, Transfer::Move);
-    let mut folders = xmp::FolderIds::new();
-    // The moves back, renames whose folders are synced once each below.
-    let mut pending = PendingSync::new();
-    for (from, to, at_move) in pairs {
-        // As in `put_files`, Adobe's sidecar of a stem goes with the last of its RAW files.
-        let leaving_now = leaving.reached(&to);
-        let _lock = xmp::lock_sidecar_among(&to, &mut folders);
-        // Another program may have put another file at `to` since the move.
-        let Some(checked) = crate::files::file_io::still_as_fingerprinted(&to, at_move) else {
-            let other = tr("another file has taken its place");
-            errors.push(tf!("{name}: {e}", name = escaped_name(&to), e = other));
-            leaving.stays(&to);
-            continue;
-        };
-        let result = match name_in_the_way(&from, &HashSet::new(), &mut names) {
-            Some(at) => Err((at, std::io::ErrorKind::AlreadyExists.into())),
-            None => {
-                if let Some(log) = move_log.as_deref_mut() {
-                    log.note(&to, &from);
-                }
-                let put = put_file(checked, &from, Transfer::Move);
-                let put = put
-                    .map(|renamed| pending.add(renamed))
-                    .map_err(std::io::Error::from);
-                if let (Some(log), Err(e)) = (move_log.as_deref_mut(), &put) {
-                    log.note_last_step_failed(Direction::Forward, e);
-                }
-                put.map_err(|e| (from.clone(), e))
-            }
-        };
-        match result {
-            Ok(()) => {
-                let how = (&mut sidecar_names, move_log.as_deref_mut());
-                match follow_or_go_back((&to, &from), Transfer::Move, leaving_now, how) {
-                    Ok(()) => back.push((to, from)),
-                    // The file went back to its sidecars at `to`, and the Undo stays to be tried
-                    // again. A look at it that failed is no answer that it is gone, so the Undo
-                    // keeps the fingerprint of the move, which a file moved back and forth keeps.
-                    Err((FileIs::Back, told)) => {
-                        errors.extend(told);
-                        leaving.stays(&to);
-                        let now = fingerprint(&to).unwrap_or(at_move);
-                        left.push((from, to, now));
-                    }
-                    // The file is at `from` with the sidecars that followed it.
-                    Err((FileIs::AtNewName, told)) => {
-                        errors.extend(told);
-                        back.push((to, from));
-                    }
-                }
-            }
-            Err((at, e)) => {
-                errors.push(tf!("{name}: {e}", name = escaped_name(at), e));
-                leaving.stays(&to);
-                left.push((from, to, at_move));
-            }
-        }
-    }
-    // The names moved back are on disk with their folders before the marks and collections
-    // follow them, once for each folder.
-    let folders: HashSet<&Path> = back
-        .iter()
-        .filter_map(|(_, before)| before.parent())
-        .collect();
+    // A move on one disk is a rename, which is on disk only with its folder. The marks and
+    // collections follow the new names once the report arrives, so after a stick pulled out
+    // the file and its marks must not be under different names. Each folder is synced once.
     let syncs = pending.into_syncs();
+    let went = (outcomes.iter()).filter(|(_, outcome)| outcome.is_put(transfer));
+    let folders: HashSet<&Path> = (went.filter(|_| transfer == Transfer::Move))
+        .filter_map(|(to, _)| to.parent())
+        .collect();
+    let mut errors = Vec::new();
     for folder in folders {
         if let Err(e) = syncs.sync_folder(folder) {
             errors.push(tf!("{name}: {e}", name = escaped_name(folder), e));
         }
     }
-    (back, left, errors)
+    (outcomes, errors)
 }
 
 /// Lets the sidecars of the file just put from `from` at `to` follow it (`xmp::follow`). When

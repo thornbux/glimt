@@ -13,9 +13,10 @@
 //! (`xmp::adobe_sidecars_of`), sees the photo gone from its old name, as it sees every photo
 //! that went.
 
-use crate::files::file_io::Transfer;
+use crate::files::file_io::{FileFingerprint, StepLeft, Transfer};
 use crate::metadata::xmp;
-use crate::support::format::{ShownText, escaped_name};
+use crate::support::format::{Shown, ShownText, escaped_name};
+use crate::support::lang::tr;
 use crate::tf;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -26,6 +27,106 @@ use std::path::{Path, PathBuf};
 pub(crate) enum FileIs {
     Back,
     AtNewName,
+}
+
+/// Why a photo stays at its old name, before or at its own step.
+#[derive(Debug)]
+pub(crate) enum Stayed {
+    /// The name holds another file than the one picked, as the look's error says.
+    NotAsPicked(std::io::Error),
+    /// Another file has taken the place of the one that a Move put there, which its Undo was to
+    /// take back.
+    Replaced,
+    /// A file is in the way at this name (`file_ops::name_in_the_way`).
+    NameInTheWay(PathBuf),
+    /// The photo's step failed with this error.
+    StepFailed(std::io::Error),
+    /// The user's Stop cut the photo's step short, which the job tells as its stop.
+    Stopped,
+}
+
+/// What became of one photo of a Move, a Copy or the Undo of a Move.
+#[derive(Debug)]
+pub(crate) enum PhotoOutcome {
+    /// It is at its new name, with each sidecar that could follow it. The texts tell those that
+    /// could not.
+    AtNewName(Vec<ShownText>),
+    /// It went back to its old name, as a sidecar could not follow it, with the texts to tell
+    /// and its fingerprint there, when a look found one.
+    WentBack(Vec<ShownText>, Option<FileFingerprint>),
+    /// It stayed at its old name, before or at its own step.
+    Stayed(Stayed),
+    /// The work on it broke (a panic), and sure looks at both of its names found it as this
+    /// says (`file_io::where_a_step_left_the_file`).
+    Broke(StepLeft),
+}
+
+impl PhotoOutcome {
+    /// Returns whether a Move or a Copy (`transfer`) counts the photo as at its new name, so
+    /// that its marks follow it and the Undo of the Move brings it back. A photo whose work broke
+    /// counts so only after a move that sure looks found at its new name alone.
+    pub(crate) fn is_put(&self, transfer: Transfer) -> bool {
+        match self {
+            PhotoOutcome::AtNewName(_) => true,
+            PhotoOutcome::Broke(left) => transfer == Transfer::Move && *left == StepLeft::AtNewName,
+            PhotoOutcome::WentBack(..) | PhotoOutcome::Stayed(_) => false,
+        }
+    }
+
+    /// Returns what the Undo of a Move does with the photo, which the Move left with the
+    /// fingerprint `at_move`. A photo that went back to its sidecars stays in the Undo with the
+    /// fingerprint it has now. A look at it that failed is no answer that it is gone, so it then
+    /// keeps `at_move`, which a file moved back and forth keeps. A photo whose way was refused
+    /// stays with `at_move`, and one whose place another file has taken is let go, as no later
+    /// Undo can take it back.
+    pub(crate) fn in_the_undo(&self, at_move: FileFingerprint) -> InTheUndo {
+        match self {
+            PhotoOutcome::AtNewName(_) | PhotoOutcome::Broke(StepLeft::AtNewName) => {
+                InTheUndo::MovedBack
+            }
+            PhotoOutcome::WentBack(_, now) => InTheUndo::Kept(now.unwrap_or(at_move)),
+            PhotoOutcome::Stayed(Stayed::NotAsPicked(_) | Stayed::Replaced) => InTheUndo::Dropped,
+            PhotoOutcome::Stayed(
+                Stayed::NameInTheWay(_) | Stayed::StepFailed(_) | Stayed::Stopped,
+            )
+            | PhotoOutcome::Broke(StepLeft::AtOldName | StepLeft::CannotTell) => {
+                InTheUndo::Kept(at_move)
+            }
+        }
+    }
+
+    /// Returns the texts that tell what became of the photo at `from` that was to go to `to`. A
+    /// Stop is told by the job, not here.
+    pub(crate) fn told(self, from: &Path, to: &Path) -> Vec<ShownText> {
+        let at =
+            |name: &Path, e: &dyn Shown| vec![tf!("{name}: {e}", name = escaped_name(name), e)];
+        match self {
+            PhotoOutcome::AtNewName(told) | PhotoOutcome::WentBack(told, _) => told,
+            PhotoOutcome::Stayed(Stayed::NotAsPicked(e)) => at(from, &e),
+            PhotoOutcome::Stayed(Stayed::Replaced) => {
+                at(from, &tr("another file has taken its place"))
+            }
+            PhotoOutcome::Stayed(Stayed::NameInTheWay(name)) => {
+                let e = std::io::Error::from(std::io::ErrorKind::AlreadyExists);
+                at(&name, &e)
+            }
+            PhotoOutcome::Stayed(Stayed::StepFailed(e)) => at(to, &e),
+            PhotoOutcome::Stayed(Stayed::Stopped) => Vec::new(),
+            PhotoOutcome::Broke(_) => at(from, &crate::files::file_ops::broke_here()),
+        }
+    }
+}
+
+/// What the Undo of a Move does with one of its photos after its way back
+/// (`PhotoOutcome::in_the_undo`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum InTheUndo {
+    /// The photo was moved back, so the Undo lets go of it.
+    MovedBack,
+    /// The photo stays in the Undo, to be undone again, with this fingerprint.
+    Kept(FileFingerprint),
+    /// Another file has taken the photo's place, so the Undo lets go of it.
+    Dropped,
 }
 
 /// How a step ended that failed, as file_io's questions judge its error
@@ -504,6 +605,76 @@ mod tests {
                     }
                 }
             }
+        }
+    }
+
+    /// Each outcome of a photo, whether a Move and a Copy count it as at its new name, what the
+    /// Undo of a Move does with it, and whether it is told. The Undo lets go of exactly the
+    /// photos that a Move counts as moved, and every photo that stays is told, unless Stop
+    /// stopped it.
+    /// Risk: a photo's marks follow it to a name where it is not, its Undo is lost or kept with
+    /// the wrong fingerprint, or it stays without a word.
+    #[test]
+    fn each_photo_is_counted_and_told_by_what_became_of_it() {
+        use InTheUndo::{Dropped, Kept, MovedBack};
+        use PhotoOutcome::{AtNewName as PutThere, Broke, WentBack};
+        let (at_move, now) = ((Some((1, 2)), 5, (6, 0)), (Some((1, 2)), 5, (7, 0)));
+        let error = || std::io::Error::from(std::io::ErrorKind::PermissionDenied);
+        let told = || vec![ShownText::from("a sidecar left behind")];
+        let stayed = PhotoOutcome::Stayed;
+        let (from, to) = (Path::new("/o/a.jpg"), Path::new("/n/a.jpg"));
+        // The outcome, counted by a Move, by a Copy, what the Undo does, and whether it is told.
+        let rows: Vec<(PhotoOutcome, bool, bool, InTheUndo, bool)> = vec![
+            (PutThere(Vec::new()), true, true, MovedBack, false),
+            (PutThere(told()), true, true, MovedBack, true),
+            (WentBack(told(), Some(now)), false, false, Kept(now), true),
+            (WentBack(told(), None), false, false, Kept(at_move), true),
+            (
+                stayed(Stayed::NotAsPicked(error())),
+                false,
+                false,
+                Dropped,
+                true,
+            ),
+            (stayed(Stayed::Replaced), false, false, Dropped, true),
+            (
+                stayed(Stayed::NameInTheWay(to.to_owned())),
+                false,
+                false,
+                Kept(at_move),
+                true,
+            ),
+            (
+                stayed(Stayed::StepFailed(error())),
+                false,
+                false,
+                Kept(at_move),
+                true,
+            ),
+            (stayed(Stayed::Stopped), false, false, Kept(at_move), false),
+            (Broke(StepLeft::AtNewName), true, false, MovedBack, true),
+            (
+                Broke(StepLeft::AtOldName),
+                false,
+                false,
+                Kept(at_move),
+                true,
+            ),
+            (
+                Broke(StepLeft::CannotTell),
+                false,
+                false,
+                Kept(at_move),
+                true,
+            ),
+        ];
+        for (outcome, by_a_move, by_a_copy, undo, is_told) in rows {
+            let row = format!("{outcome:?}");
+            assert_eq!(outcome.is_put(Move), by_a_move, "{row}");
+            assert_eq!(outcome.is_put(Copy), by_a_copy, "{row}");
+            assert_eq!(outcome.in_the_undo(at_move), undo, "{row}");
+            assert_eq!(undo == MovedBack, by_a_move, "{row}");
+            assert_eq!(!outcome.told(from, to).is_empty(), is_told, "{row}");
         }
     }
 

@@ -333,7 +333,7 @@ holds only its `mod` lines, and a new module goes into the folder of what it doe
 | `src/files/config.rs` | `Config` (the `config!` macro), the window state, the XDG paths |
 | `src/files/backup.rs` | File → Back Up and `--back-up` |
 | `src/files/file_ops.rs` | File operations as jobs with progress and Stop (`Job`), and Undo |
-| `src/files/transfer_plan.rs` | What a Move, a Copy and the Undo of a Move decide for each photo and its sidecars, as pure functions without I/O: how each sidecar follows (`sidecar_step`), what is done after a sidecar could not follow (`after_failure`), and which RAW files of a name stem leave (`Leaving`) |
+| `src/files/transfer_plan.rs` | What a Move, a Copy and the Undo of a Move decide for each photo and its sidecars, as pure functions without I/O: how each sidecar follows (`sidecar_step`), what is done after a sidecar could not follow (`after_failure`), which RAW files of a name stem leave (`Leaving`), and how a job counts and tells what became of a photo (`PhotoOutcome`) |
 | `src/files/file_io.rs` | The one way each change on disk is made (also `sync_folder_of`), the writer threads (`write_later` for Glimt's own files, `write_later_in_user_folders` for collections), `save_failed` |
 | `src/files/trash.rs` | The trash, and putting a file back for Undo |
 | `src/files/external.rs` | Starting programs (`command`, `host_command`), and ffmpeg, gio and Open With |
