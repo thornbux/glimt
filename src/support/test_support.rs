@@ -33,6 +33,12 @@ static SHARED_SETTINGS: std::sync::RwLock<()> = std::sync::RwLock::new(());
 static SHARED_SETTINGS_CHANGING: std::sync::atomic::AtomicBool =
     std::sync::atomic::AtomicBool::new(false);
 
+/// Glimt's own writer thread (`file_io::write_later`), which every test shares. A test that holds
+/// it on purpose holds this lock for as long, and a test that times `file_io::flush` holds it for
+/// its run (`own_writer_held_or_timed`). A writer held on purpose then never runs out the time
+/// of a test that times it, as it did now and then under load.
+static OWN_WRITER: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 /// The rules of every simulated share that a test has put over its folder (`SimulatedShare`).
 /// They are shared by every thread, as the work that looks runs in threads of its own, and each
 /// share holds rules only for the names in its own folder.
@@ -657,6 +663,12 @@ pub(crate) fn test_config() -> crate::files::config::Config {
         language: "en".into(),
         ..Default::default()
     }
+}
+
+/// Keeps this test apart from the other tests that hold Glimt's own writer thread on purpose or
+/// time `file_io::flush` (`OWN_WRITER`), until the guard it returns is dropped.
+pub(crate) fn own_writer_held_or_timed() -> std::sync::MutexGuard<'static, ()> {
+    lock_even_if_poisoned(&OWN_WRITER)
 }
 
 /// Holds the settings that the whole process shares (`SHARED_SETTINGS`) for this test to change

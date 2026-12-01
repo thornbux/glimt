@@ -2500,7 +2500,7 @@ mod tests {
         std::fs::write(&file, "hand-edited").unwrap();
         let _ = crate::files::file_io::take_saves_failed();
         app.save_theme(&ctx, &name);
-        crate::files::file_io::flush();
+        crate::files::file_io::wait_for_queued_writes();
         let failed = crate::files::file_io::take_saves_failed();
         assert!(
             failed.iter().any(|e| e.contains("exists already")),

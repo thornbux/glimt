@@ -4408,7 +4408,7 @@ mod tests {
         app.receive_remote(&ctx);
         // The read has sent its answer and no longer counts as writing, but the window has
         // not taken it yet.
-        crate::files::file_io::flush();
+        crate::files::file_io::wait_for_queued_writes();
         app.answer_awaited_outcomes(&ctx, false);
         assert!(
             answer.try_recv().is_err(),

@@ -1747,7 +1747,7 @@ mod tests {
         std::fs::set_permissions(&saved, std::fs::Permissions::from_mode(0o444)).unwrap();
         crate::files::file_io::take_saves_failed();
         super::follow_in_saved_collections(&[(from.clone(), from.with_file_name("b.png"))], None);
-        crate::files::file_io::flush();
+        crate::files::file_io::wait_for_queued_writes();
         let told = crate::files::file_io::take_saves_failed();
         std::fs::remove_file(&saved).unwrap();
         let name = saved.display().to_string();
@@ -1771,7 +1771,7 @@ mod tests {
         crate::files::file_io::take_saves_failed();
         let to = from.parent().unwrap().join("new\nline/a.png");
         super::follow_in_saved_collections(&[(from, to)], None);
-        crate::files::file_io::flush();
+        crate::files::file_io::wait_for_queued_writes();
         let told = crate::files::file_io::take_saves_failed();
         let now = super::load(&saved).unwrap();
         std::fs::remove_file(&saved).unwrap();
