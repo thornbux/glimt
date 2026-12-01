@@ -89,17 +89,15 @@ fn copy_into(
             above.pop();
             files += copied?;
         } else if meta.is_file() {
-            // Named, as the files after it are not copied.
-            let copied = crate::files::file_io::Checked::source_of_a_copy(&source);
-            crate::files::file_io::put_file(copied, &dest, crate::files::file_io::Transfer::Copy)
-                .map_err(|e| {
-                    std::io::Error::other(crate::untranslated!(
-                        "{name}: {e}",
-                        name = escaped_name(source),
-                        e
-                    ))
-                })?
-                .stands_alone(crate::files::file_io::StandsAlone::Copy);
+            // Named, as the files after it are not copied. The copy's folder is synced below,
+            // with the names of the files after it.
+            crate::files::file_io::copy_never_over(&source, &dest).map_err(|e| {
+                std::io::Error::other(crate::untranslated!(
+                    "{name}: {e}",
+                    name = escaped_name(source),
+                    e
+                ))
+            })?;
             files += 1;
         }
     }

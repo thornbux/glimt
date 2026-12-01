@@ -2,11 +2,11 @@
 //! the only way. A file is written whole or not at all (`replace_file`, `create_file`,
 //! `write_atomic`), and a file the windows share is locked, read, changed and written as one
 //! (`edit_shared`). A file is renamed never over another (`rename_never_over`), and moved or
-//! copied whole or not at all (`put_file`). A rename that later steps count on is on disk with
-//! its folder (`sync_folder_of`) before they run. Glimt's own files are written in one thread, in
-//! order (`write_later`), and the collections in another (`write_later_in_user_folders`), so a
-//! share that stopped answering does not hold the settings. `flush` waits for both before Glimt
-//! ends.
+//! copied whole or not at all (`move_never_over`, `copy_never_over`). A rename that later steps
+//! count on is on disk with its folder (`sync_folder_of`) before they run. Glimt's own files are
+//! written in one thread, in order (`write_later`), and the collections in another
+//! (`write_later_in_user_folders`), so a share that stopped answering does not hold the
+//! settings. `flush` waits for both before Glimt ends.
 
 #[cfg(test)]
 use crate::support::test_support::RawCall;
@@ -207,10 +207,10 @@ thread_local! {
     // thread be done and then fail with EIO (`answer_lost_in_a_test`).
     pub(crate) static ANSWER_LOST_AT: std::cell::RefCell<Option<PathBuf>> =
         const { std::cell::RefCell::new(None) };
-    // Makes a move by `put_file_until_stopped` on this thread a copy and an unlink, as a move
-    // to another disk is, so that a test needs no second disk.
+    // Makes a move by `move_never_over_until_stopped` on this thread a copy and an unlink, as a
+    // move to another disk is, so that a test needs no second disk.
     pub(crate) static MOVES_CROSS_DEVICES: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-    // Runs once right after `put_file_until_stopped` on this thread opened the file it copies,
+    // Runs once right after `copy_whole` on this thread opened the file it copies,
     // so that a test can do there what a sync client could do in that moment.
     pub(crate) static AFTER_OPEN_TO_COPY: std::cell::RefCell<Option<Box<dyn FnOnce()>>> =
         const { std::cell::RefCell::new(None) };
@@ -1076,24 +1076,24 @@ impl std::fmt::Display for StoppedByTheUser {
 impl std::error::Error for StoppedByTheUser {}
 
 /// Whether files are copied, so the originals stay with their sidecars and marks, or moved, so
-/// these leave the old names. One type for every step of a copy or move, from `put_file` to the
-/// marks that follow, so that no caller passes a bare `bool` that reads the wrong way.
+/// these leave the old names. One type for every step of a copy or move, from the photo's own to
+/// the marks that follow, so that no caller passes a bare `bool` that reads the wrong way.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum Transfer {
     Copy,
     Move,
 }
 
-/// The error of a step on a name: a rename (`rename_never_over`), a move or a copy given its
-/// name (`put_file` and the functions built on it), or the unlink of a second name
-/// (`journal::rename_step`). A share may have done such a step and lost its answer, which only
-/// file_io judges (`may_have_been_done`). So only file_io sees the error's number and kind, and
-/// the rest of Glimt gets the answers its methods give and the text to tell. Passed on as an
-/// `std::io::Error`, it has no number and no kind of a lost answer, and `may_have_been_done`
-/// still judges it by the error inside. Where the file is after a step that may have been done
-/// is told by `where_the_file_is`, by sure looks at both names, so that no caller looks at one
-/// name alone. Before, the callers got the `std::io::Error` itself, and some judged a lost
-/// answer their own way, in forms that no search of the source found all of.
+/// The error of a step on a name: a rename (`rename_never_over`), a move or a copy given its name
+/// (`move_never_over`, `copy_never_over` and the functions built on them), or the unlink of a
+/// second name (`journal::rename_step`). A share may have done such a step and lost its answer,
+/// which only file_io judges (`may_have_been_done`). So only file_io sees the error's number and
+/// kind, and the rest of Glimt gets the answers its methods give and the text to tell. Passed on as
+/// an `std::io::Error`, it has no number and no kind of a lost answer, and `may_have_been_done`
+/// still judges it by the error inside. Where the file is after a step that may have been done is
+/// told by `where_the_file_is`, by sure looks at both names, so that no caller looks at one name
+/// alone. Before, the callers got the `std::io::Error` itself, and some judged a lost answer their
+/// own way, in forms that no search of the source found all of.
 #[derive(Debug)]
 pub(crate) struct StepError {
     /// The error of the step, as the file system or file_io gave it.
@@ -1170,10 +1170,11 @@ impl StepError {
         self.error.kind() == std::io::ErrorKind::CrossesDevices
     }
 
-    /// Returns whether the user's Stop cut the step short (`put_file_until_stopped`). That error
-    /// holds a `StoppedByTheUser`, which nothing else makes. An EINTR that a share gives, with
-    /// its number or turned into a text of file_io's own (`unlink_linked`), is a failure of the
-    /// step like any other, to be told also when it comes at the moment of a Stop (#304).
+    /// Returns whether the user's Stop cut the step short (`copy_never_over_until_stopped`,
+    /// `move_never_over_until_stopped`). That error holds a `StoppedByTheUser`, which nothing else
+    /// makes. An EINTR that a share gives, with its number or turned into a text of file_io's own
+    /// (`unlink_linked`), is a failure of the step like any other, to be told also when it comes
+    /// at the moment of a Stop (#304).
     pub(crate) fn is_interrupted(&self) -> bool {
         (self.error.get_ref()).is_some_and(|inner| inner.is::<StoppedByTheUser>())
     }
@@ -1219,7 +1220,7 @@ impl From<StepError> for std::io::Error {
 /// `still_as_fingerprinted`), which found that the name still holds the file picked or read.
 /// Or the act names why it needs no look of its own, by a token that only the module of that
 /// reason makes (`Checked::sidecar_found`, `step_of_a_plan`, `in_the_trash`, `put_aside`,
-/// `noted_aside`, `old_marks_file`, `source_of_a_copy`), or file_io made the name itself (a
+/// `noted_aside`, `old_marks_file`), or file_io made the name itself (a
 /// temporary name that `write_beside` hands its caller). Each act takes the name it changes as
 /// this proof, so that no act goes without one, and the look is of the very name the act changes.
 pub(crate) struct Checked<'a> {
@@ -1268,11 +1269,6 @@ impl<'a> Checked<'a> {
         Checked { path: file.path() }
     }
 
-    /// The source at `path` of a copy, which the copy does not change.
-    pub(crate) fn source_of_a_copy(path: &'a Path) -> Checked<'a> {
-        Checked { path }
-    }
-
     /// The name at `path` in a test, which acts on files it made itself.
     #[cfg(test)]
     pub(crate) fn in_a_test(path: &'a Path) -> Checked<'a> {
@@ -1302,11 +1298,11 @@ impl PutAside {
 }
 
 /// A rename done: a file given its new name by `rename_never_over`, or by a step built on it
-/// (`put_file`, `journal::rename_step`). One rename is one step, so a power cut leaves the old
-/// name or the new one, but a later step that counts on the new name (an unlink, a log removed)
+/// (`move_never_over`, `journal::rename_step`). One rename is one step, so a power cut leaves the
+/// old name or the new one, but a later step that counts on the new name (an unlink, a log removed)
 /// needs it on disk with its folder first. So each rename is handed to the folder's sync:
-/// `sync_folder_of`, a `PendingSync` that syncs the folder of a batch once, or `stands_alone`
-/// with the reason no later step counts on it.
+/// `sync_folder_of`, a `PendingSync` that syncs the folder of a batch once, or `stands_alone` with
+/// the reason no later step counts on it.
 #[must_use = "a rename is synced with its folder (sync_folder_of, PendingSync::add) or said to \
               stand alone (stands_alone)"]
 #[derive(Debug)]
@@ -1348,7 +1344,9 @@ pub(crate) enum StandsAlone {
     SidecarAfterItsFile,
     /// A collection renamed: one step, after which nothing counts on the new name.
     CollectionRenamed,
-    /// A copy, which leaves its source, so nothing is lost when its name does not reach the disk.
+    /// A copy given its name (`copy_whole`). A copy leaves its source, so nothing is lost when
+    /// its name does not reach the disk, and a move to another disk syncs the copy's folder
+    /// itself before it removes the source (`move_never_over_until_stopped`).
     Copy,
     /// A step of Rename Many, or one finished or repaired after a lost answer
     /// (`journal::finish_step`, `repair_step`, `unplanned_sidecar_follows`), whose caller syncs
@@ -1385,15 +1383,6 @@ impl PendingSync {
     /// Takes `renamed` into the batch, to be synced with its folder.
     pub(crate) fn add(&mut self, renamed: Renamed) {
         let Renamed(()) = renamed;
-    }
-
-    /// Takes `renamed` into the batch when the step was a move (`transfer`), and lets a copy's
-    /// stand alone (`StandsAlone::Copy`).
-    pub(crate) fn add_unless_a_copy(&mut self, renamed: Renamed, transfer: Transfer) {
-        match transfer {
-            Transfer::Move => self.add(renamed),
-            Transfer::Copy => renamed.stands_alone(StandsAlone::Copy),
-        }
     }
 
     /// Ends the batch, whose folders are then synced through the `FolderSyncs` it returns.
@@ -2566,30 +2555,34 @@ fn rename_noreplace(from: &Path, to: &Path) -> std::io::Result<()> {
     }
 }
 
-/// Copy or move (`transfer`) `from` to `to`, never over a file there, also one another window put
-/// there a moment ago: a copy is written under a hidden name and then renamed, a move is a
-/// rename, both with `rename_never_over`; a move to another file system is a copy and an unlink.
-/// Only that move syncs the copy's folder, before its source is removed. A copy alone leaves
-/// the source, so nothing is lost when its name does not reach the disk, and a folder sync for
-/// each file would make a copy of many small files to a USB stick up to twice as slow. The name
-/// put comes as the proof that it may be changed (`Checked`).
-pub(crate) fn put_file(
-    from: Checked<'_>,
-    to: &Path,
-    transfer: Transfer,
-) -> Result<Renamed, StepError> {
-    put_file_until_stopped(from, to, transfer, &|| false)
+/// Copies `from` to `to`, never over a file there, also one another window put there a moment
+/// ago: the copy is written under a hidden name and then given its own with `rename_never_over`
+/// (`copy_whole`). A copy leaves its source as it is, so it takes no proof that `from` may be
+/// changed. Its folder is not synced: nothing is lost when its name does not reach the disk, and
+/// a folder sync for each file would make a copy of many small files to a USB stick up to twice
+/// as slow. Returns the fingerprint of the file at `from` as it was when it was opened.
+pub(crate) fn copy_never_over(from: &Path, to: &Path) -> Result<FileFingerprint, StepError> {
+    copy_never_over_until_stopped(from, to, &|| false)
 }
 
-/// Takes back a `put_file` of `from` to `to` whose sidecar could not follow, so that the file
-/// and its sidecar stay together. A move goes back to `from`, on disk with its folder, as the
-/// window then counts the file as never moved. A copy is removed, but only while `from` is
-/// surely there, so that the copy is never the only one left. The error is judged by `to`, the
-/// name the file is taken back from, which comes as the proof that it may be changed.
+/// Moves the file at the name `from` to `to`, never over a file there: a rename with
+/// `rename_never_over`, whose folder its caller syncs, or to another file system a copy
+/// (`copy_whole`), on disk with its folder, and then the unlink of `from`, while `from` still
+/// holds the file copied (`still_the_file_copied`). The name moved comes as the proof that it may
+/// be changed (`Checked`).
+pub(crate) fn move_never_over(from: Checked<'_>, to: &Path) -> Result<Renamed, StepError> {
+    move_never_over_until_stopped(from, to, &|| false)
+}
+
+/// Takes back a `copy_never_over` or `move_never_over` of `from` to `to` whose sidecar could not
+/// follow, so that the file and its sidecar stay together. A move goes back to `from`, on disk with
+/// its folder, as the window then counts the file as never moved. A copy is removed, but only while
+/// `from` is surely there, so that the copy is never the only one left. The error is judged by
+/// `to`, the name the file is taken back from, which comes as the proof that it may be changed.
 pub(crate) fn put_file_back(from: &Path, at: Checked<'_>, was: Transfer) -> Result<(), StepError> {
     let to = at.path;
     if was == Transfer::Move {
-        let renamed = put_file(at, from, Transfer::Move)?;
+        let renamed = move_never_over(at, from)?;
         return renamed
             .sync_folder_of(from)
             .map_err(|e| StepError::new(e, to, from));
@@ -2610,50 +2603,27 @@ pub(crate) fn remove_checked(checked: Checked<'_>) -> std::io::Result<()> {
     std::fs::remove_file(checked.path)
 }
 
-/// Copies or moves `from` to `to` as `put_file` does, and stops inside a large file when
-/// `is_stopped` says so. A copy, also that of a move to another disk, is made in parts of a few
-/// megabytes, and `is_stopped` is asked before each. A stopped copy leaves no part of the file
-/// at `to`, and a stopped move leaves the file where it was. Returns `Interrupted` when stopped.
-pub(crate) fn put_file_until_stopped(
+/// Copies `from` to `to` as `copy_never_over` does, and stops inside a large file when `is_stopped`
+/// says so. The copy is made in parts of a few megabytes, and `is_stopped` is asked before each.
+/// A stopped copy leaves no part of the file at `to`. Returns `Interrupted` when stopped.
+pub(crate) fn copy_never_over_until_stopped(
+    from: &Path,
+    to: &Path,
+    is_stopped: &dyn Fn() -> bool,
+) -> Result<FileFingerprint, StepError> {
+    copy_whole(from, to, Transfer::Copy, is_stopped).map_err(|e| StepError::new(e, from, to))
+}
+
+/// Moves `from` to `to` as `move_never_over` does, and stops inside a large file that is copied to
+/// another file system when `is_stopped` says so. That copy is made in parts of a few megabytes,
+/// and `is_stopped` is asked before each. A stopped move leaves the file where it was, and no
+/// part of it at `to`. Returns `Interrupted` when stopped.
+pub(crate) fn move_never_over_until_stopped(
     checked: Checked<'_>,
     to: &Path,
-    transfer: Transfer,
     is_stopped: &dyn Fn() -> bool,
 ) -> Result<Renamed, StepError> {
     let from = checked.path;
-    use std::io::ErrorKind::AlreadyExists;
-    // Returns the fingerprint of the file at `from` as it was when it was opened to be copied.
-    let copy = || -> std::io::Result<FileFingerprint> {
-        if !is_surely_gone(to) {
-            return Err(AlreadyExists.into());
-        }
-        // Written under a hidden name and given its own when whole: a copy cut short (a full
-        // disk, Glimt closed, a stick pulled out) never looks like the file.
-        // shortcut: a third close (which waits for nothing), a kill, a power cut or a stick
-        // pulled out leaves the part under this hidden name, and nothing removes it later;
-        // sweep the .glimt-tmp-* parts at the next start if they are ever seen in numbers.
-        let part = tmp_path(to);
-        // The part's writer is closed before the part takes its name, as a mount that sends a
-        // file at its close (rclone, MTP) holds it whole only then.
-        let copied = copy_into(from, create_copy_at(&part)?, transfer, is_stopped);
-        let copied = copied.and_then(|copied| {
-            // The copy's hidden part, which `create_copy_at` made new just before.
-            let part = Checked { path: &part };
-            // The copy's new name, handed on as the copy's own `Renamed`.
-            let renamed = rename_never_over(part, to).map_err(StepError::into_io_error);
-            renamed.map(|Renamed(())| copied)
-        });
-        // A copy that took its name has no part left to remove.
-        remove_copy_made(&part);
-        // The size is that written from `from`, so a part that its own close did not send whole
-        // is found here too.
-        copied?.whole_at(to)
-    };
-    if transfer == Transfer::Copy {
-        return copy()
-            .map(|_| Renamed(()))
-            .map_err(|e| StepError::new(e, from, to));
-    }
     #[cfg(test)]
     let moved = match MOVES_CROSS_DEVICES.get() {
         true => Err(StepError::new(
@@ -2668,7 +2638,7 @@ pub(crate) fn put_file_until_stopped(
     match moved {
         // The copy is on disk with its name before the source goes: a stick pulled out right
         // after must not lose both.
-        Err(e) if e.crosses_devices() => (copy())
+        Err(e) if e.crosses_devices() => (copy_whole(from, to, Transfer::Move, is_stopped))
             .and_then(|at_open| sync_folder_of(to).map(|()| at_open))
             .and_then(|at_open| still_the_file_copied(from, to, at_open))
             .and_then(|()| unlink_linked(from, to))
@@ -2676,6 +2646,43 @@ pub(crate) fn put_file_until_stopped(
             .map_err(|e| StepError::new(e, from, to)),
         done => done,
     }
+}
+
+/// Copies the file at `from` to `to` for a copy or a move (`transfer`), never over a file there.
+/// It is written under a hidden name and given its own when whole, so a copy cut short (a full
+/// disk, Glimt closed, a stick pulled out) never looks like the file. Returns the fingerprint of
+/// the file at `from` as it was when it was opened to be copied.
+fn copy_whole(
+    from: &Path,
+    to: &Path,
+    transfer: Transfer,
+    is_stopped: &dyn Fn() -> bool,
+) -> std::io::Result<FileFingerprint> {
+    if !is_surely_gone(to) {
+        return Err(std::io::ErrorKind::AlreadyExists.into());
+    }
+    // shortcut: a third close (which waits for nothing), a kill, a power cut or a stick pulled
+    // out leaves the part under this hidden name, and nothing removes it later; sweep the
+    // .glimt-tmp-* parts at the next start if they are ever seen in numbers.
+    let part = tmp_path(to);
+    // The part's writer is closed before the part takes its name, as a mount that sends a file
+    // at its close (rclone, MTP) holds it whole only then.
+    let copied = copy_into(from, create_copy_at(&part)?, transfer, is_stopped);
+    let copied = copied.and_then(|copied| {
+        // The copy's hidden part, which `create_copy_at` made new just before.
+        let part = Checked { path: &part };
+        // Glimt's own: the copy's hidden part, given its name never over a file.
+        let renamed = rename_never_over(part, to).map_err(StepError::into_io_error);
+        renamed.map(|renamed| {
+            renamed.stands_alone(StandsAlone::Copy);
+            copied
+        })
+    });
+    // A copy that took its name has no part left to remove.
+    remove_copy_made(&part);
+    // The size is that written from `from`, so a part that its own close did not send whole is
+    // found here too.
+    copied?.whole_at(to)
 }
 
 /// Makes the hidden name `name` of a copy's part new (create_new), private while it is written,
@@ -4236,7 +4243,7 @@ pub(crate) fn create_temp_beside(
         Err(e) => return Err(e),
     };
     let file = open_new(0o600)?;
-    // The set-ID and sticky bits are left out, as `put_file_until_stopped` leaves them.
+    // The set-ID and sticky bits are left out, as `copy_whole` leaves them.
     let mode = std::os::unix::fs::PermissionsExt::mode(&old.permissions()) & 0o777;
     file.set_permissions(std::os::unix::fs::PermissionsExt::from_mode(mode))?;
     copy_extended_attributes(path, &file, true);
@@ -5584,7 +5591,7 @@ mod tests {
         let share = crate::support::test_support::SimulatedShare::over(&dir);
         share.fails_after_step(&c, &[&d], libc::EIO);
         super::MOVES_CROSS_DEVICES.set(true);
-        let moved = super::put_file(super::Checked::in_a_test(&c), &d, super::Transfer::Move);
+        let moved = super::move_never_over(super::Checked::in_a_test(&c), &d);
         super::MOVES_CROSS_DEVICES.set(false);
         assert_eq!((text(&c), text(&d)), ("c".into(), "c".into()));
         assert!(moved.unwrap_err().may_have_been_done());
@@ -5633,13 +5640,7 @@ mod tests {
         let made = synced(&|| super::create_file(&dir.join("a.jpg"), "a").unwrap());
         assert_eq!(made, [dir.as_path()]);
         let copied = synced(&|| {
-            super::put_file(
-                super::Checked::in_a_test(&dir.join("a.jpg")),
-                &dir.join("to/a.jpg"),
-                super::Transfer::Copy,
-            )
-            .unwrap()
-            .stands_alone(super::StandsAlone::Copy)
+            super::copy_never_over(&dir.join("a.jpg"), &dir.join("to/a.jpg")).unwrap();
         });
         assert!(copied.is_empty());
         let replaced = synced(&|| super::replace_name(&dir.join("a.jpg"), "b").unwrap());
@@ -5662,13 +5663,7 @@ mod tests {
                 attribute(&a, "user.xdg.tags").as_deref(),
                 Some(&b"holiday"[..])
             );
-            super::put_file(
-                super::Checked::in_a_test(&a),
-                &dir.join("to/a.jpg"),
-                super::Transfer::Copy,
-            )
-            .unwrap()
-            .in_a_test();
+            super::copy_never_over(&a, &dir.join("to/a.jpg")).unwrap();
             let copied = attribute(&dir.join("to/a.jpg"), "user.xdg.tags");
             assert_eq!(copied.as_deref(), Some(&b"holiday"[..]));
         } else {
@@ -5720,19 +5715,13 @@ mod tests {
         }
         super::replace_name(&a, "b").unwrap();
         assert!(attribute(&a, ACL).is_some(), "a replaced file lost its ACL");
-        super::put_file(
-            super::Checked::in_a_test(&a),
-            &dir.join("to/a.jpg"),
-            super::Transfer::Copy,
-        )
-        .unwrap()
-        .in_a_test();
+        super::copy_never_over(&a, &dir.join("to/a.jpg")).unwrap();
         assert_eq!(attribute(&dir.join("to/a.jpg"), ACL), None);
         let shm = std::path::Path::new("/dev/shm");
         let dev = |p: &std::path::Path| std::fs::metadata(p).map(|m| m.dev()).ok();
         if dev(shm).is_some() && dev(shm) != dev(&dir) {
             let moved = shm.join(format!("glimt-test-acl-{pid}.jpg"));
-            super::put_file(super::Checked::in_a_test(&a), &moved, super::Transfer::Move)
+            super::move_never_over(super::Checked::in_a_test(&a), &moved)
                 .unwrap()
                 .in_a_test();
             let kept = attribute(&moved, ACL);
@@ -5756,12 +5745,7 @@ mod tests {
             asked.set(asked.get() + 1);
             asked.get() > 1
         };
-        let stopped = super::put_file_until_stopped(
-            super::Checked::in_a_test(&a),
-            &dir.join("to/a.mp4"),
-            super::Transfer::Copy,
-            &is_stopped,
-        );
+        let stopped = super::copy_never_over_until_stopped(&a, &dir.join("to/a.mp4"), &is_stopped);
         assert!(stopped.unwrap_err().is_interrupted());
         assert_eq!(asked.get(), 2, "not stopped inside the file");
         // A share's EINTR is no Stop, also when it comes as the user presses Stop (#304).
@@ -5797,10 +5781,9 @@ mod tests {
             false
         };
         super::MOVES_CROSS_DEVICES.set(true);
-        let moved = super::put_file_until_stopped(
+        let moved = super::move_never_over_until_stopped(
             super::Checked::in_a_test(&a),
             &dir.join("to/a.mp4"),
-            super::Transfer::Move,
             &is_stopped,
         );
         super::MOVES_CROSS_DEVICES.set(false);
@@ -5811,11 +5794,7 @@ mod tests {
         // A source that stays as it was is moved.
         std::fs::remove_file(dir.join("to/a.mp4")).unwrap();
         super::MOVES_CROSS_DEVICES.set(true);
-        let moved = super::put_file(
-            super::Checked::in_a_test(&a),
-            &dir.join("to/a.mp4"),
-            super::Transfer::Move,
-        );
+        let moved = super::move_never_over(super::Checked::in_a_test(&a), &dir.join("to/a.mp4"));
         super::MOVES_CROSS_DEVICES.set(false);
         moved.unwrap().in_a_test();
         assert!(super::is_surely_gone(&a));
@@ -5830,11 +5809,7 @@ mod tests {
             std::fs::rename(&newer_at_a.0, &newer_at_a.1).unwrap();
         })));
         super::MOVES_CROSS_DEVICES.set(true);
-        let moved = super::put_file(
-            super::Checked::in_a_test(&a),
-            &dir.join("to/a.mp4"),
-            super::Transfer::Move,
-        );
+        let moved = super::move_never_over(super::Checked::in_a_test(&a), &dir.join("to/a.mp4"));
         super::MOVES_CROSS_DEVICES.set(false);
         let e = moved.unwrap_err().to_string();
         assert!(e.contains("under both names"), "{e}");
@@ -6004,34 +5979,16 @@ mod tests {
         std::fs::write(&a, "a").unwrap();
         std::fs::write(&b, "b").unwrap();
         std::fs::write(dir.join("to/b.jpg"), "there").unwrap();
+        assert!(super::copy_never_over(&b, &dir.join("to/b.jpg"),).is_err());
         assert!(
-            super::put_file(
-                super::Checked::in_a_test(&b),
-                &dir.join("to/b.jpg"),
-                super::Transfer::Copy
-            )
-            .is_err()
-        );
-        assert!(
-            super::put_file(
-                super::Checked::in_a_test(&b),
-                &dir.join("to/b.jpg"),
-                super::Transfer::Move
-            )
-            .is_err()
+            super::move_never_over(super::Checked::in_a_test(&b), &dir.join("to/b.jpg"),).is_err()
         );
         assert_eq!(
             std::fs::read_to_string(dir.join("to/b.jpg")).unwrap(),
             "there"
         );
         assert!(b.exists());
-        super::put_file(
-            super::Checked::in_a_test(&a),
-            &dir.join("to/a.jpg"),
-            super::Transfer::Copy,
-        )
-        .unwrap()
-        .in_a_test();
+        super::copy_never_over(&a, &dir.join("to/a.jpg")).unwrap();
         assert!(a.exists());
         assert_eq!(std::fs::read_to_string(dir.join("to/a.jpg")).unwrap(), "a");
         // Copied through a hidden name, which is gone, also after a refused copy.
@@ -6041,13 +5998,9 @@ mod tests {
         names.sort();
         assert_eq!(names, ["a.jpg", "b.jpg"]);
         std::fs::remove_file(dir.join("to/a.jpg")).unwrap();
-        super::put_file(
-            super::Checked::in_a_test(&a),
-            &dir.join("to/a.jpg"),
-            super::Transfer::Move,
-        )
-        .unwrap()
-        .in_a_test();
+        super::move_never_over(super::Checked::in_a_test(&a), &dir.join("to/a.jpg"))
+            .unwrap()
+            .in_a_test();
         assert!(!a.exists());
         assert_eq!(std::fs::read_to_string(dir.join("to/a.jpg")).unwrap(), "a");
         std::fs::remove_dir_all(dir).unwrap();
@@ -6070,15 +6023,13 @@ mod tests {
             .set_modified(old)
             .unwrap();
         std::fs::set_permissions(&a, std::fs::Permissions::from_mode(0o6750)).unwrap();
-        super::put_file(super::Checked::in_a_test(&a), &b, super::Transfer::Copy)
-            .unwrap()
-            .in_a_test();
+        super::copy_never_over(&a, &b).unwrap();
         let meta = std::fs::metadata(&b).unwrap();
         assert_eq!(
             (meta.modified().unwrap(), meta.permissions().mode() & 0o7777),
             (old, 0o750)
         );
-        assert!(super::put_file(super::Checked::in_a_test(&a), &b, super::Transfer::Copy).is_err());
+        assert!(super::copy_never_over(&a, &b).is_err());
         std::fs::remove_dir_all(dir).unwrap();
     }
 

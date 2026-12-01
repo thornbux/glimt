@@ -6,7 +6,9 @@
 //! when their files move.
 
 use crate::files::config::fits_on_a_line;
-use crate::files::file_io::{Checked, IfMissing, ListedFile, StandsAlone, Transfer, put_file};
+use crate::files::file_io::{
+    Checked, IfMissing, ListedFile, StandsAlone, Transfer, copy_never_over, move_never_over,
+};
 use crate::files::transfer_plan::{self, AfterSidecarStep, SidecarStep, StepFailed};
 use crate::images::save::DiskIdentity;
 use crate::metadata::xmp_packet::Packet;
@@ -1501,14 +1503,20 @@ pub fn follow(
         // over a sidecar there, which belongs to another file or is a copy kept on purpose. What
         // is done when it cannot go is decided on values (`after_sidecar_step_failed`).
         let sidecar = || Checked::sidecar_found(side);
-        let moved = match step {
+        // A copy leaves its sidecar, so it renames nothing that a later step counts on.
+        let put = match step {
             SidecarStep::LinkStays => return Ok(None),
-            SidecarStep::LinkMoved => crate::files::file_io::rename_never_over(sidecar(), to),
-            SidecarStep::Put(how) => put_file(sidecar(), to, how),
+            SidecarStep::LinkMoved => {
+                crate::files::file_io::rename_never_over(sidecar(), to).map(Some)
+            }
+            SidecarStep::Put(Transfer::Move) => move_never_over(sidecar(), to).map(Some),
+            SidecarStep::Put(Transfer::Copy) => copy_never_over(side.path(), to).map(|_| None),
         };
-        let error = match moved {
+        let error = match put {
             Ok(renamed) => {
-                renamed.stands_alone(StandsAlone::SidecarAfterItsFile);
+                if let Some(renamed) = renamed {
+                    renamed.stands_alone(StandsAlone::SidecarAfterItsFile);
+                }
                 return Ok(Some((transfer, None)));
             }
             Err(error) => error,
@@ -1517,9 +1525,8 @@ pub fn follow(
         match transfer_plan::after_sidecar_step_failed(step, transfer, failed) {
             AfterSidecarStep::CouldNotFollow => Err(error.into()),
             AfterSidecarStep::LinkLeftBehind => Ok(Some((Transfer::Move, Some(error.into())))),
-            AfterSidecarStep::CopiedInstead => (put_file(sidecar(), to, Transfer::Copy))
-                .map(|copied| copied.stands_alone(StandsAlone::SidecarAfterItsFile))
-                .map(|()| Some((Transfer::Copy, Some(error.into()))))
+            AfterSidecarStep::CopiedInstead => (copy_never_over(side.path(), to))
+                .map(|_| Some((Transfer::Copy, Some(error.into()))))
                 .map_err(std::io::Error::from),
         }
     };
@@ -2208,10 +2215,9 @@ mod tests {
             })
         };
         std::thread::sleep(std::time::Duration::from_millis(50));
-        crate::files::file_io::put_file(
+        crate::files::file_io::move_never_over(
             crate::files::file_io::Checked::in_a_test(&from),
             &to,
-            crate::files::file_io::Transfer::Move,
         )
         .unwrap()
         .in_a_test();

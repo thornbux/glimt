@@ -4,8 +4,8 @@
 //! the one loop over the photos that both of them run.
 
 use crate::files::file_io::{
-    Checked, FileFingerprint, PendingSync, PickedFingerprints, Transfer, fingerprint,
-    put_file_until_stopped,
+    Checked, FileFingerprint, PendingSync, PickedFingerprints, Transfer,
+    copy_never_over_until_stopped, fingerprint, move_never_over_until_stopped,
 };
 use crate::files::file_ops::{Job, Moved, name_in_the_way, name_put_in};
 use crate::files::job_log::Direction;
@@ -148,8 +148,15 @@ fn put_photos(
             if let Some(log) = log.as_deref_mut() {
                 log.note(path, &target);
             }
-            let put = put_file_until_stopped(checked, &target, transfer, &is_stopped);
-            if let Err(e) = put.map(|renamed| pending.add_unless_a_copy(renamed, transfer)) {
+            // A copy leaves its source, so it needs no proof, and renames nothing to sync.
+            let put = match transfer {
+                Transfer::Move => move_never_over_until_stopped(checked, &target, &is_stopped)
+                    .map(|renamed| pending.add(renamed)),
+                Transfer::Copy => {
+                    copy_never_over_until_stopped(path, &target, &is_stopped).map(drop)
+                }
+            };
+            if let Err(e) = put {
                 // A file stopped halfway is not there, and the stop itself is told.
                 let is_stop = e.is_interrupted() && is_stopped();
                 let e = std::io::Error::from(e);

@@ -156,7 +156,8 @@ pub(crate) enum SidecarStep {
     LinkStays,
     /// A link is moved as itself on its disk (`file_io::rename_never_over`).
     LinkMoved,
-    /// A sidecar is copied or moved as its photo was (`file_io::put_file`).
+    /// A sidecar is copied or moved as its photo was (`file_io::copy_never_over`,
+    /// `move_never_over`).
     Put(Transfer),
 }
 

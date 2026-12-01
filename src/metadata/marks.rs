@@ -568,8 +568,8 @@ pub fn move_old_marks_file() -> Option<crate::support::format::ShownText> {
 /// `old` (`link_old_name`). It holds the lock that every window takes to write `old`
 /// (`marks_lock`), so that no window writes it during the move. It never writes over `new`, so
 /// it needs no lock of that. On one disk the move is a rename, and to another a copy that is on
-/// disk before the old file is removed (`put_file`), so the marks are never lost. When both are
-/// there, the new one is used and the old one is left as it is, unless both hold the same
+/// disk before the old file is removed (`copy_never_over`), so the marks are never lost. When
+/// both are there, the new one is used and the old one is left as it is, unless both hold the same
 /// marks. A move that failed is told, and the old file is used where it is.
 fn move_marks_file(old: &Path, new: &Path) -> MarksMove {
     move_marks_file_by(old, new, |file| {
@@ -711,7 +711,7 @@ fn old_file_left_beside(old: &Path, new: &Path) -> Option<ShownText> {
 /// disk with its name before the old file is removed. A failure leaves the file at `old`, or
 /// under both names.
 fn move_own_file(old: &Path, new: &Path) -> std::io::Result<()> {
-    use crate::files::file_io::{put_file, remove_own, rename_never_over};
+    use crate::files::file_io::{copy_never_over, remove_own, rename_never_over, sync_folder_of};
     #[cfg(test)]
     let renamed = match crate::files::file_io::MOVES_CROSS_DEVICES.get() {
         true => Err(crate::files::file_io::StepError::in_a_test(
@@ -725,11 +725,10 @@ fn move_own_file(old: &Path, new: &Path) -> std::io::Result<()> {
     // Glimt's own: the marks file, under the locks of both places.
     #[cfg(not(test))]
     let renamed = rename_never_over(Checked::old_marks_file(OldMarksFile(old)), new);
-    let marks_file = || Checked::old_marks_file(OldMarksFile(old));
     match renamed {
-        Err(e) if e.crosses_devices() => (put_file(marks_file(), new, Transfer::Copy))
+        Err(e) if e.crosses_devices() => (copy_never_over(old, new))
             .map_err(std::io::Error::from)
-            .and_then(|copied| copied.sync_folder_of(new))
+            .and_then(|_| sync_folder_of(new))
             .and_then(|()| remove_own(old)),
         renamed => (renamed.map_err(std::io::Error::from)).and_then(|r| r.sync_folder_of(new)),
     }

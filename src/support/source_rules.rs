@@ -557,7 +557,7 @@ const RAW_WRITES: [&str; 13] = [
 ];
 /// The writers of file_io and the crate whose results `dropped_writes_in` finds dropped,
 /// besides the crate's functions that pass one of these on (`writers_through_wrappers`).
-const FILE_IO_WRITERS: [&str; 18] = [
+const FILE_IO_WRITERS: [&str; 19] = [
     // collections::edit and edit_open_collection, which write through replace_name.
     "edit(",
     "edit_open_collection(",
@@ -567,7 +567,8 @@ const FILE_IO_WRITERS: [&str; 18] = [
     "write_beside_without_sync(",
     "sync_file_system_of(",
     "rename_never_over(",
-    "put_file(",
+    "copy_never_over(",
+    "move_never_over(",
     "edit_shared(",
     "replace_file(",
     "replace_existing(",
@@ -5797,11 +5798,13 @@ fn changes_on_the_disk_in_jobs_keep_their_errors() {
 /// Returns the lines of `text`, the source of `file`, outside the tests, where a change on the
 /// disk has its result folded into a `bool`, also by a call on the next line.
 fn changes_folded_into_a_bool(file: &str, text: &str) -> Vec<String> {
-    const CHANGES: [&str; 7] = [
+    const CHANGES: [&str; 9] = [
         "rename_never_over(",
-        "put_file(",
+        "copy_never_over(",
+        "move_never_over(",
         "put_file_back(",
-        "put_file_until_stopped(",
+        "copy_never_over_until_stopped(",
+        "move_never_over_until_stopped(",
         "remove_file(",
         "remove_dir(",
         "rename_step(",
@@ -7055,16 +7058,17 @@ fn every_release_in_the_changelog_has_its_link() {
 /// batch dropped without `into_syncs`, which this check finds in the function that fills it. So
 /// this check stays, and lists the four ways that hand their `Renamed` to their callers and
 /// the thumbnail's raw rename, which stands alone outside the type. A
-/// move through `put_file` counts as a rename here, because its move on one disk is a rename
+/// move through `move_never_over` counts as a rename here, because its move on one disk is a rename
 /// that it does not sync: its caller does, once for the folder of all its moves. A copy
-/// (`put_file(…, Transfer::Copy)`) is not a rename. Copies go through `put_file`, which syncs
-/// before a move to another disk removes the source, and never through `std::fs::copy`. Clippy
-/// refuses that, so a new one needs an allow and its row in `ALLOWED_RAW_CALLS`.
+/// (`copy_never_over`) is not a rename. Copies go through `copy_never_over`, and a move to
+/// another disk through `move_never_over`, which syncs before it removes the source, never through
+/// `std::fs::copy`. Clippy refuses that, so a new one needs an allow and its row in
+/// `ALLOWED_RAW_CALLS`.
 #[test]
 fn renames_that_later_steps_count_on_are_synced() {
     const STANDING_ALONE: &[(&str, &str)] = &[
         ("files/file_io.rs", "rename_never_over"), // the rename itself, synced by its callers
-        ("files/file_io.rs", "put_file"),          // its move on one disk, synced by its callers
+        ("files/file_io.rs", "move_never_over"),   // its move on one disk, synced by its callers
         ("files/file_io.rs", "put_aside"),         // a sidecar hidden, handed to its caller
         ("files/journal.rs", "rename_step"),       // a step, synced by `sync_folders` after
         ("images/thumbs.rs", "write_thumbnail"),   // a thumbnail, made again when it is lost
@@ -7126,8 +7130,9 @@ fn no_name_is_removed_on_a_cached_look() {
 
 /// Whether a step on a name was done after it failed (a rename, a link or an unlink whose answer
 /// a share lost) is judged in one place: by its error in `file_io::may_have_been_done`, and by
-/// the names in `done_after_all`. The steps of file_io (`rename_never_over`, `put_file` and the
-/// functions built on them) return a `file_io::StepError`, whose number and kind only file_io
+/// the names in `done_after_all`. The steps of file_io (`rename_never_over`, `move_never_over`,
+/// `copy_never_over` and the functions built on them) return a `file_io::StepError`, whose
+/// number and kind only file_io
 /// sees, so the compiler keeps the rest of Glimt from judging their errors its own way. What
 /// the type cannot hold is held here. The error numbers that `may_have_been_done_on` judges by
 /// (EIO, ETIMEDOUT, ENOENT and the rest, read from the function itself) are named nowhere
@@ -7241,11 +7246,13 @@ fn steps_judged_by_looks(
 /// else the first line of its body that calls a step or names one of those types. Returns
 /// `None` when it has none. A step is found by its name alone, however it is imported.
 fn failure_in_hand_from(code: &[String], start: usize, last: usize) -> Option<usize> {
-    const STEPS: [&str; 8] = [
+    const STEPS: [&str; 10] = [
         "rename_never_over",
         "put_aside",
-        "put_file",
-        "put_file_until_stopped",
+        "copy_never_over",
+        "move_never_over",
+        "copy_never_over_until_stopped",
+        "move_never_over_until_stopped",
         "put_file_back",
         "rename_step",
         "finish_step",
@@ -7463,7 +7470,7 @@ fn on_back(step: Restoring) -> bool {
     matches!(step, Restoring::Failed(a, _, _) if is_followed_to(a))
 }
 fn finish(a: &Path, b: &Path) -> bool {
-    match put_file(a, b, Transfer::Move) {
+    match move_never_over(a, b) {
         Err(_) if !is_surely_there(a) => true,
         Err(_) if is_surely_gone(a) && is_surely_there(b) => true,
         _ => false,
@@ -8384,9 +8391,7 @@ fn finds_a_name_removed_after_a_cached_look() {
 fn destructive_acts_check_the_file_is_still_the_one_picked() {
     /// The functions that are the ways a user's file is changed, each in its file, with why
     /// it needs no check of its own. Every other function of their files is checked.
-    const WAYS_OF_CHANGING_FILES: [(&str, &str, &str); 6] = [
-        // A move or a copy, `put_file_until_stopped` with no stop; a call that moves is an act.
-        ("files/file_io.rs", "put_file", "its callers check"),
+    const WAYS_OF_CHANGING_FILES: [(&str, &str, &str); 5] = [
         // `replace_name_with` with nothing to look at before. Its callers are acts: a sidecar
         // or a collection, read first, goes through `replace_what_was_read` instead.
         ("files/file_io.rs", "replace_name", "its callers check"),
@@ -8467,10 +8472,13 @@ fn destructive_acts_in(text: &str) -> Vec<(String, bool)> {
     // `replace_name` replaces a file as `replace_name_with` does, so a caller that hands it a
     // user's path is an act too. `trash::trash` is found by its name alone, however it is
     // imported (`calls_by_name`). `remove_checked` deletes a file for good, so its callers check.
-    const ACTS: [&str; 10] = [
+    // A move (`move_never_over`) is an act, and a copy (`copy_never_over`), which changes no
+    // file, is none.
+    const ACTS: [&str; 11] = [
         "remove_checked(",
         "put_aside(",
-        "put_file_until_stopped(",
+        "move_never_over(",
+        "move_never_over_until_stopped(",
         "rename_files(",
         "rename_files_planned_in(",
         "replace_name_with(",
@@ -8530,7 +8538,6 @@ fn destructive_acts_in(text: &str) -> Vec<(String, bool)> {
             .iter()
             .any(|r| line.contains(r));
         let act = (ACTS.iter().any(|act| line.contains(act)) && !(renames && is_own(i)))
-            || (line.contains("put_file(") && !copies_by_its_flag(line, "put_file("))
             || calls_by_name(line, "trash");
         acts |= act;
         acts_on_files |= act && !names_a_sidecar(line);
@@ -8538,68 +8545,6 @@ fn destructive_acts_in(text: &str) -> Vec<(String, bool)> {
         finds_sidecars |= SIDECAR_FINDERS.iter().any(|finder| line.contains(finder));
     }
     found
-}
-
-/// Returns whether each call of `call` on `line`, `put_file(` or `put_file_until_stopped(`,
-/// passes `Transfer::Copy` as its third argument, and so copies rather than moves. A call whose
-/// arguments do not end on the line counts as a move. Before, any `, true)` on the line made it
-/// a copy, also one that closed a call inside an argument, as in `put_file(&a, &f(x, true),
-/// false)`, when the third argument was a `bool`.
-fn copies_by_its_flag(line: &str, call: &str) -> bool {
-    let copies = |from: usize| {
-        let (mut depth, mut start, mut arguments) = (0, from, Vec::new());
-        for (i, c) in line[from..].char_indices().map(|(i, c)| (from + i, c)) {
-            match c {
-                '(' | '[' | '{' => depth += 1,
-                ')' | ']' | '}' if depth == 0 => {
-                    arguments.push(line[start..i].trim());
-                    let third = arguments.get(2).copied().unwrap_or_default();
-                    return third == "Transfer::Copy" || third.ends_with("::Transfer::Copy");
-                }
-                ')' | ']' | '}' => depth -= 1,
-                ',' if depth == 0 => {
-                    arguments.push(line[start..i].trim());
-                    start = i + 1;
-                }
-                _ => {}
-            }
-        }
-        false
-    };
-    let mut calls = line
-        .match_indices(call)
-        .map(|(at, _)| at + call.len())
-        .peekable();
-    calls.peek().is_some() && calls.all(copies)
-}
-
-/// The copy flag is read from each call's own third argument.
-/// Risk: a call's copy flag is read from another call, and a move is taken for a copy.
-#[test]
-fn finds_the_copy_flag_of_a_call() {
-    assert!(copies_by_its_flag(
-        "put_file(&a, &b, Transfer::Copy)?;",
-        "put_file("
-    ));
-    assert!(copies_by_its_flag(
-        "put_file(&a, &b, crate::files::file_io::Transfer::Copy)?;",
-        "put_file("
-    ));
-    assert!(copies_by_its_flag(
-        "put_file_until_stopped(a, b, Transfer::Copy, &stop)",
-        "put_file_until_stopped("
-    ));
-    assert!(!copies_by_its_flag(
-        "put_file(&a, &dest(x, Transfer::Copy), Transfer::Move)",
-        "put_file("
-    ));
-    assert!(!copies_by_its_flag(
-        "put_file(&a, &b, transfer)",
-        "put_file("
-    ));
-    assert!(!copies_by_its_flag("put_file(&a, &b, true)", "put_file("));
-    assert!(!copies_by_its_flag("put_file(&a,", "put_file("));
-    assert!(!copies_by_its_flag("f(a, b, true)", "put_file("));
 }
 
 /// Returns whether `line` names a sidecar: a word that starts with `side` (`side`, `sides`,
@@ -8622,8 +8567,8 @@ fn finds_a_destructive_act_without_its_check() {
     let text = "fn b() {\n    picked.still_the_one_picked(x)?;\n    trash::trash(&[x])\n}\n\
         fn c() {\n    crate::files::trash::trash(&[x])\n}\n\
         fn d() {\n    is_still_the_file(x, f)\n}\n\
-        fn f() {\n    put_file(x, y, Transfer::Copy)\n}\n\
-        fn g() {\n    put_file(x, y, Transfer::Move)\n}\n\
+        fn f() {\n    copy_never_over(x, y)\n}\n\
+        fn g() {\n    move_never_over(x, y)\n}\n\
         fn h() {\n    let sides = xmp::sidecars_of(&[x]);\n    trash::trash(&[x])\n}\n\
         fn i() {\n    for (side, to) in xmp::sidecars_moving_with(x, y) {\n        \
         rename_never_over(&side, &to)?;\n    }\n}\n\
@@ -9295,9 +9240,9 @@ fn finds_a_flag_written_by_hand() {
 }
 
 /// Returns the functions of `text` outside the tests that rename a file, also by a move through
-/// `put_file`, each with whether it syncs the folder, itself or through `write_beside`.
+/// `move_never_over`, each with whether it syncs the folder, itself or through `write_beside`.
 // shortcut: a function counts as synced when it syncs anywhere, so a branch that renames
-// without a sync passes with the rest. put_file's move on one disk was such a branch, and is
+// without a sync passes with the rest. A move's rename on one disk was such a branch, and is
 // now its callers' to sync. Following each branch would need a parser; write one if this class
 // is found again.
 fn renames_in(text: &str) -> Vec<(String, bool)> {
@@ -9318,9 +9263,8 @@ fn renames_in(text: &str) -> Vec<(String, bool)> {
         }
         let calls = ["rename_never_over(", "fs::rename(", "rename_noreplace("];
         renames |= calls.iter().any(|call| line.contains(call));
-        let moves = ["put_file(", "put_file_until_stopped("];
-        renames |=
-            (moves.iter()).any(|call| line.contains(call) && !copies_by_its_flag(line, call));
+        let moves = ["move_never_over(", "move_never_over_until_stopped("];
+        renames |= moves.iter().any(|call| line.contains(call));
         // `renamed.sync_folder_of(` is found by its name too, and a `Renamed` taken into a
         // batch (`pending.add(`) or said to stand alone (`stands_alone(`) is synced or needs no
         // sync, for the reason its call names. A batch counts as synced only in a function that
@@ -9340,7 +9284,7 @@ fn renames_in(text: &str) -> Vec<(String, bool)> {
     found
 }
 
-/// The check above finds a rename by any of the three calls, and a move through `put_file`,
+/// The check above finds a rename by any of the three calls, and a move through `move_never_over`,
 /// and sees it synced by each way, also a `Renamed` taken into a batch or said to stand alone.
 /// A write without its folder synced is not, nor is a copy, nor a batch made and never given
 /// the rename, nor a batch given the rename and never ended with `into_syncs`.
@@ -9348,11 +9292,11 @@ fn renames_in(text: &str) -> Vec<(String, bool)> {
 fn finds_a_rename_without_its_folder_synced() {
     let text = "fn a() {\n    rename_never_over(x, y)?;\n}\nfn b() {\n    std::fs::rename(x, y)?;\n\
         sync_folder_of(y)?;\n}\nfn c() {\n    write_beside(t, p, w, |t| std::fs::rename(t, p))\n}\n\
-        fn d() {\n    rename_noreplace(x, y)\n}\nfn e() {\n    put_file(x, y, Transfer::Copy)\n}\n\
+        fn d() {\n    rename_noreplace(x, y)\n}\nfn e() {\n    copy_never_over(x, y)\n}\n\
         fn f() {\n    write_beside_without_folder_sync(t, p, w, |t| std::fs::rename(t, p))\n}\n\
         fn g() {\n    std::fs::rename(x, y)?;\n    sync_folder(z)?;\n}\n\
-        fn h() {\n    put_file(x, y, transfer)\n}\n\
-        fn i() {\n    put_file_until_stopped(x, y, Transfer::Copy, &stop)\n}\n\
+        fn h() {\n    move_never_over(x, y)\n}\n\
+        fn i() {\n    copy_never_over_until_stopped(x, y, &stop)\n}\n\
         fn j() {\n    pending.add(rename_never_over(x, y)?);\n    \
         pending.into_syncs().sync_folder(z)?;\n}\n\
         fn k() {\n    rename_never_over(x, y)?.stands_alone(StandsAlone::Copy);\n}\n\
@@ -10415,7 +10359,7 @@ fn last_method_drops_its_receiver(statement: &str) -> bool {
 }
 
 /// Returns whether `statement` drops the result of `writer` with `drop(…)`, also through a path
-/// (`drop(file_io::put_file(…))`).
+/// (`drop(file_io::copy_never_over(…))`).
 fn is_dropped(statement: &str, writer: &str) -> bool {
     statement.match_indices(writer).any(|(at, _)| {
         let path_chars = |c: char| c.is_alphanumeric() || c == '_' || c == ':';
@@ -10453,15 +10397,15 @@ fn write_results_are_not_dropped() {
 #[test]
 fn finds_a_dropped_write() {
     let text = "fn a() {\n    let _ = replace_file(p, b);\n    _ = create_file(p, b);\n    \
-        put_file(a, b,\n        Transfer::Copy).ok();\n    let _ =\n        crate::files::file_io::\
+        copy_never_over(a,\n        b).ok();\n    let _ =\n        crate::files::file_io::\
         rename_never_over(a, b);\n    if let Err(e) = replace_name(p, b) {\n        say(e);\n    \
         }\n    replace_file(p, b)?;\n    let made = create_file(p, b).ok();\n    \
-        let _ = tx.send(1);\n    drop(file_io::put_file(a, b, Transfer::Copy));\n    \
-        let _copied = put_file(a, b, Transfer::Copy);\n    let _kept = put_file(a, b, Transfer::Copy);\n    \
+        let _ = tx.send(1);\n    drop(file_io::copy_never_over(a, b));\n    \
+        let _copied = copy_never_over(a, b);\n    let _kept = copy_never_over(a, b);\n    \
         say(_kept);\n    let _held = file_lock(p);\n    match x {\n        \
         A => drop(sync_folder(p)),\n        B => drop(thumbnail(p)),\n    }\n    \
         if let Ok(_) = replace_name(p, b) {\n        noted();\n    }\n    \
-        put_file(a, b, Transfer::Copy).unwrap_or_default();\n    \
+        copy_never_over(a, b).unwrap_or_default();\n    \
         let _: std::io::Result<()> = create_file(p, b);\n    \
         if let Ok(()) = replace_file(p, b) {\n        noted();\n    } else {\n        \
         say();\n    }\n    let n = text.len().unwrap_or_default();\n}\n";
@@ -10507,7 +10451,7 @@ fn finds_a_dropped_write() {
 #[test]
 fn finds_a_write_dropped_through_a_wrapper() {
     let library = "pub fn trash(p: &[PathBuf]) -> Result<(), String> {\n    \
-        put_file(a, b, Transfer::Move).map_err(|e| e.to_string())\n}\nfn thumb(p: &Path)\n    \
+        move_never_over(a, b).map_err(|e| e.to_string())\n}\nfn thumb(p: &Path)\n    \
         -> std::io::Result<()> {\n    write_beside_without_folder_sync(p, b)\n}\n\
         fn outer() -> std::io::Result<()> {\n    thumb(p)\n}\n\
         fn count() -> Result<usize, ()> {\n    Ok(1)\n}\n\
@@ -10515,7 +10459,7 @@ fn finds_a_write_dropped_through_a_wrapper() {
         fn locked() -> Result<File> {\n    let f = open(p, o.create(true))?;\n    Ok(f)\n}\n\
         fn saved() -> io::Result<Option<String>> {\n    \
         replace_name(p, b).map_err(|e| e.to_string())?;\n    Ok(None)\n}\n\
-        fn copied() -> io::Result<u64> {\n    if a {\n        return put_file(a, b, Transfer::Copy);\n    \
+        fn copied() -> io::Result<u64> {\n    if a {\n        return copy_never_over(a, b);\n    \
         }\n    Ok(0)\n}\n";
     let wrappers = writers_through_wrappers(&[("lib.rs".to_string(), library.to_string())]);
     let names: Vec<(&str, bool)> = wrappers.iter().map(|(w, v)| (w.as_str(), *v)).collect();

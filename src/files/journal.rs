@@ -2294,8 +2294,8 @@ pub fn cut_short_plans(dir: &Path) -> Vec<CutShort> {
         .collect()
 }
 
-/// Does one step of a plan, `a` to `b`, never over another file (`put_file`). A step cut short
-/// between its link and its unlink, where both names are the file, is finished by taking the
+/// Does one step of a plan, `a` to `b`, never over another file (`move_never_over`). A step cut
+/// short between its link and its unlink, where both names are the file, is finished by taking the
 /// old name away. This is the one way a step is done, whether as Rename Many runs, as it is
 /// undone, or as it is put right at the next start. The name `checked` is the step's old name,
 /// as the proof that it may be changed.
@@ -2308,7 +2308,7 @@ pub fn rename_step(
         let removed = crate::files::file_io::Renamed::by_removing_second_name(same);
         return removed.map_err(|e| crate::files::file_io::StepError::new(e, a, b));
     }
-    crate::files::file_io::put_file(checked, b, crate::files::file_io::Transfer::Move)
+    crate::files::file_io::move_never_over(checked, b)
 }
 
 /// Finishes a step from `checked` to `b` that failed in a way that may have been done (a share

@@ -675,13 +675,14 @@ arm becomes a method.
     its reason (`Unlisted`). A `ListedFile` of an entry no listing has checked yet (a saved
     list's row, a collection's entry, `ListedAs::UncheckedEntry`) passes no check. An edit takes
     its file from the list when it is saved, never a judgement made when it was read;
-  - rename with `file_io::rename_never_over` (never over a file), and move or copy with
-    `put_file` (never `std::fs::copy`). Each of these returns a `#[must_use] file_io::Renamed`,
-    which is handed to its folder's sync. A rename that a later step counts on (an unlink, a
+  - rename with `file_io::rename_never_over` (never over a file), move with `move_never_over` and
+    copy with `copy_never_over` (never `std::fs::copy`). A copy leaves its source, so it takes no
+    proof of the name it copies and renames nothing that a later step counts on. A rename and a
+    move return a `#[must_use] file_io::Renamed`, which is handed to its folder's sync. A rename that a later step counts on (an unlink, a
     plan removed) is first made lasting with `renamed.sync_folder_of`, which syncs its folder,
     or taken into a `file_io::PendingSync` (`pending.add`), whose `into_syncs` gives the
     `FolderSyncs` that syncs each folder of the batch once. A rename that nothing after it counts on says so in the code, with
-    `renamed.stands_alone(StandsAlone::…)` and its reason. `write_beside` and `put_file`'s move
+    `renamed.stands_alone(StandsAlone::…)` and its reason. `write_beside` and `move_never_over`'s move
     to another disk sync themselves; a plain copy and a thumbnail
     (`write_beside_without_folder_sync`) do not, as nothing counts on them.
     `source_rules::renames_that_later_steps_count_on_are_synced` holds what the type cannot (a
@@ -696,8 +697,9 @@ arm becomes a method.
     (`SameFile::remove_second_name`, `source_rules::no_name_is_removed_on_a_cached_look`). Whether a failed step was done is
     judged only by its error in `may_have_been_done` and by the names in `done_after_all`,
     whose rename `rename_never_over` looks at its file right before it and is not tried when
-    that look fails. So the steps of file_io (`rename_never_over`, `put_file`,
-    `put_file_until_stopped`, `put_file_back`, and `journal::rename_step`) return a
+    that look fails. So the steps of file_io (`rename_never_over`, `move_never_over`, `copy_never_over`,
+    `move_never_over_until_stopped`, `copy_never_over_until_stopped`, `put_file_back`, and
+    `journal::rename_step`) return a
     `file_io::StepError`, whose number and kind only file_io sees: a caller asks it
     (`may_have_been_done`, `found_nothing`, `is_name_taken`, `crosses_devices`,
     `is_interrupted`, `is_name_too_long`, and `where_the_file_is`, which looks at both names),
