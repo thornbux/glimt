@@ -11,6 +11,12 @@ and versions follow [Semantic Versioning](https://semver.org/).
   a ring, is drawn at once without the part that loops (resvg 0.50). Before, the first took 30
   seconds and was then refused as not drawn in time, and the second was refused because the
   program that draws it ran out of stack.
+- Keywords, a comment or alt text typed in the info panel for a photo that Glimt had just written
+  anew (a turn saved, a tool's change), before the folder was read again, are checked against
+  the file the panel read, on a disk that keeps inode numbers. When another program put another
+  file at the name in that moment, the edit is refused and told, and the folder is read again.
+  Before, the edit was saved unchecked into that other file's sidecar. On a FAT or exFAT card,
+  whose inode numbers are made up, such an edit is still not checked by its inode.
 
 ## [0.113.0] - 2026-11-30
 
