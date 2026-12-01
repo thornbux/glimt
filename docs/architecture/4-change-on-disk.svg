@@ -84,7 +84,11 @@
       <text x="272" y="417">copies the sidecar after it.</text>
       <text x="272" y="433">A Move first notes each pair</text>
       <text x="272" y="449">in its MoveLog, before the</text>
-      <text x="272" y="465">file goes</text>
+      <text x="272" y="465">file goes.</text>
+      <text x="272" y="481" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace">transfer_steps::put_photos</text>
+      <text x="272" y="497">runs Move, Copy and Undo;</text>
+      <text x="272" y="513">transfer_plan decides on</text>
+      <text x="272" y="529">values what a failure leaves</text>
 
       <rect x="490" y="328" width="220" height="212" rx="6" fill="#ffffff" stroke="#7a7a2a" stroke-width="1.5"/>
       <text x="502" y="349" font-size="13" font-weight="700" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace">rename_files</text>

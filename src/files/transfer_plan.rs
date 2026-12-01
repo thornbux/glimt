@@ -1,8 +1,7 @@
 //! What a Move, a Copy and the Undo of a Move decide for each photo and its sidecars, as pure
-//! functions without I/O. The part that carries them out (`file_ops::put_files`, `move_back` and
-//! `follow_or_go_back`, and `xmp::follow`) looks at the disk, gives what it saw here as values,
-//! and does the steps that come back through file_io. So each decision is tested on values,
-//! without a disk.
+//! functions without I/O. The part that carries them out (transfer_steps.rs, and `xmp::follow`)
+//! looks at the disk, gives what it saw here as values, and does the steps that come back
+//! through file_io. So each decision is tested on values, without a disk.
 //!
 //! A photo is looked at twice, both times under its sidecar lock. Right before its step, its
 //! name and its new one are looked at. Right after its step, its sidecars are found

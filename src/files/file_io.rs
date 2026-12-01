@@ -1319,7 +1319,7 @@ pub(crate) enum StandsAlone {
     /// (`journal::finish_step`, `repair_step`, `unplanned_sidecar_follows`), whose caller syncs
     /// the folders of all its steps after them: `journal::sync_folders` for a plan, the trash's
     /// put back for each folder, a move for its batch. A sidecar finished beside a file that
-    /// went back (`file_ops::finish_sidecar_step` toward `FileIs::Back`) is in a folder that
+    /// went back (`transfer_steps::finish_sidecar_step` toward `FileIs::Back`) is in a folder that
     /// neither a Move nor its Undo syncs, so nothing syncs it, as in 0.108 (issue #337).
     SyncedByItsCaller,
     /// A step whose file was under both names, finished by taking the old one away

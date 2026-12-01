@@ -1,0 +1,1502 @@
+//! The carrying-out of a Move, a Copy and the Undo of a Move: the looks at the disk and
+//! file_io's steps for each photo and its sidecars, done as `transfer_plan` decides on values.
+//! `put_files` and `move_back` are the ways in from the jobs of file_ops.rs, and `put_photos` is
+//! the one loop over the photos that both of them run.
+
+use crate::files::file_io::{
+    Checked, FileFingerprint, PendingSync, PickedFingerprints, Transfer, fingerprint,
+    put_file_until_stopped,
+};
+use crate::files::file_ops::{Job, Moved, name_in_the_way, name_put_in};
+use crate::files::job_log::Direction;
+use crate::files::journal;
+use crate::files::transfer_plan::{FileIs, InTheUndo, Leaving, PhotoOutcome, Stayed};
+use crate::metadata::xmp;
+use crate::support::format::{ShownText, escaped_name};
+use crate::support::threads::catch_panic;
+use crate::tf;
+use std::collections::HashSet;
+use std::path::{Path, PathBuf};
+
+/// What an Undo of a move did: the pairs moved back as `(now, before)`, the files left to be
+/// undone again, and the errors to tell.
+type MovedBack = (Vec<(PathBuf, PathBuf)>, Vec<Moved>, Vec<ShownText>);
+
+/// The fingerprints by which a photo is told apart from another file at its name right before
+/// its step (`put_photos`): those taken when the user picked the photos, for a Move or a Copy,
+/// or the one each photo had at the move that the Undo of a Move takes back, in their order.
+#[derive(Clone, Copy)]
+enum Fingerprints<'a> {
+    Picked(&'a PickedFingerprints),
+    AtTheMove(&'a [FileFingerprint]),
+}
+
+/// Copies or moves `paths` into the folder `dest` for `transfer`, each with its sidecars, until
+/// `job` is stopped (`put_photos`). A Move with its log, `move_log`, writes each file down in the
+/// log before it goes. A file that is no longer the one `picked` is left where it is. Returns the
+/// errors to tell and the files put there, `(from, to)`.
+pub(crate) fn put_files(
+    paths: &[PathBuf],
+    (picked, dest): (&PickedFingerprints, &Path),
+    (transfer, move_log): (Transfer, Option<&mut journal::MoveLog>),
+    job: &Job,
+) -> (Vec<ShownText>, Vec<(PathBuf, PathBuf)>) {
+    let to = paths.iter().map(|path| name_put_in(dest, path)).collect();
+    let how = (transfer, move_log);
+    let (outcomes, synced) = put_photos((paths, to), Fingerprints::Picked(picked), how, Some(job));
+    let (mut errors, mut put) = (Vec::new(), Vec::new());
+    for (path, (target, outcome)) in paths.iter().zip(outcomes) {
+        let is_put = outcome.is_put(transfer);
+        errors.extend(outcome.told(path, &target));
+        if is_put {
+            put.push((path.clone(), target));
+        }
+    }
+    errors.extend(synced);
+    (errors, put)
+}
+
+/// Moves the files of an Undo of a move back to where they came from, each with its sidecar
+/// (`put_photos`). A file whose place another file has taken since the move is left where it
+/// is, and so is one that cannot go back. Returns the pairs moved back, `(now, before)`, the
+/// files left to be undone again (a name taken, a share that did not answer), and the errors to
+/// tell. A file that another file has replaced is not among those left, as no later Undo can
+/// take it back. Each file is written down in `move_log` before it goes back, as a Move writes
+/// its files, so that the marks and collections of the files moved back before a kill follow
+/// them at the next start.
+pub(crate) fn move_back(pairs: Vec<Moved>, move_log: Option<&mut journal::MoveLog>) -> MovedBack {
+    let pairs = pairs
+        .into_iter()
+        .map(|(before, now, at_move)| (before, (now, at_move)));
+    let (before, (now, at_move)): (Vec<PathBuf>, (Vec<PathBuf>, Vec<_>)) = pairs.unzip();
+    let how = (Transfer::Move, move_log);
+    let (outcomes, synced) =
+        put_photos((&now, before), Fingerprints::AtTheMove(&at_move), how, None);
+    let (mut errors, mut back, mut left) = (Vec::new(), Vec::new(), Vec::new());
+    for ((now, at_move), (before, outcome)) in now.iter().zip(at_move).zip(outcomes) {
+        let in_the_undo = outcome.in_the_undo(at_move);
+        errors.extend(outcome.told(now, &before));
+        match in_the_undo {
+            InTheUndo::MovedBack => back.push((now.clone(), before)),
+            InTheUndo::Kept(fingerprint) => left.push((before, now.clone(), fingerprint)),
+            InTheUndo::Dropped => {}
+        }
+    }
+    errors.extend(synced);
+    (back, left, errors)
+}
+
+/// Copies or moves (`transfer`) each photo of `from` to the name at its place in `to`, with its
+/// sidecars. It is the one carrying-out of a Move, a Copy and the Undo of a Move, which
+/// `put_files` and `move_back` call, and what is done and told is decided on values
+/// (`transfer_plan`). Right before its step, under its sidecar lock, each photo is looked at
+/// whether it is still the one its `fingerprints` name. It is written down in `log` before it
+/// goes, so that a kill leaves none gone without its line. `job` is the Move's or the Copy's:
+/// its Stop ends the work between photos and inside a large copy, it counts each photo, and a
+/// photo whose work breaks (a panic) costs only that photo. The Undo of a Move has none: it
+/// cannot be stopped, and a panic ends it whole. Returns what became of each photo, with its new
+/// name, in their order, and the errors of the folders' syncs.
+fn put_photos(
+    (from, to): (&[PathBuf], Vec<PathBuf>),
+    fingerprints: Fingerprints,
+    (transfer, mut log): (Transfer, Option<&mut journal::MoveLog>),
+    job: Option<&Job>,
+) -> (Vec<(PathBuf, PhotoOutcome)>, Vec<ShownText>) {
+    // Each folder is read once for the whole job (`xmp::AdobeNames`).
+    let mut names = xmp::AdobeNames::arriving(to.iter().cloned());
+    let mut sidecar_names = xmp::AdobeNames::leaving(from);
+    // The RAW files that leave with this move: those that went and those yet to come. One
+    // that could not go stays, so that its stem's sidecar stays beside it.
+    let mut leaving = Leaving::new(from, transfer);
+    let (mut folders, mut pending) = (xmp::FolderIds::new(), PendingSync::new());
+    let is_stopped = || job.is_some_and(Job::is_stopped);
+    let mut outcomes = Vec::with_capacity(from.len());
+    let photos = from.iter().zip(to).enumerate();
+    for (i, (path, target)) in photos.take_while(|_| !is_stopped()) {
+        let mut put_one = || {
+            // A RAW file with another of its name stem still to come takes only its own
+            // sidecar, at once, so that a kill never leaves the two apart. Adobe's sidecar
+            // of the stem goes with the last of them, as only then is it known which went.
+            let leaving_now = leaving.reached(path);
+            // The file is moved first and then its sidecar, and a sidecar that cannot follow
+            // takes the file back (`xmp::follow`, `put_file_back`). A move holds the
+            // sidecar as a write does, so a write that waited lands on no old name. A copy
+            // does not hold it, because the photo stays. A move to another disk holds it
+            // while the photo is copied, which only makes writes under the same lock wait.
+            let _lock =
+                (transfer == Transfer::Move).then(|| xmp::lock_sidecar_among(path, &mut folders));
+            // Another window or program may have given the name to another photo meanwhile.
+            let checked = match fingerprints {
+                Fingerprints::Picked(picked) => {
+                    (picked.still_the_one_picked(path)).map_err(Stayed::NotAsPicked)
+                }
+                Fingerprints::AtTheMove(prints) => {
+                    let still = crate::files::file_io::still_as_fingerprinted(path, prints[i]);
+                    still.ok_or(Stayed::Replaced)
+                }
+            };
+            let checked = match checked {
+                Ok(checked) => checked,
+                Err(stayed) => return PhotoOutcome::Stayed(stayed),
+            };
+            if let Some(at) = name_in_the_way(&target, &HashSet::new(), &mut names) {
+                return PhotoOutcome::Stayed(Stayed::NameInTheWay(at));
+            }
+            // The file is written down before it goes, so that a kill leaves none gone
+            // without its line.
+            if let Some(log) = log.as_deref_mut() {
+                log.note(path, &target);
+            }
+            let put = put_file_until_stopped(checked, &target, transfer, &is_stopped);
+            if let Err(e) = put.map(|renamed| pending.add_unless_a_copy(renamed, transfer)) {
+                // A file stopped halfway is not there, and the stop itself is told.
+                let is_stop = e.is_interrupted() && is_stopped();
+                let e = std::io::Error::from(e);
+                if let Some(log) = log.as_deref_mut() {
+                    log.note_last_step_failed(Direction::Forward, &e);
+                }
+                return PhotoOutcome::Stayed(match is_stop {
+                    true => Stayed::Stopped,
+                    false => Stayed::StepFailed(e),
+                });
+            }
+            // The file and its sidecars go together or not at all, so a later file of the
+            // old name never picks up a sidecar left behind.
+            let how = (&mut sidecar_names, log.as_deref_mut());
+            match follow_or_go_back((path, &target), transfer, leaving_now, how) {
+                Ok(()) => PhotoOutcome::AtNewName(Vec::new()),
+                Err((FileIs::AtNewName, told)) => PhotoOutcome::AtNewName(told),
+                Err((FileIs::Back, told)) => PhotoOutcome::WentBack(told, fingerprint(path)),
+            }
+        };
+        let outcome = match job {
+            // A file that breaks the work costs only that file. One that went before the panic
+            // is still reported, so that its marks follow it and Undo brings it back.
+            Some(job) => {
+                let finished = catch_panic(|| {
+                    #[cfg(test)]
+                    crate::support::threads::panic_in_a_test_at(path);
+                    put_one()
+                });
+                job.count_done(1);
+                let left = || crate::files::file_io::where_a_step_left_the_file(path, &target);
+                finished.unwrap_or_else(|| PhotoOutcome::Broke(left()))
+            }
+            None => put_one(),
+        };
+        if !outcome.is_put(transfer) {
+            leaving.stays(path);
+        }
+        outcomes.push((target, outcome));
+    }
+    // A move on one disk is a rename, which is on disk only with its folder. The marks and
+    // collections follow the new names once the report arrives, so after a stick pulled out
+    // the file and its marks must not be under different names. Each folder is synced once.
+    let syncs = pending.into_syncs();
+    let went = (outcomes.iter()).filter(|(_, outcome)| outcome.is_put(transfer));
+    let folders: HashSet<&Path> = (went.filter(|_| transfer == Transfer::Move))
+        .filter_map(|(to, _)| to.parent())
+        .collect();
+    let mut errors = Vec::new();
+    for folder in folders {
+        if let Err(e) = syncs.sync_folder(folder) {
+            errors.push(tf!("{name}: {e}", name = escaped_name(folder), e));
+        }
+    }
+    (outcomes, errors)
+}
+
+/// Lets the sidecars of the file just put from `from` at `to` follow it (`xmp::follow`). When
+/// one cannot, the file goes back first, and what is done then is decided on values
+/// (`transfer_plan::after_failure`): the sidecars that followed are taken back only once it is
+/// there, each of them also after one that failed, and when it cannot go back, those sidecars
+/// stay with it at `to`. So the file always ends with every sidecar that could reach it. A
+/// sidecar whose move may have been done (a share that lost its answer) may be at both names or
+/// at the new one, so it is put where the file ends (`finish_sidecar_step`). A sidecar that was
+/// copied, as it could not be moved, is still at its old name, where the next file of that name
+/// would take it. It is told too, with the file at `to`, unless the file went back. Returns, when
+/// a sidecar could not follow, whether the file is back at `from`, with the errors to tell, each
+/// saying where the file and that sidecar are. A file whose way back may have been done (a share
+/// that lost its answer) counts as back, so that its marks stay at `from`, and its step in `log`
+/// keeps the log for the next start, which finds where it is.
+fn follow_or_go_back(
+    (from, to): (&Path, &Path),
+    transfer: Transfer,
+    moving: &HashSet<&PathBuf>,
+    (names, log): (&mut xmp::AdobeNames, Option<&mut journal::MoveLog>),
+) -> Result<(), (FileIs, Vec<ShownText>)> {
+    use crate::files::file_io::{
+        KnownAs, fingerprint_or_error, is_still_the_file, may_have_been_done, put_file_back,
+    };
+    use crate::files::transfer_plan::{SidecarAfter, SidecarFailed, StepFailed, WayBack};
+    // The file is looked at before its sidecars follow, which may take a while, so that only
+    // this file goes back, not one that another program put at `to` meanwhile. A look that
+    // failed tells nothing, and the file stays.
+    let at_put = fingerprint_or_error(to);
+    let not = match xmp::follow(from, to, transfer, moving, names) {
+        Ok(left_behind) if left_behind.is_empty() => return Ok(()),
+        Ok(left_behind) => {
+            return Err((
+                FileIs::AtNewName,
+                left_behind.iter().map(|l| l.told()).collect(),
+            ));
+        }
+        Err(not) => not,
+    };
+    let put_back = at_put
+        .and_then(|at_put| is_still_the_file(to, KnownAs::fingerprint(at_put)))
+        .and_then(|checked| put_file_back(from, checked, transfer).map_err(std::io::Error::from));
+    // The way back is judged by `to`, the name it took the file from.
+    let way_back = match &put_back {
+        Ok(()) => WayBack::Went,
+        Err(error) if may_have_been_done(error, to) => WayBack::MayHaveBeenDone,
+        Err(_) => WayBack::Refused,
+    };
+    let judged: Vec<StepFailed> = (not.failed.iter())
+        .map(|(side, _, e)| StepFailed::judged(may_have_been_done(e, side)))
+        .collect();
+    let recovery = crate::files::transfer_plan::after_failure(transfer, way_back, &judged);
+    // The put-back is the step written down last, taken back from its new name.
+    if let (Some(log), Err(error)) = (log, &put_back)
+        && recovery.notes_the_way_back_failed
+    {
+        log.note_last_step_failed(Direction::Back, error);
+    }
+    let mut not_back = Vec::new();
+    if recovery.followed_go_back {
+        for (side, at, went) in not.followed.iter().rev() {
+            let sidecar = Checked::sidecar_found(at);
+            if let Err(e) = put_file_back(side, sidecar, *went) {
+                not_back.push((side.as_path(), at.as_path(), std::io::Error::from(e)));
+            }
+        }
+    }
+    // Each sidecar is put beside the file, also after one that could not be.
+    let failed: Vec<SidecarFailed> = (not.failed.iter().zip(judged).zip(&recovery.failed))
+        .map(|(((side, at, error), failed), after)| SidecarFailed {
+            side,
+            at,
+            error,
+            failed,
+            is_beside: match *after {
+                SidecarAfter::Stays { is_beside } => is_beside,
+                SidecarAfter::FinishedToward(toward) => finish_sidecar_step((side, at), toward),
+            },
+        })
+        .collect();
+    let left_behind = match recovery.followed_go_back {
+        true => Vec::new(),
+        false => not.left_behind.iter().map(|l| l.told()).collect(),
+    };
+    let told = crate::files::transfer_plan::told_after_failure(
+        (from, to, transfer),
+        put_back.as_ref().err(),
+        &not_back,
+        &failed,
+        left_behind,
+    );
+    Err((recovery.file_is, told))
+}
+
+/// Finishes the move of a sidecar from `side` to `at` whose step may have been done, so that it
+/// is under one name alone: `side` when its file went back (`toward` is `FileIs::Back`), and
+/// otherwise `at`. It may be under both names, one file under two, or only under the new one,
+/// which `journal::finish_step` puts right. Returns whether the sidecar is surely there alone
+/// now.
+fn finish_sidecar_step((side, at): (&Path, &Path), toward: FileIs) -> bool {
+    let (away, beside) = match toward {
+        FileIs::Back => (at, side),
+        FileIs::AtNewName => (side, at),
+    };
+    // The sidecar was found beside its file when the move started (`xmp::follow`).
+    let sidecar = Checked::sidecar_found(away);
+    journal::finish_step(sidecar, beside) == crate::files::file_io::StepLeft::AtNewName
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::support::test_support::contract_folder;
+    use std::path::PathBuf;
+
+    /// A Move or Copy whose sidecar cannot follow puts the file back, with the sidecars that
+    /// had followed, and says so. Before, the photo was left at the target without its keywords
+    /// and the sidecar at the source, where a later file of that name would pick it up.
+    #[test]
+    fn a_file_goes_only_with_its_sidecars() {
+        use crate::files::file_io::{RENAME_WAYS_MISSING, UNLINK_FAILS};
+        let dir = std::env::temp_dir().join(format!("glimt-test-split-{}", std::process::id()));
+        let (from, to) = (dir.join("from"), dir.join("to"));
+        for transfer in [super::Transfer::Copy, super::Transfer::Move] {
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(&from).unwrap();
+            std::fs::create_dir_all(&to).unwrap();
+            std::fs::write(from.join("a.cr2"), "raw").unwrap();
+            std::fs::write(from.join("a.cr2.xmp"), "own").unwrap();
+            // Adobe's sidecar, which follows second, is a socket, which cannot be read to
+            // copy it. A move cannot take it either: its old name cannot be unlinked.
+            let _socket = std::os::unix::net::UnixListener::bind(from.join("a.xmp")).unwrap();
+            RENAME_WAYS_MISSING.set(1);
+            UNLINK_FAILS.set(Some((from.join("a.xmp"), libc::EPERM)));
+            let job = super::Job::new(
+                "Moving",
+                1,
+                crate::files::file_ops::JobWrites::TheFiles,
+                Vec::new(),
+            );
+            let paths = [from.join("a.cr2")];
+            let picked = crate::files::file_io::PickedFiles::new(paths.to_vec());
+            let (_, picked) = picked.wait_for_fingerprints();
+            let (errors, put) = super::put_files(&paths, (&picked, &to), (transfer, None), &job);
+            UNLINK_FAILS.set(None);
+            RENAME_WAYS_MISSING.set(0);
+            assert!(put.is_empty(), "{transfer:?}");
+            assert_eq!(errors.len(), 1, "{transfer:?}");
+            assert!(errors[0].contains("stays where it was"), "{}", errors[0]);
+            assert_eq!(std::fs::read_to_string(from.join("a.cr2")).unwrap(), "raw");
+            assert_eq!(
+                std::fs::read_to_string(from.join("a.cr2.xmp")).unwrap(),
+                "own"
+            );
+            assert_eq!(std::fs::read_dir(&to).unwrap().count(), 0, "{transfer:?}");
+        }
+        // The Undo of a Move: the file stays with its sidecars, and the Undo is left to try
+        // again.
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&from).unwrap();
+        std::fs::create_dir_all(&to).unwrap();
+        std::fs::write(to.join("a.cr2"), "raw").unwrap();
+        std::fs::write(to.join("a.cr2.xmp"), "own").unwrap();
+        let _socket = std::os::unix::net::UnixListener::bind(to.join("a.xmp")).unwrap();
+        let now = crate::files::file_io::fingerprint(&to.join("a.cr2")).unwrap();
+        RENAME_WAYS_MISSING.set(1);
+        UNLINK_FAILS.set(Some((to.join("a.xmp"), libc::EPERM)));
+        let (back, left, errors) =
+            super::move_back(vec![(from.join("a.cr2"), to.join("a.cr2"), now)], None);
+        UNLINK_FAILS.set(None);
+        RENAME_WAYS_MISSING.set(0);
+        assert!(back.is_empty() && left.len() == 1, "{errors:?}");
+        assert!(errors[0].contains("stays where it was"), "{}", errors[0]);
+        assert_eq!(
+            std::fs::read_to_string(to.join("a.cr2.xmp")).unwrap(),
+            "own"
+        );
+        assert_eq!(std::fs::read_dir(&from).unwrap().count(), 0);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// Two RAW files of one name stem move together. The first one's own sidecar follows it at
+    /// once, and when it cannot, that file goes back to it before the second file is moved, as
+    /// any other file does, also in the Undo of a Move. Adobe's sidecar of the stem then stays
+    /// beside the file that went back. Before, the first file's own sidecar waited until the
+    /// job's end, so a kill in between left it apart from its photo, and when it then could not
+    /// follow, the photo went back without the stem's sidecar, which had gone with the second.
+    #[test]
+    fn a_raw_file_goes_only_with_its_own_sidecar() {
+        use crate::files::file_io::{RENAME_WAYS_MISSING, UNLINK_FAILS};
+        let dir =
+            std::env::temp_dir().join(format!("glimt-test-stem-split-{}", std::process::id()));
+        let (from, to) = (dir.join("from"), dir.join("to"));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&from).unwrap();
+        std::fs::create_dir_all(&to).unwrap();
+        std::fs::write(from.join("a.cr2"), "cr2").unwrap();
+        std::fs::write(from.join("a.nef"), "nef").unwrap();
+        std::fs::write(from.join("a.xmp"), "stem").unwrap();
+        // a.cr2's own sidecar is a socket, which can be neither moved (its old name cannot be
+        // unlinked) nor copied.
+        let _socket = std::os::unix::net::UnixListener::bind(from.join("a.cr2.xmp")).unwrap();
+        let job = super::Job::new(
+            "Moving",
+            2,
+            crate::files::file_ops::JobWrites::TheFiles,
+            Vec::new(),
+        );
+        let paths = [from.join("a.cr2"), from.join("a.nef")];
+        let picked = crate::files::file_io::PickedFiles::new(paths.to_vec());
+        let (_, picked) = picked.wait_for_fingerprints();
+        RENAME_WAYS_MISSING.set(1);
+        UNLINK_FAILS.set(Some((from.join("a.cr2.xmp"), libc::EPERM)));
+        let (errors, put) =
+            super::put_files(&paths, (&picked, &to), (super::Transfer::Move, None), &job);
+        UNLINK_FAILS.set(None);
+        assert_eq!(put, [(from.join("a.nef"), to.join("a.nef"))], "{errors:?}");
+        assert!(errors[0].contains("stays where it was"), "{errors:?}");
+        assert_eq!(std::fs::read_to_string(from.join("a.cr2")).unwrap(), "cr2");
+        assert_eq!(std::fs::read_to_string(from.join("a.xmp")).unwrap(), "stem");
+        // The Undo of the Move, with the socket now beside the moved file.
+        std::fs::rename(from.join("a.cr2"), to.join("a.cr2")).unwrap();
+        std::fs::rename(from.join("a.xmp"), to.join("a.xmp")).unwrap();
+        std::fs::remove_file(from.join("a.cr2.xmp")).unwrap();
+        let _socket = std::os::unix::net::UnixListener::bind(to.join("a.cr2.xmp")).unwrap();
+        let moved = |n: &str| {
+            let now = crate::files::file_io::fingerprint(&to.join(n)).unwrap();
+            (from.join(n), to.join(n), now)
+        };
+        UNLINK_FAILS.set(Some((to.join("a.cr2.xmp"), libc::EPERM)));
+        let (back, left, errors) = super::move_back(vec![moved("a.cr2"), moved("a.nef")], None);
+        UNLINK_FAILS.set(None);
+        RENAME_WAYS_MISSING.set(0);
+        assert_eq!(back, [(to.join("a.nef"), from.join("a.nef"))], "{errors:?}");
+        assert_eq!(left.len(), 1, "{errors:?}");
+        assert_eq!(left[0].1, to.join("a.cr2"));
+        assert_eq!(std::fs::read_to_string(to.join("a.cr2")).unwrap(), "cr2");
+        assert_eq!(std::fs::read_to_string(to.join("a.xmp")).unwrap(), "stem");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// A Move of many files of one folder, and its Undo, read the mount table for the sidecars'
+    /// locks once each, not once for each file. Before, each file's lock read and parsed
+    /// /proc/self/mountinfo again, which for 500,000 files took tens of seconds more.
+    /// An Undo of a Move writes each file down in a Move's log before it goes back, so that a
+    /// kill before the marks and collections followed leaves a log that the next start finds.
+    /// Before, it kept no log, and the marks stayed at the names the files had left.
+    #[test]
+    fn an_undo_of_a_move_keeps_a_log_that_outlives_a_kill() {
+        let dir = contract_folder("undo-move-log");
+        let (moved, before, logs) = (dir.join("sub/a.png"), dir.join("a.png"), dir.join("logs"));
+        std::fs::rename(&before, &moved).unwrap();
+        std::fs::rename(dir.join("a.png.xmp"), dir.join("sub/a.png.xmp")).unwrap();
+        let now = crate::files::file_io::fingerprint(&moved).unwrap();
+        let mut log = super::journal::start_move_log(&logs).unwrap();
+        let (back, _, errors) =
+            super::move_back(vec![(before.clone(), moved.clone(), now)], Some(&mut log));
+        assert_eq!(back, vec![(moved.clone(), before.clone())], "{errors:?}");
+        // Killed before the report was taken: the log is let go, not removed.
+        drop(log);
+        let found = super::journal::move_jobs_cut_short(&logs);
+        let went: Vec<_> = found.into_iter().flat_map(|(_, went)| went).collect();
+        assert_eq!(went, vec![(moved, before)]);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_move_and_its_undo_read_the_mount_table_once() {
+        use crate::files::file_io::MOUNT_TABLES_PARSED;
+        let dir =
+            std::env::temp_dir().join(format!("glimt-test-move-mounts-{}", std::process::id()));
+        let (from, to) = (dir.join("from"), dir.join("to"));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&from).unwrap();
+        std::fs::create_dir_all(&to).unwrap();
+        let paths: Vec<_> = (0..20).map(|i| from.join(format!("{i}.jpg"))).collect();
+        for path in &paths {
+            std::fs::write(path, "jpg").unwrap();
+        }
+        let job = super::Job::new(
+            "Moving",
+            paths.len(),
+            crate::files::file_ops::JobWrites::TheFiles,
+            Vec::new(),
+        );
+        let picked = crate::files::file_io::PickedFiles::new(paths.clone());
+        let (_, picked) = picked.wait_for_fingerprints();
+        MOUNT_TABLES_PARSED.set(0);
+        let (errors, put) =
+            super::put_files(&paths, (&picked, &to), (super::Transfer::Move, None), &job);
+        assert_eq!(put.len(), paths.len(), "{errors:?}");
+        assert!(
+            MOUNT_TABLES_PARSED.get() <= 2,
+            "{}",
+            MOUNT_TABLES_PARSED.get()
+        );
+        let moved = (put.iter())
+            .map(|(from, to)| {
+                (
+                    from.clone(),
+                    to.clone(),
+                    crate::files::file_io::fingerprint(to).unwrap(),
+                )
+            })
+            .collect();
+        MOUNT_TABLES_PARSED.set(0);
+        let (back, _, errors) = super::move_back(moved, None);
+        assert_eq!(back.len(), paths.len(), "{errors:?}");
+        assert!(
+            MOUNT_TABLES_PARSED.get() <= 2,
+            "{}",
+            MOUNT_TABLES_PARSED.get()
+        );
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// A file whose sidecar cannot follow goes back first, and the sidecars that followed go
+    /// back only once it is there, every one of them. When it cannot go back, it keeps every
+    /// sidecar that reached it, and the error says where it and the sidecar left behind are.
+    /// Before, the sidecars were taken back first, stopping at the first that could not go,
+    /// and a file that then could not go back stayed at the target without them.
+    #[test]
+    fn a_file_ends_with_every_sidecar_that_could_reach_it() {
+        use crate::files::file_io::{RENAME_WAYS_MISSING, UNLINK_FAILS};
+        let dir = std::env::temp_dir().join(format!("glimt-test-way-back-{}", std::process::id()));
+        let (from, to) = (dir.join("from"), dir.join("to"));
+        let read = |p: &std::path::Path| std::fs::read_to_string(p).unwrap();
+        for can_go_back in [false, true] {
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(&from).unwrap();
+            std::fs::create_dir_all(&to).unwrap();
+            // The file is at the target already. Its own sidecar cannot follow, as a sidecar
+            // of that name is there, and Adobe's, which comes second, can.
+            std::fs::write(to.join("a.cr2"), "raw").unwrap();
+            std::fs::write(from.join("a.cr2.xmp"), "own").unwrap();
+            std::fs::write(to.join("a.cr2.xmp"), "there").unwrap();
+            std::fs::write(from.join("a.xmp"), "adobe").unwrap();
+            if !can_go_back {
+                // Another file has taken the old name.
+                std::fs::write(from.join("a.cr2"), "another").unwrap();
+            }
+            let photo = from.join("a.cr2");
+            let moving = std::collections::HashSet::from([&photo]);
+            // Adobe's sidecar, once it followed, cannot be taken back.
+            RENAME_WAYS_MISSING.set(1);
+            UNLINK_FAILS.set(Some((to.join("a.xmp"), libc::EPERM)));
+            let result = super::follow_or_go_back(
+                (&photo, &to.join("a.cr2")),
+                super::Transfer::Move,
+                &moving,
+                (&mut Default::default(), None),
+            );
+            UNLINK_FAILS.set(None);
+            RENAME_WAYS_MISSING.set(0);
+            let Err((file_is, told)) = result else {
+                panic!("every sidecar followed")
+            };
+            assert_eq!(file_is == super::FileIs::Back, can_go_back, "{told:?}");
+            assert_eq!(read(&to.join("a.xmp")), "adobe", "{told:?}");
+            assert!(!from.join("a.xmp").exists());
+            assert_eq!(read(&from.join("a.cr2.xmp")), "own");
+            match can_go_back {
+                true => {
+                    assert_eq!(read(&from.join("a.cr2")), "raw");
+                    assert!(told[0].contains("went back, but its sidecar"), "{told:?}");
+                    assert!(!told[1].contains("with its sidecar"), "{told:?}");
+                }
+                false => {
+                    assert_eq!(read(&to.join("a.cr2")), "raw");
+                    assert_eq!(told.len(), 1, "{told:?}");
+                    assert!(told[0].contains("could not go back"), "{told:?}");
+                }
+            }
+        }
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// A sidecar whose move may have been done (its old name's unlink lost its answer, so it is
+    /// under both names) is not tried again as a copy, and ends beside its file alone: at its
+    /// old name when the file went back, else at the new one. Before, the copy found the new
+    /// name taken, the file went back "with its sidecar", and the sidecar stayed at the new name
+    /// too, for the next file of that name.
+    #[test]
+    fn a_sidecar_that_may_have_moved_ends_beside_its_file() {
+        use crate::files::file_io::{RENAME_WAYS_MISSING, UNLINK_FAILS};
+        let dir =
+            std::env::temp_dir().join(format!("glimt-test-side-maybe-{}", std::process::id()));
+        let (from, to) = (dir.join("from"), dir.join("to"));
+        for can_go_back in [true, false] {
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(&from).unwrap();
+            std::fs::create_dir_all(&to).unwrap();
+            std::fs::write(to.join("a.jpg"), "photo").unwrap();
+            std::fs::write(from.join("a.jpg.xmp"), "own").unwrap();
+            if !can_go_back {
+                std::fs::write(from.join("a.jpg"), "another").unwrap();
+            }
+            let photo = from.join("a.jpg");
+            let moving = std::collections::HashSet::from([&photo]);
+            RENAME_WAYS_MISSING.set(1);
+            UNLINK_FAILS.set(Some((from.join("a.jpg.xmp"), libc::EIO)));
+            let result = super::follow_or_go_back(
+                (&photo, &to.join("a.jpg")),
+                super::Transfer::Move,
+                &moving,
+                (&mut Default::default(), None),
+            );
+            UNLINK_FAILS.set(None);
+            RENAME_WAYS_MISSING.set(0);
+            let Err((file_is, told)) = result else {
+                panic!("the sidecar followed")
+            };
+            assert_eq!(file_is == super::FileIs::Back, can_go_back, "{told:?}");
+            let (beside, away) = match can_go_back {
+                true => (from.join("a.jpg.xmp"), to.join("a.jpg.xmp")),
+                false => (to.join("a.jpg.xmp"), from.join("a.jpg.xmp")),
+            };
+            assert_eq!(std::fs::read_to_string(&beside).unwrap(), "own");
+            assert!(!away.exists(), "{told:?}");
+            match can_go_back {
+                true => assert!(told[0].contains("with its sidecar"), "{told:?}"),
+                false => assert!(told.is_empty(), "{told:?}"),
+            }
+        }
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// A sidecar whose move may have been done, and that no look can then find beside its file,
+    /// which could not go back, is told as being at either name or at neither. Before, it was
+    /// told as being at its old name, where it was not: here the share moved it and lost the
+    /// answer, and the look at its new name failed.
+    #[test]
+    fn a_sidecar_in_doubt_is_told_at_either_name() {
+        use crate::files::file_io::ANSWER_LOST_AT;
+        let dir =
+            std::env::temp_dir().join(format!("glimt-test-side-doubt-{}", std::process::id()));
+        let (from, to) = (dir.join("from"), dir.join("to"));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&from).unwrap();
+        std::fs::create_dir_all(&to).unwrap();
+        std::fs::write(to.join("a.jpg"), "photo").unwrap();
+        std::fs::write(from.join("a.jpg.xmp"), "own").unwrap();
+        // Another file has taken the old name, so the photo cannot go back.
+        std::fs::write(from.join("a.jpg"), "another").unwrap();
+        let (side, at) = (from.join("a.jpg.xmp"), to.join("a.jpg.xmp"));
+        let photo = from.join("a.jpg");
+        let moving = std::collections::HashSet::from([&photo]);
+        ANSWER_LOST_AT.set(Some(side.clone()));
+        let share = crate::support::test_support::SimulatedShare::over(&dir);
+        share.fails_after_step(&side, &[&at], libc::EIO);
+        let result = super::follow_or_go_back(
+            (&photo, &to.join("a.jpg")),
+            super::Transfer::Move,
+            &moving,
+            (&mut Default::default(), None),
+        );
+        ANSWER_LOST_AT.set(None);
+        drop(share);
+        let Err((file_is, told)) = result else {
+            panic!("the sidecar followed")
+        };
+        assert_eq!(file_is, super::FileIs::AtNewName, "{told:?}");
+        assert_eq!(std::fs::read_to_string(&at).unwrap(), "own");
+        assert_eq!(told.len(), 1, "{told:?}");
+        assert!(told[0].contains("or at neither"), "{told:?}");
+        assert!(told[0].contains(&at.display().to_string()), "{told:?}");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// A sidecar that cannot be moved (someone else's in a shared folder) is copied with its
+    /// file, and the move tells that it is still at the old name, where the next file of that
+    /// name would take it. Before, it was left there without a word.
+    #[test]
+    fn a_sidecar_left_behind_is_told() {
+        use crate::files::file_io::{RENAME_WAYS_MISSING, UNLINK_FAILS};
+        let dir =
+            std::env::temp_dir().join(format!("glimt-test-left-behind-{}", std::process::id()));
+        let (from, to) = (dir.join("from"), dir.join("to"));
+        std::fs::create_dir_all(&from).unwrap();
+        std::fs::create_dir_all(&to).unwrap();
+        std::fs::write(to.join("a.jpg"), "photo").unwrap();
+        std::fs::write(from.join("a.jpg.xmp"), "keywords").unwrap();
+        let photo = from.join("a.jpg");
+        RENAME_WAYS_MISSING.set(1);
+        UNLINK_FAILS.set(Some((from.join("a.jpg.xmp"), libc::EPERM)));
+        let result = super::follow_or_go_back(
+            (&photo, &to.join("a.jpg")),
+            super::Transfer::Move,
+            &std::collections::HashSet::from([&photo]),
+            (&mut Default::default(), None),
+        );
+        UNLINK_FAILS.set(None);
+        RENAME_WAYS_MISSING.set(0);
+        let Err((super::FileIs::AtNewName, told)) = &result else {
+            panic!("{result:?}")
+        };
+        assert!(told[0].contains("is still at its old name"), "{told:?}");
+        assert_eq!(std::fs::read(to.join("a.jpg.xmp")).unwrap(), b"keywords");
+        assert_eq!(std::fs::read(to.join("a.jpg")).unwrap(), b"photo");
+        assert!(from.join("a.jpg.xmp").exists());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// A sidecar that is a symbolic link is never copied, so when it cannot be moved with its
+    /// file (here a name taken at the new place) it stays at its old name, and the move tells
+    /// it. The photo stays moved. Before, the failure was dropped without a word.
+    #[test]
+    fn a_linked_sidecar_that_cannot_follow_is_told() {
+        let dir = std::env::temp_dir().join(format!("glimt-test-left-link-{}", std::process::id()));
+        let (from, to) = (dir.join("from"), dir.join("to"));
+        std::fs::create_dir_all(&from).unwrap();
+        std::fs::create_dir_all(&to).unwrap();
+        std::fs::write(to.join("a.jpg"), "photo").unwrap();
+        std::fs::write(dir.join("target.xmp"), "keywords").unwrap();
+        std::os::unix::fs::symlink(dir.join("target.xmp"), from.join("a.jpg.xmp")).unwrap();
+        std::fs::write(to.join("a.jpg.xmp"), "other").unwrap();
+        let photo = from.join("a.jpg");
+        let result = super::follow_or_go_back(
+            (&photo, &to.join("a.jpg")),
+            super::Transfer::Move,
+            &std::collections::HashSet::from([&photo]),
+            (&mut Default::default(), None),
+        );
+        let Err((super::FileIs::AtNewName, told)) = &result else {
+            panic!("{result:?}")
+        };
+        assert!(told[0].contains("is a link"), "{told:?}");
+        assert!(
+            std::fs::symlink_metadata(from.join("a.jpg.xmp"))
+                .unwrap()
+                .is_symlink()
+        );
+        assert_eq!(std::fs::read(to.join("a.jpg.xmp")).unwrap(), b"other");
+        assert_eq!(std::fs::read(to.join("a.jpg")).unwrap(), b"photo");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// A Move whose sidecar cannot follow, and whose file's way back was done on a share that
+    /// lost its answer, counts the file as back, so that its marks stay at its old name, and
+    /// keeps its log for the next start. Before, the file counted as moved, its marks followed it
+    /// to a name where nothing may be, and the log went with the job.
+    #[test]
+    fn a_move_whose_way_back_cannot_tell_keeps_its_log() {
+        use crate::files::file_io::{ANSWER_LOST_AT, LOOK_FAILS};
+        let dir = contract_folder("move-back-cannot-tell");
+        let (from, to, logs) = (dir.join("from"), dir.join("to"), dir.join("logs"));
+        std::fs::create_dir_all(&from).unwrap();
+        std::fs::create_dir_all(&to).unwrap();
+        let (photo, moved) = (from.join("a.jpg"), to.join("a.jpg"));
+        std::fs::write(&moved, "photo").unwrap();
+        std::fs::write(from.join("a.jpg.xmp"), "own").unwrap();
+        std::fs::write(to.join("a.jpg.xmp"), "other").unwrap();
+        let mut log = super::journal::start_move_log(&logs).unwrap();
+        log.note(&photo, &moved);
+        ANSWER_LOST_AT.set(Some(moved.clone()));
+        LOOK_FAILS.set(Some((photo.clone(), 0)));
+        let result = super::follow_or_go_back(
+            (&photo, &moved),
+            super::Transfer::Move,
+            &std::collections::HashSet::from([&photo]),
+            (&mut Default::default(), Some(&mut log)),
+        );
+        LOOK_FAILS.set(None);
+        ANSWER_LOST_AT.set(None);
+        assert!(
+            matches!(result, Err((super::FileIs::Back, _))),
+            "{result:?}"
+        );
+        log.remove_once_followed();
+        crate::files::file_io::wait_for_queued_writes();
+        crate::files::file_io::wait_for_queued_writes();
+        let found = super::journal::move_jobs_cut_short(&logs);
+        assert_eq!(found.len(), 1, "the log of a file that may be back went");
+        drop(found);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// A Move to a share whose sidecar cannot follow, and whose file's way back answers ENOENT
+    /// there, keeps its log, and the next start makes the marks follow the file at its new name.
+    /// The way back is judged by the name it took the file from, the step's new name on the
+    /// share. Before, the log judged it by the old name on a local disk, took the ENOENT for a
+    /// sure answer and went with the job, and the marks stayed at the old name for good.
+    #[test]
+    fn a_put_back_that_may_have_been_done_keeps_its_log() {
+        use crate::files::file_io::{LOOK_NOT_FOUND_AT, ON_A_SHARE_IN_A_TEST};
+        let dir = contract_folder("put-back-on-a-share");
+        let (from, to, logs) = (dir.join("from"), dir.join("to"), dir.join("logs"));
+        std::fs::create_dir_all(&from).unwrap();
+        std::fs::create_dir_all(&to).unwrap();
+        let (photo, moved) = (from.join("a.jpg"), to.join("a.jpg"));
+        std::fs::write(&photo, "photo").unwrap();
+        std::fs::write(from.join("a.jpg.xmp"), "own").unwrap();
+        std::fs::write(to.join("a.jpg.xmp"), "other").unwrap();
+        let mut log = super::journal::start_move_log(&logs).unwrap();
+        log.note(&photo, &moved);
+        std::fs::rename(&photo, &moved).unwrap();
+        ON_A_SHARE_IN_A_TEST.set(Some(to.clone()));
+        LOOK_NOT_FOUND_AT.set(Some(moved.clone()));
+        let result = super::follow_or_go_back(
+            (&photo, &moved),
+            super::Transfer::Move,
+            &std::collections::HashSet::from([&photo]),
+            (&mut Default::default(), Some(&mut log)),
+        );
+        LOOK_NOT_FOUND_AT.set(None);
+        ON_A_SHARE_IN_A_TEST.set(None);
+        assert!(
+            matches!(result, Err((super::FileIs::Back, _))),
+            "{result:?}"
+        );
+        log.remove_once_followed();
+        crate::files::file_io::wait_for_queued_writes();
+        crate::files::file_io::wait_for_queued_writes();
+        let found = super::journal::move_jobs_cut_short(&logs);
+        let went: Vec<_> = found.into_iter().flat_map(|(_, went)| went).collect();
+        assert_eq!(
+            went,
+            vec![(photo, moved)],
+            "the log of a file that may be away went"
+        );
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// An Undo of a Move whose file went back to its sidecars keeps the Undo when the look at
+    /// the file then fails, and does not count the file as moved back. Before, the file was
+    /// counted at its old name, where its marks would have followed it, or its Undo was lost.
+    #[test]
+    fn a_failed_look_keeps_the_undo_of_a_move() {
+        use crate::files::file_io::{LOOK_FAILS, RENAME_WAYS_MISSING, UNLINK_FAILS};
+        let dir = std::env::temp_dir().join(format!("glimt-test-undo-look-{}", std::process::id()));
+        let (from, to) = (dir.join("from"), dir.join("to"));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&from).unwrap();
+        std::fs::create_dir_all(&to).unwrap();
+        std::fs::write(to.join("a.cr2"), "cr2").unwrap();
+        std::fs::write(to.join("a.nef"), "nef").unwrap();
+        // a.cr2's own sidecar is a socket, which can be neither moved (its old name cannot be
+        // unlinked) nor copied.
+        let _socket = std::os::unix::net::UnixListener::bind(to.join("a.cr2.xmp")).unwrap();
+        let moved = |n: &str| {
+            let now = crate::files::file_io::fingerprint(&to.join(n)).unwrap();
+            (from.join(n), to.join(n), now)
+        };
+        // a.cr2 alone, and then with another RAW file of its stem, which takes the stem's sidecar.
+        for pairs in [vec![moved("a.cr2")], vec![moved("a.cr2"), moved("a.nef")]] {
+            RENAME_WAYS_MISSING.set(1);
+            UNLINK_FAILS.set(Some((to.join("a.cr2.xmp"), libc::EPERM)));
+            // The look before the move back answers, and the one after it does not.
+            LOOK_FAILS.set(Some((to.join("a.cr2"), 1)));
+            let at_move = pairs[0].2;
+            let (back, left, errors) = super::move_back(pairs, None);
+            LOOK_FAILS.set(None);
+            UNLINK_FAILS.set(None);
+            RENAME_WAYS_MISSING.set(0);
+            assert!(
+                back.iter().all(|(now, _)| *now != to.join("a.cr2")),
+                "{errors:?}"
+            );
+            assert_eq!(left.len(), 1, "{errors:?}");
+            assert_eq!((&left[0].1, left[0].2), (&to.join("a.cr2"), at_move));
+            assert_eq!(std::fs::read_to_string(to.join("a.cr2")).unwrap(), "cr2");
+            // The second round starts again from the target.
+            if from.join("a.nef").exists() {
+                std::fs::rename(from.join("a.nef"), to.join("a.nef")).unwrap();
+            }
+        }
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// What the folder `dir` holds, sorted: each name with the text of its file (`a.jpg=photo`),
+    /// a link as `a.jpg.xmp@` and anything else, such as a socket, as `a.jpg.xmp#`.
+    fn contents_of(dir: &std::path::Path) -> Vec<String> {
+        let mut held: Vec<String> = (std::fs::read_dir(dir).unwrap())
+            .map(|entry| {
+                let entry = entry.unwrap();
+                let name = entry.file_name().to_string_lossy().into_owned();
+                let kind = entry.file_type().unwrap();
+                if kind.is_symlink() {
+                    format!("{name}@")
+                } else if kind.is_file() {
+                    let text = std::fs::read_to_string(entry.path()).unwrap();
+                    format!("{name}={text}")
+                } else {
+                    format!("{name}#")
+                }
+            })
+            .collect();
+        held.sort();
+        held
+    }
+
+    /// The names `names` as owned texts, to compare with what `contents_of` returns.
+    fn owned(names: &[&str]) -> Vec<String> {
+        names.iter().map(|name| name.to_string()).collect()
+    }
+
+    /// Each row: the files of a folder, the photos picked in it, and the names in the folder they
+    /// go to after a Move and after a Copy. The Undo of the Move brings every name back.
+    /// Risk: a sidecar left behind for the next photo of its old name, or taken along by a photo
+    /// that does not own it, once the transfer plan decides which sidecars go.
+    #[test]
+    fn each_photo_takes_its_own_sidecars_through_a_move_a_copy_and_its_undo() {
+        // The files, those picked, the names moved, and the names copied.
+        type Names = &'static [&'static str];
+        let rows: [(Names, Names, Names, Names); 8] = [
+            (
+                &["a.jpg", "a.jpg.xmp"],
+                &["a.jpg"],
+                &["a.jpg", "a.jpg.xmp"],
+                &["a.jpg", "a.jpg.xmp"],
+            ),
+            // A JPEG keeps Lightroom's metadata inside, so a.xmp is no sidecar of it.
+            (&["a.jpg", "a.xmp"], &["a.jpg"], &["a.jpg"], &["a.jpg"]),
+            (
+                &["a.cr2", "a.cr2.xmp", "a.xmp"],
+                &["a.cr2"],
+                &["a.cr2", "a.cr2.xmp", "a.xmp"],
+                &["a.cr2", "a.cr2.xmp", "a.xmp"],
+            ),
+            (
+                &["a.CR2", "a.XMP"],
+                &["a.CR2"],
+                &["a.CR2", "a.XMP"],
+                &["a.CR2", "a.XMP"],
+            ),
+            // Adobe's sidecar of two RAW files of one stem goes with the last of them moved, in
+            // either order, and is neither's to copy.
+            (
+                &["a.cr2", "a.nef", "a.xmp"],
+                &["a.cr2", "a.nef"],
+                &["a.cr2", "a.nef", "a.xmp"],
+                &["a.cr2", "a.nef"],
+            ),
+            (
+                &["a.cr2", "a.nef", "a.xmp"],
+                &["a.nef", "a.cr2"],
+                &["a.cr2", "a.nef", "a.xmp"],
+                &["a.cr2", "a.nef"],
+            ),
+            (
+                &["a.cr2", "a.nef", "a.xmp"],
+                &["a.cr2"],
+                &["a.cr2"],
+                &["a.cr2"],
+            ),
+            // A DNG, like a JPEG, has Adobe's metadata inside it.
+            (&["a.dng", "a.xmp"], &["a.dng"], &["a.dng"], &["a.dng"]),
+        ];
+        let dir =
+            std::env::temp_dir().join(format!("glimt-test-own-sidecars-{}", std::process::id()));
+        let (from, to) = (dir.join("from"), dir.join("to"));
+        let names = |d: &std::path::Path| -> Vec<String> {
+            let mut names: Vec<String> = (contents_of(d).into_iter())
+                .map(|held| held.split('=').next().unwrap().to_owned())
+                .collect();
+            names.sort();
+            names
+        };
+        let sorted = |names: &[&str]| -> Vec<String> {
+            let mut names: Vec<String> = names.iter().map(|n| n.to_string()).collect();
+            names.sort();
+            names
+        };
+        for (files, picked, moved, copied) in rows {
+            for transfer in [super::Transfer::Move, super::Transfer::Copy] {
+                let _ = std::fs::remove_dir_all(&dir);
+                std::fs::create_dir_all(&from).unwrap();
+                std::fs::create_dir_all(&to).unwrap();
+                for file in files {
+                    std::fs::write(from.join(file), file).unwrap();
+                }
+                let paths: Vec<PathBuf> = picked.iter().map(|p| from.join(p)).collect();
+                let job = super::Job::new(
+                    "Moving",
+                    paths.len(),
+                    crate::files::file_ops::JobWrites::TheFiles,
+                    Vec::new(),
+                );
+                let picked_now = crate::files::file_io::PickedFiles::new(paths.clone());
+                let (_, fingerprints) = picked_now.wait_for_fingerprints();
+                let how = (transfer, None);
+                let (errors, put) = super::put_files(&paths, (&fingerprints, &to), how, &job);
+                let case = format!("{transfer:?} of {picked:?} among {files:?}: {errors:?}");
+                assert!(errors.is_empty() && put.len() == paths.len(), "{case}");
+                let (went, stayed): (Vec<&str>, Vec<&str>) = match transfer {
+                    super::Transfer::Move => files.iter().partition(|f| moved.contains(f)),
+                    super::Transfer::Copy => (copied.to_vec(), files.to_vec()),
+                };
+                assert_eq!(names(&to), sorted(&went), "{case}");
+                assert_eq!(names(&from), sorted(&stayed), "{case}");
+                if transfer == super::Transfer::Copy {
+                    continue;
+                }
+                let pairs = (put.iter())
+                    .map(|(f, t)| {
+                        let now = crate::files::file_io::fingerprint(t).unwrap();
+                        (f.clone(), t.clone(), now)
+                    })
+                    .collect();
+                let (back, left, errors) = super::move_back(pairs, None);
+                assert!(
+                    back.len() == paths.len() && left.is_empty(),
+                    "{case}: {errors:?}"
+                );
+                assert!(errors.is_empty(), "{case}: {errors:?}");
+                assert_eq!(names(&from), sorted(files), "{case}");
+                assert!(names(&to).is_empty(), "{case}");
+            }
+        }
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// Each row: a failure at one step of moving `a.jpg` with its sidecar `a.jpg.xmp`, and what a
+    /// Move and a Copy from `from` to `to`, and the Undo of a Move from `to` back to `from`, each
+    /// end with: what the folder the photo leaves and the folder it goes to hold, how the job
+    /// counts the photo, and words of the first error told, `""` when none is told.
+    /// Risk: after a failed step, the photo, its sidecar or its Undo end elsewhere than before,
+    /// or another failure is told, once the transfer plan and its carrying-out take over.
+    #[test]
+    fn each_failed_step_ends_the_photo_and_its_sidecar_as_before() {
+        use crate::files::file_io::{
+            AFTER_OPEN_TO_COPY, MOVES_CROSS_DEVICES, RENAME_WAYS_MISSING, UNLINK_FAILS,
+        };
+        use std::path::Path;
+        use std::sync::atomic::Ordering;
+        #[derive(Clone, Copy, Debug, PartialEq)]
+        enum Way {
+            Move,
+            Copy,
+            Undo,
+        }
+        // A fault made after the pick, in the folder `source` the photo leaves, the folder
+        // `target` it goes to, or through the test hooks, which may stop the job.
+        type Fault = fn(&Path, &Path, &std::sync::Arc<super::Job>);
+        // What the source and the target hold after it, how the photo is counted (`put` or
+        // `stays` by a Move or Copy; `back`, `left` to be undone again or `dropped` by an Undo),
+        // and words of the first error told.
+        type Ended = (
+            &'static [&'static str],
+            &'static [&'static str],
+            &'static str,
+            &'static str,
+        );
+        fn unlink_fails(name: PathBuf, errno: i32) {
+            RENAME_WAYS_MISSING.set(1);
+            UNLINK_FAILS.set(Some((name, errno)));
+        }
+        const PHOTO: &[&str] = &["a.jpg.xmp=own", "a.jpg=photo"];
+        const NONE: &[&str] = &[];
+        let rows: [(&str, Fault, [Ended; 3]); 10] = [
+            (
+                "the photo replaced after its pick",
+                |source, _, _| std::fs::write(source.join("a.jpg"), "other photo").unwrap(),
+                [
+                    (
+                        &["a.jpg.xmp=own", "a.jpg=other photo"],
+                        NONE,
+                        "stays",
+                        "changed meanwhile",
+                    ),
+                    (
+                        &["a.jpg.xmp=own", "a.jpg=other photo"],
+                        NONE,
+                        "stays",
+                        "changed meanwhile",
+                    ),
+                    (
+                        &["a.jpg.xmp=own", "a.jpg=other photo"],
+                        NONE,
+                        "dropped",
+                        "another file has taken its place",
+                    ),
+                ],
+            ),
+            (
+                "the new name taken",
+                |_, target, _| std::fs::write(target.join("a.jpg"), "taken").unwrap(),
+                [
+                    (PHOTO, &["a.jpg=taken"], "stays", "already exists"),
+                    (PHOTO, &["a.jpg=taken"], "stays", "already exists"),
+                    (PHOTO, &["a.jpg=taken"], "left", "already exists"),
+                ],
+            ),
+            (
+                "a sidecar at the new name",
+                |_, target, _| std::fs::write(target.join("a.jpg.xmp"), "taken").unwrap(),
+                [
+                    (PHOTO, &["a.jpg.xmp=taken"], "stays", "already exists"),
+                    (PHOTO, &["a.jpg.xmp=taken"], "stays", "already exists"),
+                    (PHOTO, &["a.jpg.xmp=taken"], "left", "already exists"),
+                ],
+            ),
+            (
+                "the photo's step refused",
+                |source, _, _| unlink_fails(source.join("a.jpg"), libc::EPERM),
+                [
+                    (PHOTO, NONE, "stays", "not permitted"),
+                    (PHOTO, PHOTO, "put", ""),
+                    (PHOTO, NONE, "left", "not permitted"),
+                ],
+            ),
+            (
+                "the photo's step done with its answer lost",
+                |source, _, _| unlink_fails(source.join("a.jpg"), libc::EIO),
+                [
+                    (PHOTO, &["a.jpg=photo"], "stays", "under both names"),
+                    (PHOTO, PHOTO, "put", ""),
+                    (PHOTO, &["a.jpg=photo"], "left", "under both names"),
+                ],
+            ),
+            (
+                "the sidecar's step refused, so it is copied",
+                |source, _, _| unlink_fails(source.join("a.jpg.xmp"), libc::EPERM),
+                [
+                    (&["a.jpg.xmp=own"], PHOTO, "put", "still at its old name"),
+                    (PHOTO, PHOTO, "put", ""),
+                    (&["a.jpg.xmp=own"], PHOTO, "back", "still at its old name"),
+                ],
+            ),
+            (
+                "the sidecar's step done with its answer lost",
+                |source, _, _| unlink_fails(source.join("a.jpg.xmp"), libc::EIO),
+                [
+                    (PHOTO, NONE, "stays", "with its sidecar"),
+                    (PHOTO, PHOTO, "put", ""),
+                    (PHOTO, NONE, "left", "with its sidecar"),
+                ],
+            ),
+            (
+                "a sidecar that can be neither moved nor copied",
+                |source, _, _| {
+                    let side = source.join("a.jpg.xmp");
+                    std::fs::remove_file(&side).unwrap();
+                    drop(std::os::unix::net::UnixListener::bind(&side).unwrap());
+                    unlink_fails(side, libc::EPERM);
+                },
+                [
+                    (
+                        &["a.jpg.xmp#", "a.jpg=photo"],
+                        NONE,
+                        "stays",
+                        "stays where it was",
+                    ),
+                    (
+                        &["a.jpg.xmp#", "a.jpg=photo"],
+                        NONE,
+                        "stays",
+                        "stays where it was",
+                    ),
+                    (
+                        &["a.jpg.xmp#", "a.jpg=photo"],
+                        NONE,
+                        "left",
+                        "stays where it was",
+                    ),
+                ],
+            ),
+            (
+                "a sidecar that is a link and cannot move",
+                |source, _, _| {
+                    let side = source.join("a.jpg.xmp");
+                    std::fs::remove_file(&side).unwrap();
+                    std::os::unix::fs::symlink("elsewhere.xmp", &side).unwrap();
+                    unlink_fails(side, libc::EPERM);
+                },
+                [
+                    (&["a.jpg.xmp@"], &["a.jpg=photo"], "put", "is a link"),
+                    (&["a.jpg.xmp@", "a.jpg=photo"], &["a.jpg=photo"], "put", ""),
+                    (&["a.jpg.xmp@"], &["a.jpg=photo"], "back", "is a link"),
+                ],
+            ),
+            // The Undo has no Stop, and goes on.
+            (
+                "a Stop while the photo is copied to another disk",
+                |_, _, job| {
+                    MOVES_CROSS_DEVICES.set(true);
+                    let job = std::sync::Arc::clone(job);
+                    let stop = move || job.stop_requested.store(true, Ordering::Relaxed);
+                    AFTER_OPEN_TO_COPY.set(Some(Box::new(stop)));
+                },
+                [
+                    (PHOTO, NONE, "stays", ""),
+                    (PHOTO, NONE, "stays", ""),
+                    (NONE, PHOTO, "back", ""),
+                ],
+            ),
+        ];
+        let dir = std::env::temp_dir().join(format!(
+            "glimt-test-each-failed-step-{}",
+            std::process::id()
+        ));
+        let (from, to) = (dir.join("from"), dir.join("to"));
+        let mut wrong = Vec::new();
+        for (fault_name, fault, ends) in rows {
+            let ways = [Way::Move, Way::Copy, Way::Undo].into_iter().zip(ends);
+            for (way, (source_holds, target_holds, counted, told)) in ways {
+                let _ = std::fs::remove_dir_all(&dir);
+                std::fs::create_dir_all(&from).unwrap();
+                std::fs::create_dir_all(&to).unwrap();
+                let (source, target) = match way {
+                    Way::Undo => (&to, &from),
+                    Way::Move | Way::Copy => (&from, &to),
+                };
+                let (photo, put_at) = (source.join("a.jpg"), target.join("a.jpg"));
+                std::fs::write(&photo, "photo").unwrap();
+                std::fs::write(source.join("a.jpg.xmp"), "own").unwrap();
+                let job = super::Job::new(
+                    "Moving",
+                    1,
+                    crate::files::file_ops::JobWrites::TheFiles,
+                    Vec::new(),
+                );
+                let job = std::sync::Arc::new(job);
+                let picked = crate::files::file_io::PickedFiles::new(vec![photo.clone()]);
+                let (_, picked) = picked.wait_for_fingerprints();
+                let at_move = crate::files::file_io::fingerprint(&photo).unwrap();
+                fault(source, target, &job);
+                let (errors, counted_as) = match way {
+                    Way::Undo => {
+                        let moved = (put_at.clone(), photo.clone(), at_move);
+                        let (back, left, errors) = super::move_back(vec![moved.clone()], None);
+                        let counted_as = match (&back[..], &left[..]) {
+                            ([], []) => "dropped",
+                            ([pair], []) if *pair == (photo.clone(), put_at.clone()) => "back",
+                            ([], [one]) if *one == moved => "left",
+                            _ => panic!("{fault_name}: {back:?} {left:?} {errors:?}"),
+                        };
+                        (errors, counted_as)
+                    }
+                    Way::Move | Way::Copy => {
+                        let transfer = match way {
+                            Way::Move => super::Transfer::Move,
+                            _ => super::Transfer::Copy,
+                        };
+                        let paths = [photo.clone()];
+                        let how = (transfer, None);
+                        let (errors, put) = super::put_files(&paths, (&picked, target), how, &job);
+                        let counted_as = match &put[..] {
+                            [] => "stays",
+                            [pair] if *pair == (photo.clone(), put_at.clone()) => "put",
+                            _ => panic!("{way:?}, {fault_name}: {put:?} {errors:?}"),
+                        };
+                        (errors, counted_as)
+                    }
+                };
+                RENAME_WAYS_MISSING.set(0);
+                UNLINK_FAILS.set(None);
+                MOVES_CROSS_DEVICES.set(false);
+                drop(AFTER_OPEN_TO_COPY.take());
+                let is_told = match told {
+                    "" => errors.is_empty(),
+                    words => errors.first().is_some_and(|e| e.contains(words)),
+                };
+                let ended = (contents_of(source), contents_of(target), counted_as);
+                let expected = (owned(source_holds), owned(target_holds), counted);
+                if ended != expected || !is_told {
+                    wrong.push(format!("{way:?}, {fault_name}: {ended:?} {errors:?}"));
+                }
+            }
+        }
+        std::fs::remove_dir_all(dir).unwrap();
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    }
+
+    /// Each row: how the sidecar of a photo already at its new name failed to follow it, how the
+    /// photo's way back went, and then where the photo counts as being, what its old folder and
+    /// its new one hold, and words of each error told. Rows for a Move and for a Copy.
+    /// Risk: after a failure, the photo and its sidecar end apart, or are told otherwise than
+    /// before, once a pure decision after a failure takes over.
+    #[test]
+    fn after_a_sidecar_failed_the_photo_and_its_sidecar_end_as_before() {
+        use super::FileIs::{AtNewName, Back};
+        use super::Transfer::{Copy, Move};
+        use crate::files::file_io::{
+            LOOK_NOT_FOUND_AT, ON_A_SHARE_IN_A_TEST, RENAME_WAYS_MISSING, UNLINK_FAILS,
+        };
+        use std::path::Path;
+        // A fault made in the photo's old folder `from` or its new one `to`.
+        type Fault = fn(&Path, &Path);
+        // The sidecar's new name is taken, or its move is done and the answer lost.
+        let sidecar_name_taken: Fault =
+            |_, to| std::fs::write(to.join("a.jpg.xmp"), "other").unwrap();
+        let lost: Fault = |from, _| {
+            RENAME_WAYS_MISSING.set(1);
+            UNLINK_FAILS.set(Some((from.join("a.jpg.xmp"), libc::EIO)));
+        };
+        // The way back goes; the old name is taken (a Move) or the original is gone (a Copy); or
+        // the look before it answers NotFound on a share, which may have moved the photo.
+        let goes: Fault = |_, _| {};
+        let old_name_taken: Fault =
+            |from, _| std::fs::write(from.join("a.jpg"), "another").unwrap();
+        let original_gone: Fault = |from, _| std::fs::remove_file(from.join("a.jpg")).unwrap();
+        let in_doubt: Fault = |_, to| {
+            ON_A_SHARE_IN_A_TEST.set(Some(to.to_owned()));
+            LOOK_NOT_FOUND_AT.set(Some(to.join("a.jpg")));
+        };
+        type Row<'a> = (
+            super::Transfer,
+            Fault,
+            Fault,
+            super::FileIs,
+            &'a [&'a str],
+            &'a [&'a str],
+            &'a [&'a str],
+        );
+        let with_sidecar = "stays where it was, with its sidecar";
+        let at_side = "and this sidecar at";
+        let both = ["a.jpg.xmp=own", "a.jpg=photo"];
+        let rows: [Row; 9] = [
+            (
+                Move,
+                sidecar_name_taken,
+                goes,
+                Back,
+                &both,
+                &["a.jpg.xmp=other"],
+                &[with_sidecar],
+            ),
+            (
+                Move,
+                sidecar_name_taken,
+                old_name_taken,
+                AtNewName,
+                &["a.jpg.xmp=own", "a.jpg=another"],
+                &["a.jpg.xmp=other", "a.jpg=photo"],
+                &[at_side],
+            ),
+            (
+                Move,
+                sidecar_name_taken,
+                in_doubt,
+                Back,
+                &["a.jpg.xmp=own"],
+                &["a.jpg.xmp=other", "a.jpg=photo"],
+                &[at_side],
+            ),
+            (Move, lost, goes, Back, &both, &[], &[with_sidecar]),
+            (
+                Move,
+                lost,
+                old_name_taken,
+                AtNewName,
+                &["a.jpg=another"],
+                &both,
+                &[],
+            ),
+            // The photo counts as back at its old name, but its sidecar is finished at the new
+            // one, and nothing is told.
+            (Move, lost, in_doubt, Back, &[], &both, &[]),
+            (
+                Copy,
+                sidecar_name_taken,
+                goes,
+                Back,
+                &both,
+                &["a.jpg.xmp=other"],
+                &[with_sidecar],
+            ),
+            (
+                Copy,
+                sidecar_name_taken,
+                original_gone,
+                AtNewName,
+                &["a.jpg.xmp=own"],
+                &["a.jpg.xmp=other", "a.jpg=photo"],
+                &[at_side],
+            ),
+            (
+                Copy,
+                sidecar_name_taken,
+                in_doubt,
+                Back,
+                &both,
+                &["a.jpg.xmp=other", "a.jpg=photo"],
+                &[at_side],
+            ),
+        ];
+        let dir = std::env::temp_dir().join(format!(
+            "glimt-test-after-a-sidecar-failed-{}",
+            std::process::id()
+        ));
+        let (from, to) = (dir.join("from"), dir.join("to"));
+        let mut wrong = Vec::new();
+        for (row, (transfer, fails, way_back, file_is, from_holds, to_holds, told)) in
+            rows.into_iter().enumerate()
+        {
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(&from).unwrap();
+            std::fs::create_dir_all(&to).unwrap();
+            std::fs::write(to.join("a.jpg"), "photo").unwrap();
+            std::fs::write(from.join("a.jpg.xmp"), "own").unwrap();
+            if transfer == Copy {
+                std::fs::write(from.join("a.jpg"), "photo").unwrap();
+            }
+            fails(&from, &to);
+            way_back(&from, &to);
+            let photo = from.join("a.jpg");
+            let moving = match transfer {
+                Move => std::collections::HashSet::from([&photo]),
+                Copy => std::collections::HashSet::new(),
+            };
+            let result = super::follow_or_go_back(
+                (&photo, &to.join("a.jpg")),
+                transfer,
+                &moving,
+                (&mut Default::default(), None),
+            );
+            RENAME_WAYS_MISSING.set(0);
+            UNLINK_FAILS.set(None);
+            LOOK_NOT_FOUND_AT.set(None);
+            ON_A_SHARE_IN_A_TEST.set(None);
+            let ended = (contents_of(&from), contents_of(&to));
+            let is_as_before = result.as_ref().is_err_and(|(is, said)| {
+                *is == file_is
+                    && said.len() == told.len()
+                    && said
+                        .iter()
+                        .zip(told)
+                        .all(|(said, words)| said.contains(words))
+            });
+            if !is_as_before || ended != (owned(from_holds), owned(to_holds)) {
+                wrong.push(format!("row {row}, {transfer:?}: {result:?} {ended:?}"));
+            }
+        }
+        std::fs::remove_dir_all(dir).unwrap();
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    }
+
+    /// A Move whose rename was done on a share that lost its answer, and whose new name could
+    /// then not be looked at, counts the file as not moved, and keeps its log for the next
+    /// start, which finds the file at its new name by its fingerprint. Before, the log went with
+    /// the job, and the file's marks stayed at its old name for good.
+    #[test]
+    fn a_move_that_cannot_tell_keeps_its_log_for_the_next_start() {
+        use crate::files::file_io::{ANSWER_LOST_AT, LOOK_FAILS};
+        let dir = contract_folder("move-cannot-tell");
+        let (to, logs, a) = (dir.join("sub"), dir.join("logs"), dir.join("a.png"));
+        let job = super::Job::new(
+            "Moving",
+            1,
+            crate::files::file_ops::JobWrites::TheFiles,
+            Vec::new(),
+        );
+        let mut log = super::journal::start_move_log(&logs).unwrap();
+        let picked = crate::files::file_io::PickedFiles::new(vec![a.clone()]);
+        let (_, picked) = picked.wait_for_fingerprints();
+        ANSWER_LOST_AT.set(Some(a.clone()));
+        LOOK_FAILS.set(Some((to.join("a.png"), 0)));
+        let (errors, put) = super::put_files(
+            std::slice::from_ref(&a),
+            (&picked, &to),
+            (super::Transfer::Move, Some(&mut log)),
+            &job,
+        );
+        ANSWER_LOST_AT.set(None);
+        LOOK_FAILS.set(None);
+        assert!(put.is_empty() && errors.len() == 1, "{errors:?}");
+        log.remove_once_followed();
+        crate::files::file_io::wait_for_queued_writes();
+        crate::files::file_io::wait_for_queued_writes();
+        let found = super::journal::move_jobs_cut_short(&logs);
+        let went: Vec<_> = found.into_iter().map(|(_, went)| went).collect();
+        assert_eq!(went, vec![vec![(a.clone(), to.join("a.png"))]]);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// A Move whose log cannot be written, on a full home disk say, still moves its files, and
+    /// the log keeps the failure to be told once. Before, every file stayed, because its line
+    /// could not be written, and a Move is how a full disk is cleared.
+    #[test]
+    fn a_move_goes_on_when_its_log_cannot_be_written() {
+        let dir = contract_folder("move-log-full");
+        let to = dir.join("sub");
+        let (a, b) = (dir.join("a.png"), dir.join("b.png"));
+        let job = super::Job::new(
+            "Moving",
+            2,
+            crate::files::file_ops::JobWrites::TheFiles,
+            Vec::new(),
+        );
+        let mut log = super::journal::MoveLog::refusing_writes(&dir.join("log"));
+        let paths = [a.clone(), b.clone()];
+        let picked = crate::files::file_io::PickedFiles::new(paths.to_vec());
+        let (_, picked) = picked.wait_for_fingerprints();
+        let moved = super::put_files(
+            &paths,
+            (&picked, &to),
+            (super::Transfer::Move, Some(&mut log)),
+            &job,
+        );
+        let went = vec![(a, to.join("a.png")), (b, to.join("b.png"))];
+        assert_eq!(moved, (Vec::new(), went));
+        assert!(log.take_failure().is_some());
+        assert!(log.take_failure().is_none(), "told once");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+}
