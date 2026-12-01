@@ -23,6 +23,14 @@ and versions follow [Semantic Versioning](https://semver.org/).
   if another window had written it there. A sidecar that another window wrote at one of the
   swap's names for the photo that had none now stays at its name too, beside the file that has
   that name.
+- A Move, a Copy or the Undo of a Move takes a photo back when one of its sidecars cannot follow
+  it. When the answer to that way back is lost (a share that does not answer, or a look before
+  it that fails so), each sidecar that could not follow now stays where its failed step left it,
+  and the message says that the photo may be at either of its names, and where the sidecar may
+  be. The log of a Move or its Undo stays for the next start, as before. Before, a sidecar whose
+  own move had lost its answer too was finished at the photo's new name while the photo counted
+  as back at its old one, and nothing was told, so the two could end apart. A sidecar that
+  surely stayed was told as if the photo were at its new name.
 
 ## [0.113.0] - 2026-11-30
 
