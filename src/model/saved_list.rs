@@ -349,9 +349,11 @@ fn packed(plain: &[u8]) -> Vec<u8> {
 /// began or a save of the window failed (`ticket`). The folder is made only the user's (0700),
 /// and so is the file (0600), each from the start. A failed write is told, and stops the
 /// window's saves (`SavesStopped`).
-/// shortcut: nothing limits how many lists are kept or how large they grow, and only Clear saved
-/// lists, or the setting turned off, removes them; remove the oldest past a total if the caches
-/// grow.
+/// shortcut: nothing limits how many lists are kept or how large they grow. A list is removed
+/// only when Clear saved lists, or the setting turned off, removes them all, or when `read`
+/// cannot take it as the list of its place (unreadable, of another version, damaged, too large,
+/// its rows out of order or a name not of its folder); remove the oldest past a total if the
+/// caches grow.
 pub(crate) fn save(key: &ListKey, plain: &[u8], ticket: SaveTicket) {
     let Some(path) = key.file() else {
         return;

@@ -381,9 +381,9 @@ pub(crate) type FileFingerprint = (Option<(u64, u64)>, u64, (i64, i64));
 /// A file's identity as its folder listed it: the inode of its folder entry, which comes with its
 /// name, so no file is looked at for it. It is `None` where it is not known: a name the list got
 /// otherwise than from a listing, a file Glimt itself wrote anew since, or a file system that
-/// does not keep a file's inode (`DiskFacts::inodes_last`). The list tells these apart for a file
-/// it shows (`list::IdentityInTheList`). An unknown identity is never taken for another file's
-/// (`is_another_file`).
+/// does not keep a file's inode (`DiskFacts::inodes_last`). The list tells these three apart for
+/// a file it shows (`list::IdentityInTheList`: `NotListedYet`, `ForgottenUntilListed` and
+/// `NoneOnThisDisk`). An unknown identity is never taken for another file's (`is_another_file`).
 pub(crate) type Identity = Option<std::num::NonZeroU64>;
 
 /// Whether a write found another file under a name than the one a window's list showed there
@@ -476,16 +476,17 @@ impl ListedFile {
     /// `listed`, which only the list makes. It takes the listing's identity, as the file of a
     /// checked list does, also where the listing knows it by none on its disk. Where Glimt wrote
     /// the file anew since the listing, it keeps an identity of its own, as its disk keeps
-    /// inodes (#348). Returns `None` when the file was known by an identity of its own (the one
-    /// the info panel's read looked up) and the listing found another file at the name: a write
-    /// of what was read of the one would else land on the other (#332).
+    /// inodes (#348), and so it does where no listing has given the file an identity yet, as its
+    /// disk is not known. Returns `None` when the file was known by an identity of its own (the
+    /// one the info panel's read looked up) and the listing found another file at the name: a
+    /// write of what was read of the one would else land on the other (#332).
     pub(crate) fn settled_on(&self, listed: crate::model::list::ListedIdentity) -> Option<Self> {
         use crate::model::list::IdentityInTheList;
         let own = self.identity();
         let settled = match listed.in_the_list() {
             IdentityInTheList::Known(_) if is_another_file(own, listed.identity()) => return None,
             IdentityInTheList::Known(_) | IdentityInTheList::NoneOnThisDisk => listed.identity(),
-            IdentityInTheList::ForgottenUntilListed => own,
+            IdentityInTheList::ForgottenUntilListed | IdentityInTheList::NotListedYet => own,
         };
         Some(ListedFile {
             listed_as: ListedAs::Listed(settled),
@@ -5216,10 +5217,10 @@ mod tests {
     }
 
     /// An edit that waited for its list to be checked keeps the identity its read looked up
-    /// where Glimt wrote the file anew since the listing, takes the listing's where it knows the
-    /// same one, takes none where the disk keeps none, and is left out where the listing found
-    /// another file. Risk: settled on none, the edit was written unchecked to whatever file
-    /// another program put at the name (#348).
+    /// where Glimt wrote the file anew since the listing or no listing has given the file one
+    /// yet, takes the listing's where it knows the same one, takes none where the disk keeps
+    /// none, and is left out where the listing found another file. Risk: settled on none, the
+    /// edit was written unchecked to whatever file another program put at the name (#348).
     #[test]
     fn an_edit_settled_on_a_file_written_anew_keeps_the_identity_read() {
         use crate::model::list::{Carry, List};
@@ -5229,11 +5230,13 @@ mod tests {
             ("fat", None),
             ("other", id(2)),
             ("same", id(7)),
+            ("given", None),
         ];
         let rows = rows.map(|(name, identity)| (std::ffi::OsString::from(name), identity));
         let rows = crate::model::listing::Rows::unsorted(rows.to_vec());
         let mut list = List::replacing(&List::default(), rows, 0, Carry::Opened);
         list.forget_identities(&[std::ffi::OsStr::new("anew")].into());
+        list.note_shown_before_its_listing("given".into());
         let read = super::IdentityRead::in_a_test(id(7));
         let edit = super::ListedFile::read_for_an_edit("/a".into(), &read, &Default::default());
         let settled = |i| (edit.settled_on(list.listed_identity(i))).map(|file| file.identity());
@@ -5241,6 +5244,7 @@ mod tests {
         assert_eq!(settled(1), Some(None));
         assert_eq!(settled(2), None);
         assert_eq!(settled(3), Some(id(7)));
+        assert_eq!(settled(4), Some(id(7)));
     }
 
     /// A time cut to what FAT (2 s), exFAT (10 ms), NTFS (100 ns) or a FUSE mount (1 s) keeps

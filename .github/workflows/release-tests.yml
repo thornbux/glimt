@@ -29,7 +29,8 @@ defaults:
 jobs:
   release-tests:
     runs-on: ubuntu-latest
-    timeout-minutes: 300
+    # About twice the first run's 62 minutes (3,738 s), so a run that hangs ends in time.
+    timeout-minutes: 130
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

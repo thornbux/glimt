@@ -1628,7 +1628,11 @@ impl crate::App {
         self.folder.dir = dir.clone();
         self.remember_recent(&dir);
         let files = shown.iter().map(|name| (name.clone(), None)).collect();
-        self.replace_list(ctx, Rows::unsorted(files), shown, Carry::Opened);
+        self.replace_list(ctx, Rows::unsorted(files), shown.clone(), Carry::Opened);
+        // The file's row has no identity until the listing comes, as its disk is not known yet.
+        if let Some(name) = shown {
+            self.list.note_shown_before_its_listing(name);
+        }
         self.folder.lists_tree_in_parts = true;
         self.start_listing(ctx);
         self.start_watching(ctx);
@@ -2517,6 +2521,11 @@ impl crate::App {
         whole: bool,
         (read, list_sorted_anew): (&ReadWhole, Option<Rows>),
     ) {
+        // A whole list gives every row of the list the identity the listing found, also the
+        // file given at open that was shown before it.
+        if whole {
+            self.list.note_listed_whole();
+        }
         let shown_before = self.list.shown();
         // Where the names of the list went, for a part merged into it, which carries what is
         // held by place through it with no look at a name.
