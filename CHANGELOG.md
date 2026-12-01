@@ -11,12 +11,20 @@ and versions follow [Semantic Versioning](https://semver.org/).
   a ring, is drawn at once without the part that loops (resvg 0.50). Before, the first took 30
   seconds and was then refused as not drawn in time, and the second was refused because the
   program that draws it ran out of stack.
-- Keywords, a comment or alt text typed in the info panel for a photo that Glimt had just written
-  anew (a turn saved, a tool's change), before the folder was read again, are checked against
-  the file the panel read, on a disk that keeps inode numbers. When another program put another
-  file at the name in that moment, the edit is refused and told, and the folder is read again.
-  Before, the edit was saved unchecked into that other file's sidecar. On a FAT or exFAT card,
-  whose inode numbers are made up, such an edit is still not checked by its inode.
+- Keywords, a comment or alt text typed in the info panel are checked against the file the
+  panel read also when it read the photo before the folder's listing knew its inode number: a
+  photo that Glimt had just written anew (a turn saved, a tool's change), before the folder was
+  read again, and a photo opened on its own (from the file manager, the command line, File →
+  Open or `--remote open`), before its folder was listed. On a disk that keeps inode numbers,
+  when another program put another file at the name after the panel read it, the edit is
+  refused and told, and the folder is read again. Before, the edit was saved unchecked into
+  that other file's sidecar. On a FAT or exFAT card, whose inode numbers are made up, a photo
+  written anew is still not checked by its inode, and the inode that the panel's read found for
+  a photo opened on its own, a saved file list's row or a collection's entry counts only until
+  the listing comes; after it, the edit is saved as any edit on the card is. Before, the edit
+  of such a row or entry was checked against that inode for as long as the panel kept it, and
+  could be refused once the card's driver had made up another, so that it had to be typed
+  again.
 - Rename Many: when the names are left as they are after a swap cut short, the sidecar of one
   photo of the swap is no longer moved to the other. Before, a sidecar that a failed step left at
   its photo's old name, which the other photo was to take, could be moved to that other photo as
