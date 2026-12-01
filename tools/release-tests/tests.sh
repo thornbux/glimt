@@ -2095,7 +2095,8 @@ for v in new old; do
     for i in $(seq -w 1 9999); do ln $d/00000.jpg $d/$i.jpg; done
     config
     start $d
-    until_listed $d/9999.jpg           # the whole folder, or Rename Many is refused
+    # Rename Many is refused while the folder is read, and while the start looks at the job logs.
+    until_listed $d/9999.jpg; until_at_rest
     key ctrl+a; key ctrl+r; until_drawn "OK (Enter)"
     key Return                         # Rename Many as *_###, in the background
     # Closed as soon as the first file has its new name: the window must wait for the rest, and
@@ -6234,10 +6235,10 @@ os.kill(pid, signal.SIGKILL)" $d $GPID &
         hold_lock $(dirname $MARKS)/.marks.lock
         rclick Album; until_drawn "Rename Folder…"
         if [ $how = rename ]; then
-            menu "Rename Folder…"; key ctrl+a
+            menu "Rename Folder…"; until_drawn "OK (Enter)"; key ctrl+a
             xdotool type --delay 30 Renamed; sleep 0.4; xdotool key Return
         else
-            menu "Move Folder to Trash…"; key Return
+            menu "Move Folder to Trash…"; until_drawn "Move to Trash (Enter)"; key Return
         fi
         # The kill comes once the folder went, with no other wait. The log holds every record
         # from before the folder went, a start decides by the names, and the lock held keeps the
