@@ -509,8 +509,8 @@ impl crate::App {
             }
             // The PDF is written as it is made, so only one page is in memory, not the whole
             // PDF.
-            // shortcut: the pages counted from the files, for %pages%; one that cannot be read
-            // makes the count one too high at the end of a sheet. Read them all first to know.
+            // shortcut: %pages% is counted from the files picked, so the files that cannot be
+            // read can make it too high; read them all first if the count must be exact.
             let total = job.paths.len().div_ceil(job.layout.per_page.max(1));
             let title = format!("Glimt: {}", count(job.paths.len(), "image"));
             let first = pages.peek().map(|(img, _)| [img.width(), img.height()]);

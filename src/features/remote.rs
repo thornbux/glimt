@@ -890,8 +890,9 @@ impl crate::App {
 
     /// The answer to `glimt --remote current` or `selection`, the paths, each ending in a NUL
     /// byte. Nothing else is told, and nothing changes.
-    // shortcut: the paths of a selection made in the window's thread, some 10 ms for 500,000
-    // selected; in a thread of its own if scripts ask for large selections often.
+    // shortcut: the paths of a selection are made in the window's thread, which takes some
+    // 10 ms for 500,000 selected; make them in a thread of their own if scripts ask for large
+    // selections often.
     pub(crate) fn remote_query(&self, command: &str) -> Vec<u8> {
         use std::os::unix::ffi::OsStrExt;
         let files = match command.trim() {

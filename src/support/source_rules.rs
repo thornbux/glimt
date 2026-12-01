@@ -3264,7 +3264,7 @@ fn shared_settings_are_changed_only_while_held() {
     // or a type's function of the same name (`Vec::new`).
     // shortcut: only the functions that `with_config` calls itself are read for a static of any
     // name, as deeper ones keep counters and caches (`FOLDERS_MADE`, the translations parsed)
-    // that no rule can tell from a setting; worth a list of what is no setting if a shared
+    // that no rule can tell from a setting; keep a list of what is no setting if a shared
     // setting is ever found deeper.
     let called_at_start = |name: &str| {
         body.match_indices(&format!("{name}(")).any(|(at, _)| {
@@ -8460,7 +8460,7 @@ fn test_only_files(sources: &[(String, String)]) -> Vec<String> {
 // ways of file_io, the trash and Rename Many's step take the name they change as a
 // `file_io::Checked`, which only the look at that very name makes or a maker that names its
 // reason, so the type holds their branches. A raw removal or rename under an `#[allow]` is held
-// only here; following each branch would need a parser, worth it if this class is found again.
+// only here. Following each branch would need a parser; write one if this class is found again.
 fn destructive_acts_in(text: &str) -> Vec<(String, bool)> {
     // `replace_name` replaces a file as `replace_name_with` does, so a caller that hands it a
     // user's path is an act too. `trash::trash` is found by its name alone, however it is
@@ -8770,7 +8770,8 @@ fn looks_that_guess(text: &str) -> Vec<usize> {
 /// to the end of the block that binds it.
 // shortcut: a kept look asked only whether it is there (`d.is_some()`) is not found, as
 // file_list's sizes ask it whether the size is known, which no rule can tell from "the file is
-// there"; worth a type for an answer that may be unknown if such a guess is found.
+// there"; keep the `file_io::Look` itself, whose CannotTell is an answer of its own, if such a
+// guess is found.
 fn kept_looks_that_guess(lines: &[String]) -> Vec<usize> {
     const ASKS: [&str; 6] = [
         ".is_dir()",
@@ -9294,7 +9295,7 @@ fn finds_a_flag_written_by_hand() {
 /// `put_file`, each with whether it syncs the folder, itself or through `write_beside`.
 // shortcut: a function counts as synced when it syncs anywhere, so a branch that renames
 // without a sync passes with the rest. put_file's move on one disk was such a branch, and is
-// now its callers' to sync; following each branch would need a parser, worth it if this class
+// now its callers' to sync. Following each branch would need a parser; write one if this class
 // is found again.
 fn renames_in(text: &str) -> Vec<(String, bool)> {
     let lines = code_lines(text);
