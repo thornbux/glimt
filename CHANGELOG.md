@@ -39,7 +39,12 @@ and versions follow [Semantic Versioning](https://semver.org/).
   be. The log of a Move or its Undo stays for the next start, as before. Before, a sidecar whose
   own move had lost its answer too was finished at the photo's new name while the photo counted
   as back at its old one, and nothing was told, so the two could end apart. A sidecar that
-  surely stayed was told as if the photo were at its new name.
+  surely stayed was told as if the photo were at its new name. The sidecars that had followed
+  such a photo stay at their new names, and each is now told too, with both of the photo's
+  names; before, nothing named them. When the photo did go back, a sidecar that had followed it
+  and whose own way back lost its answer is now put beside it, as one that could not follow is,
+  and a sidecar that cannot be put beside it is told at both of its names. Before, both were
+  told as being at their new names.
 
 ## [0.113.0] - 2026-11-30
 
