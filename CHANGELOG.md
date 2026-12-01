@@ -17,6 +17,12 @@ and versions follow [Semantic Versioning](https://semver.org/).
   file at the name in that moment, the edit is refused and told, and the folder is read again.
   Before, the edit was saved unchecked into that other file's sidecar. On a FAT or exFAT card,
   whose inode numbers are made up, such an edit is still not checked by its inode.
+- Rename Many: when the names are left as they are after a swap cut short, the sidecar of one
+  photo of the swap is no longer moved to the other. Before, a sidecar that a failed step left at
+  its photo's old name, which the other photo was to take, could be moved to that other photo as
+  if another window had written it there. A sidecar that another window wrote at one of the
+  swap's names for the photo that had none now stays at its name too, beside the file that has
+  that name.
 
 ## [0.113.0] - 2026-11-30
 
