@@ -66,26 +66,31 @@ Run `tools/release-tests/run.sh` on the release branch, on the very commit that 
 A change after the run means a new run. A release on the same day as the last one gets the
 whole suite too, never a patch release on trust.
 
-The run builds the branch and the last release with every feature in Docker (`rust:1`), and
-runs `tools/release-tests/tests.sh` there. Each run has a virtual X display, an ordinary user, a
-separate `HOME` and XDG folders, generated pictures, and a script named `zenity` early in `PATH`
-that answers for the file dialog. The checks run in as many containers at once as Docker's
-processors and memory allow (two processors and 2.5 GB each, 1 to 6; `PARTS=N` to choose).
-Each container has its own display, `/tmp` and `HOME`, and the timings run alone after them. A
-part may start at any section, so a section makes what it needs itself (a function in the head
-of `tests.sh` for files that several sections use).
+The run builds the branch, the last release and the fixed reference (Glimt 0.110.0, `reference`
+in `run.sh`) with every feature in Docker (`rust:1`), and runs `tools/release-tests/tests.sh`
+there. The last release and the reference are built once and kept by their commits in the volume
+`glimt-target`, a binary of about 50 MB each. The reference is built in the last release's build
+folder, which holds most of its crates already. Each run has a virtual X display, an ordinary
+user, a separate `HOME` and XDG folders, generated pictures, and a script named `zenity` early
+in `PATH` that answers for the file dialog. The checks run in as many containers at once as
+Docker's processors and memory allow (two processors and 2.5 GB each, 1 to 6; `PARTS=N` to
+choose). Each container has its own display, `/tmp` and `HOME`, and the timings run alone after
+them. A part may start at any section, so a section makes what it needs itself (a function in
+the head of `tests.sh` for files that several sections use).
 
 A run needs about 25 GB free in Docker, and stops at the start when it has less. It removes no
 build folders itself: `tools/check.sh --clean` frees the room, but it also removes the build
 folders of other clones of the repository, so an agent asks the maintainer before it runs it.
 
-Each check prints PASS or FAIL. Timings and memory are printed for both versions, to compare.
-The rule for the timings and memory that fail a run is 1.5 times the last release (AGENTS.md,
-*Goals that decide every change*): the time to the first image and RssAnon in a folder of
-500,000 files, and the time to sort 3,000 JPEGs by EXIF date. Each version runs twice, in turn
-with the other, and the best of its two runs counts, because one run can be slow by chance.
-`within` in `tests.sh` then passes the new value when it is at most 1.5 times the old one plus
-a slack of 100 ms or 20 MB, because a few hundred milliseconds vary by more than half when
+Each check prints PASS or FAIL. Timings and memory are printed for each version, to compare.
+The rule for the timings and memory that fail a run is 1.5 times the last release, and 1.5
+times the fixed reference (AGENTS.md, *Goals that decide every change*): the time to the first
+image and RssAnon in a folder of 500,000 files, and the time to sort 3,000 JPEGs by EXIF date.
+The reference keeps slowdowns that each stay within 1.5 times the release before from adding up
+past it. Each version runs twice, in turn with the others on the same machine, and the best of
+its two runs counts, because one run can be slow by chance. `within` in `tests.sh` then passes
+the new value when it is at most 1.5 times the last release's, and 1.5 times the reference's,
+plus a slack of 100 ms or 20 MB, because a few hundred milliseconds vary by more than half when
 something else runs on the machine. A version fails the check only when neither of its runs gave
 a number. The
 median frame with all 500,000 files selected must also take at most 10 ms of the window
@@ -125,7 +130,7 @@ folder and the EXIF timings. Screenshots of the steps are in
   and the failure told. Each makes sure that its fault did happen. The full disks and the share
   need `--privileged`, which `run.sh` gives the parts with those checks (`faults=yes`).
 - **Large folder** (500,000 hard links) and **sorting 3,000 JPEGs by EXIF date:** "first image"
-  time and RssAnon of both versions.
+  time and RssAnon of the three versions.
 
 ## Known vulnerabilities and updates
 
