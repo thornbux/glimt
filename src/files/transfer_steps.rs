@@ -88,15 +88,15 @@ pub(crate) fn move_back(pairs: Vec<Moved>, move_log: Option<&mut journal::MoveLo
 }
 
 /// Copies or moves (`transfer`) each photo of `from` to the name at its place in `to`, with its
-/// sidecars. It is the one carrying-out of a Move, a Copy and the Undo of a Move, which
-/// `put_files` and `move_back` call, and what is done and told is decided on values
-/// (`transfer_plan`). Right before its step, under its sidecar lock, each photo is looked at
-/// whether it is still the one its `fingerprints` name. It is written down in `log` before it
-/// goes, so that a kill leaves none gone without its line. `job` is the Move's or the Copy's:
-/// its Stop ends the work between photos and inside a large copy, it counts each photo, and a
-/// photo whose work breaks (a panic) costs only that photo. The Undo of a Move has none: it
-/// cannot be stopped, and a panic ends it whole. Returns what became of each photo, with its new
-/// name, in their order, and the errors of the folders' syncs.
+/// sidecars. It is the one carrying-out of a Move, a Copy and the Undo of a Move, which `put_files`
+/// and `move_back` call, and what is done and told is decided on values (`transfer_plan`). Right
+/// before its step, each photo is looked at whether it is still the one its `fingerprints` name,
+/// under its sidecar lock when it is moved. It is written down in `log` before it goes, so that a
+/// kill leaves none gone without its line. `job` is the Move's or the Copy's: its Stop ends the
+/// work between photos and inside a large copy, it counts each photo, and a photo whose work breaks
+/// (a panic) costs only that photo. The Undo of a Move has none: it cannot be stopped, and a panic
+/// ends it whole. Returns what became of each photo, with its new name, in their order, and the
+/// errors of the folders' syncs.
 fn put_photos(
     (from, to): (&[PathBuf], Vec<PathBuf>),
     fingerprints: Fingerprints,
