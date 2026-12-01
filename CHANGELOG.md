@@ -45,6 +45,15 @@ and versions follow [Semantic Versioning](https://semver.org/).
   and whose own way back lost its answer is now put beside it, as one that could not follow is,
   and a sidecar that cannot be put beside it is told at both of its names. Before, both were
   told as being at their new names.
+- Copy To copies only the photo picked, with its own sidecars. When another program puts
+  another file at the photo's name after the photo was looked at and before it is opened to be
+  copied, nothing is copied, and the photo is told as changed meanwhile. When the name holds
+  another file once the sidecars are copied (they are copied by their names), or the photo is
+  gone, the copy is taken back with the sidecars copied for it, and the user is told why; a copy
+  is taken back only while a file is at the photo's name, so one whose photo is gone stays, told
+  as not taken back. A photo listed through a link is held to the file the link leads to.
+  Before, the copy could get the other file's pixels, or the photo's pixels with the other
+  file's sidecar (#347).
 
 ## [0.113.0] - 2026-11-30
 
