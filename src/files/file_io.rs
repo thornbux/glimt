@@ -1238,10 +1238,10 @@ impl<'a> Checked<'a> {
         Checked { path }
     }
 
-    /// The old name `path` of a step of a plan or a log, whose records judge the file (Rename
-    /// Many's steps, as it runs or is put right at a start).
-    pub(crate) fn step_of_a_plan(path: &'a Path) -> Checked<'a> {
-        Checked { path }
+    /// The old name of a step of a plan, whose records judge the file, as only the plan names one
+    /// (`journal::PlanStep`): Rename Many's steps, as it runs or is put right at a start.
+    pub(crate) fn step_of_a_plan(step: crate::files::journal::PlanStep<'a>) -> Checked<'a> {
+        Checked { path: step.path() }
     }
 
     /// A name in the trash, as only the trash names one (`trash::InTheTrash`): a file that

@@ -4233,7 +4233,7 @@ fn rename_files_planned_in(
     // The plan is on disk while the renames run, so a crash halfway is put right at the next
     // start. Without it, nothing is renamed (`start_journal`).
     let plan = match plans {
-        Some(dir) => journal::start_journal_with_marks(&dir, &moves, marks_at_new_names),
+        Some(dir) => journal::start_journal_with_marks(&dir, moves, marks_at_new_names),
         None => Err(std::io::ErrorKind::NotFound.into()),
     };
     let mut plan = plan.map_err(|e| {
@@ -4258,7 +4258,7 @@ fn rename_files_planned_in(
     let mut lock_photo =
         |p: usize| xmp::lock_sidecars_among([&photos_from[p], &photos_to[p]], &mut folders);
     let mut locks = Vec::new();
-    for (k, (a, b)) in moves.iter().enumerate() {
+    for k in 0..plan.moves().len() {
         // On Stop, the names done so far go back, by the same steps a failure takes.
         let stopped = job.is_stopped();
         let p = photo_of_step(k);
@@ -4276,7 +4276,7 @@ fn rename_files_planned_in(
         let step = match (stopped, checked) {
             (true, _) => Err(std::io::Error::other(tr("stopped"))),
             (false, Err(e)) => Err(e),
-            (false, Ok(())) => (journal::rename_step(Checked::step_of_a_plan(a), b))
+            (false, Ok(())) => (plan.rename_step(k))
                 .map(|renamed| renamed.stands_alone(StandsAlone::SyncedByItsCaller))
                 .map_err(std::io::Error::from),
         };
@@ -4296,14 +4296,14 @@ fn rename_files_planned_in(
             let may_be_done = !stopped
                 && !refused
                 && done == k
-                && crate::files::file_io::may_have_been_done(&e, a);
+                && crate::files::file_io::may_have_been_done(&e, &plan.moves()[k].0);
             // Otherwise the renames are undone so that no file is left under a hidden
             // temporary name, by the same steps the next start would take.
             locks.clear();
             let stuck = match may_be_done {
                 true => 1,
                 false => undo_photo_by_photo(
-                    &moves[..done],
+                    &plan.moves()[..done],
                     &photo_of_step,
                     &is_bare_photo_step,
                     &mut lock_photo,
@@ -4324,7 +4324,7 @@ fn rename_files_planned_in(
         // A file is counted when it lands under its name. That is the later half of a swap's
         // steps, and the sidecars do not count.
         let landed = if swap {
-            k.checked_sub(moves.len() / 2)
+            k.checked_sub(plan.moves().len() / 2)
         } else {
             Some(k)
         };

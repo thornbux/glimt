@@ -1874,7 +1874,8 @@ mod tests {
             rate(&mut app, "a.png", 2);
             let moves = vec![(p("a.png"), p("c.png"))];
             let marks = known.map(|k| (p("c.png"), k)).into_iter().collect();
-            let mut plan = journal::start_journal_with_marks(&plans, &moves, &marks).unwrap();
+            let mut plan =
+                journal::start_journal_with_marks(&plans, moves.clone(), &marks).unwrap();
             journal::rename_step(
                 crate::files::file_io::Checked::in_a_test(&moves[0].0),
                 &moves[0].1,

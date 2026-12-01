@@ -244,6 +244,10 @@ pub type CutShort = (PathBuf, Moves, Option<usize>);
 /// stops halfway.
 pub struct Journal {
     log: JobLog,
+    /// The renames of the plan, in their order, as (old name, new name). Rename Many does each
+    /// as a step of this plan (`rename_step`), so it never renames a name that the plan does not
+    /// hold.
+    moves: Vec<(PathBuf, PathBuf)>,
     /// The number of renames done so far, which is the number of the next `done` record.
     done: usize,
     /// One name in each folder that the renames touch. Those folders are synced before the
@@ -294,6 +298,21 @@ impl Journal {
         self.count_step_done();
         Ok(())
     }
+
+    /// Returns the renames of the plan, in their order, as (old name, new name).
+    pub(crate) fn moves(&self) -> &[(PathBuf, PathBuf)] {
+        &self.moves
+    }
+
+    /// Does the step `k` of the plan as every step is done (the free `rename_step`), with its old
+    /// name given by the plan as the proof that the step may change it.
+    pub(crate) fn rename_step(
+        &self,
+        k: usize,
+    ) -> Result<crate::files::file_io::Renamed, crate::files::file_io::StepError> {
+        let (from, to) = &self.moves[k];
+        rename_step(Checked::step_of_a_plan(PlanStep(from)), to)
+    }
 }
 
 impl Journal {
@@ -327,6 +346,20 @@ impl Drop for Journal {
         if let Some(sure) = self.log.end_of_job() {
             remove_plan(self.log.path(), &self.one_name_per_folder, sure);
         }
+    }
+}
+
+/// The proof that a name is the old name of a step of a plan that was written down before the
+/// step, whose records judge the file: a step of Rename Many as it runs
+/// (`Journal::rename_step`), or one put right or undone from a plan's records (`repair_step`).
+/// Only this module makes one, so no other module can give a user's file as a step of a plan
+/// (`Checked::step_of_a_plan`).
+pub(crate) struct PlanStep<'a>(&'a Path);
+
+impl<'a> PlanStep<'a> {
+    /// Returns the old name of the step.
+    pub(crate) fn path(&self) -> &'a Path {
+        self.0
     }
 }
 
@@ -1895,7 +1928,7 @@ fn sidecars_follow_the_files_that_went(went: &[(PathBuf, PathBuf)]) {
 /// new names, as a plan of Glimt 0.98 has none.
 #[cfg(test)]
 pub fn start_journal(dir: &Path, moves: &[(PathBuf, PathBuf)]) -> std::io::Result<Journal> {
-    start_journal_with_marks(dir, moves, &MarksAtNewNames::new())
+    start_journal_with_marks(dir, moves.to_vec(), &MarksAtNewNames::new())
 }
 
 /// Writes `moves` down in `dir`, the folder of the job logs, as a job log of the kind "rename",
@@ -1909,17 +1942,17 @@ pub fn start_journal(dir: &Path, moves: &[(PathBuf, PathBuf)]) -> std::io::Resul
 /// undo renames done without it.
 pub fn start_journal_with_marks(
     dir: &Path,
-    moves: &[(PathBuf, PathBuf)],
+    moves: Vec<(PathBuf, PathBuf)>,
     marks_at_new_names: &MarksAtNewNames,
 ) -> std::io::Result<Journal> {
-    let names = one_name_per_folder(moves);
+    let names = one_name_per_folder(&moves);
     // The folders of the renames come first, so that a start can tell them from an empty mount
     // point at their path (`job_decisions::is_gone`).
     let mut records: Vec<Record> = (names.iter())
         .filter_map(|name| name.parent())
         .flat_map(folder_record)
         .collect();
-    records.extend(rename_steps(moves, &known_fingerprints(moves)));
+    records.extend(rename_steps(&moves, &known_fingerprints(&moves)));
     let marks = (moves.iter().enumerate()).filter_map(|(number, (_, to))| {
         let &(bits, stars) = marks_at_new_names.get(to)?;
         Some(Record::NewMarks {
@@ -1933,7 +1966,8 @@ pub fn start_journal_with_marks(
         log: JobLog::start(dir, "rename", &records)?,
         done: 0,
         one_name_per_folder: names,
-        middle_of_swap: middle_of_swap(moves),
+        middle_of_swap: middle_of_swap(&moves),
+        moves,
     })
 }
 
@@ -2332,7 +2366,7 @@ fn repair_step(a: &Path, b: &Path) -> Option<bool> {
         Err(_) => Some(false),
         // A step that failed, also one that may have been done, counts as not done, which keeps
         // the plan for the next start, so its error is not needed.
-        Ok(_) => match rename_step(Checked::step_of_a_plan(a), b) {
+        Ok(_) => match rename_step(Checked::step_of_a_plan(PlanStep(a)), b) {
             Ok(renamed) => {
                 renamed.stands_alone(StandsAlone::SyncedByItsCaller);
                 Some(true)
