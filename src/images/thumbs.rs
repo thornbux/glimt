@@ -71,8 +71,9 @@ fn thumbnail_in(
         // The shared cache holds thumbnails turned upright, so with Auto Rotate off it is not
         // read: the list would show turned what the image shows as stored. Whether a file can
         // be read at all does not depend on it.
-        // shortcut: every thumbnail made again with Auto Rotate off; reading the cache for images
-        // without an EXIF turn would need each format's orientation, if that is ever slow.
+        // shortcut: with Auto Rotate off, every thumbnail is made again; read the cache for the
+        // images without an EXIF turn, which needs each format's orientation, if that is ever
+        // slow.
         if rotate && let Some(img) = read_cached(file, stamp, size) {
             return Ok(img);
         }

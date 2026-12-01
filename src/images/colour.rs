@@ -605,7 +605,8 @@ fn take_desktop_screen(path: Option<&str>) {
 
 /// The file of the default profile of the first screen in colord, which GNOME and KDE set, on
 /// X and Wayland alike. Runs `gdbus`, so it belongs in a background thread.
-/// shortcut: the first screen's for every screen; per screen once Glimt knows which it is on.
+/// shortcut: the first screen's profile is used on every screen; take each screen's own once
+/// Glimt knows which screen it is on.
 pub fn desktop_screen_profile() -> Option<String> {
     let call = |object: &str, method: &[&str]| {
         let mut args = vec!["call", "--system", "--dest", "org.freedesktop.ColorManager"];
