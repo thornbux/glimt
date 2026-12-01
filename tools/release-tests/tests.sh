@@ -500,9 +500,16 @@ menu() {
 rclick() { click_text 3 "$1"; }
 # where LABEL: where the text was drawn, as x y, or nothing when it is not on the screen.
 where() { remote where "$1" 2>/dev/null | tr -d '\0'; }
-# click_text BUTTON LABEL: the click of menu() and rclick().
+# until_drawn LABEL [SECONDS]: waits until the window has drawn the text LABEL, such as a button of
+# a dialog that opens, up to SECONDS (10); false when the time is up. `where` finds only a text
+# noted whole, so LABEL is one that a `noted` call gives exactly.
+until_drawn() { local label=$1; until_ok '[ -n "$(where "$label")" ]' ${2:-10}; }
+# click_text BUTTON LABEL: the click of menu() and rclick(). The text comes a frame or more after
+# the click or key that opens its menu, dialog or list, so it is waited for, up to ten seconds,
+# and not for a fixed time.
 click_text() {
     local at
+    until_drawn "$2"
     at=$(where "$2")
     case $at in
         [0-9]*) xdotool mousemove ${at% *} ${at#* } click $1 2>/dev/null ;;
@@ -557,6 +564,10 @@ until_gone() { until_ok "[ ! -e \"$1\" ]" ${2:-10}; }
 # the start's look at the job logs a kill left, and the marks and log removals that follow it
 # (FileOperations::new). `title` sets the title that Preferences gives already.
 until_at_rest() { timeout 90 $BIN --name $GPID --wait --remote title >/dev/null 2>&1; }
+# never_came WHAT: told when a wait for the step a section's checks are about (the work begun, a
+# dialog open) ran out of time. The checks after it would blame the window for the wrong thing,
+# so NEW fails here by name. The last release may lack the step, so for it this is a note.
+never_came() { if [ "$V" = new ]; then fail "new: $1"; else note "old: $1"; fi; }
 # The colour at X,Y of a screenshot: red, green, blue, yellow, magenta, cyan or other.
 colour() {
     pixel $1 $2 $3 | {
@@ -740,8 +751,9 @@ cd /tmp
 config save_orientation=true
 start $d
 key bracketright; key space; key bracketright; key space
-for i in $(seq 60); do sleep 1; ls -A $d | grep -q glimt-tmp || break; done
-sleep 2
+# Both saves written: the loop that looked for no temporary file ended at once when a save had not
+# begun, and quit kills a window still writing after ten seconds.
+until_at_rest
 quit
 for f in a.png a.webp; do
     expect "$f: whole and turned" \
@@ -807,7 +819,8 @@ for v in new old; do
     config save_orientation=true
     start $d/a.png
     key bracketright                 # turned, not saved yet
-    key ctrl+r; key ctrl+a; xdotool type b.png; key Return; sleep 1
+    key ctrl+r; until_drawn "OK (Enter)"
+    key ctrl+a; xdotool type b.png; key Return; sleep 1
     key space                        # moving on saves the turn
     until_ok "[ \"\$(identify -format '%wx%h' $d/b.png)\" = 200x400 ]" 3
     quit
@@ -842,7 +855,9 @@ for v in new old; do
     as_version $v
     # No refresh of the folder, which would read everything again: the image itself must be.
     config auto_refresh=false
-    start $d/a.png; sleep 2
+    # The folder read, so that Right finds b.png. The start waits three seconds for a first
+    # image, which a.png never gives, so its read has failed by then.
+    start $d/a.png; until_at_rest
     convert -size 600x400 xc:lime $d/a.png
     key Right; sleep 1; key Left; sleep 2
     shot retry-$v
@@ -892,7 +907,7 @@ convert -size 300x200 xc:yellow sub/d.jpg
 cd /tmp
 config auto_refresh=false
 start $d
-remote subfolders on; sleep 2
+remote subfolders on; until_at_rest
 answer $d/sub; key ctrl+c; until_file $d/sub/a.jpg; sleep 1
 key space; key space; key space; answer $d; key ctrl+m; until_file $d/c.jpg; sleep 1
 key Home; key space; answer $d/sub/deep; key ctrl+m; until_file $d/sub/deep/b.jpg; sleep 1
@@ -912,10 +927,10 @@ for v in new old; do
     for f in c d e; do convert -size 64x64 xc:blue $d/sub/$f.jpg; done
     config show_subfolders=true
     start $d
-    sleep 2
+    until_at_rest
     key ctrl+a
     listed=$(remote selection 2>/dev/null | tr '\0' '\n' | grep -c .)
-    remote subfolders off >/dev/null 2>&1; sleep 2
+    remote subfolders off >/dev/null 2>&1; until_at_rest
     key ctrl+a
     own=$(remote selection 2>/dev/null | tr '\0' '\n' | grep -c .)
     quit
@@ -974,7 +989,7 @@ for v in new old; do
     cd /tmp
     config auto_refresh=false confirm_delete=false
     start $d
-    remote subfolders on >/dev/null 2>&1; sleep 2
+    remote subfolders on >/dev/null 2>&1; until_at_rest
     key space; key shift+Delete; sleep 3
     shot failed-delete-$v
     # A delete that can succeed, so the check above cannot pass by nothing happening.
@@ -999,7 +1014,7 @@ for v in new old; do
     printf '#GQview collection\n"%s/a.jpg"\n"%s/ro/b.jpg"\n' $d $d >$d/show.gqv
     config auto_refresh=false confirm_delete=false
     start $d/show.gqv
-    sleep 2
+    until_at_rest
     key End; key shift+Delete; sleep 3     # ro/b.jpg cannot be deleted
     # One that can go: the check above cannot pass by nothing happening.
     key Home; key shift+Delete; until_gone $d/a.jpg; sleep 1
@@ -1025,7 +1040,7 @@ for v in new old; do
     chmod +x /tmp/stub/gio
     config auto_refresh=false confirm_trash=false
     start $d/show.gqv
-    sleep 2
+    until_at_rest
     key ctrl+d                       # a.jpg to the trash: out of the list meanwhile
     remote open $d/show.gqv >/dev/null 2>&1
     sleep 1
@@ -1054,7 +1069,7 @@ for v in new old; do
     convert -size 300x200 xc:lime $d/c.png
     config layout=2x1 slideshow_one_image_at_a_time=2x1 slideshow_delay=60 auto_refresh=true
     start $d/a.png
-    sleep 2
+    until_at_rest
     key s; sleep 2                                  # a in the first pane, b in the second
     convert -size 300x200 xc:yellow $d/aa.png       # another program: now at place 1
     sleep 3
@@ -1179,7 +1194,7 @@ EOF
     printf '9\t3\t%s\n' $d/a.jpg >$MARKS
     config auto_refresh=false
     start $d/a.jpg
-    sleep 1
+    until_at_rest                    # the marks read
     shown=$(remote info 2>/dev/null)
     named=$(remote info $d/other/b.png 2>/dev/null)
     quit
@@ -1254,12 +1269,12 @@ for v in new old; do
     for i in $(seq -w 1 19); do ln $d/000.jpg $d/$i.jpg; done
     config
     start $d
-    sleep 2
+    until_listed $d/19.jpg
     key ctrl+a
     answer $d/to
     echo /quit-hidden-$v >/tmp/lossy-slow
     key ctrl+c
-    for i in $(seq 200); do [ -n "$(ls -A $d/to)" ] && break; sleep 0.05; done
+    until_ok '[ -n "$(ls -A $d/to)" ]' || never_came "the copy began no file in 10 s"
     # Minimized as in the section before.
     xprop -id $WIN -f _NET_WM_STATE 32a -set _NET_WM_STATE _NET_WM_STATE_HIDDEN
     xdotool windowunmap $WIN 2>/dev/null
@@ -1297,11 +1312,11 @@ for v in new old; do
     for f in $d/*.jpg; do printf '1\t0\t%s\n' $f; done >$MARKS
     config
     start $d
-    sleep 2
+    until_listed $d/239.jpg
     key ctrl+a
     answer $to
     key ctrl+m
-    for i in $(seq 200); do [ -n "$(ls -A $to)" ] && break; sleep 0.05; done
+    until_ok '[ -n "$(ls -A $to)" ]' || never_came "the move began no file in 10 s"
     kill -TERM $GPID
     sleep 1
     waited=$(kill -0 $GPID 2>/dev/null && echo waits || echo closed)
@@ -1543,10 +1558,11 @@ for v in new old; do
     for f in a b c; do convert -size 64x64 xc:red $d/$f.png; done
     config confirm_delete=true
     start $d
-    sleep 2
-    key shift+Delete; sleep 1           # "Permanently delete a.png?"
+    until_at_rest
+    key shift+Delete                    # "Permanently delete a.png?"
+    until_drawn "Delete (Enter)"
     remote select $d/a.png $d/b.png $d/c.png >/dev/null 2>&1 &
-    sleep 1
+    sleep 1                             # a time for the select to come while the dialog asks
     key Return; sleep 2
     quit
     got="$(ls $d | tr '\n' ' ')"
@@ -1578,7 +1594,7 @@ mkdir -p $d
 # Five images: the first slide comes at once, then one a second, so 2.5 s in it is on c or d.
 for f in a b c d e; do convert -size 64x64 xc:red $d/$f.png; done
 config slideshow_delay=1
-start $d/a.png; sleep 2
+start $d/a.png; until_at_rest
 remote slideshow on >/dev/null 2>&1; remote slideshow on >/dev/null 2>&1; sleep 2.5
 moved=$(remote current 2>/dev/null | tr -d '\0' | sed "s|$d/||")
 remote slideshow off >/dev/null 2>&1; remote slideshow off >/dev/null 2>&1; sleep 0.5
@@ -1619,7 +1635,7 @@ for v in new old; do
     remote select $d/apple.png $d/banana.png $d/cherry.png >/dev/null 2>&1
     key slash; xdotool type cherry; sleep 2; key Escape
     status=$(where ", 2 selected but hidden by the search")
-    key Delete; sleep 1
+    key Delete; until_drawn "Delete (Enter)"
     asked=$(where "Not included, as the search hides them: 2 files")
     key Return; sleep 2
     quit
@@ -1672,7 +1688,7 @@ for v in new old; do
     mkdir -p $d
     for f in a b; do convert -size 64x64 xc:red $d/$f.png; done
     config
-    start $d/a.png; sleep 1
+    start $d/a.png; until_at_rest     # the list read, so a Next that went through would move
     remote run FocusSearch >/dev/null 2>&1; sleep 1
     remote run Next >/dev/null 2>/tmp/remote-not-done-$v.err; status=$?
     sleep 1
@@ -1711,7 +1727,7 @@ d=/tmp/remote-previous
 mkdir -p $d
 for f in a b c d; do convert -size 64x64 xc:red $d/$f.png; done
 config
-start $d/d.png; sleep 2
+start $d/d.png; until_at_rest
 remote previous >/dev/null 2>&1; sleep 1
 after_previous=$(remote current 2>/dev/null | tr -d '\0' | sed "s|$d/||")
 remote run Previous >/dev/null 2>&1; sleep 1
@@ -1727,8 +1743,9 @@ for v in new old; do
     for f in a b; do convert -size 64x64 xc:red $d/$f.png; done
     config
     start $d
-    sleep 2
-    key ctrl+o; sleep 1                    # Preferences
+    until_at_rest                          # the folder read, which a select waits for
+    key ctrl+o                             # Preferences
+    until_drawn "Keyboard shortcuts"
     start_at=$(date +%s)
     remote select $d/b.png >/dev/null 2>&1
     took=$(( $(date +%s) - start_at ))
@@ -1790,12 +1807,12 @@ for v in new old; do
     for i in $(seq -w 1 239); do ln $d/000.jpg $d/$i.jpg; done
     config
     start $d
-    sleep 2
+    until_listed $d/239.jpg
     key ctrl+a
     answer $d/to
     key ctrl+c
     # The copy starts once the stand-in file dialog has answered; closed as it begins.
-    for i in $(seq 200); do [ -n "$(ls -A $d/to)" ] && break; sleep 0.05; done
+    until_ok '[ -n "$(ls -A $d/to)" ]' || never_came "the copy began no file in 10 s"
     xdotool windowfocus $WIN key ctrl+q 2>/dev/null; sleep 0.3
     shot progress-$v
     waited=$(kill -0 $GPID 2>/dev/null && echo waits || echo closed)
@@ -1820,11 +1837,11 @@ for v in new old; do
     for i in $(seq -w 1 239); do ln $d/000.jpg $d/$i.jpg; done
     config
     start $d
-    sleep 2
+    until_listed $d/239.jpg
     key ctrl+a
     answer $d/to
     key ctrl+c
-    for i in $(seq 200); do [ -n "$(ls -A $d/to)" ] && break; sleep 0.05; done
+    until_ok '[ -n "$(ls -A $d/to)" ]' || never_came "the copy began no file in 10 s"
     key ctrl+q; key ctrl+q
     for i in $(seq 120); do kill -0 $GPID 2>/dev/null || break; sleep 0.5; done
     quit
@@ -1849,13 +1866,13 @@ as_version new
 rm -rf $XDG_CACHE_HOME/thumbnails
 config auto_rotate=false
 start $d
-sleep 3
+sleep 3          # a time that must pass, in which thumbnails are made and none may be saved
 quit
 expect "none saved to the shared cache" "$(find $XDG_CACHE_HOME/thumbnails -type f 2>/dev/null | wc -l)" "0"
 # With it on they are saved: the check above cannot pass by no thumbnails being made.
 config auto_rotate=true
 start $d
-sleep 3
+until_ok '[ -n "$(find $XDG_CACHE_HOME/thumbnails -type f 2>/dev/null)" ]'
 quit
 n=$(find $XDG_CACHE_HOME/thumbnails -type f 2>/dev/null | wc -l)
 [ $n -gt 0 ] && pass "with Auto Rotate on, $n saved" || fail "with Auto Rotate on, none saved"
@@ -1869,8 +1886,8 @@ for v in new old; do
     printf '0\t4\t%s/a.png\n0\t2\t%s/b.png\n' $d $d >$MARKS
     config confirm_delete=false
     start $d
-    sleep 1
-    key ctrl+r; sleep 1
+    until_at_rest
+    key ctrl+r; until_drawn "OK (Enter)"
     key ctrl+a
     xdotool type x
     key Return; sleep 1
@@ -1890,7 +1907,7 @@ for v in new old; do
     chmod 555 "$(dirname $MARKS)"
     config
     start $d
-    sleep 2
+    until_at_rest
     key alt+3; sleep 2                  # three stars
     told=$(grep -c "Could not save .*marks" /tmp/glimt.err)
     quit
@@ -1908,7 +1925,7 @@ for v in new old; do
     rm -f $MARKS
     config
     start $d
-    sleep 2
+    until_at_rest
     # As if marked in another window: mark 1 on a.png, which this one has not seen.
     printf '1\t0\t%s/a.png\n' $d >$MARKS
     key 1; sleep 2                       # mark 1 toggled: off, as it was on
@@ -1928,14 +1945,14 @@ as_version old
 old_marks=$MARKS
 config
 start $d
-sleep 2
+until_at_rest
 key 1; sleep 2                       # mark 1 on a.png
 quit
 set_by_old=$(grep -c "a.png" $old_marks 2>/dev/null)
 # The new build, on the last release's home.
 export V=new BIN=/opt/glimt-new
 start $d
-sleep 2
+until_at_rest
 shown=$(remote info $d/a.png 2>/dev/null | awk -F '\t' '$1 == "marks" {print $2}')
 quit
 expect "the last release set the mark" "$set_by_old" 1
@@ -1947,7 +1964,7 @@ if [ "$old_marks" != $XDG_DATA_HOME/glimt/marks ]; then
     # link, so its marks land in the one file that the new build reads.
     export V=old BIN=/opt/glimt-old
     start $d
-    sleep 2
+    until_at_rest
     key 2; sleep 2                   # mark 2 on a.png, beside mark 1
     quit
     expect "the last release's mark after the move in the new place, the link kept" \
@@ -1963,7 +1980,7 @@ for v in new old; do
     for f in a b; do convert -size 64x64 xc:red $d/$f.png; done
     config xmp_stars=true
     start $d
-    sleep 2
+    until_at_rest
     key ctrl+a; key alt+3
     until_ok "grep -q 'Rating=\"3\"\|Rating>3<' $d/b.png.xmp" 3
     got=$(grep -c 'Rating="3"\|Rating>3<' $d/b.png.xmp 2>/dev/null)
@@ -2000,10 +2017,11 @@ for v in new old; do
     for f in a b; do convert -size 64x64 xc:red $d/$f.png; done
     config
     start $d/a.png
-    sleep 2
-    rclick b.png; sleep 1                        # b.png's row: selected, its menu opens
+    until_at_rest
+    rclick b.png                                 # b.png's row: selected, its menu opens
+    until_drawn "Delete Permanently…"
     key Escape
-    key ctrl+r; sleep 1
+    key ctrl+r; until_drawn "OK (Enter)"
     key ctrl+a
     xdotool type x
     key Return
@@ -2021,9 +2039,8 @@ for v in new old; do
     for f in a b c; do convert -size 64x64 xc:red $d/$f.png; done
     config
     start $d
-    key ctrl+r
+    key ctrl+r; until_drawn "OK (Enter)"
     timeout 30 $BIN --remote-all next >/dev/null 2>&1
-    sleep 1
     key ctrl+a
     xdotool type x
     key Return
@@ -2039,7 +2056,7 @@ mkdir -p $d
 for f in a b c; do convert -size 64x64 xc:red $d/$f.png; done
 config
 start $d
-key ctrl+r; sleep 1; key ctrl+a
+key ctrl+r; until_drawn "OK (Enter)"; key ctrl+a
 xdotool type x
 key Return
 quit
@@ -2056,12 +2073,13 @@ for v in new old; do
     for f in $(ls $d/*.jpg); do printf '"%s"\n' $f >>$d/show.gqv; done
     config
     start $d/show.gqv
-    sleep 3
-    key ctrl+a; key ctrl+r; sleep 1
+    until_at_rest                       # the collection's entries checked, or it is refused
+    key ctrl+a; key ctrl+r; until_drawn "OK (Enter)"
     # Rename Many as *_###, in the background, and at once, with nothing selected, the last
     # image out of the collection.
     key Return ctrl+shift+a End Delete
-    sleep 8
+    # Renamed, and the collection written: the window is at rest.
+    until_at_rest || never_came "Rename Many still at work after 90 s"
     quit
     kept=$(grep -c '_[0-9]*\.jpg' $d/show.gqv)
     if [ $v = new ]; then expect "the renamed images in the collection" "$([ $kept -ge 19998 ] && echo yes)" yes; fi
@@ -2077,12 +2095,18 @@ for v in new old; do
     for i in $(seq -w 1 9999); do ln $d/00000.jpg $d/$i.jpg; done
     config
     start $d
-    sleep 2
-    key ctrl+a; key ctrl+r; sleep 1
+    until_listed $d/9999.jpg           # the whole folder, or Rename Many is refused
+    key ctrl+a; key ctrl+r; until_drawn "OK (Enter)"
     key Return                         # Rename Many as *_###, in the background
-    # Closed as soon as the first file has its new name: the window must wait for the rest.
-    for i in $(seq 100); do ls $d | grep -q '_[0-9]*\.jpg' && break; sleep 0.1; done
-    timeout 30 $BIN --remote-all quit >/dev/null 2>&1
+    # Closed as soon as the first file has its new name: the window must wait for the rest, and
+    # end by itself once they are renamed. quit kills a window still open after ten seconds,
+    # which a slow machine would show as a window that did not wait.
+    if until_ok "ls $d | grep -q '_[0-9]*\.jpg'" 60; then
+        timeout 30 $BIN --remote-all quit >/dev/null 2>&1
+        until_ok "! kill -0 $GPID" 120 || never_came "the window still open 120 s after the close"
+    else
+        never_came "Rename Many renamed no file in 60 s"
+    fi
     quit
     got="$(ls $d | grep -c '_[0-9]*\.jpg') $(ls $d | grep -vc '_[0-9]*\.jpg') $(find $XDG_STATE_HOME/glimt/renames $XDG_STATE_HOME/glimt/jobs -type f 2>/dev/null | wc -l | tr -d ' ')"
     if [ $v = new ]; then expect "10,000 renamed, none left, no plan" "$got" "10000 0 0"
@@ -2097,7 +2121,7 @@ for f in 1 a a2 $long; do convert -size 100x100 xc:blue $f.jpg; done
 cd /tmp
 config
 start $d
-key ctrl+a; key ctrl+r; sleep 1; key ctrl+a
+key ctrl+a; key ctrl+r; until_drawn "OK (Enter)"; key ctrl+a
 xdotool type --delay 30 '*#'; sleep 0.4
 key Return; sleep 2
 quit
@@ -2106,7 +2130,7 @@ expect "every name kept" "$(ls -A $d | sed "s/$long/LONG/" | tr '\n' ' ')" "1.jp
 # Without the long one it renames: the check above cannot pass by nothing happening.
 rm $d/$long.jpg
 start $d
-key ctrl+a; key ctrl+r; sleep 1; key ctrl+a
+key ctrl+a; key ctrl+r; until_drawn "OK (Enter)"; key ctrl+a
 xdotool type --delay 30 '*#'; sleep 0.4
 key Return
 until_ok "[ \"\$(ls -A $d | tr '\n' ' ')\" = '11.jpg a2.jpg a23.jpg ' ]" 2
@@ -2133,7 +2157,7 @@ else
     # img_3, which takes the name IMG_3 had on FAT.
     config sort_ascending=false
     start $card
-    key ctrl+a; key ctrl+r; sleep 1; key ctrl+a
+    key ctrl+a; key ctrl+r; until_drawn "OK (Enter)"; key ctrl+a
     xdotool type --delay 30 'img_#'; sleep 0.4
     key Return
     until_ok "[ \"\$(ls -A $card | tr '\n' ' ')\" = 'img_1.JPG img_1.JPG.xmp img_2.JPG img_2.JPG.xmp img_3.JPG img_3.JPG.xmp ' ]" 2
@@ -2185,7 +2209,7 @@ on_mount() {
     config confirm_trash=false confirm_delete=false xmp_stars=true info_panel=true
     start ${3:-$d}
     until_current $d/a.jpg 30
-    key ctrl+r; key ctrl+a; xdotool type --delay 30 r.jpg; key Return
+    key ctrl+r; until_drawn "OK (Enter)"; key ctrl+a; xdotool type --delay 30 r.jpg; key Return
     until_file $d/r.jpg 20; shot fs-$name-rename
     expect "$name: Rename" "$(ls $d | tr '\n' ' ')" "b.jpg c.jpg r.jpg sub "
     key alt+3; until_file $d/r.jpg.xmp 20
@@ -2201,11 +2225,11 @@ on_mount() {
     expect "$name: the move undone" "$(ls $d | tr '\n' ' ')" "b.jpg c.jpg r.jpg r.jpg.xmp sub "
     # Neither has a trash gio can use: rclone answers it with an input/output error, gvfsd-fuse
     # with "Operation not supported". Glimt asks whether to delete the file for good instead.
-    key Home; key ctrl+d; sleep 4; shot fs-$name-trash
+    key Home; key ctrl+d; until_drawn "Delete (Enter)" 20; shot fs-$name-trash
     menu "Delete (Enter)"; until_gone $d/b.jpg 20; sleep 1
     expect "$name: the trash refused, deleted for good when asked" "$(ls $d | tr '\n' ' ')" \
         "c.jpg r.jpg r.jpg.xmp sub "
-    key ctrl+a; key ctrl+r; sleep 1; key ctrl+a
+    key ctrl+a; key ctrl+r; until_drawn "OK (Enter)"; key ctrl+a
     xdotool type --delay 30 'n_#'; sleep 0.4
     key Return; until_file $d/n_2.jpg 20; sleep 2; shot fs-$name-rename-many
     quit
@@ -2257,11 +2281,11 @@ for v in new old; do
     convert -size 100x100 xc:lime $d/sub/b.jpg
     config auto_refresh=false
     start $d
-    remote subfolders on >/dev/null 2>&1; sleep 2
+    remote subfolders on >/dev/null 2>&1; until_at_rest
     key End                       # sub/b.jpg shown, so it is among the renamed
-    key ctrl+a; key ctrl+r; sleep 1; key ctrl+a
+    key ctrl+a; key ctrl+r; until_drawn "OK (Enter)"; key ctrl+a
     xdotool type --delay 30 'x*'; sleep 0.4
-    key Return; sleep 3
+    key Return; until_at_rest     # renamed, and the folder read again
     key End; sleep 1              # the folder's own file sorts last, after sub/
     got=$(remote current 2>/dev/null | tr -d '\0' | sed "s|$d/||")
     quit
@@ -2466,7 +2490,8 @@ EOF
     echo "printf '%s%s%s\n' $d/one \"\$sep\" $d/two" >>/tmp/stub/zenity; chmod +x /tmp/stub/zenity
     config list_videos=false
     start $d/v.mp4; sleep 2
-    menu File "Open Several Folders…"; sleep 3
+    # The chooser's answer opens the folders, and then they are read.
+    menu File "Open Several Folders…"; until_current $d/one/a.png; until_at_rest
     key ctrl+a
     listed=$(remote selection 2>/dev/null | tr '\0' '\n' | sed "s|$d/||" | sort | tr '\n' ' ')
     quit
@@ -2818,7 +2843,7 @@ for v in new old; do
     done
     config
     start $d
-    sleep 2
+    until_at_rest
     # The matches of a search, read back: all of them selected, then asked for. FIRST is the
     # first match's name, clicked to put the keys in the list, where Ctrl+A selects every match.
     found() {
@@ -2883,7 +2908,7 @@ for v in new old; do
     before=$(md5sum <$d/show.txt)
     config confirm_delete=false
     start $d/show.txt
-    sleep 1
+    until_at_rest
     first=$(remote current | tr '\0' '\n' | xargs -n1 basename 2>/dev/null)
     key space; sleep 1
     second=$(remote current | tr '\0' '\n' | xargs -n1 basename 2>/dev/null)
@@ -2987,7 +3012,7 @@ for v in new old; do
     printf '#GQview collection\n"%s/a.jpg"\n"%s/b.jpg"\n"%s/c.jpg"\n' $d $d $d >$d/show.gqv
     config
     start $d/show.gqv
-    sleep 1
+    until_at_rest
     key space; key ctrl+shift+Up; sleep 1     # b before a
     key Home; key ctrl+shift+End; sleep 1      # then b, shown first, to the end
     quit
@@ -3005,7 +3030,7 @@ for v in new old; do
     printf '#GQview collection\n"%s/a.jpg"\n"%s/b.jpg"\n"%s/c.jpg"\n' $d $d $d >$d/show.gqv
     config
     start $d/show.gqv
-    sleep 2
+    until_at_rest
     # Rows at 337, 419 and 501; the lower half of c's row is after it.
     for y in 345 340 337; do xdotool mousemove 100 $y; sleep 0.2; done
     xdotool mousedown 1 2>/dev/null
@@ -3029,7 +3054,7 @@ for v in new old; do
     printf '#GQview collection\n"%s/a.jpg"\n"%s/b.jpg"\n"%s/c.jpg"\n' $d $d $d >$d/show.gqv
     config
     start $d/show.gqv
-    sleep 2
+    until_at_rest
     key g; sleep 1
     # The grid is drawn after the side panel, so where names its cells.
     from=$(where c.jpg); to=$(where a.jpg)
@@ -3058,7 +3083,7 @@ for v in new old; do
     # Names without thumbnails: the side panel's rows are where they are with the grid on.
     config thumbnails=false
     start $d/show.gqv
-    sleep 2
+    until_at_rest
     from=$(where a.jpg); to=$(where c.jpg)
     key g; sleep 1
     if [ -n "$from" ] && [ -n "$to" ]; then
@@ -3083,7 +3108,7 @@ for v in new old; do
     # Names without thumbnails: the side panel's rows are where they are with the grid on.
     config thumbnails=false
     start $d/show.gqv
-    sleep 2
+    until_at_rest
     from=$(where a.jpg); to=$(where c.jpg)
     key g; sleep 1
     cell=$(where a.jpg)
@@ -3167,7 +3192,7 @@ for v in new old; do
     for f in b c d e; do convert -size 64x64 xc:red $d/$f.png; done
     config
     start $d
-    sleep 2
+    until_at_rest
     key ctrl+i; sleep 1
     click 19 313                    # b shown; Ctrl+click on c selects both
     xdotool keydown ctrl; click 131 313; xdotool keyup ctrl
@@ -3192,7 +3217,7 @@ for v in new old; do
     for i in $(seq -w 1 59); do cp $d/00.png $d/$i.png; done
     config
     start $d
-    sleep 2
+    until_at_rest
     key ctrl+i; sleep 2
     xdotool mousemove 60 320; sleep 0.3; xdotool mousedown 1
     for y in $(seq 330 20 750); do xdotool mousemove 60 $y; sleep 0.05; done
@@ -3213,7 +3238,7 @@ for v in new old; do
     printf '#GQview collection\n' >$d/empty.gqv
     config
     start $d/empty.gqv
-    sleep 2
+    until_at_rest
     arrived=$(keys_arrive)
     key ctrl+shift+Up; key ctrl+shift+End; sleep 1
     running=$(kill -0 $GPID 2>/dev/null && echo running || echo crashed)
@@ -3234,7 +3259,7 @@ for v in new old; do
     for c in a b c d e f g h; do printf '"%s/%s.jpg"\n' $d $c >>$d/show.gqv; done
     config slideshow_random=true
     start $d/show.gqv
-    sleep 2
+    until_at_rest
     key s; sleep 1          # the slideshow, in random order
     key Delete; sleep 1     # the shown one out of the collection while it runs
     key s; sleep 1          # stopped: the collection in its own order all along
@@ -3256,7 +3281,7 @@ for v in new old; do
     echo "not a picture" >$d/c_text.png
     config
     start $d
-    sleep 2
+    until_at_rest
     # File → Check Images…, Check, and the window closed when done to see the list.
     menu File "Check Images…" Check; sleep 4
     shot check-window-$v
@@ -3271,7 +3296,7 @@ for v in new old; do
     else note "old: $got"; fi
     # The same marks in the grid of thumbnails (Ctrl+I), on each thumbnail's top left.
     if [ $v = new ]; then
-        start $d; sleep 2
+        start $d; until_at_rest
         menu File "Check Images…" Check; sleep 4; key Escape; sleep 1
         key ctrl+i; sleep 2
         shot check-grid-$v
@@ -3298,7 +3323,7 @@ for v in new old; do
     for i in 19998 19999 20000; do cp $d/whole.jpg $d/b/n_$i.jpg; done
     config
     start $d/a
-    sleep 2
+    until_at_rest
     menu File "Check Images…" Check; sleep 2
     # The check runs: a's first files, cut, are marked before b opens.
     shot check-switch-a-$v
@@ -3339,7 +3364,7 @@ mkdir -p $d
 for f in a b c; do convert -size 64x64 xc:red $d/$f.png; done
 config
 start $d/a.png
-sleep 2
+until_at_rest
 key space; key 1; key space; key 1          # mark 1 on b and c
 key ctrl+1; sleep 1                          # Select by Mark 1
 got=$(remote selection 2>/dev/null | tr '\0' ' ' | sed "s|$d/||g")
@@ -3423,7 +3448,7 @@ for v in new old; do
     for f in a b c; do convert -size 64x64 xc:red $d/$f.png; done
     config slideshow_delay=5
     start --kiosk $d
-    sleep 2
+    until_at_rest
     # The control: End, which a kiosk allows, reaches it. A settings file the keys never
     # reached would also be as it was.
     key End; arrived=$(remote current 2>/dev/null | tr -d '\0')
@@ -3470,7 +3495,7 @@ convert -size 64x64 xc:red $d/a.png
 printf '#!/bin/sh\necho "$@" >>%s/ran\nsleep 20\n' $d >/tmp/stub/stamp; chmod +x /tmp/stub/stamp
 printf '[Desktop Entry]\nName=Stamp\nExec=stamp %%f\n' >$XDG_DATA_HOME/glimt/tools/stamp.desktop
 config
-start $d/a.png; sleep 2
+start $d/a.png; until_at_rest
 menu Edit Tools; sleep 1
 shot tools-menu
 menu Stamp; until_ok "[ -s $d/ran ]" 2
@@ -3543,7 +3568,7 @@ mkdir -p $d/one $d/two
 convert -size 64x64 xc:red $d/one/a.png
 convert -size 64x64 xc:blue $d/two/b.png
 config
-start $d/one $d/two; sleep 2
+start $d/one $d/two; until_at_rest
 key ctrl+a
 listed=$(remote selection 2>/dev/null | tr '\0' '\n' | sed "s|$d/||" | sort | tr '\n' ' ')
 quit
@@ -3559,7 +3584,8 @@ convert -size 64x64 xc:yellow $d/start/s.png
 answer $d/tree
 config
 start $d/start; sleep 2
-menu File "Open Folder Recursive…"; sleep 3
+# The chooser's answer opens the tree, and then it is read.
+menu File "Open Folder Recursive…"; until_current $d/tree/a.png; until_at_rest
 key ctrl+a
 listed=$(remote selection 2>/dev/null | tr '\0' '\n' | sed "s|$d/tree/||" | sort | tr '\n' ' ')
 quit
@@ -3572,7 +3598,7 @@ mkdir -p $d
 convert -size 64x64 xc:red $d/a.png
 config
 start $d; sleep 2
-key ctrl+f; sleep 1; xdotool type holiday; key Return; sleep 1
+key ctrl+f; until_drawn "OK (Enter)"; xdotool type holiday; key Return; sleep 1
 quit
 expect "the folder is there" "$([ -d $d/holiday ] && echo yes)" yes
 
@@ -3703,7 +3729,7 @@ convert -size 400x300 xc:blue $d/b.png
 for v in new old; do
     as_version $v
     config
-    start $d/a.png; sleep 2
+    start $d/a.png; until_at_rest
     key e; sleep 1
     click 1020 300                                      # the right half, which shows b
     got=$(remote current 2>/dev/null | tr -d '\0' | sed "s|$d/||")
@@ -3718,7 +3744,7 @@ mkdir -p $d
 convert -size 64x64 xc:red $d/a.png
 config
 start $d/a.png; sleep 2
-key ctrl+o; sleep 2
+key ctrl+o; until_drawn "Keyboard shortcuts"
 xdotool mousemove 240 300 click 5 click 5 click 5; sleep 1   # down to the Keyboard section
 menu "Keyboard shortcuts"; sleep 1
 shot key-capture-table
@@ -3920,7 +3946,7 @@ for v in new old; do
     for f in a b c; do convert -size 64x64 xc:red $d/$f.png; done
     config
     start $d
-    sleep 2
+    until_at_rest
     key Tab; key Tab; sleep 0.5         # Go, the second Tab stop
     click 52 11; click 52 11            # Go opened and closed by clicks
     key End; sleep 1
@@ -4022,7 +4048,7 @@ for f in held:
 open('/tmp/locks-held', 'w').close()
 time.sleep(20)" &
     locker=$!
-    for i in $(seq 50); do [ -e /tmp/locks-held ] && break; sleep 0.1; done
+    until_file /tmp/locks-held 30 || never_came "the sidecar locks held from outside"
     start $d/a.jpg
     first=$GPID first_win=$WIN
     sleep 2
@@ -4126,11 +4152,11 @@ config xmp_stars=true
 start $d/photos/2024
 sleep 2
 answer $d/Catalog.lrcat
-menu File "Import Lightroom Catalog…"; sleep 3
+menu File "Import Lightroom Catalog…"; until_drawn "Next" 30
 shot lightroom-dialog
-menu Next; sleep 2
+menu Next; until_drawn "Import" 30
 shot lightroom-plan
-menu Import; sleep 3   # keeping Glimt's stars, with the images' keywords
+menu Import; until_at_rest   # keeping Glimt's stars, with the images' keywords
 shot lightroom-done
 quit
 coll="$XDG_DATA_HOME/glimt/collections/Travel - Norway.gqv"
@@ -4178,7 +4204,7 @@ for v in new old; do
     printf '#GQview collection\n"%s/a.jpg"\n"%s/b.jpg"\n' $d $d >$d/show.gqv
     config
     start $d/show.gqv
-    sleep 2
+    until_at_rest
     answer $d/to
     key ctrl+m; until_file $d/to/a.jpg; sleep 1    # a, shown, to the folder "to"
     quit
@@ -4199,7 +4225,7 @@ for v in new old; do
     convert -size 64x64 xc:red $d/src/c.jpg
     echo orphan >$d/to/c.jpg.xmp
     config
-    start $d/src/a.jpg; sleep 2
+    start $d/src/a.jpg; until_at_rest
     key ctrl+a
     answer $d/to
     key ctrl+m; until_file $d/to/a.jpg; sleep 1
@@ -4208,7 +4234,7 @@ for v in new old; do
     # A folder the file cannot be taken out of: linked to the other, then not unlinked.
     convert -size 64x64 xc:red $d/ro/b.jpg
     chmod 555 $d/ro
-    start $d/ro/b.jpg; sleep 2
+    start $d/ro/b.jpg; until_at_rest
     answer $d/to2
     key ctrl+m; sleep 2
     quit
@@ -4230,7 +4256,7 @@ for v in new old; do
     convert -size 64x64 xc:blue $d/navn.jpg
     echo "Lightroom's" >$d/navn.xmp
     config confirm_trash=false
-    start $d/navn.cr2; sleep 2
+    start $d/navn.cr2; until_at_rest
     answer $d/sub; key ctrl+m; until_file $d/sub/navn.cr2; sleep 1
     moved="$(ls $d/sub | tr '\n' ' ')"
     key ctrl+z; until_file $d/navn.cr2; sleep 1
@@ -4257,7 +4283,7 @@ for v in new old; do
     printf '#GQview collection\n"%s/a.jpg"\n"%s/b.jpg"\n' $d $d >$d/Trip.gqv
     config
     start $d/Trip.gqv
-    sleep 2
+    until_at_rest
     mv $d/Trip.gqv $d/Holiday.gqv            # renamed elsewhere meanwhile
     arrived=$(keys_arrive)
     key Delete; sleep 1                      # the shown one out of the collection: a save
@@ -4276,11 +4302,11 @@ c=$XDG_DATA_HOME/glimt/collections
 printf '#GQview collection\n"%s"\n' $d/a.jpg >$c/Old.gqv
 config
 start $c/Old.gqv
-sleep 2
-menu File "Rename Collection…"
+until_at_rest
+menu File "Rename Collection…"; until_drawn "OK (Enter)"
 key ctrl+a; xdotool type New; key Return
 renamed=$(ls $c | tr '\n' ' ')
-menu File "Move Collection to Trash"; sleep 1
+menu File "Move Collection to Trash"; until_drawn "Move to Trash (Enter)"
 asked=$(ls $c | tr '\n' ' ')               # it asks first, and Enter answers
 key Return; sleep 2
 shot collection-trashed
@@ -4304,13 +4330,13 @@ for v in new old; do
     printf '0\t4\t%s/a.jpg\n' $d >$MARKS
     config confirm_trash=false
     start $d/a.jpg
-    sleep 2
+    until_at_rest
     key ctrl+d; sleep 2              # a.jpg to the trash
     trashed=$(ls $d | tr '\n' ' ')
     key ctrl+z; sleep 2
     back=$(ls $d | tr '\n' ' ')
     left=$(ls $H/.local/share/Trash/files 2>/dev/null | tr '\n' ' ')
-    key ctrl+r; key ctrl+a; xdotool type c.jpg; key Return; sleep 2
+    key ctrl+r; until_drawn "OK (Enter)"; key ctrl+a; xdotool type c.jpg; key Return; sleep 2
     renamed=$(ls $d | tr '\n' ' ')
     key ctrl+z; sleep 2
     unrenamed=$(ls $d | tr '\n' ' ')
@@ -4529,7 +4555,7 @@ for v in new old; do
     config
     start $d
     sleep 2
-    key ctrl+shift+s; sleep 1
+    key ctrl+shift+s; until_drawn "Save…"
     menu "Percent" "As the original (PNG)" "JPEG" "Save…"
     until_file $d/out/b.jpg 10
     [ $v = new ] && { files=$(ls $d/out | tr '\n' ' '); size=$(identify -format "%m %w %h" $d/out/b.jpg 2>/dev/null)
@@ -4558,7 +4584,7 @@ for v in new old; do
     sleep 2
     remote select $d/a.jpg $d/b.png >/dev/null
     sleep 1
-    menu File "Copy for Sharing…"; sleep 3
+    menu File "Copy for Sharing…"; until_drawn "Remove All" 30
     shot sharing-$v
     menu "Remove All" "Copy…"
     # From 0.86 Remove All also ticks File name, so the copies are named image-1, image-2.
@@ -4612,7 +4638,7 @@ copy_shared() {
     remote select $d/in/* >/dev/null
     sleep 1
     menu File "Copy for Sharing…"
-    until_ok '[ -n "$(where "Remove All")" ]' 30
+    until_drawn "Remove All" 30
     if [ $# = 0 ]; then menu "Remove All"; else menu "$@"; fi
     shot sharing-real-$(basename $out)
     menu "Copy…"
@@ -4743,11 +4769,11 @@ for v in new old; do
     convert -size 300x200 xc:blue $d/b.jpg
     config
     start $d/a.jpg
-    sleep 2
-    answer $d/a.jpg; key ctrl+a; key ctrl+p; sleep 1; key Return
+    until_at_rest
+    answer $d/a.jpg; key ctrl+a; key ctrl+p; until_drawn "Save PDF… (Enter)"; key Return
     sleep 4
     # The control: the same keys print to a name that is no image.
-    answer $d/out.pdf; key ctrl+a; key ctrl+p; sleep 1; key Return
+    answer $d/out.pdf; key ctrl+a; key ctrl+p; until_drawn "Save PDF… (Enter)"; key Return
     until_ok "pdfinfo $d/out.pdf" 30
     quit
     kind=$(identify -format '%m' "$d/a.jpg[0]" 2>/dev/null)
@@ -4766,10 +4792,10 @@ for v in new old; do
     echo "keep" >$d/out.pdf
     config
     start $d/a.jpg
-    sleep 2
-    answer $d/out.pdf; key ctrl+p; sleep 1; key Return; sleep 4
+    until_at_rest
+    answer $d/out.pdf; key ctrl+p; until_drawn "Save PDF… (Enter)"; key Return; sleep 4
     # The control: b.jpg, which can be read, is printed by the same keys.
-    key Right; answer $d/b.pdf; key ctrl+p; sleep 1; key Return
+    key Right; answer $d/b.pdf; key ctrl+p; until_drawn "Save PDF… (Enter)"; key Return
     until_ok "pdfinfo $d/b.pdf" 30
     quit
     got=$(cat $d/out.pdf | head -c 4)
@@ -4800,7 +4826,7 @@ for v in new old; do
     rm -f $d/b.jpg.xmp
     config info_panel=true
     start $d/a.jpg
-    sleep 2
+    until_at_rest
     # The control that the browsing happened: b.jpg, the case of the comma in embedded XMP,
     # shown after the first Space, and c.jpg after the second. A lost key writes nothing too.
     key space; sleep 2; at_b=$(remote current 2>/dev/null | tr -d '\0')
@@ -4821,7 +4847,7 @@ convert -size 300x200 xc:blue $d/b.jpg
 printf 'Zebra\n' >$XDG_CONFIG_HOME/glimt/keywords
 config info_panel=true
 start $d/b.jpg
-sleep 2
+until_at_rest
 search() { click 120 284; key ctrl+a; xdotool type "$1"; sleep 3; }
 search exif:zebra
 shot exif-search-0
@@ -4843,8 +4869,8 @@ plan_in_jobs $XDG_STATE_HOME/glimt/jobs/crashed 2 $d/a.jpg $d/.glimt-rename-x-0 
     $d/b.jpg $d/.glimt-rename-x-1 $d/.glimt-rename-x-0 $d/b.jpg $d/.glimt-rename-x-1 $d/a.jpg
 config
 start $d
-sleep 3
-menu "Put the old names back"; sleep 3
+until_drawn "Put the old names back" 30
+menu "Put the old names back"; until_at_rest
 shot cut-short
 quit
 # a.jpg was the red one: more than half red, as JPEG rounds.
@@ -4860,9 +4886,9 @@ plan_in_jobs $XDG_STATE_HOME/glimt/jobs/crashed 0 $d/a.jpg $d/c.jpg    # a.jpg -
 printf '1\t0\t%s/a.jpg\n' $d >$MARKS
 config
 start $d
-sleep 3
+until_drawn "Finish the renaming" 30
 shot cut-short-finish
-menu "Finish the renaming"; sleep 3
+menu "Finish the renaming"; until_at_rest
 quit
 got="$(ls -A $d | tr '\n' ' ')$(grep -c 'c\.jpg' $MARKS) $(grep -c 'a\.jpg' $MARKS)"
 expect "c.jpg there, its mark on c.jpg, none on a.jpg" "$got" "c.jpg 1 0"
@@ -4917,7 +4943,7 @@ for v in new old; do
     if [ -n "$(where "Type a path")" ]; then
         click_text 1 "Type a path"; sleep 0.5
         key Escape
-        back=$(until_ok '[ -n "$(where "Type a path")" ]' && echo back)
+        back=$(until_drawn "Type a path" && echo back)
         # The field opens with the folder open now, not the one open when it was last left:
         # Enter, with nothing typed, opens path-typed again, not summer.
         click_text 1 path-typed
@@ -4976,7 +5002,7 @@ exiftool -q -overwrite_original "-DateTimeOriginal=2025:07:01 10:00:00" $d/a.jpg
 exiftool -q -overwrite_original "-DateTimeOriginal=2025:07:16 10:00:00" $d/b.jpg
 config
 start $d/a.jpg
-sleep 2
+until_at_rest
 key ctrl+j; sleep 2
 menu "EXIF date"; sleep 2
 menu Calendar; sleep 2
@@ -5014,9 +5040,9 @@ for v in new old; do
     # No thumbnails: their decoding would count as memory used by printing.
     config thumbnails=false
     start $src
-    sleep 2
+    until_at_rest
     before=$(hwm)
-    answer $pdf; key ctrl+a; key ctrl+p; sleep 1; key Return
+    answer $pdf; key ctrl+a; key ctrl+p; until_drawn "Save PDF… (Enter)"; key Return
     last=-1
     for i in $(seq 300); do
         sleep 1
@@ -5045,7 +5071,7 @@ pdf=/tmp/print-sheet.pdf
 config print_per_page=4 print_orientation=landscape "print_caption_template=%name% (%position%)" \
     "print_footer=Page %page% of %pages%" print_header=Summer
 start $d
-answer $pdf; key ctrl+a; key ctrl+p; sleep 2; key Return
+answer $pdf; key ctrl+a; key ctrl+p; until_drawn "Save PDF… (Enter)"; key Return
 for i in $(seq 60); do [ -s $pdf ] && sleep 1 && break; sleep 1; done
 quit
 expect "two pages" "$(pdfinfo $pdf 2>/dev/null | awk '/^Pages/ {print $2}')" 2
@@ -5063,7 +5089,7 @@ for v in new old; do
     pdf=/tmp/print-enter-$v.pdf
     config
     start $d
-    answer $pdf; key ctrl+p; sleep 2
+    answer $pdf; key ctrl+p; until_drawn "Save PDF… (Enter)"
     menu "Top of each page:"
     xdotool type Summer; key Return; sleep 3
     typed=$([ -s $pdf ] && echo printed || echo kept)
@@ -5084,8 +5110,8 @@ for v in new old; do
     pdf=/tmp/print-closed-$v.pdf
     config thumbnails=false
     start $src
-    sleep 2
-    answer $pdf; key ctrl+a; key ctrl+p; sleep 1; key Return
+    until_at_rest
+    answer $pdf; key ctrl+a; key ctrl+p; until_drawn "Save PDF… (Enter)"; key Return
     sleep 1
     timeout 30 $BIN --remote-all quit >/dev/null 2>&1
     for i in $(seq 300); do kill -0 $GPID 2>/dev/null || break; sleep 1; done
@@ -5341,7 +5367,7 @@ else
         # have answered EIO, and Glimt must have said that the photo may be under both names.
         both=$(grep -q "may be under both names" /tmp/glimt.err && echo "both names")
         start $lossy/$v/lost-b.jpg
-        key ctrl+r; sleep 1; key ctrl+a
+        key ctrl+r; until_drawn "OK (Enter)"; key ctrl+a
         xdotool type --delay 30 kept-b.jpg; key Return
         until_error_notice lossy-rename-$v; told_rename=$?
         quit
@@ -5518,7 +5544,7 @@ PY
     config sort_ascending=false
     start $d
     until_listed $d/10000.jpg
-    key ctrl+a; key ctrl+r; until_ok '[ -n "$(where "OK (Enter)")" ]'; key ctrl+a
+    key ctrl+a; key ctrl+r; until_drawn "OK (Enter)"; key ctrl+a
     xdotool type --delay 30 '#####'; sleep 0.4
     xdotool key Return
     python3 -c "
@@ -5534,7 +5560,7 @@ os.kill(pid, signal.SIGKILL)" $d $GPID
     # The plan is a job log in jobs/, and nothing is in the old renames/.
     logged="$(find $XDG_STATE_HOME/glimt/jobs -type f 2>/dev/null | wc -l | tr -d ' ') $(find $XDG_STATE_HOME/glimt/renames -type f 2>/dev/null | wc -l | tr -d ' ')"
     start $d
-    until_ok '[ -n "$(where "Finish the renaming")" ]' 30
+    until_drawn "Finish the renaming" 30
     menu "Finish the renaming"
     until_ok "! ls -A $d | grep -q '^\.' && [ -z \"\$(find $XDG_STATE_HOME/glimt/renames $XDG_STATE_HOME/glimt/jobs -type f)\" ]" 60
     until_at_rest
@@ -5894,7 +5920,7 @@ PY
     config sort_ascending=false
     BIN=/opt/glimt-old start $d
     BIN=/opt/glimt-old until_listed $d/2000.jpg
-    key ctrl+a; key ctrl+r; BIN=/opt/glimt-old until_ok '[ -n "$(where "OK (Enter)")" ]'
+    key ctrl+a; key ctrl+r; BIN=/opt/glimt-old until_drawn "OK (Enter)"
     key ctrl+a
     xdotool type --delay 30 '####'; sleep 0.4
     xdotool key Return
@@ -5911,7 +5937,7 @@ os.kill(pid, signal.SIGKILL)" $d $GPID
     old_plans=$(find $XDG_STATE_HOME/glimt/renames $XDG_STATE_HOME/glimt/jobs -maxdepth 1 -type f \
         ! -name .lock 2>/dev/null | wc -l | tr -d ' ')
     BIN=$second start $d
-    BIN=$second until_ok '[ -n "$(where "Finish the renaming")" ]' 30
+    BIN=$second until_drawn "Finish the renaming" 30
     BIN=$second menu "Finish the renaming"
     until_ok "! ls -A $d | grep -q '^\.' && [ -z \"\$(find $XDG_STATE_HOME/glimt/renames $XDG_STATE_HOME/glimt/jobs -type f ! -name .lock)\" ]" 60
     BIN=$second until_at_rest
@@ -6206,7 +6232,7 @@ os.kill(pid, signal.SIGKILL)" $d $GPID &
         config confirm_trash=false
         start /mnt/stick
         hold_lock $(dirname $MARKS)/.marks.lock
-        rclick Album; until_ok '[ -n "$(where "Rename Folder…")" ]'
+        rclick Album; until_drawn "Rename Folder…"
         if [ $how = rename ]; then
             menu "Rename Folder…"; key ctrl+a
             xdotool type --delay 30 Renamed; sleep 0.4; xdotool key Return
@@ -6249,7 +6275,7 @@ with open(marks, "w") as m:
 PY
     config sort_ascending=false
     start $d
-    key ctrl+a; key ctrl+r; until_ok '[ -n "$(where "OK (Enter)")" ]'; key ctrl+a
+    key ctrl+a; key ctrl+r; until_drawn "OK (Enter)"; key ctrl+a
     xdotool type --delay 30 '####'; sleep 0.4
     xdotool key Return
     python3 -c "
@@ -6265,7 +6291,7 @@ while time.time() < end:
     expect "Rename Many killed, started without the stick: every mark kept" \
         "$(awk -F'\t' 'NF == 3' $MARKS | wc -l | tr -d ' ')" 2000
     start $d
-    until_ok '[ -n "$(where "Finish the renaming")" ]' 30
+    until_drawn "Finish the renaming" 30
     menu "Finish the renaming"
     until_ok "! ls -A $d | grep -q '^\.' && [ \$(find $XDG_STATE_HOME/glimt/jobs -maxdepth 1 -type f | wc -l) = 0 ]" 60
     until_at_rest
@@ -6532,7 +6558,7 @@ with open(sys.argv[1], 'w') as m:
         config sort_ascending=false
         start $d
         leave_free 0
-        key ctrl+a; key ctrl+r; sleep 1; key ctrl+a
+        key ctrl+a; key ctrl+r; until_drawn "OK (Enter)"; key ctrl+a
         xdotool type --delay 30 '##'; sleep 0.4
         key Return
         until_error_notice own-rename-$v 20; told=$?
@@ -6715,11 +6741,12 @@ else
                 sharing)
                     answer $to
                     remote select $src/bad-a.jpg >/dev/null; sleep 1
-                    menu File "Copy for Sharing…"; sleep 3
+                    # Remove All is drawn once the dialog has read the tags.
+                    menu File "Copy for Sharing…"; until_drawn "Remove All" 30
                     touch /tmp/lossy-eio; menu "Copy…" ;;
                 save-as)
                     answer $to/b.jpg
-                    key ctrl+shift+s; sleep 1
+                    key ctrl+shift+s; until_drawn "Save…"
                     touch /tmp/lossy-eio; menu "Save…" ;;
             esac
             until_error_notice eio-$op-$v 20; told=$?
@@ -7349,7 +7376,8 @@ else
         config
         start $d
         remote select $d/a.jpg $d/b.jpg $d/c.jpg >/dev/null; sleep 1
-        menu File "Copy for Sharing…"; sleep 3
+        # Copy… is drawn, not yet to be pressed, until Remove All shows that the tags are read.
+        menu File "Copy for Sharing…"; until_drawn "Remove All" 30
         leave_free $(( $(stat -c %s $d/a.jpg) + 65536 ))
         menu "Copy…"
         until_error_notice share-full-$v 20; told=$?
@@ -7400,13 +7428,13 @@ else
         config
         start $d/a.jpg
         leave_free 0
-        key ctrl+shift+s; sleep 1
+        key ctrl+shift+s; until_drawn "Save…"
         menu "Save…"
         until_error_notice save-as-full-$v 20; told=$?
         sleep 1
         got="$(ls -A $out | tr '\n' ' '),$([ "$(md5sum <$d/a.jpg)" = "$sum" ] && echo kept),$([ $told = 0 ] && echo told)"
         rm -f $full/.fill
-        key ctrl+shift+s; sleep 1
+        key ctrl+shift+s; until_drawn "Save…"
         menu "Save…"
         until_file $out/b.jpg 10
         control=$(ls $out | tr '\n' ' ')
@@ -7572,8 +7600,8 @@ PY
     start $d/photos
     until_listed $d/photos/3000.jpg
     answer $d/Catalog.lrcat
-    menu File "Import Lightroom Catalog…"; until_ok '[ -n "$(where Next)" ]' 30
-    menu Next; until_ok '[ -n "$(where Import)" ]' 30
+    menu File "Import Lightroom Catalog…"; until_drawn "Next" 30
+    menu Next; until_drawn "Import" 30
     kill_once_rewritten "$d/photos/*.xmp"
     menu Import
     wait $killer
