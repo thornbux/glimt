@@ -6068,6 +6068,8 @@ mod tests {
     fn writer_survives_a_panic() {
         use std::sync::atomic::{AtomicBool, Ordering};
         static DONE: AtomicBool = AtomicBool::new(false);
+        // It times flush.
+        let _alone = crate::support::test_support::own_writer_held_or_timed();
         super::take_saves_failed();
         super::write_later(|| panic!("a broken write"));
         super::write_later(|| DONE.store(true, Ordering::Relaxed));
@@ -6132,6 +6134,8 @@ mod tests {
     /// a word, and the change was lost unseen.
     #[test]
     fn a_write_that_flush_does_not_wait_for_is_told() {
+        // It holds the writer on purpose.
+        let _alone = crate::support::test_support::own_writer_held_or_timed();
         super::take_saves_failed();
         let (release, wait) = std::sync::mpsc::channel::<()>();
         super::write_later(move || {
@@ -6177,6 +6181,8 @@ mod tests {
     #[test]
     fn counts_writes_until_done() {
         use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+        // It times flush.
+        let _alone = crate::support::test_support::own_writer_held_or_timed();
         // The work is done, and `flush` is back long before its 5 s. It is not back while the
         // writer that panics is still counted.
         let done = std::sync::Arc::new(AtomicBool::new(false));
