@@ -2321,7 +2321,10 @@ mod tests {
     /// the users' own theme files without it.
     fn theme_keys() -> Vec<String> {
         use crate::ui::theme::Theme;
-        let file = Theme::file_from(&eframe::egui::Context::default());
+        let file = Theme::file_from(
+            &eframe::egui::Context::default(),
+            eframe::egui::Color32::BLUE,
+        );
         let lines = file.lines().filter(|l| !l.starts_with('#'));
         let keys = lines.filter_map(|line| {
             assert_ne!(

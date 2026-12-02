@@ -135,7 +135,7 @@ disallowed-methods = [
     { path = "egui::Label::new", reason = "menus::DrawShown::show_label or show_styled: it takes a ShownText, so a raw name or String cannot be drawn" },
     { path = "egui::Ui::collapsing", reason = "menus::collapsing(text).show(ui, …): it takes a ShownText, so a raw name or String cannot be drawn" },
     { path = "egui::ComboBox::from_label", reason = "ComboBox::from_id_salt with menus::ShownChoice::selected, and DrawShown::show_label beside it: it takes a ShownText, so a raw name or String cannot be drawn" },
-    { path = "egui::ProgressBar::text", reason = "menus::ShownProgress::progress_text: it takes a ShownText, so a raw name or String cannot be drawn" },
+    { path = "egui::ProgressBar::text", reason = "text on a progress bar crosses its fill and its track, which no one colour reads on in every theme: put it beside the bar, with menus::DrawShown" },
     { path = "egui::Slider::suffix", reason = "menus::ShownUnit::unit: it takes a ShownText, so a raw name or String cannot be drawn" },
     { path = "egui::Slider::prefix", reason = "menus::ShownUnit::unit after the number, or DrawShown::show_label before it: it takes a ShownText, so a raw name or String cannot be drawn" },
     { path = "egui::DragValue::suffix", reason = "menus::ShownUnit::unit: it takes a ShownText, so a raw name or String cannot be drawn" },

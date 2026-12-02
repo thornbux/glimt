@@ -1690,11 +1690,6 @@ const ALLOWED_RAW_CALLS: &[(&str, &str, &str)] = &[
     ),
     (
         "ui/menus.rs",
-        "progress_text",
-        "The one place a progress bar's text is set.",
-    ),
-    (
-        "ui/menus.rs",
         "append_shown",
         "The one place a part of a laid out text is added.",
     ),

@@ -1293,6 +1293,37 @@ impl Page {
     }
 }
 
+/// How the keyboard map's key is used, which its look shows.
+#[derive(Clone, Copy)]
+enum KeyUse {
+    /// An action takes the key alone, without Ctrl, Shift or Alt.
+    Alone,
+    /// Actions take the key only with Ctrl, Shift or Alt.
+    WithModifiers,
+    /// No action takes the key.
+    Unused,
+}
+
+impl KeyUse {
+    /// Returns the fill of a key used so and the colour of its name on it. A key used alone is
+    /// filled with the selection's colour, and its name is in the selection's text colour, which
+    /// the look keeps readable on it. One used with modifiers has a tint of it, under the strong
+    /// text, and an unused key no fill, under the dim text.
+    fn look(self, visuals: &egui::Visuals) -> (egui::Color32, egui::Color32) {
+        match self {
+            KeyUse::Alone => (visuals.selection.bg_fill, visuals.selection.stroke.color),
+            KeyUse::WithModifiers => (
+                visuals.selection.bg_fill.gamma_multiply(0.45),
+                visuals.strong_text_color(),
+            ),
+            KeyUse::Unused => (
+                visuals.widgets.inactive.weak_bg_fill,
+                visuals.weak_text_color(),
+            ),
+        }
+    }
+}
+
 /// The open help page in a window; closing the window sets `page` to `None`. The keys shown
 /// leave out the Delete key when `delete_key` is off, as the keys read do.
 pub fn window(ctx: &egui::Context, page: &mut Option<Page>, delete_key: bool) {
@@ -1488,21 +1519,14 @@ fn keymap(ui: &mut egui::Ui, delete_key: bool) {
             .unwrap_or_default();
         let plain =
             key.is_some_and(|k| all.iter().any(|s| s.2 == k && s.1 == egui::Modifiers::NONE));
-        let v = ui.visuals();
-        let fill = if plain {
-            v.selection.bg_fill
-        } else if !actions.is_empty() {
-            v.selection.bg_fill.gamma_multiply(0.45)
-        } else {
-            v.widgets.inactive.weak_bg_fill
+        let used = match (plain, actions.is_empty()) {
+            (true, _) => KeyUse::Alone,
+            (false, false) => KeyUse::WithModifiers,
+            (false, true) => KeyUse::Unused,
         };
+        let (fill, color) = used.look(ui.visuals());
         let r = at.shrink(2.0);
         ui.painter().rect_filled(r, 4.0, fill);
-        let color = if actions.is_empty() {
-            v.weak_text_color()
-        } else {
-            v.strong_text_color()
-        };
         ui.painter().show_text(
             r.center(),
             egui::Align2::CENTER_CENTER,
@@ -1654,6 +1678,29 @@ fn english(text: &'static str) -> ShownText {
 
 #[cfg(test)]
 mod tests {
+    /// The name of a key of the keyboard map keeps WCAG AA (4.5) on its fill, the selection's
+    /// colour or a tint of it over the window, in every built-in theme on a dark and on a light
+    /// desktop.
+    /// Risk: the strong text on a key used alone, which is the accent (black on Light's blue
+    /// 4.4, white on High Contrast's gold 1.4).
+    #[test]
+    fn a_keys_name_is_readable_on_the_keyboard_map() {
+        use crate::ui::file_list::contrast;
+        use crate::ui::theme::{BUILT_IN, apply, built_in_theme};
+        for (name, _) in BUILT_IN {
+            for desktop_dark in [true, false] {
+                let ctx = eframe::egui::Context::default();
+                apply(&ctx, &built_in_theme(name), Some(desktop_dark), None);
+                let visuals = ctx.global_style().visuals.clone();
+                for used in [super::KeyUse::Alone, super::KeyUse::WithModifiers] {
+                    let (fill, text) = used.look(&visuals);
+                    let ratio = contrast(text, visuals.window_fill.blend(fill));
+                    assert!(ratio >= 4.5, "{name}, dark desktop {desktop_dark}: {ratio}");
+                }
+            }
+        }
+    }
+
     /// The credits name each font that the window is given, and no font that it is not given.
     /// The fonts are read from the definitions the window gets, with egui's own as the features
     /// built in choose them. The credits once named Noto Emoji, which egui 0.37 bundles only with
