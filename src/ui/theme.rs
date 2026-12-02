@@ -525,7 +525,6 @@ fn apply_style(style: &mut egui::Style, dark: bool, accent: egui::Color32, theme
     };
     visuals.window_shadow = shadow;
     visuals.popup_shadow = shadow;
-    visuals.hyperlink_color = accent;
     // Black on a light accent (yellow), white on a dark one.
     let light = 0.299 * accent.r() as f32 + 0.587 * accent.g() as f32 + 0.114 * accent.b() as f32;
     visuals.selection.stroke.color = gray(if light > 160.0 { 0 } else { 255 });
@@ -571,6 +570,7 @@ fn apply_style(style: &mut egui::Style, dark: bool, accent: egui::Color32, theme
     // Every striped grid takes this, so a theme file of the user's gets stripes that show too.
     visuals.grid.stripe_fill = Some(stripe_fill(visuals));
     visuals.weak_text_color = Some(weak_text_colour(visuals));
+    visuals.hyperlink_color = link_colour(accent, visuals);
 }
 
 /// Works out the colour of a striped grid's stripes from the look's own colours. A grid is drawn
@@ -632,6 +632,25 @@ fn weak_text_colour(visuals: &egui::Visuals) -> egui::Color32 {
         .take_while(|&dim| (backgrounds.iter()).all(|&background| contrast(dim, background) >= 4.5))
         .last()
         .unwrap_or(text)
+}
+
+/// Works out the colour of a link from the accent. Links are drawn on the panel (the info
+/// panel's), a window and a grid's stripe, so it is the accent mixed toward black or white,
+/// whichever stands out more from the window, only as far as it needs to keep WCAG AA (4.5) on
+/// each of them.
+fn link_colour(accent: egui::Color32, visuals: &egui::Visuals) -> egui::Color32 {
+    use crate::ui::file_list::contrast;
+    use egui::Color32;
+    let window = visuals.window_fill;
+    let toward = match contrast(Color32::WHITE, window) > contrast(Color32::BLACK, window) {
+        true => Color32::WHITE,
+        false => Color32::BLACK,
+    };
+    let backgrounds = [visuals.panel_fill, window, visuals.grid_stripe_fill()];
+    (0..=100)
+        .map(|percent| accent.lerp_to_gamma(toward, percent as f32 / 100.0))
+        .find(|&link| (backgrounds.iter()).all(|&background| contrast(link, background) >= 4.5))
+        .unwrap_or(toward)
 }
 
 /// Works out the fill of a selected item, a menu's row that is on and selected text from the
@@ -924,6 +943,46 @@ mod tests {
             (saved.accent, saved.panel, saved.text),
             (nord.accent, nord.panel, nord.text)
         );
+    }
+
+    /// A link keeps WCAG AA (4.5) on the panel, a window and a grid's stripe in every built-in
+    /// theme on a dark and on a light desktop, and with a desktop's orange or yellow accent. An
+    /// accent that needs it is changed only as far as the link needs (under 5 where it changed).
+    /// Risk: a link in GNOME's blue on a light window (3.7) or on a stripe (3.1).
+    #[test]
+    fn links_are_readable_in_every_look() {
+        use crate::ui::file_list::contrast;
+        use eframe::egui::Color32;
+        let orange = Color32::from_rgb(0xed, 0x5b, 0x00);
+        let yellow = Color32::from_rgb(0xf6, 0xd3, 0x2d);
+        for (name, _) in super::BUILT_IN {
+            for desktop_dark in [true, false] {
+                for desktop_accent in [None, Some(orange), Some(yellow)] {
+                    let ctx = eframe::egui::Context::default();
+                    let theme = super::built_in_theme(name);
+                    super::apply(&ctx, &theme, Some(desktop_dark), desktop_accent);
+                    let visuals = ctx.global_style().visuals.clone();
+                    let (link, accent) = (
+                        visuals.hyperlink_color,
+                        super::accent_of(&theme, desktop_accent),
+                    );
+                    let look = format!("{name}, dark desktop {desktop_dark}, {desktop_accent:?}");
+                    let backgrounds = [
+                        visuals.panel_fill,
+                        visuals.window_fill,
+                        visuals.grid_stripe_fill(),
+                    ];
+                    let lowest = (backgrounds.iter())
+                        .map(|&background| contrast(link, background))
+                        .fold(f32::MAX, f32::min);
+                    assert!(lowest >= 4.5, "{look}: the link {link:?} at {lowest}");
+                    assert!(
+                        link == accent || lowest < 5.0,
+                        "{look}: {accent:?} became {link:?}"
+                    );
+                }
+            }
+        }
     }
 
     /// The text drawn on the selection's fill (a selected item, a menu's row that is on, selected
