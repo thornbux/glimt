@@ -11080,9 +11080,11 @@ mod tests {
         let (mut app, ctx) = app_on(&gqv);
         let entries = |gqv: &std::path::Path| std::fs::read_to_string(gqv).unwrap();
         // Each step's work has ended too, because the next step would be held back while it
-        // still runs.
+        // still runs. A rename's plan holds its names until it is removed, after its entries
+        // have followed, and the busy pointer shows until then.
         let idle = |app: &crate::App| {
             (app.file_operations.jobs.iter()).all(|j| std::sync::Arc::strong_count(j) == 1)
+                && !app.working()
         };
         app.rename_in_background(
             &ctx,
@@ -11178,10 +11180,13 @@ mod tests {
                 })
                 .collect()
         };
+        // A Rename Many's plan, and that of its Undo, holds its names until it is removed, after
+        // its entries have followed, and the busy pointer shows until then.
         let idle = |app: &crate::App| {
             (app.file_operations.jobs.iter()).all(|j| std::sync::Arc::strong_count(j) == 1)
                 && (app.file_operations.held_back_files.iter())
                     .all(|t| std::sync::Arc::strong_count(t) == 1)
+                && !app.working()
         };
         let has = |app: &crate::App, want: &[&str]| idle(app) && entries(app) == want;
         app.list.select([0, 1].into_iter().collect());
