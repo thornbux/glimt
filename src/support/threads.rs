@@ -45,30 +45,60 @@ thread_local! {
     static WAITING_FOR_ROOM: Arc<AtomicBool> = Arc::new(AtomicBool::new(false));
 }
 
+#[cfg(test)]
+thread_local! {
+    /// In a test, whether the jobs that this thread starts read a clock that shows them on the
+    /// processor at every look (`ThreadClock::OnTheProcessorInATest`).
+    static IS_ON_THE_PROCESSOR_IN_A_TEST: std::cell::Cell<bool> =
+        const { std::cell::Cell::new(false) };
+}
+
 /// The processor clock of a thread, which another thread may read (`Progress`).
-struct ThreadClock(libc::clockid_t);
+enum ThreadClock {
+    Of(libc::clockid_t),
+    /// In a test, a clock that moves on by `Progress::PROGRESS` each time it is read, as that
+    /// of a job that the processor runs for ever. The tests of the ceiling read it, because on
+    /// a loaded machine the scheduler can keep a thread waiting to run for longer than a test's
+    /// `stuck_after`. The real clock then showed no progress, and the scheduler, not Glimt,
+    /// decided that the job was stalled: a job past the ceiling had its folder set aside, and
+    /// a job whose wait for room had ended was stuck before it could use the processor.
+    #[cfg(test)]
+    OnTheProcessorInATest(std::sync::atomic::AtomicU64),
+}
 
 impl ThreadClock {
     /// Returns the clock of the thread that calls it, or `None` when the system has none.
     fn of_this_thread() -> Option<ThreadClock> {
+        #[cfg(test)]
+        if IS_ON_THE_PROCESSOR_IN_A_TEST.get() {
+            return Some(ThreadClock::OnTheProcessorInATest(Default::default()));
+        }
         let mut clock: libc::clockid_t = 0;
         #[allow(unsafe_code)]
         // SAFETY: `pthread_self` is always a valid thread, and `clock` is valid for the call
         // to fill.
         let failed = unsafe { libc::pthread_getcpuclockid(libc::pthread_self(), &mut clock) };
-        (failed == 0).then_some(ThreadClock(clock))
+        (failed == 0).then_some(ThreadClock::Of(clock))
     }
 
     /// Returns the processor time its thread has used, in nanoseconds, or `None` when it
     /// cannot be read, such as after the thread ended.
     fn used(&self) -> Option<u64> {
-        #[allow(unsafe_code)]
-        // SAFETY: A timespec may be all zero, and `t` is valid for the call to fill.
-        let (failed, t) = unsafe {
-            let mut t: libc::timespec = std::mem::zeroed();
-            (libc::clock_gettime(self.0, &mut t), t)
-        };
-        (failed == 0).then(|| t.tv_sec as u64 * 1_000_000_000 + t.tv_nsec as u64)
+        match self {
+            ThreadClock::Of(clock) => {
+                #[allow(unsafe_code)]
+                // SAFETY: A timespec may be all zero, and `t` is valid for the call to fill.
+                let (failed, t) = unsafe {
+                    let mut t: libc::timespec = std::mem::zeroed();
+                    (libc::clock_gettime(*clock, &mut t), t)
+                };
+                (failed == 0).then(|| t.tv_sec as u64 * 1_000_000_000 + t.tv_nsec as u64)
+            }
+            #[cfg(test)]
+            ThreadClock::OnTheProcessorInATest(used) => {
+                Some(used.fetch_add(Progress::PROGRESS, Ordering::Relaxed) + Progress::PROGRESS)
+            }
+        }
     }
 }
 
@@ -1274,30 +1304,33 @@ mod tests {
     /// and the next job is done by a new worker. Before, it counted as slow, not stuck, and was
     /// never given up. Its folder is not set aside, as for a stalled share, because a job that
     /// uses the processor says nothing about the folder. Before, the folder's next job waited
-    /// for it to end.
+    /// for it to end. The workers' jobs read a clock that shows them on the processor at every
+    /// look (`ThreadClock::OnTheProcessorInATest`), so a loaded machine that keeps the thread
+    /// waiting to run cannot make the job look stalled.
     #[test]
     fn a_job_that_never_ends_is_given_up() {
         use std::path::PathBuf;
-        use std::sync::Arc;
-        use std::sync::atomic::{AtomicBool, Ordering};
         use std::time::Duration;
         let stuck_after = Duration::from_millis(50);
-        let stop = Arc::new(AtomicBool::new(false));
-        let stop_spinning = stop.clone();
+        let (stop, stopped) = std::sync::mpsc::channel::<()>();
+        let stopped = std::sync::Mutex::new(stopped);
         let (jobs, rx) = std::sync::mpsc::channel::<PathBuf>();
         let (done_tx, done) = std::sync::mpsc::channel();
         let work = move |job: PathBuf| {
-            while job.ends_with("endless.jpg") && !stop_spinning.load(Ordering::SeqCst) {
-                std::hint::black_box(0);
+            if job.ends_with("endless.jpg") {
+                let _ = super::lock_even_if_poisoned(&stopped).recv();
             }
             done_tx.send(job).unwrap();
         };
         let by_folder = |job: &PathBuf| Some((job.parent()?.to_path_buf(), job.clone()));
-        super::spawn_worker_pool(1, stuck_after, rx, |_| {}, by_folder, work);
+        // Each worker's thread marks itself before it takes a job, so the mark is there when
+        // the job's progress is noted.
+        let on_the_processor = |_| super::IS_ON_THE_PROCESSOR_IN_A_TEST.set(true);
+        super::spawn_worker_pool(1, stuck_after, rx, on_the_processor, by_folder, work);
         jobs.send(PathBuf::from("/crafted/endless.jpg")).unwrap();
         jobs.send(PathBuf::from("/crafted/next.jpg")).unwrap();
         let next = done.recv_timeout(Duration::from_secs(10));
-        stop.store(true, Ordering::SeqCst);
+        drop(stop);
         assert_eq!(
             next,
             Ok(PathBuf::from("/crafted/next.jpg")),
@@ -1308,19 +1341,27 @@ mod tests {
     /// A job that waited for room in the decode budget for longer than the ceiling is not
     /// stuck when its wait ends, because the ceiling counts from the end of the wait. Before,
     /// a preload that waited long for another job was given up as soon as it began to decode.
+    /// The job reads a clock that shows it on the processor at every look, as a decode does once
+    /// its wait ends (`ThreadClock::OnTheProcessorInATest`). So only the ceiling can make it
+    /// stuck, and a loaded machine that keeps the thread waiting to run after a sleep cannot.
     #[test]
     fn the_ceiling_counts_from_the_end_of_a_wait_for_room() {
         use std::time::Duration;
         let stuck_after = Duration::from_millis(50);
+        // Cleared at once, so no later test on this thread reads that clock.
+        super::IS_ON_THE_PROCESSOR_IN_A_TEST.set(true);
         let mut progress = super::Progress::of_this_thread();
+        super::IS_ON_THE_PROCESSOR_IN_A_TEST.set(false);
         let waiting = super::WaitingForRoom::start();
         let start = std::time::Instant::now();
+        // Each look comes after the sleep, so the last look of the wait comes right before the
+        // wait ends, and a sleep that a loaded machine stretches past the ceiling is not counted.
         while start.elapsed() < stuck_after * (super::Progress::CEILING + 2) {
+            std::thread::sleep(Duration::from_millis(10));
             assert!(
                 !progress.is_stuck(stuck_after),
                 "a job waiting for room was stuck"
             );
-            std::thread::sleep(Duration::from_millis(10));
         }
         drop(waiting);
         assert!(
