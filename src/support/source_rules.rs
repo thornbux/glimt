@@ -5721,7 +5721,9 @@ fn changes_on_the_disk_in_jobs_keep_their_errors() {
 /// Returns the lines of `text`, the source of `file`, outside the tests, where a change on the
 /// disk has its result folded into a `bool`, also by a call on the next line.
 fn changes_folded_into_a_bool(file: &str, text: &str) -> Vec<String> {
-    const CHANGES: [&str; 9] = [
+    // `put_aside` hides a sidecar by a rename, and `remove_checked` deletes a file for good,
+    // where a raw `rename_never_over` and `remove_file` once stood.
+    const CHANGES: [&str; 11] = [
         "rename_never_over(",
         "copy_never_over(",
         "move_never_over(",
@@ -5731,6 +5733,8 @@ fn changes_folded_into_a_bool(file: &str, text: &str) -> Vec<String> {
         "remove_file(",
         "remove_dir(",
         "rename_step(",
+        "put_aside(",
+        "remove_checked(",
     ];
     const FOLDS: [&str; 3] = [".is_ok()", ".is_err()", ".ok()"];
     let lines = code_lines(text);
@@ -5752,16 +5756,23 @@ fn changes_folded_into_a_bool(file: &str, text: &str) -> Vec<String> {
     wrong
 }
 
-/// A rename folded into a `bool` is found, also with the fold on the next line, while a rename
-/// whose error is kept is not.
+/// A rename folded into a `bool` is found, also with the fold on the next line, and so are a
+/// sidecar put aside and a delete for good, while a rename whose error is kept is not.
 #[test]
 fn finds_a_change_folded_into_a_bool() {
     let text = "fn a() {\n    while rename_never_over(a, b).is_ok() {}\n    \
         let r = std::fs::remove_file(a)\n        .is_err();\n    \
-        let Err(e) = rename_never_over(a, b) else { return };\n}\n";
+        let Err(e) = rename_never_over(a, b) else { return };\n    \
+        let hidden = put_aside(side, h).is_ok();\n    \
+        file_io::remove_checked(c)\n        .ok();\n}\n";
     assert_eq!(
         changes_folded_into_a_bool("files/trash.rs", text),
-        ["files/trash.rs:2", "files/trash.rs:3"]
+        [
+            "files/trash.rs:2",
+            "files/trash.rs:3",
+            "files/trash.rs:6",
+            "files/trash.rs:7"
+        ]
     );
 }
 
@@ -7010,6 +7021,8 @@ fn renames_that_later_steps_count_on_are_synced() {
 /// `same_file_by_opening` makes, removes it (`remove_second_name`). This check stays for a raw
 /// removal under an `#[allow]` after `same_file`, which the type cannot stop, because a function
 /// that already holds an allowed `remove_file` needs no new allow to look with `same_file` first.
+/// It reads `remove_checked` after `same_file` too, as the module of a token of a `Checked`
+/// (journal, the trash) can call it with no allow at all.
 #[test]
 fn no_name_is_removed_on_a_cached_look() {
     let mut wrong = Vec::new();
@@ -8234,7 +8247,8 @@ fn finds_a_path_shown_without_its_name() {
 }
 
 /// Returns the functions of `text` outside the tests that both look with `same_file` and
-/// remove a name.
+/// remove a name, raw or through `remove_checked`, which a module that holds a token of a
+/// `Checked` can call with no allow.
 fn removals_after_a_look(text: &str) -> Vec<String> {
     let lines = code_lines(text);
     let end = tests_start(&lines);
@@ -8251,19 +8265,20 @@ fn removals_after_a_look(text: &str) -> Vec<String> {
             continue;
         }
         looks |= mentions(line, "same_file(");
-        removes |= line.contains("remove_file(");
+        removes |= line.contains("remove_file(") || line.contains("remove_checked(");
     }
     found
 }
 
-/// The check above finds a name removed after `same_file`, and not one removed after
-/// `same_file_by_opening`, nor a look that removes nothing.
+/// The check above finds a name removed after `same_file`, raw or through `remove_checked`,
+/// and not one removed after `same_file_by_opening`, nor a look that removes nothing.
 #[test]
 fn finds_a_name_removed_after_a_cached_look() {
     let text = "fn a() {\n    if same_file(x, y) {\n        std::fs::remove_file(x)\n    }\n}\n\
         fn b() {\n    if same_file_by_opening(x, y) {\n        std::fs::remove_file(x)\n    }\n}\n\
-        fn c() {\n    same_file(x, y)\n}\n";
-    assert_eq!(removals_after_a_look(text), ["a"]);
+        fn c() {\n    same_file(x, y)\n}\n\
+        fn d() {\n    if same_file(x, y) {\n        file_io::remove_checked(c)\n    }\n}\n";
+    assert_eq!(removals_after_a_look(text), ["a", "d"]);
 }
 
 /// Returns the files of `sources` that are built only for the tests: a `mod` under
@@ -8921,7 +8936,8 @@ fn finds_a_flag_written_by_hand() {
 }
 
 /// Returns the functions of `text` outside the tests that rename a file, also by a move through
-/// `move_never_over`, each with whether it syncs the folder, itself or through `write_beside`.
+/// `move_never_over` or a sidecar hidden by `put_aside`, each with whether it syncs the folder,
+/// itself or through `write_beside`.
 // shortcut: a function counts as synced when it syncs anywhere, so a branch that renames
 // without a sync passes with the rest. A move's rename on one disk was such a branch, and is
 // now its callers' to sync. Following each branch would need a parser; write one if this class
@@ -8946,6 +8962,9 @@ fn renames_in(text: &str) -> Vec<(String, bool)> {
         renames |= calls.iter().any(|call| line.contains(call));
         let moves = ["move_never_over(", "move_never_over_until_stopped("];
         renames |= moves.iter().any(|call| line.contains(call));
+        // `put_aside` hides a sidecar by a rename, which the maker `Checked::put_aside` does not.
+        renames |=
+            (line.match_indices("put_aside(")).any(|(at, _)| !line[..at].ends_with("Checked::"));
         // `renamed.sync_folder_of(` is found by its name too, and a `Renamed` taken into a
         // batch (`pending.add(`) or said to stand alone (`stands_alone(`) is synced or needs no
         // sync, for the reason its call names. A batch counts as synced only in a function that
@@ -8965,8 +8984,9 @@ fn renames_in(text: &str) -> Vec<(String, bool)> {
     found
 }
 
-/// The check above finds a rename by any of the three calls, and a move through `move_never_over`,
-/// and sees it synced by each way, also a `Renamed` taken into a batch or said to stand alone.
+/// The check above finds a rename by any of the three calls, a move through `move_never_over`
+/// and a sidecar hidden by `put_aside`, but not the maker `Checked::put_aside`, and sees it
+/// synced by each way, also a `Renamed` taken into a batch or said to stand alone.
 /// A write without its folder synced is not, nor is a copy, nor a batch made and never given
 /// the rename, nor a batch given the rename and never ended with `into_syncs`.
 #[test]
@@ -8982,7 +9002,9 @@ fn finds_a_rename_without_its_folder_synced() {
         pending.into_syncs().sync_folder(z)?;\n}\n\
         fn k() {\n    rename_never_over(x, y)?.stands_alone(StandsAlone::Copy);\n}\n\
         fn l() {\n    let p = PendingSync::new();\n    rename_never_over(x, y)?;\n}\n\
-        fn m() {\n    pending.add(rename_never_over(x, y)?);\n}\n";
+        fn m() {\n    pending.add(rename_never_over(x, y)?);\n}\n\
+        fn n() {\n    put_aside(Checked::sidecar_found(&side), &hidden)?;\n}\n\
+        fn o() {\n    remove_checked(Checked::put_aside(&made))?;\n}\n";
     let found = renames_in(text);
     let names: Vec<(&str, bool)> = found.iter().map(|(f, s)| (f.as_str(), *s)).collect();
     assert_eq!(
@@ -8998,7 +9020,8 @@ fn finds_a_rename_without_its_folder_synced() {
             ("j", true),
             ("k", true),
             ("l", false),
-            ("m", false)
+            ("m", false),
+            ("n", false)
         ]
     );
 }
