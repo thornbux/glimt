@@ -4,7 +4,7 @@ use crate::support::format::ShownText;
 use crate::support::threads::{self, Busy};
 use crate::ui::actions::Action;
 use crate::ui::actions::shortcuts_in_effect;
-use crate::ui::menus::{DrawShown, PaintShown, ShownTip};
+use crate::ui::menus::{DrawShown, PaintShown, ShownPart, ShownTip};
 use eframe::egui;
 use egui::Key;
 
@@ -1325,7 +1325,7 @@ pub fn window(ctx: &egui::Context, page: &mut Option<Page>, delete_key: bool) {
 fn manual(ui: &mut egui::Ui) {
     for (heading, text) in MANUAL {
         ui.show_strong(english(heading));
-        ui.show_label(english(text));
+        ui.show_parts(&paragraphs(ui, text));
         // The same lists as glimt --help, so they are never behind.
         if *heading == "Command line" {
             table(ui, "options", crate::cli::START_OPTIONS);
@@ -1348,6 +1348,22 @@ fn manual(ui: &mut egui::Ui) {
             }
         });
     });
+}
+
+/// Returns `text`, a section of the manual, as the parts of a label: each line on its own, so
+/// that a line that starts with "- ", an item of a list, wraps onto rows that start under its
+/// text, after the dash, rather than under the dash.
+fn paragraphs(ui: &egui::Ui, text: &'static str) -> Vec<ShownPart> {
+    let format = body_format(ui);
+    let font = &format.font_id;
+    let dash = (ui.ctx()).fonts_mut(|f| f.glyph_width(font, '-') + f.glyph_width(font, ' '));
+    (text.split_inclusive('\n'))
+        .map(|line| ShownPart {
+            text: english(line),
+            format: format.clone(),
+            wrap_indent: if line.starts_with("- ") { dash } else { 0.0 },
+        })
+        .collect()
 }
 
 /// A striped grid whose columns share the window's width, so long texts wrap and the
@@ -1395,6 +1411,14 @@ fn shortcuts(ui: &mut egui::Ui, delete_key: bool) {
             ui.end_row();
         }
     });
+}
+
+/// Returns the format of the body text, in the label's own colour.
+fn body_format(ui: &egui::Ui) -> egui::TextFormat {
+    egui::TextFormat::simple(
+        egui::TextStyle::Body.resolve(ui.style()),
+        egui::Color32::PLACEHOLDER,
+    )
 }
 
 /// A keyboard with the keys Glimt uses highlighted; hover a key to see what it does.
@@ -1716,5 +1740,29 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// The manual's sections are drawn whole, line by line, and only the lines of a list (those
+    /// that start with "- ") wrap onto rows indented past their dash. A part left out would drop
+    /// text from the manual and from what a screen reader hears.
+    #[test]
+    fn the_manual_is_drawn_whole_with_its_lists_indented() {
+        let ctx = eframe::egui::Context::default();
+        let _ = ctx.run_ui(Default::default(), |ui| {
+            for (heading, text) in super::MANUAL {
+                let parts = super::paragraphs(ui, text);
+                let drawn: String = parts.iter().map(|p| p.text.as_str()).collect();
+                assert_eq!(drawn, *text, "{heading}");
+                for part in &parts {
+                    let is_item = part.text.as_str().starts_with("- ");
+                    assert_eq!(
+                        part.wrap_indent > 0.0,
+                        is_item,
+                        "{heading}: {}",
+                        part.text.as_str()
+                    );
+                }
+            }
+        });
     }
 }
