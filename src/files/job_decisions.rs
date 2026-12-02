@@ -1085,6 +1085,34 @@ mod tests {
                 on_card((0, None, None), KeySeen::Failed, gone),
                 Ok(true),
             ),
+            (
+                "a folder on a block device with the lasting inode noted is the one noted",
+                on_card((7, None, None), at(5, 7, card(None, None, true)), gone),
+                Ok(true),
+            ),
+            (
+                "a folder of another lasting inode at that device number is not told by it",
+                on_card((7, None, None), at(5, 9, card(None, None, true)), gone),
+                Err(Why::NotToldApart),
+            ),
+            (
+                "after a restart without volumes, a card whose volume was noted is told by its inode",
+                on_card(
+                    (7, Some("V1"), Some("b001:1")),
+                    at(5, 7, card(None, None, false)),
+                    gone,
+                ),
+                Ok(true),
+            ),
+            (
+                "in this boot, a volume noted and not found now is not told by the inode alone",
+                on_card(
+                    (7, Some("V1"), None),
+                    at(5, 7, card(None, None, true)),
+                    gone,
+                ),
+                Err(Why::NotToldApart),
+            ),
         ];
         for (risk, obs, expected) in rows {
             assert_eq!(is_gone(&obs, Path::new("/c/a.png")), expected, "{risk}");
@@ -1191,5 +1219,114 @@ mod tests {
         let obs = observed(Seen::There(print(5, 9)), Seen::Gone);
         let (went, tells) = moves_that_went(&step, &[None], &obs);
         assert_eq!((went.map(|w| w.len()), tells.len()), (Ok(0), 0));
+    }
+
+    /// Each row: what is seen of /c, the folder of /c/a.png that the log noted on device 5 with
+    /// the lasting inode 7, on a block device, and whether the start takes /c for another folder.
+    #[test]
+    fn a_start_tells_another_folder_at_a_noted_path() {
+        let on_device = |inode| on_card((7, None, None), at(5, inode, card(None, None, true)), &[]);
+        let mut failed_look = on_device(7);
+        failed_look
+            .folders
+            .insert(PathBuf::from("/c"), FolderSeen::default());
+        let rows = [
+            (
+                "the folder noted, by its lasting inode, is no other",
+                on_device(7),
+                Ok(false),
+            ),
+            (
+                "another lasting inode on the noted device is another folder, whatever the disk",
+                on_device(9),
+                Ok(true),
+            ),
+            (
+                "a look at the folder that failed, while it is not gone, cannot tell",
+                failed_look,
+                Err(Why::LookFailed),
+            ),
+        ];
+        for (risk, obs, expected) in rows {
+            assert_eq!(
+                is_another_folder(&obs, Path::new("/c/a.png")),
+                expected,
+                "{risk}"
+            );
+        }
+    }
+
+    /// A Rename Folder of /c/f to /c/g counts as done only when its old path is surely free and
+    /// its new one holds a folder. An old path that cannot be told keeps the log, and so does no
+    /// folder at the new path: a link that leads nowhere is no folder, and neither is a file.
+    #[test]
+    fn a_folder_rename_is_followed_only_from_an_old_path_surely_free() {
+        let (from, to) = (PathBuf::from("/c/f"), PathBuf::from("/c/g"));
+        let noted = |folder: &str| FolderNoted {
+            noted_device: 5,
+            noted_inode: 0,
+            noted_volume: None,
+            noted_medium: None,
+            noted_folder: PathBuf::from(folder),
+            noted_in_file_system: None,
+        };
+        let there = |is_dir| FolderSeen {
+            is_gone: false,
+            is_dir,
+            key: at(5, 3, DiskNow::default()),
+        };
+        let observed = |parent: FolderSeen, at_to: (Seen, FolderSeen)| Observations {
+            noted: HashMap::from([
+                (from.clone(), noted("/c/f")),
+                (PathBuf::from("/c"), noted("/c")),
+            ]),
+            folders: HashMap::from([
+                (PathBuf::from("/c"), parent),
+                (
+                    from.clone(),
+                    FolderSeen {
+                        is_gone: true,
+                        ..Default::default()
+                    },
+                ),
+                (to.clone(), at_to.1),
+            ]),
+            names: HashMap::from([(from.clone(), Seen::Gone), (to.clone(), at_to.0)]),
+            boot: Some("b007".into()),
+        };
+        let link_to_nowhere = FolderSeen {
+            is_gone: true,
+            ..Default::default()
+        };
+        let folder = (Seen::There(print(1, 1)), there(true));
+        let records = [Record::Tree {
+            from: from.clone(),
+            to: Some(to.clone()),
+        }];
+        let rows = [
+            (
+                "a folder renamed from a free path is followed",
+                observed(there(true), folder.clone()),
+                Ok(FolderDone::Renamed(from.clone(), to.clone())),
+            ),
+            (
+                "an old path whose folder cannot be looked at keeps the log",
+                observed(FolderSeen::default(), folder),
+                Err(Why::LookFailed),
+            ),
+            (
+                "a link that leads nowhere at the new path is no folder",
+                observed(there(true), (Seen::There(print(1, 1)), link_to_nowhere)),
+                Ok(FolderDone::NothingToFollow),
+            ),
+            (
+                "a file at the new path, where no inode tells it, is no folder",
+                observed(there(true), (Seen::There(print(1, 1)), there(false))),
+                Ok(FolderDone::NothingToFollow),
+            ),
+        ];
+        for (risk, obs, expected) in rows {
+            assert_eq!(folder_done(&records, &obs), expected, "{risk}");
+        }
     }
 }
