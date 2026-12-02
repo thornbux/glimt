@@ -585,8 +585,10 @@ pub(crate) fn follow_in_collections(pairs: &[(PathBuf, PathBuf)], open: Option<&
 /// has the record, and both when it has not, as then the second half had not begun. In one
 /// move, a second follow would take an entry at its new name, which is the old name of the
 /// other file, back to the old name of its own. The plan goes once these and the marks sent
-/// before are written. Another window that shows the collection may see the hidden names for
-/// that moment. It runs in the writer thread for the user's folders.
+/// before are written. When the record cannot be written, which is told, the entries stay at
+/// the hidden names and the plan stays for the next start. Another window that shows the
+/// collection may see the hidden names for that moment. It runs in the writer thread for the
+/// user's folders.
 pub(crate) fn follow_through_hidden_names(open: Option<PathBuf>, mut plan: RenamesDone) {
     crate::files::file_io::write_later_in_user_folders(move || {
         let Some((first, second)) = plan.halves() else {
@@ -594,13 +596,12 @@ pub(crate) fn follow_through_hidden_names(open: Option<PathBuf>, mut plan: Renam
         };
         if plan.entries_followed() == EntriesFollowed::NotYet {
             follow_entries_now(&first, open.as_deref());
-            // shortcut: without the record, a kill before the plan goes takes the entries
-            // through the first half again at the next start, back to the other file of a swap;
-            // the failure is told, and needs a state folder that fails a write and a kill in
-            // that moment. Keep the plan and the entries at the hidden names until the next
-            // start if it is seen.
+            // Without the record, the second half would make a later follow of the first half
+            // take the entries back to the other file of a swap. So the entries stay at the
+            // hidden names, and the plan stays, with its names held, for the next start, which
+            // follows both halves.
             if let Err(e) = plan.note_entries_at_hidden_names() {
-                crate::files::file_io::save_failed(tf!(
+                return crate::files::file_io::save_failed(tf!(
                     "Could not save {name}: {e}",
                     name = escaped_name(plan.path()),
                     e
