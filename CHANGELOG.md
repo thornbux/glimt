@@ -17,6 +17,12 @@ and versions follow [Semantic Versioning](https://semver.org/).
   after the menu was opened with the mouse, and where a screen reader such as Orca put the focus.
   A press of the mouse still takes the focus and the ring away; text fields show their own focus,
   and the image area none.
+- The Help Manual's lists wrap under their text, not back under the dash, and the keys in the
+  manual and in Help → Keyboard Shortcuts are drawn as key caps. The text is selected, copied
+  and read by a screen reader as before.
+- The info panel's rows, the print and Save As dialogs' settings and the Lightroom import's
+  folders are striped row by row, as the window of every EXIF field, the Help windows' tables and
+  Preferences' keys already were. The login dialog's fields are not.
 
 ### Fixed
 
