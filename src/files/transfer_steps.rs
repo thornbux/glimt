@@ -2217,4 +2217,40 @@ mod tests {
         };
         killed.at_random_moments(128, &random_stop_of_a_transfer);
     }
+
+    /// A Move of more photos than its log writes down ahead at once (`STEPS_WRITTEN_AHEAD`)
+    /// writes down the steps of every later batch too, so that a kill late in a large Move leaves
+    /// no photo's marks at its old name.
+    #[test]
+    fn every_batch_of_a_large_move_is_written_down() {
+        let dir = contract_folder("move-every-batch");
+        let (from, to, logs) = (dir.join("from"), dir.join("to"), dir.join("logs"));
+        for folder in [&from, &to] {
+            std::fs::create_dir_all(folder).unwrap();
+        }
+        let paths: Vec<PathBuf> = (0..=super::STEPS_WRITTEN_AHEAD)
+            .map(|n| from.join(format!("{n}.png")))
+            .collect();
+        for path in &paths {
+            std::fs::write(path, "x").unwrap();
+        }
+        let writes = crate::files::file_ops::JobWrites::TheFiles;
+        let job = super::Job::new("Moving", paths.len(), writes, Vec::new());
+        let mut log = super::journal::start_move_log(&logs).unwrap();
+        let picked = crate::files::file_io::PickedFiles::new(paths.clone());
+        let (_, picked) = picked.wait_for_fingerprints();
+        let (errors, put) = super::put_files(
+            &paths,
+            (&picked, &to),
+            (super::Transfer::Move, Some(&mut log)),
+            &job,
+        );
+        assert_eq!(put.len(), paths.len(), "{errors:?}");
+        // Left on disk, as a kill leaves it.
+        drop(log);
+        let found = super::journal::move_jobs_cut_short(&logs);
+        let went: usize = found.into_iter().map(|(_, went)| went.len()).sum();
+        assert_eq!(went, paths.len());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 }
