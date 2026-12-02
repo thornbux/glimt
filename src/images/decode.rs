@@ -1999,6 +1999,12 @@ fn open_regular_with_flags(
     flags: i32,
 ) -> std::io::Result<(std::fs::File, std::fs::Metadata)> {
     use std::os::unix::fs::OpenOptionsExt;
+    // In a test, the simulated share over `path` may fail the open (`SimulatedShare::opens_fail`).
+    #[cfg(test)]
+    crate::support::test_support::simulated_share_before(
+        crate::support::test_support::RawCall::Open,
+        path,
+    )?;
     #[allow(clippy::disallowed_methods)] // the one opening of a file to read it whole
     let file = (std::fs::OpenOptions::new().read(true))
         .custom_flags(libc::O_NONBLOCK | flags)

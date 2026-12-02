@@ -92,15 +92,11 @@ pub(crate) const MAX_JPEG_EXIF: usize = 65_527;
 /// hold the old orientation.
 const DROPPED_PHOTOSHOP_RESOURCES: [u16; 4] = [0x0409, 0x040C, 0x0422, 0x0424];
 
-// Makes `same_file_by_opening` on this thread find this name gone, while a look still finds it,
-// as on a share whose cache still shows a name that the server removed.
 #[cfg(test)]
 thread_local! {
     // The folder of the delete logs that Save As writes on this thread, as the tests share one
     // state folder. Without it no log is written in a test.
     pub(crate) static ASIDE_LOG_DIR: std::cell::RefCell<Option<std::path::PathBuf>> =
-        const { std::cell::RefCell::new(None) };
-    pub(crate) static GONE_FROM_THE_SERVER: std::cell::RefCell<Option<std::path::PathBuf>> =
         const { std::cell::RefCell::new(None) };
 }
 
@@ -1236,10 +1232,6 @@ pub(crate) fn are_one_file_by_opening(a: &Path, b: &Path) -> bool {
 /// nanoseconds), for `same_named`. Returns `None` when it cannot be opened.
 fn opened(p: &Path) -> Option<(DiskIdentity, (u64, i64, i64))> {
     use std::os::unix::fs::MetadataExt;
-    #[cfg(test)]
-    if GONE_FROM_THE_SERVER.with_borrow(|gone| gone.as_deref() == Some(p)) {
-        return None;
-    }
     let (_file, m) = crate::images::decode::open_regular_with_metadata(p).ok()?;
     Some((
         disk_identity_from_metadata(p, &m),

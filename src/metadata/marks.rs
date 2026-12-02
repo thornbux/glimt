@@ -36,11 +36,6 @@ static QUEUED_EDITS: std::sync::Mutex<Vec<Edit>> = std::sync::Mutex::new(Vec::ne
 static UNWRITTEN_EDITS: std::sync::Mutex<std::collections::BTreeMap<PathBuf, Vec<Edit>>> =
     std::sync::Mutex::new(std::collections::BTreeMap::new());
 
-/// The marks files that a test makes unreadable, while each keeps its inode and time. Reads
-/// are made in the writer's thread, so a thread-local of the test would not reach them.
-#[cfg(test)]
-static UNREADABLE_IN_TEST: std::sync::Mutex<Vec<PathBuf>> = std::sync::Mutex::new(Vec::new());
-
 /// Whether this window keeps the marks file where Glimt 0.95 and older kept it,
 /// `$XDG_STATE_HOME/glimt`, because its move to `$XDG_DATA_HOME/glimt` at start failed.
 static MARKS_IN_OLD_FOLDER: std::sync::atomic::AtomicBool =
@@ -468,11 +463,6 @@ fn read_marks_file(file: &Path) -> Option<HashMap<PathBuf, (u8, u8)>> {
     // also looked at before the lock is taken, as in `read_file_again`.
     let stamp = file_stamp(file);
     let read = crate::images::decode::read_limited(file);
-    #[cfg(test)]
-    let read = match lock_even_if_poisoned(&UNREADABLE_IN_TEST).contains(&file.to_path_buf()) {
-        true => Err(std::io::Error::other("made unreadable by a test")),
-        false => read,
-    };
     let text = match read {
         Ok(text) => text,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Vec::new(),
@@ -1637,15 +1627,17 @@ mod tests {
         );
         super::write(&file, super::SENT.with(|sent| sent.take()));
         // The share stops answering: the read fails, and the rating, not yet confirmed by a
-        // read, is put back. The file keeps its inode and time.
-        lock_even_if_poisoned(&super::UNREADABLE_IN_TEST).push(file.clone());
+        // read, is put back. The file keeps its inode and time. The read is the writer's, in a
+        // thread of its own.
+        let share = crate::support::test_support::SimulatedShare::over(&dir);
+        share.opens_fail(&file, libc::EIO);
         crate::files::file_io::take_saves_failed();
         marks.read_again();
         settled(&mut marks);
         crate::files::file_io::take_saves_failed();
         assert_eq!(marks.get(&a), (0, 3));
         // The share answers again, and the file holds the rating.
-        lock_even_if_poisoned(&super::UNREADABLE_IN_TEST).retain(|f| *f != file);
+        drop(share);
         refreshed(&mut marks);
         assert_eq!(marks.get(&a), (0, 4), "the file is not read again");
         super::TEST_FILE.with(|f| *f.borrow_mut() = None);
@@ -1704,12 +1696,13 @@ mod tests {
         // for are taken first, as the read below would otherwise wait for them.
         super::SENT.with(|sent| sent.take());
         settled(&mut marks);
-        lock_even_if_poisoned(&super::UNREADABLE_IN_TEST).push(file.clone());
+        let share = crate::support::test_support::SimulatedShare::over(&dir);
+        share.opens_fail(&file, libc::EIO);
         crate::files::file_io::take_saves_failed();
         marks.read_again();
         settled(&mut marks);
         crate::files::file_io::take_saves_failed();
-        lock_even_if_poisoned(&super::UNREADABLE_IN_TEST).retain(|f| *f != file);
+        drop(share);
         let shown = [&a, &c, &d, &f].map(|p| marks.get(p));
         assert_eq!(
             shown,

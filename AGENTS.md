@@ -1126,7 +1126,8 @@ from every thread: a look that fails, from now on or once a step was done (a cop
 them); a step that is done and whose answer is lost; an unlink or a replace's rename that fails;
 a rename that cannot be made in one step or by a link; a move that crosses to another disk; a
 folder sync that fails; a folder counted as an NFS mount; a look at a file picked that gives no
-answer; the look by which two names are told one file, failing alone; and a moment in which
+answer; the look by which two names are told one file, failing alone; an open of a file to read
+it that fails while a look still finds it; and a moment in which
 another program acts, right before or after a copy opens its file, right after a copy found its
 file still the one shown, or before a new file is locked. The test names each error number itself, and the share counts
 the looks made. A rule that no call reached fails the test when the

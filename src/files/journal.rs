@@ -4144,7 +4144,6 @@ mod tests {
     /// one file, both as the step is done and as the plan is put back.
     #[test]
     fn a_second_name_goes_only_when_the_other_opens() {
-        use crate::images::save::GONE_FROM_THE_SERVER;
         let dir = std::env::temp_dir().join(format!("glimt-test-cached-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let plans = dir.join("plans");
@@ -4153,20 +4152,23 @@ mod tests {
         let moves = vec![(p("a.jpg"), p("b.jpg"))];
         std::fs::write(p("a.jpg"), "a").unwrap();
         std::fs::hard_link(p("a.jpg"), p("b.jpg")).unwrap();
-        GONE_FROM_THE_SERVER.set(Some(p("b.jpg")));
+        // The share's cache still shows b.jpg, which an open finds gone.
+        let share = crate::support::test_support::SimulatedShare::over(&dir);
+        share.opens_fail(&p("b.jpg"), libc::ENOENT);
         let step = super::rename_step(
             crate::files::file_io::Checked::in_a_test(&p("a.jpg")),
             &p("b.jpg"),
         );
-        GONE_FROM_THE_SERVER.set(None);
+        drop(share);
         assert!(step.is_err() && p("a.jpg").exists());
         let plan = super::JobLogPath::in_a_test(&plans.join("cut"));
         let cut = super::start_journal(&plans, &moves).unwrap();
         std::fs::copy(cut.path(), &plan).unwrap();
         drop(cut);
-        GONE_FROM_THE_SERVER.set(Some(p("a.jpg")));
+        let share = crate::support::test_support::SimulatedShare::over(&dir);
+        share.opens_fail(&p("a.jpg"), libc::ENOENT);
         super::repair_cut_short(&plan, &moves, Some(0), true);
-        GONE_FROM_THE_SERVER.set(None);
+        drop(share);
         assert!(p("b.jpg").exists());
         std::fs::remove_dir_all(dir).unwrap();
     }
