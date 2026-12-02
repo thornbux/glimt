@@ -947,7 +947,7 @@ pub(crate) fn save_copy_with_sidecar(
                 new,
                 asked_about,
                 |f| f.write_all(out),
-                |replaced| {
+                |still_the_file| {
                     lock = Some(crate::metadata::xmp::lock_sidecar(new));
                     // A folder at the sidecar's name is not the replaced file's sidecar.
                     if crate::files::file_io::is_surely_dir(&side) {
@@ -956,7 +956,7 @@ pub(crate) fn save_copy_with_sidecar(
                     // A kill before the sidecar is back or removed would leave it hidden for
                     // good, so it is written down first, as a delete for good does.
                     aside_log = log_set_aside(new, &side, &aside);
-                    let found = crate::metadata::xmp::sidecar_found(replaced);
+                    let found = crate::metadata::xmp::sidecar_found(still_the_file);
                     let set_aside =
                         crate::files::file_io::put_aside(Checked::sidecar_found(&found), &aside);
                     let set_aside = set_aside.map(|(renamed, made)| {

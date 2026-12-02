@@ -688,7 +688,7 @@ impl<'a> KnownAs<'a> {
 
     /// A file known only by the inode its folder listed, in the list whose flag is
     /// `list_is_old`.
-    pub(crate) fn listed(identity: Identity, list_is_old: &'a ListIsOld) -> KnownAs<'a> {
+    fn listed(identity: Identity, list_is_old: &'a ListIsOld) -> KnownAs<'a> {
         KnownAs {
             fingerprint: None,
             compared: Compared::Whole,
@@ -3009,7 +3009,8 @@ pub fn remove_own(path: &crate::files::config::OwnPath) -> std::io::Result<()> {
 fn remove_own_path(path: &Path) -> std::io::Result<()> {
     #[allow(clippy::disallowed_methods)] // the one way Glimt's own files are removed
     let removed = match look_at(path).metadata() {
-        // Glimt's own: a folder, such as the copy of a state folder in a backup.
+        // Glimt's own: a folder: the saved lists' folder, a log's hidden folder, or a folder of
+        // the old logs.
         Ok(meta) if meta.is_dir() => std::fs::remove_dir_all(path),
         // Glimt's own: a plan, a log or a state file.
         Ok(_) => std::fs::remove_file(path),

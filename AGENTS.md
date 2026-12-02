@@ -745,12 +745,15 @@ arm becomes a method.
     job_log makes (`JobLog::start`, and the start's readers of the `job_log::JobsFolder` that
     `jobs_dir` gives), so that no file of the user's goes as a log, and a `job_log::Sure` that
     only a sure answer (`job_log::AtStart`) makes, so a start that cannot tell keeps the log.
-    The types hold this too, and no source check reads it: `remove_own` takes no log, and a raw
-    removal needs a row of `ALLOWED_RAW_CALLS`. A review still looks for what the types let
-    through: a new function of config.rs that names the folder of the logs or a log as an
-    `OwnPath`, which `remove_own` then removes without its `Sure`, a new function of job_log
-    that makes a `JobsFolder` or a `JobLogPath` of any path, and file_io itself, whose private
-    `remove_own_path` takes any path;
+    The types hold which path goes, and no source check reads that: `remove_own` takes no log,
+    and a raw removal needs a row of `ALLOWED_RAW_CALLS`. Where the `Sure` is made and
+    `remove_job_log` is called (job_log and journal only) is still held by
+    `source_rules::a_running_jobs_log_goes_only_through_the_end_of_its_job`, as `Sure::of`
+    takes any answer. A review still looks for what the types let through: a new function of
+    config.rs that names the folder of the logs or a log as an `OwnPath`, which `remove_own`
+    then removes without its `Sure`, a new function of job_log that makes a `JobsFolder` or a
+    `JobLogPath` of any path, and file_io itself, whose private `remove_own_path` takes any
+    path;
   - ask whether a name is there with `file_io::is_surely_gone` or `is_surely_there` (or
     `is_followed_to` for a file that a record says was moved there: only NotFound leaves its
     marks behind, and a failed look keeps them with it and is told), whether

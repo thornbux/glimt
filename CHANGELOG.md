@@ -43,8 +43,8 @@ and versions follow [Semantic Versioning](https://semver.org/).
   such a photo stay at their new names, and each is now told too, with both of the photo's
   names; before, nothing named them. When the photo did go back, a sidecar that had followed a
   moved photo and whose own way back lost its answer is now put beside it, as one that could not
-  follow is; a sidecar that cannot be put beside it, and a copied sidecar whose removal lost its
-  answer, is told at both of its names. Before, both were told as being at their new names.
+  follow is; such a sidecar that cannot be put beside it, and a copied sidecar whose removal lost
+  its answer, are told at both of their names. Before, each was told as being at its new name.
 - Copy To copies only the photo picked, with its own sidecars. The file that the copy opens is
   held to the photo picked: when another program put another file at the photo's name, or wrote
   the photo, after it was looked at and before it was opened, nothing is copied, and the photo
