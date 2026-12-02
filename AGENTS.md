@@ -735,7 +735,11 @@ arm becomes a method.
     the user's is replaced only through a form that is given what was read or asked about. A
     review still looks for what the types let through: a `PickedFiles` or a fingerprint taken
     right at the act, which any look then passes, file_io itself, which builds `Checked`, and
-    the module of each token (xmp, the trash, journal, marks), which makes its own. A job log, a plan
+    the module of each token (xmp, the trash, journal, marks), which makes its own, and Rename
+    Many's plan: `journal::start_journal_with_marks` takes any renames, and
+    `Journal::rename_step`, `journal::undo` and `journal::finish` carry them out with a
+    `PlanStep` that journal makes, whose callers today are the plan's own (closed by Rename
+    Many's plan core, 0.117). A job log, a plan
     of Rename Many or a folder of the old logs found without one goes only through
     `file_io::remove_job_log`, which takes its path as a `job_log::JobLogPath`, which only
     job_log makes (`JobLog::start`, and the start's readers of the `job_log::JobsFolder` that

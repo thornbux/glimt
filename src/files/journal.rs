@@ -1900,6 +1900,10 @@ pub fn start_journal(dir: &Path, moves: &[(PathBuf, PathBuf)]) -> std::io::Resul
 /// the marks file, in the same folder, could not follow the new names either. A plan not
 /// written whole is removed (`JobLog::start`), because finishing a plan left half written would
 /// undo renames done without it.
+// shortcut: the plan takes any renames, and `Journal::rename_step`, `undo` and `finish` carry
+// them out with a `PlanStep` this module makes, with no look of their own. Their callers are the
+// plan's own (Rename Many, which looks at each photo under its locks first, and the start's
+// repair); Rename Many's plan core (0.117) closes it, with each step taking its photo's proof.
 pub fn start_journal_with_marks(
     dir: &Path,
     moves: Vec<(PathBuf, PathBuf)>,
