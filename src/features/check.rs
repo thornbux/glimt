@@ -8,7 +8,7 @@ use crate::support::format::{ShownText, count, escaped_name, thousands};
 use crate::support::lang::tr;
 use crate::support::threads::{self, Busy};
 use crate::support::threads::{Receiving, Took, Working, answer_channel, background_threads};
-use crate::ui::menus::{DrawShown, ShownProgress};
+use crate::ui::menus::DrawShown;
 use crate::{images::decode, tf};
 use eframe::egui;
 use std::collections::HashSet;
@@ -86,11 +86,10 @@ impl crate::App {
                         done = thousands(done),
                         total = thousands(c.total)
                     );
-                    ui.add(
-                        egui::ProgressBar::new(progress)
-                            .progress_text(line)
-                            .desired_width(260.0),
-                    );
+                    // The count beside the bar, not on it: no one colour reads on both its
+                    // fill and its track in every theme.
+                    ui.add(egui::ProgressBar::new(progress).desired_width(260.0));
+                    ui.show_label(line);
                     if working > 0 {
                         if crate::ui::menus::button(ui, tr("Stop")).clicked() {
                             c.stop.store(true, Ordering::Relaxed);

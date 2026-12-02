@@ -555,7 +555,7 @@ arm becomes a method.
 - **A UI text:** in `tr("…")` or `tf!("…", name)`, with its translation in every `po/*.po`
   (see Language). Text for the user is a `format::ShownText`: `tr` and `tf!` return one, and
   every place text reaches the user takes one (the `menus` helpers, `DrawShown`, `ShownTip`,
-  `ShownChoice`, `ShownHint`, `ShownSlider`, `ShownUnit`, `ShownProgress`, `ShownLayout`,
+  `ShownChoice`, `ShownHint`, `ShownSlider`, `ShownUnit`, `ShownLayout`,
   `PaintShown`, `window`, `collapsing`, `rich`, `single_line`, `titled` and `spoken`,
   `Notice::give`, `Failure`, `Told::Notice`, `NoticeSender::send`, the title). egui's own
   text calls are in `clippy.toml`, except what clippy cannot name, which review holds as a

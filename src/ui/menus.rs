@@ -237,19 +237,6 @@ impl ShownUnit for egui::DragValue<'_> {
     }
 }
 
-/// The text on a progress bar, as a shown text.
-pub(crate) trait ShownProgress {
-    /// Returns the bar with `text` on it.
-    fn progress_text(self, text: impl AsRef<ShownText>) -> Self;
-}
-
-impl ShownProgress for egui::ProgressBar {
-    fn progress_text(self, text: impl AsRef<ShownText>) -> Self {
-        #[allow(clippy::disallowed_methods)] // The one place a progress bar's text is set.
-        self.text(text.as_ref().as_str())
-    }
-}
-
 /// A part of a laid out text, as a shown text.
 pub(crate) trait ShownLayout {
     /// Adds `text` at the end, after `leading_space` points, in `format`.
