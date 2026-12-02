@@ -3996,7 +3996,7 @@ mod tests {
     /// them again at the next start, or swap a swap's marks back.
     #[test]
     fn the_plan_goes_and_the_user_is_told_when_the_renames_did_not_reach_the_disk() {
-        use crate::files::file_io::{FOLDER_SYNC_FAILS, take_saves_failed};
+        use crate::files::file_io::take_saves_failed;
         let dir =
             std::env::temp_dir().join(format!("glimt-test-sync-fails-{}", std::process::id()));
         let plans = dir.join("plans");
@@ -4006,19 +4006,21 @@ mod tests {
         let plan = super::start_journal(&plans, &moves).unwrap();
         let path = plan.path().to_path_buf();
         take_saves_failed();
-        FOLDER_SYNC_FAILS.set(true);
+        let share = crate::support::test_support::SimulatedShare::over(&dir);
+        share.syncs_fail(libc::EIO);
         drop(plan);
-        FOLDER_SYNC_FAILS.set(false);
+        drop(share);
         assert!(!path.exists() && told_once());
         let plan = super::start_journal(&plans, &moves).unwrap();
         let path = plan.path().clone();
         plan.keep_on_disk();
-        FOLDER_SYNC_FAILS.set(true);
+        let share = crate::support::test_support::SimulatedShare::over(&dir);
+        share.syncs_fail(libc::EIO);
         assert_eq!(
             super::repair_cut_short(&path, &moves, Some(1), false),
             Some((0, 0))
         );
-        FOLDER_SYNC_FAILS.set(false);
+        drop(share);
         assert!(!path.exists() && told_once());
         std::fs::remove_dir_all(dir).unwrap();
     }
@@ -4028,13 +4030,13 @@ mod tests {
     /// of the start.
     #[test]
     fn the_middle_of_a_swap_is_not_counted_when_its_names_did_not_reach_the_disk() {
-        use crate::files::file_io::FOLDER_SYNC_FAILS;
         let dir = std::env::temp_dir().join(format!("glimt-test-middle-{}", std::process::id()));
         let moves = vec![(dir.join("a"), dir.join("b"))];
         let mut plan = super::start_journal(&dir, &moves).unwrap();
-        FOLDER_SYNC_FAILS.set(true);
+        let share = crate::support::test_support::SimulatedShare::over(&dir);
+        share.syncs_fail(libc::EIO);
         let counted = plan.count_middle_of_swap_done();
-        FOLDER_SYNC_FAILS.set(false);
+        drop(share);
         assert!(counted.is_err());
         plan.keep_on_disk();
         assert_eq!(super::cut_short_plans(&dir)[0].2, Some(0));
@@ -4869,7 +4871,6 @@ mod tests {
     /// start told the same failure again until the user gave the sidecar back by hand.
     #[test]
     fn a_hidden_sidecar_refused_for_good_is_told_once() {
-        use crate::files::file_io::{RENAME_WAYS_MISSING, UNLINK_FAILS};
         let dir = crate::support::test_support::contract_folder("start-kept-refused");
         let logs = dir.join("logs");
         let a = dir.join("a.png");
@@ -4878,12 +4879,12 @@ mod tests {
             std::fs::rename(side, hidden).unwrap();
         });
         // The link at the sidecar's name is made, and the unlink of the hidden one refused.
-        RENAME_WAYS_MISSING.set(1);
-        UNLINK_FAILS.set(Some((hidden.clone(), libc::EACCES)));
+        let share = crate::support::test_support::SimulatedShare::over(&dir);
+        share.cannot_rename_in_one_step();
+        share.unlink_fails(&hidden, libc::EACCES);
         let _ = crate::files::file_io::take_saves_failed();
         let found = super::delete_jobs_cut_short(&logs);
-        UNLINK_FAILS.set(None);
-        RENAME_WAYS_MISSING.set(0);
+        drop(share);
         assert_eq!(let_go(found), 1);
         let told = crate::files::file_io::take_saves_failed().join("\n");
         assert!(told.contains(&hidden.display().to_string()), "{told}");
@@ -5129,7 +5130,6 @@ mod tests {
     /// the next start, which must not set them back. Before, the start gave both again.
     #[test]
     fn a_kept_undo_from_the_trash_gives_back_only_what_the_window_did_not() {
-        use crate::files::file_io::{ANSWER_LOST_AT, LOOK_FAILS};
         let dir = std::env::temp_dir().join(format!(
             "glimt-test-undo-trash-kept-applied-{}",
             std::process::id()
@@ -5165,12 +5165,15 @@ mod tests {
             collection: None,
         };
         let dirs = |_: &std::path::Path| vec![(trash.clone(), "/".into(), None)];
-        ANSWER_LOST_AT.set(Some(trash.join("files/b.jpg")));
-        LOOK_FAILS.set(Some((b.clone(), 0)));
+        let share = crate::support::test_support::SimulatedShare::over(&dir);
+        // The rename out of the trash is done and its answer lost, and the look at the file's
+        // name then fails.
+        let in_trash = trash.join("files/b.jpg");
+        share.loses_answers_from(&in_trash, libc::EIO);
+        share.fails_after_step(&in_trash, &[&b], libc::EIO);
         let mut note = |step: crate::files::trash::Restoring| log.note(step);
         let (back, error) = crate::files::trash::restore_noting(&trash_move, dirs, &mut note);
-        ANSWER_LOST_AT.set(None);
-        LOOK_FAILS.set(None);
+        drop(share);
         assert!(back == [a.clone()] && error.is_some());
         super::remove_once_written(log.into_log(&back));
         crate::files::file_io::wait_for_queued_writes();
@@ -5298,7 +5301,6 @@ mod tests {
     /// Undo's memory, which a quit lost.
     #[test]
     fn an_undo_from_the_trash_that_cannot_tell_keeps_its_log() {
-        use crate::files::file_io::{ANSWER_LOST_AT, LOOK_FAILS};
         let dir = std::env::temp_dir().join(format!(
             "glimt-test-undo-trash-cannot-tell-{}",
             std::process::id()
@@ -5328,12 +5330,12 @@ mod tests {
             collection: None,
         };
         let dirs = |_: &std::path::Path| vec![(trash.clone(), "/".into(), None)];
-        ANSWER_LOST_AT.set(Some(in_trash.clone()));
-        LOOK_FAILS.set(Some((a.clone(), 0)));
+        let share = crate::support::test_support::SimulatedShare::over(&dir);
+        share.loses_answers_from(&in_trash, libc::EIO);
+        share.fails_after_step(&in_trash, &[&a], libc::EIO);
         let mut note = |step: crate::files::trash::Restoring| log.note(step);
         let (back, error) = crate::files::trash::restore_noting(&trash_move, dirs, &mut note);
-        ANSWER_LOST_AT.set(None);
-        LOOK_FAILS.set(None);
+        drop(share);
         assert!(back.is_empty() && error.is_some());
         super::remove_once_written(log.into_log(&back));
         crate::files::file_io::wait_for_queued_writes();

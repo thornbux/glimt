@@ -483,7 +483,6 @@ mod tests {
     /// and the sidecar at the source, where a later file of that name would pick it up.
     #[test]
     fn a_file_goes_only_with_its_sidecars() {
-        use crate::files::file_io::{RENAME_WAYS_MISSING, UNLINK_FAILS};
         let dir = std::env::temp_dir().join(format!("glimt-test-split-{}", std::process::id()));
         let (from, to) = (dir.join("from"), dir.join("to"));
         for transfer in [super::Transfer::Copy, super::Transfer::Move] {
@@ -495,8 +494,12 @@ mod tests {
             // Adobe's sidecar, which follows second, is a socket, which cannot be read to
             // copy it. A move cannot take it either: its old name cannot be unlinked.
             let _socket = std::os::unix::net::UnixListener::bind(from.join("a.xmp")).unwrap();
-            RENAME_WAYS_MISSING.set(1);
-            UNLINK_FAILS.set(Some((from.join("a.xmp"), libc::EPERM)));
+            let share = crate::support::test_support::SimulatedShare::over(&dir);
+            share.cannot_rename_in_one_step();
+            // A Copy unlinks no old name.
+            if transfer == super::Transfer::Move {
+                share.unlink_fails(&from.join("a.xmp"), libc::EPERM);
+            }
             let job = super::Job::new(
                 "Moving",
                 1,
@@ -507,8 +510,7 @@ mod tests {
             let picked = crate::files::file_io::PickedFiles::new(paths.to_vec());
             let (_, picked) = picked.wait_for_fingerprints();
             let (errors, put) = super::put_files(&paths, (&picked, &to), (transfer, None), &job);
-            UNLINK_FAILS.set(None);
-            RENAME_WAYS_MISSING.set(0);
+            drop(share);
             assert!(put.is_empty(), "{transfer:?}");
             assert_eq!(errors.len(), 1, "{transfer:?}");
             assert!(errors[0].contains("stays where it was"), "{}", errors[0]);
@@ -528,12 +530,12 @@ mod tests {
         std::fs::write(to.join("a.cr2.xmp"), "own").unwrap();
         let _socket = std::os::unix::net::UnixListener::bind(to.join("a.xmp")).unwrap();
         let now = crate::files::file_io::fingerprint(&to.join("a.cr2")).unwrap();
-        RENAME_WAYS_MISSING.set(1);
-        UNLINK_FAILS.set(Some((to.join("a.xmp"), libc::EPERM)));
+        let share = crate::support::test_support::SimulatedShare::over(&dir);
+        share.cannot_rename_in_one_step();
+        share.unlink_fails(&to.join("a.xmp"), libc::EPERM);
         let (back, left, errors) =
             super::move_back(vec![(from.join("a.cr2"), to.join("a.cr2"), now)], None);
-        UNLINK_FAILS.set(None);
-        RENAME_WAYS_MISSING.set(0);
+        drop(share);
         assert!(back.is_empty() && left.len() == 1, "{errors:?}");
         assert!(errors[0].contains("stays where it was"), "{}", errors[0]);
         assert_eq!(
@@ -552,7 +554,6 @@ mod tests {
     /// follow, the photo went back without the stem's sidecar, which had gone with the second.
     #[test]
     fn a_raw_file_goes_only_with_its_own_sidecar() {
-        use crate::files::file_io::{RENAME_WAYS_MISSING, UNLINK_FAILS};
         let dir =
             std::env::temp_dir().join(format!("glimt-test-stem-split-{}", std::process::id()));
         let (from, to) = (dir.join("from"), dir.join("to"));
@@ -574,11 +575,12 @@ mod tests {
         let paths = [from.join("a.cr2"), from.join("a.nef")];
         let picked = crate::files::file_io::PickedFiles::new(paths.to_vec());
         let (_, picked) = picked.wait_for_fingerprints();
-        RENAME_WAYS_MISSING.set(1);
-        UNLINK_FAILS.set(Some((from.join("a.cr2.xmp"), libc::EPERM)));
+        let share = crate::support::test_support::SimulatedShare::over(&dir);
+        share.cannot_rename_in_one_step();
+        share.unlink_fails(&from.join("a.cr2.xmp"), libc::EPERM);
         let (errors, put) =
             super::put_files(&paths, (&picked, &to), (super::Transfer::Move, None), &job);
-        UNLINK_FAILS.set(None);
+        drop(share);
         assert_eq!(put, [(from.join("a.nef"), to.join("a.nef"))], "{errors:?}");
         assert!(errors[0].contains("stays where it was"), "{errors:?}");
         assert_eq!(std::fs::read_to_string(from.join("a.cr2")).unwrap(), "cr2");
@@ -592,10 +594,11 @@ mod tests {
             let now = crate::files::file_io::fingerprint(&to.join(n)).unwrap();
             (from.join(n), to.join(n), now)
         };
-        UNLINK_FAILS.set(Some((to.join("a.cr2.xmp"), libc::EPERM)));
+        let share = crate::support::test_support::SimulatedShare::over(&dir);
+        share.cannot_rename_in_one_step();
+        share.unlink_fails(&to.join("a.cr2.xmp"), libc::EPERM);
         let (back, left, errors) = super::move_back(vec![moved("a.cr2"), moved("a.nef")], None);
-        UNLINK_FAILS.set(None);
-        RENAME_WAYS_MISSING.set(0);
+        drop(share);
         assert_eq!(back, [(to.join("a.nef"), from.join("a.nef"))], "{errors:?}");
         assert_eq!(left.len(), 1, "{errors:?}");
         assert_eq!(left[0].1, to.join("a.cr2"));
@@ -686,7 +689,6 @@ mod tests {
     /// and a file that then could not go back stayed at the target without them.
     #[test]
     fn a_file_ends_with_every_sidecar_that_could_reach_it() {
-        use crate::files::file_io::{RENAME_WAYS_MISSING, UNLINK_FAILS};
         let dir = std::env::temp_dir().join(format!("glimt-test-way-back-{}", std::process::id()));
         let (from, to) = (dir.join("from"), dir.join("to"));
         let read = |p: &std::path::Path| std::fs::read_to_string(p).unwrap();
@@ -706,17 +708,20 @@ mod tests {
             }
             let photo = from.join("a.cr2");
             let moving = std::collections::HashSet::from([&photo]);
-            // Adobe's sidecar, once it followed, cannot be taken back.
-            RENAME_WAYS_MISSING.set(1);
-            UNLINK_FAILS.set(Some((to.join("a.xmp"), libc::EPERM)));
+            // Adobe's sidecar, once it followed, cannot be taken back, which only a file that
+            // goes back tries.
+            let share = crate::support::test_support::SimulatedShare::over(&dir);
+            share.cannot_rename_in_one_step();
+            if can_go_back {
+                share.unlink_fails(&to.join("a.xmp"), libc::EPERM);
+            }
             let result = super::follow_or_go_back(
                 (&photo, &to.join("a.cr2")),
                 super::PhotoPut::Moved,
                 &moving,
                 (&mut Default::default(), None, &mut PendingSync::new()),
             );
-            UNLINK_FAILS.set(None);
-            RENAME_WAYS_MISSING.set(0);
+            drop(share);
             let Err((file_is, told)) = result else {
                 panic!("every sidecar followed")
             };
@@ -747,7 +752,6 @@ mod tests {
     /// too, for the next file of that name.
     #[test]
     fn a_sidecar_that_may_have_moved_ends_beside_its_file() {
-        use crate::files::file_io::{RENAME_WAYS_MISSING, UNLINK_FAILS};
         let dir =
             std::env::temp_dir().join(format!("glimt-test-side-maybe-{}", std::process::id()));
         let (from, to) = (dir.join("from"), dir.join("to"));
@@ -762,16 +766,16 @@ mod tests {
             }
             let photo = from.join("a.jpg");
             let moving = std::collections::HashSet::from([&photo]);
-            RENAME_WAYS_MISSING.set(1);
-            UNLINK_FAILS.set(Some((from.join("a.jpg.xmp"), libc::EIO)));
+            let share = crate::support::test_support::SimulatedShare::over(&dir);
+            share.cannot_rename_in_one_step();
+            share.unlink_fails(&from.join("a.jpg.xmp"), libc::EIO);
             let result = super::follow_or_go_back(
                 (&photo, &to.join("a.jpg")),
                 super::PhotoPut::Moved,
                 &moving,
                 (&mut Default::default(), None, &mut PendingSync::new()),
             );
-            UNLINK_FAILS.set(None);
-            RENAME_WAYS_MISSING.set(0);
+            drop(share);
             let Err((file_is, told)) = result else {
                 panic!("the sidecar followed")
             };
@@ -798,7 +802,7 @@ mod tests {
     /// Risk: a sidecar's step after a lost answer undone by a power cut once the log is gone.
     #[test]
     fn a_sidecar_finished_beside_a_photo_that_went_back_is_synced() {
-        use crate::files::file_io::{RENAME_WAYS_MISSING, STEPS_AND_SYNCS, UNLINK_FAILS};
+        use crate::files::file_io::STEPS_AND_SYNCS;
         let dir =
             std::env::temp_dir().join(format!("glimt-test-side-back-sync-{}", std::process::id()));
         let (from, to) = (dir.join("from"), dir.join("to"));
@@ -813,13 +817,13 @@ mod tests {
         let writes = crate::files::file_ops::JobWrites::TheFiles;
         let job = super::Job::new("Moving", 1, writes, Vec::new());
         // The sidecar is linked at its new name, and the unlink of its old one loses its answer.
-        RENAME_WAYS_MISSING.set(1);
-        UNLINK_FAILS.set(Some((from.join("a.jpg.xmp"), libc::EIO)));
+        let share = crate::support::test_support::SimulatedShare::over(&dir);
+        share.cannot_rename_in_one_step();
+        share.unlink_fails(&from.join("a.jpg.xmp"), libc::EIO);
         STEPS_AND_SYNCS.take();
         let how = (super::Transfer::Move, None);
         let (errors, put) = super::put_files(&paths, (&picked, &to), how, &job);
-        UNLINK_FAILS.set(None);
-        RENAME_WAYS_MISSING.set(0);
+        drop(share);
         let steps = STEPS_AND_SYNCS.take();
         assert!(put.is_empty(), "{errors:?}");
         assert_eq!(
@@ -851,7 +855,6 @@ mod tests {
     /// Risk: a copy of one photo with another photo's pixels or keywords.
     #[test]
     fn copy_to_copies_only_the_photo_picked_with_its_own_sidecar() {
-        use crate::files::file_io::{AFTER_OPEN_TO_COPY, BEFORE_OPEN_TO_COPY};
         let dir =
             std::env::temp_dir().join(format!("glimt-test-copy-swapped-{}", std::process::id()));
         let (from, to) = (dir.join("from"), dir.join("to"));
@@ -881,14 +884,14 @@ mod tests {
                     std::fs::rename(names.join("swap"), names.join(b)).unwrap();
                 }
             };
+            let share = crate::support::test_support::SimulatedShare::over(&dir);
             match swapped_before_the_open {
-                true => BEFORE_OPEN_TO_COPY.set(Some(Box::new(swap))),
-                false => AFTER_OPEN_TO_COPY.set(Some(Box::new(swap))),
+                true => share.before_open_to_copy(&paths[0], swap),
+                false => share.after_open_to_copy(&paths[0], swap),
             }
             let how = (super::Transfer::Copy, None);
             let (errors, put) = super::put_files(&paths, (&picked, &to), how, &job);
-            BEFORE_OPEN_TO_COPY.set(None);
-            AFTER_OPEN_TO_COPY.set(None);
+            drop(share);
             let row = format!("{swapped_before_the_open}: {errors:?}");
             assert!(put.is_empty(), "{row}");
             let copied: Vec<_> = (std::fs::read_dir(&to).unwrap())
@@ -932,7 +935,6 @@ mod tests {
     /// answer, and the look at its new name failed.
     #[test]
     fn a_sidecar_in_doubt_is_told_at_either_name() {
-        use crate::files::file_io::ANSWER_LOST_AT;
         let dir =
             std::env::temp_dir().join(format!("glimt-test-side-doubt-{}", std::process::id()));
         let (from, to) = (dir.join("from"), dir.join("to"));
@@ -946,8 +948,8 @@ mod tests {
         let (side, at) = (from.join("a.jpg.xmp"), to.join("a.jpg.xmp"));
         let photo = from.join("a.jpg");
         let moving = std::collections::HashSet::from([&photo]);
-        ANSWER_LOST_AT.set(Some(side.clone()));
         let share = crate::support::test_support::SimulatedShare::over(&dir);
+        share.loses_answers_from(&side, libc::EIO);
         share.fails_after_step(&side, &[&at], libc::EIO);
         let result = super::follow_or_go_back(
             (&photo, &to.join("a.jpg")),
@@ -955,7 +957,6 @@ mod tests {
             &moving,
             (&mut Default::default(), None, &mut PendingSync::new()),
         );
-        ANSWER_LOST_AT.set(None);
         drop(share);
         let Err((file_is, told)) = result else {
             panic!("the sidecar followed")
@@ -973,7 +974,6 @@ mod tests {
     /// name would take it. Before, it was left there without a word.
     #[test]
     fn a_sidecar_left_behind_is_told() {
-        use crate::files::file_io::{RENAME_WAYS_MISSING, UNLINK_FAILS};
         let dir =
             std::env::temp_dir().join(format!("glimt-test-left-behind-{}", std::process::id()));
         let (from, to) = (dir.join("from"), dir.join("to"));
@@ -982,16 +982,16 @@ mod tests {
         std::fs::write(to.join("a.jpg"), "photo").unwrap();
         std::fs::write(from.join("a.jpg.xmp"), "keywords").unwrap();
         let photo = from.join("a.jpg");
-        RENAME_WAYS_MISSING.set(1);
-        UNLINK_FAILS.set(Some((from.join("a.jpg.xmp"), libc::EPERM)));
+        let share = crate::support::test_support::SimulatedShare::over(&dir);
+        share.cannot_rename_in_one_step();
+        share.unlink_fails(&from.join("a.jpg.xmp"), libc::EPERM);
         let result = super::follow_or_go_back(
             (&photo, &to.join("a.jpg")),
             super::PhotoPut::Moved,
             &std::collections::HashSet::from([&photo]),
             (&mut Default::default(), None, &mut PendingSync::new()),
         );
-        UNLINK_FAILS.set(None);
-        RENAME_WAYS_MISSING.set(0);
+        drop(share);
         let Err((super::FileIs::AtNewName, told)) = &result else {
             panic!("{result:?}")
         };
@@ -1042,7 +1042,6 @@ mod tests {
     /// to a name where nothing may be, and the log went with the job.
     #[test]
     fn a_move_whose_way_back_cannot_tell_keeps_its_log() {
-        use crate::files::file_io::{ANSWER_LOST_AT, LOOK_FAILS};
         let dir = contract_folder("move-back-cannot-tell");
         let (from, to, logs) = (dir.join("from"), dir.join("to"), dir.join("logs"));
         std::fs::create_dir_all(&from).unwrap();
@@ -1053,8 +1052,9 @@ mod tests {
         std::fs::write(to.join("a.jpg.xmp"), "other").unwrap();
         let mut log = super::journal::start_move_log(&logs).unwrap();
         log.note(&photo, &moved);
-        ANSWER_LOST_AT.set(Some(moved.clone()));
-        LOOK_FAILS.set(Some((photo.clone(), 0)));
+        let share = crate::support::test_support::SimulatedShare::over(&dir);
+        share.loses_answers_from(&moved, libc::EIO);
+        share.fails(&photo, libc::EIO);
         let result = super::follow_or_go_back(
             (&photo, &moved),
             super::PhotoPut::Moved,
@@ -1065,8 +1065,7 @@ mod tests {
                 &mut PendingSync::new(),
             ),
         );
-        LOOK_FAILS.set(None);
-        ANSWER_LOST_AT.set(None);
+        drop(share);
         assert!(
             matches!(result, Err((super::FileIs::Back, _))),
             "{result:?}"
@@ -1087,7 +1086,6 @@ mod tests {
     /// sure answer and went with the job, and the marks stayed at the old name for good.
     #[test]
     fn a_put_back_that_may_have_been_done_keeps_its_log() {
-        use crate::files::file_io::{LOOK_NOT_FOUND_AT, ON_A_SHARE_IN_A_TEST};
         let dir = contract_folder("put-back-on-a-share");
         let (from, to, logs) = (dir.join("from"), dir.join("to"), dir.join("logs"));
         std::fs::create_dir_all(&from).unwrap();
@@ -1099,8 +1097,9 @@ mod tests {
         let mut log = super::journal::start_move_log(&logs).unwrap();
         log.note(&photo, &moved);
         std::fs::rename(&photo, &moved).unwrap();
-        ON_A_SHARE_IN_A_TEST.set(Some(to.clone()));
-        LOOK_NOT_FOUND_AT.set(Some(moved.clone()));
+        let share = crate::support::test_support::SimulatedShare::over(&dir);
+        share.mounts_nfs_at(&to);
+        share.fails(&moved, libc::ENOENT);
         let result = super::follow_or_go_back(
             (&photo, &moved),
             super::PhotoPut::Moved,
@@ -1111,8 +1110,7 @@ mod tests {
                 &mut PendingSync::new(),
             ),
         );
-        LOOK_NOT_FOUND_AT.set(None);
-        ON_A_SHARE_IN_A_TEST.set(None);
+        drop(share);
         assert!(
             matches!(result, Err((super::FileIs::Back, _))),
             "{result:?}"
@@ -1135,7 +1133,6 @@ mod tests {
     /// counted at its old name, where its marks would have followed it, or its Undo was lost.
     #[test]
     fn a_failed_look_keeps_the_undo_of_a_move() {
-        use crate::files::file_io::{LOOK_FAILS, RENAME_WAYS_MISSING, UNLINK_FAILS};
         let dir = std::env::temp_dir().join(format!("glimt-test-undo-look-{}", std::process::id()));
         let (from, to) = (dir.join("from"), dir.join("to"));
         let _ = std::fs::remove_dir_all(&dir);
@@ -1152,15 +1149,15 @@ mod tests {
         };
         // a.cr2 alone, and then with another RAW file of its stem, which takes the stem's sidecar.
         for pairs in [vec![moved("a.cr2")], vec![moved("a.cr2"), moved("a.nef")]] {
-            RENAME_WAYS_MISSING.set(1);
-            UNLINK_FAILS.set(Some((to.join("a.cr2.xmp"), libc::EPERM)));
-            // The look before the move back answers, and the one after it does not.
-            LOOK_FAILS.set(Some((to.join("a.cr2"), 1)));
+            let share = crate::support::test_support::SimulatedShare::over(&dir);
+            share.cannot_rename_in_one_step();
+            share.unlink_fails(&to.join("a.cr2.xmp"), libc::EPERM);
+            // The look before the move back answers, and the one after the file went back to
+            // its sidecars does not.
+            share.fails_after_step(&from.join("a.cr2"), &[&to.join("a.cr2")], libc::EIO);
             let at_move = pairs[0].2;
             let (back, left, errors) = super::move_back(pairs, None);
-            LOOK_FAILS.set(None);
-            UNLINK_FAILS.set(None);
-            RENAME_WAYS_MISSING.set(0);
+            drop(share);
             assert!(
                 back.iter().all(|(now, _)| *now != to.join("a.cr2")),
                 "{errors:?}"
@@ -1327,9 +1324,7 @@ mod tests {
     /// or another failure is told, once the transfer plan and its carrying-out take over.
     #[test]
     fn each_failed_step_ends_the_photo_and_its_sidecar_as_before() {
-        use crate::files::file_io::{
-            AFTER_OPEN_TO_COPY, MOVES_CROSS_DEVICES, RENAME_WAYS_MISSING, UNLINK_FAILS,
-        };
+        use crate::support::test_support::SimulatedShare;
         use std::path::Path;
         use std::sync::atomic::Ordering;
         #[derive(Clone, Copy, Debug, PartialEq)]
@@ -1339,8 +1334,9 @@ mod tests {
             Undo,
         }
         // A fault made after the pick, in the folder `source` the photo leaves, the folder
-        // `target` it goes to, or through the test hooks, which may stop the job.
-        type Fault = fn(&Path, &Path, &std::sync::Arc<super::Job>);
+        // `target` it goes to, or through the rules of the share over both and the test hooks,
+        // which may stop the job.
+        type Fault = fn(&Path, &Path, &std::sync::Arc<super::Job>, &Share);
         // What the source and the target hold after it, how the photo is counted (`put` or
         // `stays` by a Move or Copy; `back`, `left` to be undone again or `dropped` by an Undo),
         // and words of the first error told.
@@ -1350,16 +1346,31 @@ mod tests {
             &'static str,
             &'static str,
         );
-        fn unlink_fails(name: PathBuf, errno: i32) {
-            RENAME_WAYS_MISSING.set(1);
-            UNLINK_FAILS.set(Some((name, errno)));
+        // The share over the test's folder, for the way the photo goes. A Copy unlinks no old
+        // name and moves nothing, so it gets no rule for either.
+        struct Share(SimulatedShare, Way);
+        impl Share {
+            fn unlink_fails(&self, name: PathBuf, errno: i32) {
+                self.0.cannot_rename_in_one_step();
+                if self.1 != Way::Copy {
+                    self.0.unlink_fails(&name, errno);
+                }
+            }
+            fn moves_cross_devices(&self) {
+                if self.1 != Way::Copy {
+                    self.0.moves_cross_devices();
+                }
+            }
+            fn after_open_to_copy(&self, name: PathBuf, work: impl FnOnce() + Send + 'static) {
+                self.0.after_open_to_copy(&name, work);
+            }
         }
         const PHOTO: &[&str] = &["a.jpg.xmp=own", "a.jpg=photo"];
         const NONE: &[&str] = &[];
         let rows: [(&str, Fault, [Ended; 3]); 10] = [
             (
                 "the photo replaced after its pick",
-                |source, _, _| std::fs::write(source.join("a.jpg"), "other photo").unwrap(),
+                |source, _, _, _| std::fs::write(source.join("a.jpg"), "other photo").unwrap(),
                 [
                     (
                         &["a.jpg.xmp=own", "a.jpg=other photo"],
@@ -1383,7 +1394,7 @@ mod tests {
             ),
             (
                 "the new name taken",
-                |_, target, _| std::fs::write(target.join("a.jpg"), "taken").unwrap(),
+                |_, target, _, _| std::fs::write(target.join("a.jpg"), "taken").unwrap(),
                 [
                     (PHOTO, &["a.jpg=taken"], "stays", "already exists"),
                     (PHOTO, &["a.jpg=taken"], "stays", "already exists"),
@@ -1392,7 +1403,7 @@ mod tests {
             ),
             (
                 "a sidecar at the new name",
-                |_, target, _| std::fs::write(target.join("a.jpg.xmp"), "taken").unwrap(),
+                |_, target, _, _| std::fs::write(target.join("a.jpg.xmp"), "taken").unwrap(),
                 [
                     (PHOTO, &["a.jpg.xmp=taken"], "stays", "already exists"),
                     (PHOTO, &["a.jpg.xmp=taken"], "stays", "already exists"),
@@ -1401,7 +1412,7 @@ mod tests {
             ),
             (
                 "the photo's step refused",
-                |source, _, _| unlink_fails(source.join("a.jpg"), libc::EPERM),
+                |source, _, _, share| share.unlink_fails(source.join("a.jpg"), libc::EPERM),
                 [
                     (PHOTO, NONE, "stays", "not permitted"),
                     (PHOTO, PHOTO, "put", ""),
@@ -1410,7 +1421,7 @@ mod tests {
             ),
             (
                 "the photo's step done with its answer lost",
-                |source, _, _| unlink_fails(source.join("a.jpg"), libc::EIO),
+                |source, _, _, share| share.unlink_fails(source.join("a.jpg"), libc::EIO),
                 [
                     (PHOTO, &["a.jpg=photo"], "stays", "under both names"),
                     (PHOTO, PHOTO, "put", ""),
@@ -1419,7 +1430,7 @@ mod tests {
             ),
             (
                 "the sidecar's step refused, so it is copied",
-                |source, _, _| unlink_fails(source.join("a.jpg.xmp"), libc::EPERM),
+                |source, _, _, share| share.unlink_fails(source.join("a.jpg.xmp"), libc::EPERM),
                 [
                     (&["a.jpg.xmp=own"], PHOTO, "put", "still at its old name"),
                     (PHOTO, PHOTO, "put", ""),
@@ -1428,7 +1439,7 @@ mod tests {
             ),
             (
                 "the sidecar's step done with its answer lost",
-                |source, _, _| unlink_fails(source.join("a.jpg.xmp"), libc::EIO),
+                |source, _, _, share| share.unlink_fails(source.join("a.jpg.xmp"), libc::EIO),
                 [
                     (PHOTO, NONE, "stays", "with its sidecar"),
                     (PHOTO, PHOTO, "put", ""),
@@ -1437,11 +1448,11 @@ mod tests {
             ),
             (
                 "a sidecar that can be neither moved nor copied",
-                |source, _, _| {
+                |source, _, _, share| {
                     let side = source.join("a.jpg.xmp");
                     std::fs::remove_file(&side).unwrap();
                     drop(std::os::unix::net::UnixListener::bind(&side).unwrap());
-                    unlink_fails(side, libc::EPERM);
+                    share.unlink_fails(side, libc::EPERM);
                 },
                 [
                     (
@@ -1466,11 +1477,11 @@ mod tests {
             ),
             (
                 "a sidecar that is a link and cannot move",
-                |source, _, _| {
+                |source, _, _, share| {
                     let side = source.join("a.jpg.xmp");
                     std::fs::remove_file(&side).unwrap();
                     std::os::unix::fs::symlink("elsewhere.xmp", &side).unwrap();
-                    unlink_fails(side, libc::EPERM);
+                    share.unlink_fails(side, libc::EPERM);
                 },
                 [
                     (&["a.jpg.xmp@"], &["a.jpg=photo"], "put", "is a link"),
@@ -1481,11 +1492,11 @@ mod tests {
             // The Undo has no Stop, and goes on.
             (
                 "a Stop while the photo is copied to another disk",
-                |_, _, job| {
-                    MOVES_CROSS_DEVICES.set(true);
+                |source, _, job, share| {
+                    share.moves_cross_devices();
                     let job = std::sync::Arc::clone(job);
                     let stop = move || job.stop_requested.store(true, Ordering::Relaxed);
-                    AFTER_OPEN_TO_COPY.set(Some(Box::new(stop)));
+                    share.after_open_to_copy(source.join("a.jpg"), stop);
                 },
                 [
                     (PHOTO, NONE, "stays", ""),
@@ -1523,7 +1534,8 @@ mod tests {
                 let picked = crate::files::file_io::PickedFiles::new(vec![photo.clone()]);
                 let (_, picked) = picked.wait_for_fingerprints();
                 let at_move = crate::files::file_io::fingerprint(&photo).unwrap();
-                fault(source, target, &job);
+                let share = Share(SimulatedShare::over(&dir), way);
+                fault(source, target, &job, &share);
                 let (errors, counted_as) = match way {
                     Way::Undo => {
                         let moved = (put_at.clone(), photo.clone(), at_move);
@@ -1552,10 +1564,7 @@ mod tests {
                         (errors, counted_as)
                     }
                 };
-                RENAME_WAYS_MISSING.set(0);
-                UNLINK_FAILS.set(None);
-                MOVES_CROSS_DEVICES.set(false);
-                drop(AFTER_OPEN_TO_COPY.take());
+                drop(share);
                 let is_told = match told {
                     "" => errors.is_empty(),
                     words => errors.first().is_some_and(|e| e.contains(words)),
@@ -1580,28 +1589,27 @@ mod tests {
     fn where_the_photo_and_its_sidecar_end_after_the_sidecar_failed() {
         use super::FileIs::{AtNewName, Back};
         use super::Transfer::{Copy, Move};
-        use crate::files::file_io::{
-            LOOK_NOT_FOUND_AT, ON_A_SHARE_IN_A_TEST, RENAME_WAYS_MISSING, UNLINK_FAILS,
-        };
+        use crate::support::test_support::SimulatedShare;
         use std::path::Path;
-        // A fault made in the photo's old folder `from` or its new one `to`.
-        type Fault = fn(&Path, &Path);
+        // A fault made in the photo's old folder `from` or its new one `to`, by the files or by
+        // the rules of the share over both.
+        type Fault = fn(&Path, &Path, &SimulatedShare);
         // The sidecar's new name is taken, or its move is done and the answer lost.
         let sidecar_name_taken: Fault =
-            |_, to| std::fs::write(to.join("a.jpg.xmp"), "other").unwrap();
-        let lost: Fault = |from, _| {
-            RENAME_WAYS_MISSING.set(1);
-            UNLINK_FAILS.set(Some((from.join("a.jpg.xmp"), libc::EIO)));
+            |_, to, _| std::fs::write(to.join("a.jpg.xmp"), "other").unwrap();
+        let lost: Fault = |from, _, share| {
+            share.cannot_rename_in_one_step();
+            share.unlink_fails(&from.join("a.jpg.xmp"), libc::EIO);
         };
         // The way back goes; the old name is taken (a Move) or the original is gone (a Copy); or
         // the look before it answers NotFound on a share, which may have moved the photo.
-        let goes: Fault = |_, _| {};
+        let goes: Fault = |_, _, _| {};
         let old_name_taken: Fault =
-            |from, _| std::fs::write(from.join("a.jpg"), "another").unwrap();
-        let original_gone: Fault = |from, _| std::fs::remove_file(from.join("a.jpg")).unwrap();
-        let in_doubt: Fault = |_, to| {
-            ON_A_SHARE_IN_A_TEST.set(Some(to.to_owned()));
-            LOOK_NOT_FOUND_AT.set(Some(to.join("a.jpg")));
+            |from, _, _| std::fs::write(from.join("a.jpg"), "another").unwrap();
+        let original_gone: Fault = |from, _, _| std::fs::remove_file(from.join("a.jpg")).unwrap();
+        let in_doubt: Fault = |_, to, share| {
+            share.mounts_nfs_at(to);
+            share.fails(&to.join("a.jpg"), libc::ENOENT);
         };
         type Row<'a> = (
             super::Transfer,
@@ -1711,8 +1719,9 @@ mod tests {
             if transfer == Copy {
                 std::fs::write(from.join("a.jpg"), "photo").unwrap();
             }
-            fails(&from, &to);
-            way_back(&from, &to);
+            let share = SimulatedShare::over(&dir);
+            fails(&from, &to, &share);
+            way_back(&from, &to, &share);
             let photo = from.join("a.jpg");
             let moving = match transfer {
                 Move => std::collections::HashSet::from([&photo]),
@@ -1730,10 +1739,7 @@ mod tests {
                 &moving,
                 (&mut Default::default(), None, &mut PendingSync::new()),
             );
-            RENAME_WAYS_MISSING.set(0);
-            UNLINK_FAILS.set(None);
-            LOOK_NOT_FOUND_AT.set(None);
-            ON_A_SHARE_IN_A_TEST.set(None);
+            drop(share);
             let ended = (contents_of(&from), contents_of(&to));
             let is_as_before = result.as_ref().is_err_and(|(is, said)| {
                 *is == file_is
@@ -1757,7 +1763,6 @@ mod tests {
     /// the job, and the file's marks stayed at its old name for good.
     #[test]
     fn a_move_that_cannot_tell_keeps_its_log_for_the_next_start() {
-        use crate::files::file_io::{ANSWER_LOST_AT, LOOK_FAILS};
         let dir = contract_folder("move-cannot-tell");
         let (to, logs, a) = (dir.join("sub"), dir.join("logs"), dir.join("a.png"));
         let job = super::Job::new(
@@ -1769,16 +1774,16 @@ mod tests {
         let mut log = super::journal::start_move_log(&logs).unwrap();
         let picked = crate::files::file_io::PickedFiles::new(vec![a.clone()]);
         let (_, picked) = picked.wait_for_fingerprints();
-        ANSWER_LOST_AT.set(Some(a.clone()));
-        LOOK_FAILS.set(Some((to.join("a.png"), 0)));
+        let share = crate::support::test_support::SimulatedShare::over(&dir);
+        share.loses_answers_from(&a, libc::EIO);
+        share.fails_after_step(&a, &[&to.join("a.png")], libc::EIO);
         let (errors, put) = super::put_files(
             std::slice::from_ref(&a),
             (&picked, &to),
             (super::Transfer::Move, Some(&mut log)),
             &job,
         );
-        ANSWER_LOST_AT.set(None);
-        LOOK_FAILS.set(None);
+        drop(share);
         assert!(put.is_empty() && errors.len() == 1, "{errors:?}");
         log.remove_once_followed();
         crate::files::file_io::wait_for_queued_writes();

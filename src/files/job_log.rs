@@ -1402,19 +1402,22 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("glimt-test-job-race-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
-        let held = std::rc::Rc::new(std::cell::RefCell::new(None));
+        use crate::support::threads::lock_even_if_poisoned;
+        let held = std::sync::Arc::new(std::sync::Mutex::new(None));
         let in_hook = (dir.clone(), held.clone());
-        crate::files::file_io::BEFORE_NEW_FILE_IS_LOCKED.set(Some(Box::new(move |_| {
+        let share = crate::support::test_support::SimulatedShare::over(&dir);
+        share.before_new_file_is_locked(move |_| {
             let (dir, held) = in_hook;
             let files: Vec<std::fs::File> = (std::fs::read_dir(&dir).unwrap().flatten())
                 .filter(|e| e.file_type().unwrap().is_file())
                 .filter_map(|e| super::read_job_log(&e.path()).ok().map(|(file, _)| file))
                 .collect();
             assert!(super::logs_left_by_a_kill(&super::JobsFolder::in_a_test(&dir)).is_empty());
-            *held.borrow_mut() = Some(files);
-        })));
+            *lock_even_if_poisoned(&held) = Some(files);
+        });
         let log = super::JobLog::start(&dir, "rename", &[]);
-        let held = held.borrow_mut().take().expect("the hook ran");
+        drop(share);
+        let held = lock_even_if_poisoned(&held).take().expect("the hook ran");
         let log = log.unwrap();
         assert!(held.is_empty(), "the start locked {} new log", held.len());
         assert_eq!(log.path().parent(), Some(dir.as_path()));
@@ -1435,17 +1438,16 @@ mod tests {
     /// logs and its hidden name unlinked, and every start told that it could not be removed.
     #[test]
     fn a_start_on_a_share_without_rename_flags_tells_nothing() {
-        use crate::files::file_io::{BEFORE_NEW_FILE_IS_LOCKED, RENAME_WAYS_MISSING, UNLINK_FAILS};
         let dir = std::env::temp_dir().join(format!("glimt-test-job-nfs-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
-        RENAME_WAYS_MISSING.set(1);
-        BEFORE_NEW_FILE_IS_LOCKED.set(Some(Box::new(|made| {
-            UNLINK_FAILS.set(Some((made.to_path_buf(), libc::EBUSY)));
-        })));
+        let share = crate::support::test_support::SimulatedShare::over(&dir);
+        share.cannot_rename_in_one_step();
+        share.unlinks_of_every_name_fail(libc::EBUSY);
         let log = super::JobLog::start(&dir, "rename", &[]);
-        RENAME_WAYS_MISSING.set(0);
-        UNLINK_FAILS.set(None);
+        // The start renames its log in one plain rename, so it reaches neither rule.
+        assert_eq!(share.take_rules_not_reached(), 2, "the log was linked");
+        drop(share);
         let log = log.unwrap();
         assert_eq!(crate::files::file_io::take_save_error(), None);
         let names: Vec<_> = (std::fs::read_dir(&dir).unwrap().flatten())

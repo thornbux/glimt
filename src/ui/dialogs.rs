@@ -1911,7 +1911,7 @@ mod tests {
     #[test]
     fn the_chooser_opens_while_a_picked_file_cannot_be_looked_at() {
         use super::{CHOOSER_PICKS, Pick};
-        use crate::files::file_io::{FINGERPRINT_STALLS, PickedFiles};
+        use crate::files::file_io::PickedFiles;
         use crate::support::test_support::run_background_until;
         use crate::support::threads::lock_even_if_poisoned;
         let dir =
@@ -1924,14 +1924,15 @@ mod tests {
         }
         let (mut app, ctx) = app_on(&dir);
         *lock_even_if_poisoned(&CHOOSER_PICKS) = Some(dir.join("sub"));
-        *lock_even_if_poisoned(&FINGERPRINT_STALLS) = Some(a.clone());
+        let share = crate::support::test_support::SimulatedShare::over(&dir);
+        share.stalls_the_pick_of(&a);
         let picked = PickedFiles::new(vec![a.clone(), b.clone()]);
         app.pick(&ctx, Pick::MoveTo(picked));
         let answered =
             run_background_until(&mut app, &ctx, |app| app.dialogs.file_dialog.is_none());
         assert!(answered, "the chooser's answer never came");
         let done = run_background_until(&mut app, &ctx, |app| !app.working());
-        *lock_even_if_poisoned(&FINGERPRINT_STALLS) = None;
+        drop(share);
         assert!(done);
         assert!(a.exists() && b.exists());
         let told = app.notice.text().unwrap_or_default().to_owned();

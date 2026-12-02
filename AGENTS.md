@@ -344,7 +344,7 @@ holds only its `mod` lines, and a new module goes into the folder of what it doe
 | `src/files/journal.rs` | Rename Many's steps on disk, put right at the next start after a crash, a Move's log, by which the marks and collections follow the files moved before a kill, and a delete's log, by which the marks of the files deleted before a kill are forgotten |
 | `src/support.rs` | **The support/ folder:** what the rest is built on |
 | `src/support/test_hooks.rs` | The release tests' hook (feature `test-hooks`): where a widget was drawn (`noted`) |
-| `src/support/test_support.rs` | What tests start from: `app_on`, `contract_folder`, `broken`, `SimulatedShare` |
+| `src/support/test_support.rs` | What tests start from: `app_on`, `contract_folder`, `broken`, and `SimulatedShare`, whose rules answer file_io's raw calls before the disk and after it |
 | `src/support/threads.rs` | Threads: how many for each kind of work, `Receiving`, `AnswerSender`, `catch_panic` |
 | `src/support/format.rs` | Text for the user: sizes, counts, times, templates |
 | `src/support/lang.rs` | The languages: the `.po` files, `tr`/`tf!`, the plural rules |
@@ -1119,11 +1119,19 @@ without a window: `crate::support::test_support::app_on(dir)` makes an `App` on
 such a test, in the tests of the module the fix is in, not in main.rs
 (`source_rules::tests_sit_beside_their_code`).
 
-A share that drops for a moment is played in a unit test by
-`crate::support::test_support::SimulatedShare::over(dir)`, whose rules file_io takes before the
-disk's answer, from every thread: a look that fails, from now on or once a step was done (a copy
-closed among them), and a count of the looks made. A rule that failed no look fails the test when
-the share is dropped.
+A share that drops for a moment, or whose file system lacks a way to rename, is played in a unit
+test by `crate::support::test_support::SimulatedShare::over(dir)`. Its rules say what the share
+answers to file_io's raw calls on the names in its folder, before the disk's answer or after it,
+from every thread: a look that fails, from now on or once a step was done (a copy closed among
+them); a step that is done and whose answer is lost; an unlink or a replace's rename that fails;
+a rename that cannot be made in one step or by a link; a move that crosses to another disk; a
+folder sync that fails; a folder counted as an NFS mount; a look at a file picked that gives no
+answer; and a moment in which another program acts, right before or after a copy opens its file
+or before a new file is locked. The test names each error number itself, and the share counts
+the looks made. A rule that no call reached fails the test when the
+share is dropped. A test whose rule guards a way the code must not take says so with
+`take_rules_not_reached`. A record of what was done (`STEPS_AND_SYNCS`, `FOLDERS_SYNCED`) is no
+rule, and stays a hook of file_io's own thread.
 
 A fix in the window code that a unit test cannot reach (painting, keys, clicks) gets a check in
 `tools/release-tests/tests.sh`. The check does the steps with keys, `--remote` and clicks by
