@@ -4,7 +4,7 @@
 #[cfg(feature = "video")]
 use crate::files::external::is_video;
 use crate::files::file_io::{FileFingerprint, PickedFiles, Transfer};
-use crate::files::file_ops::{FilesMoved, OperationReport};
+use crate::files::file_ops::{FilesMoved, Names, OperationReport};
 use crate::images::decode;
 use crate::images::save;
 use crate::images::save::{CopyAs, Format};
@@ -232,7 +232,8 @@ impl crate::App {
         let Some(path) = picked.paths().first().cloned() else {
             return;
         };
-        self.run_in_background(ctx, vec![path.clone(), to.clone()], move || {
+        let written = vec![path.clone(), to.clone()];
+        self.run_in_background(ctx, written, Names::Kept, move || {
             let (_, picked) = picked.wait_for_fingerprints();
             let saved = picked
                 .still_the_one_picked(&path)

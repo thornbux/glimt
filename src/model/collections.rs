@@ -4,7 +4,7 @@
 
 use crate::files::config::fits_on_a_line;
 use crate::files::file_io::IfMissing;
-use crate::files::file_ops::{HeldBackFiles, Waits};
+use crate::files::file_ops::{HeldBackFiles, Names, Waits};
 use crate::files::journal::{EntriesFollowed, RenamesDone};
 use crate::model::listing::real_dir;
 use crate::model::selection::Targets;
@@ -359,7 +359,8 @@ impl crate::App {
         list: PickedListName,
     ) {
         use crate::support::threads::Told;
-        self.run_in_background(ctx, vec![list.path().to_path_buf()], move || {
+        let list_file = vec![list.path().to_path_buf()];
+        self.run_in_background(ctx, list_file, Names::Kept, move || {
             use std::io::Write;
             let file = list.path();
             let name = escaped_name(file);
@@ -408,7 +409,7 @@ impl crate::App {
             return;
         };
         let shown = self.folder.collection() == Some(file.as_path());
-        if !self.run_in_background(ctx, vec![file.clone()], move || {
+        if !self.run_in_background(ctx, vec![file.clone()], Names::Kept, move || {
             let name = escaped_name(file.file_stem().unwrap_or_default());
             let (_, picked) = picked.wait_for_fingerprints();
             let trashed = picked
@@ -448,9 +449,11 @@ impl crate::App {
     /// line. The files are held back while the add runs, so that every other file operation on
     /// them is refused meanwhile (`EntriesFreeToChange`): an entry written after their names
     /// have followed would name another photo. The add itself is refused only by a job log of
-    /// them and by a running Move, delete, rename, Rename Many or Undo of a rename of them
-    /// (`Waits::ForTheirNames`), not by a Copy, a sidecar write, another add or a list being
-    /// read, nor by the Undo of a Move or a folder renamed or trashed (`are_their_names_free`).
+    /// them and by running work that moves, renames, deletes or creates their names
+    /// (`Waits::ForTheirNames`): a Move, delete, rename, Rename Many, Export Frames, an Undo of a
+    /// rename, a Move or a Move to Trash, a folder above them renamed or trashed, or the finish
+    /// or put-back of a Rename Many cut short. A Copy, a sidecar write, another add or a list
+    /// being read does not refuse it.
     pub(crate) fn add_to_collection(
         &mut self,
         ctx: &egui::Context,
@@ -467,7 +470,7 @@ impl crate::App {
             paths,
             _held_while_added: Some(held),
         };
-        self.run_in_background(ctx, Vec::new(), move || {
+        self.run_in_background(ctx, Vec::new(), Names::Kept, move || {
             // Only a new collection is made. One the menu listed may have been renamed or
             // trashed in another window since, and is then not made again under its old name.
             let (file, if_missing) = match added_to {
@@ -1461,7 +1464,7 @@ mod tests {
     /// An add waits only for what moves the names of its files (R3-1). It is taken while the
     /// list is not yet checked, while keywords are written to other files, while a Copy of its
     /// files runs and while another add of them runs, which 0.115's first hold refused, and it is
-    /// refused while a Move of them runs.
+    /// refused while a Move of them runs, and while work that is not a job moves their names.
     #[test]
     fn an_add_waits_only_for_what_moves_its_files() {
         use crate::files::file_ops::JobWrites;
@@ -1517,6 +1520,31 @@ mod tests {
                 .is_some_and(|t| t.contains("Still working"))
         );
         drop(moving);
+        // Work that moves names and is not a job refuses it too (R5-1): the finish of a Rename
+        // Many cut short can swap names, and an entry written after would name the other photo.
+        app.notice.clear();
+        let (go, wait) = std::sync::mpsc::channel::<()>();
+        let moves_names = crate::files::file_ops::Names::Moved;
+        assert!(
+            app.run_in_background(&ctx, vec![a.clone()], moves_names, move || {
+                let _ = wait.recv();
+                None
+            })
+        );
+        let targets = app.targets().unwrap();
+        app.add_to_collection(&ctx, targets, super::CollectionAddedTo::Saved(file.clone()));
+        assert!(
+            app.notice
+                .text()
+                .is_some_and(|t| t.contains("Still working"))
+        );
+        go.send(()).unwrap();
+        assert!(run_background_until(&mut app, &ctx, |app| !app.working()));
+        let targets = app.targets().unwrap();
+        app.add_to_collection(&ctx, targets, super::CollectionAddedTo::Saved(file.clone()));
+        assert!(run_background_until(&mut app, &ctx, |_| {
+            super::load(&file).is_ok_and(|entries| entries == std::slice::from_ref(&a))
+        }));
         std::fs::remove_dir_all(dir).unwrap();
     }
 

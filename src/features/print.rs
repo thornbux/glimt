@@ -4,6 +4,7 @@
 //! images on a page make a contact sheet, as in Geeqie.
 
 use crate::files::config::Config;
+use crate::files::file_ops::Names;
 use crate::images::decode::catch_panic_as_error;
 use crate::model::listing::ReadsFirst;
 use crate::model::selection::Targets;
@@ -473,7 +474,7 @@ impl crate::App {
     pub(crate) fn print(&mut self, ctx: &egui::Context, job: PrintJob, to: PrintTo) {
         // It counts as writing, as a PDF half made would be lost, its temporary file left beside
         // the one chosen.
-        self.run_in_background(ctx, Vec::new(), move || {
+        self.run_in_background(ctx, Vec::new(), Names::Kept, move || {
             // Looked up here, as an added format's folder is read for it, and a home folder on
             // a share that stopped answering would hold the window.
             if to.is_an_image() {

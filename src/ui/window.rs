@@ -1440,7 +1440,8 @@ mod tests {
         ctx: &eframe::egui::Context,
     ) -> std::sync::mpsc::Sender<()> {
         let (go, wait) = std::sync::mpsc::channel::<()>();
-        assert!(app.run_in_background(ctx, Vec::new(), move || {
+        let kept = crate::files::file_ops::Names::Kept;
+        assert!(app.run_in_background(ctx, Vec::new(), kept, move || {
             let _ = wait.recv();
             let failure = "Could not crop the image: test";
             Some(crate::support::threads::Told::FailedWrite(failure.into()))

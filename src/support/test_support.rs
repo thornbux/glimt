@@ -2593,7 +2593,8 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let (mut app, ctx) = super::app_on(&dir);
         let (go, wait) = std::sync::mpsc::channel::<()>();
-        assert!(app.run_in_background(&ctx, Vec::new(), move || {
+        let kept = crate::files::file_ops::Names::Kept;
+        assert!(app.run_in_background(&ctx, Vec::new(), kept, move || {
             wait.recv().unwrap();
             Some(crate::support::threads::Told::Notice(
                 "told at the end".into(),
