@@ -299,6 +299,36 @@ impl std::fmt::Display for Rgb {
     }
 }
 
+/// The path of a file or folder of Glimt's own, which `file_io::remove_own` takes. Its field is
+/// private, so only this module makes one, in the functions that name Glimt's own files and
+/// folders (`state_path`, `recent_path`, `saved_lists_dir`, `saved_list_file` and
+/// `old_marks_file`). So no other module can give a file of the user's, or a job log, to be
+/// removed as one of Glimt's own.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct OwnPath(PathBuf);
+
+impl OwnPath {
+    /// Returns `path` as a file of Glimt's own in a test.
+    #[cfg(all(test, feature = "marks"))]
+    pub(crate) fn in_a_test(path: &Path) -> OwnPath {
+        OwnPath(path.to_path_buf())
+    }
+}
+
+impl std::ops::Deref for OwnPath {
+    type Target = Path;
+
+    fn deref(&self) -> &Path {
+        &self.0
+    }
+}
+
+impl AsRef<Path> for OwnPath {
+    fn as_ref(&self) -> &Path {
+        &self.0
+    }
+}
+
 config! {
     preload: usize = DEFAULT_PRELOAD,
     /// Seconds between images in a slideshow.
@@ -794,14 +824,34 @@ pub fn sort_folders_changed(
 
 /// `$XDG_STATE_HOME/glimt/state`, otherwise `~/.local/state/glimt/state`.
 /// State (such as the last folder) is not configuration, and belongs here according to XDG.
-pub fn state_path() -> Option<PathBuf> {
-    xdg_file("XDG_STATE_HOME", ".local/state", "state")
+pub fn state_path() -> Option<OwnPath> {
+    xdg_file("XDG_STATE_HOME", ".local/state", "state").map(OwnPath)
 }
 
 /// `$XDG_STATE_HOME/glimt/recent`, File → Open Recent's folders and collections, newest first,
 /// one on each line. The windows share it.
-pub fn recent_path() -> Option<PathBuf> {
-    xdg_file("XDG_STATE_HOME", ".local/state", "recent")
+pub fn recent_path() -> Option<OwnPath> {
+    xdg_file("XDG_STATE_HOME", ".local/state", "recent").map(OwnPath)
+}
+
+/// Returns `$XDG_CACHE_HOME/glimt/lists`, the folder of the saved lists, or `None` when there
+/// is no cache folder.
+pub(crate) fn saved_lists_dir() -> Option<OwnPath> {
+    xdg_file("XDG_CACHE_HOME", ".cache", "lists").map(OwnPath)
+}
+
+/// Returns the file of the saved list whose key has the hash `hash`, named by the hash in hex in
+/// the folder of the saved lists (`saved_lists_dir`), or `None` when there is no cache folder.
+pub(crate) fn saved_list_file(hash: &[u8; 16]) -> Option<OwnPath> {
+    let name: String = hash.iter().map(|b| format!("{b:02x}")).collect();
+    Some(OwnPath(saved_lists_dir()?.0.join(name)))
+}
+
+/// Returns where Glimt 0.95 and older kept the marks file, `$XDG_STATE_HOME/glimt/marks`, the
+/// folder for state that can be made again, which marks cannot.
+#[cfg(feature = "marks")]
+pub(crate) fn old_marks_file() -> Option<OwnPath> {
+    xdg_file("XDG_STATE_HOME", ".local/state", "marks").map(OwnPath)
 }
 
 /// Returns `$XDG_STATE_HOME/glimt/sharing`, which holds what File → Copy for Sharing left out
@@ -2108,12 +2158,12 @@ mod tests {
             shown(super::keyword_tree_path()),
             shown(super::sort_folders_path()),
             shown(crate::ui::theme::own_themes_dir()),
-            shown(super::state_path()),
-            shown(super::recent_path()),
+            shown(super::state_path().map(|p| p.to_path_buf())),
+            shown(super::recent_path().map(|p| p.to_path_buf())),
             shown(super::sharing_path()),
             shown(crate::model::collections::collections_dir()),
             shown(crate::files::job_log::jobs_dir().map(|jobs| jobs.to_path_buf())),
-            shown(crate::model::saved_list::saved_lists_dir()),
+            shown(super::saved_lists_dir().map(|p| p.to_path_buf())),
         ];
         #[cfg(feature = "marks")]
         files.push(shown(crate::metadata::marks::marks_file()));
@@ -2147,7 +2197,7 @@ mod tests {
             super::config_path(),
             super::keyword_tree_path(),
             super::sort_folders_path(),
-            super::recent_path(),
+            super::recent_path().map(|p| p.to_path_buf()),
             super::sharing_path(),
             collection,
         ];

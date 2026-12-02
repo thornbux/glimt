@@ -1422,7 +1422,7 @@ const ALLOWED_RAW_CALLS: &[(&str, &str, &str)] = &[
     ("files/file_io.rs", "remove_shared", "as edit_shared"),
     (
         "files/file_io.rs",
-        "remove_own",
+        "remove_own_path",
         "the one way Glimt's own files are removed",
     ),
     (

@@ -7,7 +7,7 @@
 
 use std::ffi::OsString;
 use std::os::unix::ffi::OsStringExt;
-use std::path::{Component, Path, PathBuf};
+use std::path::{Component, Path};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use crate::model::listing::{Rows, Sort, SortKey, Types};
@@ -77,10 +77,8 @@ impl ListKey {
 
     /// Returns the file that holds the saved list of this key, named by the MD5 of the key in
     /// hexadecimal, or `None` when there is no cache folder.
-    pub(crate) fn file(&self) -> Option<PathBuf> {
-        let hash = crate::images::thumbs::md5(&self.text);
-        let name: String = hash.iter().map(|b| format!("{b:02x}")).collect();
-        Some(saved_lists_dir()?.join(name))
+    pub(crate) fn file(&self) -> Option<crate::files::config::OwnPath> {
+        crate::files::config::saved_list_file(&crate::images::thumbs::md5(&self.text))
     }
 
     /// Returns whether `name`, read from a saved list, can be a row of a listing of this key: a
@@ -237,18 +235,12 @@ impl crate::App {
     }
 }
 
-/// Returns `$XDG_CACHE_HOME/glimt/lists`, the folder of the saved lists, or `None` when there
-/// is no cache folder.
-pub(crate) fn saved_lists_dir() -> Option<PathBuf> {
-    crate::files::config::xdg_file("XDG_CACHE_HOME", ".cache", "lists")
-}
-
 /// Removes every saved list, in the thread that writes Glimt's own files, after the saves
 /// queued there before. A save of a listing that began before is not written
 /// (`SaveTicket`). A folder that cannot be removed is told.
 pub(crate) fn clear_saved_lists() {
     TIMES_CLEARED.fetch_add(1, Ordering::SeqCst);
-    let Some(dir) = saved_lists_dir() else {
+    let Some(dir) = crate::files::config::saved_lists_dir() else {
         return;
     };
     crate::files::file_io::write_later(move || {
@@ -645,7 +637,7 @@ mod tests {
             files[0],
             "the same key"
         );
-        let dir = super::saved_lists_dir().unwrap();
-        assert!(files.iter().all(|f| f.parent() == Some(dir.as_path())));
+        let dir = crate::files::config::saved_lists_dir().unwrap();
+        assert!(files.iter().all(|f| f.parent() == Some(&*dir)));
     }
 }

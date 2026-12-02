@@ -3,7 +3,7 @@
 //! lines. They follow files that Glimt copies, moves and renames, and go with those it deletes;
 //! files renamed or moved outside Glimt lose them.
 
-use crate::files::config::fits_on_a_line;
+use crate::files::config::{OwnPath, fits_on_a_line, old_marks_file};
 use crate::files::file_io::{Checked, ListedFile, Transfer};
 use crate::files::journal::MarksAtNewNames;
 use crate::files::trash::ForgottenMarks;
@@ -535,17 +535,10 @@ pub(crate) fn marks_file() -> Option<PathBuf> {
         return Some(file);
     }
     match MARKS_IN_OLD_FOLDER.load(std::sync::atomic::Ordering::Relaxed) {
-        true => old_marks_file(),
+        true => old_marks_file().map(|old| old.to_path_buf()),
         false => crate::files::config::xdg_dir("XDG_DATA_HOME", ".local/share", "glimt")
             .map(|d| d.join("marks")),
     }
-}
-
-/// Returns where Glimt 0.95 and older kept the marks file, `$XDG_STATE_HOME/glimt/marks`, the
-/// folder for state that can be made again, which marks cannot.
-fn old_marks_file() -> Option<PathBuf> {
-    crate::files::config::xdg_dir("XDG_STATE_HOME", ".local/state", "glimt")
-        .map(|d| d.join("marks"))
 }
 
 /// Moves the marks file of Glimt 0.95 and older to its place now (`move_marks_file`). It waits
@@ -571,7 +564,7 @@ pub fn move_old_marks_file() -> Option<crate::support::format::ShownText> {
 /// disk before the old file is removed (`copy_never_over`), so the marks are never lost. When
 /// both are there, the new one is used and the old one is left as it is, unless both hold the same
 /// marks. A move that failed is told, and the old file is used where it is.
-fn move_marks_file(old: &Path, new: &Path) -> MarksMove {
+fn move_marks_file(old: &OwnPath, new: &Path) -> MarksMove {
     move_marks_file_by(old, new, |file| {
         let m = crate::files::file_io::look_through(file)
             .metadata()
@@ -583,7 +576,7 @@ fn move_marks_file(old: &Path, new: &Path) -> MarksMove {
 /// `move_marks_file`, which tells two files apart by `identity`, the look at a file that
 /// returns what tells it from every other, or why the look failed.
 fn move_marks_file_by(
-    old: &Path,
+    old: &OwnPath,
     new: &Path,
     identity: impl Fn(&Path) -> Result<crate::images::save::DiskIdentity, ShownText>,
 ) -> MarksMove {
@@ -595,7 +588,7 @@ fn move_marks_file_by(
     let failed = |e: &dyn crate::support::format::Shown| {
         crate::files::file_io::save_failed(crate::tf!(
             "Could not move the marks file {from} to {to}: {e}. The marks are kept where they are.",
-            from = escaped_name(old),
+            from = escaped_name(&**old),
             to = escaped_name(new),
             e
         ));
@@ -621,7 +614,7 @@ fn move_marks_file_by(
         // backup copied back leaves them, are one file, and the old name becomes the link. It
         // goes only when both are surely two files: after a failed look they may be one file
         // through a linked folder, whose one name would go with every mark.
-        let read = crate::images::decode::read_limited;
+        let read = |file: &Path| crate::images::decode::read_limited(file);
         if read(old).is_ok_and(|marks| read(new).is_ok_and(|other| other == marks)) {
             return match identity(old).and_then(|a| Ok(a != identity(new)?)) {
                 Ok(true) => match crate::files::file_io::remove_own(old) {
@@ -710,7 +703,7 @@ fn old_file_left_beside(old: &Path, new: &Path) -> Option<ShownText> {
 /// there, and makes the move lasting: a rename on one disk, and to another a copy that is on
 /// disk with its name before the old file is removed. A failure leaves the file at `old`, or
 /// under both names.
-fn move_own_file(old: &Path, new: &Path) -> std::io::Result<()> {
+fn move_own_file(old: &OwnPath, new: &Path) -> std::io::Result<()> {
     use crate::files::file_io::{copy_never_over, remove_own, rename_never_over, sync_folder_of};
     #[cfg(test)]
     let renamed = match crate::files::file_io::MOVES_CROSS_DEVICES.get() {
@@ -1308,7 +1301,8 @@ mod tests {
         let dir =
             std::env::temp_dir().join(format!("glimt-test-marks-move-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
-        let (old, new) = (dir.join("state/marks"), dir.join("data/glimt/marks"));
+        let old = crate::files::config::OwnPath::in_a_test(&dir.join("state/marks"));
+        let new = dir.join("data/glimt/marks");
         std::fs::create_dir_all(old.parent().unwrap()).unwrap();
         let line = "1\t3\t/photos/a.jpg\n";
         // Only the old one, on one disk and to another.
@@ -1367,7 +1361,8 @@ mod tests {
         let dir =
             std::env::temp_dir().join(format!("glimt-test-marks-link-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
-        let (old, new) = (dir.join("state/marks"), dir.join("data/glimt/marks"));
+        let old = crate::files::config::OwnPath::in_a_test(&dir.join("state/marks"));
+        let new = dir.join("data/glimt/marks");
         std::fs::create_dir_all(old.parent().unwrap()).unwrap();
         std::fs::write(&old, "1\t3\t/photos/a.jpg\n2\t0\t/photos/b.jpg\n").unwrap();
         assert_eq!(move_marks_file(&old, &new), MarksMove::Done);
@@ -1406,7 +1401,9 @@ mod tests {
         let line = "1\t3\t/photos/a.jpg\n";
         let file = data.join("marks");
         std::fs::write(&file, line).unwrap();
-        for old in [file.clone(), dir.join("state/marks")] {
+        for old in [file.clone(), dir.join("state/marks")]
+            .map(|p| crate::files::config::OwnPath::in_a_test(&p))
+        {
             assert_eq!(move_marks_file(&old, &file), MarksMove::Done);
             assert_eq!(std::fs::read_to_string(&file).unwrap(), line);
         }
@@ -1422,7 +1419,8 @@ mod tests {
         let dir =
             std::env::temp_dir().join(format!("glimt-test-marks-both-same-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
-        let (old, new) = (dir.join("state/marks"), dir.join("data/glimt/marks"));
+        let old = crate::files::config::OwnPath::in_a_test(&dir.join("state/marks"));
+        let new = dir.join("data/glimt/marks");
         std::fs::create_dir_all(old.parent().unwrap()).unwrap();
         std::fs::create_dir_all(new.parent().unwrap()).unwrap();
         let line = "1\t3\t/photos/a.jpg\n";
@@ -1457,7 +1455,10 @@ mod tests {
         std::os::unix::fs::symlink(&data, dir.join("state")).unwrap();
         let file = data.join("marks");
         std::os::unix::fs::symlink("marks", &file).unwrap();
-        let (old, new) = (dir.join("state/marks"), file.clone());
+        let (old, new) = (
+            crate::files::config::OwnPath::in_a_test(&dir.join("state/marks")),
+            file.clone(),
+        );
         let (sender, receiver) = std::sync::mpsc::channel();
         crate::support::threads::spawn_in_a_test(move || {
             sender.send(super::move_marks_file(&old, &new)).unwrap()
@@ -1480,7 +1481,8 @@ mod tests {
         let dir =
             std::env::temp_dir().join(format!("glimt-test-marks-lock-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
-        let (old, new) = (dir.join("state/marks"), dir.join("data/glimt/marks"));
+        let old = crate::files::config::OwnPath::in_a_test(&dir.join("state/marks"));
+        let new = dir.join("data/glimt/marks");
         std::fs::create_dir_all(old.parent().unwrap()).unwrap();
         std::fs::create_dir_all(new.parent().unwrap()).unwrap();
         std::fs::write(&old, "2\t0\t/photos/b.jpg\n").unwrap();

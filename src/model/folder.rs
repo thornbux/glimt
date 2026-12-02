@@ -3079,7 +3079,7 @@ fn edit_recent(change: impl FnOnce(Vec<PathBuf>) -> Vec<PathBuf> + Send + 'stati
         if let Err(e) = crate::files::file_io::edit_shared(&file, changed) {
             crate::files::file_io::save_failed(tf!(
                 "Could not save {name}: {e}",
-                name = escaped_name(file),
+                name = escaped_name(&*file),
                 e
             ));
         }

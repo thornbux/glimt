@@ -5,7 +5,7 @@
 //! format's version, so that a later Glimt can add kinds of record, and an older one leaves a
 //! log of a higher version alone.
 
-use crate::files::file_io::{FileFingerprint, Look, TMP_PREFIX};
+use crate::files::file_io::{FileFingerprint, Look, TMP_PREFIX, remove_job_log};
 use crate::support::format::escaped_name;
 use std::fs::File;
 use std::io::Write;
@@ -375,11 +375,11 @@ pub(crate) struct CannotTell;
 /// and `Err(CannotTell)` when it is not.
 pub(crate) type AtStart<T> = Result<T, CannotTell>;
 
-/// The proof that a job log may be removed, which `remove_job_log` takes. Its field is private,
-/// so it is made only by `Sure::of`, from an answer that was sure: a start's look or write about
-/// the log's files (`AtStart`), a write of the log that it depends on, or the start of a job of
-/// this window, which tells its own failures. A log that a start read with `CannotTell` has
-/// none, and stays for a later start.
+/// The proof that a job log may be removed, which `file_io::remove_job_log` takes. Its field is
+/// private, so it is made only by `Sure::of`, from an answer that was sure: a start's look or
+/// write about the log's files (`AtStart`), a write of the log that it depends on, or the start
+/// of a job of this window, which tells its own failures. A log that a start read with
+/// `CannotTell` has none, and stays for a later start.
 pub(crate) struct Sure(());
 
 impl Sure {
@@ -429,10 +429,10 @@ impl AsRef<Path> for JobsFolder {
 }
 
 /// The path of a job log or a plan of Rename Many, or of a folder or a list of the logs of
-/// Glimt 0.92 and older, which `remove_job_log` takes. Its field is private, so only this module
-/// makes one: `JobLog::start`, for the log and the hidden folder that it makes, and the start's
-/// readers of the `JobsFolder` and of the old folders beside it, for what they find there. So no
-/// other module can give a file of the user's as a job log to be removed.
+/// Glimt 0.92 and older, which `file_io::remove_job_log` takes. Its field is private, so only
+/// this module makes one: `JobLog::start`, for the log and the hidden folder that it makes, and
+/// the start's readers of the `JobsFolder` and of the old folders beside it, for what they find
+/// there. So no other module can give a file of the user's as a job log to be removed.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct JobLogPath(PathBuf);
 
@@ -1075,16 +1075,6 @@ fn holds_an_old_log(folder: &Path) -> AtStart<bool> {
         }
     }
     Ok(false)
-}
-
-/// Removes the job log or plan at `path`, or a folder of the logs of Glimt 0.92 and older that
-/// holds none (`clear_old_log_folders`), the one way any of them is removed
-/// (`source_rules::job_logs_are_removed_in_one_place`). It takes the path as a `JobLogPath`,
-/// which only this module makes, so that no file of the user's goes as a log, and the proof
-/// `Sure`, which only a sure answer makes, so that no log goes after a look or a write that could
-/// not tell. A failure is told. Returns whether it is gone.
-pub(crate) fn remove_job_log(path: &JobLogPath, _: Sure) -> bool {
-    crate::files::file_io::remove_own_or_tell(path)
 }
 
 #[cfg(test)]

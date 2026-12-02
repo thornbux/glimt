@@ -330,7 +330,7 @@ holds only its `mod` lines, and a new module goes into the folder of what it doe
 | `src/metadata/xmp.rs` | XMP sidecars: keywords, comment, alt text, stars; sidecars that follow their files |
 | `src/metadata/xmp_packet.rs` | An XMP packet (`Packet`), whose bytes only its walk reads: the top-level properties, and the edits that take one out or add one |
 | `src/files.rs` | **The files/ folder:** how files change on disk |
-| `src/files/config.rs` | `Config` (the `config!` macro), the window state, the XDG paths |
+| `src/files/config.rs` | `Config` (the `config!` macro), the window state, the XDG paths, and the paths of Glimt's own files that may be removed (`OwnPath`) |
 | `src/files/backup.rs` | File → Back Up and `--back-up` |
 | `src/files/file_ops.rs` | File operations as jobs with progress and Stop (`Job`), and Undo |
 | `src/files/transfer_plan.rs` | What a Move, a Copy and the Undo of a Move decide for each photo and its sidecars, as pure functions without I/O: how each sidecar follows (`sidecar_step`), what is done after a sidecar could not follow (`after_failure`), which RAW files of a name stem leave (`Leaving`), and how a job counts and tells what became of a photo (`PhotoOutcome`) |
@@ -725,8 +725,9 @@ arm becomes a method.
     hands its caller for a name it made itself (`write_beside`'s temporary name).
     A file is deleted for good only with `file_io::remove_checked`. A name picked to save at
     carries the fingerprint of the file there, and is written with
-    `file_io::write_picked_name`. Glimt's own files are removed with `file_io::remove_own`, or
-    by a raw call whose `#[allow]` reason starts with "Glimt's own:", which a row of
+    `file_io::write_picked_name`. Glimt's own files are removed with `file_io::remove_own`,
+    which takes a `config::OwnPath` that only config.rs makes, in the functions that name those
+    files, or by a raw call whose `#[allow]` reason starts with "Glimt's own:", which a row of
     `source_rules::ALLOWED_RAW_CALLS` holds. The types hold this, and no source check reads
     it: each act takes a `Checked`, Rename Many takes the `PickedFingerprints`, and a file of
     the user's is replaced only through a form that is given what was read or asked about. A
@@ -734,7 +735,7 @@ arm becomes a method.
     right at the act, which any look then passes, file_io itself, which builds `Checked`, and
     the module of each token (xmp, the trash, journal, marks), which makes its own. A job log, a plan
     of Rename Many or a folder of the old logs found without one goes only through
-    `job_log::remove_job_log`, which takes its path as a `job_log::JobLogPath`, which only
+    `file_io::remove_job_log`, which takes its path as a `job_log::JobLogPath`, which only
     job_log makes (`JobLog::start`, and the start's readers of the `job_log::JobsFolder` that
     `jobs_dir` gives), so that no file of the user's goes as a log, and a `job_log::Sure` that
     only a sure answer (`job_log::AtStart`) makes, so a start that cannot tell keeps the log

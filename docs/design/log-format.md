@@ -233,7 +233,7 @@ A log no window holds locked was cut short. For each step, the start looks at th
   from it) is read as before. A Rename Many plan notes the folders it renames in too, and a
   name there that the start cannot tell about keeps the plan, with its files counted as left.
 - **Every answer a start gives about a path or a write** is `job_log::AtStart`: sure, or
-  `CannotTell`. A log is removed only by `job_log::remove_job_log`, which takes a `Sure` that
+  `CannotTell`. A log is removed only by `file_io::remove_job_log`, which takes a `Sure` that
   only a sure answer makes, so a log read with `CannotTell` always stays
   (`source_rules::job_logs_are_removed_in_one_place`).
 - **`tree`:** the marks and collection entries under the old path follow the new one, or are
@@ -380,7 +380,7 @@ folder that is not empty (section 11).
 
 - A folder that holds nothing, or only the folders of lists (`files/`, `collections/`,
   `aside/`, `kept/`) with nothing in them but the lists' lock file `.lock`, is removed, through
-  `job_log::remove_job_log` with the proof that the look was sure, as decision 3 says.
+  `file_io::remove_job_log` with the proof that the look was sure, as decision 3 says.
 - A folder that holds anything else (a log, a list a log left, a link where a folder of lists
   was) is left as it is, and the start tells once, in each window's start, that Glimt 0.94 puts
   it right. Nothing is followed through a link.

@@ -14,18 +14,18 @@
 //! stayed takes back its sidecars that the kill left in the trash, or put aside under a hidden
 //! name.
 
-use crate::files::file_io::same_file_by_opening;
 use crate::files::file_io::{
     Checked, FileFingerprint, StandsAlone, is_surely_dir, is_surely_gone, is_surely_there,
     may_have_been_done,
 };
+use crate::files::file_io::{remove_job_log, same_file_by_opening};
 use crate::files::job_decisions;
 use crate::files::job_decisions::{
     DeleteRecords, DeleteSorted, DiskNow, FolderDone, FolderNoted, FolderSeen, KeySeen,
     Observations, Seen, Tell, delete_records, folders_noted,
 };
 use crate::files::job_log::{
-    AtStart, CannotTell, Direction, JobLog, JobLogPath, JobsFolder, Record, Sure, remove_job_log,
+    AtStart, CannotTell, Direction, JobLog, JobLogPath, JobsFolder, Record, Sure,
 };
 use crate::images::save::same_file;
 use crate::support::format::escaped_name;

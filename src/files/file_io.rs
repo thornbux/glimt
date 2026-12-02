@@ -2983,7 +2983,7 @@ pub fn edit_shared<T>(
 /// A file the windows share removed under its lock, as `edit_shared` changes one: another
 /// window's change cannot land after it and bring back what was cleared. A failure is told,
 /// because the list cleared would come back at the next start.
-pub fn remove_shared(path: &Path) {
+pub fn remove_shared(path: &crate::files::config::OwnPath) {
     if !is_surely_there(path) {
         return;
     }
@@ -2992,11 +2992,21 @@ pub fn remove_shared(path: &Path) {
     remove_own_or_tell(path);
 }
 
-/// Removes `path`, a file or folder of Glimt's own: a Rename Many's plan, a Move's log, a state
-/// file, or the copy of one in a backup. A name that is gone already counts as removed. Its
-/// result is never dropped (`source_rules::write_results_are_not_dropped`), because a plan or a
-/// log left behind is acted on again at the next start.
-pub fn remove_own(path: &Path) -> std::io::Result<()> {
+/// Removes `path`, a file or folder of Glimt's own that config.rs names: the state file, the
+/// recent file, a saved list or their folder, or the marks file's old name. It takes the path as
+/// a `config::OwnPath`, which only config.rs makes, so that no file of the user's goes as one of
+/// Glimt's own, and no job log goes without its proof (`remove_job_log`). A name that is gone
+/// already counts as removed. Its result is never dropped
+/// (`source_rules::write_results_are_not_dropped`).
+pub fn remove_own(path: &crate::files::config::OwnPath) -> std::io::Result<()> {
+    remove_own_path(path)
+}
+
+/// Removes `path`, a file or folder of Glimt's own: one that config.rs names (`remove_own`), a
+/// job log with its proof (`remove_job_log`), or a file that file_io has just made itself
+/// (`open_if_unlocked`). It is private, so that no other module removes a path it names itself.
+/// A name that is gone already counts as removed.
+fn remove_own_path(path: &Path) -> std::io::Result<()> {
     #[allow(clippy::disallowed_methods)] // the one way Glimt's own files are removed
     let removed = match look_at(path).metadata() {
         // Glimt's own: a folder, such as the copy of a state folder in a backup.
@@ -3013,8 +3023,28 @@ pub fn remove_own(path: &Path) -> std::io::Result<()> {
 }
 
 /// `remove_own`, with a failure told through `save_failed`. Returns whether `path` is gone.
-pub fn remove_own_or_tell(path: &Path) -> bool {
-    let Err(e) = remove_own(path) else {
+pub fn remove_own_or_tell(path: &crate::files::config::OwnPath) -> bool {
+    told_unless_removed(path, remove_own(path))
+}
+
+/// Removes the job log or plan at `log`, or a folder of the logs of Glimt 0.92 and older that
+/// holds none (`job_log::clear_old_log_folders`), the one way any of them is removed
+/// (`source_rules::job_logs_are_removed_in_one_place`). It takes the path as a
+/// `job_log::JobLogPath`, which only job_log makes, so that no file of the user's goes as a log,
+/// and the proof `job_log::Sure`, which only a sure answer makes, so that no log goes after a
+/// look or a write that could not tell. A plan or a log left behind is acted on again at the
+/// next start, so a failure is told. Returns whether it is gone.
+pub(crate) fn remove_job_log(
+    log: &crate::files::job_log::JobLogPath,
+    _: crate::files::job_log::Sure,
+) -> bool {
+    told_unless_removed(log, remove_own_path(log))
+}
+
+/// Tells the failure of the removal of `path`, Glimt's own, through `save_failed`, when
+/// `removed` holds one. Returns whether `path` is gone.
+fn told_unless_removed(path: &Path, removed: std::io::Result<()>) -> bool {
+    let Err(e) = removed else {
         return true;
     };
     save_failed(crate::tf!(
@@ -3299,7 +3329,7 @@ pub fn open_if_unlocked(path: &Path, opening: Opening) -> std::io::Result<std::f
             Err(std::fs::TryLockError::WouldBlock) if tries < 10 => tries += 1,
             Err(e) => {
                 let e = std::io::Error::from(e);
-                if is_new && let Err(left) = remove_own(path) {
+                if is_new && let Err(left) = remove_own_path(path) {
                     return Err(std::io::Error::other(format!("{e}, and {left}")));
                 }
                 return Err(e);
