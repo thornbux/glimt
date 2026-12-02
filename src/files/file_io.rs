@@ -2640,11 +2640,11 @@ pub(crate) fn put_file_back(from: &Path, at: Checked<'_>, was: Transfer) -> Resu
             .sync_folder_of(from)
             .map_err(|e| StepError::new(e, to, from));
     }
-    // The original that is not there is told as text, of no kind that `found_nothing` reads,
-    // as the copy at `to` is still there.
+    // The original that is not there is told as the other steps tell it, in the user's
+    // language, and of no kind that `found_nothing` reads, as the copy at `to` is still there.
     if !is_surely_there(from) {
-        let not_there = std::io::Error::from(std::io::ErrorKind::NotFound);
-        return Err(StepError::new(std::io::Error::other(not_there), to, from));
+        let not_there = std::io::Error::other(gone_meanwhile());
+        return Err(StepError::new(not_there, to, from));
     }
     // A copy just made, whose original is still there.
     remove_checked(at).map_err(|e| StepError::new(e, to, from))
@@ -5682,7 +5682,9 @@ mod tests {
 
     /// A copy that is not taken back because its original is not there is no step that found
     /// nothing, as the copy is still at its name. Before, the refusal was a NotFound of its
-    /// own, which `found_nothing` read as nothing at the copy's name.
+    /// own, which `found_nothing` read as nothing at the copy's name. Its reason is told as the
+    /// other steps tell a file gone meanwhile, in the user's language. Before, it was the
+    /// standard library's untranslated "entity not found".
     #[test]
     fn a_copy_kept_for_want_of_its_original_did_not_find_nothing() {
         let dir = std::env::temp_dir().join(format!("glimt-test-copy-kept-{}", std::process::id()));
@@ -5693,6 +5695,8 @@ mod tests {
             super::put_file_back(&from, super::Checked::in_a_test(&to), super::Transfer::Copy)
                 .unwrap_err();
         assert!(!kept.found_nothing());
+        let told = std::io::Error::from(kept).to_string();
+        assert_eq!(told, super::gone_meanwhile().to_string());
         assert!(super::is_surely_there(&to));
         std::fs::remove_dir_all(dir).unwrap();
     }
