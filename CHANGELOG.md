@@ -26,6 +26,20 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- After a power cut during a Move, the Undo of a Move, a delete for good or a Move to Trash, the
+  next start makes the marks and stars follow the files that were moved, and forgets those of the
+  files deleted, as after a crash or `kill -9`. Each job's log now holds the steps of its files on
+  disk before they go: a Move writes them 1,024 files at a time, and a delete up to 100.
+  Before, these lines were not synced, and a power cut could keep a file at its new name, or
+  deleted, while it lost the file's line. The marks then stayed at the old name, where the next
+  file of that name showed them, and after a Move to Trash the sidecar of a photo that stayed
+  could stay in the trash.
+- A Copy stopped by a crash, `kill -9` or a power cut no longer leaves the copy of a photo
+  without the copies of its sidecars. The copy now takes its name only after the copies of its
+  sidecars have theirs. A stop in between leaves the copies of the sidecars beside the name the
+  photo's copy was to take, with that copy whole under a hidden `.glimt-tmp-` name in the same
+  folder. A copy taken back because a sidecar could not be copied is removed after the copies of
+  its sidecars, and no look at its name decides that any more.
 - On Wayland, a text field with the keyboard focus (the folder field, the search, Preferences,
   the info panel's keywords and comment, a rename) no longer makes the window draw itself again at
   the screen's refresh rate for as long as the field has the focus (egui 0.38).
