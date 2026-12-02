@@ -1930,22 +1930,80 @@ mod tests {
         }
     }
 
+    /// Returns whether `stop` at the moment `at` of a Move's `moments` on `disk` is a power cut
+    /// that may keep a step of the Move while it loses the line of the Move's log about it,
+    /// which is not synced. That is one that keeps every change of names or those up to a
+    /// moment after the last sync, and one that keeps those up to the last sync when that sync
+    /// made a step lasting: after the end of the job, whose last sync of its folders made the
+    /// renames lasting, and at any moment on another disk, where each copy's folder is synced
+    /// before the file goes. The file's marks would stay at its old name (F2 of the kill
+    /// simulation in 0.115, which waits for the maintainer's fix).
+    fn keeps_a_rename_without_its_line(
+        stop: &crate::support::test_support::Stop,
+        (at, moments): (usize, usize),
+        disk: crate::support::test_support::CaseDisk,
+    ) -> bool {
+        use crate::support::test_support::{CaseDisk, KeptNames, Stop};
+        match stop {
+            Stop::PowerCut(KeptNames::All | KeptNames::UpToAMoment(_), _) => true,
+            Stop::PowerCut(KeptNames::UpToTheLastSync, _) => {
+                at > moments || disk == CaseDisk::AnotherDisk
+            }
+            Stop::PowerCut(KeptNames::SyncedInEachFolder, _) | Stop::Kill => false,
+        }
+    }
+
     /// Returns the ways a Move and its Undo are stopped at the moment `at` of their `moments`:
-    /// each of `EVERY_STOP` but a power cut that keeps a rename while it loses the line of the
-    /// Move's log about it, which is not synced. That is one that keeps every change of names,
-    /// and, after the end of the job, whose last sync of its folders made the renames lasting,
-    /// one that keeps those up to the last sync. The file's marks would stay at its old name (F2
-    /// of the kill simulation in 0.115, which waits for the maintainer's fix).
+    /// each of `EVERY_STOP` but a power cut that may keep a rename without its line (F2,
+    /// `keeps_a_rename_without_its_line`).
     fn stops_of_a_move(at: usize, moments: usize) -> Vec<crate::support::test_support::Stop> {
-        use crate::support::test_support::{EVERY_STOP, KeptNames, Stop};
-        let keeps_a_rename_without_its_line = |stop: &Stop| match stop {
-            Stop::PowerCut(KeptNames::All, _) => true,
-            Stop::PowerCut(KeptNames::UpToTheLastSync, _) => at > moments,
-            _ => false,
-        };
-        (EVERY_STOP.into_iter())
-            .filter(|stop| !keeps_a_rename_without_its_line(stop))
+        (crate::support::test_support::EVERY_STOP.into_iter())
+            .filter(|stop| {
+                // The fixed cases are on disks where a Move syncs no folder before its end.
+                let local = crate::support::test_support::CaseDisk::Local;
+                !keeps_a_rename_without_its_line(stop, (at, moments), local)
+            })
             .collect()
+    }
+
+    /// Returns which job the case of `seed` of a property test does: a Move, a Copy or the Undo
+    /// of a Move.
+    fn transfer_of(seed: u64) -> crate::support::test_support::CaseJob {
+        use crate::support::test_support::CaseJob;
+        [CaseJob::Move, CaseJob::Copy, CaseJob::UndoOfAMove][(seed % 3) as usize]
+    }
+
+    /// Returns the moment that a property test picks for the case of `seed`, whose job passes
+    /// through `moments` moments, and how the job is stopped there: a kill, or a power cut that
+    /// leaves the bytes of the job's log that were synced and those after them up to a length it
+    /// picks, with the changes of names synced in each folder, up to the last sync, or up to a
+    /// moment it picks. A Move and its Undo leave out a power cut that may keep a rename without
+    /// its line (F2, `keeps_a_rename_without_its_line`).
+    fn random_stop_of_a_transfer(
+        seed: u64,
+        moments: usize,
+    ) -> Option<(usize, crate::support::test_support::Stop)> {
+        use crate::support::test_support::{Case, CaseJob, KeptBytes, KeptNames, Seeded, Stop};
+        // Other numbers than those that made the case.
+        let mut random = Seeded::new(seed.wrapping_mul(0x2545_f491_4f6c_dd1d));
+        let at = 1 + random.below(moments + 1);
+        let bytes = KeptBytes::UpToALength(random.number() as u64);
+        let names = [
+            KeptNames::SyncedInEachFolder,
+            KeptNames::UpToTheLastSync,
+            KeptNames::UpToAMoment(random.number() as u64),
+        ];
+        let stops =
+            std::iter::once(Stop::Kill).chain(names.map(|names| Stop::PowerCut(names, bytes)));
+        let stops: Vec<Stop> = (stops.filter(|stop| match transfer_of(seed) {
+            CaseJob::Copy => true,
+            job => {
+                let disk = Case::generated(std::path::Path::new(""), seed, job).disk;
+                !keeps_a_rename_without_its_line(stop, (at, moments), disk)
+            }
+        }))
+        .collect();
+        Some((at, stops[random.below(stops.len())]))
     }
 
     /// A Move of photos with their sidecars, killed, and cut off by a power cut, at each moment
@@ -2009,5 +2067,28 @@ mod tests {
         };
         let every_stop = |_, _| crate::support::test_support::EVERY_STOP.to_vec();
         killed.at_every_moment(&[0], &every_stop);
+    }
+
+    /// Property: folders of photos made from a seed (`Case::generated`), with and without their
+    /// own sidecars, RAW files of one name stem or two with JPEGs beside them and Adobe's
+    /// sidecars, and other files at names they would take, Moved, Copied, or Moved back by an
+    /// Undo, on a disk that renames in one step, by a link and an unlink, or onto another disk.
+    /// Each job is killed, or cut off by a power cut, at a moment its seed picks, and then the
+    /// next start puts it right. A failure names its seed, which GLIMT_FUZZ=1 GLIMT_FUZZ_SEED=S
+    /// runs again alone.
+    /// Risk: a kill or a power cut between two steps of a Move, a Copy or an Undo of a Move, in a
+    /// folder and on a disk that no fixed test has, loses a photo or a sidecar, parts them, or
+    /// leaves a photo's marks at another name than its own once the next start has followed it.
+    #[test]
+    fn transfers_of_random_folders_stopped_at_random_moments_are_put_right() {
+        use crate::support::test_support::{Case, KilledJob};
+        let case = |dir: &std::path::Path, seed: u64| Case::generated(dir, seed, transfer_of(seed));
+        let killed = KilledJob {
+            name: "transfers",
+            case: &case,
+            job: &transfer_job,
+            start: &|case, _| start_after_a_transfer(case),
+        };
+        killed.at_random_moments(128, &random_stop_of_a_transfer);
     }
 }

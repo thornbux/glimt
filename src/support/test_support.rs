@@ -9,7 +9,8 @@
 //! folder, whose answers file_io takes before the disk's and after them (`simulated_share_before`,
 //! `simulated_share_after`). `KilledJob` runs a job of a `Case` in a child process that the share
 //! kills at a moment of the job, does what the next start does, and checks what must hold after
-//! it (`assert_put_right`).
+//! it (`assert_put_right`). `Seeded` gives the numbers of a seed, for `broken` and for the cases
+//! of a property test (`Case::generated`, `case_seeds`).
 
 use crate::support::threads::lock_even_if_poisoned;
 
@@ -633,6 +634,9 @@ impl MomentsNoted {
         match kept {
             KeptNames::All => at(cut),
             KeptNames::UpToTheLastSync => at(last_sync),
+            KeptNames::UpToAMoment(pick) => {
+                at(last_sync + (pick % (cut - last_sync + 1) as u64) as usize)
+            }
             KeptNames::SyncedInEachFolder => self.names_synced_in_each_folder(),
         }
     }
@@ -661,6 +665,9 @@ impl MomentsNoted {
         let synced = synced.min(all.len());
         let length = match bytes {
             KeptBytes::Synced => synced,
+            KeptBytes::UpToALength(pick) => {
+                synced + (pick % (all.len() - synced + 1) as u64) as usize
+            }
         };
         all[..length].to_vec()
     }
@@ -931,6 +938,86 @@ impl Case {
             .collect()
     }
 
+    /// Returns the case that `seed` makes in the folder `dir` for `job`, as a property test
+    /// takes it. It has one to five photos, of names and extensions in either case, each with
+    /// Glimt's own sidecar or not, among them RAW files of one name stem or two (`IMG_1.CR2`,
+    /// `img_1.NEF`) with Adobe's sidecar of their stem or not, and JPEGs beside them. A random
+    /// choice of the photos is picked, in a random order. A Move, a Copy and the Undo of a Move
+    /// find other files at some of the names they would take, and the photos of a Rename Many get
+    /// names of their own, take each other's or the next one's, or one that another photo has.
+    /// The disk is local, or one that renames by a link and an unlink, and for a Move or its Undo
+    /// another disk too. Each photo and other file has marks of its own.
+    pub(crate) fn generated(dir: &std::path::Path, seed: u64, job: CaseJob) -> Case {
+        let mut random = Seeded::new(seed);
+        let disks = [
+            CaseDisk::Local,
+            CaseDisk::NoRenameInOneStep,
+            CaseDisk::AnotherDisk,
+        ];
+        let disks = match job {
+            CaseJob::Move | CaseJob::UndoOfAMove => &disks[..],
+            CaseJob::Copy | CaseJob::RenameMany => &disks[..2],
+        };
+        let disk = disks[random.below(disks.len())];
+        let (there, other) = match job {
+            CaseJob::UndoOfAMove => (dir.join("to"), dir.join("from")),
+            CaseJob::RenameMany => (dir.join("photos"), dir.join("photos")),
+            CaseJob::Move | CaseJob::Copy => (dir.join("from"), dir.join("to")),
+        };
+        let mut files = generated_photos(&mut random, &there);
+        let photos: Vec<std::path::PathBuf> = (files.iter())
+            .filter(|file| file.is == CaseFileIs::Photo)
+            .map(|file| file.path.clone())
+            .collect();
+        let mut picked = photos.clone();
+        // A random order: each place takes the photo of a place at or after it.
+        for k in 0..picked.len() {
+            let other = k + random.below(picked.len() - k);
+            picked.swap(k, other);
+        }
+        picked.truncate(1 + random.below(picked.len()));
+        if job != CaseJob::RenameMany {
+            for photo in &picked {
+                let own = crate::metadata::xmp::sidecar(photo);
+                let has_own = files.iter().any(|file| file.path == own);
+                let taken = match random.below(4) {
+                    0 => Some(other.join(photo.file_name().unwrap())),
+                    1 if has_own => Some(other.join(own.file_name().unwrap())),
+                    _ => None,
+                };
+                files.extend(taken.map(|path| CaseFile {
+                    path,
+                    is: CaseFileIs::Other,
+                    marks: (0, 0),
+                }));
+            }
+        }
+        for (k, file) in files.iter_mut().enumerate() {
+            if file.is != CaseFileIs::Photo && file.is != CaseFileIs::Other {
+                continue;
+            }
+            file.marks = ((k + 1) as u8, (k % 6) as u8);
+        }
+        let to = match job {
+            CaseJob::RenameMany => CaseTo::Names(new_names(&mut random, &picked, &photos)),
+            CaseJob::UndoOfAMove => CaseTo::Names(
+                picked
+                    .iter()
+                    .map(|p| other.join(p.file_name().unwrap()))
+                    .collect(),
+            ),
+            CaseJob::Move | CaseJob::Copy => CaseTo::Folder(other),
+        };
+        Case {
+            dir: dir.to_path_buf(),
+            files,
+            picked,
+            to,
+            job,
+            disk,
+        }
+    }
+
     /// Makes the folder of the case anew, with its files, the folder they go to and the folder
     /// of its logs.
     fn make(&self) {
@@ -995,6 +1082,8 @@ pub(crate) enum KeptNames {
     /// The changes up to the last sync of any folder, which on a disk with one journal (ext4,
     /// xfs) makes every change before it lasting, and none after it.
     UpToTheLastSync,
+    /// The changes up to a moment between the last sync and the kill, picked by this number.
+    UpToAMoment(u64),
     /// Only the changes each of whose folders was synced after it, as on a disk where a sync
     /// makes only its own folder lasting (`MomentsNoted::names_synced_in_each_folder`).
     SyncedInEachFolder,
@@ -1008,6 +1097,43 @@ pub(crate) enum KeptNames {
 pub(crate) enum KeptBytes {
     /// Only the bytes that were synced.
     Synced,
+    /// The bytes that were synced, and those after them up to a length picked by this number.
+    UpToALength(u64),
+}
+
+/// Numbers from a seed, for the cases of a property test (`Case::generated`) and the broken
+/// inputs of a parser's test (`broken`): a xorshift, which always gives the same numbers for a
+/// seed, so that a failure comes again.
+pub(crate) struct Seeded(u64);
+
+impl Seeded {
+    /// Returns the numbers of `seed`. A seed of 0, which a xorshift keeps at 0, gives those of
+    /// another seed.
+    pub(crate) fn new(seed: u64) -> Seeded {
+        Seeded(if seed == 0 {
+            0x9e37_79b9_7f4a_7c15
+        } else {
+            seed
+        })
+    }
+
+    /// Returns the next number.
+    pub(crate) fn number(&mut self) -> usize {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        self.0 as usize
+    }
+
+    /// Returns the next number below `n`, which is more than 0.
+    pub(crate) fn below(&mut self, n: usize) -> usize {
+        self.number() % n
+    }
+
+    /// Returns whether a chance of one in `n` came up.
+    pub(crate) fn one_in(&mut self, n: usize) -> bool {
+        self.below(n) == 0
+    }
 }
 
 /// How a test plays a job that the share over the folder of its case kills in a child process
@@ -1081,18 +1207,45 @@ impl KilledJob<'_> {
         moments
     }
 
+    /// Stops the job of the case of each seed of `case_seeds(cases)` once, in a child process,
+    /// at the moment and in the way that `pick` gives for the seed and the job's number of
+    /// moments, or not at all when it gives none. After the stop, it checks what must hold once
+    /// the next start has put things right (`killed_at`). In the child process, it does the job
+    /// alone (`is_done_in_a_child`).
+    pub(crate) fn at_random_moments(
+        &self,
+        cases: u64,
+        pick: &dyn Fn(u64, usize) -> Option<(usize, Stop)>,
+    ) {
+        if self.is_done_in_a_child() {
+            return;
+        }
+        for seed in case_seeds(cases) {
+            if let Some((at, stop)) = pick(seed, self.moments_of(seed)) {
+                let again = format!("; GLIMT_FUZZ=1 GLIMT_FUZZ_SEED={seed} runs it again");
+                self.stopped_at(seed, (at, stop), &again);
+            }
+        }
+    }
+
     /// Kills the job of the case of `seed` at its moment `at` in a child process
     /// (`run_killed_at`), or lets it end when it has fewer moments, and plays a power cut then
     /// when `stop` says so. Then plays the next start, and checks that every file and its marks
     /// were put right (`assert_put_right`), and that a second start finds nothing more to do and
     /// changes nothing.
     pub(crate) fn killed_at(&self, seed: u64, at: usize, stop: Stop) {
+        self.stopped_at(seed, (at, stop), "");
+    }
+
+    /// Stops the job of the case of `seed` as `killed_at` does, and adds `again` to what a
+    /// failure tells, how to run the case again.
+    fn stopped_at(&self, seed: u64, (at, stop): (usize, Stop), again: &str) {
         let dir = self.folder(seed, at);
         let case = (self.case)(&dir, seed);
         case.make();
         let run = run_killed_at(&dir, seed, (at, stop != Stop::Kill));
         let when = format!(
-            "{}, the case of seed {seed} at moment {at} ({run:?}, {stop:?})",
+            "{}, the case of seed {seed} at moment {at} ({run:?}, {stop:?}){again}",
             self.name
         );
         if let Stop::PowerCut(names, bytes) = stop {
@@ -1513,6 +1666,102 @@ fn child_case() -> Option<(std::path::PathBuf, u64, usize, bool)> {
     Some((folder.into(), seed, at, notes_moments))
 }
 
+/// Returns one to five photos in the folder `there` that `random` makes for a property test's
+/// case (`Case::generated`), each with Glimt's own sidecar or not, and Adobe's sidecar of the RAW
+/// files of each name stem, in either case, or not. The marks are left to the case.
+fn generated_photos(random: &mut Seeded, there: &std::path::Path) -> Vec<CaseFile> {
+    let (stems, extensions) = (
+        ["a", "b", "IMG_1", "img_1"],
+        ["jpg", "JPG", "png", "CR2", "cr2", "NEF", "dng"],
+    );
+    let mut files: Vec<CaseFile> = Vec::new();
+    let file = |path: std::path::PathBuf, is| CaseFile {
+        path,
+        is,
+        marks: (0, 0),
+    };
+    for _ in 0..1 + random.below(5) {
+        let stem = stems[random.below(stems.len())];
+        let photo = there.join(format!(
+            "{stem}.{}",
+            extensions[random.below(extensions.len())]
+        ));
+        if files.iter().any(|file| file.path == photo) {
+            continue;
+        }
+        files.push(file(photo.clone(), CaseFileIs::Photo));
+        if random.one_in(2) {
+            let own = crate::metadata::xmp::sidecar(&photo);
+            files.push(file(own, CaseFileIs::Sidecar(vec![photo])));
+        }
+    }
+    // Adobe's sidecar belongs to the RAW files of its name stem in either case, but not to a
+    // DNG or a JPEG.
+    let is_raw = |path: &std::path::Path| {
+        (path.extension())
+            .is_some_and(|e| e.eq_ignore_ascii_case("cr2") || e.eq_ignore_ascii_case("nef"))
+    };
+    let stem = |path: &std::path::Path| path.file_stem().unwrap().to_string_lossy().to_lowercase();
+    let raws: Vec<std::path::PathBuf> = (files.iter())
+        .filter(|file| file.is == CaseFileIs::Photo && is_raw(&file.path))
+        .map(|file| file.path.clone())
+        .collect();
+    let mut stems_seen = Vec::new();
+    for raw in &raws {
+        if stems_seen.contains(&stem(raw)) || random.one_in(2) {
+            stems_seen.push(stem(raw));
+            continue;
+        }
+        stems_seen.push(stem(raw));
+        let of_stem: Vec<_> = raws
+            .iter()
+            .filter(|r| stem(r) == stem(raw))
+            .cloned()
+            .collect();
+        let extension = ["xmp", "XMP"][random.below(2)];
+        let name = format!("{}.{extension}", raw.file_stem().unwrap().to_string_lossy());
+        files.push(file(there.join(name), CaseFileIs::Sidecar(of_stem)));
+    }
+    files
+}
+
+/// Returns the new names of the photos `picked` of a Rename Many that `random` picks, among the
+/// photos `photos` of their folder: names of their own with their extensions, each other's
+/// names in a ring, or the next one's with a name of its own for the last. Or one of them takes
+/// the name of a photo not picked, which refuses the renames.
+fn new_names(
+    random: &mut Seeded,
+    picked: &[std::path::PathBuf],
+    photos: &[std::path::PathBuf],
+) -> Vec<std::path::PathBuf> {
+    let own = |k: usize, photo: &std::path::PathBuf| {
+        let extension = photo.extension().unwrap().to_string_lossy();
+        photo.with_file_name(format!("n{k}.{extension}"))
+    };
+    let mut names: Vec<_> = picked.iter().enumerate().map(|(k, p)| own(k, p)).collect();
+    let n = picked.len();
+    match random.below(4) {
+        1 if n > 1 => names = (0..n).map(|k| picked[(k + 1) % n].clone()).collect(),
+        2 if n > 1 => names[..n - 1].clone_from_slice(&picked[1..]),
+        3 => {
+            if let Some(taken) = photos.iter().find(|photo| !picked.contains(photo)) {
+                names[n - 1] = taken.clone();
+            }
+        }
+        _ => {}
+    }
+    names
+}
+
+/// Returns the seeds of a property test's `cases` cases, 1, 2, 3 and on. GLIMT_FUZZ=N gives N of
+/// them instead, and GLIMT_FUZZ_SEED=S makes S the first, so that GLIMT_FUZZ=1
+/// GLIMT_FUZZ_SEED=S runs the case of seed S alone again, as a failure says.
+pub(crate) fn case_seeds(cases: u64) -> std::ops::Range<u64> {
+    let number = |name| std::env::var(name).ok()?.parse::<u64>().ok();
+    let first = number("GLIMT_FUZZ_SEED").unwrap_or(1);
+    first..first + number("GLIMT_FUZZ").unwrap_or(cases)
+}
+
 /// Returns the file or folder named `what` beside the folder `dir` of a case, where a child
 /// process killed on it marks how it ended, and writes down its moments and the names it kept
 /// for a power cut.
@@ -1705,6 +1954,11 @@ fn assert_beside_its_photo(
         .map(|(name, _, _)| name)
         .collect();
     let mut names = (found.iter().filter(|(_, _, of)| *of == k)).map(|(name, _, _)| name);
+    // Adobe's sidecar of several RAW files belongs to neither while one of them stays, and
+    // stays where it is (`xmp::adobe_sidecars_of`), also when Rename Many gives each a new name.
+    if photos.len() > 1 && found.iter().any(|(name, _, of)| *of == k && name == side) {
+        return;
+    }
     match case.job {
         CaseJob::Copy => {
             for at in names.filter(|at| *at != side) {
@@ -1791,17 +2045,10 @@ pub(crate) fn broken(seed: &[u8]) -> impl Iterator<Item = Vec<u8>> + '_ {
     let n = std::env::var("GLIMT_FUZZ")
         .ok()
         .and_then(|n| n.parse().ok());
-    // Another seed (GLIMT_FUZZ_SEED) gives other mutations; never 0, which xorshift keeps.
-    let seed_value = (std::env::var("GLIMT_FUZZ_SEED").ok())
-        .and_then(|s| s.parse::<u64>().ok())
-        .filter(|&s| s != 0);
-    let mut x: u64 = seed_value.unwrap_or(0x9e37_79b9_7f4a_7c15);
-    let mut next = move || {
-        x ^= x << 13;
-        x ^= x >> 7;
-        x ^= x << 17;
-        x as usize
-    };
+    // Another seed (GLIMT_FUZZ_SEED) gives other mutations.
+    let seed_value = (std::env::var("GLIMT_FUZZ_SEED").ok()).and_then(|s| s.parse::<u64>().ok());
+    let mut numbers = Seeded::new(seed_value.unwrap_or(0));
+    let mut next = move || numbers.number();
     (0..n.unwrap_or(2000)).map(move |_| {
         let mut v = seed.to_vec();
         for _ in 0..1 + next() % 4 {

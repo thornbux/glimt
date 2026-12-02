@@ -344,7 +344,7 @@ holds only its `mod` lines, and a new module goes into the folder of what it doe
 | `src/files/journal.rs` | Rename Many's steps on disk, put right at the next start after a crash, a Move's log, by which the marks and collections follow the files moved before a kill, and a delete's log, by which the marks of the files deleted before a kill are forgotten |
 | `src/support.rs` | **The support/ folder:** what the rest is built on |
 | `src/support/test_hooks.rs` | The release tests' hook (feature `test-hooks`): where a widget was drawn (`noted`) |
-| `src/support/test_support.rs` | What tests start from: `app_on`, `contract_folder`, `broken`, `SimulatedShare`, whose rules answer file_io's raw calls before the disk and after it, and `KilledJob`, a job killed in a child process at each moment and the next start after it |
+| `src/support/test_support.rs` | What tests start from: `app_on`, `contract_folder`, `broken`, `SimulatedShare`, whose rules answer file_io's raw calls before the disk and after it, `KilledJob`, a job killed in a child process at each moment and the next start after it, and `Seeded`, the numbers of a seed for `broken` and the property tests' cases |
 | `src/support/threads.rs` | Threads: how many for each kind of work, `Receiving`, `AnswerSender`, `catch_panic` |
 | `src/support/format.rs` | Text for the user: sizes, counts, times, templates |
 | `src/support/lang.rs` | The languages: the `.po` files, `tr`/`tf!`, the plural rules |
@@ -1151,7 +1151,10 @@ folder's half of a rename without the other's is not played. The test then does 
 start does, in its own process, and checks after every moment that no photo or sidecar is lost
 or parted, that the marks are at the name each file ended at and on no other file, that the
 start removed every log it was sure of, and that a second start changes nothing
-(`assert_put_right`).
+(`assert_put_right`). Property tests make folders from a seed (`Case::generated`, with
+`test_support::Seeded`, the xorshift of `broken`) and stop each job once, at a moment and in a
+way the seed picks (`KilledJob::at_random_moments`). A failure names its seed, which
+`GLIMT_FUZZ=1 GLIMT_FUZZ_SEED=S` runs again alone, and `GLIMT_FUZZ=N` runs N cases.
 
 The tests themselves are tested by mutation: `tools/mutants.sh [FILE…]` runs cargo-mutants on the
 code that decides about the user's files (job_decisions.rs, transfer_plan.rs, the steps of

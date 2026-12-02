@@ -11355,4 +11355,52 @@ mod tests {
             }
         }
     }
+
+    /// Property: folders of photos made from a seed (`Case::generated`), with and without their
+    /// own sidecars, RAW files of one name stem or two with JPEGs beside them and Adobe's
+    /// sidecars, renamed by Rename Many to names of their own, to each other's names in a ring,
+    /// or to the next one's, on a disk that renames in one step or by a link and an unlink.
+    /// Each job is killed, or cut off by a power cut, at a moment its seed picks, and then the
+    /// next start puts it right with the answer the seed picks. A failure names its seed, which
+    /// GLIMT_FUZZ=1 GLIMT_FUZZ_SEED=S runs again alone.
+    /// Risk: a kill or a power cut between two steps of Rename Many, in a folder that no fixed
+    /// test has, loses a photo or a sidecar, parts them, leaves one under a hidden name, or
+    /// leaves a photo's marks at another name than its own once the start has put it right.
+    #[test]
+    fn renames_of_random_folders_stopped_at_random_moments_are_put_right() {
+        use crate::support::test_support::{
+            Case, CaseJob, KeptBytes, KeptNames, KilledJob, Seeded, Stop,
+        };
+        let answers = [
+            CutShortAnswer::PutTheOldNamesBack,
+            CutShortAnswer::Finish,
+            CutShortAnswer::LeaveTheNamesAsTheyAre,
+        ];
+        let case =
+            |dir: &std::path::Path, seed: u64| Case::generated(dir, seed, CaseJob::RenameMany);
+        let start = |case: &crate::support::test_support::Case, seed: u64| {
+            start_after_rename_many(case, answers[(seed % 3) as usize])
+        };
+        let killed = KilledJob {
+            name: "renames",
+            case: &case,
+            job: &rename_job,
+            start: &start,
+        };
+        // Neither at the last moment nor after the end, where the plan is gone before the window
+        // follows (F1, as in `rename_many_killed_at_any_moment_is_put_right_at_the_next_start`).
+        let pick = |seed: u64, moments: usize| {
+            let mut random = Seeded::new(seed.wrapping_mul(0x2545_f491_4f6c_dd1d));
+            let at = 1 + random.below(moments.checked_sub(1).filter(|&n| n > 0)?);
+            let bytes = KeptBytes::UpToALength(random.number() as u64);
+            let stops = [
+                Stop::Kill,
+                Stop::PowerCut(KeptNames::SyncedInEachFolder, bytes),
+                Stop::PowerCut(KeptNames::UpToTheLastSync, bytes),
+                Stop::PowerCut(KeptNames::UpToAMoment(random.number() as u64), bytes),
+            ];
+            Some((at, stops[random.below(stops.len())]))
+        };
+        killed.at_random_moments(128, &pick);
+    }
 }
