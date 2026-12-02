@@ -406,9 +406,9 @@ impl SimulatedShare {
 
     /// Makes the share write down, at each moment of its kill (`kills_at`), the names in its
     /// folder and the bytes of its job logs, in the file `notes`, and keep a name of each file
-    /// that a step unlinks in the folder `kept`, so that the test that ran the killed process
-    /// can put the folder back as a power cut would leave it (`put_names_back`). The names as
-    /// they are now are written down first.
+    /// that a step unlinks or removes in the folder `kept`, so that the test that ran the killed
+    /// process can put the folder back as a power cut would leave it (`put_names_back`). The
+    /// names as they are now are written down first.
     pub(crate) fn notes_each_moment(&self, notes: &std::path::Path, kept: &std::path::Path) {
         std::fs::create_dir_all(kept).unwrap();
         let mut shares = lock_even_if_poisoned(&SHARES);
@@ -499,7 +499,7 @@ impl ShareRules {
         if let Some(notes) = &mut kill.notes {
             let synced = (call == Some(&RawCall::SyncFolder)).then_some(path);
             notes.write_moment(&self.dir, synced);
-            if call == Some(&RawCall::Unlink) {
+            if matches!(call, Some(RawCall::Unlink | RawCall::Remove)) {
                 notes.keep(path);
             }
         }
@@ -528,7 +528,7 @@ struct KillAt {
 /// tabs.
 struct MomentNotes {
     file: std::fs::File,
-    /// The folder that keeps a name of each file that a step unlinks, by its inode.
+    /// The folder that keeps a name of each file that a step unlinks or removes, by its inode.
     kept: std::path::PathBuf,
     /// The length of each job log whose bytes were last written down, by its inode.
     logs_noted: std::collections::HashMap<u64, u64>,
@@ -561,8 +561,8 @@ impl MomentNotes {
         self.write(&text);
     }
 
-    /// Keeps a name of the file at `path`, which a step is about to unlink, in the folder of
-    /// the names kept, so that a power cut can bring its unlinked name back.
+    /// Keeps a name of the file at `path`, which a step is about to unlink or a delete for good
+    /// to remove, in the folder of the names kept, so that a power cut can bring its name back.
     fn keep(&self, path: &std::path::Path) {
         use std::os::unix::fs::MetadataExt;
         let ino = std::fs::symlink_metadata(path).unwrap().ino();
@@ -855,6 +855,10 @@ pub(crate) enum CaseJob {
     Copy,
     UndoOfAMove,
     RenameMany,
+    /// A delete for good of the photos picked, with their sidecars.
+    DeleteForGood,
+    /// A Move to Trash of the photos picked, with their sidecars, into the tests' own trash.
+    MoveToTrash,
 }
 
 /// The disk that the folder of a case plays, through the rules of its simulated share, both in
@@ -910,6 +914,8 @@ pub(crate) enum CaseTo {
     Folder(std::path::PathBuf),
     /// To these names, one for each photo picked, for Rename Many and the Undo of a Move.
     Names(Vec<std::path::PathBuf>),
+    /// Nowhere, for a delete.
+    Nowhere,
 }
 
 /// A folder of photos, their sidecars and other files that a test makes for a job it kills in a
@@ -956,12 +962,16 @@ impl Case {
         ];
         let disks = match job {
             CaseJob::Move | CaseJob::UndoOfAMove => &disks[..],
-            CaseJob::Copy | CaseJob::RenameMany => &disks[..2],
+            CaseJob::Copy | CaseJob::RenameMany | CaseJob::DeleteForGood | CaseJob::MoveToTrash => {
+                &disks[..2]
+            }
         };
         let disk = disks[random.below(disks.len())];
         let (there, other) = match job {
             CaseJob::UndoOfAMove => (dir.join("to"), dir.join("from")),
-            CaseJob::RenameMany => (dir.join("photos"), dir.join("photos")),
+            CaseJob::RenameMany | CaseJob::DeleteForGood | CaseJob::MoveToTrash => {
+                (dir.join("photos"), dir.join("photos"))
+            }
             CaseJob::Move | CaseJob::Copy => (dir.join("from"), dir.join("to")),
         };
         let mut files = generated_photos(&mut random, &there);
@@ -976,7 +986,7 @@ impl Case {
             picked.swap(k, other);
         }
         picked.truncate(1 + random.below(picked.len()));
-        if job != CaseJob::RenameMany {
+        if matches!(job, CaseJob::Move | CaseJob::Copy | CaseJob::UndoOfAMove) {
             for photo in &picked {
                 let own = crate::metadata::xmp::sidecar(photo);
                 let has_own = files.iter().any(|file| file.path == own);
@@ -1007,6 +1017,7 @@ impl Case {
                     .collect(),
             ),
             CaseJob::Move | CaseJob::Copy => CaseTo::Folder(other),
+            CaseJob::DeleteForGood | CaseJob::MoveToTrash => CaseTo::Nowhere,
         };
         Case {
             dir: dir.to_path_buf(),
@@ -1039,6 +1050,8 @@ impl Case {
 pub(crate) struct Started {
     /// The renames whose marks and stars the window then follows, as (old name, new name).
     pub(crate) followed: Vec<(std::path::PathBuf, std::path::PathBuf)>,
+    /// The files gone whose marks and stars the window then forgets.
+    pub(crate) forgotten: Vec<std::path::PathBuf>,
     pub(crate) names: NamesAfterTheStart,
 }
 
@@ -1259,7 +1272,8 @@ impl KilledJob<'_> {
         let share = SimulatedShare::over(&dir);
         case.disk.put_under(&share);
         let started = (self.start)(&case, seed);
-        let marks = marks_followed(&case.marks(), &started.followed);
+        let mut marks = marks_followed(&case.marks(), &started.followed);
+        marks.retain(|name, _| !started.forgotten.contains(name));
         assert_put_right(&case, (&marks, started.names), &when);
         // Every look of the start was answered, so it was sure of each log and removed it.
         let logs = std::fs::read_dir(case.logs())
@@ -1281,6 +1295,7 @@ impl KilledJob<'_> {
         share.take_rules_not_reached();
         drop(share);
         std::fs::remove_dir_all(&dir).unwrap();
+        take_out_of_the_tests_trash(&dir);
         // Not told: the notes are there only after a power cut.
         let _ = std::fs::remove_file(beside(&dir, "moments"));
         // Not told: the names kept are there only after a power cut.
@@ -1771,6 +1786,33 @@ fn beside(dir: &std::path::Path, what: &str) -> std::path::PathBuf {
     dir.with_file_name(name)
 }
 
+/// Takes the files that a Move to Trash of the case in the folder `dir` put in the tests' own
+/// trash out of it again, with their `.trashinfo` files, so that the runs of a test leave
+/// nothing there. A file's `.trashinfo` names the folder it came from, whose name is the case's
+/// own.
+fn take_out_of_the_tests_trash(dir: &std::path::Path) {
+    let trash = crate::files::config::host_xdg_dir("XDG_DATA_HOME", ".local/share", "Trash");
+    let Some(trash) = trash else {
+        return;
+    };
+    let Ok(infos) = std::fs::read_dir(trash.join("info")) else {
+        return;
+    };
+    let folder = format!("/{}/", dir.file_name().unwrap().to_string_lossy());
+    for info in infos.map(Result::unwrap).map(|entry| entry.path()) {
+        // Not told: another test may take its own file out of the trash at the same time.
+        let Ok(text) = std::fs::read_to_string(&info) else {
+            continue;
+        };
+        if text.contains(&folder) {
+            let name = info.file_stem().unwrap();
+            // Not told: the start may have taken the file back out of the trash.
+            let _ = std::fs::remove_file(trash.join("files").join(name));
+            std::fs::remove_file(&info).unwrap();
+        }
+    }
+}
+
 /// Puts the folder `dir` of a killed job's case as a power cut leaves it after what the child
 /// process `noted`: at the names that `kept` says stay (`MomentsNoted::names_after_a_power_cut`),
 /// each file under the inode it had, and each job log with the bytes that `bytes` says stay. A
@@ -1865,7 +1907,8 @@ pub(crate) fn marks_followed(
 
 /// Checks what must hold of the folder of `case` once the next start after a kill of its job
 /// has put it right, with the marks and stars `marks` that the window then has. `when` says
-/// which run it is. Each file of the case is still there. A Copy leaves each where it was made,
+/// which run it is. Each file of the case is still there, but one that a delete took, whose
+/// marks went with it (`is_taken_by_a_delete`). A Copy leaves each where it was made,
 /// and puts only whole copies in its folder. Any other job leaves each under one name, or under
 /// two that are one file, or two whole copies after a move to another disk cut short between
 /// its copy and its unlink. Each file's marks are at one of its names, and no name holds a file
@@ -1888,6 +1931,14 @@ pub(crate) fn assert_put_right(
     for (k, file) in case.files.iter().enumerate() {
         let names = names_of(k);
         let path = &file.path;
+        // A file that a delete took is gone, and so are its marks and stars.
+        if names.is_empty() && is_taken_by_a_delete(case, &found, k) {
+            assert!(
+                !marks.contains_key(path),
+                "{when}: the marks of {path:?}, which went, stayed at its name: {marks:?}"
+            );
+            continue;
+        }
         assert!(!names.is_empty(), "{when}: {path:?} is lost");
         let files: std::collections::HashSet<u64> = names.iter().map(|(_, ino, _)| *ino).collect();
         match case.job {
@@ -1929,6 +1980,22 @@ pub(crate) fn assert_put_right(
                 holds.path
             );
         }
+    }
+}
+
+/// Returns whether the file of `case` at its place `k` in `case.files` may be gone once the next
+/// start after a kill of a delete has put it right: a photo that the delete took, or a sidecar
+/// none of whose photos is among the files `found`, as a sidecar goes with the last of them.
+fn is_taken_by_a_delete(case: &Case, found: &[(std::path::PathBuf, u64, usize)], k: usize) -> bool {
+    let file = &case.files[k];
+    let is_a_delete = matches!(case.job, CaseJob::DeleteForGood | CaseJob::MoveToTrash);
+    match &file.is {
+        _ if !is_a_delete => false,
+        CaseFileIs::Photo => case.picked.contains(&file.path),
+        CaseFileIs::Sidecar(photos) => {
+            !(found.iter()).any(|(_, _, of)| photos.contains(&case.files[*of].path))
+        }
+        CaseFileIs::Other => false,
     }
 }
 

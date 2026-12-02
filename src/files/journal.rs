@@ -607,9 +607,16 @@ impl DeleteLog {
         self.log.keep_for_the_next_start();
     }
 
-    /// Writes down that the files `paths` go, before they go, each with its fingerprint. It is
-    /// not synced, because a kill of Glimt does not need that. A write that fails is kept for
-    /// `take_failure`, and the files go all the same: a delete is how a full disk is cleared.
+    /// Writes down that the files `paths` go, each with its fingerprint, in one write that is
+    /// synced before the first of them goes. A delete does this for each of its chunks
+    /// (`file_ops::delete_in_chunks`). A power cut then never keeps a file's delete or its move
+    /// into the trash while it loses the file's line: the disk may write the change of names
+    /// sooner than the log. Before, the lines were not synced, and such a power cut left the
+    /// marks and stars of a file gone at its name, where the next file of that name showed them.
+    /// A line of a file that then stays is passed over by the next start, which finds the file
+    /// at its name as the line knows it (`job_decisions::sort_deleted`). A write that fails is
+    /// kept for `take_failure`, and the files go all the same: a delete is how a full disk is
+    /// cleared.
     pub fn note(&mut self, paths: &[PathBuf]) {
         let mut steps = Vec::new();
         for path in paths {
@@ -626,7 +633,7 @@ impl DeleteLog {
                 fingerprint: crate::files::file_io::fingerprint(path),
             });
         }
-        self.add(&steps, false);
+        self.add(&steps, true);
     }
 
     /// Writes down that the files `paths`, which the log names, are gone. It is not synced: a
@@ -647,8 +654,7 @@ impl DeleteLog {
     /// its keywords, comment and alt text. The next start puts them right
     /// (`sidecars_back_from_hiding`). The records are synced, with the steps before them, as the
     /// rename that puts a sidecar aside is made lasting before the photo goes, and a power cut
-    /// could otherwise leave the sidecar hidden with no note of it on disk. A delete of files
-    /// without sidecars has no sync of the log at all.
+    /// could otherwise leave the sidecar hidden with no note of it on disk.
     pub fn note_aside(&mut self, photo: &Path, aside: &[(PathBuf, PathBuf)]) {
         let Some(&number) = self.steps.get(photo) else {
             return;

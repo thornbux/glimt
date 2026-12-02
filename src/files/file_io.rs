@@ -2567,6 +2567,9 @@ pub(crate) fn put_file_back(from: &Path, at: Checked<'_>, was: Transfer) -> Resu
 
 /// Deletes the file at the name `checked` for good, without the trash.
 pub(crate) fn remove_checked(checked: Checked<'_>) -> std::io::Result<()> {
+    // In a test, a share that plays a power cut keeps a name of the file first.
+    #[cfg(test)]
+    simulated_share_before(RawCall::Remove, checked.path)?;
     #[allow(clippy::disallowed_methods)] // the one delete of a user's file, looked at right before
     let removed = std::fs::remove_file(checked.path);
     #[cfg(test)]
