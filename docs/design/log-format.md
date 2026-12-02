@@ -133,6 +133,7 @@ The record kinds:
 | `from-log` (`old-log` until 0.106, still read) | the path of the log it was written from | when a log is written anew | section 5 |
 | `found` | number | when a start first finds a delete for good's step without `done` gone | decision 5 |
 | `written` | number, fingerprint | when Glimt writes a step's file anew in its place after the step was written down | Rename Many's `note_written_anew` |
+| `followed` | number of the last step of a swap's first half | synced, once the collections' entries are at the hidden names of a Rename Many that swaps or shifts names, before they go on to the new names | 0.115, a plan kept until the window has followed it |
 
 A `from-log` record is part of version 1. It names the log that this one was written from: an
 old log of 0.92 or older (decision 2), a job log that a start wrote anew with only its steps
