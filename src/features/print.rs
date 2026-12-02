@@ -1161,7 +1161,8 @@ fn preview(ui: &mut egui::Ui, dialog: &PrintDialog, c: &crate::files::config::Co
 /// The print dialog's settings beside the preview: the printer, paper, orientation, images per
 /// page, size, margin, copies and both sides.
 fn print_fields(ui: &mut egui::Ui, dialog: &mut PrintDialog, c: &mut Config) {
-    egui::Grid::new("print fields").show(ui, |ui| {
+    let grid = egui::Grid::new("print fields").striped(true);
+    grid.show(ui, |ui| {
         ui.show_label(tr("Printer:"));
         let shown = |p: &str| match p {
             p if saves_pdf(p) => tr("PDF file"),

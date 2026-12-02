@@ -275,6 +275,7 @@ fn save_as_fields(ui: &mut egui::Ui, dialog: &mut SaveAs) {
     let [w, h] = dialog.original_size;
     let c = &mut dialog.choice;
     egui::Grid::new("save as grid")
+        .striped(true)
         .num_columns(2)
         .show(ui, |ui| {
             ui.show_label(tr("Format:"));

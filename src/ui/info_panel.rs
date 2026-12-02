@@ -439,7 +439,7 @@ impl crate::App {
             // go to a copy, so that only Ctrl+K and the menu change the setting.
             .show_collapsible(ui, &mut { is_shown }, |ui| {
                 egui::ScrollArea::vertical().show(ui, |ui| {
-                    egui::Grid::new("exif rows").num_columns(2).show(ui, |ui| {
+                    egui::Grid::new("exif rows").striped(true).num_columns(2).show(ui, |ui| {
                         ui.show_weak(tr("File"));
                         ui.show_label(self.name(self.list.shown()));
                         ui.end_row();
