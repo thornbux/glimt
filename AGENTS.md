@@ -33,7 +33,8 @@ The rules live in these files, and each is read before the work it covers:
 10. A release is audited before its tag, until a round finds nothing (docs/RELEASING.md,
     *The rules a release follows*).
 11. A branch may be pushed for CI at any time. `main`, a tag, a version bump and the website
-    change only when the maintainer asks (docs/RELEASING.md, *The rules a release follows*).
+    change only when the maintainer asks, or under the standing authorization in
+    docs/RELEASING.md (*The rules a release follows*).
 12. A check that was not run is reported as not run, never as passed (*What an agent
     decides, and what it asks*).
 
@@ -294,8 +295,9 @@ be fixed, and when* (docs/RELEASING.md).
 
 It asks the maintainer before it:
 
-- changes `main`, tags, bumps the version or changes the website (docs/RELEASING.md); a
-  branch of its own may be pushed for CI at any time;
+- changes `main`, tags, bumps the version or changes the website, unless the standing
+  authorization in docs/RELEASING.md covers it; a branch of its own may be pushed for CI at any
+  time;
 - decides or changes a limit (docs/RELEASING.md, *Limits that are decided, not chased*,
   and docs/adr/);
 - weakens a check: removes or loosens an assertion, takes a line out of `src/frozen-1.0.txt`

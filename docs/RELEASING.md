@@ -25,11 +25,14 @@ made: no version, tag or push for a release happens without the maintainer askin
   (`tools/release-tests/run.sh`). A change after the run means a new run, also for a release on
   the same day as the last one.
 - **Only the maintainer starts a release.** A branch may be pushed for CI at any time. `main`,
-  a tag, a version bump and the website change only when the maintainer asks.
-
-<!-- PLACEHOLDER (phase 0c): the standing rollout authorization, its scope and its limit ("not
-1.0"), in the maintainer's wording. Until it is written here, the rule above holds as it
-stands. -->
+  a tag, a version bump and the website change only when the maintainer asks, or under the
+  standing authorization below.
+- **A standing authorization.** Since 2026-11-28 the maintainer has authorized each next
+  planned release to be rolled out without asking for the bump, the tag, `main` or the website,
+  once its audit is clean and every check is green, until the maintainer withdraws it. It does
+  not cover 1.0: its work, branch, bump and tag wait for the maintainer's explicit yes.
+  Everything else is asked as before (AGENTS.md, *What an agent decides, and what it asks*),
+  and a red check stops the rollout and is reported.
 
 ## What must be fixed, and when
 
