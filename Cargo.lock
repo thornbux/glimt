@@ -1296,7 +1296,7 @@ dependencies = [
  "jpeg-decoder",
  "jxl-oxide",
  "libc",
- "miniz_oxide 0.8.9",
+ "miniz_oxide 0.9.1",
  "moxcms",
  "png",
  "regex",
