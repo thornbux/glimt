@@ -849,6 +849,54 @@ mod tests {
         std::fs::remove_dir_all(dir).unwrap();
     }
 
+    /// A sidecar that followed a photo which went back, and whose own way back lost its answer,
+    /// is told at both names when its finish cannot tell where it is, and not told apart from
+    /// the photo when the finish put it back beside it.
+    /// Risk: a sidecar left apart from its photo without a word, or one beside it told apart.
+    #[test]
+    fn a_sidecar_whose_way_back_lost_its_answer_is_told_only_when_apart() {
+        let dir =
+            std::env::temp_dir().join(format!("glimt-test-side-back-lost-{}", std::process::id()));
+        let (from, to) = (dir.join("from"), dir.join("to"));
+        for can_finish in [true, false] {
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(&from).unwrap();
+            std::fs::create_dir_all(&to).unwrap();
+            // The photo is at the target already. Its own sidecar cannot follow, as a sidecar
+            // of that name is there, so the photo goes back, and Adobe's, which followed, too.
+            std::fs::write(to.join("a.cr2"), "raw").unwrap();
+            std::fs::write(from.join("a.cr2.xmp"), "own").unwrap();
+            std::fs::write(to.join("a.cr2.xmp"), "there").unwrap();
+            std::fs::write(from.join("a.xmp"), "adobe").unwrap();
+            let photo = from.join("a.cr2");
+            let moving = std::collections::HashSet::from([&photo]);
+            // Adobe's sidecar is linked at its old name on the way back, and the unlink of its
+            // new one loses its answer. The finish then opens both names to tell them one file,
+            // which it cannot when the open of the new name fails.
+            let share = crate::support::test_support::SimulatedShare::over(&dir);
+            share.cannot_rename_in_one_step();
+            share.unlink_fails(&to.join("a.xmp"), libc::EIO);
+            if !can_finish {
+                share.opens_fail(&to.join("a.xmp"), libc::EIO);
+            }
+            let result = super::follow_or_go_back(
+                (&photo, &to.join("a.cr2")),
+                super::PhotoPut::Moved,
+                &moving,
+                (&mut Default::default(), None, &mut PendingSync::new()),
+            );
+            drop(share);
+            let Err((file_is, told)) = result else {
+                panic!("every sidecar followed")
+            };
+            assert_eq!(file_is, super::FileIs::Back, "{told:?}");
+            let apart = told.iter().any(|t| t.contains("check both names"));
+            assert_eq!(apart, !can_finish, "{told:?}");
+            assert_eq!(to.join("a.xmp").exists(), !can_finish, "{told:?}");
+        }
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
     /// A sidecar whose move may have been done (its old name's unlink lost its answer, so it is
     /// under both names) is not tried again as a copy, and ends beside its file alone: at its
     /// old name when the file went back, else at the new one. Before, the copy found the new
