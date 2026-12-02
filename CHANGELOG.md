@@ -56,6 +56,10 @@ and versions follow [Semantic Versioning](https://semver.org/).
   as when the photo is gone, the copy stays with those sidecars, and the user is told to check
   them. Before, the copy could get the other file's pixels, or the photo's pixels with the other
   file's sidecar (#347).
+- A sidecar that the start's repair of a Move cut short moves to its photo, or that a Move or its
+  Undo puts beside a photo that went back, is on disk in both of its folders before the Move's
+  log is removed. Before, a power cut or a USB stick pulled out without unmounting it right after
+  could leave the sidecar apart from its photo, with no log left to put it right (#337).
 
 ## [0.113.0] - 2026-11-30
 
