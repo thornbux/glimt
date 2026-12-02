@@ -2718,7 +2718,7 @@ impl crate::App {
     /// same file is still shown (a refresh, or the list put in another order), it keeps its
     /// zoom, turn and place. A name that another file has taken since (another window's Rename
     /// Many swapped two names) keeps nothing of the file it held.
-    pub(crate) fn replace_files(
+    pub(in crate::model) fn replace_files(
         &mut self,
         ctx: &egui::Context,
         files: Vec<ListedName>,

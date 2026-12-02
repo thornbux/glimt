@@ -10526,10 +10526,10 @@ mod tests {
         // When another program renamed the file and the folder is read again, the new name is
         // read too.
         std::fs::rename(dir.join("a.png"), dir.join("c.png")).unwrap();
-        app.replace_files(
+        app.take_listed_files(
             &ctx,
             vec![("b.png".into(), None), ("c.png".into(), None)],
-            None,
+            true,
         );
         assert!(app.search.reads_exif_again("c.png"));
         // A file written over by another image is read again, and its stars are gone.

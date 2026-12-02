@@ -8308,13 +8308,18 @@ fn test_only_files(sources: &[(String, String)]) -> Vec<String> {
 /// Anywhere else, a `ListedFile` made so would let a sidecar write go to whatever file has the
 /// name by then, as if it were the file the user picked. `ListedFile::new` takes a
 /// `list::ListedIdentity`, a row that only the list makes, with the row's path and identity
-/// together, and takes no path of its own. `read_for_an_edit` takes a `file_io::IdentityRead`,
-/// which only the read's look makes, with the path it looked at, and judges it only by the
-/// list's row of that path: of a read judged by the row of another path, also one whose look
-/// could not tell, it makes no file. `settled_on` refuses the row of another path too. So none
-/// of them can be given a path of its caller's with no identity, or a default.
-/// What still takes a path of its caller's is `moved_to`, which keeps what the list knew of a
-/// file at the new name a job of the window reported, and `not_from_the_list`. A call of
+/// together, and takes no path of its own. The list's rows are what the window opened and
+/// listed: what gives a list rows of its caller's (`List::replacing`, `List::rename`,
+/// `App::replace_files`), or tells that a listing checked them (`set_unchecked_entries`,
+/// `note_listed_whole`), is the model's own, and a saved list's rows (`take_saved_list`) are
+/// entries that no listing has checked, which pass no check. `read_for_an_edit` takes a
+/// `file_io::IdentityRead`, which only the read's look makes, with the path it looked at, and
+/// judges it only by the list's row of that path: of a read judged by the row of another path,
+/// also one whose look could not tell, it makes no file. `settled_on` refuses the row of
+/// another path too. What still gives a path of its caller's is `moved_to` and
+/// `App::rename_in_list`, which keep what the list knew of a file at the new name that a job of
+/// the window reported, the `Folder` that a row's name is joined to, which follows a folder
+/// that a job of the window renamed (`Folder::dir_renamed`), and `not_from_the_list`. A call of
 /// `not_from_the_list` names its reason (`Unlisted`), but a reason given in the wrong place
 /// still compiles, so its places are held here.
 #[test]

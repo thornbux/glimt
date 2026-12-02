@@ -670,12 +670,16 @@ arm becomes a method.
     another window or program has given another file since the listing is left alone.
     `ListedFile::new` takes a `list::ListedIdentity`, a row that only the list makes, with the
     row's path and identity together (`List::listed_identity`, `List::listed_file`), and no path
-    of its caller's. An edit of the info panel is made by `ListedFile::read_for_an_edit` from the
-    `file_io::IdentityRead` that its read looked up before the read, with the path it looked at,
-    judged by the list's row of that path: the row of another path makes no file of it, and
-    the panel reads the file again when it is shown. `ListedFile::settled_on` refuses another
-    path's row too. A file that no list
-    knows (a Lightroom catalog's photo, a file an Undo put back) is given by its path alone only
+    of its caller's. The list's rows are what the window opened and listed: what gives a list
+    rows of its caller's (`List::replacing`, `List::rename`, `App::replace_files`), or tells that
+    a listing checked them (`List::set_unchecked_entries`, `List::note_listed_whole`), is the
+    model's own (`pub(in crate::model)`), and a saved list's rows (`App::take_saved_list`) are
+    entries that no listing has checked. An edit of the info panel is made by
+    `ListedFile::read_for_an_edit` from the `file_io::IdentityRead` that its read looked up
+    before the read, with the path it looked at, judged by the list's row of that path: the row
+    of another path makes no file of it, and the panel reads the file again when it is shown.
+    `ListedFile::settled_on` refuses another path's row too. A file that no list knows (a
+    Lightroom catalog's photo, a file an Undo put back) is given by its path alone only
     through `ListedFile::not_from_the_list`, which names its reason (`Unlisted`). A `ListedFile`
     of an entry no listing has checked yet (a saved list's row, a collection's entry,
     `ListedAs::UncheckedEntry`) passes no check. What the list knows of an edit's entries is
@@ -738,14 +742,18 @@ arm becomes a method.
     it: each act takes a `Checked`, Rename Many takes the `PickedFingerprints`, and a file of
     the user's is replaced only through a form that is given what was read or asked about. A
     review still looks for what the types let through: a `PickedFiles` or a fingerprint taken
-    right at the act, which any look then passes, `ListedFile::moved_to`, which keeps what the
-    list knew of a file at the new name a job of the window reported (Rename Many's waiting
-    writes, the info panel's edit after a Move), so that a file the list knows by no identity
-    passes with no look at any name given there, `ListedFile::not_from_the_list`, whose places
+    right at the act, which any look then passes, `ListedFile::moved_to` and
+    `App::rename_in_list`, which keep what the list knew of a file at the new name a job of the
+    window reported (Rename Many's waiting writes, the info panel's edit after a Move, a Move in
+    a collection, the shown file of a rename), so that a file the list knows by no identity
+    passes with no look at any name given there, `List::forget_identities`, by which the list
+    knows the files that Glimt wrote anew (`App::files_changed`) by no identity until the next
+    listing, so that they pass with no look, `ListedFile::not_from_the_list`, whose places
     `source_rules::a_path_alone_is_given_only_where_no_list_knows_the_file` holds, the
     `model::folder::Folder` given to `List::listed_identity` and `List::listed_file`, whose
-    folder open the row's name is joined to, which is the window's own (`Folder::new` opens
-    none), file_io itself, which builds `Checked`, and the module of each token (xmp, the
+    folder open the row's name is joined to, which is the window's own and follows a folder that
+    a job of the window renamed (`Folder::dir_renamed`; `Folder::new` opens none), file_io
+    itself, which builds `Checked`, and the module of each token (xmp, the
     trash, journal, marks), which makes its own, and Rename
     Many's plan: `journal::start_journal_with_marks` takes any renames, and
     `Journal::rename_step`, `journal::undo` and `journal::finish` carry them out with a

@@ -402,7 +402,7 @@ impl List {
 
     /// Notes that a whole listing gave every row the identity its disk gives it, so that a row
     /// without one now has none on its disk.
-    pub(crate) fn note_listed_whole(&mut self) {
+    pub(in crate::model) fn note_listed_whole(&mut self) {
         self.shown_before_its_listing = None;
     }
 
@@ -577,7 +577,7 @@ impl List {
     /// also keeps the names whose identity it forgot and the name of the file shown before its
     /// listing, while the new rows still have them without an identity. Every field is named
     /// here, so a new field does not compile until it is given its fate.
-    pub(crate) fn replacing(old: &List, rows: Rows, shown: usize, carry: Carry) -> List {
+    pub(in crate::model) fn replacing(old: &List, rows: Rows, shown: usize, carry: Carry) -> List {
         // The selected files keep their identities, so that a name another file has taken
         // since is not selected. The user picked the file it held, not the one that holds it
         // now (another window's Rename Many gave the name to the next photo). The panes show
@@ -651,7 +651,7 @@ impl List {
     }
 
     /// Marks the entries as a list's names not yet checked to be files, or as checked.
-    pub(crate) fn set_unchecked_entries(&mut self, unchecked: bool) {
+    pub(in crate::model) fn set_unchecked_entries(&mut self, unchecked: bool) {
         self.has_unchecked_entries = unchecked;
     }
 
@@ -663,7 +663,7 @@ impl List {
     /// Gives the file at place `i` the name `name`, because it was renamed or moved within the
     /// list. It keeps its identity, as a rename keeps the inode, and an identity forgotten since
     /// the listing stays forgotten under its new name. A file not listed yet stays so too.
-    pub(crate) fn rename(&mut self, renames: &[(usize, OsString)]) -> Option<Rows> {
+    pub(in crate::model) fn rename(&mut self, renames: &[(usize, OsString)]) -> Option<Rows> {
         // All the old names go before the new ones come, as a swap gives each the other's.
         let mut followed = Vec::new();
         for (i, name) in renames {
@@ -1076,6 +1076,11 @@ impl List {
     /// Makes `files` the list.
     pub(crate) fn set_files(&mut self, files: Vec<OsString>) {
         self.rows = Rows::unsorted(files.into_iter().map(|f| (f, None)).collect());
+    }
+
+    /// A list of `rows`, the names with the identities a listing gave them, in their order.
+    pub(crate) fn in_a_test(rows: Vec<ListedName>) -> List {
+        List::replacing(&List::default(), Rows::unsorted(rows), 0, Carry::Opened)
     }
 }
 

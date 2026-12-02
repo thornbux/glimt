@@ -5449,7 +5449,7 @@ mod tests {
     /// edit was written unchecked to whatever file another program put at the name (#348).
     #[test]
     fn an_edit_settled_on_a_file_written_anew_keeps_the_identity_read() {
-        use crate::model::list::{Carry, List};
+        use crate::model::list::List;
         let id = std::num::NonZeroU64::new;
         let rows = [
             ("anew", id(1)),
@@ -5459,8 +5459,7 @@ mod tests {
             ("given", None),
         ];
         let rows = rows.map(|(name, identity)| (std::ffi::OsString::from(name), identity));
-        let rows = crate::model::listing::Rows::unsorted(rows.to_vec());
-        let mut list = List::replacing(&List::default(), rows, 0, Carry::Opened);
+        let mut list = List::in_a_test(rows.to_vec());
         list.forget_identities(&[std::ffi::OsStr::new("anew")].into());
         list.note_shown_before_its_listing("given".into());
         let folder = crate::model::folder::Folder::new(None, Vec::new(), Vec::new());
@@ -5488,12 +5487,11 @@ mod tests {
     /// good.
     #[test]
     fn a_file_is_judged_only_by_the_row_of_its_own_path() {
-        use crate::model::list::{Carry, List};
+        use crate::model::list::List;
         let id = std::num::NonZeroU64::new;
         let rows = [("a", id(7)), ("fat", None)];
         let rows = rows.map(|(name, identity)| (std::ffi::OsString::from(name), identity));
-        let rows = crate::model::listing::Rows::unsorted(rows.to_vec());
-        let list = List::replacing(&List::default(), rows, 0, Carry::Opened);
+        let list = List::in_a_test(rows.to_vec());
         let folder = crate::model::folder::Folder::new(None, Vec::new(), Vec::new());
         let (a, fat) = (
             || list.listed_identity(&folder, 0),
