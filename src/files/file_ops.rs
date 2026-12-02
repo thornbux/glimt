@@ -3081,7 +3081,8 @@ impl crate::App {
             {
                 let name = file.path().strip_prefix(self.folder.dir()).ok();
                 let found_at = name.and_then(|n| places.get(n.as_os_str()));
-                let settled = found_at.and_then(|&i| file.settled_on(self.list.listed_identity(i)));
+                let listed = |&i| self.list.listed_identity(&self.folder, i);
+                let settled = found_at.map(listed).and_then(|row| file.settled_on(row));
                 match (is_entry, settled) {
                     (false, _) => files.push((file.clone(), k)),
                     (true, Some(settled)) => files.push((settled, k)),
@@ -4838,7 +4839,7 @@ mod tests {
         use crate::files::file_io::{IdentityRead, ListedFile, identity_of};
         let dir = contract_folder("sidecar-settled-read");
         let a = dir.join("a.png");
-        let read = IdentityRead::in_a_test(identity_of(&a));
+        let read_identity = identity_of(&a);
         // The photo read keeps its inode under another name, so the file put at its name
         // surely has another one.
         std::fs::rename(&a, dir.join("kept.png")).unwrap();
@@ -4850,7 +4851,9 @@ mod tests {
         // The entry as the collection names it, by its real path.
         let entry = app.path(0);
         assert_eq!(entry.file_name(), a.file_name());
-        let file = ListedFile::read_for_an_edit(entry.clone(), &read, app.folder.list_is_old());
+        let read = IdentityRead::in_a_test(entry.clone(), read_identity);
+        let row = app.list.listed_identity(&app.folder, 0);
+        let file = ListedFile::read_for_an_edit(read, row, app.folder.list_is_old());
         let edited = |p: &std::path::Path| PathBuf::from(format!("{}.edited", p.display()));
         app.write_sidecars(
             &ctx,
@@ -9828,8 +9831,7 @@ mod tests {
         let (mut app, ctx) = app_on(&dir);
         let identity = crate::files::file_io::identity_of(&a);
         let listed = crate::files::file_io::ListedFile::new(
-            a.clone(),
-            crate::model::list::ListedIdentity::in_a_test(identity),
+            crate::model::list::ListedIdentity::in_a_test(a.clone(), identity),
             &Default::default(),
         );
         let other = swap_in_another_window(&a, &b);
@@ -9866,8 +9868,7 @@ mod tests {
         let picked = crate::files::file_io::PickedFiles::new(vec![a.clone()]);
         let identity = crate::files::file_io::identity_of(&a);
         let listed = crate::files::file_io::ListedFile::new(
-            a.clone(),
-            crate::model::list::ListedIdentity::in_a_test(identity),
+            crate::model::list::ListedIdentity::in_a_test(a.clone(), identity),
             &Default::default(),
         );
         let other = swap_in_another_window(&a, &b);

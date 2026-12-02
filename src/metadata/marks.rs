@@ -2075,8 +2075,7 @@ mod tests {
         let listed = |p: &std::path::Path| {
             let identity = crate::files::file_io::identity_of(p);
             crate::files::file_io::ListedFile::new(
-                p.to_path_buf(),
-                crate::model::list::ListedIdentity::in_a_test(identity),
+                crate::model::list::ListedIdentity::in_a_test(p.to_path_buf(), identity),
                 &Default::default(),
             )
         };
@@ -2148,8 +2147,7 @@ mod tests {
         std::fs::write(&b, "b").unwrap();
         let identity = crate::files::file_io::identity_of(&a);
         let listed = crate::files::file_io::ListedFile::new(
-            a.clone(),
-            crate::model::list::ListedIdentity::in_a_test(identity),
+            crate::model::list::ListedIdentity::in_a_test(a.clone(), identity),
             &Default::default(),
         );
         let (held, lock_held) = std::sync::mpsc::channel();

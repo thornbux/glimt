@@ -8307,10 +8307,16 @@ fn test_only_files(sources: &[(String, String)]) -> Vec<String> {
 /// or puts back the marks of files it put back.
 /// Anywhere else, a `ListedFile` made so would let a sidecar write go to whatever file has the
 /// name by then, as if it were the file the user picked. `ListedFile::new` takes a
-/// `list::ListedIdentity`, which only the list makes, and `read_for_an_edit` a
-/// `file_io::IdentityRead`, which only the read's look makes, so neither can be given no
-/// identity, or a default. A call of `not_from_the_list` names its reason (`Unlisted`), but a
-/// reason given in the wrong place still compiles, so its places are held here.
+/// `list::ListedIdentity`, a row that only the list makes, with the row's path and identity
+/// together, and takes no path of its own. `read_for_an_edit` takes a `file_io::IdentityRead`,
+/// which only the read's look makes, with the path it looked at, and judges it only by the
+/// list's row of that path: the row of another path leaves a file that passes no check, and so
+/// does a look that could not tell judged by it. `settled_on` refuses the row of another path
+/// too. So none of them can be given a path of its caller's with no identity, or a default.
+/// What still takes a path of its caller's is `moved_to`, which keeps what the list knew of a
+/// file at the new name a job of the window reported, and `not_from_the_list`. A call of
+/// `not_from_the_list` names its reason (`Unlisted`), but a reason given in the wrong place
+/// still compiles, so its places are held here.
 #[test]
 fn a_path_alone_is_given_only_where_no_list_knows_the_file() {
     const HOMES: &[(&str, &[(&str, &str)])] = &[(

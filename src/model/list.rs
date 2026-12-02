@@ -1,15 +1,16 @@
 //! The model of what is open: the file list with everything that holds a place in it
 //! (`List`), and the decoded images (`LoadedImage`).
 
-use crate::files::file_io::{FileFingerprint, Identity, is_another_file};
+use crate::files::file_io::{FileFingerprint, Identity, ListedFile, is_another_file};
 use crate::images::decode::HistogramCounts;
+use crate::model::folder::Folder;
 use crate::model::listing::{ListedName, PlacesMoved, Rows};
 use crate::support::format::ShownText;
 use crate::ui::file_list::RubberBand;
 use eframe::egui;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::ffi::{OsStr, OsString};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 /// An image decoded for the view: the shown one or a neighbour read ahead, at the size shown or
 /// (`is_full_resolution`) at full resolution.
@@ -73,15 +74,25 @@ impl LoadedImage {
     }
 }
 
-/// The identity a listing gave a file of the list (`List::listed_identity`), which only the list
-/// makes, so that a file picked in the list (`ListedFile::new`) is never given another identity,
-/// or none, by its caller.
-pub(crate) struct ListedIdentity(IdentityInTheList);
+/// A row of the list: the path of its file and the identity a listing gave it
+/// (`List::listed_identity`). Only the list makes one, from its own row, so a file picked in the
+/// list (`ListedFile::new`) is never given another path or identity, or none, by its caller, and
+/// what is judged by the list's row (`ListedFile::read_for_an_edit`, `ListedFile::settled_on`)
+/// is judged only by the row of its own path.
+pub(crate) struct ListedIdentity {
+    path: PathBuf,
+    in_the_list: IdentityInTheList,
+}
 
 impl ListedIdentity {
+    /// The path of the row's file.
+    pub(crate) fn path(&self) -> &Path {
+        &self.path
+    }
+
     /// Returns the identity the listing gave the file, or `None` when it is not known.
     pub(crate) fn identity(&self) -> Identity {
-        match self.0 {
+        match self.in_the_list {
             IdentityInTheList::Known(identity) => Some(identity),
             IdentityInTheList::NoneOnThisDisk
             | IdentityInTheList::ForgottenUntilListed
@@ -91,14 +102,16 @@ impl ListedIdentity {
 
     /// Returns what the list knows of the file's identity.
     pub(crate) fn in_the_list(&self) -> IdentityInTheList {
-        self.0
+        self.in_the_list
     }
 
-    /// The identity `identity` in a test, which makes its files itself. A file with none is
-    /// on a disk that keeps no identities.
+    /// The file at `path` known by `identity` in a test, which makes its files itself. A file
+    /// with none is on a disk that keeps no identities.
     #[cfg(test)]
-    pub(crate) fn in_a_test(identity: Identity) -> ListedIdentity {
-        ListedIdentity(identity.map_or(IdentityInTheList::NoneOnThisDisk, IdentityInTheList::Known))
+    pub(crate) fn in_a_test(path: PathBuf, identity: Identity) -> ListedIdentity {
+        let in_the_list =
+            identity.map_or(IdentityInTheList::NoneOnThisDisk, IdentityInTheList::Known);
+        ListedIdentity { path, in_the_list }
     }
 }
 
@@ -275,21 +288,43 @@ impl List {
         self.rows.identity(i)
     }
 
-    /// Returns the identity of the file at place `i` as it was listed, for a file picked in the
-    /// list (`ListedFile::new`), with why a row without one has none: not listed yet, forgotten
-    /// since the listing, or none on its disk.
-    pub(crate) fn listed_identity(&self, i: usize) -> ListedIdentity {
+    /// Returns the row at place `i` of the list of `folder`, the folder open: the path of its file
+    /// and the identity it was listed with, for a file picked in the list (`ListedFile::new`)
+    /// and for what is judged by the row of its file.
+    pub(crate) fn listed_identity(&self, folder: &Folder, i: usize) -> ListedIdentity {
+        ListedIdentity {
+            path: folder.dir().join(&self.files()[i]),
+            in_the_list: self.identity_in_the_list(i),
+        }
+    }
+
+    /// Image `i` of the list of `folder`, the folder open, as a file a write can check is still
+    /// the one listed (`ListedFile::check`). While no listing has checked the list's entries (a
+    /// saved list's rows, a collection's entries), it is an unchecked entry, which no change
+    /// passes.
+    pub(crate) fn listed_file(&self, folder: &Folder, i: usize) -> ListedFile {
+        let list_is_old = folder.list_is_old();
+        match self.has_unchecked_entries {
+            true => ListedFile::unchecked_entry(folder.dir().join(&self.files()[i]), list_is_old),
+            false => ListedFile::new(self.listed_identity(folder, i), list_is_old),
+        }
+    }
+
+    /// Returns what the list knows of the identity of the file at place `i`: the identity it
+    /// was listed with, or why a row without one has none: not listed yet, forgotten since the
+    /// listing, or none on its disk.
+    pub(crate) fn identity_in_the_list(&self, i: usize) -> IdentityInTheList {
         let name = self.files().get(i);
         let is_shown_before_its_listing =
             || name.is_some_and(|name| self.shown_before_its_listing.as_ref() == Some(name));
         let is_not_listed_yet = || self.has_unchecked_entries || is_shown_before_its_listing();
         let is_forgotten = || name.is_some_and(|name| self.forgotten_identities.contains(name));
-        ListedIdentity(match self.rows.identity(i) {
+        match self.rows.identity(i) {
             Some(identity) => IdentityInTheList::Known(identity),
             None if is_not_listed_yet() => IdentityInTheList::NotListedYet,
             None if is_forgotten() => IdentityInTheList::ForgottenUntilListed,
             None => IdentityInTheList::NoneOnThisDisk,
-        })
+        }
     }
 
     /// Returns the files with their identities, in the list's order, to put in another order.
@@ -1191,7 +1226,7 @@ mod tests {
         };
         let kinds = |list: &List| -> Vec<IdentityInTheList> {
             (0..list.files().len())
-                .map(|i| list.listed_identity(i).in_the_list())
+                .map(|i| list.identity_in_the_list(i))
                 .collect()
         };
         let mut list = List {
@@ -1241,7 +1276,7 @@ mod tests {
         };
         let kinds = |list: &List| -> Vec<IdentityInTheList> {
             (0..list.files().len())
-                .map(|i| list.listed_identity(i).in_the_list())
+                .map(|i| list.identity_in_the_list(i))
                 .collect()
         };
         let mut list = List::replacing(&List::default(), rows(&["a"]), 0, Carry::Opened);

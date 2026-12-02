@@ -63,15 +63,15 @@ pub(crate) enum Drawn {
 /// Keywords, comment, alt text and extended description of the shown image as being edited in
 /// the info panel, and as last read or saved, to tell whether they changed.
 pub(crate) struct MetadataEdit {
-    pub(crate) path: PathBuf,
-    /// The identity of the file it was read from, as the look before the read found it, or the
-    /// list's where that look could not tell (`IdentityRead::or_listed`). It is none where the
-    /// listing found no identity on the file's disk (`IdentityRead::kept_when`), as on a FAT
-    /// card, also when the listing comes after the read (`request_and_take_exif`). When it is
-    /// known, its save is refused when another file has taken the name since. What the list
-    /// knows of the file is asked at the save (`ListedFile::read_for_an_edit`), not kept from
-    /// the read, as the list may have been checked or replaced in between.
-    pub(crate) identity: IdentityRead,
+    /// The file it was read from, at its path and known by the identity the look before the
+    /// read found, as the list's row of that path judges it (`ListedFile::read_for_an_edit`):
+    /// the list's where that look could not tell, and none where the listing found no identity
+    /// on the file's disk, as on a FAT card, also when the listing comes after the read
+    /// (`request_and_take_exif`). When it is known, its save is refused when another file has
+    /// taken the name since. What the list knows of its entries is asked at the save
+    /// (`write_sidecars`), not kept from the read, as the list may have been checked or replaced
+    /// in between.
+    pub(crate) file: ListedFile,
     keywords: String,
     comment: String,
     pub(crate) saved: xmp::KeywordsAndComment,
@@ -263,7 +263,7 @@ impl InfoPanel {
     /// none is drawn.
     fn edit_drawn_for(&self, shown: &Path) -> Option<(&MetadataEdit, Drawn)> {
         let edit = self.metadata_edit.as_ref()?;
-        Some((edit, self.drawn(&edit.path, shown))).filter(|(_, d)| *d != Drawn::Not)
+        Some((edit, self.drawn(edit.file.path(), shown))).filter(|(_, d)| *d != Drawn::Not)
     }
 
     /// Returns the info panel's row `label` as it is drawn for the shown file `shown`.
@@ -281,7 +281,9 @@ impl InfoPanel {
     /// this, never what is kept of the image before, as it would be read out as this image's.
     #[cfg(feature = "accessibility")]
     pub(crate) fn metadata_edit_of(&self, path: &Path) -> Option<&MetadataEdit> {
-        self.metadata_edit.as_ref().filter(|m| m.path == path)
+        self.metadata_edit
+            .as_ref()
+            .filter(|m| m.file.path() == path)
     }
 
     /// View → EXIF Window, open or closed.
@@ -310,15 +312,18 @@ impl crate::App {
         // A file whose listing found no identity on its disk (on a FAT card, say) is not told
         // apart by an identity that a read looked up before the listing came, as such a file
         // system may make up another one once the file has left its cache. So the edit read
-        // from it forgets that identity, as a read after the listing would not have kept it
-        // (`kept_when`). The identity read counts only in the moment before the listing.
-        let listed = self.list.listed_identity(self.list.shown());
-        if listed.in_the_list() == IdentityInTheList::NoneOnThisDisk
-            && let Some(edit) = (self.info_panel.metadata_edit)
-                .take_if(|edit| edit.path == path && edit.identity.identity().is_some())
+        // from it takes the listing's none, as a read after the listing would have
+        // (`ListedFile::settled_on`). The identity read counts only in the moment before the
+        // listing.
+        let shown = self.list.shown();
+        if self.list.identity_in_the_list(shown) == IdentityInTheList::NoneOnThisDisk
+            && let Some(edit) = (self.info_panel.metadata_edit.as_mut())
+                .filter(|edit| edit.file.path() == path && edit.file.identity().is_some())
+            && let Some(file) = edit
+                .file
+                .settled_on(self.list.listed_identity(&self.folder, shown))
         {
-            let identity = edit.identity.kept_when(false);
-            self.info_panel.metadata_edit = Some(MetadataEdit { identity, ..edit });
+            edit.file = file;
         }
         // A file whose name another file has taken since is another image, read anew.
         let identity = self.list.identity(self.list.shown());
@@ -327,7 +332,7 @@ impl crate::App {
         // one's read is asked for. Saved only at the next answer, it could still wait when the
         // user came back, and the panel then read the file as it was before the edit.
         if (self.info_panel.metadata_edit.as_ref())
-            .is_some_and(|e| is_another(&e.path, e.identity.identity()))
+            .is_some_and(|e| is_another(e.file.path(), e.file.identity()))
         {
             self.save_metadata_edit(ctx);
         }
@@ -371,32 +376,26 @@ impl crate::App {
             alt_text,
         } in done
         {
-            // A file whose listing found no identity on its disk (on a FAT card, say) is not
-            // told apart by the one read, which such a file system may make up anew at each look.
-            // Every other file keeps the identity read. That holds for a file not listed yet,
-            // which has no identity from the list: an entry that no listing has checked, whose
-            // edit is written with the identity read checked when its list goes away
-            // (`end_sidecar_writes_waiting_for_the_list`), and the file given at open, shown
-            // before its folder's listing. It holds too for a file that Glimt wrote anew since
-            // the listing, on a disk that keeps inodes (#348). A read whose look could not tell,
-            // as on a share that dropped, takes the list's identity, so that its edit is checked.
-            let listed = self.list.listed_identity(self.list.shown());
-            let keep = match listed.in_the_list() {
-                IdentityInTheList::Known(_)
-                | IdentityInTheList::NotListedYet
-                | IdentityInTheList::ForgottenUntilListed => true,
-                IdentityInTheList::NoneOnThisDisk => false,
-            };
-            let read_identity = read_identity.or_listed(listed).kept_when(keep);
+            // The shown file's row judges the identity read. A file whose listing found no
+            // identity on its disk (on a FAT card, say) is not told apart by the one read, which
+            // such a file system may make up anew at each look. Every other file keeps the
+            // identity read. That holds for a file not listed yet, which has no identity from the
+            // list: an entry that no listing has checked, whose edit is written with the identity
+            // read checked when its list goes away (`end_sidecar_writes_waiting_for_the_list`),
+            // and the file given at open, shown before its folder's listing. A read whose look
+            // could not tell, as on a share that dropped, takes the list's identity, so that its
+            // edit is checked (`ListedFile::read_for_an_edit`).
+            let listed = self.list.listed_identity(&self.folder, self.list.shown());
+            let file =
+                ListedFile::read_for_an_edit(read_identity, listed, self.folder.list_is_old());
             // Kept while being edited: the reader may answer for the image again. An answer of
             // another file under the name replaces it.
             if (self.info_panel.metadata_edit.as_ref()).is_none_or(|m| {
-                m.path != path || is_another_file(m.identity.identity(), read_identity.identity())
+                m.file.path() != path || is_another_file(m.file.identity(), file.identity())
             }) {
                 self.save_metadata_edit(ctx);
                 self.info_panel.metadata_edit = Some(MetadataEdit {
-                    path: path.clone(),
-                    identity: read_identity,
+                    file,
                     keywords: meta.keywords_text(),
                     comment: meta.comment.clone(),
                     saved: meta,
@@ -792,8 +791,7 @@ impl crate::App {
             ),
         };
         if alt_text.text.is_some() || alt_text.extended_description.is_some() {
-            let list_is_old = self.folder.list_is_old();
-            let file = ListedFile::read_for_an_edit(edit.path.clone(), &edit.identity, list_is_old);
+            let file = edit.file.clone();
             // A sidecar job like the keywords': Move, Rename and Delete wait for it.
             self.write_sidecars(
                 ctx,
@@ -830,8 +828,7 @@ impl crate::App {
         }
         edit.keywords = edit.saved.keywords_text();
         edit.comment = edit.saved.comment.clone();
-        let list_is_old = self.folder.list_is_old();
-        let file = ListedFile::read_for_an_edit(edit.path.clone(), &edit.identity, list_is_old);
+        let file = edit.file.clone();
         // A sidecar job, so that a Move, Rename or Delete of the file waits until it has
         // landed, instead of leaving the new keywords behind under the old name.
         self.write_sidecars(
@@ -858,10 +855,10 @@ impl crate::App {
         let Some(edit) = &mut self.info_panel.metadata_edit else {
             return;
         };
-        let Some(to) = crate::files::file_ops::new_place(&edit.path, moved) else {
+        let Some(to) = crate::files::file_ops::new_place(edit.file.path(), moved) else {
             return;
         };
-        edit.path = to;
+        edit.file = edit.file.moved_to(to);
         self.save_metadata_edit(ctx);
         self.info_panel.metadata_edit = None;
         self.info_panel.exif = None;
@@ -1245,7 +1242,7 @@ mod tests {
         answers
             .send(super::ExifRead {
                 path: a.clone(),
-                identity: crate::files::file_io::IdentityRead::in_a_test(None),
+                identity: crate::files::file_io::IdentityRead::in_a_test(a.clone(), None),
                 rows: vec![("Camera", "late".into())],
                 all: Vec::new(),
                 meta: Default::default(),
@@ -1533,7 +1530,10 @@ mod tests {
         let (mut app, ctx) = app_on(&d);
         app.show_file(&ctx, 0);
         read_panel(&mut app, &ctx);
-        assert_eq!(app.info_panel.metadata_edit.as_ref().unwrap().path, a);
+        assert_eq!(
+            app.info_panel.metadata_edit.as_ref().unwrap().file.path(),
+            a
+        );
         app.rename_in_background(
             &ctx,
             crate::support::test_support::unlisted(vec![a.clone(), b.clone()]),
@@ -1584,7 +1584,7 @@ mod tests {
         let shows_a = |app: &crate::App| {
             !app.file_operations.is_writing_sidecars()
                 && app.info_panel.reread_after_write.is_none()
-                && (app.info_panel.metadata_edit.as_ref()).is_some_and(|edit| edit.path == a)
+                && (app.info_panel.metadata_edit.as_ref()).is_some_and(|edit| edit.file.path() == a)
         };
         for _ in 0..500 {
             app.request_and_take_exif(&ctx);
@@ -1838,10 +1838,7 @@ mod tests {
         crate::support::test_support::open_now(&mut app, &ctx, a.clone());
         read_panel(&mut app, &ctx);
         let read = app.info_panel.metadata_edit.as_ref().unwrap();
-        assert!(
-            read.identity.identity().is_some(),
-            "the read kept no identity"
-        );
+        assert!(read.file.identity().is_some(), "the read kept no identity");
         app.take_listed_files(&ctx, vec![("a.png".into(), None)], true);
         app.request_and_take_exif(&ctx);
         // The same picture under another inode.

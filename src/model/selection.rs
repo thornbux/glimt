@@ -90,16 +90,10 @@ impl crate::App {
         self.folder.dir().join(&self.list.files()[i])
     }
 
-    /// Image `i` as a file a write can check is still the one listed (`ListedFile::check`).
-    /// While no listing has checked the list's entries (a saved list's rows, a collection's
-    /// entries), it is an unchecked entry, which no change passes.
+    /// Image `i` as a file a write can check is still the one listed, as the list makes it from
+    /// its row (`List::listed_file`).
     pub(crate) fn listed_file(&self, i: usize) -> crate::files::file_io::ListedFile {
-        use crate::files::file_io::ListedFile;
-        let (path, list_is_old) = (self.path(i), self.folder.list_is_old());
-        match self.list.has_unchecked_entries() {
-            true => ListedFile::unchecked_entry(path, list_is_old),
-            false => ListedFile::new(path, self.list.listed_identity(i), list_is_old),
-        }
+        self.list.listed_file(&self.folder, i)
     }
 
     /// Is `path` image number `i` in the list? (Without building the path.)

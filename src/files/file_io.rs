@@ -418,7 +418,10 @@ impl ListIsOld {
 /// A file the user picked in the list: its path, and the identity the list knew it by then.
 /// Every write of such a file (its sidecar, its marks, a delete, a rename, a tool) takes one,
 /// and checks with `check` right before it changes the file that no other file has taken the
-/// name since. A path alone cannot be given, so a new write cannot leave the check out.
+/// name since. A path alone cannot be given, so a new write cannot leave the check out: the
+/// list makes one from its row, with the row's path and identity together (`List::listed_file`),
+/// and the info panel's edit from its read, judged by the list's row of the read's path
+/// (`read_for_an_edit`).
 #[derive(Clone, Debug)]
 pub(crate) struct ListedFile {
     path: PathBuf,
@@ -437,35 +440,47 @@ impl PartialEq for ListedFile {
 }
 
 impl ListedFile {
-    /// The file at `path`, which a listing found and the list knew by `identity`, which only the
-    /// list makes. A refusal raises `list_is_old`, the flag of the window whose list it is. Only
-    /// `App::listed_file` and the tests make one, as only the window knows whether a listing has
-    /// checked the list.
-    pub(crate) fn new(
-        path: PathBuf,
-        identity: crate::model::list::ListedIdentity,
-        list_is_old: &ListIsOld,
-    ) -> Self {
+    /// The file of `listed`, a row of the list, which a listing found at the row's path and
+    /// knew by the row's identity. Only the list makes a row, so the path and the identity are
+    /// always the row's own. A refusal raises `list_is_old`, the flag of the window whose list
+    /// it is. Only `List::listed_file` and the tests make one, as only the list knows whether a
+    /// listing has checked its entries.
+    pub(crate) fn new(listed: crate::model::list::ListedIdentity, list_is_old: &ListIsOld) -> Self {
         ListedFile {
-            path,
-            listed_as: ListedAs::Listed(identity.identity()),
+            listed_as: ListedAs::Listed(listed.identity()),
+            path: listed.path().to_path_buf(),
             list_is_old: list_is_old.clone(),
         }
     }
 
-    /// The file at `path` that the info panel read, known by `identity`, the identity its read
-    /// looked up, for the save of an edit of it. A refusal raises `list_is_old`, the flag of the
-    /// window whose list showed it. What the list knows of the file is judged when the edit is
-    /// saved (`write_sidecars`), not kept from the read, because the list may have been checked
-    /// or replaced since.
+    /// The file that the info panel read, at the path of `read`, for the save of an edit of it,
+    /// known by the identity that the look before the read found, as `listed`, the list's row
+    /// of that path, judges it. Where the list has checked its entries and knows the file by
+    /// none on its disk, as on a FAT card, the file is known by none, as such a file system may
+    /// make up another identity at each look. A look that could not tell, as on a share that
+    /// dropped, takes the identity the list gives the file, so that the edit is checked against
+    /// the file the list showed. Every other file keeps the identity read: a file not listed
+    /// yet, which has none from the list, and a file that Glimt wrote anew since the listing,
+    /// on a disk that keeps inodes (#348). A row of another path tells nothing of this file, so
+    /// the file then passes no check, as an entry that no listing has checked. A refusal raises
+    /// `list_is_old`, the flag of the window whose list showed it. What the list knows of its
+    /// entries is judged when the edit is saved (`write_sidecars`), not kept from the read,
+    /// because the list may have been checked or replaced since.
     pub(crate) fn read_for_an_edit(
-        path: PathBuf,
-        identity: &IdentityRead,
+        read: IdentityRead,
+        listed: crate::model::list::ListedIdentity,
         list_is_old: &ListIsOld,
     ) -> Self {
+        use crate::model::list::IdentityInTheList;
+        let listed_as = match (read.found, listed.in_the_list()) {
+            _ if listed.path() != read.path => ListedAs::UncheckedEntry,
+            (_, IdentityInTheList::NoneOnThisDisk) => ListedAs::Listed(None),
+            (FoundAtRead::CannotTell, _) => ListedAs::Listed(listed.identity()),
+            (FoundAtRead::Known(identity), _) => ListedAs::Listed(identity),
+        };
         ListedFile {
-            path,
-            listed_as: ListedAs::Listed(identity.identity()),
+            path: read.path,
+            listed_as,
             list_is_old: list_is_old.clone(),
         }
     }
@@ -481,16 +496,20 @@ impl ListedFile {
         }
     }
 
-    /// This file as the listing that checked its list found it at its name, known there by
-    /// `listed`, which only the list makes. It takes the listing's identity, as the file of a
-    /// checked list does, also where the listing knows it by none on its disk. Where Glimt wrote
-    /// the file anew since the listing, it keeps an identity of its own, as its disk keeps
-    /// inodes (#348), and so it does where no listing has given the file an identity yet, as its
-    /// disk is not known. Returns `None` when the file was known by an identity of its own (the
-    /// one the info panel's read looked up) and the listing found another file at the name: a
-    /// write of what was read of the one would else land on the other (#332).
+    /// This file as the list knows it at its name, by `listed`, the list's row of its path. It
+    /// takes the listing's identity, as the file of a checked list does, also where the listing
+    /// knows it by none on its disk. Where Glimt wrote the file anew since the listing, it keeps
+    /// an identity of its own, as its disk keeps inodes (#348), and so it does where no listing
+    /// has given the file an identity yet, as its disk is not known. Returns `None` when the file
+    /// was known by an identity of its own (the one the info panel's read looked up) and the
+    /// listing found another file at the name: a write of what was read of the one would else
+    /// land on the other (#332). Returns `None` too when `listed` is the row of another path,
+    /// which tells nothing of this file.
     pub(crate) fn settled_on(&self, listed: crate::model::list::ListedIdentity) -> Option<Self> {
         use crate::model::list::IdentityInTheList;
+        if listed.path() != self.path {
+            return None;
+        }
         let own = self.identity();
         let settled = match listed.in_the_list() {
             IdentityInTheList::Known(_) if is_another_file(own, listed.identity()) => return None,
@@ -504,6 +523,10 @@ impl ListedFile {
     }
 
     /// This file at its new place `path` after a rename, with what the list knew of it kept.
+    /// The path is the caller's: the new name that a job of the window reported it moved the
+    /// file to (Rename Many's waiting writes, the info panel's edit after a Move). A file that
+    /// the list knows by no identity then passes `check` at that name with no look, so no other
+    /// path may be given here.
     pub(crate) fn moved_to(&self, path: PathBuf) -> Self {
         ListedFile {
             path,
@@ -574,14 +597,16 @@ pub(crate) enum Unlisted {
 }
 
 /// The identity of a file as the look before the info panel's read found it
-/// (`IdentityRead::looked_up`), in the thread that read it: the identity of what was at the
-/// name, none when nothing was there, or that the look could not tell. Only that look makes
-/// one. At the answer, a look that could not tell takes the identity the list gives the file
-/// (`or_listed`), and the identity is forgotten where the list has checked its entries and knows
-/// the file by none on its disk (`kept_when`, `list::IdentityInTheList`). So an edit of the file
-/// is saved with the identity its read found, or the list's where the read could not tell
-/// (`ListedFile::read_for_an_edit`).
-pub(crate) struct IdentityRead(FoundAtRead);
+/// (`IdentityRead::looked_up`), in the thread that read it, with the path it looked at: the
+/// identity of what was at the name, none when nothing was there, or that the look could not
+/// tell. Only that look makes one. At the answer, the list's row of the path judges it
+/// (`ListedFile::read_for_an_edit`), so an edit of the file is saved with the identity its read
+/// found, or the list's where the read could not tell, or none where the list knows the file by
+/// none on its disk.
+pub(crate) struct IdentityRead {
+    path: PathBuf,
+    found: FoundAtRead,
+}
 
 /// What the look before the info panel's read found at the file's name.
 #[derive(Clone, Copy)]
@@ -598,44 +623,24 @@ impl IdentityRead {
     /// failed apart from one that found nothing. It waits for the disk, so it is called in the
     /// thread that reads the file.
     pub(crate) fn looked_up(path: &Path) -> IdentityRead {
-        IdentityRead(match look_at(path) {
+        let found = match look_at(path) {
             Look::There(meta, _) => FoundAtRead::Known(identity_from_metadata(path, &meta)),
             Look::Gone(_) => FoundAtRead::Known(None),
             Look::CannotTell(..) => FoundAtRead::CannotTell,
-        })
-    }
-
-    /// Takes `listed`, the identity the list gives the file, when the read's look could not
-    /// tell what is at the name. An edit of it is then checked against the file the list
-    /// showed, where it was saved unchecked.
-    pub(crate) fn or_listed(self, listed: crate::model::list::ListedIdentity) -> IdentityRead {
-        IdentityRead(FoundAtRead::Known(match self.0 {
-            FoundAtRead::Known(identity) => identity,
-            FoundAtRead::CannotTell => listed.identity(),
-        }))
-    }
-
-    /// Keeps the identity when `keep` holds, and else forgets it, so that a file whose list knows
-    /// it by none is not told apart by one a file system may make up anew at each look.
-    pub(crate) fn kept_when(self, keep: bool) -> IdentityRead {
-        IdentityRead(match self.0 {
-            FoundAtRead::Known(identity) => FoundAtRead::Known(identity.filter(|_| keep)),
-            FoundAtRead::CannotTell => FoundAtRead::CannotTell,
-        })
-    }
-
-    /// Returns the identity the read looked up, or `None` when it is not known.
-    pub(crate) fn identity(&self) -> Identity {
-        match self.0 {
-            FoundAtRead::Known(identity) => identity,
-            FoundAtRead::CannotTell => None,
+        };
+        IdentityRead {
+            path: path.to_path_buf(),
+            found,
         }
     }
 
-    /// The identity `identity` in a test, which stands in for the reader.
+    /// The identity `identity` of the file at `path` in a test, which stands in for the reader.
     #[cfg(test)]
-    pub(crate) fn in_a_test(identity: Identity) -> IdentityRead {
-        IdentityRead(FoundAtRead::Known(identity))
+    pub(crate) fn in_a_test(path: PathBuf, identity: Identity) -> IdentityRead {
+        IdentityRead {
+            path,
+            found: FoundAtRead::Known(identity),
+        }
     }
 }
 
@@ -645,7 +650,9 @@ enum ListedAs {
     /// A file that a listing found, with the identity the listing gave it.
     Listed(Identity),
     /// An entry of a list's file that no listing has checked yet
-    /// (`List::has_unchecked_entries`): a saved list's row or a collection's entry.
+    /// (`List::has_unchecked_entries`): a saved list's row or a collection's entry. A file
+    /// read for an edit and judged by the row of another path is known as one too, as that row
+    /// tells nothing of it (`ListedFile::read_for_an_edit`).
     UncheckedEntry,
 }
 
@@ -5456,14 +5463,65 @@ mod tests {
         let mut list = List::replacing(&List::default(), rows, 0, Carry::Opened);
         list.forget_identities(&[std::ffi::OsStr::new("anew")].into());
         list.note_shown_before_its_listing("given".into());
-        let read = super::IdentityRead::in_a_test(id(7));
-        let edit = super::ListedFile::read_for_an_edit("/a".into(), &read, &Default::default());
-        let settled = |i| (edit.settled_on(list.listed_identity(i))).map(|file| file.identity());
+        let folder = crate::model::folder::Folder::new(None, Vec::new(), Vec::new());
+        // The edit of each row's file, read before the listing with the identity 7.
+        let settled = |i| {
+            let edit = super::ListedFile {
+                path: list.listed_identity(&folder, i).path().to_path_buf(),
+                listed_as: super::ListedAs::Listed(id(7)),
+                list_is_old: Default::default(),
+            };
+            (edit.settled_on(list.listed_identity(&folder, i))).map(|file| file.identity())
+        };
         assert_eq!(settled(0), Some(id(7)));
         assert_eq!(settled(1), Some(None));
         assert_eq!(settled(2), None);
         assert_eq!(settled(3), Some(id(7)));
         assert_eq!(settled(4), Some(id(7)));
+    }
+
+    /// A file is judged only by the list's row of its own path: an edit read at one path and
+    /// judged by the row of another, or settled on it, passes no check, also where that row is
+    /// a FAT card's, which the list knows by none. Risk (0.114 audit, R3-1): the row of another
+    /// file took the identity away, and a write or a delete of any path passed with no look.
+    #[test]
+    fn a_file_is_judged_only_by_the_row_of_its_own_path() {
+        use crate::model::list::{Carry, List};
+        let id = std::num::NonZeroU64::new;
+        let rows = [("a", id(7)), ("fat", None)];
+        let rows = rows.map(|(name, identity)| (std::ffi::OsString::from(name), identity));
+        let rows = crate::model::listing::Rows::unsorted(rows.to_vec());
+        let list = List::replacing(&List::default(), rows, 0, Carry::Opened);
+        let folder = crate::model::folder::Folder::new(None, Vec::new(), Vec::new());
+        let (a, fat) = (
+            || list.listed_identity(&folder, 0),
+            || list.listed_identity(&folder, 1),
+        );
+        let old = super::ListIsOld::default();
+        // The row of its own path judges it: the FAT card's none takes the identity read away.
+        let read = super::IdentityRead::in_a_test("fat".into(), id(7));
+        assert_eq!(
+            super::ListedFile::read_for_an_edit(read, fat(), &old).identity(),
+            None
+        );
+        let read = super::IdentityRead::in_a_test("a".into(), id(7));
+        let edit = super::ListedFile::read_for_an_edit(read, fat(), &old);
+        assert!(edit.check().is_err(), "judged by another file's row");
+        let cannot_tell = super::IdentityRead {
+            path: "a".into(),
+            found: super::FoundAtRead::CannotTell,
+        };
+        let edit = super::ListedFile::read_for_an_edit(cannot_tell, fat(), &old);
+        assert!(
+            edit.check().is_err(),
+            "a look that could not tell, judged by another row"
+        );
+        let listed = super::ListedFile::new(a(), &old);
+        assert_eq!(listed.identity(), id(7));
+        assert!(
+            listed.settled_on(fat()).is_none(),
+            "settled on another file's row"
+        );
     }
 
     /// A time cut to what FAT (2 s), exFAT (10 ms), NTFS (100 ns) or a FUSE mount (1 s) keeps
