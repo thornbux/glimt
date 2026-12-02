@@ -1402,19 +1402,22 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("glimt-test-job-race-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
-        let held = std::rc::Rc::new(std::cell::RefCell::new(None));
+        use crate::support::threads::lock_even_if_poisoned;
+        let held = std::sync::Arc::new(std::sync::Mutex::new(None));
         let in_hook = (dir.clone(), held.clone());
-        crate::files::file_io::BEFORE_NEW_FILE_IS_LOCKED.set(Some(Box::new(move |_| {
+        let share = crate::support::test_support::SimulatedShare::over(&dir);
+        share.before_new_file_is_locked(move |_| {
             let (dir, held) = in_hook;
             let files: Vec<std::fs::File> = (std::fs::read_dir(&dir).unwrap().flatten())
                 .filter(|e| e.file_type().unwrap().is_file())
                 .filter_map(|e| super::read_job_log(&e.path()).ok().map(|(file, _)| file))
                 .collect();
             assert!(super::logs_left_by_a_kill(&super::JobsFolder::in_a_test(&dir)).is_empty());
-            *held.borrow_mut() = Some(files);
-        })));
+            *lock_even_if_poisoned(&held) = Some(files);
+        });
         let log = super::JobLog::start(&dir, "rename", &[]);
-        let held = held.borrow_mut().take().expect("the hook ran");
+        drop(share);
+        let held = lock_even_if_poisoned(&held).take().expect("the hook ran");
         let log = log.unwrap();
         assert!(held.is_empty(), "the start locked {} new log", held.len());
         assert_eq!(log.path().parent(), Some(dir.as_path()));

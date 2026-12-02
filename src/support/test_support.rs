@@ -81,6 +81,7 @@ impl Drop for SharedSettingsChanged {
 
 /// A raw call on a name that the simulated share over its folder answers before the disk
 /// (`simulated_share_before`), or after it (`simulated_share_after`).
+#[derive(Debug, PartialEq)]
 pub(crate) enum RawCall {
     /// A look at the name (stat or lstat), which the share counts.
     Look,
@@ -100,6 +101,14 @@ pub(crate) enum RawCall {
     Move,
     /// A sync of the folder of that name to disk.
     SyncFolder,
+    /// The open of the file at the name to copy it, right before it.
+    OpenToCopy,
+    /// The open of the file at the name to copy it, right after it.
+    OpenedToCopy,
+    /// The lock of a file that was made new at the name, right before it.
+    LockNewFile,
+    /// A look at a file picked at the name, for its fingerprint (`file_io::PickedFiles`).
+    LookAtPicked,
 }
 
 /// A share that a test puts over its folder, as one that drops for a moment or whose file
@@ -225,6 +234,47 @@ impl SimulatedShare {
     /// test needs no share.
     pub(crate) fn mounts_nfs_at(&self, folder: &std::path::Path) {
         self.add(Names::Below(folder.into()), None, Answer::MountedAsNfs);
+    }
+
+    /// Makes the work `work` run once right before a copy opens the file at the name `name`, as
+    /// another program that puts another file at the name after the look before the copy.
+    pub(crate) fn before_open_to_copy(
+        &self,
+        name: &std::path::Path,
+        work: impl FnOnce() + Send + 'static,
+    ) {
+        let work = Work(Box::new(move |_| work()));
+        let answer = Answer::Runs(RawCall::OpenToCopy, Some(work));
+        self.add(Names::these(&[name]), None, answer);
+    }
+
+    /// Makes the work `work` run once right after a copy opened the file at the name `name`, as
+    /// a sync client that puts a new version at the name in that moment.
+    pub(crate) fn after_open_to_copy(
+        &self,
+        name: &std::path::Path,
+        work: impl FnOnce() + Send + 'static,
+    ) {
+        let work = Work(Box::new(move |_| work()));
+        let answer = Answer::Runs(RawCall::OpenedToCopy, Some(work));
+        self.add(Names::these(&[name]), None, answer);
+    }
+
+    /// Makes the work `work` run once with the path of a file that a lock without a wait
+    /// (`file_io::open_if_unlocked`) made new in the share's folder and has not locked yet, as
+    /// another window could act in that moment.
+    pub(crate) fn before_new_file_is_locked(
+        &self,
+        work: impl FnOnce(&std::path::Path) + Send + 'static,
+    ) {
+        let answer = Answer::Runs(RawCall::LockNewFile, Some(Work(Box::new(work))));
+        self.add(Names::Everywhere, None, answer);
+    }
+
+    /// Makes the look at the file picked at the name `name` (`file_io::PickedFiles`) give no
+    /// answer until the share is dropped, as on a share that stopped answering.
+    pub(crate) fn stalls_the_pick_of(&self, name: &std::path::Path) {
+        self.add(Names::these(&[name]), None, Answer::StallsThePick);
     }
 
     /// Takes the rules that no call reached away, and returns how many there were. A test whose
@@ -363,11 +413,18 @@ enum Answer {
     SyncFails(i32),
     /// The names are on an NFS mount.
     MountedAsNfs,
+    /// The work is done once at the moment of the call, as another program would act then.
+    Runs(RawCall, Option<Work>),
+    /// The look at a file picked gives no answer while the rule stands.
+    StallsThePick,
 }
 
 impl Answer {
     /// Returns whether this is the share's answer to the call `call` before the disk gets it.
     fn is_before(&self, call: &RawCall) -> bool {
+        if let Answer::Runs(at, work) = self {
+            return at == call && work.is_some();
+        }
         matches!(
             (self, call),
             (Answer::LooksFail(_), RawCall::Look | RawCall::ReadFolder)
@@ -377,6 +434,7 @@ impl Answer {
                 | (Answer::NoLinks, RawCall::Link)
                 | (Answer::MovesCrossDevices, RawCall::Move)
                 | (Answer::SyncFails(_), RawCall::SyncFolder)
+                | (Answer::StallsThePick, RawCall::LookAtPicked)
         )
     }
 
@@ -389,6 +447,15 @@ impl Answer {
                 RawCall::RenameInOneStep | RawCall::Replace | RawCall::Remove
             ) | (Answer::LinkAnswersExists, RawCall::Link)
         )
+    }
+}
+
+/// What a rule of a simulated share does once at the moment of a call, given the name called.
+struct Work(Box<dyn FnOnce(&std::path::Path) + Send>);
+
+impl std::fmt::Debug for Work {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Work")
     }
 }
 
@@ -540,15 +607,25 @@ pub(crate) fn simulated_share_before(call: RawCall, path: &std::path::Path) -> s
         return Ok(());
     };
     rule.hits += 1;
-    let failed = |errno| Err(std::io::Error::from_raw_os_error(errno));
-    match rule.answer {
+    let failed = |errno: i32| Err(std::io::Error::from_raw_os_error(errno));
+    match &mut rule.answer {
         Answer::NoRenameInOneStep | Answer::NoLinks => Err(std::io::ErrorKind::Unsupported.into()),
         Answer::MovesCrossDevices => Err(std::io::ErrorKind::CrossesDevices.into()),
+        Answer::StallsThePick => Err(std::io::ErrorKind::WouldBlock.into()),
+        // The work runs without the lock, as it may call on the share's names itself.
+        Answer::Runs(_, work) => {
+            let work = work.take();
+            drop(shares);
+            if let Some(Work(work)) = work {
+                work(path);
+            }
+            Ok(())
+        }
         Answer::LooksFail(errno)
         | Answer::LosesAnswers(errno)
         | Answer::UnlinkFails(errno)
         | Answer::ReplaceFails(errno)
-        | Answer::SyncFails(errno) => failed(errno),
+        | Answer::SyncFails(errno) => failed(*errno),
         Answer::ReplaceCopiesThenFails(_) | Answer::LinkAnswersExists | Answer::MountedAsNfs => {
             Ok(())
         }

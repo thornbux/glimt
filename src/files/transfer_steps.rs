@@ -855,7 +855,6 @@ mod tests {
     /// Risk: a copy of one photo with another photo's pixels or keywords.
     #[test]
     fn copy_to_copies_only_the_photo_picked_with_its_own_sidecar() {
-        use crate::files::file_io::{AFTER_OPEN_TO_COPY, BEFORE_OPEN_TO_COPY};
         let dir =
             std::env::temp_dir().join(format!("glimt-test-copy-swapped-{}", std::process::id()));
         let (from, to) = (dir.join("from"), dir.join("to"));
@@ -885,14 +884,14 @@ mod tests {
                     std::fs::rename(names.join("swap"), names.join(b)).unwrap();
                 }
             };
+            let share = crate::support::test_support::SimulatedShare::over(&dir);
             match swapped_before_the_open {
-                true => BEFORE_OPEN_TO_COPY.set(Some(Box::new(swap))),
-                false => AFTER_OPEN_TO_COPY.set(Some(Box::new(swap))),
+                true => share.before_open_to_copy(&paths[0], swap),
+                false => share.after_open_to_copy(&paths[0], swap),
             }
             let how = (super::Transfer::Copy, None);
             let (errors, put) = super::put_files(&paths, (&picked, &to), how, &job);
-            BEFORE_OPEN_TO_COPY.set(None);
-            AFTER_OPEN_TO_COPY.set(None);
+            drop(share);
             let row = format!("{swapped_before_the_open}: {errors:?}");
             assert!(put.is_empty(), "{row}");
             let copied: Vec<_> = (std::fs::read_dir(&to).unwrap())
@@ -1325,7 +1324,6 @@ mod tests {
     /// or another failure is told, once the transfer plan and its carrying-out take over.
     #[test]
     fn each_failed_step_ends_the_photo_and_its_sidecar_as_before() {
-        use crate::files::file_io::AFTER_OPEN_TO_COPY;
         use crate::support::test_support::SimulatedShare;
         use std::path::Path;
         use std::sync::atomic::Ordering;
@@ -1362,6 +1360,9 @@ mod tests {
                 if self.1 != Way::Copy {
                     self.0.moves_cross_devices();
                 }
+            }
+            fn after_open_to_copy(&self, name: PathBuf, work: impl FnOnce() + Send + 'static) {
+                self.0.after_open_to_copy(&name, work);
             }
         }
         const PHOTO: &[&str] = &["a.jpg.xmp=own", "a.jpg=photo"];
@@ -1491,11 +1492,11 @@ mod tests {
             // The Undo has no Stop, and goes on.
             (
                 "a Stop while the photo is copied to another disk",
-                |_, _, job, share| {
+                |source, _, job, share| {
                     share.moves_cross_devices();
                     let job = std::sync::Arc::clone(job);
                     let stop = move || job.stop_requested.store(true, Ordering::Relaxed);
-                    AFTER_OPEN_TO_COPY.set(Some(Box::new(stop)));
+                    share.after_open_to_copy(source.join("a.jpg"), stop);
                 },
                 [
                     (PHOTO, NONE, "stays", ""),
@@ -1564,7 +1565,6 @@ mod tests {
                     }
                 };
                 drop(share);
-                drop(AFTER_OPEN_TO_COPY.take());
                 let is_told = match told {
                     "" => errors.is_empty(),
                     words => errors.first().is_some_and(|e| e.contains(words)),

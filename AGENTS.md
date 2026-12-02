@@ -1125,8 +1125,10 @@ answers to file_io's raw calls on the names in its folder, before the disk's ans
 from every thread: a look that fails, from now on or once a step was done (a copy closed among
 them); a step that is done and whose answer is lost; an unlink or a replace's rename that fails;
 a rename that cannot be made in one step or by a link; a move that crosses to another disk; a
-folder sync that fails; and a folder counted as an NFS mount. The test names each error number
-itself, and the share counts the looks made. A rule that no call reached fails the test when the
+folder sync that fails; a folder counted as an NFS mount; a look at a file picked that gives no
+answer; and a moment in which another program acts, right before or after a copy opens its file
+or before a new file is locked. The test names each error number itself, and the share counts
+the looks made. A rule that no call reached fails the test when the
 share is dropped. A test whose rule guards a way the code must not take says so with
 `take_rules_not_reached`. A record of what was done (`STEPS_AND_SYNCS`, `FOLDERS_SYNCED`) is no
 rule, and stays a hook of file_io's own thread.

@@ -142,12 +142,6 @@ const VOLUMES_FOLDER: &str = "/dev/disk/by-uuid";
 /// The file that names this boot of the computer, which no other boot has.
 const BOOT_ID_FILE: &str = "/proc/sys/kernel/random/boot_id";
 
-/// In a test, a file picked whose fingerprint never comes, as on a share that stopped
-/// answering, until the test takes it away.
-#[cfg(test)]
-pub(crate) static FINGERPRINT_STALLS: std::sync::Mutex<Option<PathBuf>> =
-    std::sync::Mutex::new(None);
-
 /// The thread that writes Glimt's own files (`write_later`), and the thread for the writes that
 /// reach the user's folders (`write_later_in_user_folders`).
 static OWN_FILES_WRITER: std::sync::OnceLock<std::sync::mpsc::Sender<QueuedWrite>> =
@@ -174,9 +168,9 @@ pub static WRITING: std::sync::LazyLock<std::sync::Arc<std::sync::atomic::Atomic
 #[cfg(test)]
 pub static WRITING: WritesOfThisThread = WritesOfThisThread;
 
-// shortcut: the fault hooks of the tests in this block, and `FINGERPRINT_STALLS`, are each a
-// hook of its own beside the simulated share's table (`test_support::SimulatedShare`); each
-// moves into that table when its tests next change.
+// What the steps on this thread did, for the tests that check it, and where they tell what
+// failed. What a share answers to a step is no hook here, but a rule of the simulated share
+// (`test_support::SimulatedShare`), which every thread's calls reach.
 //
 // The folders that `sync_folder` synced on this thread, so that a test can see that a
 // rename was made to last. A power cut cannot be simulated in a test.
@@ -189,18 +183,6 @@ thread_local! {
         const { std::cell::RefCell::new(Vec::new()) };
     pub(crate) static FOLDERS_SYNCED: std::cell::RefCell<Vec<PathBuf>> =
         const { std::cell::RefCell::new(Vec::new()) };
-    // Runs once with the path of a file that `open_if_unlocked` has made new and not yet locked,
-    // so that a test can do there what another window could do in that moment.
-    pub(crate) static BEFORE_NEW_FILE_IS_LOCKED: std::cell::RefCell<Option<NewFileHook>> =
-        const { std::cell::RefCell::new(None) };
-    // Runs once right before `copy_into` on this thread opens the file it copies, as another
-    // program that puts another file at the name after the look before the copy.
-    pub(crate) static BEFORE_OPEN_TO_COPY: std::cell::RefCell<Option<Box<dyn FnOnce()>>> =
-        const { std::cell::RefCell::new(None) };
-    // Runs once right after `copy_whole` on this thread opened the file it copies,
-    // so that a test can do there what a sync client could do in that moment.
-    pub(crate) static AFTER_OPEN_TO_COPY: std::cell::RefCell<Option<Box<dyn FnOnce()>>> =
-        const { std::cell::RefCell::new(None) };
     // How many files `write_beside_without_folder_sync` synced on this thread, so that a test
     // can see that files written in a batch are put on disk together, not one by one.
     pub(crate) static FILES_SYNCED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
@@ -222,10 +204,6 @@ thread_local! {
     pub(crate) static OTHER_NAMES_NOTED: std::cell::RefCell<OtherNames> =
         const { std::cell::RefCell::new(OtherNames::new()) };
 }
-
-/// What a test runs in `BEFORE_NEW_FILE_IS_LOCKED`, with the path of the file made new.
-#[cfg(test)]
-pub(crate) type NewFileHook = Box<dyn FnOnce(&Path)>;
 
 /// The saves that replaced a file with other names (hard links): how many, and the name of the
 /// first. A replace gives the name a new file, so the other names keep the old version.
@@ -2716,10 +2694,9 @@ fn copy_into(
     is_stopped: &dyn Fn() -> bool,
 ) -> std::io::Result<CopyWritten> {
     use std::os::unix::fs::{MetadataExt, PermissionsExt};
+    // In a test, another program may act right before the open and right after it.
     #[cfg(test)]
-    if let Some(hook) = BEFORE_OPEN_TO_COPY.take() {
-        hook();
-    }
+    simulated_share_before(RawCall::OpenToCopy, from)?;
     // Its time kept, as mv does (sorting by date), and on disk before it takes its name.
     let mut f = crate::images::decode::open_regular(from)?;
     // The mode and time are those of the file opened, not of whatever has the name after the
@@ -2727,9 +2704,7 @@ fn copy_into(
     // holds the file copied, as a new version saved at the name right after the open would else
     // pass that look (#175).
     #[cfg(test)]
-    if let Some(hook) = AFTER_OPEN_TO_COPY.take() {
-        hook();
-    }
+    simulated_share_before(RawCall::OpenedToCopy, from)?;
     let meta = look_at_open(&f).metadata()?;
     let at_open = fingerprint_from(from, &meta);
     let written = copy_until_stopped(&mut f, &mut out, is_stopped)?;
@@ -3249,9 +3224,10 @@ pub fn open_and_lock(path: &Path) -> std::io::Result<std::fs::File> {
 pub fn open_if_unlocked(path: &Path, opening: Opening) -> std::io::Result<std::fs::File> {
     let is_new = opening == Opening::New;
     let file = open_to_lock(path, std::fs::OpenOptions::new().create_new(is_new))?;
+    // In a test, another window may act in the moment before the lock.
     #[cfg(test)]
-    if is_new && let Some(hook) = BEFORE_NEW_FILE_IS_LOCKED.take() {
-        hook(path);
+    if is_new {
+        simulated_share_before(RawCall::LockNewFile, path)?;
     }
     let mut tries = 1;
     loop {
@@ -3952,12 +3928,9 @@ fn paths_and_identities(files: Vec<ListedFile>) -> (Vec<PathBuf>, Listed) {
 /// Returns the fingerprint of the file or folder at `path`, picked before a wait, with which of
 /// the two it is. Returns `None` when nothing is there, or the look failed.
 fn picked_fingerprint(path: &Path) -> Option<Picked> {
+    // In a test, the simulated share may give no answer, as one that stopped answering.
     #[cfg(test)]
-    loop {
-        let stalls = lock_even_if_poisoned(&FINGERPRINT_STALLS).as_deref() == Some(path);
-        if !stalls {
-            break;
-        }
+    while simulated_share_before(RawCall::LookAtPicked, path).is_err() {
         std::thread::sleep(std::time::Duration::from_millis(10));
     }
     let meta = look(path, false).ok()?;
@@ -5916,11 +5889,11 @@ mod tests {
         std::fs::remove_file(dir.join("to/a.mp4")).unwrap();
         std::fs::write(&a, vec![1u8; 64 << 10]).unwrap();
         let newer_at_a = (newer.clone(), a.clone());
-        super::AFTER_OPEN_TO_COPY.set(Some(Box::new(move || {
+        let share = crate::support::test_support::SimulatedShare::over(&dir);
+        share.after_open_to_copy(&a, move || {
             std::fs::write(&newer_at_a.0, "the new version").unwrap();
             std::fs::rename(&newer_at_a.0, &newer_at_a.1).unwrap();
-        })));
-        let share = crate::support::test_support::SimulatedShare::over(&dir);
+        });
         share.moves_cross_devices();
         let moved = super::move_never_over(super::Checked::in_a_test(&a), &dir.join("to/a.mp4"));
         drop(share);
