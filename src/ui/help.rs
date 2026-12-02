@@ -179,7 +179,7 @@ pub(crate) const MANUAL: &[(&str, &str)] = &[
         "Zoom",
         "`X` fits the image to the window, `Z` shows it 1:1, `+` and `-` zoom. `H` fits the width and `W` the \
          height, and View → Zoom → Fill the View fills it (cut at the sides): these stay for the \
-         next images until X.\n\n\
+         next images until `X`.\n\n\
          The mouse wheel zooms towards the pointer; with Mouse wheel zooms off in Preferences it \
          browses, and `Ctrl`+wheel zooms. Preferences also say whether Zoom to Fit enlarges images \
          smaller than the window (on by default), whether the zoom and position are kept when \
