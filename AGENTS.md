@@ -672,8 +672,9 @@ arm becomes a method.
     row's path and identity together (`List::listed_identity`, `List::listed_file`), and no path
     of its caller's. An edit of the info panel is made by `ListedFile::read_for_an_edit` from the
     `file_io::IdentityRead` that its read looked up before the read, with the path it looked at,
-    judged by the list's row of that path: judged by the row of another path, it passes no
-    check, and `ListedFile::settled_on` refuses another path's row too. A file that no list
+    judged by the list's row of that path: the row of another path makes no file of it, and
+    the panel reads the file again when it is shown. `ListedFile::settled_on` refuses another
+    path's row too. A file that no list
     knows (a Lightroom catalog's photo, a file an Undo put back) is given by its path alone only
     through `ListedFile::not_from_the_list`, which names its reason (`Unlisted`). A `ListedFile`
     of an entry no listing has checked yet (a saved list's row, a collection's entry,

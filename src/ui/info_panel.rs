@@ -386,8 +386,16 @@ impl crate::App {
             // could not tell, as on a share that dropped, takes the list's identity, so that its
             // edit is checked (`ListedFile::read_for_an_edit`).
             let listed = self.list.listed_identity(&self.folder, self.list.shown());
-            let file =
-                ListedFile::read_for_an_edit(read_identity, listed, self.folder.list_is_old());
+            // An answer of a file that is no longer shown makes no edit, because the row of
+            // the shown file tells nothing of it. That happens when the file shown now waits
+            // for its own write (`reread_after_write`) and so was not asked for. The file is
+            // asked for again when it is shown, and its answer is then judged by its own row.
+            let Some(file) =
+                ListedFile::read_for_an_edit(read_identity, listed, self.folder.list_is_old())
+            else {
+                self.info_panel.exif_asked = None;
+                continue;
+            };
             // Kept while being edited: the reader may answer for the image again. An answer of
             // another file under the name replaces it.
             if (self.info_panel.metadata_edit.as_ref()).is_none_or(|m| {
@@ -2046,6 +2054,69 @@ mod tests {
         app.request_and_take_exif(&ctx);
         assert!(app.info_panel.reread_after_write.is_none());
         assert_eq!(app.info_panel.exif_asked.as_ref().map(|a| &a.0), Some(&a));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// The answer for a file taken while another file is shown, one that waits for its own
+    /// write, makes no edit, and the file is read again when it is shown, so that an edit of it
+    /// is saved. Risk (0.114 audit, R4-1): the answer was judged by the row of the file shown,
+    /// and the keywords typed in its edit were refused for good while the panel showed them as
+    /// saved.
+    #[test]
+    fn an_answer_taken_while_another_file_waits_is_read_again() {
+        let name = format!("glimt-test-exif-waits-{}", std::process::id());
+        let dir = std::env::temp_dir().join(name);
+        std::fs::create_dir_all(&dir).unwrap();
+        let (a, b) = (dir.join("a.png"), dir.join("b.png"));
+        image::RgbImage::new(4, 4).save(&a).unwrap();
+        image::RgbImage::new(4, 4).save(&b).unwrap();
+        let (mut app, ctx) = app_on(&dir);
+        assert!(run_background_until(&mut app, &ctx, |a| !a
+            .folder
+            .is_listing()));
+        // A stand-in for the reader, whose answers the test sends.
+        let (answers, rx) = std::sync::mpsc::channel();
+        app.info_panel.exif_answers = rx;
+        let answer_of_a = |app: &crate::App| super::ExifRead {
+            path: a.clone(),
+            identity: crate::files::file_io::IdentityRead::in_a_test(
+                a.clone(),
+                app.list.identity(0),
+            ),
+            rows: Vec::new(),
+            all: Vec::new(),
+            meta: Default::default(),
+            paths: Vec::new(),
+            alt_text: Default::default(),
+        };
+        app.show_file(&ctx, 0);
+        app.request_and_take_exif(&ctx);
+        // b's sidecar is being written, so b is read only once that job is over.
+        let writing = app
+            .start_job_of(
+                "Saving",
+                1,
+                crate::files::file_ops::JobWrites::TheirSidecars,
+                vec![b.clone()],
+            )
+            .unwrap();
+        app.show_file(&ctx, 1);
+        app.request_and_take_exif(&ctx);
+        assert!(app.info_panel.reread_after_write.is_some());
+        answers.send(answer_of_a(&app)).unwrap();
+        app.request_and_take_exif(&ctx);
+        // Back on a, whose read the reader answers again if it is asked for again.
+        app.show_file(&ctx, 0);
+        app.request_and_take_exif(&ctx);
+        answers.send(answer_of_a(&app)).unwrap();
+        app.request_and_take_exif(&ctx);
+        app.info_panel.metadata_edit.as_mut().unwrap().keywords = "sea".into();
+        app.save_metadata_edit(&ctx);
+        drop(writing);
+        let written = |a: &crate::App| !a.file_operations.is_writing_sidecars();
+        assert!(run_background_until(&mut app, &ctx, written));
+        assert_eq!(crate::metadata::xmp::read(&a).keywords, ["sea"]);
+        assert_eq!(app.window.failed_writes_told(), 0);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

@@ -8310,9 +8310,9 @@ fn test_only_files(sources: &[(String, String)]) -> Vec<String> {
 /// `list::ListedIdentity`, a row that only the list makes, with the row's path and identity
 /// together, and takes no path of its own. `read_for_an_edit` takes a `file_io::IdentityRead`,
 /// which only the read's look makes, with the path it looked at, and judges it only by the
-/// list's row of that path: the row of another path leaves a file that passes no check, and so
-/// does a look that could not tell judged by it. `settled_on` refuses the row of another path
-/// too. So none of them can be given a path of its caller's with no identity, or a default.
+/// list's row of that path: of a read judged by the row of another path, also one whose look
+/// could not tell, it makes no file. `settled_on` refuses the row of another path too. So none
+/// of them can be given a path of its caller's with no identity, or a default.
 /// What still takes a path of its caller's is `moved_to`, which keeps what the list knew of a
 /// file at the new name a job of the window reported, and `not_from_the_list`. A call of
 /// `not_from_the_list` names its reason (`Unlisted`), but a reason given in the wrong place

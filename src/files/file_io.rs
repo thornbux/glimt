@@ -461,28 +461,30 @@ impl ListedFile {
     /// dropped, takes the identity the list gives the file, so that the edit is checked against
     /// the file the list showed. Every other file keeps the identity read: a file not listed
     /// yet, which has none from the list, and a file that Glimt wrote anew since the listing,
-    /// on a disk that keeps inodes (#348). A row of another path tells nothing of this file, so
-    /// the file then passes no check, as an entry that no listing has checked. A refusal raises
-    /// `list_is_old`, the flag of the window whose list showed it. What the list knows of its
-    /// entries is judged when the edit is saved (`write_sidecars`), not kept from the read,
-    /// because the list may have been checked or replaced since.
+    /// on a disk that keeps inodes (#348). A refusal raises `list_is_old`, the flag of the
+    /// window whose list showed it. What the list knows of its entries is judged when the edit
+    /// is saved (`write_sidecars`), not kept from the read, because the list may have been
+    /// checked or replaced since. Returns `None` when `listed` is the row of another path, which
+    /// tells nothing of this file: the read is then judged by its own row when it is read again.
     pub(crate) fn read_for_an_edit(
         read: IdentityRead,
         listed: crate::model::list::ListedIdentity,
         list_is_old: &ListIsOld,
-    ) -> Self {
+    ) -> Option<Self> {
         use crate::model::list::IdentityInTheList;
-        let listed_as = match (read.found, listed.in_the_list()) {
-            _ if listed.path() != read.path => ListedAs::UncheckedEntry,
-            (_, IdentityInTheList::NoneOnThisDisk) => ListedAs::Listed(None),
-            (FoundAtRead::CannotTell, _) => ListedAs::Listed(listed.identity()),
-            (FoundAtRead::Known(identity), _) => ListedAs::Listed(identity),
-        };
-        ListedFile {
-            path: read.path,
-            listed_as,
-            list_is_old: list_is_old.clone(),
+        if listed.path() != read.path {
+            return None;
         }
+        let identity = match (read.found, listed.in_the_list()) {
+            (_, IdentityInTheList::NoneOnThisDisk) => None,
+            (FoundAtRead::CannotTell, _) => listed.identity(),
+            (FoundAtRead::Known(identity), _) => identity,
+        };
+        Some(ListedFile {
+            path: read.path,
+            listed_as: ListedAs::Listed(identity),
+            list_is_old: list_is_old.clone(),
+        })
     }
 
     /// The file at `path`, an entry of a list's file that no listing has checked yet (a saved
@@ -650,9 +652,7 @@ enum ListedAs {
     /// A file that a listing found, with the identity the listing gave it.
     Listed(Identity),
     /// An entry of a list's file that no listing has checked yet
-    /// (`List::has_unchecked_entries`): a saved list's row or a collection's entry. A file
-    /// read for an edit and judged by the row of another path is known as one too, as that row
-    /// tells nothing of it (`ListedFile::read_for_an_edit`).
+    /// (`List::has_unchecked_entries`): a saved list's row or a collection's entry.
     UncheckedEntry,
 }
 
@@ -5481,9 +5481,11 @@ mod tests {
     }
 
     /// A file is judged only by the list's row of its own path: an edit read at one path and
-    /// judged by the row of another, or settled on it, passes no check, also where that row is
-    /// a FAT card's, which the list knows by none. Risk (0.114 audit, R3-1): the row of another
-    /// file took the identity away, and a write or a delete of any path passed with no look.
+    /// judged by the row of another, or settled on it, is no file at all, also where that row
+    /// is a FAT card's, which the list knows by none. Risk (0.114 audit, R3-1): the row of
+    /// another file took the identity away, and a write or a delete of any path passed with no
+    /// look. Risk (R4-1): an edit judged by another row was kept, and its save was refused for
+    /// good.
     #[test]
     fn a_file_is_judged_only_by_the_row_of_its_own_path() {
         use crate::model::list::{Carry, List};
@@ -5501,19 +5503,19 @@ mod tests {
         // The row of its own path judges it: the FAT card's none takes the identity read away.
         let read = super::IdentityRead::in_a_test("fat".into(), id(7));
         assert_eq!(
-            super::ListedFile::read_for_an_edit(read, fat(), &old).identity(),
-            None
+            (super::ListedFile::read_for_an_edit(read, fat(), &old)).map(|edit| edit.identity()),
+            Some(None)
         );
         let read = super::IdentityRead::in_a_test("a".into(), id(7));
         let edit = super::ListedFile::read_for_an_edit(read, fat(), &old);
-        assert!(edit.check().is_err(), "judged by another file's row");
+        assert!(edit.is_none(), "judged by another file's row");
         let cannot_tell = super::IdentityRead {
             path: "a".into(),
             found: super::FoundAtRead::CannotTell,
         };
         let edit = super::ListedFile::read_for_an_edit(cannot_tell, fat(), &old);
         assert!(
-            edit.check().is_err(),
+            edit.is_none(),
             "a look that could not tell, judged by another row"
         );
         let listed = super::ListedFile::new(a(), &old);

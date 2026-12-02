@@ -4853,7 +4853,7 @@ mod tests {
         assert_eq!(entry.file_name(), a.file_name());
         let read = IdentityRead::in_a_test(entry.clone(), read_identity);
         let row = app.list.listed_identity(&app.folder, 0);
-        let file = ListedFile::read_for_an_edit(read, row, app.folder.list_is_old());
+        let file = ListedFile::read_for_an_edit(read, row, app.folder.list_is_old()).unwrap();
         let edited = |p: &std::path::Path| PathBuf::from(format!("{}.edited", p.display()));
         app.write_sidecars(
             &ctx,
