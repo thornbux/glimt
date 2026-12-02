@@ -344,7 +344,7 @@ holds only its `mod` lines, and a new module goes into the folder of what it doe
 | `src/files/journal.rs` | Rename Many's steps on disk, put right at the next start after a crash, a Move's log, by which the marks and collections follow the files moved before a kill, and a delete's log, by which the marks of the files deleted before a kill are forgotten |
 | `src/support.rs` | **The support/ folder:** what the rest is built on |
 | `src/support/test_hooks.rs` | The release tests' hook (feature `test-hooks`): where a widget was drawn (`noted`) |
-| `src/support/test_support.rs` | What tests start from: `app_on`, `contract_folder`, `broken`, and `SimulatedShare`, whose rules answer file_io's raw calls before the disk and after it |
+| `src/support/test_support.rs` | What tests start from: `app_on`, `contract_folder`, `broken`, `SimulatedShare`, whose rules answer file_io's raw calls before the disk and after it, and `KilledJob`, a job killed in a child process at each moment and the next start after it |
 | `src/support/threads.rs` | Threads: how many for each kind of work, `Receiving`, `AnswerSender`, `catch_panic` |
 | `src/support/format.rs` | Text for the user: sizes, counts, times, templates |
 | `src/support/lang.rs` | The languages: the `.po` files, `tr`/`tf!`, the plural rules |
@@ -1135,6 +1135,23 @@ the looks made. A rule that no call reached fails the test when the
 share is dropped. A test whose rule guards a way the code must not take says so with
 `take_rules_not_reached`. A record of what was done (`STEPS_AND_SYNCS`, `FOLDERS_SYNCED`) is no
 rule, and stays a hook of file_io's own thread.
+
+A kill between two steps of a job is played by `test_support::KilledJob`: the test runs its own
+test binary again as a child process on a folder it made (`run_killed_at`), and the share there
+kills the child with SIGKILL at a moment of the job (`SimulatedShare::kills_at`), right before or
+after a call that changes the names. So no `Drop` runs, nothing unwinds, and the kernel lets go
+of the locks, as at a real kill. A power cut is that kill and the loss of what was not made
+lasting (`Stop::PowerCut`): the share writes down the names at each moment, and the test puts
+the folder back, by hard links to the same inodes, as a power cut leaves it. The bytes of a job
+log written after its last sync go. Of the changes of names, every one stays, or only those up
+to the last sync of any folder (a disk with one journal, as ext4 and xfs), or only those each
+of whose folders was synced after it, a rename between two folders only when both were
+(`KeptNames::SyncedInEachFolder`). A rename is never done by half, so a disk that keeps one
+folder's half of a rename without the other's is not played. The test then does what the next
+start does, in its own process, and checks after every moment that no photo or sidecar is lost
+or parted, that the marks are at the name each file ended at and on no other file, that the
+start removed every log it was sure of, and that a second start changes nothing
+(`assert_put_right`).
 
 The tests themselves are tested by mutation: `tools/mutants.sh [FILE…]` runs cargo-mutants on the
 code that decides about the user's files (job_decisions.rs, transfer_plan.rs, the steps of

@@ -11202,4 +11202,157 @@ mod tests {
             std::fs::remove_dir_all(dir).unwrap();
         }
     }
+
+    /// What the user answers at the next start about renames that a kill cut short
+    /// (`dialogs::cut_short_dialog`).
+    #[derive(Clone, Copy, Debug)]
+    enum CutShortAnswer {
+        PutTheOldNamesBack,
+        Finish,
+        LeaveTheNamesAsTheyAre,
+    }
+
+    /// The case of a Rename Many of photos with their sidecars in the folder `photos` of `dir`:
+    /// a JPEG with its sidecar, a second one, and a RAW file with its own sidecar and Adobe's
+    /// beside a JPEG of its name stem that keeps its name. They get new names, or the two
+    /// JPEGs swap their names (`swap`) while the RAW file gets a new one.
+    fn photos_renamed(
+        dir: &std::path::Path,
+        swap: bool,
+        disk: crate::support::test_support::CaseDisk,
+    ) -> crate::support::test_support::Case {
+        use crate::support::test_support::{Case, CaseFile, CaseFileIs, CaseJob, CaseTo};
+        let photos = dir.join("photos");
+        let (a, b, raw) = (
+            photos.join("a.jpg"),
+            photos.join("b.jpg"),
+            photos.join("IMG_1.CR2"),
+        );
+        let file = |path: PathBuf, is, marks| CaseFile { path, is, marks };
+        let sidecar =
+            |path: PathBuf, of: &PathBuf| file(path, CaseFileIs::Sidecar(vec![of.clone()]), (0, 0));
+        let files = vec![
+            file(a.clone(), CaseFileIs::Photo, (1, 1)),
+            sidecar(photos.join("a.jpg.xmp"), &a),
+            file(b.clone(), CaseFileIs::Photo, (2, 2)),
+            sidecar(photos.join("b.jpg.xmp"), &b),
+            file(raw.clone(), CaseFileIs::Photo, (4, 3)),
+            sidecar(photos.join("IMG_1.CR2.xmp"), &raw),
+            sidecar(photos.join("IMG_1.XMP"), &raw),
+            file(photos.join("IMG_1.JPG"), CaseFileIs::Photo, (8, 4)),
+        ];
+        let to = match swap {
+            true => vec![b.clone(), a.clone(), photos.join("IMG_2.CR2")],
+            false => ["x1.jpg", "x2.jpg", "IMG_2.CR2"]
+                .map(|n| photos.join(n))
+                .to_vec(),
+        };
+        Case {
+            dir: dir.to_path_buf(),
+            files,
+            picked: vec![a, b, raw],
+            to: CaseTo::Names(to),
+            job: CaseJob::RenameMany,
+            disk,
+        }
+    }
+
+    /// Does the Rename Many of `case` as the window's job does, with its plan in the folder of
+    /// the case's logs.
+    fn rename_job(case: &crate::support::test_support::Case) {
+        use crate::support::test_support::CaseTo;
+        let CaseTo::Names(to) = &case.to else {
+            panic!("no new names in {case:?}");
+        };
+        let job = super::Job::new("Renaming", to.len(), super::JobWrites::TheFiles, Vec::new());
+        let picked = crate::files::file_io::PickedFiles::new(case.picked.clone());
+        let (_, picked) = picked.wait_for_fingerprints();
+        let marks = super::journal::MarksAtNewNames::new();
+        let names = (case.picked.clone(), to.clone());
+        let plans = Some(case.logs());
+        let _renamed = super::rename_files_planned_in(plans, names, &job, &picked, &marks);
+    }
+
+    /// Does what the next start does with the plans of Rename Many that `case` left, as the user
+    /// answers `answer`: what `dialogs::put_cut_short_right` and `leave_names_as_they_are` do
+    /// and hand the window. The marks follow every file when the renames were finished, none
+    /// when the old names were put back, and those that were renamed when the names are left as
+    /// they are.
+    fn start_after_rename_many(
+        case: &crate::support::test_support::Case,
+        answer: CutShortAnswer,
+    ) -> crate::support::test_support::Started {
+        use crate::support::test_support::{NamesAfterTheStart, Started};
+        let mut followed = Vec::new();
+        for (plan, moves, done) in super::journal::cut_short_plans(&case.logs()) {
+            match answer {
+                CutShortAnswer::PutTheOldNamesBack => {
+                    super::journal::repair_cut_short(&plan, &moves, done, true);
+                }
+                CutShortAnswer::Finish => {
+                    let repaired = super::journal::repair_cut_short(&plan, &moves, done, false);
+                    if let Some((_, 0)) = repaired {
+                        followed.extend(super::journal::pairs(&moves));
+                    }
+                }
+                CutShortAnswer::LeaveTheNamesAsTheyAre => {
+                    let left = super::journal::leave_names(&plan, &moves, done);
+                    followed.extend(left.unwrap_or_default());
+                }
+            }
+        }
+        let names = match answer {
+            CutShortAnswer::LeaveTheNamesAsTheyAre => NamesAfterTheStart::LeftAsTheyAre,
+            _ => NamesAfterTheStart::PutRight,
+        };
+        Started { followed, names }
+    }
+
+    /// A Rename Many of photos with their sidecars, to new names and as a swap, killed, and cut
+    /// off by a power cut, at each moment of its job, and the next start, with each answer the
+    /// user can give there.
+    /// Risk: a kill between two steps of Rename Many, or of its plan, loses a photo or a
+    /// sidecar, parts them, leaves one under a hidden name, or leaves a photo's marks at another
+    /// name than its own once the start has put the names right.
+    #[test]
+    fn rename_many_killed_at_any_moment_is_put_right_at_the_next_start() {
+        use crate::support::test_support::{CaseDisk, KilledJob};
+        let answers = [
+            CutShortAnswer::PutTheOldNamesBack,
+            CutShortAnswer::Finish,
+            CutShortAnswer::LeaveTheNamesAsTheyAre,
+        ];
+        // The seed's last bit tells a swap, and the rest the answer.
+        let case =
+            |dir: &std::path::Path, seed: u64| photos_renamed(dir, seed % 2 == 1, CaseDisk::Local);
+        let start = |case: &crate::support::test_support::Case, seed: u64| {
+            start_after_rename_many(case, answers[seed as usize / 2])
+        };
+        let killed = KilledJob {
+            name: "rename-many",
+            case: &case,
+            job: &rename_job,
+            start: &start,
+        };
+        if killed.is_done_in_a_child() {
+            return;
+        }
+        for swap in [0, 1] {
+            // Not at the last moment, the sync of the plan's folder after the plan was removed,
+            // nor after the end, before the window followed: Rename Many removes its plan before
+            // the window's marks follow the new names, so a kill there leaves them at the old
+            // ones, and in a swap on the other photo (F1 of the kill simulation in 0.115, which
+            // waits for the maintainer's fix).
+            for at in 1..killed.moments_of(swap) {
+                // Each answer meets each moment, with another way to stop the job each time.
+                let stops = crate::support::test_support::EVERY_STOP
+                    .into_iter()
+                    .enumerate();
+                for (k, stop) in stops {
+                    let answer = ((at + k) % answers.len()) as u64;
+                    killed.killed_at(swap + 2 * answer, at, stop);
+                }
+            }
+        }
+    }
 }
