@@ -7,6 +7,12 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ## [0.114.0] - 2026-12-02
 
+### Changed
+
+- No Flatpak bundle is built with the releases until 1.0. The other packages (the tar.gz, the
+  .deb, the .rpm and the AppImage) are as before, and the manifest in flatpak/ still builds one
+  by hand.
+
 ### Fixed
 
 - An SVG in which a shape's gradient links into a loop of other gradients, or in which clip

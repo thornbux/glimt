@@ -47,7 +47,7 @@ branch made from it and merged back into it; `main` gets the release branch only
    workflow never sees the tag before `main` holds it. The release workflow builds and
    publishes the packages (below).
 8. **After the tag.** Check that the Release workflow ended green, with every package,
-   the Flatpak bundle among them, `SHA256SUMS` and the attestations.
+   `SHA256SUMS` and the attestations.
    When the workflow fails before it publishes the release, find the cause first. A fix that
    needs code is a new commit on the release branch. With the maintainer's yes the tag is taken
    back (`git push origin :refs/tags/vX.Y.Z`, `git tag -d vX.Y.Z`): no release of that version
@@ -163,9 +163,8 @@ These need a desktop, so no script checks them:
 
 The release workflow's smoke test, `tools/package-smoke.sh`, checks before each package is
 published that every package draws an SVG, and that the AppImage also draws it in a New Window
-after the first window closed. The Flatpak bundle is installed for the user in Flathub's image
-and draws its SVG in the sandbox, in a dry run and for a tag alike; the checks of the Flatpak
-above, with two windows and the portals, stay by hand. The `.deb` and the `.rpm` are installed
+after the first window closed. No Flatpak bundle is built with the releases until 1.0, so the
+checks of the Flatpak above wait for it. The `.deb` and the `.rpm` are installed
 for it in a bare Ubuntu 20.04 and AlmaLinux 8, with only their own dependencies, so a library
 of X11 missing from their lists stops the release. The test runs on X11 alone, so a missing
 Wayland library is not seen; those names are kept by hand.
@@ -173,8 +172,8 @@ Wayland library is not seen; those names are kept by hand.
 ## Packages
 
 A tag `vX.Y.Z` pushed to GitHub runs `.github/workflows/release.yml`. It builds against glibc
-2.28 with cargo-zigbuild and publishes a `.tar.gz`, a `.deb`, an `.rpm`, an AppImage and a
-Flatpak bundle (*The Flatpak*). Both package formats are described in `Cargo.toml`
+2.28 with cargo-zigbuild and publishes a `.tar.gz`, a `.deb`, an `.rpm` and an AppImage. No
+Flatpak bundle is built until 1.0 (*The Flatpak*). Both package formats are described in `Cargo.toml`
 (`[package.metadata.deb]` and `[package.metadata.generate-rpm]`). A new installed file goes in
 both lists (`source_rules::packages_install_the_same_files`), in the Flatpak manifest, and in
 the tar.gz and AppImage steps. To build and check the packages locally, after
@@ -222,14 +221,13 @@ its `$APPIMAGE`.
 
 ### The Flatpak
 
-The release workflow builds a Flatpak bundle, `glimt-X.Y.Z-x86_64.flatpak`, from
-`flatpak/io.github.thornbux.Glimt.yml` in Flathub's `freedesktop-26.08` image, pinned by its
-digest (change both with `runtime-version`), in its job `flatpak`, beside the other packages.
-It runs in a dry run and for a tag alike, also when the tag's run skips clippy and the tests,
-and it smoke-tests the bundle (*By hand*). The release job waits for it and publishes the
-bundle with the other packages, in `SHA256SUMS` and the attestations, so a broken Flatpak
-stops the release. It goes on the GitHub release only: publishing to Flathub waits for 1.0 and
-the maintainer's yes (*Flathub*). The bundle names Flathub as its runtime's repository, so
+No Flatpak bundle is built with the releases until 1.0, the maintainer's decision
+(2026-12-02): from 0.108.0 to 0.113.0 the release workflow built one in a job `flatpak`, in
+Flathub's `freedesktop-26.08` image, and a failure there to update the image's SDK stopped the
+tag of 0.114.0 (#355). The manifest, `flatpak/io.github.thornbux.Glimt.yml`, and its sources
+are kept and checked by CI, so the bundle comes back before 1.0 as it was, and publishing to
+Flathub waits for 1.0 and the maintainer's yes (*Flathub*). A bundle built by hand names
+Flathub as its runtime's repository, so
 `flatpak install --user glimt-X.Y.Z-x86_64.flatpak` fetches the runtime from there. It builds
 without the network, as Flathub does: the crates are sources in `flatpak/cargo-sources.json`,
 so a `Cargo.lock` changed without it fails there. Its Rust is pinned in the manifest by version and
