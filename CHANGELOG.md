@@ -34,6 +34,15 @@ and versions follow [Semantic Versioning](https://semver.org/).
 - A second right-click on a file or folder in the list, or on a keyword of the info panel's tree,
   while its menu is open opens the menu again at the pointer; before, it closed the menu
   (egui 0.38).
+- Rename, Rename Many and their Undo keep their plan until the marks, stars and collection
+  entries have followed the new names, and so does Finish when a start puts a Rename Many that
+  was cut short right. Before, the plan went first, and Glimt killed in that moment (a logout's
+  SIGKILL, `kill -9`) left the marks and stars at the old names, after a swap on the other photo.
+  The next start now follows such a plan without asking: each photo gets the marks and stars it
+  had at its old name when the job began, which loses a mark changed there while the job ran,
+  and the entries of a swap or shift go through its hidden names, so that a follow the window had
+  made before the kill moves nothing back to the other photo. Put back and Leave the names as
+  they are still remove the plan before the marks follow.
 
 ## [0.114.0] - 2026-12-02
 
