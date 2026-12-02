@@ -1138,7 +1138,7 @@ mod tests {
                 Ok(true),
             ),
             (
-                "in this boot, a volume noted and not found now is not told by the inode alone",
+                "a volume noted and not found while volumes can be read is not told by its inode",
                 on_card(
                     (7, Some("V1"), None),
                     at(5, 7, card(None, None, true)),
