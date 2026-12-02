@@ -43,11 +43,21 @@ file_io_steps='(replace|in) (rename_never_over|rename_noreplace|same_file_by_ope
 'copy_into|holds_all_written|remove_copy_made|still_the_file_copied|is_still_the_file_copied|'\
 'is_the_file_picked|copy_until_stopped|replace|taken_back|CopyWritten::whole_at|'\
 'StepError::[a-z_]+|BeforeRename::[a-z_]+|Renamed::[a-z_]+|PendingSync::[a-z_]+|'\
-'FolderSyncs::[a-z_]+)( |$)'
-# The functions of journal.rs whose body a test replaces with a stand-in of its own (the volumes,
-# the medium, the boot and the block device), whose mutants would test the stand-in.
-journal_stand_ins='(replace|in) (VolumesNow::[a-z_]+|place_in_file_system|medium_of|boot_now|'\
-'volume_of|is_on_a_block_device)( |$)'
+'FolderSyncs::[a-z_]+|CopyMade::[a-z_]+|CopyTakenBack::[a-z_]+|copy_under_a_hidden_name|'\
+'name_the_copy)( |$)'
+# The functions of journal.rs that decide what a start, a repair or an Undo does with the logs and
+# the user's files, the part of its 400 mutants that decides; the writers of records, the tellers
+# and the stand-ins that a test gives for the volumes, the medium and the boot are left out.
+journal_deciders='(replace|in) (repair_cut_short|finished_plan|repaired|names_left|leave_names|'\
+'is_followed|files_of|done_by_names|renames_done_in|renames_done_found|read_at_start|'\
+'move_job_cut_short|folder_job_done|back_from_the_trash|records_without_steps|'\
+'put_right_a_delete|steps_left|is_named_anew|sidecars_back_from_hiding|give_back_from_hiding|'\
+'may_be_hidden|middle_of_swap|rename_records|marks_put_back|another_file_at|'\
+'unplanned_sidecars_follow_their_photos|unplanned_sidecar_follows|repair_step|finish_step|undo|'\
+'finish|do_steps|rename_step|names_held|jobs_cut_short_holding_their_names|can_be_looked_at|'\
+'name_seen|look_at_folder|key_now|halves|marks_when_begun|entries_followed|parse_known_line|'\
+'DeleteLog::keep_[a-z_]+|DeleteLog::remove_once_forgotten|MoveLog::remove_[a-z_]+|'\
+'Journal::count_[a-z_]+|Journal::into_renames_done)( |$)'
 # Runs a test binary that cargo-mutants built (cargo's runner), one at a time, after taking away
 # what an earlier run left in the folders that every run shares: the trash at the top of
 # /dev/shm, the home trash and the tests' temporary folders. A run cut short by its time limit,
@@ -69,9 +79,7 @@ mutate() {
     src/files/transfer_plan.rs) near=(files::transfer_plan files::transfer_steps files::file_ops) ;;
     src/files/transfer_steps.rs) near=(files::transfer_steps files::file_ops files::journal) ;;
     src/files/file_io.rs) near=(files::) only=(--re "$file_io_steps") ;;
-    src/files/journal.rs)
-        near=(files::journal files::job_log files::file_ops files::trash)
-        only=(--exclude-re "$journal_stand_ins") ;;
+    src/files/journal.rs) near=(files::journal) only=(--re "$journal_deciders") ;;
     esac
     out=target/mutants/$(basename "$file" .rs)
     mkdir -p "$out"
@@ -93,7 +101,7 @@ mutate() {
 files=$(printf ' %q' "$@")
 exec tools/check.sh "
 set -u
-$(declare -p version file_io_steps journal_stand_ins runner)
+$(declare -p version file_io_steps journal_deciders runner)
 $(declare -f mutate)
 export TMPDIR=/target/mutants/\$(basename \"\$CARGO_TARGET_DIR\")
 unset CARGO_TARGET_DIR
