@@ -592,7 +592,8 @@ impl crate::App {
                     .give_error(tf!("Could not save the theme: {e}", e));
             }
         };
-        let (bytes, text) = (theme::Theme::file_from(ctx), text.to_owned());
+        let bytes = theme::Theme::file_from(ctx, self.shown_accent());
+        let text = text.to_owned();
         let (tx, rx) = answer_channel(&self.busy);
         let (ctx, pointer) = (ctx.clone(), Working::new(&self.busy));
         crate::files::file_io::write_later(move || {
@@ -1391,19 +1392,23 @@ fn put_cut_short_right(
     let (mut renamed, mut left) = (0, 0);
     let (mut moved, mut left_plans, mut names_left) = (Vec::new(), Vec::new(), String::new());
     let (mut marks_at_new_names, mut marks_put_back) = (Default::default(), Vec::new());
+    let mut renames_done = Vec::new();
     for (plan, moves, done) in plans {
         // Read before the repair, which removes the plan.
         let known = journal::read_marks_at_new_names(&plan);
         // Put right by another window: nothing done here, nothing to tell.
-        let Some((r, l)) = journal::repair_cut_short(&plan, &moves, done, undo) else {
+        let Some(repaired) = journal::repair_cut_short(&plan, &moves, done, undo) else {
             continue;
         };
-        (renamed, left) = (renamed + r, left + l);
-        // Finished: marks and collections follow the files, as after a Rename Many. Put back:
-        // a mark set at a new name while the job ran goes back with its photo.
-        match (undo, l) {
-            (false, 0) => moved.extend(journal::pairs(&moves)),
-            (true, 0) => {
+        let l = repaired.left;
+        (renamed, left) = (renamed + repaired.renamed, left + l);
+        // Finished: marks and collections follow the files, as after a Rename Many, and the
+        // plan goes once they are written. Put back: a mark set at a new name while the job ran
+        // goes back with its photo.
+        match (undo, l, repaired.finished) {
+            (false, 0, Some(finished)) => renames_done.push(finished),
+            (false, 0, None) => moved.extend(journal::pairs(&moves)),
+            (true, 0, _) => {
                 marks_put_back.extend(journal::marks_put_back(&journal::pairs(&moves), &known))
             }
             _ => {}
@@ -1427,6 +1432,7 @@ fn put_cut_short_right(
             .then(|| (left_plans, format!("{header}\n{names_left}"))),
         marks_at_new_names,
         marks_put_back,
+        renames_done,
         ..Default::default()
     });
     let files = count(renamed, "file");
@@ -1873,7 +1879,10 @@ mod tests {
             };
             rate(&mut app, "a.png", 2);
             let moves = vec![(p("a.png"), p("c.png"))];
-            let marks = known.map(|k| (p("c.png"), k)).into_iter().collect();
+            let marks = journal::MarksWhenBegun {
+                at_new_names: known.map(|k| (p("c.png"), k)).into_iter().collect(),
+                ..Default::default()
+            };
             let mut plan =
                 journal::start_journal_with_marks(&plans, moves.clone(), &marks).unwrap();
             journal::rename_step(

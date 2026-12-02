@@ -44,7 +44,7 @@ const OLD_FROM_LOG: &[u8] = b"old-log";
 /// (`Record::FromLog`). Glimt 0.106 and older wrote it "old-log", which is read too
 /// (`OLD_FROM_LOG`).
 #[cfg(test)]
-pub(crate) const RECORD_KINDS: [&str; 16] = [
+pub(crate) const RECORD_KINDS: [&str; 17] = [
     "folder",
     "shown",
     "step",
@@ -61,6 +61,7 @@ pub(crate) const RECORD_KINDS: [&str; 16] = [
     "medium",
     "new-marks",
     "in-file-system",
+    "followed",
 ];
 
 /// The name of the folder of the logs in Glimt's state folder, pinned in src/frozen-1.0.txt.
@@ -177,6 +178,12 @@ pub(crate) enum Record {
     /// so it can be told from an old mark that a file gone from that name left behind. A plan
     /// of Glimt 0.98 or older has none, and its marks follow as they did then.
     NewMarks { number: usize, bits: u8, stars: u8 },
+    /// The entries of the collections follow a Rename Many whose renames swap or shift names up
+    /// to this step, the last of its first half: they are at the hidden names that step and
+    /// those before it give the files (`collections::follow_through_hidden_names`). So a start
+    /// that follows them again takes them on from the hidden names, and never moves an entry
+    /// that is at its new name already, which is the old name of another file.
+    Followed(usize),
 }
 
 impl Record {
@@ -246,6 +253,7 @@ impl Record {
                 bits,
                 stars,
             } => ("new-marks", vec![text(number), text(bits), text(stars)]),
+            Record::Followed(number) => ("followed", vec![text(number)]),
         }
     }
 
@@ -313,6 +321,7 @@ impl Record {
                 bits: number(bits)?,
                 stars: number(stars)?,
             },
+            (b"followed", [n]) => Record::Followed(number(n)?),
             _ => return None,
         };
         Some(record)
@@ -330,7 +339,8 @@ impl Record {
             | Record::Kept(number)
             | Record::Found(number)
             | Record::Written { number, .. }
-            | Record::NewMarks { number, .. } => Some(*number),
+            | Record::NewMarks { number, .. }
+            | Record::Followed(number) => Some(*number),
             Record::Folder { .. }
             | Record::Volume { .. }
             | Record::Medium { .. }
@@ -353,7 +363,8 @@ impl Record {
             | Record::Kept(number)
             | Record::Found(number)
             | Record::Written { number, .. }
-            | Record::NewMarks { number, .. } => Some(number),
+            | Record::NewMarks { number, .. }
+            | Record::Followed(number) => Some(number),
             Record::Folder { .. }
             | Record::Volume { .. }
             | Record::Medium { .. }
@@ -1159,6 +1170,7 @@ mod tests {
                 path: p("/home/u/photos/2024"),
                 in_file_system: p("/srv/photos/2024"),
             },
+            Record::Followed(0),
             Record::Volume {
                 path: p("/card/DCIM"),
                 volume: "1234-ABCD".into(),

@@ -61,8 +61,9 @@ photo is gone. An error that may mean a step was done all the same (`may_have_be
 that lost its answer) is never guessed at: nothing is put back over it, the file stays where it may
 be, and the message names that name. The answer comes back to the window: the list, the marks, the
 stars and the collection entries follow the files, and Undo is kept. Rename Many writes a plan, and
-a Move or a delete a log, before the files go. When Glimt is killed halfway, the next start puts
-the names right, or lets the marks and collections follow the files that went.
+a Move or a delete a log, before the files go, and each goes once the marks and collections have
+followed. When Glimt is killed halfway, the next start puts the names right, or lets the marks and
+collections follow the files that went.
 
 ## 5. How the codebase keeps itself in shape
 

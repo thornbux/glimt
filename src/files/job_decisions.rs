@@ -921,6 +921,39 @@ pub(crate) fn plan_can_be_put_right(
     Ok(())
 }
 
+/// Returns whether every rename of a plan of Rename Many, `moves`, of which its records count
+/// `done`, was done: every step is counted, and each name of the steps holds a file or is
+/// surely gone as the last step leaves it. Such a plan was ended by its job or by a start's
+/// Finish, and kept until the window had followed it with the marks and collections, so a start
+/// follows it again without a question. A plan whose names are not as its last step leaves them
+/// is no such plan, and is asked about as one cut short. Returns why not when a name cannot be
+/// told, and the plan is then asked about too. A swap ends under the names it started with,
+/// and its count, synced at its middle and at its end, tells the two apart.
+pub(crate) fn renames_are_done(
+    moves: &[(PathBuf, PathBuf)],
+    done: usize,
+    obs: &Observations,
+) -> Decided<bool> {
+    if done < moves.len() {
+        return Ok(false);
+    }
+    let mut is_there: HashMap<&Path, bool> = HashMap::new();
+    for (from, to) in moves {
+        is_there.insert(from, false);
+        is_there.insert(to, true);
+    }
+    for (name, should_be_there) in is_there {
+        let is_as_left = match should_be_there {
+            true => matches!(obs.name(name), Seen::There(_)),
+            false => is_gone(obs, name)?,
+        };
+        if !is_as_left {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1327,6 +1360,71 @@ mod tests {
         ];
         for (risk, obs, expected) in rows {
             assert_eq!(folder_done(&records, &obs), expected, "{risk}");
+        }
+    }
+
+    /// Each row: a swap of /c/a.png and /c/b.png through /c/.h0 and /c/.h1, as counted and as
+    /// seen, and whether a start takes every rename as done and follows the plan without a
+    /// question.
+    /// Risk: a plan cut short is followed as if its renames were done, or a swap's names, the
+    /// same before and after, are taken for done when the count says it was not begun.
+    #[test]
+    fn a_start_decides_whether_every_rename_of_a_plan_was_done() {
+        let p = PathBuf::from;
+        let moves = [
+            (p("/c/a.png"), p("/c/.h0")),
+            (p("/c/b.png"), p("/c/.h1")),
+            (p("/c/.h0"), p("/c/b.png")),
+            (p("/c/.h1"), p("/c/a.png")),
+        ];
+        let there = Seen::There(print(4, 2));
+        let observed = |a: Seen, h0: Seen| {
+            let names = [
+                ("/c/a.png", a),
+                ("/c/b.png", there),
+                ("/c/.h0", h0),
+                ("/c/.h1", Seen::Gone),
+            ];
+            on_card((0, None, None), at(5, 3, DiskNow::default()), &names)
+        };
+        // The risk, what is counted, what is seen at a.png and at .h0, and what is decided.
+        type Row = (&'static str, usize, Seen, Seen, Decided<bool>);
+        let rows: Vec<Row> = vec![
+            (
+                "every step counted, names as left",
+                4,
+                there,
+                Seen::Gone,
+                Ok(true),
+            ),
+            (
+                "a swap counted below its end",
+                3,
+                there,
+                Seen::Gone,
+                Ok(false),
+            ),
+            ("a swap counted at nothing", 0, there, Seen::Gone, Ok(false)),
+            ("a file left at a hidden name", 4, there, there, Ok(false)),
+            ("a new name gone", 4, Seen::Gone, Seen::Gone, Ok(false)),
+            (
+                "a new name that cannot be looked at",
+                4,
+                Seen::CannotTell,
+                Seen::Gone,
+                Ok(false),
+            ),
+            (
+                "a hidden name that cannot be looked at",
+                4,
+                there,
+                Seen::CannotTell,
+                Err(Why::NotThere),
+            ),
+        ];
+        for (risk, done, a, h0, expected) in rows {
+            let obs = observed(a, h0);
+            assert_eq!(renames_are_done(&moves, done, &obs), expected, "{risk}");
         }
     }
 }

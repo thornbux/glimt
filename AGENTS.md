@@ -555,7 +555,7 @@ arm becomes a method.
 - **A UI text:** in `tr("…")` or `tf!("…", name)`, with its translation in every `po/*.po`
   (see Language). Text for the user is a `format::ShownText`: `tr` and `tf!` return one, and
   every place text reaches the user takes one (the `menus` helpers, `DrawShown`, `ShownTip`,
-  `ShownChoice`, `ShownHint`, `ShownSlider`, `ShownUnit`, `ShownProgress`, `ShownLayout`,
+  `ShownChoice`, `ShownHint`, `ShownSlider`, `ShownUnit`, `ShownLayout`,
   `PaintShown`, `window`, `collapsing`, `rich`, `single_line`, `titled` and `spoken`,
   `Notice::give`, `Failure`, `Told::Notice`, `NoticeSender::send`, the title). egui's own
   text calls are in `clippy.toml`, except what clippy cannot name, which review holds as a
@@ -708,7 +708,8 @@ arm becomes a method.
     judged only by its error in `may_have_been_done` and by the names in `done_after_all`,
     whose rename `rename_never_over` looks at its file right before it and is not tried when
     that look fails. So the steps of file_io (`rename_never_over`, `move_never_over`, `copy_never_over`,
-    `move_never_over_until_stopped`, `copy_never_over_until_stopped`, `put_file_back`, and
+    `move_never_over_until_stopped`, `copy_never_over_until_stopped` with the `take_its_name`
+    and `take_back` of the `file_io::CopyMade` it returns, `put_file_back`, and
     `journal::rename_step`) return a
     `file_io::StepError`, whose number and kind only file_io sees: a caller asks it
     (`may_have_been_done`, `found_nothing`, `is_name_taken`, `crosses_devices`,
@@ -970,6 +971,10 @@ The limits decided:
   are then one file, so nothing is lost.
 - On NFS, the attribute cache can make Glimt refuse once to write a sidecar or collection that
   nobody changed, as changed after its read. The next edit takes a new look and goes through.
+- When Glimt is killed between the end of a Rename Many's renames and the removal of its plan,
+  which waits until the window has followed them, the next start gives each photo again the
+  marks and stars it had at its old name when the job began, and then follows them. A mark
+  changed at a photo's old name while its Rename Many ran is lost then.
 - When two windows change one collection's order within the moment before the other's watcher
   has listed it, the later Move or Sort puts every entry it lists in its own order. No entry is
   lost: `collections::reorder` keeps every entry the file holds and changes only their order.

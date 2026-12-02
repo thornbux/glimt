@@ -133,6 +133,7 @@ The record kinds:
 | `from-log` (`old-log` until 0.106, still read) | the path of the log it was written from | when a log is written anew | section 5 |
 | `found` | number | when a start first finds a delete for good's step without `done` gone | decision 5 |
 | `written` | number, fingerprint | when Glimt writes a step's file anew in its place after the step was written down | Rename Many's `note_written_anew` |
+| `followed` | number of the last step of a swap's first half | synced, once the collections' entries are at the hidden names of a Rename Many that swaps or shifts names, before they go on to the new names | 0.115, a plan kept until the window has followed it |
 
 A `from-log` record is part of version 1. It names the log that this one was written from: an
 old log of 0.92 or older (decision 2), a job log that a start wrote anew with only its steps
@@ -169,6 +170,14 @@ a wrong result:
 - **`step` and `done`** are written as each step goes, in one write for each chunk of steps, and
   not synced, except the middle of a swap in Rename Many, which is synced before and after as
   `count_middle_of_swap_done` does now.
+- **A Move's `step`s** are written ahead, 1,024 at a time, and synced before the first file of
+  them goes (`MoveLog::note_ahead`, since 0.115). A rename lasts once its folder is synced,
+  which the Move does at its end, so a power cut could otherwise keep a file at its new name
+  and lose the line that makes its marks follow. A line of a file that then stays is passed
+  over by the start, which finds the file at its old name as the line knows it.
+- **A delete's and a Move to Trash's `step`s** are synced in the same way, a chunk at a time,
+  before the first file of the chunk goes (`DeleteLog::note`, since 0.115). A power cut could
+  otherwise keep a file's delete and lose its line, and leave its marks at its name.
 - **`aside`** is synced, with the folders that hold it, before the sidecar is renamed, as now.
 - **`marks` and `place`** are written before the marks writer takes them out of the file, and the
   log is synced before that write. Losing them to a power cut would lose the marks for good.
