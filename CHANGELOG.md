@@ -8,8 +8,9 @@ and versions follow [Semantic Versioning](https://semver.org/).
 ### Changed
 
 - egui and eframe 0.38 (from 0.37). The font stack is one again: egui shapes text with the same
-  harfrust, skrifa and read-fonts as resvg, so three crates fewer go into the build with SVG. The
-  manual's tables of options and commands show them in a box with rounded corners, a single-line
+  harfrust, skrifa and read-fonts as resvg, so two crates fewer go into the build with SVG (three
+  older copies of the font crates gone, one small crate of the renderer's added to every build).
+  The manual's tables of options and commands show them in a box with rounded corners, a single-line
   text field shows its text centred in the field and on whole pixels, and the hover highlight of
   the panels' resize lines and of the scroll bars fades in.
 - The keyboard focus ring shows on every widget that the keyboard or a screen reader gave the
@@ -22,7 +23,10 @@ and versions follow [Semantic Versioning](https://semver.org/).
   and read by a screen reader as before.
 - The info panel's rows, the print and Save As dialogs' settings and the Lightroom import's
   folders are striped row by row, as the window of every EXIF field, the Help windows' tables and
-  Preferences' keys already were. The login dialog's fields are not.
+  Preferences' keys already were. The login dialog's fields are not. The stripes now stand out
+  from the panel and the window in every theme, where Dark's were hardly seen (1.04:1). They are
+  worked out from the theme's colours, so a theme's `faint` colour now fills only the days of Pan
+  view's calendar.
 
 ### Fixed
 
