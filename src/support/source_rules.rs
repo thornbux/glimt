@@ -5701,8 +5701,9 @@ fn finds_a_proof_taken_outside_the_end_of_a_job() {
 #[test]
 fn changes_on_the_disk_in_jobs_keep_their_errors() {
     // The files whose code runs the jobs that keep a log, and the steps those jobs take there.
-    const JOB_FILES: [&str; 6] = [
+    const JOB_FILES: [&str; 7] = [
         "files/file_ops.rs",
+        "files/transfer_steps.rs",
         "files/trash.rs",
         "images/save.rs",
         "files/journal.rs",
