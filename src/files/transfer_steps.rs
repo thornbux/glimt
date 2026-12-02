@@ -19,6 +19,12 @@ use crate::tf;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
+/// The number of photos of a Move or its Undo whose steps its log writes down at once, ahead of
+/// them, with one sync (`journal::MoveLog::note_ahead`). A Move of 500,000 photos syncs its log
+/// about 500 times, and after a kill the next start looks at no more than this many steps of
+/// photos that the Move had not reached.
+const STEPS_WRITTEN_AHEAD: usize = 1024;
+
 /// What an Undo of a move did: the pairs moved back as `(now, before)`, the files left to be
 /// undone again, and the errors to tell.
 type MovedBack = (Vec<(PathBuf, PathBuf)>, Vec<Moved>, Vec<ShownText>);
@@ -55,6 +61,18 @@ impl Fingerprints<'_> {
                 let still = crate::files::file_io::still_as_fingerprinted(path, prints[i]);
                 Ok((still.ok_or(Stayed::Replaced)?, prints[i]))
             }
+        }
+    }
+
+    /// Returns the fingerprint that the photo at `path`, the `i`th of the job, is held to right
+    /// before its step (`still_the_one`), with which a Move's log writes its step down ahead of
+    /// it: the one it was picked with, or the one it had at the move. A photo that goes has it,
+    /// so the next start finds the photo at its new name by it. Returns `None` when it was not
+    /// taken in time, and the photo then stays.
+    fn held_to(&self, i: usize, path: &Path) -> Option<FileFingerprint> {
+        match self {
+            Fingerprints::Picked(picked) => picked.picked_as(path),
+            Fingerprints::AtTheMove(prints) => Some(prints[i]),
         }
     }
 
@@ -146,12 +164,13 @@ pub(crate) fn move_back(pairs: Vec<Moved>, move_log: Option<&mut journal::MoveLo
 /// sidecars. It is the one carrying-out of a Move, a Copy and the Undo of a Move, which `put_files`
 /// and `move_back` call, and what is done and told is decided on values (`transfer_plan`). Right
 /// before its step, each photo is looked at whether it is still the one its `fingerprints` name,
-/// under its sidecar lock when it is moved. It is written down in `log` before it goes, so that a
-/// kill leaves none gone without its line. `job` is the Move's or the Copy's: its Stop ends the
-/// work between photos and inside a large copy, it counts each photo, and a photo whose work breaks
-/// (a panic) costs only that photo. The Undo of a Move has none: it cannot be stopped, and a panic
-/// ends it whole. Returns what became of each photo, with its new name, in their order, and the
-/// errors of the folders' syncs.
+/// under its sidecar lock when it is moved. Its step is on disk in `log` before it goes, written
+/// down ahead with the steps of the next photos (`STEPS_WRITTEN_AHEAD`), so that neither a kill
+/// nor a power cut leaves one gone without its line. `job` is the Move's or the Copy's: its Stop
+/// ends the work between photos and inside a large copy, it counts each photo, and a photo whose
+/// work breaks (a panic) costs only that photo. The Undo of a Move has none: it cannot be stopped,
+/// and a panic ends it whole. Returns what became of each photo, with its new name, in their
+/// order, and the errors of the folders' syncs.
 fn put_photos(
     (from, to): (&[PathBuf], Vec<PathBuf>),
     fingerprints: Fingerprints,
@@ -167,8 +186,15 @@ fn put_photos(
     let (mut folders, mut pending) = (xmp::FolderIds::new(), PendingSync::new());
     let is_stopped = || job.is_some_and(Job::is_stopped);
     let mut outcomes = Vec::with_capacity(from.len());
-    let photos = from.iter().zip(to).enumerate();
+    let photos = from.iter().zip(&to).enumerate();
     for (i, (path, target)) in photos.take_while(|_| !is_stopped()) {
+        // The steps of this photo and of the next ones are on disk before the first of them
+        // goes, as a step that a power cut keeps must not lose its line.
+        if let Some(log) = log.as_deref_mut().filter(|_| i % STEPS_WRITTEN_AHEAD == 0) {
+            let batch = i..from.len().min(i + STEPS_WRITTEN_AHEAD);
+            let held_to = |k: usize| fingerprints.held_to(k, &from[k]);
+            log.note_ahead(batch.map(|k| (from[k].as_path(), to[k].as_path(), held_to(k))));
+        }
         let mut put_one = || {
             // A RAW file with another of its name stem still to come takes only its own
             // sidecar, at once, so that a kill never leaves the two apart. Adobe's sidecar
@@ -185,22 +211,17 @@ fn put_photos(
                 Ok(found) => found,
                 Err(stayed) => return PhotoOutcome::Stayed(stayed),
             };
-            if let Some(at) = name_in_the_way(&target, &HashSet::new(), &mut names) {
+            if let Some(at) = name_in_the_way(target, &HashSet::new(), &mut names) {
                 return PhotoOutcome::Stayed(Stayed::NameInTheWay(at));
-            }
-            // The file is written down before it goes, so that a kill leaves none gone
-            // without its line.
-            if let Some(log) = log.as_deref_mut() {
-                log.note(path, &target);
             }
             // A copy leaves its source, so it needs no proof, and renames nothing to sync. It
             // copies only the file picked, and refuses another that it opened.
             let put = match transfer {
-                Transfer::Move => move_never_over_until_stopped(checked, &target, &is_stopped)
+                Transfer::Move => move_never_over_until_stopped(checked, target, &is_stopped)
                     .map(|renamed| pending.add(renamed))
                     .map(|()| PhotoPut::Moved),
                 Transfer::Copy => {
-                    (copy_never_over_until_stopped(path, &target, picked, &is_stopped))
+                    (copy_never_over_until_stopped(path, target, picked, &is_stopped))
                         .map(PhotoPut::Copied)
                 }
             };
@@ -214,7 +235,7 @@ fn put_photos(
                     let is_stop = e.is_interrupted() && is_stopped();
                     let e = std::io::Error::from(e);
                     if let Some(log) = log.as_deref_mut() {
-                        log.note_last_step_failed(Direction::Forward, &e);
+                        log.note_step_failed(path, Direction::Forward, &e);
                     }
                     return PhotoOutcome::Stayed(match is_stop {
                         true => Stayed::Stopped,
@@ -225,7 +246,7 @@ fn put_photos(
             // The file and its sidecars go together or not at all, so a later file of the
             // old name never picks up a sidecar left behind.
             let how = (&mut sidecar_names, log.as_deref_mut(), &mut pending);
-            match follow_or_go_back((path, &target), put, leaving_now, how) {
+            match follow_or_go_back((path, target), put, leaving_now, how) {
                 Ok(()) => PhotoOutcome::AtNewName(Vec::new()),
                 Err((FileIs::AtNewName, told)) => PhotoOutcome::AtNewName(told),
                 Err((FileIs::Back, told)) => {
@@ -243,7 +264,7 @@ fn put_photos(
                     put_one()
                 });
                 job.count_done(1);
-                let left = || crate::files::file_io::where_a_step_left_the_file(path, &target);
+                let left = || crate::files::file_io::where_a_step_left_the_file(path, target);
                 finished.unwrap_or_else(|| PhotoOutcome::Broke(left()))
             }
             None => put_one(),
@@ -251,7 +272,7 @@ fn put_photos(
         if !outcome.is_put(transfer) {
             leaving.stays(path);
         }
-        outcomes.push((target, outcome));
+        outcomes.push((target.clone(), outcome));
     }
     let errors = sync_the_folders_of(from, &outcomes, transfer, pending.into_syncs());
     (outcomes, errors)
@@ -365,11 +386,11 @@ fn follow_or_go_back(
         .map(|(side, _, e)| StepFailed::judged(may_have_been_done(e, side.path())))
         .collect();
     let recovery = crate::files::transfer_plan::after_failure(transfer, way_back, &judged);
-    // The put-back is the step written down last, taken back from its new name.
+    // The put-back is the photo's own step, taken back from its new name.
     if let (Some(log), Err(error)) = (log, &put_back)
         && recovery.notes_the_way_back_failed
     {
-        log.note_last_step_failed(Direction::Back, error);
+        log.note_step_failed(from, Direction::Back, error);
     }
     let not_back = match recovery.followed {
         FollowedAfter::GoBack => followed_go_back(&not.followed, pending),
@@ -1051,7 +1072,7 @@ mod tests {
         std::fs::write(from.join("a.jpg.xmp"), "own").unwrap();
         std::fs::write(to.join("a.jpg.xmp"), "other").unwrap();
         let mut log = super::journal::start_move_log(&logs).unwrap();
-        log.note(&photo, &moved);
+        log.note_in_a_test(&photo, &moved);
         let share = crate::support::test_support::SimulatedShare::over(&dir);
         share.loses_answers_from(&moved, libc::EIO);
         share.fails(&photo, libc::EIO);
@@ -1095,7 +1116,7 @@ mod tests {
         std::fs::write(from.join("a.jpg.xmp"), "own").unwrap();
         std::fs::write(to.join("a.jpg.xmp"), "other").unwrap();
         let mut log = super::journal::start_move_log(&logs).unwrap();
-        log.note(&photo, &moved);
+        log.note_in_a_test(&photo, &moved);
         std::fs::rename(&photo, &moved).unwrap();
         let share = crate::support::test_support::SimulatedShare::over(&dir);
         share.mounts_nfs_at(&to);
@@ -1794,6 +1815,52 @@ mod tests {
         std::fs::remove_dir_all(dir).unwrap();
     }
 
+    /// A Move whose first photo's rename may have been done, on an NFS share that lost its
+    /// answer, keeps its log, also when the photo after it in the same batch is on a local disk.
+    /// The failure is judged by the failed step's own line, not by the last line of the batch
+    /// that the log wrote ahead.
+    /// Risk: a step of a batch judged by another step's names, so that the log that the next
+    /// start needs goes with the job, and the photo's marks stay at its old name.
+    #[test]
+    fn a_failed_step_of_a_batch_is_judged_by_its_own_line() {
+        let dir = contract_folder("move-batch-judged");
+        let (nfs, local) = (dir.join("nfs"), dir.join("local"));
+        let (to, logs) = (dir.join("to"), dir.join("logs"));
+        for folder in [&nfs, &local, &to] {
+            std::fs::create_dir_all(folder).unwrap();
+        }
+        let (a, b) = (nfs.join("a.png"), local.join("b.png"));
+        std::fs::write(&a, "a").unwrap();
+        std::fs::write(&b, "b").unwrap();
+        let writes = crate::files::file_ops::JobWrites::TheFiles;
+        let job = super::Job::new("Moving", 2, writes, Vec::new());
+        let mut log = super::journal::start_move_log(&logs).unwrap();
+        let picked = crate::files::file_io::PickedFiles::new(vec![a.clone(), b.clone()]);
+        let (_, picked) = picked.wait_for_fingerprints();
+        let share = crate::support::test_support::SimulatedShare::over(&dir);
+        share.mounts_nfs_at(&nfs);
+        share.loses_answers_from(&a, libc::ENOENT);
+        share.fails_after_step(&a, &[&to.join("a.png")], libc::EIO);
+        let (errors, put) = super::put_files(
+            &[a.clone(), b.clone()],
+            (&picked, &to),
+            (super::Transfer::Move, Some(&mut log)),
+            &job,
+        );
+        drop(share);
+        assert_eq!(put, vec![(b, to.join("b.png"))], "{errors:?}");
+        log.remove_once_followed();
+        crate::files::file_io::wait_for_queued_writes();
+        crate::files::file_io::wait_for_queued_writes();
+        let found = super::journal::move_jobs_cut_short(&logs);
+        let went: Vec<_> = found.into_iter().flat_map(|(_, went)| went).collect();
+        assert!(
+            went.contains(&(a, to.join("a.png"))),
+            "the log of a photo that may have gone went: {went:?}"
+        );
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
     /// A Move whose log cannot be written, on a full home disk say, still moves its files, and
     /// the log keeps the failure to be told once. Before, every file stayed, because its line
     /// could not be written, and a Move is how a full disk is cleared.
@@ -1930,42 +1997,6 @@ mod tests {
         }
     }
 
-    /// Returns whether `stop` at the moment `at` of a Move's `moments` on `disk` is a power cut
-    /// that may keep a step of the Move while it loses the line of the Move's log about it,
-    /// which is not synced. That is one that keeps every change of names or those up to a
-    /// moment after the last sync, and one that keeps those up to the last sync when that sync
-    /// made a step lasting: after the end of the job, whose last sync of its folders made the
-    /// renames lasting, and at any moment on another disk, where each copy's folder is synced
-    /// before the file goes. The file's marks would stay at its old name (F2 of the kill
-    /// simulation in 0.115, which waits for the maintainer's fix).
-    fn keeps_a_rename_without_its_line(
-        stop: &crate::support::test_support::Stop,
-        (at, moments): (usize, usize),
-        disk: crate::support::test_support::CaseDisk,
-    ) -> bool {
-        use crate::support::test_support::{CaseDisk, KeptNames, Stop};
-        match stop {
-            Stop::PowerCut(KeptNames::All | KeptNames::UpToAMoment(_), _) => true,
-            Stop::PowerCut(KeptNames::UpToTheLastSync, _) => {
-                at > moments || disk == CaseDisk::AnotherDisk
-            }
-            Stop::PowerCut(KeptNames::SyncedInEachFolder, _) | Stop::Kill => false,
-        }
-    }
-
-    /// Returns the ways a Move and its Undo are stopped at the moment `at` of their `moments`:
-    /// each of `EVERY_STOP` but a power cut that may keep a rename without its line (F2,
-    /// `keeps_a_rename_without_its_line`).
-    fn stops_of_a_move(at: usize, moments: usize) -> Vec<crate::support::test_support::Stop> {
-        (crate::support::test_support::EVERY_STOP.into_iter())
-            .filter(|stop| {
-                // The fixed cases are on disks where a Move syncs no folder before its end.
-                let local = crate::support::test_support::CaseDisk::Local;
-                !keeps_a_rename_without_its_line(stop, (at, moments), local)
-            })
-            .collect()
-    }
-
     /// Returns which job the case of `seed` of a property test does: a Move, a Copy or the Undo
     /// of a Move.
     fn transfer_of(seed: u64) -> crate::support::test_support::CaseJob {
@@ -1977,32 +2008,22 @@ mod tests {
     /// through `moments` moments, and how the job is stopped there: a kill, or a power cut that
     /// leaves the bytes of the job's log that were synced and those after them up to a length it
     /// picks, with the changes of names synced in each folder, up to the last sync, or up to a
-    /// moment it picks. A Move and its Undo leave out a power cut that may keep a rename without
-    /// its line (F2, `keeps_a_rename_without_its_line`).
+    /// moment it picks.
     fn random_stop_of_a_transfer(
         seed: u64,
         moments: usize,
     ) -> Option<(usize, crate::support::test_support::Stop)> {
-        use crate::support::test_support::{Case, CaseJob, KeptBytes, KeptNames, Seeded, Stop};
+        use crate::support::test_support::{KeptBytes, KeptNames, Seeded, Stop};
         // Other numbers than those that made the case.
         let mut random = Seeded::new(seed.wrapping_mul(0x2545_f491_4f6c_dd1d));
         let at = 1 + random.below(moments + 1);
         let bytes = KeptBytes::UpToALength(random.number() as u64);
-        let names = [
-            KeptNames::SyncedInEachFolder,
-            KeptNames::UpToTheLastSync,
-            KeptNames::UpToAMoment(random.number() as u64),
+        let stops = [
+            Stop::Kill,
+            Stop::PowerCut(KeptNames::SyncedInEachFolder, bytes),
+            Stop::PowerCut(KeptNames::UpToTheLastSync, bytes),
+            Stop::PowerCut(KeptNames::UpToAMoment(random.number() as u64), bytes),
         ];
-        let stops =
-            std::iter::once(Stop::Kill).chain(names.map(|names| Stop::PowerCut(names, bytes)));
-        let stops: Vec<Stop> = (stops.filter(|stop| match transfer_of(seed) {
-            CaseJob::Copy => true,
-            job => {
-                let disk = Case::generated(std::path::Path::new(""), seed, job).disk;
-                !keeps_a_rename_without_its_line(stop, (at, moments), disk)
-            }
-        }))
-        .collect();
         Some((at, stops[random.below(stops.len())]))
     }
 
@@ -2024,7 +2045,8 @@ mod tests {
             job: &transfer_job,
             start: &|case, _| start_after_a_transfer(case),
         };
-        killed.at_every_moment(&[0, 1], &stops_of_a_move);
+        let every_stop = |_, _| crate::support::test_support::EVERY_STOP.to_vec();
+        killed.at_every_moment(&[0, 1], &every_stop);
     }
 
     /// The Undo of a Move of photos with their sidecars, killed, and cut off by a power cut, at
@@ -2045,7 +2067,8 @@ mod tests {
             job: &transfer_job,
             start: &|case, _| start_after_a_transfer(case),
         };
-        killed.at_every_moment(&[0, 1], &stops_of_a_move);
+        let every_stop = |_, _| crate::support::test_support::EVERY_STOP.to_vec();
+        killed.at_every_moment(&[0, 1], &every_stop);
     }
 
     /// A Copy of photos with their sidecars, killed, and cut off by a power cut, at each moment

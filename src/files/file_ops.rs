@@ -7836,7 +7836,7 @@ mod tests {
         );
         assert_eq!(moved, (Vec::new(), vec![(a.clone(), to.join("a.png"))]));
         // b.png was written down, and the kill came before it went.
-        log.note(&b, &to.join("b.png"));
+        log.note_in_a_test(&b, &to.join("b.png"));
         drop(log);
         // A copy of the log, to find again as a log that outlived its Move.
         let kept = dir.join("kept");
@@ -7949,7 +7949,7 @@ mod tests {
         let (a, moved) = (dir.join("a.png"), dir.join("sub/a.png"));
         let (mut app, ctx) = app_on(&gqv);
         let mut log = super::journal::start_move_log(&logs).unwrap();
-        log.note(&a, &moved);
+        log.note_in_a_test(&a, &moved);
         std::fs::rename(&a, &moved).unwrap();
         drop(log);
         for (log, went) in super::journal::move_jobs_cut_short(&logs) {
