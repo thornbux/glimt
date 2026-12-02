@@ -57,10 +57,11 @@ thread_local! {
 enum ThreadClock {
     Of(libc::clockid_t),
     /// In a test, a clock that moves on by `Progress::PROGRESS` each time it is read, as that
-    /// of a job that the processor runs for ever. The test that a job past the ceiling is given
-    /// up without its folder set aside reads it, because on a loaded machine the scheduler can
-    /// keep a spinning thread waiting to run for longer than the test's `stuck_after`. The real
-    /// clock then showed no progress, and the scheduler, not Glimt, set the folder aside.
+    /// of a job that the processor runs for ever. The tests of the ceiling read it, because on
+    /// a loaded machine the scheduler can keep a thread waiting to run for longer than a test's
+    /// `stuck_after`. The real clock then showed no progress, and the scheduler, not Glimt,
+    /// decided that the job was stalled: a job past the ceiling had its folder set aside, and
+    /// a job whose wait for room had ended was stuck before it could use the processor.
     #[cfg(test)]
     OnTheProcessorInATest(std::sync::atomic::AtomicU64),
 }
@@ -1340,19 +1341,27 @@ mod tests {
     /// A job that waited for room in the decode budget for longer than the ceiling is not
     /// stuck when its wait ends, because the ceiling counts from the end of the wait. Before,
     /// a preload that waited long for another job was given up as soon as it began to decode.
+    /// The job reads a clock that shows it on the processor at every look, as a decode does once
+    /// its wait ends (`ThreadClock::OnTheProcessorInATest`). So only the ceiling can make it
+    /// stuck, and a loaded machine that keeps the thread waiting to run after a sleep cannot.
     #[test]
     fn the_ceiling_counts_from_the_end_of_a_wait_for_room() {
         use std::time::Duration;
         let stuck_after = Duration::from_millis(50);
+        // Cleared at once, so no later test on this thread reads that clock.
+        super::IS_ON_THE_PROCESSOR_IN_A_TEST.set(true);
         let mut progress = super::Progress::of_this_thread();
+        super::IS_ON_THE_PROCESSOR_IN_A_TEST.set(false);
         let waiting = super::WaitingForRoom::start();
         let start = std::time::Instant::now();
+        // Each look comes after the sleep, so the last look of the wait comes right before the
+        // wait ends, and a sleep that a loaded machine stretches past the ceiling is not counted.
         while start.elapsed() < stuck_after * (super::Progress::CEILING + 2) {
+            std::thread::sleep(Duration::from_millis(10));
             assert!(
                 !progress.is_stuck(stuck_after),
                 "a job waiting for room was stuck"
             );
-            std::thread::sleep(Duration::from_millis(10));
         }
         drop(waiting);
         assert!(
