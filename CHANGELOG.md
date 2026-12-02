@@ -85,14 +85,14 @@ and versions follow [Semantic Versioning](https://semver.org/).
   until it is written, as other writes do: a Move, Copy, delete, rename, Rename Many or Undo of
   them, a turn saved, a crop, Save As, a tool, or a rename or Move to Trash of a folder above
   them, is refused until then. A mark, a star, a keyword or comment edit and another add of them
-  are not. Beside a plan or a job log of its files, the add itself is refused only while a Move,
-  a delete, a rename (F2 or Rename Many) or the Undo of a rename of those files runs. A Copy of
+  are not. Beside a plan or a job log of its files, the add itself is refused only while work
+  that moves, renames, deletes or creates their names runs: a Move, a delete, a rename (F2 or
+  Rename Many), Export Frames, the Undo of a rename, a Move or a Move to Trash, a rename or Move
+  to Trash of the folder above, or the finish or put-back of a Rename Many cut short. A Copy of
   them, keywords being written, a rotation being saved, another add or a folder still being read
-  does not refuse it, nor does the Undo of a Move or a rename or Move to Trash of the folder
-  above, as in 0.114: at worst the entry names a file that is gone, never another photo. When the
-  plan cannot note that the entries of a swap reached its hidden names, this is told, and the
-  entries and the files wait for the next start. Put back and Leave the names as they are still
-  remove the plan before the marks follow.
+  does not refuse it. When the plan cannot note that the entries of a swap reached its hidden
+  names, this is told, and the entries and the files wait for the next start. Put back and Leave
+  the names as they are still remove the plan before the marks follow.
 
 ## [0.114.0] - 2026-12-02
 
