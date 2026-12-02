@@ -2543,8 +2543,13 @@ mod tests {
 
     /// Leaving the names of a plan that another window has open is told as a failure, and the
     /// plan stays. Before, it said that another window had put the renames right already.
+    /// The plan is named by its own path and read at the end without its lock, because a child
+    /// that another test's thread starts holds a copy of each open file, and with it its lock,
+    /// until it runs its program. A plan just let go of then looked held now and then, and a
+    /// search for plans cut short passed over it.
     #[test]
     fn leaving_names_of_a_plan_open_elsewhere_is_told_as_not_done() {
+        use crate::files::job_log::{LogRead, Record, read_job_log_without_lock};
         use crate::files::journal;
         let dir =
             std::env::temp_dir().join(format!("glimt-test-leave-held-{}", std::process::id()));
@@ -2554,11 +2559,11 @@ mod tests {
         let (app, _ctx) = crate::support::test_support::app_on(&dir);
         std::fs::write(dir.join("a.jpg"), "a").unwrap();
         let moves = vec![(dir.join("a.jpg"), dir.join("b.jpg"))];
-        journal::start_journal(&plans, &moves)
-            .unwrap()
-            .keep_on_disk();
-        let held = journal::cut_short_plans(&plans);
-        let other = std::fs::File::open(&held[0].0).unwrap();
+        let started = journal::start_journal(&plans, &moves).unwrap();
+        let plan = started.path().clone();
+        started.keep_on_disk();
+        let held = [(plan.clone(), moves, Some(0))];
+        let other = std::fs::File::open(&plan).unwrap();
         other.lock().unwrap();
         let told = super::leave_names_as_they_are(&held, &app.file_operations.report_sender());
         drop(other);
@@ -2567,7 +2572,14 @@ mod tests {
         };
         let text = failure.text();
         assert!(text.contains("another window has them open"), "{text}");
-        assert_eq!(journal::cut_short_plans(&plans).len(), 1);
+        // The plan stays, still the plan of the one rename.
+        let Ok(LogRead::Log { job, records, .. }) = read_job_log_without_lock(&plan) else {
+            panic!("the plan did not stay")
+        };
+        let steps = (records.iter())
+            .filter(|record| matches!(record, Record::Step { .. }))
+            .count();
+        assert_eq!((job, steps), ("rename", 1));
         std::fs::remove_dir_all(dir).unwrap();
     }
 }

@@ -1332,9 +1332,12 @@ mod tests {
     /// takes no look at each of them, in either order. Only a change of the list makes the one
     /// pass over it. With a search of one match and Repeat, each new round, which finds nothing
     /// to pick but the image on screen, goes through the matches only, not through the whole
-    /// list. Before, every such tick went through every name of the list twice.
+    /// list. Before, every such tick went through every name of the list twice. The cost is the
+    /// processor time of the test's thread, which a loaded machine that keeps the thread waiting
+    /// to run does not stretch, as it did the time taken.
     #[test]
     fn a_pick_costs_the_same_at_any_size() {
+        let used = || crate::support::threads::processor_time_of_this_thread().unwrap();
         let mut slideshow = super::Slideshow::default();
         let files: Vec<OsString> = (0..500_000).map(|i| format!("{i:06}.png").into()).collect();
         let inputs = |slideshow: &super::Slideshow, random| super::PlanMadeFrom {
@@ -1349,18 +1352,18 @@ mod tests {
             slideshow.make_plan((&files, None), inputs(&slideshow, random), Some(0), |_| {
                 true
             });
-            let start = std::time::Instant::now();
+            let start = used();
             for _ in 0..1_000 {
                 let shown = slideshow.pick(&files, None).unwrap();
                 slideshow.note_shown(&files[shown].clone(), shown);
             }
-            let took = start.elapsed();
+            let took = used() - start;
             assert!(
                 took < std::time::Duration::from_millis(50),
                 "1,000 picks in {took:?}, random {random}"
             );
             let one_match: &[usize] = &[7];
-            let start = std::time::Instant::now();
+            let start = used();
             for _ in 0..1_000 {
                 slideshow.begin_round([&files[7]]);
                 let made = super::PlanMadeFrom {
@@ -1370,7 +1373,7 @@ mod tests {
                 slideshow.make_plan((&files, Some(one_match)), made, Some(7), |i| i == 7);
                 assert_eq!(slideshow.pick(&files, Some(one_match)), None);
             }
-            let took = start.elapsed();
+            let took = used() - start;
             assert!(
                 took < std::time::Duration::from_millis(50),
                 "1,000 rounds of one match in {took:?}, random {random}"

@@ -593,7 +593,7 @@ impl<'a> NotedAside<'a> {
 }
 
 /// The log of a Move while it runs, a job log (`JobLog`) in `jobs/`: a `step` record for each
-/// file, with its old and new name and its fingerprint, written down before the file goes. The
+/// file, with its old and new name and its fingerprint, on disk before the file goes. The
 /// marks and collections follow the files only once the Move has ended, so Glimt killed halfway
 /// (a logout's SIGKILL, Ctrl+C, a third close) left the marks and stars of every file that went
 /// under the old names. The log is removed once they have followed (`remove_once_followed`).
@@ -607,48 +607,85 @@ pub struct MoveLog {
     is_found_at_start: bool,
     /// The folders that the files go to, each with a `folder` record before its first step.
     folders: HashSet<PathBuf>,
+    /// The steps of the last batch written down (`note_ahead`), each new name by its old name,
+    /// by which a failure of one of them is judged (`note_step_failed`).
+    ahead: HashMap<PathBuf, PathBuf>,
     /// The first write of the log that failed, on a full disk say. The log takes no more steps
     /// after it, and the Move goes on without them.
     failure: Option<std::io::Error>,
 }
 
 impl MoveLog {
-    /// Writes down that the file `from` goes to `to`, before it goes, with the file's
-    /// fingerprint. It is not synced, because a kill of Glimt does not need that. A write that
-    /// fails is kept for `take_failure`, and the file goes all the same: a Move is how a full
-    /// disk is cleared, and without the step a kill only leaves the file's marks behind, as
-    /// before there was a log.
-    pub fn note(&mut self, from: &Path, to: &Path) {
+    /// Writes down a batch of steps, each file's old name, its new name and the fingerprint it
+    /// goes with, before the first of them goes, in one write that is synced before this
+    /// returns. A power cut then never keeps a step whose line it lost: a rename lasts once its
+    /// folder is synced, which the Move does at its end and a move to another disk after each
+    /// copy, and the disk may write it sooner on its own. Before, the lines were not synced, and
+    /// a power cut could leave a file at its new name and its marks at its old one. A line of a
+    /// file that then stays (refused, failed, or not reached after a Stop) is passed over by the
+    /// next start, which finds the file at its old name as the line knows it
+    /// (`job_decisions::moves_that_went`). A write that fails is kept for `take_failure`, and
+    /// the files go all the same: a Move is how a full disk is cleared, and without their steps a
+    /// kill only leaves the files' marks behind, as before there was a log.
+    pub fn note_ahead<'a>(
+        &mut self,
+        steps: impl IntoIterator<Item = (&'a Path, &'a Path, Option<FileFingerprint>)>,
+    ) {
+        self.ahead.clear();
         if self.is_found_at_start || self.failure.is_some() {
             return;
         }
-        let mut records = Vec::new();
-        // The folder it leaves is noted too, so that a start can tell a file at its old name on
-        // another card at the same path from the one that stayed
-        // (`job_decisions::moves_that_went`).
-        for path in [from, to] {
-            let folder = path.parent().unwrap_or(Path::new("/"));
-            if self.folders.insert(folder.to_path_buf()) {
-                records.extend(folder_record(folder));
+        let (mut records, mut ahead) = (Vec::new(), HashMap::new());
+        for (from, to, fingerprint) in steps {
+            // The folder it leaves is noted too, so that a start can tell a file at its old name
+            // on another card at the same path from the one that stayed
+            // (`job_decisions::moves_that_went`).
+            for path in [from, to] {
+                let folder = path.parent().unwrap_or(Path::new("/"));
+                if self.folders.insert(folder.to_path_buf()) {
+                    records.extend(folder_record(folder));
+                }
             }
+            records.push(Record::Step {
+                number: self.steps,
+                from: from.to_path_buf(),
+                to: Some(to.to_path_buf()),
+                fingerprint,
+            });
+            self.steps += 1;
+            ahead.insert(from.to_path_buf(), to.to_path_buf());
         }
-        records.push(Record::Step {
-            number: self.steps,
-            from: from.to_path_buf(),
-            to: Some(to.to_path_buf()),
-            fingerprint: crate::files::file_io::fingerprint(from),
-        });
-        self.failure = self.log.add_records(&records).err();
-        self.steps += 1;
+        match self.log.add_records_synced(&records) {
+            Ok(()) => self.ahead = ahead,
+            Err(e) => self.failure = Some(e),
+        }
     }
 
-    /// Notes that the last step written down failed with `error`, going the way `direction`
-    /// says (`JobLog::note_last_step_failed`): forward, or back when the file was put back from
-    /// the step's new name. A step that may have been done counts as not done here, so its marks
-    /// stay at the old name, and the log stays for the next start, which makes them follow when
-    /// the file is at its new name with its fingerprint.
-    pub fn note_last_step_failed(&mut self, direction: Direction, error: &std::io::Error) {
-        self.log.note_last_step_failed(direction, error);
+    /// Writes down the step of the file `from` to `to` alone, with the fingerprint the file has
+    /// now, as a batch of one (`note_ahead`). It is the tests' helper, for a log they make by
+    /// hand.
+    #[cfg(test)]
+    pub fn note_in_a_test(&mut self, from: &Path, to: &Path) {
+        self.note_ahead([(from, to, crate::files::file_io::fingerprint(from))]);
+    }
+
+    /// Notes that the step of the file at `from`, written down in the last batch, failed with
+    /// `error`, going the way `direction` says: forward, or back when the file was put back from
+    /// the step's new name. The step is judged by the name it took the file from, which the log
+    /// takes from its own line: the old name going forward, the new name going back. When the
+    /// step may have been done (`file_io::may_have_been_done`), or the log has no line of it, the
+    /// log stays for the next start, which makes the marks follow when the file is at its new
+    /// name with its fingerprint. The step counts as not done here, so its marks stay at the old
+    /// name.
+    pub fn note_step_failed(&mut self, from: &Path, direction: Direction, error: &std::io::Error) {
+        let source = match (self.ahead.get_key_value(from), direction) {
+            (Some((from, _)), Direction::Forward) => Some(from),
+            (Some((_, to)), Direction::Back) => Some(to),
+            (None, _) => None,
+        };
+        if source.is_none_or(|source| may_have_been_done(error, source)) {
+            self.log.keep_for_the_next_start();
+        }
     }
 
     /// Returns the first write of the log that failed, and `None` when every one worked.
@@ -665,6 +702,7 @@ impl MoveLog {
             steps: 0,
             is_found_at_start: false,
             folders: HashSet::new(),
+            ahead: HashMap::new(),
             failure: None,
         }
     }
@@ -796,9 +834,16 @@ impl DeleteLog {
         self.log.keep_for_the_next_start();
     }
 
-    /// Writes down that the files `paths` go, before they go, each with its fingerprint. It is
-    /// not synced, because a kill of Glimt does not need that. A write that fails is kept for
-    /// `take_failure`, and the files go all the same: a delete is how a full disk is cleared.
+    /// Writes down that the files `paths` go, each with its fingerprint, in one write that is
+    /// synced before the first of them goes. A delete does this for each of its chunks
+    /// (`file_ops::delete_in_chunks`). A power cut then never keeps a file's delete or its move
+    /// into the trash while it loses the file's line: the disk may write the change of names
+    /// sooner than the log. Before, the lines were not synced, and such a power cut left the
+    /// marks and stars of a file gone at its name, where the next file of that name showed them.
+    /// A line of a file that then stays is passed over by the next start, which finds the file
+    /// at its name as the line knows it (`job_decisions::sort_deleted`). A write that fails is
+    /// kept for `take_failure`, and the files go all the same: a delete is how a full disk is
+    /// cleared.
     pub fn note(&mut self, paths: &[PathBuf]) {
         let mut steps = Vec::new();
         for path in paths {
@@ -815,7 +860,7 @@ impl DeleteLog {
                 fingerprint: crate::files::file_io::fingerprint(path),
             });
         }
-        self.add(&steps, false);
+        self.add(&steps, true);
     }
 
     /// Writes down that the files `paths`, which the log names, are gone. It is not synced: a
@@ -836,8 +881,7 @@ impl DeleteLog {
     /// its keywords, comment and alt text. The next start puts them right
     /// (`sidecars_back_from_hiding`). The records are synced, with the steps before them, as the
     /// rename that puts a sidecar aside is made lasting before the photo goes, and a power cut
-    /// could otherwise leave the sidecar hidden with no note of it on disk. A delete of files
-    /// without sidecars has no sync of the log at all.
+    /// could otherwise leave the sidecar hidden with no note of it on disk.
     pub fn note_aside(&mut self, photo: &Path, aside: &[(PathBuf, PathBuf)]) {
         let Some(&number) = self.steps.get(photo) else {
             return;
@@ -943,6 +987,7 @@ pub fn start_move_log(dir: &Path) -> std::io::Result<MoveLog> {
         steps: 0,
         is_found_at_start: false,
         folders: HashSet::new(),
+        ahead: HashMap::new(),
         failure: None,
     })
 }
@@ -1231,6 +1276,7 @@ fn found_move_log(log: JobLog, sure: Sure) -> MoveLog {
         steps: 0,
         is_found_at_start: true,
         folders: HashSet::new(),
+        ahead: HashMap::new(),
         failure: None,
     }
 }
@@ -3297,7 +3343,7 @@ mod tests {
         let mut log = super::start_move_log(&logs).unwrap();
         // The kill came after each photo went and before its sidecar did.
         for n in ["a.jpg", "b.jpg"] {
-            log.note(&from.join(n), &to.join(n));
+            log.note_in_a_test(&from.join(n), &to.join(n));
             std::fs::rename(from.join(n), to.join(n)).unwrap();
         }
         drop(log);
@@ -3337,7 +3383,7 @@ mod tests {
         std::fs::create_dir_all(&stick).unwrap();
         std::fs::write(from.join("a.jpg"), "a").unwrap();
         let mut log = super::start_move_log(&logs).unwrap();
-        log.note(&from.join("a.jpg"), &stick.join("a.jpg"));
+        log.note_in_a_test(&from.join("a.jpg"), &stick.join("a.jpg"));
         std::fs::rename(from.join("a.jpg"), stick.join("a.jpg")).unwrap();
         drop(log);
         // The stick is out: its mount point is an empty folder on another device.
@@ -3367,7 +3413,7 @@ mod tests {
         }
         let mut log = super::start_move_log(&logs).unwrap();
         for n in ["a.jpg", "b.jpg"] {
-            log.note(&from.join(n), &to.join(n));
+            log.note_in_a_test(&from.join(n), &to.join(n));
             std::fs::rename(from.join(n), to.join(n)).unwrap();
         }
         drop(log);
@@ -3409,7 +3455,7 @@ mod tests {
         let mut log = super::start_move_log(&logs).unwrap();
         for n in ["a.jpg", "b.jpg"] {
             set_time(&from.join(n), at(1_700_000_001, 234_567_891));
-            log.note(&from.join(n), &to.join(n));
+            log.note_in_a_test(&from.join(n), &to.join(n));
             std::fs::rename(from.join(n), to.join(n)).unwrap();
         }
         drop(log);
@@ -5770,7 +5816,7 @@ mod tests {
         drop(super::start_folder_log(&jobs, &album, None, None).unwrap());
         std::fs::rename(&album, dir.join("in-the-trash")).unwrap();
         let mut log = super::start_move_log(&jobs).unwrap();
-        log.note(&a, &moved);
+        log.note_in_a_test(&a, &moved);
         drop(log);
         std::fs::rename(&a, &moved).unwrap();
         // The share is not mounted: nas is an empty folder on another device.
@@ -5831,7 +5877,7 @@ mod tests {
         std::fs::create_dir(&away).unwrap();
         std::fs::write(&a, "a").unwrap();
         let mut log = super::start_move_log(&jobs).unwrap();
-        log.note(&a, &moved);
+        log.note_in_a_test(&a, &moved);
         drop(log);
         std::fs::rename(&a, &moved).unwrap();
         std::fs::rename(&moved, away.join("a.jpg")).unwrap();
@@ -6166,7 +6212,7 @@ mod tests {
         std::fs::write(&from, "the card's").unwrap();
         card_volume(&card, Some("1111-AAAA"));
         let mut log = super::start_move_log(&logs).unwrap();
-        log.note(&from, &moved);
+        log.note_in_a_test(&from, &moved);
         std::fs::rename(&from, &moved).unwrap();
         drop(log);
         card_volume(&card, Some("2222-BBBB"));
@@ -6192,7 +6238,7 @@ mod tests {
         std::fs::write(&from, "the card's").unwrap();
         card_volume(&card, Some("1111-AAAA"));
         let mut log = super::start_move_log(&logs).unwrap();
-        log.note(&from, &moved);
+        log.note_in_a_test(&from, &moved);
         std::fs::rename(&from, &moved).unwrap();
         drop(log);
         let mut log = super::start_delete_log(&logs, "trash", None).unwrap();
@@ -6282,7 +6328,7 @@ mod tests {
         std::fs::write(&from, "the stick's").unwrap();
         card_volume(&card, Some("aaaa-1111"));
         let mut log = super::start_move_log(&logs).unwrap();
-        log.note(&from, &moved);
+        log.note_in_a_test(&from, &moved);
         std::fs::rename(&from, &moved).unwrap();
         drop(log);
         // The old folder is kept under another name, so that the new one cannot get its inode.
@@ -6367,10 +6413,10 @@ mod tests {
         std::fs::write(&from, "the card's").unwrap();
         std::fs::write(&stayed, "not moved yet").unwrap();
         let mut log = super::start_move_log(&logs).unwrap();
-        log.note(&from, &moved);
+        log.note_in_a_test(&from, &moved);
         std::fs::rename(&from, &moved).unwrap();
         // The kill came before this step's file went, so the start must tell its folder.
-        log.note(&stayed, &not_moved);
+        log.note_in_a_test(&stayed, &not_moved);
         drop(log);
         let (b, c) = (card.join("b.png"), sub.join("c.png"));
         let mut log = super::start_delete_log(&logs, "trash", None).unwrap();

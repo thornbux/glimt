@@ -794,7 +794,13 @@ impl crate::App {
         };
         let text = with_icon(ui, icon, label);
         #[allow(clippy::disallowed_methods)] // menu_button notes it by the action's label.
-        menu_button(ui, chosen, egui::Button::new(text), Action::Slideshow);
+        menu_button(
+            ui,
+            chosen,
+            egui::Button::new(text),
+            Action::Slideshow,
+            false,
+        );
         menu_toggle(
             ui,
             chosen,
@@ -1496,7 +1502,7 @@ pub(crate) fn with_icon(
 pub(crate) fn menu_item(ui: &mut egui::Ui, chosen: &mut Option<Action>, action: Action) {
     let text = with_icon(ui, action.icon(), action.label());
     #[allow(clippy::disallowed_methods)] // menu_button notes it by the action's label.
-    menu_button(ui, chosen, egui::Button::new(text), action);
+    menu_button(ui, chosen, egui::Button::new(text), action, false);
 }
 
 /// A menu entry with a check mark when `on`.
@@ -1513,22 +1519,36 @@ pub(crate) fn menu_toggle(
     }
     #[allow(clippy::disallowed_methods)] // menu_button notes it by the action's label.
     let button = egui::Button::selectable(on, text);
-    menu_button(ui, chosen, button, action);
+    menu_button(ui, chosen, button, action, on);
 }
 
+/// Draws a menu entry of `button` with the action's keys after it, and sets `chosen` when it is
+/// clicked. `on` tells whether the entry is a row that is on.
 pub(crate) fn menu_button(
     ui: &mut egui::Ui,
     chosen: &mut Option<Action>,
     mut button: egui::Button,
     action: Action,
+    on: bool,
 ) {
     if let Some(text) = shortcut_text(ui.ctx(), action) {
+        let keys = rich(text).color(keys_colour(ui.visuals(), on));
         #[allow(clippy::disallowed_methods)] // The one place a shortcut's keys are drawn.
-        let with_keys = button.shortcut_text(text);
+        let with_keys = button.shortcut_text(keys);
         button = with_keys;
     }
     if noted(&ui.add(button), &action.label()).clicked() {
         *chosen = Some(action);
+    }
+}
+
+/// Returns the colour of a menu row's keys: the dim text's colour, or the row's own text colour
+/// when the row is on. A row that is on is drawn in the accent colour, on which no dim grey can
+/// be read, so its keys follow its label, as its icon does.
+fn keys_colour(visuals: &egui::Visuals, on: bool) -> egui::Color32 {
+    match on {
+        true => visuals.selection.stroke.color,
+        false => visuals.weak_text_color(),
     }
 }
 
@@ -1589,6 +1609,32 @@ mod tests {
             std::thread::sleep(std::time::Duration::from_millis(1));
         }
         panic!("no answer for {key}");
+    }
+
+    /// The keys of a menu row that is on stand out from the accent as much as the row's label,
+    /// and those of any other row are in the dim text's colour, in every built-in theme on a
+    /// dark and on a light desktop.
+    /// Risk: the keys of a row that is on, such as Show Info Panel's Ctrl+K, drawn in the dim
+    /// grey on the accent, where they stood out by 1.04 in Dark.
+    #[test]
+    fn a_menu_rows_keys_show_on_the_accent() {
+        use crate::ui::file_list::contrast;
+        use crate::ui::theme::{BUILT_IN, apply, built_in_theme};
+        for (name, _) in BUILT_IN {
+            for desktop_dark in [true, false] {
+                let ctx = egui::Context::default();
+                apply(&ctx, &built_in_theme(name), Some(desktop_dark), None);
+                let visuals = ctx.global_style().visuals.clone();
+                let accent = visuals.selection.bg_fill;
+                let label = contrast(visuals.selection.stroke.color, accent);
+                let keys = contrast(keys_colour(&visuals, true), accent);
+                assert!(
+                    keys >= label,
+                    "{name}, dark desktop {desktop_dark}: keys {keys}, label {label}"
+                );
+                assert_eq!(keys_colour(&visuals, false), visuals.weak_text_color());
+            }
+        }
     }
 
     #[test]

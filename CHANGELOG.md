@@ -26,6 +26,20 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- After a power cut during a Move, the Undo of a Move, a delete for good or a Move to Trash, the
+  next start makes the marks and stars follow the files that were moved, and forgets those of the
+  files deleted, as after a crash or `kill -9`. Each job's log now holds the steps of its files on
+  disk before they go: a Move writes them 1,024 files at a time, and a delete up to 100.
+  Before, these lines were not synced, and a power cut could keep a file at its new name, or
+  deleted, while it lost the file's line. The marks then stayed at the old name, where the next
+  file of that name showed them, and after a Move to Trash the sidecar of a photo that stayed
+  could stay in the trash.
+- A Copy stopped by a crash, `kill -9` or a power cut no longer leaves the copy of a photo
+  without the copies of its sidecars. The copy now takes its name only after the copies of its
+  sidecars have theirs. A stop in between leaves the copies of the sidecars beside the name the
+  photo's copy was to take, with that copy whole under a hidden `.glimt-tmp-` name in the same
+  folder. A copy taken back because a sidecar could not be copied is removed after the copies of
+  its sidecars, and no look at its name decides that any more.
 - On Wayland, a text field with the keyboard focus (the folder field, the search, Preferences,
   the info panel's keywords and comment, a rename) no longer makes the window draw itself again at
   the screen's refresh rate for as long as the field has the focus (egui 0.38).
@@ -34,6 +48,15 @@ and versions follow [Semantic Versioning](https://semver.org/).
 - A second right-click on a file or folder in the list, or on a keyword of the info panel's tree,
   while its menu is open opens the menu again at the pointer; before, it closed the menu
   (egui 0.38).
+- Dim text is readable in every theme. The info panel's field names, the dialogs' and
+  Preferences' notes, the hints in text fields and the keys and icons in the menus keep a contrast
+  of at least 4.5:1 (WCAG AA) on the panel, a window, a striped row, a text field, a menu row
+  under the pointer and the calendar's days, and still read as dimmer than the text; before, they
+  had about 2.5:1 to 2.9:1 in the Dark, Light and Desktop themes. A theme of the user's gets the
+  same, unless its own text is fainter than that. To leave room for it, the text of the Dark
+  theme, and of the Desktop theme on a dark desktop, is a brighter grey. The keys of a menu row
+  that is on, such as Show Info Panel's Ctrl+K while the panel shows, are in the row's own colour,
+  as its icon is, where the dim grey could hardly be seen on the accent.
 - Rename, Rename Many and their Undo keep their plan until the marks, stars and collection
   entries have followed the new names, and so does Finish when a start puts a Rename Many that
   was cut short right. Before, the plan went first, and Glimt killed in that moment (a logout's
