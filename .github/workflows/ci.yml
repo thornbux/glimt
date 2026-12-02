@@ -44,6 +44,17 @@ jobs:
           toolchain: "1.95"
       - run: cargo check --locked
       - run: cargo check --locked --all-features
+  # Each commit of the branch that weakens a check or adds an exception says that the maintainer
+  # approved it (tools/approved-check.sh). It needs the history back to main.
+  approved:
+    name: Approved exceptions
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - run: tools/approved-check.sh
   # The desktop file and the metainfo that every package installs, checked against their formats:
   # the release workflow only looks for the version's line in the metainfo.
   desktop-files:

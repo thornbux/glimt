@@ -304,7 +304,9 @@ It asks the maintainer before it:
   or `src/keys-1.0.txt`, raises a limit of the tests, changes `clippy.toml`, or adds an entry to
   a check's list of exceptions (`OUTSIDE`, a `source_rules` list, `#[allow(…)]`, a row of
   `ALLOWED_RAW_CALLS`, which every new `#[allow(clippy::disallowed_methods)]` needs). A new
-  exception that the rules allow carries its reason, said again in the commit message;
+  exception that the rules allow carries its reason, said again in the commit message, and
+  after the maintainer's yes the line `Approved-by: maintainer`, which CI asks for
+  (`tools/approved-check.sh`);
 - adds a new `source_rules` check or widens one to a new rule (*Fix the root*: a type, a lint
   or module privacy comes first);
 - force-pushes, rewrites pushed history, or resets work it did not make;
