@@ -179,6 +179,14 @@ of the photo folders.
 CI builds and tests on GitHub's current Ubuntu. Reports from other distributions and desktops
 (KDE, Sway, X11 with a window manager) are very welcome.
 
+## How Glimt is made
+
+Glimt is developed with AI assistance. The code, the tests and the documentation are written
+with Claude (Anthropic), under the maintainer's direction. The maintainer plans and decides
+every change. Each change is tested by the unit tests and the release tests, and an independent
+review audits each release before it is tagged. The rules every change follows are in
+[AGENTS.md](AGENTS.md), and the steps of a release in [docs/RELEASING.md](docs/RELEASING.md).
+
 ## SBOM and license
 
 [`sbom.cdx.json`](sbom.cdx.json) is a CycloneDX 1.5 software bill of materials of every crate
