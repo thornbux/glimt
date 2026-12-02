@@ -5,6 +5,8 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.115.0] - 2026-12-02
+
 ### Changed
 
 - egui and eframe 0.38 (from 0.37). The font stack is one again: egui shapes text with the same
@@ -5290,7 +5292,8 @@ The first release. Glimt is not 1.0 yet: it is in daily use, but expect rough ed
 - Remote control from the command line: `glimt --remote` and `--remote-all`.
 - Remembers the folder, window size and position.
 
-[Unreleased]: https://github.com/thornbux/glimt/compare/v0.114.0...HEAD
+[Unreleased]: https://github.com/thornbux/glimt/compare/v0.115.0...HEAD
+[0.115.0]: https://github.com/thornbux/glimt/compare/v0.114.0...v0.115.0
 [0.114.0]: https://github.com/thornbux/glimt/compare/v0.113.0...v0.114.0
 [0.113.0]: https://github.com/thornbux/glimt/compare/v0.112.0...v0.113.0
 [0.112.0]: https://github.com/thornbux/glimt/compare/v0.111.0...v0.112.0
