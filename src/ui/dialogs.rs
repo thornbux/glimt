@@ -592,7 +592,8 @@ impl crate::App {
                     .give_error(tf!("Could not save the theme: {e}", e));
             }
         };
-        let (bytes, text) = (theme::Theme::file_from(ctx), text.to_owned());
+        let bytes = theme::Theme::file_from(ctx, self.shown_accent());
+        let text = text.to_owned();
         let (tx, rx) = answer_channel(&self.busy);
         let (ctx, pointer) = (ctx.clone(), Working::new(&self.busy));
         crate::files::file_io::write_later(move || {

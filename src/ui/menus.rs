@@ -385,16 +385,25 @@ impl From<egui::text::LayoutJob> for MenuTitle {
 impl crate::App {
     // ---- Settings and the menus that change them ----
 
-    /// The chosen theme, from its file as last read, with the desktop's look where it sets none;
-    /// High Contrast while the desktop asks for it, unless that is turned off.
-    pub(crate) fn apply_theme(&self, ctx: &egui::Context) {
-        let look = self.desktop_settings.look();
-        let name = match look.high_contrast && self.config.follow_contrast {
+    /// Returns the theme shown: the chosen one, from its file as last read, or High Contrast
+    /// while the desktop asks for it, unless that is turned off.
+    fn shown_theme(&self) -> theme::Theme {
+        let name = match self.desktop_settings.look().high_contrast && self.config.follow_contrast {
             true => theme::HIGH_CONTRAST,
             false => &self.config.theme,
         };
-        let chosen = self.desktop_settings.theme(name);
-        theme::apply(ctx, &chosen, look.dark, look.accent);
+        self.desktop_settings.theme(name)
+    }
+
+    /// Returns the accent of the look shown, which Save as Theme writes.
+    pub(crate) fn shown_accent(&self) -> egui::Color32 {
+        theme::accent_of(&self.shown_theme(), self.desktop_settings.look().accent)
+    }
+
+    /// The theme shown (`shown_theme`), with the desktop's look where it sets none.
+    pub(crate) fn apply_theme(&self, ctx: &egui::Context) {
+        let look = self.desktop_settings.look();
+        theme::apply(ctx, &self.shown_theme(), look.dark, look.accent);
         let desktop = look.text_scale.filter(|_| self.config.follow_text_scale);
         ctx.set_zoom_factor(self.config.ui_scale as f32 / 100.0 * desktop.unwrap_or(1.0));
     }
