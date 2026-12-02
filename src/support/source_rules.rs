@@ -557,7 +557,7 @@ const RAW_WRITES: [&str; 13] = [
 ];
 /// The writers of file_io and the crate whose results `dropped_writes_in` finds dropped,
 /// besides the crate's functions that pass one of these on (`writers_through_wrappers`).
-const FILE_IO_WRITERS: [&str; 19] = [
+const FILE_IO_WRITERS: [&str; 21] = [
     // collections::edit and edit_open_collection, which write through replace_name.
     "edit(",
     "edit_open_collection(",
@@ -569,6 +569,9 @@ const FILE_IO_WRITERS: [&str; 19] = [
     "rename_never_over(",
     "copy_never_over(",
     "move_never_over(",
+    // A copy made, given its name or taken back (`file_io::CopyMade`).
+    "take_its_name(",
+    "take_back(",
     "edit_shared(",
     "replace_file(",
     "replace_existing(",
@@ -5698,8 +5701,9 @@ fn finds_a_proof_taken_outside_the_end_of_a_job() {
 #[test]
 fn changes_on_the_disk_in_jobs_keep_their_errors() {
     // The files whose code runs the jobs that keep a log, and the steps those jobs take there.
-    const JOB_FILES: [&str; 6] = [
+    const JOB_FILES: [&str; 7] = [
         "files/file_ops.rs",
+        "files/transfer_steps.rs",
         "files/trash.rs",
         "images/save.rs",
         "files/journal.rs",
@@ -5723,13 +5727,15 @@ fn changes_on_the_disk_in_jobs_keep_their_errors() {
 fn changes_folded_into_a_bool(file: &str, text: &str) -> Vec<String> {
     // `put_aside` hides a sidecar by a rename, and `remove_checked` deletes a file for good,
     // where a raw `rename_never_over` and `remove_file` once stood.
-    const CHANGES: [&str; 11] = [
+    const CHANGES: [&str; 13] = [
         "rename_never_over(",
         "copy_never_over(",
         "move_never_over(",
         "put_file_back(",
         "copy_never_over_until_stopped(",
         "move_never_over_until_stopped(",
+        "take_its_name(",
+        "take_back(",
         "remove_file(",
         "remove_dir(",
         "rename_step(",
@@ -7159,13 +7165,15 @@ fn steps_judged_by_looks(
 /// else the first line of its body that calls a step or names one of those types. Returns
 /// `None` when it has none. A step is found by its name alone, however it is imported.
 fn failure_in_hand_from(code: &[String], start: usize, last: usize) -> Option<usize> {
-    const STEPS: [&str; 10] = [
+    const STEPS: [&str; 12] = [
         "rename_never_over",
         "put_aside",
         "copy_never_over",
         "move_never_over",
         "copy_never_over_until_stopped",
         "move_never_over_until_stopped",
+        "take_its_name",
+        "take_back",
         "put_file_back",
         "rename_step",
         "finish_step",
