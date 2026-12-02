@@ -1,8 +1,8 @@
-//! Checks of the source itself, run as tests: the layout AGENTS.md describes under "Code
-//! layout", so a file cannot drift from it unnoticed. They read each file as code only
-//! (`code_lines`: comments and the insides of literals blanked), so a string or a comment is
-//! never taken for an item, an import or a function. Only `retired_names_stay_gone` also reads
-//! the comments, for the names of code in backticks there (`comment_lines`).
+//! Checks of the source itself, run as tests: the layout docs/ARCHITECTURE.md and
+//! docs/CODE_STYLE.md describe, so a file cannot drift from it unnoticed. They read each file
+//! as code only (`code_lines`: comments and the insides of literals blanked), so a string or a
+//! comment is never taken for an item, an import or a function. Only `retired_names_stay_gone`
+//! also reads the comments, for the names of code in backticks there (`comment_lines`).
 
 use std::collections::HashSet;
 use std::path::Path;
@@ -586,9 +586,9 @@ const FILE_IO_WRITERS: [&str; 21] = [
 ];
 
 /// The calls that clippy.toml refuses (`disallowed-methods`), each kept there: the rules of
-/// AGENTS.md on touching the disk, starting programs, decoding, locks, drawing a button and
-/// the text that egui shows rest on them, so a line taken out of clippy.toml fails
-/// `the_lints_stay_on`.
+/// src/files/AGENTS.md and AGENTS.md on touching the disk, starting programs, decoding, locks,
+/// drawing a button and the text that egui shows rest on them, so a line taken out of
+/// clippy.toml fails `the_lints_stay_on`.
 const REFUSED_CALLS: &[&str] = &[
     "std::fs::read",
     "std::fs::read_to_string",
@@ -1122,8 +1122,8 @@ const WRITING_WORK: &[&str] = &[
     "WRITING",
 ];
 
-/// What a thread does not do while it holds a lock (AGENTS.md, "Background work"): catch a
-/// panic, send a message, or wait for another thread or a program. Every other thread that
+/// What a thread does not do while it holds a lock (docs/ARCHITECTURE.md, "Background work"):
+/// catch a panic, send a message, or wait for another thread or a program. Every other thread that
 /// takes the lock, the window's too, would wait as long. `locks_held_across_waits` finds them.
 const NOT_WHILE_LOCKED: &[&str] = &[
     "catch_panic(",
@@ -1894,8 +1894,8 @@ enum ToldByTypes {
     ToldValuesOnly,
 }
 
-/// Where a top-level item stands in a file's order, as AGENTS.md gives it under "Within a
-/// file"; the variants are in that order.
+/// Where a top-level item stands in a file's order, as docs/CODE_STYLE.md gives it under "Order
+/// within a file"; the variants are in that order.
 #[derive(Clone, Copy, PartialEq, PartialOrd)]
 enum Section {
     Imports,
@@ -2806,7 +2806,7 @@ fn section_of(line: &str) -> Option<Section> {
     })
 }
 
-/// Each file's items in AGENTS.md's order: use and mod, const and static, types with their
+/// Each file's items in docs/CODE_STYLE.md's order: use and mod, const and static, types with their
 /// impls, one `impl crate::App` block, functions, and the tests last.
 #[test]
 fn items_are_in_order() {
@@ -3572,9 +3572,10 @@ fn functions_stay_short() {
         ("ui/actions.rs", "target"),
         ("ui/actions.rs", "run"),
     ];
-    // AGENTS.md's paragraph on this test names each exception, such as `Action::english`.
+    // docs/CODE_STYLE.md's paragraph on this test names each exception, such as
+    // `Action::english`.
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let agents = std::fs::read_to_string(root.join("AGENTS.md")).unwrap();
+    let agents = std::fs::read_to_string(root.join("docs/CODE_STYLE.md")).unwrap();
     let paragraph = (agents.split("\n\n"))
         .find(|p| p.contains("`source_rules::functions_stay_short`"))
         .unwrap();
@@ -3584,7 +3585,7 @@ fn functions_stay_short() {
         .collect();
     assert!(
         unnamed.is_empty(),
-        "AGENTS.md does not name these exceptions to functions_stay_short: {unnamed:?}"
+        "docs/CODE_STYLE.md does not name these exceptions to functions_stay_short: {unnamed:?}"
     );
     let mut wrong = Vec::new();
     for (file, text) in rust_sources() {
@@ -3813,12 +3814,13 @@ fn main_names_its_modules_with_crate() {
     }
 }
 
-/// AGENTS.md's table under "Code layout" has a row for every source file, and no row for a
-/// file that is gone: a module added or renamed is described where a reader looks first.
+/// docs/ARCHITECTURE.md's table under "Code layout" has a row for every source file, and no
+/// row for a file that is gone: a module added or renamed is described where a reader looks
+/// first.
 #[test]
 fn agents_md_lists_every_module() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let agents = std::fs::read_to_string(root.join("AGENTS.md")).unwrap();
+    let agents = std::fs::read_to_string(root.join("docs/ARCHITECTURE.md")).unwrap();
     let rows: Vec<&str> = (agents.lines())
         .filter_map(|l| l.strip_prefix("| `src/")?.split('`').next())
         .collect();
@@ -3831,18 +3833,20 @@ fn agents_md_lists_every_module() {
         .collect();
     assert!(
         missing.is_empty() && gone.is_empty(),
-        "AGENTS.md's code layout lacks {missing:?} and names {gone:?}, which are not in src/"
+        "docs/ARCHITECTURE.md's code layout lacks {missing:?} and names {gone:?}, which are not in \
+         src/"
     );
 }
 
-/// Each plain name in backticks in a row of AGENTS.md's code layout is defined in that row's
+/// Each plain name in backticks in a row of docs/ARCHITECTURE.md's code layout is defined in
+/// that row's
 /// file, is in one of its string literals (a program's name), or is a feature in Cargo.toml.
 /// So a function moved to another module takes its name to that module's row too, even when
 /// the old module still calls it. Paths, macros and options in backticks are left out.
 #[test]
 fn agents_md_names_what_each_module_has() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let agents = std::fs::read_to_string(root.join("AGENTS.md")).unwrap();
+    let agents = std::fs::read_to_string(root.join("docs/ARCHITECTURE.md")).unwrap();
     let cargo = std::fs::read_to_string(root.join("Cargo.toml")).unwrap();
     let feature = |n: &str| cargo.contains(&format!("\n{n} = ["));
     let plain = |t: &&str| {
@@ -3882,21 +3886,19 @@ fn agents_md_names_what_each_module_has() {
     }
     assert!(
         wrong.is_empty(),
-        "AGENTS.md's code layout names what is not defined in that file:\n{}",
+        "docs/ARCHITECTURE.md's code layout names what is not defined in that file:\n{}",
         wrong.join("\n")
     );
 }
 
-/// AGENTS.md's *Frozen in 1.x* names each kind of line that src/frozen-1.0.txt pins, in
+/// docs/FROZEN.md (*Frozen in 1.x*) names each kind of line that src/frozen-1.0.txt pins, in
 /// backticks, and each lock whose kind a `lock_kind` line pins. Its list once left out the
 /// delete log, which the frozen file pinned, so a reader did not learn that it was frozen.
 #[test]
 fn agents_md_names_every_kind_of_frozen_line() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let agents = std::fs::read_to_string(root.join("AGENTS.md")).unwrap();
+    let section = std::fs::read_to_string(root.join("docs/FROZEN.md")).unwrap();
     let frozen = std::fs::read_to_string(root.join("src/frozen-1.0.txt")).unwrap();
-    let section = agents.split("\n## Frozen in 1.x\n").nth(1).unwrap();
-    let section = section.split("\n## ").next().unwrap();
     let mut unnamed = HashSet::new();
     for line in frozen.lines().filter(|l| !l.starts_with('#')) {
         let kind = line.split(' ').next().unwrap();
@@ -3912,7 +3914,7 @@ fn agents_md_names_every_kind_of_frozen_line() {
     }
     assert!(
         unnamed.is_empty(),
-        "AGENTS.md's Frozen in 1.x does not name what src/frozen-1.0.txt pins: {unnamed:?}"
+        "docs/FROZEN.md does not name what src/frozen-1.0.txt pins: {unnamed:?}"
     );
 }
 
@@ -6858,8 +6860,8 @@ fn the_list_is_drawn_by_known_views() {
     let wrong = outside_their_homes(VIEWS);
     assert!(
         wrong.is_empty(),
-        "a new view of the list: give it everything in AGENTS.md's \"A new way to show the \
-         list\", then add it to the views here:\n{}",
+        "a new view of the list: give it everything in docs/ARCHITECTURE.md's \"A new way to \
+         show the list\", then add it to the views here:\n{}",
         wrong.join("\n")
     );
     let planted = "fn pan() {\n    let opened = self.file_list(ctx, ui, &mut a, &mut b, f);\n}\n";
@@ -9447,9 +9449,9 @@ fn finds_an_allow_without_its_reason() {
 /// call. clippy.toml refuses the raw calls, so an allow is the only way past the one function
 /// for each change on the disk, program started, decode, lock and text drawn. A new allow is
 /// then a new row, which is an exception the maintainer approves, and a way around a rule that
-/// needs one counts as closed (AGENTS.md *Fix the root, once*). A row that no allow stands for
-/// any more, as its function is gone or holds fewer, fails too, so the table keeps no place
-/// open that no code needs.
+/// needs one counts as closed (docs/CODE_STYLE.md *Fix the root, once*). A row that no allow
+/// stands for any more, as its function is gone or holds fewer, fails too, so the table keeps no
+/// place open that no code needs.
 #[test]
 fn raw_calls_are_allowed_only_where_listed() {
     let wrong = raw_call_allows_not_listed(&rust_sources(), ALLOWED_RAW_CALLS);
@@ -10615,7 +10617,7 @@ fn background_reads_on_a_share_go_through_the_gate() {
     assert!(
         wrong.is_empty(),
         "a thread in the background reads the user's files without the gate (listing::ReadsFirst, \
-         AGENTS.md):\n{}",
+         docs/ARCHITECTURE.md):\n{}",
         wrong.join("\n")
     );
     let unused: Vec<_> = (NEEDS_NO_GATE.iter())
@@ -11403,8 +11405,9 @@ fn finds_an_answer_sent_without_its_pointer() {
     assert_eq!(found, [("a", 7), ("b", 14), ("spawn_reader", 42)]);
 }
 
-/// Each name in backticks in AGENTS.md and docs/RELEASING.md that looks like code (a path with
-/// `::`, or a word with `_`) is a word in the source, the tools, the workflows or Cargo.toml.
+/// Each name in backticks in the rules' files (AGENTS.md, src/files/AGENTS.md and the Markdown
+/// files of docs/ and docs/adr/) that looks like code (a path with `::`, or a word with `_`) is
+/// a word in the source, the tools, the workflows or Cargo.toml.
 /// So a function, test or constant renamed or removed takes its name out of the rules too.
 #[test]
 fn the_rules_name_what_exists() {
@@ -11433,7 +11436,16 @@ fn the_rules_name_what_exists() {
     let words: std::collections::HashSet<&str> =
         (code.split(|c: char| !c.is_ascii_alphanumeric() && c != '_')).collect();
     let mut wrong = Vec::new();
-    for doc in ["AGENTS.md", "docs/RELEASING.md"] {
+    let mut docs = vec!["AGENTS.md".to_owned(), "src/files/AGENTS.md".to_owned()];
+    for folder in ["docs", "docs/adr"] {
+        for entry in std::fs::read_dir(root.join(folder)).unwrap().flatten() {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if name.ends_with(".md") {
+                docs.push(format!("{folder}/{name}"));
+            }
+        }
+    }
+    for doc in &docs {
         let text = std::fs::read_to_string(root.join(doc)).unwrap();
         for quoted in text.split('`').skip(1).step_by(2) {
             let name = quoted.trim_end_matches("()");
@@ -11572,9 +11584,9 @@ fn the_marks_lock_is_never_held_across_the_disk() {
 }
 
 /// A lock is never held across a `catch_panic`, a channel's send or a wait (`NOT_WHILE_LOCKED`),
-/// as AGENTS.md says, in any file: a guard taken with `lock_even_if_poisoned`, or given by a
-/// function of the crate that returns one, such as the marks' `known_stamps`. Before, only the
-/// marks' lock was checked, and only against the disk.
+/// as docs/ARCHITECTURE.md says, in any file: a guard taken with `lock_even_if_poisoned`, or
+/// given by a function of the crate that returns one, such as the marks' `known_stamps`. Before,
+/// only the marks' lock was checked, and only against the disk.
 #[test]
 fn locks_are_never_held_across_a_wait() {
     let sources = rust_sources();

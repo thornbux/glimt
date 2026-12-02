@@ -1859,8 +1859,8 @@ pub(crate) fn rename_never_over(from: Checked<'_>, to: &Path) -> Result<Renamed,
             // another name never removed (#307).
             // shortcut: a hard link that another program makes at `to` between the look and the
             // LINK also opens as the file, so it counts as the step done. That is a limit decided
-            // in AGENTS.md: both names are one file, so nothing is lost. Do more only if a share
-            // answers whether a LINK sent again was the one that made the name.
+            // in docs/adr/0004: both names are one file, so nothing is lost. Do more only if a
+            // share answers whether a LINK sent again was the one that made the name.
             Err(e) if e.kind() == AlreadyExists && same_file_by_opening(from, to).is_some() => {
                 unlink_linked(from, to)
             }
@@ -3533,7 +3533,7 @@ pub fn write_picked_name(
 ///
 /// shortcut: on NFS the first look may come from the attribute cache and the one after the read
 /// from the server, so a file nobody changed can be refused once as changed. That is a limit
-/// decided in AGENTS.md: the next edit takes a new look and goes through. Do more only if users
+/// decided in docs/adr/0005: the next edit takes a new look and goes through. Do more only if users
 /// meet it often.
 pub(crate) fn replace_what_was_read(
     path: &Path,

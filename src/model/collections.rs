@@ -1106,7 +1106,7 @@ pub fn add(all: &mut Vec<PathBuf>, paths: &[PathBuf]) -> usize {
 /// elsewhere) is left out.
 ///
 /// shortcut: two windows that change one collection's order within the moment before the
-/// other's watcher listed it end in the later window's order (a decided limit, AGENTS.md); no
+/// other's watcher listed it end in the later window's order (a decided limit, docs/adr/0007); no
 /// entry is lost. Writing a move as the relative change (an entry placed by its neighbour) would
 /// keep both orders, if two windows ever reorder one collection often.
 pub fn reorder(all: &mut [PathBuf], ours: &[PathBuf]) {

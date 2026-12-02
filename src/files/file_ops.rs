@@ -671,7 +671,7 @@ impl FileOperations {
     ///
     /// shortcut: a job log that names a share that stopped answering keeps this look, the busy
     /// pointer and the names the logs hold waiting until the share answers (a decided limit,
-    /// AGENTS.md); the log and its marks are kept, and its files wait. A look given up after a
+    /// docs/adr/0008); the log and its marks are kept, and its files wait. A look given up after a
     /// while, its job left for a later start, would free them, if users meet a stalled share at
     /// start.
     pub(crate) fn new(ctx: &egui::Context, busy: &Arc<AtomicUsize>) -> Self {
@@ -1826,9 +1826,8 @@ impl crate::App {
             // shortcut: a mark changed at a photo's old name while its Rename Many, or a start's
             // Finish of it, ran is lost when Glimt is killed between the end of the renames and
             // the plan's removal, as the photo gets the marks the plan holds of when the job or
-            // the Finish began; the limit is the maintainer's (AGENTS.md, *Limits that are
-            // decided, not chased*). Note the window's own marks in the plan just before their
-            // write, if users meet it.
+            // the Finish began; the limit is the maintainer's (docs/adr/0006). Note the window's
+            // own marks in the plan just before their write, if users meet it.
             let at_old_names =
                 (marks.at_old_names.iter()).map(|(name, marks)| (name.clone(), *marks));
             self.marks.restore(at_old_names.collect());

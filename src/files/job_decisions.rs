@@ -171,8 +171,8 @@ pub(crate) enum Why {
     AnotherDisk,
     /// shortcut: in the same boot, a card or stick that cannot be told from the one the job
     /// worked on (a card cloned with dd, a second ext4 stick in the Flatpak) is not taken for
-    /// it, as another medium is in the reader now; the limit is the maintainer's (AGENTS.md,
-    /// *Limits that are decided, not chased*), and a change to it is the maintainer's too.
+    /// it, as another medium is in the reader now; the limit is the maintainer's (docs/adr/0003),
+    /// and a change to it is the maintainer's too.
     AnotherMediumInThisBoot,
     /// Nothing that was seen tells the disk noted from another one on the same device.
     NotToldApart,
@@ -189,7 +189,7 @@ pub(crate) enum Disk {
     /// shortcut: after a restart, a card whose volume cannot be read (in the Flatpak, or when its
     /// entry in /dev/disk/by-uuid cannot be read) and whose folder has no lasting inode is told
     /// by its device alone, as the medium's number holds only until the restart; the limit is
-    /// the maintainer's (AGENTS.md, *Limits that are decided, not chased*). Without it such a log
+    /// the maintainer's (docs/adr/0002). Without it such a log
     /// would stay for good.
     SameByDeviceAfterRestart,
     /// Surely another one.
