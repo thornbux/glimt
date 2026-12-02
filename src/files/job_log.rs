@@ -518,6 +518,10 @@ impl JobLog {
         let renamed = crate::files::file_io::open_if_unlocked(&made, new).and_then(|mut file| {
             file.write_all(&bytes)?;
             file.sync_all()?;
+            // In a test, a simulated share that plays a power cut notes these bytes as on disk,
+            // under the name the log takes next.
+            #[cfg(test)]
+            crate::support::test_support::simulated_share_synced(&path, bytes.len() as u64);
             // A plain rename, which keeps the open file under its new name. `rename_never_over`
             // would link and unlink on NFS and sshfs, which keep a file unlinked while open as
             // a hidden one, and the hidden folder could not be removed. No file is at `path`,
@@ -569,7 +573,15 @@ impl JobLog {
     /// is written this way, before the change it is about.
     pub(crate) fn add_records_synced(&mut self, records: &[Record]) -> std::io::Result<()> {
         self.add_records(records)?;
-        self.file.sync_all()
+        self.file.sync_all()?;
+        // In a test, a simulated share that plays a power cut notes these bytes as on disk: the
+        // log is written from its start on, so its length is where its writes have got to.
+        #[cfg(test)]
+        crate::support::test_support::simulated_share_synced(
+            &self.path,
+            std::io::Seek::stream_position(&mut self.file)?,
+        );
+        Ok(())
     }
 
     /// Removes the log, when its job is over and what it changed has been written, and lets
