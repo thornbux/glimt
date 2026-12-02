@@ -21,9 +21,10 @@
 # the comment that cargo-mutants writes beside its change makes a line too long for
 # comments_fit_the_width, which would count every mutant as caught.
 #
-# Two mutants are built and tested at once (--jobs 2), and the run takes one of check.sh's
-# turns. The copies are built in the build volume, in a folder of this checkout's own under
-# /target/mutants, which check.sh's sweep keeps. Only this checkout's folder is cleared.
+# Two mutants are built at once (--jobs 2), and the run takes one of check.sh's turns. Their tests
+# run one at a time, each from a clean start (`runner` below). The copies are built in the build
+# volume, in a folder of this checkout's own under /target/mutants, which check.sh's sweep keeps.
+# Only this checkout's folder is cleared.
 set -u
 cd "$(dirname "$0")/.." || exit 2
 version=27.1.0
@@ -47,6 +48,17 @@ file_io_steps='(replace|in) (rename_never_over|rename_noreplace|same_file_by_ope
 # the medium, the boot and the block device), whose mutants would test the stand-in.
 journal_stand_ins='(replace|in) (VolumesNow::[a-z_]+|place_in_file_system|medium_of|boot_now|'\
 'volume_of|is_on_a_block_device)( |$)'
+# Runs a test binary that cargo-mutants built (cargo's runner), one at a time, after taking away
+# what an earlier run left in the folders that every run shares: the trash at the top of
+# /dev/shm, the home trash and the tests' temporary folders. A run cut short by its time limit,
+# or a mutant's test that failed halfway, leaves files there that fail the next runs' tests,
+# whatever their mutants, so that those would count as caught. The tests get the temporary
+# folder that check.sh's tests have.
+runner='#!/bin/sh
+exec 9>"${0%/*}/tests.lock"
+flock 9
+rm -rf /dev/shm/.Trash-* /dev/shm/glimt-test-* /tmp/glimt-test-* "$HOME/.local/share/Trash"
+TMPDIR=/tmp exec "$@"'
 
 # Runs the mutants of the file $1, in the container. The first run takes the tests of the
 # modules that call into the file, the second the whole suite.
@@ -81,7 +93,7 @@ mutate() {
 files=$(printf ' %q' "$@")
 exec tools/check.sh "
 set -u
-$(declare -p version file_io_steps journal_stand_ins)
+$(declare -p version file_io_steps journal_stand_ins runner)
 $(declare -f mutate)
 export TMPDIR=/target/mutants/\$(basename \"\$CARGO_TARGET_DIR\")
 unset CARGO_TARGET_DIR
@@ -90,6 +102,9 @@ tool=/target/mutants/cargo-mutants-\$version
 [ -x \"\$tool/bin/cargo-mutants\" ] ||
     cargo install -q --locked --root \"\$tool\" --version \"\$version\" cargo-mutants || exit 2
 export PATH=\"\$tool/bin:\$PATH\"
+printf '%s\\n' \"\$runner\" > \"\$TMPDIR/run-tests\" && chmod +x \"\$TMPDIR/run-tests\" || exit 2
+host=\$(rustc -vV | sed -n 's/^host: //p' | tr 'a-z-' 'A-Z_')
+export \"CARGO_TARGET_\${host}_RUNNER=\$TMPDIR/run-tests\"
 times= r=0
 for file in$files; do mutate \"\$file\" || r=1; done
 rm -rf \"\$TMPDIR\"
