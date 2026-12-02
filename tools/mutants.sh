@@ -43,17 +43,23 @@ file_io_steps='(replace|in) (rename_never_over|rename_noreplace|same_file_by_ope
 'is_the_file_picked|copy_until_stopped|replace|taken_back|CopyWritten::whole_at|'\
 'StepError::[a-z_]+|BeforeRename::[a-z_]+|Renamed::[a-z_]+|PendingSync::[a-z_]+|'\
 'FolderSyncs::[a-z_]+)( |$)'
+# The functions of journal.rs whose body a test replaces with a stand-in of its own (the volumes,
+# the medium, the boot and the block device), whose mutants would test the stand-in.
+journal_stand_ins='(replace|in) (VolumesNow::[a-z_]+|place_in_file_system|medium_of|boot_now|'\
+'volume_of|is_on_a_block_device)( |$)'
 
 # Runs the mutants of the file $1, in the container. The first run takes the tests of the
 # modules that call into the file, the second the whole suite.
 mutate() {
     local file=$1 near=() only=() out started
     case $file in
-    src/files/job_decisions.rs) near=(files::job_decisions files::journal) ;;
+    src/files/job_decisions.rs) near=(files::job_decisions files::journal files::file_ops) ;;
     src/files/transfer_plan.rs) near=(files::transfer_plan files::transfer_steps files::file_ops) ;;
     src/files/transfer_steps.rs) near=(files::transfer_steps files::file_ops files::journal) ;;
     src/files/file_io.rs) near=(files::) only=(--re "$file_io_steps") ;;
-    src/files/journal.rs) near=(files::journal files::job_log files::file_ops files::trash) ;;
+    src/files/journal.rs)
+        near=(files::journal files::job_log files::file_ops files::trash)
+        only=(--exclude-re "$journal_stand_ins") ;;
     esac
     out=target/mutants/$(basename "$file" .rs)
     mkdir -p "$out"
@@ -75,7 +81,7 @@ mutate() {
 files=$(printf ' %q' "$@")
 exec tools/check.sh "
 set -u
-$(declare -p version file_io_steps)
+$(declare -p version file_io_steps journal_stand_ins)
 $(declare -f mutate)
 export TMPDIR=/target/mutants/\$(basename \"\$CARGO_TARGET_DIR\")
 unset CARGO_TARGET_DIR
