@@ -3,7 +3,7 @@
 #[cfg(feature = "video")]
 use crate::files::external::is_video;
 use crate::files::file_io::Transfer;
-use crate::files::file_ops::{FilesMoved, OperationReport};
+use crate::files::file_ops::{FilesMoved, Names, OperationReport};
 use crate::support::lang::tr;
 use crate::tf;
 use crate::ui::menus::{DrawShown, PaintShown};
@@ -167,7 +167,7 @@ impl crate::App {
         let path = crop.path;
         let report_tx = self.file_operations.report_sender();
         let held_at_start = self.file_operations.names_held_at_start();
-        self.run_in_background(ctx, vec![path.clone()], move || {
+        self.run_in_background(ctx, vec![path.clone()], Names::Kept, move || {
             let saved = crate::images::decode::catch_panic_as_error(|| {
                 crate::images::save::save_cropped(&path, &copy_as, &held_at_start)
             });

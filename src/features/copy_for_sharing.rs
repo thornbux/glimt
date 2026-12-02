@@ -9,7 +9,7 @@
 
 use crate::files::config::sharing_path;
 use crate::files::file_io::{PickedFiles, create_file, edit_shared, save_failed, write_later};
-use crate::files::file_ops::{JobAfterLookUp, OperationReport};
+use crate::files::file_ops::{JobAfterLookUp, Names, OperationReport};
 use crate::images::shared_copy::{Group, LeftOut, copy, tags_of};
 use crate::model::selection::Targets;
 use crate::support::format::{ShownText, count, escaped_name};
@@ -466,13 +466,14 @@ impl crate::App {
         (kept, naming): (HashSet<String>, Naming),
     ) {
         let paths = picked.paths().to_vec();
-        let Some(job) = self.start_job(tr("Copying"), paths.len(), paths.clone()) else {
+        let copies = crate::files::file_ops::JobWrites::Copies;
+        let Some(job) = self.start_job_of(tr("Copying"), paths.len(), copies, paths.clone()) else {
             return;
         };
         let listed = self.folder.takes_files_put_in(&folder);
         let report_tx = self.file_operations.report_sender();
         let held_at_start = self.file_operations.names_held_at_start();
-        self.run_in_background(ctx, Vec::new(), move || {
+        self.run_in_background(ctx, Vec::new(), Names::Kept, move || {
             let mut outcome = SharingOutcome::default();
             let (paths, picked) = picked.wait_for_fingerprints();
             for path in &paths {

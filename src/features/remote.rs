@@ -3481,7 +3481,8 @@ mod tests {
         app.list
             .set_files(["a.png", "b.png"].map(Into::into).to_vec());
         // The work runs when the command comes, so the command waits for it.
-        assert!(app.run_in_background(&ctx, Vec::new(), || {
+        let kept = crate::files::file_ops::Names::Kept;
+        assert!(app.run_in_background(&ctx, Vec::new(), kept, || {
             std::thread::sleep(std::time::Duration::from_millis(200));
             panic!("a broken file")
         }));

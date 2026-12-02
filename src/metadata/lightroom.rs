@@ -4,6 +4,7 @@
 //! File → Import Lightroom Catalog's dialog, what it will do (`Catalog::plan`) and the import.
 
 use crate::files::file_io::{IfMissing, ListedFile, Unlisted};
+use crate::files::file_ops::Names;
 #[cfg(feature = "marks")]
 use crate::metadata::marks;
 use crate::model::collections::EntriesFreeToChange;
@@ -580,7 +581,7 @@ impl crate::App {
         );
         // The collections: one of the same name gets the images it lacks, nothing is lost.
         // The collections' own files, each edited under its lock.
-        self.run_in_background(ctx, Vec::new(), move || {
+        self.run_in_background(ctx, Vec::new(), Names::Kept, move || {
             let dir = collections::collections_dir();
             if let Some(dir) = &dir {
                 // Not told: a collection that cannot be saved without the folder is told below

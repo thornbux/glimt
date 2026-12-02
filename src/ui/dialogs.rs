@@ -7,7 +7,7 @@ use crate::files::config::xdg_dir;
 use crate::files::external::Login;
 use crate::files::file_io::{FileFingerprint, PickedFiles, Transfer, fingerprint, save_failed};
 use crate::files::file_ops::{
-    FilesMoved, NOT_ON_FAT, OperationReport, Removal, fat_file_system_type,
+    FilesMoved, NOT_ON_FAT, Names, OperationReport, Removal, fat_file_system_type,
 };
 use crate::model::list::FileId;
 use crate::model::listing::pattern_name;
@@ -950,7 +950,7 @@ impl crate::App {
                     return;
                 }
                 let report_tx = self.file_operations.report_sender();
-                self.run_in_background(ctx, Vec::new(), move || {
+                self.run_in_background(ctx, Vec::new(), Names::Kept, move || {
                     if let Err(e) = std::fs::create_dir(&target) {
                         let told = tf!("{name}: {e}", name = escaped_name(target), e);
                         return Some(Told::FailedWrite(told.into()));
@@ -1091,7 +1091,7 @@ impl crate::App {
             self.file_operations.report_sender(),
             self.file_operations.names_left_kept(),
         );
-        self.run_in_background(ctx, held_back_files, move || match work {
+        self.run_in_background(ctx, held_back_files, Names::Moved, move || match work {
             CutShortWork::PutRight(undo) => {
                 put_cut_short_right(plans, (undo, &marks_now), &report_tx)
             }

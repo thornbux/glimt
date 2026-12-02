@@ -1032,7 +1032,10 @@ mod tests {
             app.config.save_orientation = true;
             app.viewing.set_turn((1, false), a.clone());
             // Other work changes a.png, and files are written meanwhile.
-            let held = app.hold_back_while_writing(vec![a.clone()]).unwrap();
+            let any_work = crate::files::file_ops::Waits::ForAnyWork;
+            let held = app
+                .hold_back_while_writing(vec![a.clone()], any_work)
+                .unwrap();
             let writing = crate::support::threads::Working::new(&crate::files::file_io::WRITING);
             for _ in 0..user_closes {
                 assert!(!close_pass(&mut app, &ctx, true));
@@ -1437,7 +1440,8 @@ mod tests {
         ctx: &eframe::egui::Context,
     ) -> std::sync::mpsc::Sender<()> {
         let (go, wait) = std::sync::mpsc::channel::<()>();
-        assert!(app.run_in_background(ctx, Vec::new(), move || {
+        let kept = crate::files::file_ops::Names::Kept;
+        assert!(app.run_in_background(ctx, Vec::new(), kept, move || {
             let _ = wait.recv();
             let failure = "Could not crop the image: test";
             Some(crate::support::threads::Told::FailedWrite(failure.into()))

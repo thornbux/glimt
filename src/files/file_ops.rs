@@ -396,6 +396,34 @@ impl Drop for UndoUntilStarted {
     }
 }
 
+/// What work on files waits for before it starts, and is refused for meanwhile
+/// (`App::hold_back_while_writing`).
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) enum Waits {
+    /// Every other work on the files, and everything else that `are_free_to_change` refuses.
+    /// Work that changes the files waits so.
+    ForAnyWork,
+    /// Only for what can take their names away or give them to other files: a job log or a
+    /// plan of Rename Many that holds them (`are_free_of_jobs_cut_short`), a running job of
+    /// `JobWrites::TheFiles` that holds them (a Move, a delete, a rename by F2 or Rename Many,
+    /// the Undo of a rename, Export Frames), or running work that is not a job and moves their
+    /// names (`Names::Moved`). An add to a collection waits so, as it names the files and
+    /// changes none of them.
+    ForTheirNames,
+}
+
+/// What work that is not a job does to the names of the files it holds back, so that an add to
+/// a collection (`Waits::ForTheirNames`) waits for the work that moves them.
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) enum Names {
+    /// The work writes the files or beside them, and their names stay.
+    Kept,
+    /// The work moves, renames or puts back the files: the Undo of a Move or of a Move to
+    /// Trash, Rename Folder, Move Folder to Trash, and the finish or put-back of a Rename Many
+    /// that a kill cut short, which can swap two photos' names.
+    Moved,
+}
+
 /// Files held back for work that is not a job (`App::hold_back_while_writing`). Other
 /// operations on them wait while it lives. The work moves it into its thread, so the files are
 /// let go when the work ends, also when the thread panics.
@@ -473,12 +501,15 @@ impl Removal {
     }
 }
 
-/// What a job writes: the files themselves (a copy, move, delete or rename), or only their
-/// sidecars (keywords, comments, stars, a Lightroom import). It is named where the job starts,
-/// so that no `bool` can say the one for the other.
+/// What a job writes: the files themselves (a move, delete or rename), new files from them (a
+/// copy), or only their sidecars (keywords, comments, stars, a Lightroom import). It is named
+/// where the job starts, so that no `bool` can say the one for the other.
 #[derive(Clone, Copy, PartialEq)]
 pub(crate) enum JobWrites {
     TheFiles,
+    /// New files made from the files it holds, which it only reads, so their names stay (a Copy,
+    /// Copy for Sharing). An add to a collection does not wait for it (`Waits::ForTheirNames`).
+    Copies,
     /// The files must not be moved, renamed or deleted while it runs.
     TheirSidecars,
 }
@@ -566,8 +597,8 @@ pub(crate) struct FileOperations {
     /// go of it.
     jobs: Vec<Arc<Job>>,
     /// The files that `run_in_background` work changes, held back (`HeldBackFiles`) by its thread
-    /// as long as it runs.
-    held_back_files: Vec<Arc<Mutex<Vec<PathBuf>>>>,
+    /// as long as it runs, each with what the work does to their names.
+    held_back_files: Vec<(Arc<Mutex<Vec<PathBuf>>>, Names)>,
     /// A Rename Many running in the background.
     renaming: Option<RenameJob>,
     renaming_rx: Receiving<(RenameOutcome, Working)>,
@@ -825,7 +856,7 @@ impl FileOperations {
         let any_writing = |jobs: &[Arc<Job>]| jobs.iter().any(|j| j.writes_sidecars());
         let were_writing = any_writing(&self.jobs);
         self.jobs.retain(|job| Arc::strong_count(job) > 1);
-        self.held_back_files.retain(|t| Arc::strong_count(t) > 1);
+        (self.held_back_files).retain(|(t, _)| Arc::strong_count(t) > 1);
         (self.plans_followed)
             .retain(|plan| plan.with_names(|how_long, _| how_long != journal::PlanHold::LetGo));
         were_writing && !any_writing(&self.jobs)
@@ -1177,6 +1208,7 @@ impl crate::App {
     fn is_changed_by_running_work(&self, paths: &[PathBuf]) -> bool {
         let for_logs = &self.file_operations.held_at_start;
         let held_back: Vec<_> = (self.file_operations.held_back_files.iter())
+            .map(|(t, _)| t)
             .chain([&for_logs.looked_at])
             .filter(|t| Arc::strong_count(t) > 1)
             .map(|t| lock_even_if_poisoned(t))
@@ -1187,6 +1219,31 @@ impl crate::App {
             .chain(held_back.iter().flat_map(|t| t.iter()))
             .chain(&for_logs.kept);
         is_any_held(running.map(PathBuf::as_path), paths)
+    }
+
+    /// Returns whether no job log holds a file of `paths` back (`are_free_of_jobs_cut_short`),
+    /// and no running job of `JobWrites::TheFiles` (a Move, a delete, a rename by F2 or Rename
+    /// Many, the Undo of a rename, Export Frames) or other running work that moves names
+    /// (`Names::Moved`) holds one of them, a folder above one or a file inside one. Otherwise it
+    /// shows a notice. This is what `Waits::ForTheirNames` waits for.
+    fn are_their_names_free(&mut self, paths: &[PathBuf]) -> bool {
+        if !self.are_free_of_jobs_cut_short(paths) {
+            return false;
+        }
+        let moving_work: Vec<_> = (self.file_operations.held_back_files.iter())
+            .filter(|(t, names)| *names == Names::Moved && Arc::strong_count(t) > 1)
+            .map(|(t, _)| lock_even_if_poisoned(t))
+            .collect();
+        let moving = (self.file_operations.jobs.iter())
+            .filter(|j| j.writes == JobWrites::TheFiles && Arc::strong_count(j) > 1)
+            .flat_map(|j| &j.held_back_files)
+            .chain(moving_work.iter().flat_map(|t| t.iter()));
+        let is_moved = is_any_held(moving.map(PathBuf::as_path), paths);
+        if is_moved {
+            self.notice
+                .give_error(tr("Still working on these files: try again in a moment"));
+        }
+        !is_moved
     }
 
     /// Returns whether no file of `paths`, no folder above one and no file inside one is named by
@@ -1244,7 +1301,7 @@ impl crate::App {
         // They wait for a checked list in `write_sidecars` instead, and their job holds back
         // every other operation (`are_free_to_change`'s `writing`). A job that changes none of
         // the user's files, such as a backup, is not refused either.
-        if writes == JobWrites::TheFiles
+        if writes != JobWrites::TheirSidecars
             && !held_back_files.is_empty()
             && !self.are_free_to_change(&held_back_files)
         {
@@ -1294,7 +1351,7 @@ impl crate::App {
         let is_trash = removal == Removal::Trash;
         let undo_on_the_way = is_trash.then(|| self.file_operations.undo_on_the_way());
         let delete_log_dir = paths.first().and_then(|p| job_log_dir(p));
-        self.run_in_background(ctx, Vec::new(), move || {
+        self.run_in_background(ctx, Vec::new(), Names::Kept, move || {
             let since = std::time::SystemTime::now();
             let (_, picked) = picked.wait_for_fingerprints();
             let job_kind = match removal {
@@ -1862,7 +1919,8 @@ impl crate::App {
     ) {
         // Before, the files were held only from the job's start, so a delete and a rename in
         // the moment before could hand a Move another file of the same name.
-        let Some(held_back) = self.hold_back_while_writing(held_back_files) else {
+        let Some(held_back) = self.hold_back_while_writing(held_back_files, Waits::ForAnyWork)
+        else {
             return;
         };
         let tx = self.file_operations.real_folder_tx.clone();
@@ -1948,7 +2006,11 @@ impl crate::App {
         } else {
             "Moving"
         });
-        let Some(job) = self.start_job(activity, paths.len(), held_back_files) else {
+        let writes = match transfer {
+            Transfer::Copy => JobWrites::Copies,
+            Transfer::Move => JobWrites::TheFiles,
+        };
+        let Some(job) = self.start_job_of(activity, paths.len(), writes, held_back_files) else {
             return;
         };
         // In a collection, the entries follow the files that got there, in
@@ -1965,7 +2027,7 @@ impl crate::App {
         let move_log_dir = (transfer == Transfer::Move)
             .then(|| job_log_dir(&dest))
             .flatten();
-        self.run_in_background(ctx, Vec::new(), move || {
+        self.run_in_background(ctx, Vec::new(), Names::Kept, move || {
             let (paths, picked) = picked.wait_for_fingerprints();
             if (transfer == Transfer::Move) && same_dir {
                 let _ = freed_tx.send(total_size(&paths));
@@ -2182,7 +2244,7 @@ impl crate::App {
         let undo_on_the_way = self.file_operations.undo_on_the_way();
         // Its failures are told when the window takes the answer (`finish_rename_many`), and a
         // panic by `run_in_background`.
-        self.run_in_background(ctx, Vec::new(), move || {
+        self.run_in_background(ctx, Vec::new(), Names::Kept, move || {
             #[cfg(test)]
             from.iter()
                 .for_each(|p| crate::support::threads::panic_in_a_test_at(p));
@@ -2383,7 +2445,7 @@ impl crate::App {
         let (rotate, quality) = (self.config.auto_rotate, self.config.webp_quality);
         let saved = self.file_operations.saved_tx.clone();
         self.file_operations.saving.insert(path.clone());
-        self.run_in_background(ctx, Vec::new(), move || {
+        self.run_in_background(ctx, Vec::new(), Names::Kept, move || {
             #[cfg(test)]
             crate::support::threads::wait_in_a_test_while_held(&path);
             // When another program removed or renamed the file meanwhile, there is nothing to
@@ -2520,7 +2582,8 @@ impl crate::App {
         // `report_tx`. The new name is held too, as the marks of the folder's files follow
         // there and would replace those that a job log cut short keeps under it.
         let report_tx = self.file_operations.report_tx.clone();
-        self.run_in_background(ctx, vec![old.clone(), new.clone()], move || {
+        let renamed = vec![old.clone(), new.clone()];
+        self.run_in_background(ctx, renamed, Names::Moved, move || {
             // A camera card refuses some characters, and its own error would not say which. The
             // look at its file system reads only the mount table, but that is a file, which the
             // window's thread never reads, so the look is made here.
@@ -2619,7 +2682,7 @@ impl crate::App {
         let report_tx = self.file_operations.report_tx.clone();
         let collection = self.folder.collection().map(Path::to_path_buf);
         let undo_on_the_way = self.file_operations.undo_on_the_way();
-        self.run_in_background(ctx, vec![dir.clone()], move || {
+        self.run_in_background(ctx, vec![dir.clone()], Names::Moved, move || {
             let since = std::time::SystemTime::now();
             // Another folder put at its path while the question was open stays.
             let (_, picked) = picked.wait_for_fingerprints();
@@ -2720,6 +2783,7 @@ impl crate::App {
             return;
         };
         let report_tx = self.file_operations.report_tx.clone();
+        let moved = Names::Moved;
         match undo {
             Undo::Rename(pairs) => {
                 let (mut recorded, mut before) = (Vec::new(), Vec::new());
@@ -2742,7 +2806,7 @@ impl crate::App {
                 };
                 self.rename_files_of(ctx, (now, before), picked, Some(undo));
             }
-            Undo::Move(pairs) => drop(self.run_in_background(ctx, undone, move || {
+            Undo::Move(pairs) => drop(self.run_in_background(ctx, undone, moved, move || {
                 // A log as a Move's, for the marks and collections at the next start after a
                 // kill. A log that cannot be started is told, and the files go back all the same.
                 let log_dir = pairs.first().and_then(|(from, _, _)| job_log_dir(from));
@@ -2800,7 +2864,7 @@ impl crate::App {
         let Some(job) = self.start_job(tr("Undo"), trash_move.files.len(), Vec::new()) else {
             return;
         };
-        self.run_in_background(ctx, undone, move || {
+        self.run_in_background(ctx, undone, Names::Moved, move || {
             let Some(all_marks) =
                 crate::files::trash::take_forgotten_marks(&trash_move.marks, || job.is_stopped())
             else {
@@ -2902,16 +2966,39 @@ impl crate::App {
 
     // ---- Work in the background: sidecars, frames, the backup and other jobs ----
 
-    /// Holds `paths` back for work that is not a job, once they are free to change. Other
-    /// operations on them wait while the returned `HeldBackFiles` lives, so the work moves it into
-    /// its thread. Returns `None`, with a notice, while something else works on them. Work on none
-    /// of the user's files (an empty `paths`) is never held back and holds nothing.
-    pub(crate) fn hold_back_while_writing(&mut self, paths: Vec<PathBuf>) -> Option<HeldBackFiles> {
-        if !paths.is_empty() && !self.are_free_to_change(&paths) {
+    /// Holds `paths` back for work that is not a job, once nothing that `waits` names works on
+    /// them. Other operations on them wait while the returned `HeldBackFiles` lives, so the work
+    /// moves it into its thread. Returns `None`, with a notice, while something else works on
+    /// them. Work on none of the user's files (an empty `paths`) is never held back and holds
+    /// nothing.
+    pub(crate) fn hold_back_while_writing(
+        &mut self,
+        paths: Vec<PathBuf>,
+        waits: Waits,
+    ) -> Option<HeldBackFiles> {
+        self.hold_back_for_work(paths, waits, Names::Kept)
+    }
+
+    /// Holds `paths` back as `hold_back_while_writing` does, for work that does `names` to their
+    /// names.
+    fn hold_back_for_work(
+        &mut self,
+        paths: Vec<PathBuf>,
+        waits: Waits,
+        names: Names,
+    ) -> Option<HeldBackFiles> {
+        let is_free = paths.is_empty()
+            || match waits {
+                Waits::ForAnyWork => self.are_free_to_change(&paths),
+                Waits::ForTheirNames => self.are_their_names_free(&paths),
+            };
+        if !is_free {
             return None;
         }
         let held = Arc::new(Mutex::new(paths));
-        self.file_operations.held_back_files.push(held.clone());
+        self.file_operations
+            .held_back_files
+            .push((held.clone(), names));
         Some(HeldBackFiles { paths: held })
     }
 
@@ -2921,17 +3008,20 @@ impl crate::App {
     /// write keeps a close that waited for it open, so the user sees it. It is not started, and a
     /// notice says so, while something else works on `held_back_files` (`are_free_to_change`).
     /// Returns whether it started. Work within a job passes no `held_back_files`, because its
-    /// job holds them.
+    /// job holds them. `names` says whether the work moves the names of `held_back_files`, which an
+    /// add to a collection of them waits for.
     pub(crate) fn run_in_background(
         &mut self,
         ctx: &egui::Context,
         held_back_files: Vec<PathBuf>,
+        names: Names,
         work: impl FnOnce() -> Option<Told> + Send + 'static,
     ) -> bool {
         // Work that changes none of the user's files (within a job that holds them, or on
         // Glimt's own collections) waits for nothing. A Lightroom import's collections were
         // refused while its own keywords were being written.
-        let Some(held_back) = self.hold_back_while_writing(held_back_files) else {
+        let Some(held_back) = self.hold_back_for_work(held_back_files, Waits::ForAnyWork, names)
+        else {
             return false;
         };
         let pointer = Working::new(&self.busy);
@@ -3275,7 +3365,7 @@ impl crate::App {
             return;
         };
         let report_tx = self.file_operations.report_tx.clone();
-        self.run_in_background(ctx, Vec::new(), move || {
+        self.run_in_background(ctx, Vec::new(), Names::Kept, move || {
             // One frame saved over the animation itself would put a still in its place and take
             // the animation's sidecar, marks and stars with it. It is refused, as Save As
             // refuses it. The check is made here in the background, because a file on a share
@@ -3386,7 +3476,7 @@ impl crate::App {
         let Some(job) = self.start_job(tr("Backing up"), 1, Vec::new()) else {
             return;
         };
-        self.run_in_background(ctx, Vec::new(), move || {
+        self.run_in_background(ctx, Vec::new(), Names::Kept, move || {
             let told = match crate::files::backup::back_up_to(&dir) {
                 Ok(done) => Told::Notice(done),
                 Err(e) => Told::FailedWrite(e.into()),
@@ -6411,10 +6501,12 @@ mod tests {
                 vec![dir.join("b.png")],
             )
             .unwrap();
-        assert!(app.run_in_background(&ctx, Vec::new(), || None));
+        let kept = super::Names::Kept;
+        assert!(app.run_in_background(&ctx, Vec::new(), kept, || None));
         drop(held);
         let (go, wait) = std::sync::mpsc::channel::<()>();
-        assert!(app.run_in_background(&ctx, vec![a.clone()], move || {
+        let kept = super::Names::Kept;
+        assert!(app.run_in_background(&ctx, vec![a.clone()], kept, move || {
             let _ = wait.recv();
             None
         }));
@@ -6458,7 +6550,7 @@ mod tests {
                 .collect()
         };
         let held = std::sync::Arc::new(std::sync::Mutex::new(many("busy")));
-        app.file_operations.held_back_files.push(held.clone());
+        (app.file_operations.held_back_files).push((held.clone(), super::Names::Kept));
         // The time to make the 50,000 paths asked about is the unit, so a machine busy with
         // other builds slows the unit and the check alike. Path against path is 50,000
         // comparisons for each path made, so it takes thousands of units; the answer at once
@@ -6852,7 +6944,8 @@ mod tests {
             // moves.
             let (go, wait) = std::sync::mpsc::channel::<()>();
             let held = vec![d.join("a.png"), d.join("b.png")];
-            assert!(app.run_in_background(&ctx, held, move || {
+            let kept = super::Names::Kept;
+            assert!(app.run_in_background(&ctx, held, kept, move || {
                 let _ = wait.recv();
                 None
             }));
@@ -6874,7 +6967,7 @@ mod tests {
                 .file_operations
                 .held_back_files
                 .iter()
-                .all(|t| std::sync::Arc::strong_count(t) == 1)));
+                .all(|(t, _)| std::sync::Arc::strong_count(t) == 1)));
             // Then it runs, and what follows the file comes along.
             app.notice.clear();
             op(&mut app, &ctx, &d);
@@ -7021,7 +7114,7 @@ mod tests {
                 let is_where_it_belongs = |app: &crate::App| {
                     let done = app.file_operations.renaming.is_none()
                         && (app.file_operations.held_back_files.iter())
-                            .all(|t| std::sync::Arc::strong_count(t) == 1);
+                            .all(|(t, _)| std::sync::Arc::strong_count(t) == 1);
                     // The names that hold a file of extension `ext`, in this order.
                     let names_with = |ext: &str| {
                         (["sub/r", "s", "x1", "r"].into_iter())
@@ -8984,7 +9077,8 @@ mod tests {
         let (mut app, ctx) = app_on(&dir);
         let file = vec![dir.join("a.png")];
         for _ in 0..500 {
-            assert!(app.run_in_background(&ctx, file.clone(), || None));
+            let kept = super::Names::Kept;
+            assert!(app.run_in_background(&ctx, file.clone(), kept, || None));
             // A spin, not a sleep, so the check falls into the moment between the two. It
             // gives up after five seconds, so work that never ends fails the test, not hangs it.
             let start = std::time::Instant::now();
@@ -9943,7 +10037,7 @@ mod tests {
             !app.working()
                 && (app.file_operations.jobs.iter()).all(|j| std::sync::Arc::strong_count(j) == 1)
                 && (app.file_operations.held_back_files.iter())
-                    .all(|t| std::sync::Arc::strong_count(t) == 1)
+                    .all(|(t, _)| std::sync::Arc::strong_count(t) == 1)
         };
         // Move to Trash.
         let at = (0..app.list.files().len()).find(|&i| app.path(i) == a);
@@ -11080,9 +11174,11 @@ mod tests {
         let (mut app, ctx) = app_on(&gqv);
         let entries = |gqv: &std::path::Path| std::fs::read_to_string(gqv).unwrap();
         // Each step's work has ended too, because the next step would be held back while it
-        // still runs.
+        // still runs. A rename's plan holds its names until it is removed, after its entries
+        // have followed, and the busy pointer shows until then.
         let idle = |app: &crate::App| {
             (app.file_operations.jobs.iter()).all(|j| std::sync::Arc::strong_count(j) == 1)
+                && !app.working()
         };
         app.rename_in_background(
             &ctx,
@@ -11178,10 +11274,13 @@ mod tests {
                 })
                 .collect()
         };
+        // A Rename Many's plan, and that of its Undo, holds its names until it is removed, after
+        // its entries have followed, and the busy pointer shows until then.
         let idle = |app: &crate::App| {
             (app.file_operations.jobs.iter()).all(|j| std::sync::Arc::strong_count(j) == 1)
                 && (app.file_operations.held_back_files.iter())
-                    .all(|t| std::sync::Arc::strong_count(t) == 1)
+                    .all(|(t, _)| std::sync::Arc::strong_count(t) == 1)
+                && !app.working()
         };
         let has = |app: &crate::App, want: &[&str]| idle(app) && entries(app) == want;
         app.list.select([0, 1].into_iter().collect());
@@ -11276,9 +11375,11 @@ mod tests {
         let a = dir.join("a.png");
         image::RgbImage::new(2, 2).save(&a).unwrap();
         let (mut app, _ctx) = crate::support::test_support::app_on(&dir);
-        let held_back = app.hold_back_while_writing(vec![a.clone()]).unwrap();
+        let held_back =
+            (app.hold_back_while_writing(vec![a.clone()], super::Waits::ForAnyWork)).unwrap();
         assert!(!app.are_free_to_change(std::slice::from_ref(&a)));
-        assert!(app.hold_back_while_writing(vec![a.clone()]).is_none());
+        let again = app.hold_back_while_writing(vec![a.clone()], super::Waits::ForAnyWork);
+        assert!(again.is_none());
         drop(held_back);
         assert!(app.are_free_to_change(std::slice::from_ref(&a)));
         std::fs::remove_dir_all(dir).unwrap();
@@ -11417,7 +11518,8 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let (raw, jpeg) = (dir.join("a.cr2"), dir.join("a.jpg"));
         let (mut app, _ctx) = crate::support::test_support::app_on(&dir);
-        let held_back = (app.hold_back_while_writing(vec![raw.clone(), jpeg.clone()])).unwrap();
+        let both = vec![raw.clone(), jpeg.clone()];
+        let held_back = (app.hold_back_while_writing(both, super::Waits::ForAnyWork)).unwrap();
         held_back.hold_only(std::slice::from_ref(&raw));
         assert!(app.are_free_to_change(std::slice::from_ref(&jpeg)));
         assert!(!app.are_free_to_change(std::slice::from_ref(&raw)));
@@ -11449,7 +11551,8 @@ mod tests {
     fn a_panic_in_background_work_is_told_as_a_failed_write() {
         let dir = folder_with("panic-told", &[]);
         let (mut app, ctx) = app_on(&dir);
-        assert!(app.run_in_background(&ctx, Vec::new(), || panic!("a broken file")));
+        let kept = super::Names::Kept;
+        assert!(app.run_in_background(&ctx, Vec::new(), kept, || panic!("a broken file")));
         assert!(matches!(told_to(&app), Some(Told::FailedWrite(_))));
         std::fs::remove_dir_all(dir).unwrap();
     }
