@@ -705,16 +705,15 @@ fn old_file_left_beside(old: &Path, new: &Path) -> Option<ShownText> {
 /// under both names.
 fn move_own_file(old: &OwnPath, new: &Path) -> std::io::Result<()> {
     use crate::files::file_io::{copy_never_over, remove_own, rename_never_over, sync_folder_of};
+    // In a test, the simulated share over `old` may make the move cross to another disk.
     #[cfg(test)]
-    let renamed = match crate::files::file_io::MOVES_CROSS_DEVICES.get() {
-        true => Err(crate::files::file_io::StepError::in_a_test(
-            std::io::ErrorKind::CrossesDevices.into(),
-            old,
-            new,
-        )),
-        // Glimt's own: the marks file, under the locks of both places.
-        false => rename_never_over(Checked::old_marks_file(OldMarksFile(old)), new),
-    };
+    let renamed = (crate::support::test_support::simulated_share_before(
+        crate::support::test_support::RawCall::Move,
+        old,
+    ))
+    .map_err(|e| crate::files::file_io::StepError::in_a_test(e, old, new))
+    // Glimt's own: the marks file, under the locks of both places.
+    .and_then(|()| rename_never_over(Checked::old_marks_file(OldMarksFile(old)), new));
     // Glimt's own: the marks file, under the locks of both places.
     #[cfg(not(test))]
     let renamed = rename_never_over(Checked::old_marks_file(OldMarksFile(old)), new);
@@ -1308,9 +1307,12 @@ mod tests {
         // Only the old one, on one disk and to another.
         for crosses_devices in [false, true] {
             std::fs::write(&old, line).unwrap();
-            crate::files::file_io::MOVES_CROSS_DEVICES.set(crosses_devices);
+            let share = crate::support::test_support::SimulatedShare::over(&dir);
+            if crosses_devices {
+                share.moves_cross_devices();
+            }
             assert_eq!(move_marks_file(&old, &new), MarksMove::Done);
-            crate::files::file_io::MOVES_CROSS_DEVICES.set(false);
+            drop(share);
             assert_eq!(std::fs::read_to_string(&new).unwrap(), line);
             assert_eq!(std::fs::read_link(&old).unwrap(), new);
             std::fs::remove_file(&old).unwrap();

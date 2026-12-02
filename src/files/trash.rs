@@ -1038,7 +1038,6 @@ mod tests {
     /// Risk: a share's cached name makes a file that went to the trash count as one that stayed.
     #[test]
     fn a_trash_that_lost_its_answer_is_told_as_one_that_may_have_gone() {
-        use crate::files::file_io::ANSWER_LOST_AT;
         let dir = std::env::temp_dir().join(format!(
             "glimt-test-trash-answer-lost-{}",
             std::process::id()
@@ -1046,12 +1045,11 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let file = dir.join("a.png");
         std::fs::write(&file, "x").unwrap();
-        ANSWER_LOST_AT.set(Some(file.clone()));
         let share = crate::support::test_support::SimulatedShare::over(&dir);
+        share.loses_answers_from(&file, libc::EIO);
         share.fails_after_step(&file, &[&file], libc::EIO);
         let failed = super::trash(&[crate::files::file_io::Checked::in_a_test(&file)]);
         drop(share);
-        ANSWER_LOST_AT.set(None);
         assert_eq!(failed.len(), 1, "{failed:?}");
         assert!(failed[0].1.may_have_been_done());
         assert!(
@@ -1170,18 +1168,17 @@ mod tests {
     /// into files/) keeps its .trashinfo, so that the trash lists the file and Undo finds it.
     #[test]
     fn a_move_into_the_trash_that_may_have_been_done_keeps_its_trashinfo() {
-        use crate::files::file_io::{RENAME_WAYS_MISSING, UNLINK_FAILS};
         let dir = std::env::temp_dir().join(format!("glimt-test-lostmove-{}", std::process::id()));
         let (pics, trash) = (dir.join("pics"), dir.join("Trash"));
         std::fs::create_dir_all(&pics).unwrap();
         let a = pics.join("a.png");
         std::fs::write(&a, "x").unwrap();
         let uri = crate::images::thumbs::uri_path(&a);
-        RENAME_WAYS_MISSING.set(1);
-        UNLINK_FAILS.set(Some((a.clone(), libc::EIO)));
+        let share = crate::support::test_support::SimulatedShare::over(&dir);
+        share.cannot_rename_in_one_step();
+        share.unlink_fails(&a, libc::EIO);
         let failed = super::trash_by_hand(&trash, &[(a.as_path(), uri)]);
-        UNLINK_FAILS.set(None);
-        RENAME_WAYS_MISSING.set(0);
+        drop(share);
         assert_eq!(failed.len(), 1);
         assert!(a.exists() && trash.join("files/a.png").exists());
         let listed = super::read_trash(&trash, std::path::Path::new("/"));
@@ -1476,7 +1473,6 @@ mod tests {
     /// Risk: after gio fails, the files that went lose their Undo.
     #[test]
     fn a_failed_program_leaves_each_file_judged_by_its_own_name() {
-        use crate::files::file_io::ON_A_SHARE_IN_A_TEST;
         let dir =
             std::env::temp_dir().join(format!("glimt-test-gio-failed-{}", std::process::id()));
         std::fs::create_dir_all(dir.join("share")).unwrap();
@@ -1485,10 +1481,11 @@ mod tests {
         let shared = dir.join("share/shared.png");
         std::fs::write(&stayed, "x").unwrap();
         std::fs::write(&shared, "x").unwrap();
-        ON_A_SHARE_IN_A_TEST.set(Some(dir.join("share")));
+        let share = crate::support::test_support::SimulatedShare::over(&dir);
+        share.mounts_nfs_at(&dir.join("share"));
         let paths = [went.clone(), shared.clone(), stayed.clone()];
         let left = super::left_by_a_program(&paths, "gio: Error trashing file");
-        ON_A_SHARE_IN_A_TEST.set(None);
+        drop(share);
         let names: Vec<_> = left.iter().map(|(p, _)| p.clone()).collect();
         assert_eq!(names, [stayed, shared]);
         assert!(!left[0].1.may_have_been_done());
@@ -1982,7 +1979,6 @@ mod tests {
     /// so. Before, the file came back without its sidecar, which waited in the trash.
     #[test]
     fn a_file_comes_back_from_the_trash_only_with_its_sidecar() {
-        use crate::files::file_io::{RENAME_WAYS_MISSING, UNLINK_FAILS};
         let dir = std::env::temp_dir().join(format!("glimt-test-back-pair-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let (trash, x) = (dir.join("trash"), dir.join("x"));
@@ -2012,11 +2008,11 @@ mod tests {
         };
         let dirs = |_: &std::path::Path| vec![(trash.clone(), "/".into(), None)];
         // The sidecar's name in the trash cannot be unlinked, so it cannot come back.
-        RENAME_WAYS_MISSING.set(1);
-        UNLINK_FAILS.set(Some((trash.join("files/a.jpg.xmp"), libc::EPERM)));
+        let share = crate::support::test_support::SimulatedShare::over(&dir);
+        share.cannot_rename_in_one_step();
+        share.unlink_fails(&trash.join("files/a.jpg.xmp"), libc::EPERM);
         let (back, error) = super::restore(&trash_move, dirs);
-        UNLINK_FAILS.set(None);
-        RENAME_WAYS_MISSING.set(0);
+        drop(share);
         assert!(back.is_empty(), "{error:?}");
         assert!(error.unwrap().contains("stays in the trash"));
         assert_eq!(std::fs::read_dir(&x).unwrap().count(), 0);
@@ -2030,7 +2026,6 @@ mod tests {
     /// and the log went too, so a file back in the trash was listed by no trash view.
     #[test]
     fn a_way_back_into_the_trash_that_may_have_been_done_keeps_the_trashinfo() {
-        use crate::files::file_io::{RENAME_WAYS_MISSING, UNLINK_FAILS};
         let dir =
             std::env::temp_dir().join(format!("glimt-test-back-in-maybe-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
@@ -2062,8 +2057,9 @@ mod tests {
         };
         let dirs = |_: &std::path::Path| vec![(trash.clone(), "/".into(), None)];
         // The file's way back is a link and an unlink of its name out, whose answer is lost.
-        RENAME_WAYS_MISSING.set(1);
-        UNLINK_FAILS.set(Some((x.join("a.jpg"), libc::EIO)));
+        let share = crate::support::test_support::SimulatedShare::over(&dir);
+        share.cannot_rename_in_one_step();
+        share.unlink_fails(&x.join("a.jpg"), libc::EIO);
         let mut failed = Vec::new();
         let (mut coming, mut out_without_answer) = (None, Default::default());
         let mut on_back = |step: super::Restoring| {
@@ -2073,8 +2069,7 @@ mod tests {
             }
         };
         let (back, error) = super::restore_noting(&trash_move, dirs, &mut on_back);
-        UNLINK_FAILS.set(None);
-        RENAME_WAYS_MISSING.set(0);
+        drop(share);
         assert!(back.is_empty(), "{error:?}");
         assert!(error.is_some());
         assert_eq!(failed, [x.join("a.jpg")]);
@@ -2104,7 +2099,6 @@ mod tests {
     /// .trashinfo that the next file of its name would take back.
     #[test]
     fn a_file_stays_out_of_the_trash_when_its_sidecar_may_be_back() {
-        use crate::files::file_io::{RENAME_WAYS_MISSING, UNLINK_FAILS};
         let dir =
             std::env::temp_dir().join(format!("glimt-test-back-maybe-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
@@ -2136,11 +2130,11 @@ mod tests {
         let dirs = |_: &std::path::Path| vec![(trash.clone(), "/".into(), None)];
         // The sidecar is linked at its name, and the unlink of its name in the trash fails
         // with an error that says nothing of what was done.
-        RENAME_WAYS_MISSING.set(1);
-        UNLINK_FAILS.set(Some((trash.join("files/a.jpg.xmp"), libc::EIO)));
+        let share = crate::support::test_support::SimulatedShare::over(&dir);
+        share.cannot_rename_in_one_step();
+        share.unlink_fails(&trash.join("files/a.jpg.xmp"), libc::EIO);
         let (back, error) = super::restore(&trash_move, dirs);
-        UNLINK_FAILS.set(None);
-        RENAME_WAYS_MISSING.set(0);
+        drop(share);
         assert_eq!(back, [x.join("a.jpg")], "{error:?}");
         assert!(error.is_none(), "{error:?}");
         assert_eq!(std::fs::read_to_string(x.join("a.jpg")).unwrap(), "a.jpg");

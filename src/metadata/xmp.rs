@@ -4071,7 +4071,6 @@ mod tests {
     /// behind, also when it was only at its new name (#282).
     #[test]
     fn a_linked_sidecar_whose_move_may_have_been_done_is_not_left_behind() {
-        use crate::files::file_io::{RENAME_WAYS_MISSING, UNLINK_FAILS};
         let dir =
             std::env::temp_dir().join(format!("glimt-test-linked-lost-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
@@ -4080,8 +4079,9 @@ mod tests {
         std::fs::write(dir.join("key"), "key").unwrap();
         std::fs::write(&moved, "a").unwrap();
         std::os::unix::fs::symlink(dir.join("key"), sidecar(&a)).unwrap();
-        RENAME_WAYS_MISSING.set(1);
-        UNLINK_FAILS.set(Some((sidecar(&a), libc::EIO)));
+        let share = crate::support::test_support::SimulatedShare::over(&dir);
+        share.cannot_rename_in_one_step();
+        share.unlink_fails(&sidecar(&a), libc::EIO);
         let followed = follow(
             &a,
             &moved,
@@ -4089,8 +4089,7 @@ mod tests {
             &Default::default(),
             &mut Default::default(),
         );
-        UNLINK_FAILS.set(None);
-        RENAME_WAYS_MISSING.set(0);
+        drop(share);
         let Err(not_followed) = followed else {
             panic!("counted as left behind");
         };

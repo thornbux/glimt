@@ -9,7 +9,7 @@
 //! settings. `flush` waits for both before Glimt ends.
 
 #[cfg(test)]
-use crate::support::test_support::RawCall;
+use crate::support::test_support::{RawCall, simulated_share_after, simulated_share_before};
 use crate::support::threads::lock_even_if_poisoned;
 use crate::support::threads::{self, Busy};
 use crate::viewer::view::Failure;
@@ -189,32 +189,10 @@ thread_local! {
         const { std::cell::RefCell::new(Vec::new()) };
     pub(crate) static FOLDERS_SYNCED: std::cell::RefCell<Vec<PathBuf>> =
         const { std::cell::RefCell::new(Vec::new()) };
-    // Makes `sync_folder_of` on this thread fail as a disk that fails would, for the tests of
-    // what follows such a failure.
-    pub(crate) static FOLDER_SYNC_FAILS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-    // Makes `sync_folder_of` on this thread fail for this one folder only, so that a test can
-    // let Glimt's own state folder sync while the folder of the renames fails.
-    pub(crate) static FOLDER_SYNC_FAILS_IN: std::cell::RefCell<Option<PathBuf>> =
-        const { std::cell::RefCell::new(None) };
-    // Takes ways to rename away from `rename_never_over` on this thread, as a file system
-    // without them would: 1 takes RENAME_NOREPLACE, 2 takes hard links too.
-    pub(crate) static RENAME_WAYS_MISSING: std::cell::Cell<u8> = const { std::cell::Cell::new(0) };
-    // Makes a hard link by `rename_never_over` on this thread be made and then answer
-    // AlreadyExists, as an NFSv3 LINK sent again after its first answer was lost does.
-    pub(crate) static LINK_ANSWERS_EXISTS: std::cell::Cell<bool> =
-        const { std::cell::Cell::new(false) };
     // Runs once with the path of a file that `open_if_unlocked` has made new and not yet locked,
     // so that a test can do there what another window could do in that moment.
     pub(crate) static BEFORE_NEW_FILE_IS_LOCKED: std::cell::RefCell<Option<NewFileHook>> =
         const { std::cell::RefCell::new(None) };
-    // Makes a rename by `rename_never_over` from this name, a delete for good of it, or the
-    // rename by which `replace` or `replace_name_with` gives a new version this name, on this
-    // thread be done and then fail with EIO (`answer_lost_in_a_test`).
-    pub(crate) static ANSWER_LOST_AT: std::cell::RefCell<Option<PathBuf>> =
-        const { std::cell::RefCell::new(None) };
-    // Makes a move by `move_never_over_until_stopped` on this thread a copy and an unlink, as a
-    // move to another disk is, so that a test needs no second disk.
-    pub(crate) static MOVES_CROSS_DEVICES: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     // Runs once right before `copy_into` on this thread opens the file it copies, as another
     // program that puts another file at the name after the look before the copy.
     pub(crate) static BEFORE_OPEN_TO_COPY: std::cell::RefCell<Option<Box<dyn FnOnce()>>> =
@@ -230,33 +208,6 @@ thread_local! {
     // that a listing parses it once, not once for each folder.
     pub(crate) static MOUNT_TABLES_PARSED: std::cell::Cell<usize> =
         const { std::cell::Cell::new(0) };
-    // Makes `unlink_linked` on this thread fail for this name with this error number while the
-    // name stays, as a share does that lost its answer.
-    pub(crate) static UNLINK_FAILS: std::cell::RefCell<Option<(PathBuf, i32)>> =
-        const { std::cell::RefCell::new(None) };
-    // Makes the rename by which `replace` or `replace_name_with` on this thread gives a new
-    // version this name fail with this error number, as a share does whose file is held open
-    // elsewhere (EBUSY), or a folder with the sticky bit for another user's file (EPERM).
-    pub(crate) static REPLACE_FAILS: std::cell::RefCell<Option<(PathBuf, i32)>> =
-        const { std::cell::RefCell::new(None) };
-    // Makes the rename by which `replace` or `replace_name_with` on this thread gives a new
-    // version this name copy the new version to the name as a new file with the replaced file's
-    // time, and then fail with EIO, with the new version still beside it. rclone and s3fs on S3
-    // rename so, by a copy and a delete, and the delete can fail on the network.
-    pub(crate) static RENAME_COPIES_TO: std::cell::RefCell<Option<PathBuf>> =
-        const { std::cell::RefCell::new(None) };
-    // Makes `fingerprint` on this thread fail at this name once it has been looked at this many
-    // times, as a share does that stopped answering for a moment.
-    pub(crate) static LOOK_FAILS: std::cell::RefCell<Option<(PathBuf, usize)>> =
-        const { std::cell::RefCell::new(None) };
-    // Makes `fingerprint` on this thread answer ENOENT at this name while the file stays, as
-    // a share does whose step was sent again after its answer was lost.
-    pub(crate) static LOOK_NOT_FOUND_AT: std::cell::RefCell<Option<PathBuf>> =
-        const { std::cell::RefCell::new(None) };
-    // Makes `may_have_been_done` on this thread take the names in this folder for names on an
-    // NFS mount, so that a test needs no share.
-    pub(crate) static ON_A_SHARE_IN_A_TEST: std::cell::RefCell<Option<PathBuf>> =
-        const { std::cell::RefCell::new(None) };
     // The errors that `save_failed` told for this thread's test. They do not go to the window's
     // own slot in tests, where another test's window would take them as its notice. Each list is
     // leaked, so that the writer thread can tell a test's errors to that test's list.
@@ -932,7 +883,7 @@ impl PickedFingerprints {
                 // A file at the name now is not the folder picked, whatever its inode or time.
                 // Files need no such look, as a folder's size and time never pass for a file's.
                 // A failed look is judged by the look below.
-                if let Ok(meta) = looked(path, false)
+                if let Ok(meta) = look(path, false)
                     && !meta.is_dir()
                 {
                     return Err(changed_meanwhile());
@@ -1529,7 +1480,7 @@ impl BeforeRename {
     /// time from the moment of the rename on: rclone, s3fs and MTP give a renamed file a new
     /// time, so the time it had never matched there (#276). A look that fails says no.
     fn is_at(&self, from: &Path, to: &Path) -> bool {
-        let Ok(meta) = looked(to, false) else {
+        let Ok(meta) = look(to, false) else {
             return false;
         };
         let now = fingerprint_from(to, &meta);
@@ -1793,7 +1744,7 @@ pub(crate) fn look_at_open(file: &std::fs::File) -> Look {
 /// which say which way a failed look counts.
 fn look(path: &Path, follow: bool) -> std::io::Result<std::fs::Metadata> {
     #[cfg(test)]
-    crate::support::test_support::simulated_share_before(RawCall::Look, path)?;
+    simulated_share_before(RawCall::Look, path)?;
     #[allow(clippy::disallowed_methods)] // the one raw look, which look_at and look_through wrap
     match follow {
         true => std::fs::metadata(path),
@@ -1819,14 +1770,10 @@ fn look(path: &Path, follow: bool) -> std::io::Result<std::fs::Metadata> {
 pub(crate) fn rename_never_over(from: Checked<'_>, to: &Path) -> Result<Renamed, StepError> {
     use std::io::ErrorKind::{AlreadyExists, CrossesDevices, Unsupported};
     let from = from.path;
-    #[cfg(test)]
-    let missing = RENAME_WAYS_MISSING.get();
-    #[cfg(not(test))]
-    let missing = 0;
     // What `from` holds is looked at once, right before the rename, so that after a lost answer
     // it can be told from a file or folder that another program put at `to` meanwhile (#176).
     // A rename after a failed look could be done without Glimt knowing it (#275).
-    let before = match looked(from, false) {
+    let before = match look(from, false) {
         Ok(meta) => BeforeRename::of(from, &meta),
         // A look whose answer may have been lost loses its number, so that the caller takes
         // the rename for not done. Any other error is the look's own, with its number, which a
@@ -1837,24 +1784,20 @@ pub(crate) fn rename_never_over(from: Checked<'_>, to: &Path) -> Result<Renamed,
         }
         Err(e) => return Err(StepError::new(e, from, to)),
     };
-    let one_step = match missing {
-        0 => rename_noreplace(from, to),
-        _ => Err(Unsupported.into()),
-    };
+    // In a test, the simulated share over `from` answers before the disk and after it.
     #[cfg(test)]
-    let one_step = answer_lost_in_a_test(from, one_step);
-    let link = || match missing {
-        #[allow(clippy::disallowed_methods)] // a link, which never replaces a file
-        0 | 1 => std::fs::hard_link(from, to),
-        _ => Err(Unsupported.into()),
-    };
+    let one_step = simulated_share_before(RawCall::RenameInOneStep, from)
+        .and_then(|()| rename_noreplace(from, to));
+    #[cfg(not(test))]
+    let one_step = rename_noreplace(from, to);
     #[cfg(test)]
+    let one_step = simulated_share_after(RawCall::RenameInOneStep, from, one_step);
     let link = || {
-        let answer = |()| match LINK_ANSWERS_EXISTS.get() {
-            true => Err(AlreadyExists.into()),
-            false => Ok(()),
-        };
-        link().and_then(answer)
+        #[cfg(test)]
+        simulated_share_before(RawCall::Link, from)?;
+        #[allow(clippy::disallowed_methods)] // a link, which never replaces a file
+        let linked = std::fs::hard_link(from, to);
+        linked_in_a_test(from, linked)
     };
     let renamed = match one_step {
         Err(e) if e.kind() == Unsupported => match link() {
@@ -1930,10 +1873,7 @@ pub(crate) fn put_aside(
 /// one left. This is the one place where a name is taken back after a failed unlink.
 fn unlink_linked(from: &Path, to: &Path) -> std::io::Result<()> {
     #[cfg(test)]
-    let unlinked = match UNLINK_FAILS.with_borrow(|fails| fails.clone()) {
-        Some((name, errno)) if name == from => Err(std::io::Error::from_raw_os_error(errno)),
-        _ => unlink(from),
-    };
+    let unlinked = simulated_share_before(RawCall::Unlink, from).and_then(|()| unlink(from));
     #[cfg(not(test))]
     let unlinked = unlink(from);
     let Err(e) = unlinked else {
@@ -1995,12 +1935,12 @@ pub(crate) fn may_have_been_done(e: &std::io::Error, from: &Path) -> bool {
 }
 
 /// Returns the type of the mount that holds `from`, the name a step took its file from, as
-/// `file_system_type` does, and "nfs" in a test that puts `from` on a share.
+/// `file_system_type` does, and in a test the type that the simulated share over `from` gives it
+/// (`SimulatedShare::mounts_nfs_at`).
 fn type_of_the_steps_mount(from: &Path) -> Option<String> {
     #[cfg(test)]
-    if ON_A_SHARE_IN_A_TEST.with_borrow(|share| share.as_ref().is_some_and(|s| from.starts_with(s)))
-    {
-        return Some("nfs".to_owned());
+    if let Some(kind) = crate::support::test_support::simulated_share_mounted_as(from) {
+        return Some(kind.to_owned());
     }
     file_system_type(from)
 }
@@ -2090,21 +2030,15 @@ pub(crate) fn where_a_step_left_the_file(from: &Path, to: &Path) -> StepLeft {
     }
 }
 
-/// Returns `result` as a lost answer, EIO, when the step on `path` was done and `path` is the
-/// name in `ANSWER_LOST_AT`, as a share does that did the step and lost its answer. The
-/// simulated share over `path` is told of the step first (`simulated_share_after_step`).
-#[cfg(test)]
-pub(crate) fn answer_lost_in_a_test(
-    path: &Path,
-    result: std::io::Result<()>,
-) -> std::io::Result<()> {
-    crate::support::test_support::simulated_share_after_step(path, &result);
-    match result {
-        Ok(()) if ANSWER_LOST_AT.with_borrow(|at| at.as_deref() == Some(path)) => {
-            Err(std::io::Error::from_raw_os_error(libc::EIO))
-        }
-        result => result,
-    }
+/// Returns `result`, of a hard link of `from` that `rename_never_over` made, as the simulated
+/// share of a test answers it after the disk (`SimulatedShare::link_answers_already_there`).
+/// Returns `result` as it is outside the tests.
+fn linked_in_a_test(from: &Path, result: std::io::Result<()>) -> std::io::Result<()> {
+    #[cfg(test)]
+    let result = simulated_share_after(RawCall::Link, from, result);
+    #[cfg(not(test))]
+    let _ = from;
+    result
 }
 
 /// Unlinks `path`, the old name of a file that `unlink_linked` has linked or copied.
@@ -2186,11 +2120,7 @@ fn sync_folder_or_its_file_system(folder: &Path, whole_file_system: bool) -> std
     #[cfg(test)]
     STEPS_AND_SYNCS.with_borrow_mut(|steps| steps.push(("synced", folder.to_owned())));
     #[cfg(test)]
-    if FOLDER_SYNC_FAILS.get()
-        || FOLDER_SYNC_FAILS_IN.with_borrow(|failing| failing.as_deref() == Some(folder))
-    {
-        return Err(std::io::Error::from_raw_os_error(libc::EIO));
-    }
+    simulated_share_before(RawCall::SyncFolder, folder)?;
     #[allow(clippy::disallowed_methods)] // a folder, opened only to sync it
     let synced = std::fs::File::open(folder).and_then(|f| match whole_file_system {
         false => f.sync_all(),
@@ -2697,14 +2627,9 @@ pub(crate) fn move_never_over_until_stopped(
 ) -> Result<Renamed, StepError> {
     let from = checked.path;
     #[cfg(test)]
-    let moved = match MOVES_CROSS_DEVICES.get() {
-        true => Err(StepError::new(
-            std::io::ErrorKind::CrossesDevices.into(),
-            from,
-            to,
-        )),
-        false => rename_never_over(checked, to),
-    };
+    let moved = (simulated_share_before(RawCall::Move, from))
+        .map_err(|e| StepError::new(e, from, to))
+        .and_then(|()| rename_never_over(checked, to));
     #[cfg(not(test))]
     let moved = rename_never_over(checked, to);
     match moved {
@@ -2928,7 +2853,7 @@ fn is_the_file_picked(
     if same_fingerprint(picked, at_open) {
         return Ok(true);
     }
-    let meta = looked(from, false)?;
+    let meta = look(from, false)?;
     let is_the_link_picked =
         meta.file_type().is_symlink() && same_fingerprint(picked, fingerprint_from(from, &meta));
     Ok(is_the_link_picked && same_fingerprint(fingerprint_looked(from, true)?, at_open))
@@ -3616,43 +3541,24 @@ pub(crate) fn nothing_to_undo(_: RenameFailed) -> std::io::Result<()> {
     Ok(())
 }
 
-/// Returns the error that a test gives the rename by which `replace` or `replace_name_with`
-/// gives the new version `tmp` the name `path` (`REPLACE_FAILS`), after copying `tmp` to `path`
-/// first when the test asks for that (`RENAME_COPIES_TO`). Returns `Ok` for every other name,
-/// and always outside the tests.
+/// Returns what the simulated share of a test answers before the rename by which `replace` or
+/// `replace_name_with` gives the new version `tmp` the name `path`
+/// (`SimulatedShare::replace_fails`, `replace_copies_then_fails`). Returns `Ok` when it lets the
+/// disk do the rename, and always outside the tests.
 fn rename_failed_in_a_test(tmp: &Path, path: &Path) -> std::io::Result<()> {
     #[cfg(test)]
-    if let Some((_, errno)) = REPLACE_FAILS
-        .with_borrow(|f| f.clone())
-        .filter(|(p, _)| p == path)
-    {
-        return Err(std::io::Error::from_raw_os_error(errno));
-    }
-    #[cfg(test)]
-    if RENAME_COPIES_TO.with_borrow(|at| at.as_deref() == Some(path)) {
-        let copied = crate::images::decode::read_limited(tmp)?;
-        // The copy keeps the time of the file it replaced, as two versions written in one
-        // second show on a mount that keeps whole seconds.
-        let replaced = std::fs::symlink_metadata(path)?.modified()?;
-        unlink(path)?;
-        create_file(path, copied)?;
-        std::fs::File::options()
-            .write(true)
-            .open(path)?
-            .set_modified(replaced)?;
-        return Err(std::io::Error::from_raw_os_error(libc::EIO));
-    }
+    crate::support::test_support::simulated_share_before_replace(tmp, path)?;
     #[cfg(not(test))]
     let _ = (tmp, path);
     Ok(())
 }
 
 /// Returns `result`, of the rename by which `replace` or `replace_name_with` gives a new version
-/// the name `path`, as a lost answer in a test whose `ANSWER_LOST_AT` is `path`. Returns
-/// `result` as it is outside the tests.
+/// the name `path`, as the simulated share of a test answers it after the disk
+/// (`SimulatedShare::loses_answers_from`). Returns `result` as it is outside the tests.
 fn renamed_in_a_test(path: &Path, result: std::io::Result<()>) -> std::io::Result<()> {
     #[cfg(test)]
-    let result = answer_lost_in_a_test(path, result);
+    let result = simulated_share_after(RawCall::Replace, path, result);
     #[cfg(not(test))]
     let _ = path;
     result
@@ -4019,7 +3925,7 @@ pub(crate) fn fingerprint_of_file_read(path: &Path) -> Option<FileFingerprint> {
 /// Returns the fingerprint of the name `path`, of the file a link points to when `follow`, or
 /// the error of the look.
 fn fingerprint_looked(path: &Path, follow: bool) -> std::io::Result<FileFingerprint> {
-    looked(path, follow).map(|m| fingerprint_from(path, &m))
+    look(path, follow).map(|m| fingerprint_from(path, &m))
 }
 
 /// Returns the fingerprint of the file at `path` from its metadata `m`, which the caller looked
@@ -4028,28 +3934,6 @@ fn fingerprint_from(path: &Path, m: &std::fs::Metadata) -> FileFingerprint {
     use std::os::unix::fs::MetadataExt;
     let key = crate::images::save::disk_identity_from_metadata(path, m).ok();
     (key, m.len(), (m.mtime(), m.mtime_nsec()))
-}
-
-/// Looks at the name `path`, through a link when `follow`, as `look` does. In tests, a name in
-/// `LOOK_FAILS` fails with EIO once it has been looked at that many times, and the name in
-/// `LOOK_NOT_FOUND_AT` answers ENOENT.
-fn looked(path: &Path, follow: bool) -> std::io::Result<std::fs::Metadata> {
-    #[cfg(test)]
-    if LOOK_FAILS.with_borrow_mut(|fails| match fails {
-        Some((name, looks_left)) if name == path => {
-            let fails = *looks_left == 0;
-            *looks_left = looks_left.saturating_sub(1);
-            fails
-        }
-        _ => false,
-    }) {
-        return Err(std::io::Error::from_raw_os_error(libc::EIO));
-    }
-    #[cfg(test)]
-    if LOOK_NOT_FOUND_AT.with_borrow(|at| at.as_deref() == Some(path)) {
-        return Err(std::io::Error::from_raw_os_error(libc::ENOENT));
-    }
-    look(path, follow)
 }
 
 /// Returns the paths of `files`, picked in the list, and the identities the list knew them by
@@ -4076,7 +3960,7 @@ fn picked_fingerprint(path: &Path) -> Option<Picked> {
         }
         std::thread::sleep(std::time::Duration::from_millis(10));
     }
-    let meta = looked(path, false).ok()?;
+    let meta = look(path, false).ok()?;
     let fingerprint = fingerprint_from(path, &meta);
     Some(match meta.is_dir() {
         true => Picked::Folder(fingerprint),
@@ -5132,19 +5016,22 @@ mod tests {
     /// keeps its name and loses the new one, and a source gone meanwhile counts as moved.
     #[test]
     fn renames_without_one_step_never_over_a_file() {
-        use super::RENAME_WAYS_MISSING;
         let dir = std::env::temp_dir().join(format!("glimt-test-fallback-{}", std::process::id()));
         let (a, b, c) = (dir.join("a"), dir.join("b"), dir.join("c"));
         let text = |p: &std::path::Path| std::fs::read_to_string(p).unwrap();
-        for missing in [1, 2] {
+        for links in [true, false] {
             let _ = std::fs::remove_dir_all(&dir);
             std::fs::create_dir_all(&dir).unwrap();
             std::fs::write(&a, "a").unwrap();
             std::fs::write(&b, "b").unwrap();
-            RENAME_WAYS_MISSING.set(missing);
+            let share = crate::support::test_support::SimulatedShare::over(&dir);
+            share.cannot_rename_in_one_step();
+            if !links {
+                share.cannot_link();
+            }
             let taken = super::rename_never_over(super::Checked::in_a_test(&a), &b);
             let renamed = super::rename_never_over(super::Checked::in_a_test(&a), &c);
-            RENAME_WAYS_MISSING.set(0);
+            drop(share);
             assert!(taken.unwrap_err().is_name_taken());
             assert_eq!(text(&b), "b");
             renamed.unwrap().in_a_test();
@@ -5172,7 +5059,7 @@ mod tests {
     /// either. Before, the copy counted, and any folder at the new name did.
     #[test]
     fn a_rename_whose_answer_was_lost_is_done_only_with_its_file_at_the_new_name() {
-        use super::{ANSWER_LOST_AT, BeforeRename, done_after_all};
+        use super::{BeforeRename, done_after_all};
         use crate::files::file_ops::test_mount;
         let dir =
             std::env::temp_dir().join(format!("glimt-test-lost-other-{}", std::process::id()));
@@ -5182,15 +5069,17 @@ mod tests {
         let lost = || Err(std::io::Error::from_raw_os_error(libc::EIO));
         // Glimt's own rename, done and its answer lost, of a file and of a folder.
         std::fs::write(&a, "a").unwrap();
-        ANSWER_LOST_AT.set(Some(a.clone()));
+        let share = crate::support::test_support::SimulatedShare::over(&dir);
+        share.loses_answers_from(&a, libc::EIO);
         let renamed = super::rename_never_over(super::Checked::in_a_test(&a), &b);
-        ANSWER_LOST_AT.set(None);
+        drop(share);
         renamed.unwrap().in_a_test();
         let (sub, moved) = (dir.join("sub"), dir.join("moved"));
         std::fs::create_dir(&sub).unwrap();
-        ANSWER_LOST_AT.set(Some(sub.clone()));
+        let share = crate::support::test_support::SimulatedShare::over(&dir);
+        share.loses_answers_from(&sub, libc::EIO);
         let renamed = super::rename_never_over(super::Checked::in_a_test(&sub), &moved);
-        ANSWER_LOST_AT.set(None);
+        drop(share);
         renamed.unwrap().in_a_test();
         // The photo moved away by another program, and another file at the new name.
         std::fs::remove_file(&b).unwrap();
@@ -5236,7 +5125,6 @@ mod tests {
     /// nothing from before could tell it (#275).
     #[test]
     fn a_rename_after_a_failed_look_is_not_tried() {
-        use super::LOOK_FAILS;
         let dir = std::env::temp_dir().join(format!(
             "glimt-test-look-before-rename-{}",
             std::process::id()
@@ -5245,9 +5133,10 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let (a, b) = (dir.join("a.jpg"), dir.join("b.jpg"));
         std::fs::write(&a, "a").unwrap();
-        LOOK_FAILS.set(Some((a.clone(), 0)));
+        let share = crate::support::test_support::SimulatedShare::over(&dir);
+        share.fails(&a, libc::EIO);
         let renamed = super::rename_never_over(super::Checked::in_a_test(&a), &b);
-        LOOK_FAILS.set(None);
+        drop(share);
         let e = renamed.unwrap_err();
         assert!(!e.may_have_been_done(), "{e}");
         assert!(a.exists() && !b.exists());
@@ -5298,7 +5187,6 @@ mod tests {
     /// too long) takes the new name back, so that the move is all or nothing.
     #[test]
     fn an_unlink_that_may_have_been_done_keeps_both_names() {
-        use super::{RENAME_WAYS_MISSING, UNLINK_FAILS};
         let dir = std::env::temp_dir().join(format!("glimt-test-unlink-{}", std::process::id()));
         let (a, b) = (dir.join("a.jpg"), dir.join("b.jpg"));
         let answers = [
@@ -5314,11 +5202,11 @@ mod tests {
             let _ = std::fs::remove_dir_all(&dir);
             std::fs::create_dir_all(&dir).unwrap();
             std::fs::write(&a, "a").unwrap();
-            RENAME_WAYS_MISSING.set(1);
-            UNLINK_FAILS.set(Some((a.clone(), errno)));
+            let share = crate::support::test_support::SimulatedShare::over(&dir);
+            share.cannot_rename_in_one_step();
+            share.unlink_fails(&a, errno);
             let renamed = super::rename_never_over(super::Checked::in_a_test(&a), &b);
-            UNLINK_FAILS.set(None);
-            RENAME_WAYS_MISSING.set(0);
+            drop(share);
             let error = renamed.unwrap_err().to_string();
             assert!(a.exists(), "{errno}");
             assert_eq!(b.exists(), keeps_both, "{errno}");
@@ -5341,7 +5229,6 @@ mod tests {
     /// Risk: a lost answer of NFSv3 leaves a new file under two names.
     #[test]
     fn a_link_made_and_answered_already_there_is_a_rename_done() {
-        use super::{LINK_ANSWERS_EXISTS, RENAME_WAYS_MISSING};
         let dir =
             std::env::temp_dir().join(format!("glimt-test-link-exists-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
@@ -5349,12 +5236,12 @@ mod tests {
         let (a, b, c) = (dir.join("a.jpg"), dir.join("b.jpg"), dir.join("c.jpg"));
         std::fs::write(&a, "a").unwrap();
         std::fs::write(&c, "c").unwrap();
-        RENAME_WAYS_MISSING.set(1);
-        LINK_ANSWERS_EXISTS.set(true);
+        let share = crate::support::test_support::SimulatedShare::over(&dir);
+        share.cannot_rename_in_one_step();
+        share.link_answers_already_there(&a);
         let renamed = super::rename_never_over(super::Checked::in_a_test(&a), &b);
-        LINK_ANSWERS_EXISTS.set(false);
         let refused = super::rename_never_over(super::Checked::in_a_test(&b), &c);
-        RENAME_WAYS_MISSING.set(0);
+        drop(share);
         renamed.unwrap().in_a_test();
         assert!(!a.exists());
         assert_eq!(std::fs::read_to_string(&b).unwrap(), "a");
@@ -5643,7 +5530,6 @@ mod tests {
     /// text of a rename the file system refuses called it "proc".
     #[test]
     fn a_path_through_an_opened_folder_is_asked_and_shown_by_its_name() {
-        use super::{RENAME_WAYS_MISSING, UNLINK_FAILS};
         let dir = std::env::temp_dir().join(format!("glimt-test-through-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
@@ -5667,14 +5553,15 @@ mod tests {
         assert!(super::may_have_been_done_on(&enoent, || kind));
         // The unlink of the old name fails with an error that may hide one done.
         std::fs::write(dir.join("a.jpg"), "a").unwrap();
-        RENAME_WAYS_MISSING.set(1);
-        UNLINK_FAILS.set(Some((through.join("a.jpg"), libc::EBADE)));
+        // The share is over the folder as opened, whose names the rename takes.
+        let share = crate::support::test_support::SimulatedShare::over(&through);
+        share.cannot_rename_in_one_step();
+        share.unlink_fails(&through.join("a.jpg"), libc::EBADE);
         let renamed = super::rename_never_over(
             super::Checked::in_a_test(&through.join("a.jpg")),
             &dir.join("b.jpg"),
         );
-        UNLINK_FAILS.set(None);
-        RENAME_WAYS_MISSING.set(0);
+        drop(share);
         let told = renamed.unwrap_err().to_string();
         assert!(told.contains(shown(&dir.join("a.jpg")).as_str()), "{told}");
         assert!(!told.contains("/proc/self/fd"), "{told}");
@@ -5766,7 +5653,6 @@ mod tests {
     /// over.
     #[test]
     fn the_last_way_to_rename_goes_over_no_name_it_could_not_see() {
-        use super::RENAME_WAYS_MISSING;
         let dir =
             std::env::temp_dir().join(format!("glimt-test-look-first-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
@@ -5777,10 +5663,10 @@ mod tests {
         std::os::unix::fs::symlink(dir.join("nowhere"), &link).unwrap();
         let share = crate::support::test_support::SimulatedShare::over(&dir);
         share.fails(&unseen, libc::EIO);
-        RENAME_WAYS_MISSING.set(2);
+        share.cannot_rename_in_one_step();
+        share.cannot_link();
         let over_link = super::rename_never_over(super::Checked::in_a_test(&a), &link);
         let over_unseen = super::rename_never_over(super::Checked::in_a_test(&a), &unseen);
-        RENAME_WAYS_MISSING.set(0);
         drop(share);
         let text = |p: &std::path::Path| std::fs::read_to_string(p).unwrap();
         assert!(over_link.unwrap_err().is_name_taken());
@@ -5813,9 +5699,8 @@ mod tests {
         // The copy's name is looked at after the part took it.
         let share = crate::support::test_support::SimulatedShare::over(&dir);
         share.fails_after_step(&c, &[&d], libc::EIO);
-        super::MOVES_CROSS_DEVICES.set(true);
+        share.moves_cross_devices();
         let moved = super::move_never_over(super::Checked::in_a_test(&c), &d);
-        super::MOVES_CROSS_DEVICES.set(false);
         assert_eq!((text(&c), text(&d)), ("c".into(), "c".into()));
         assert!(moved.unwrap_err().may_have_been_done());
         drop(share);
@@ -6005,22 +5890,24 @@ mod tests {
             }
             false
         };
-        super::MOVES_CROSS_DEVICES.set(true);
+        let share = crate::support::test_support::SimulatedShare::over(&dir);
+        share.moves_cross_devices();
         let moved = super::move_never_over_until_stopped(
             super::Checked::in_a_test(&a),
             &dir.join("to/a.mp4"),
             &is_stopped,
         );
-        super::MOVES_CROSS_DEVICES.set(false);
+        drop(share);
         let e = moved.unwrap_err().to_string();
         assert!(e.contains("under both names"), "{e}");
         assert_eq!(std::fs::read_to_string(&a).unwrap(), "the new version");
         assert_eq!(std::fs::read(dir.join("to/a.mp4")).unwrap().len(), 64 << 10);
         // A source that stays as it was is moved.
         std::fs::remove_file(dir.join("to/a.mp4")).unwrap();
-        super::MOVES_CROSS_DEVICES.set(true);
+        let share = crate::support::test_support::SimulatedShare::over(&dir);
+        share.moves_cross_devices();
         let moved = super::move_never_over(super::Checked::in_a_test(&a), &dir.join("to/a.mp4"));
-        super::MOVES_CROSS_DEVICES.set(false);
+        drop(share);
         moved.unwrap().in_a_test();
         assert!(super::is_surely_gone(&a));
         // A new version put at the name right after the open, before anything is copied, is
@@ -6033,9 +5920,10 @@ mod tests {
             std::fs::write(&newer_at_a.0, "the new version").unwrap();
             std::fs::rename(&newer_at_a.0, &newer_at_a.1).unwrap();
         })));
-        super::MOVES_CROSS_DEVICES.set(true);
+        let share = crate::support::test_support::SimulatedShare::over(&dir);
+        share.moves_cross_devices();
         let moved = super::move_never_over(super::Checked::in_a_test(&a), &dir.join("to/a.mp4"));
-        super::MOVES_CROSS_DEVICES.set(false);
+        drop(share);
         let e = moved.unwrap_err().to_string();
         assert!(e.contains("under both names"), "{e}");
         assert_eq!(std::fs::read_to_string(&a).unwrap(), "the new version");
