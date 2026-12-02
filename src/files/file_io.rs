@@ -1572,6 +1572,7 @@ pub(crate) struct SeenCannotTell(());
 /// before the close. The fingerprint, which the look before the source's unlink needs
 /// (`still_the_file_copied`), comes out only through `whole_at`. So no copy is counted on before
 /// its writer is closed and its name has been looked at.
+#[derive(Debug)]
 #[must_use = "a copy is counted on only once whole_at has looked at its name"]
 struct CopyWritten {
     at_open: FileFingerprint,
@@ -1585,6 +1586,78 @@ impl CopyWritten {
     /// was when it was opened, and else the look's error. The source is not touched either way.
     fn whole_at(self, name: &Path) -> std::io::Result<FileFingerprint> {
         holds_all_written(name, self.written, &self.writer).map(|()| self.at_open)
+    }
+}
+
+/// The copy of a photo made whole and on disk under a hidden name of its own beside the name
+/// `to` that it is to take (`copy_never_over_until_stopped`), with the name `from` of the file
+/// it copies. No folder shows it by its name yet. Its caller gives it that name once the
+/// copies of the photo's sidecars have theirs (`take_its_name`), so that a copy of a photo
+/// never has its name without them, or takes it back (`take_back`). One that is dropped stays
+/// under its hidden name, as a copy that a kill cut short does.
+#[derive(Debug)]
+#[must_use = "a copy made takes its name or is taken back"]
+pub(crate) struct CopyMade {
+    from: PathBuf,
+    part: PathBuf,
+    to: PathBuf,
+    copied: CopyWritten,
+}
+
+impl CopyMade {
+    /// Looks whether `from` still holds the file that the copy opened there
+    /// (`is_still_the_file_copied`). Returns the error to tell when it does not.
+    pub(crate) fn source_is_still_the_file_copied(&self) -> std::io::Result<()> {
+        is_still_the_file_copied(&self.from, self.copied.at_open)
+    }
+
+    /// Gives the copy its name, never over a file there, and looks whether the name holds all of
+    /// it (`CopyWritten::whole_at`). Returns the fingerprint of the file copied as it was when it
+    /// was opened. Returns otherwise the error, with the copy's hidden part, which its caller
+    /// removes once it has taken the copies of the photo's sidecars back.
+    pub(crate) fn take_its_name(self) -> Result<FileFingerprint, (StepError, CopyTakenBack)> {
+        let CopyMade {
+            from,
+            part,
+            to,
+            copied,
+        } = self;
+        name_the_copy(&part, &to, copied)
+            .map_err(|e| (StepError::new(e, &from, &to), CopyTakenBack(part)))
+    }
+
+    /// Takes the copy back, as one of its photo's sidecars could not follow, or the photo is not
+    /// the file the copy opened any more. Returns its hidden part, which its caller removes once
+    /// it has taken the copies of the photo's sidecars back, while the file it copies is surely
+    /// still at `from`, so that the copy is never the only one left. A copy whose original is
+    /// not surely there takes its name instead, and the error says that the original is gone,
+    /// or why the copy could not take its name, and then it stays under its hidden one.
+    pub(crate) fn take_back(self) -> Result<CopyTakenBack, StepError> {
+        if is_surely_there(&self.from) {
+            return Ok(CopyTakenBack(self.part));
+        }
+        let (from, to) = (self.from.clone(), self.to.clone());
+        // A copy that cannot take its name stays under its hidden one, as it may be the only one.
+        self.take_its_name().map_err(|(e, _kept)| e)?;
+        // The original that is not there is told as the other steps tell it, in the user's
+        // language, and of no kind that `found_nothing` reads, as the copy at `to` is still there.
+        let not_there = std::io::Error::other(gone_meanwhile());
+        Err(StepError::new(not_there, &to, &from))
+    }
+}
+
+/// The hidden part of a copy of a photo that did not take its name, which is removed only once
+/// the copies of the photo's sidecars are taken back (`remove_hidden_part`). A kill between
+/// them then never leaves the copy of a sidecar without a whole copy of its photo.
+#[derive(Debug)]
+#[must_use = "the copy's hidden part is removed once its sidecars' copies are taken back"]
+pub(crate) struct CopyTakenBack(PathBuf);
+
+impl CopyTakenBack {
+    /// Removes the copy's hidden part. A part that cannot be removed stays under its hidden name,
+    /// as one that a kill cut short does.
+    pub(crate) fn remove_hidden_part(self) {
+        remove_copy_made(&self.0);
     }
 }
 
@@ -2579,21 +2652,22 @@ pub(crate) fn remove_checked(checked: Checked<'_>) -> std::io::Result<()> {
     removed
 }
 
-/// Copies `from`, the file the user picked there with the fingerprint `picked`, to `to` as
-/// `copy_never_over` does, and stops inside a large file when `is_stopped` says so. The copy is
-/// made in parts of a few megabytes, and `is_stopped` is asked before each. A stopped copy
-/// leaves no part of the file at `to`. The file opened is held to the one picked before the copy
-/// takes its name (`is_the_file_picked`), so that a file that another program put at the name
-/// after the look before the copy is never copied in its place (#347). Returns `Interrupted`
-/// when stopped, and an error that `StepError::is_not_the_file_picked` tells when the file
-/// opened was another.
+/// Copies `from`, the photo the user picked there with the fingerprint `picked`, as
+/// `copy_never_over` does, under a hidden name beside `to`, which it takes only once its caller
+/// has copied the photo's sidecars (`CopyMade::take_its_name`). It stops inside a large file when
+/// `is_stopped` says so. The copy is made in parts of a few megabytes, and `is_stopped` is asked
+/// before each. A stopped copy leaves no part of the file. The file opened is held to the one
+/// picked (`is_the_file_picked`), so that a file that another program put at the name after the
+/// look before the copy is never copied in its place (#347). Returns the copy made, and
+/// `Interrupted` when stopped, and an error that `StepError::is_not_the_file_picked` tells when
+/// the file opened was another.
 pub(crate) fn copy_never_over_until_stopped(
     from: &Path,
     to: &Path,
     picked: FileFingerprint,
     is_stopped: &dyn Fn() -> bool,
-) -> Result<FileFingerprint, StepError> {
-    (copy_whole(from, to, (Transfer::Copy, Some(picked)), is_stopped))
+) -> Result<CopyMade, StepError> {
+    (copy_under_a_hidden_name(from, to, (Transfer::Copy, Some(picked)), is_stopped))
         .map_err(|e| StepError::new(e, from, to))
 }
 
@@ -2635,14 +2709,31 @@ pub(crate) fn move_never_over_until_stopped(
 fn copy_whole(
     from: &Path,
     to: &Path,
-    (transfer, picked): (Transfer, Option<FileFingerprint>),
+    how: (Transfer, Option<FileFingerprint>),
     is_stopped: &dyn Fn() -> bool,
 ) -> std::io::Result<FileFingerprint> {
+    let made = copy_under_a_hidden_name(from, to, how, is_stopped)?;
+    let named = name_the_copy(&made.part, to, made.copied);
+    // A copy that took its name has no part left to remove.
+    remove_copy_made(&made.part);
+    named
+}
+
+/// Copies the file at `from` for a copy or a move (`transfer`) under a hidden name beside `to`,
+/// where nothing may be, as `copy_whole` does before the copy takes its name. Returns the copy
+/// made. Returns otherwise the error, and no part of the copy is left.
+fn copy_under_a_hidden_name(
+    from: &Path,
+    to: &Path,
+    (transfer, picked): (Transfer, Option<FileFingerprint>),
+    is_stopped: &dyn Fn() -> bool,
+) -> std::io::Result<CopyMade> {
     if !is_surely_gone(to) {
         return Err(std::io::ErrorKind::AlreadyExists.into());
     }
     // shortcut: a third close (which waits for nothing), a kill, a power cut or a stick pulled
-    // out leaves the part under this hidden name, and nothing removes it later; sweep the
+    // out leaves the part under this hidden name, a photo's whole copy among them when it comes
+    // after the copies of its sidecars took their names, and nothing removes it later; sweep the
     // .glimt-tmp-* parts at the next start if they are ever seen in numbers.
     let part = tmp_path(to);
     // The part's writer is closed before the part takes its name, as a mount that sends a file
@@ -2655,21 +2746,33 @@ fn copy_whole(
         }
         _ => Ok(copied),
     });
-    let copied = copied.and_then(|copied| {
-        // The copy's hidden part, which `create_copy_at` made new just before.
-        let part = Checked { path: &part };
-        // Glimt's own: the copy's hidden part, given its name never over a file.
-        let renamed = rename_never_over(part, to).map_err(StepError::into_io_error);
-        renamed.map(|renamed| {
-            renamed.stands_alone(StandsAlone::Copy);
-            copied
-        })
-    });
-    // A copy that took its name has no part left to remove.
-    remove_copy_made(&part);
+    match copied {
+        Ok(copied) => Ok(CopyMade {
+            from: from.to_path_buf(),
+            part,
+            to: to.to_path_buf(),
+            copied,
+        }),
+        Err(e) => {
+            remove_copy_made(&part);
+            Err(e)
+        }
+    }
+}
+
+/// Gives the copy `copied`, written whole under the hidden name `part`, the name `to`, never over
+/// a file there. A part that did not take its name is left for its caller to remove. Returns the
+/// fingerprint of the file copied as it was when it was opened, once the name holds all of the
+/// copy (`CopyWritten::whole_at`), and else the error.
+fn name_the_copy(part: &Path, to: &Path, copied: CopyWritten) -> std::io::Result<FileFingerprint> {
+    // The copy's hidden part, which `create_copy_at` made new.
+    let checked = Checked { path: part };
+    // Glimt's own: the copy's hidden part, given its name never over a file.
+    let renamed = rename_never_over(checked, to).map_err(StepError::into_io_error)?;
+    renamed.stands_alone(StandsAlone::Copy);
     // The size is that written from `from`, so a part that its own close did not send whole is
     // found here too.
-    copied?.whole_at(to)
+    copied.whole_at(to)
 }
 
 /// Makes the hidden name `name` of a copy's part new (create_new), private while it is written,
@@ -2803,10 +2906,7 @@ fn still_the_file_copied(from: &Path, to: &Path, at_open: FileFingerprint) -> st
 /// `at_open` then, through a link as the copy opened it. Returns the error to tell when it does
 /// not: another file has its name or it was written since (`changed_meanwhile`), it is gone
 /// (`gone_meanwhile`), or the look failed, with the look's own error.
-pub(crate) fn is_still_the_file_copied(
-    from: &Path,
-    at_open: FileFingerprint,
-) -> std::io::Result<()> {
+fn is_still_the_file_copied(from: &Path, at_open: FileFingerprint) -> std::io::Result<()> {
     match fingerprint_looked(from, true) {
         Ok(now) if same_fingerprint(at_open, now) => Ok(()),
         Ok(_) => Err(changed_meanwhile()),

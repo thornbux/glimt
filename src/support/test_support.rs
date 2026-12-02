@@ -2028,10 +2028,33 @@ fn assert_beside_its_photo(
     }
     match case.job {
         CaseJob::Copy => {
-            for at in names.filter(|at| *at != side) {
-                let mut copies = photo_names.iter().filter(|photo| !photos.contains(photo));
+            let copies: Vec<&std::path::PathBuf> = (photo_names.iter())
+                .filter(|photo| !photos.contains(photo))
+                .copied()
+                .collect();
+            let sidecar_copies: Vec<&std::path::PathBuf> = names.filter(|at| *at != side).collect();
+            // Each copy of the one photo that the sidecar belongs to has a copy of it beside it,
+            // as the copy of a photo takes its name only after the copies of its sidecars.
+            for copy in copies.iter().filter(|_| photos.len() == 1) {
                 assert!(
-                    copies.any(|photo| is_beside(at, photo)),
+                    sidecar_copies.iter().any(|at| is_beside(at, copy)),
+                    "{when}: the copy {copy:?} of {photos:?} is without a copy of {side:?}"
+                );
+            }
+            // A kill between the names of the copies of a photo's sidecars and the name of its
+            // own copy leaves those beside the name that the copy is to take, while the copy is
+            // whole under a hidden name (the maintainer's choice in 0.115).
+            let hidden = hidden_copies(case);
+            let is_beside_a_hidden_copy = |at: &std::path::Path| {
+                (hidden.iter()).any(|(folder, photo)| {
+                    photos.contains(photo)
+                        && at.parent() == Some(folder.as_path())
+                        && is_beside(at, &folder.join(photo.file_name().unwrap()))
+                })
+            };
+            for at in sidecar_copies {
+                assert!(
+                    copies.iter().any(|photo| is_beside(at, photo)) || is_beside_a_hidden_copy(at),
                     "{when}: the copy {at:?} of {side:?} is beside no copy of {photos:?}"
                 );
             }
@@ -2043,10 +2066,29 @@ fn assert_beside_its_photo(
     }
 }
 
+/// Returns each whole copy of a photo of `case` under a hidden name of a copy's part
+/// (`file_io::TMP_PREFIX`), by its folder and the name the photo was made at.
+fn hidden_copies(case: &Case) -> Vec<(std::path::PathBuf, std::path::PathBuf)> {
+    let hidden = |path: &std::path::Path| {
+        let name = path.file_name().unwrap().to_string_lossy().into_owned();
+        name.starts_with(crate::files::file_io::TMP_PREFIX)
+    };
+    (names_below(&case.dir).into_iter())
+        .filter(|(path, meta)| meta.is_file() && hidden(path) && !path.starts_with(case.logs()))
+        .filter_map(|(path, _)| {
+            let bytes = std::fs::read(&path).unwrap();
+            let photo = (case.files.iter()).find(|file| {
+                file.is == CaseFileIs::Photo && file.path.as_os_str().as_encoded_bytes() == bytes
+            })?;
+            Some((path.parent()?.to_path_buf(), photo.path.clone()))
+        })
+        .collect()
+}
+
 /// Returns each file in the folder of `case` but its logs, with its inode and its place in
 /// `case.files`, the file of the case whose text it holds. A copy's hidden part is left out, as
-/// a kill during the copy leaves it there and nothing removes it, which `file_io::copy_whole`
-/// names as a shortcut. Fails `when` on any other file.
+/// a kill during the copy leaves it there and nothing removes it, which
+/// `file_io::copy_under_a_hidden_name` names as a shortcut. Fails `when` on any other file.
 fn files_found(case: &Case, when: &str) -> Vec<(std::path::PathBuf, u64, usize)> {
     use std::os::unix::fs::MetadataExt;
     let logs = case.logs();
