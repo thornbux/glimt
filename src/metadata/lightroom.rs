@@ -268,6 +268,26 @@ impl Import {
         let (typed, there) = &self.typed_folders_there;
         typed.get(i) == self.root_folders_now.get(i) && there.get(i).copied().unwrap_or(false)
     }
+
+    /// Draws a row for each of the catalog's root folders: its name in the catalog, the field
+    /// of the folder where it is now, and a ✓ when `there` says that folder is there.
+    fn root_folders_grid(&mut self, ui: &mut egui::Ui, there: &[bool]) {
+        egui::Grid::new("lightroom roots")
+            .striped(true)
+            .show(ui, |ui| {
+                let roots = self.catalog.roots.iter().zip(&mut self.root_folders_now);
+                for (((_, was), now), is_there) in roots.zip(there) {
+                    ui.show_label(escaped_name(was));
+                    // A size of its own: in the grid the field would be as narrow as its text.
+                    let height = ui.spacing().interact_size.y;
+                    let field = ui.add_sized([360.0, height], egui::TextEdit::singleline(now));
+                    // The screenshots click the field by the folder it stands for.
+                    crate::support::test_hooks::noted(&field, was);
+                    ui.show_label(ShownText::untranslated(["", "✓"][*is_there as usize]));
+                    ui.end_row();
+                }
+            });
+    }
 }
 
 pub(crate) struct Plan {
@@ -318,21 +338,7 @@ impl crate::App {
             match &mut lr.plan {
                 None => {
                     ui.show_label(tr("Where the catalog's folders are now (empty: left out):"));
-                    egui::Grid::new("lightroom roots").show(ui, |ui| {
-                        let roots = lr.catalog.roots.iter().zip(&mut lr.root_folders_now);
-                        for (((_, was), now), is_there) in roots.zip(&there) {
-                            ui.show_label(escaped_name(was));
-                            // A size of its own: in the grid the field would be as narrow as
-                            // its text.
-                            let height = ui.spacing().interact_size.y;
-                            let field =
-                                ui.add_sized([360.0, height], egui::TextEdit::singleline(now));
-                            // The screenshots click the field by the folder it stands for.
-                            crate::support::test_hooks::noted(&field, was);
-                            ui.show_label(ShownText::untranslated(["", "✓"][*is_there as usize]));
-                            ui.end_row();
-                        }
-                    });
+                    lr.root_folders_grid(ui, &there);
                     ui.show_weak(tr(
                         "Collections are added to Glimt's, keywords to the keyword tree and \
                          stars to the marks. Smart collections are left out.",

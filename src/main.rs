@@ -105,9 +105,6 @@ struct App {
     /// The image area. It keeps the keyboard focus for a screen reader, because a widget with
     /// the focus would take the keys from the shortcuts.
     image_area_id: Option<egui::Id>,
-    /// Whether the focus was last moved by Tab rather than by the mouse. Its ring shows only
-    /// then, as in GNOME.
-    is_focus_from_keys: bool,
     /// The slideshow. It knows whether it runs, its order, and the pane it changes next.
     slideshow: crate::viewer::slideshow::Slideshow,
     /// The window. It holds the remembered window state, the kiosk, the projector, the screen
@@ -269,7 +266,6 @@ impl App {
             is_comparing: false,
             last_image_area: None,
             image_area_id: None,
-            is_focus_from_keys: false,
             slideshow: crate::viewer::slideshow::Slideshow::new(start.slideshow),
             window: crate::ui::window::Window::new(start.kiosk),
             info_panel: crate::ui::info_panel::InfoPanel::new(ctx, read.keyword_tree, &awaited),

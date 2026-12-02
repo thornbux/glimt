@@ -72,7 +72,7 @@ disallowed-methods = [
     { path = "std::process::Child::wait", reason = "external::output_of or a Watchdog: never wait for good" },
     { path = "std::process::Child::wait_with_output", reason = "external::output_of or a Watchdog: never wait for good" },
     # The egui entries, from egui::Ui::button to egui::widgets::reset_button_with, are every
-    # public function of egui, epaint and eframe 0.37.0 (Cargo.lock) that puts text the caller
+    # public function of egui, epaint and eframe 0.38.0 (Cargo.lock) that puts text the caller
     # gives on the screen or to a screen reader, listed from their source. That is each `pub fn`
     # with a parameter of `impl Into<WidgetText>`, `Into<RichText>`, `IntoAtoms`, `Into<Atom>`,
     # `impl ToString`, `Into<String>`, `String` or `&str`, or a closure that returns a `String`,
