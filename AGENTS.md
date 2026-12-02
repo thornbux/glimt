@@ -358,6 +358,7 @@ holds only its `mod` lines, and a new module goes into the folder of what it doe
 | `examples/tools/` | Tools: desktop files and their scripts, and `test-model.py`, a stand-in model |
 | `flatpak/` | The Flatpak manifest, and `cargo-sources.json`, the crates it builds from offline |
 | `tools/check.sh` | Runs the checks before a commit in Docker |
+| `tools/agents-trace.sh` | Checks that a rewrite of the rules lost no name: each name of the old AGENTS.md is in the new rules' files |
 | `tools/mutants.sh` | Runs cargo-mutants in Docker on the code that decides about the user's files, or on the files named |
 | `tools/sbom.py` | Writes `sbom.cdx.json` and `THIRD-PARTY-LICENSES.txt` |
 | `tools/flatpak-sources.py` | Writes `flatpak/cargo-sources.json` from `Cargo.lock` |
