@@ -90,9 +90,12 @@ pub(crate) enum CollectionAddedTo {
 pub(crate) struct EntriesFreeToChange {
     paths: Vec<PathBuf>,
     /// The photos of an add, held back until the add has written them and drops this
-    /// (`Waits::ForTheirNames`), so that a Move, Rename Many or delete of them waits. An entry
-    /// written after their names had followed would name another photo or none. A take-out holds
-    /// none, as it goes to the writer of the user's folders behind every follow sent before it.
+    /// (`Waits::ForTheirNames`), so that every other file operation on them is refused
+    /// meanwhile: a Move, Copy, delete, rename or Rename Many, an Undo, a folder renamed or
+    /// trashed above them. A mark, a star, a keyword or comment edit and another add do not wait
+    /// for it. An entry written after their names had followed would name another photo or none.
+    /// A take-out holds none, as it goes to the writer of the user's folders behind every follow
+    /// sent before it.
     _held_while_added: Option<HeldBackFiles>,
 }
 
@@ -442,10 +445,12 @@ impl crate::App {
     /// files, and a home folder on a share may be slow to write. A new collection's name is
     /// looked up there too, and why there can be none of that name is told. A file whose name
     /// has a line break is left out with a notice, because the collection keeps a name on a
-    /// line. The files are held back while the add runs, so that a Rename Many, Move or delete of
-    /// them waits: an entry written after their names have followed would name another photo.
-    /// The add waits only for what moves their names (`Waits::ForTheirNames`), not for a Copy, a
-    /// sidecar write or a list being read.
+    /// line. The files are held back while the add runs, so that every other file operation on
+    /// them is refused meanwhile (`EntriesFreeToChange`): an entry written after their names
+    /// have followed would name another photo. The add itself is refused only by a job log of
+    /// them and by a running Move, delete, rename, Rename Many or Undo of a rename of them
+    /// (`Waits::ForTheirNames`), not by a Copy, a sidecar write, another add or a list being
+    /// read, nor by the Undo of a Move or a folder renamed or trashed (`are_their_names_free`).
     pub(crate) fn add_to_collection(
         &mut self,
         ctx: &egui::Context,

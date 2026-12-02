@@ -404,9 +404,11 @@ pub(crate) enum Waits {
     /// Work that changes the files waits so.
     ForAnyWork,
     /// Only for what can take their names away or give them to other files: a job log or a
-    /// plan of Rename Many that holds them (`are_free_of_jobs_cut_short`), or a running job that
-    /// moves, renames or deletes them (`JobWrites::TheFiles`). An add to a collection waits so,
-    /// as it names the files and changes none of them.
+    /// plan of Rename Many that holds them (`are_free_of_jobs_cut_short`), or a running job of
+    /// `JobWrites::TheFiles` that holds them: a Move, a delete, a rename (F2 or Rename Many) or
+    /// the Undo of a rename. An add to a collection waits so, as it names the files and changes
+    /// none of them. The Undo of a Move, Rename Folder and Move Folder to Trash run as work that
+    /// is not a job, so they do not refuse it (`are_their_names_free` says why).
     ForTheirNames,
 }
 
@@ -1207,9 +1209,15 @@ impl crate::App {
     }
 
     /// Returns whether no job log holds a file of `paths` back (`are_free_of_jobs_cut_short`),
-    /// and no running job that moves, renames or deletes files (`JobWrites::TheFiles`) changes
-    /// one of them, a folder above one or a file inside one. Otherwise it shows a notice. This is
-    /// what `Waits::ForTheirNames` waits for.
+    /// and no running job of `JobWrites::TheFiles` (a Move, a delete, a rename by F2 or Rename
+    /// Many, or the Undo of a rename) holds one of them, a folder above one or a file inside one.
+    /// Otherwise it shows a notice. This is what `Waits::ForTheirNames` waits for.
+    ///
+    /// shortcut: the Undo of a Move, Rename Folder and Move Folder to Trash hold their files
+    /// through `HeldBackFiles`, not a job, so an add started while one runs is taken, as in
+    /// 0.114. At worst its entry names a file that is gone, and none of them can put an entry on
+    /// another photo, as none swaps names; give their holds a kind, as `JobWrites` gives jobs one,
+    /// when a user meets such an entry or one of them comes to swap names.
     fn are_their_names_free(&mut self, paths: &[PathBuf]) -> bool {
         if !self.are_free_of_jobs_cut_short(paths) {
             return false;
