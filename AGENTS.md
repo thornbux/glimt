@@ -719,9 +719,11 @@ arm becomes a method.
     `still_the_one_picked` just before it acts. Each act takes the name it changes as the
     `file_io::Checked` that look returns, or that a maker naming its reason makes from a token
     that only the module of that reason makes (`Checked::sidecar_found` from
-    `xmp::FoundSidecar`, `step_of_a_plan` from `journal::PlanStep`, `in_the_trash` from
-    `trash::InTheTrash`, `put_aside` from the `file_io::PutAside` of `put_aside`, `noted_aside`
-    from `journal::NotedAside`, `old_marks_file` from `marks::OldMarksFile`), or that file_io
+    `xmp::FoundSidecar`, which xmp makes for a sidecar it finds beside its photo, or by name for
+    a photo given as the `Checked` of its look, `step_of_a_plan` from `journal::PlanStep`,
+    `in_the_trash` from `trash::InTheTrash`, `put_aside` from the `file_io::PutAside` of
+    `put_aside`, `noted_aside` from `journal::NotedAside`, `old_marks_file` from
+    `marks::OldMarksFile`), or that file_io
     hands its caller for a name it made itself (`write_beside`'s temporary name).
     A file is deleted for good only with `file_io::remove_checked`. A name picked to save at
     carries the fingerprint of the file there, and is written with

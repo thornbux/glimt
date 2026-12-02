@@ -1463,9 +1463,11 @@ pub(crate) fn sidecars_moving_with(
 }
 
 /// Returns the sidecar of Glimt's of `photo` by its name, found at the act, whether or not a
-/// file is there: Save As sets aside the sidecar of the file it replaces, when there is one.
-pub(crate) fn sidecar_found(photo: &Path) -> FoundSidecar {
-    FoundSidecar(sidecar(photo))
+/// file is there: Save As sets aside the sidecar of the file it replaces, when there is one. It
+/// takes the photo as the `Checked` of the look right before, that it is still the file read or
+/// asked about, so that no module names a sidecar found of a path no look was made at.
+pub(crate) fn sidecar_found(photo: &crate::files::file_io::Checked<'_>) -> FoundSidecar {
+    FoundSidecar(sidecar(photo.path()))
 }
 
 /// Returns each sidecar of `paths` that is there, Glimt's own and Adobe's, for a delete. Each

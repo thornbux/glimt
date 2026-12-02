@@ -3523,7 +3523,7 @@ pub(crate) fn replace_what_was_read(
     write: impl FnOnce(&mut std::fs::File) -> std::io::Result<()>,
 ) -> std::io::Result<()> {
     match read {
-        Some(read) => replace_what_was_read_with(path, read, write, || Ok(nothing_to_undo)),
+        Some(read) => replace_what_was_read_with(path, read, write, |_| Ok(nothing_to_undo)),
         None => write_beside(Readers::AsUsual, &tmp_path(path), path, write, |tmp| {
             let renamed = rename_never_over(tmp, path).map_err(StepError::into_io_error);
             renamed.map(|renamed| renamed.stands_alone(StandsAlone::SyncedByWriteBeside))
@@ -3534,19 +3534,19 @@ pub(crate) fn replace_what_was_read(
 /// Writes the file named `path` with the contents written by `write`, as `replace_what_was_read`
 /// does, when it is still the file whose fingerprint `read` was taken before it was read or
 /// asked about. The look is made first in the step before the rename, after the new file is
-/// written whole, and `before` runs right after it, as in `replace_name_with`. Save As sets the
-/// replaced file's sidecar aside there, so a write that fails (a full disk) leaves the file and
-/// its sidecar as they were, a sidecar that cannot be set aside leaves the file, and another
-/// file put at the name since the dialog asked is left alone.
+/// written whole, and `before` runs right after it, as in `replace_name_with`, given the
+/// `Checked` of that look. Save As sets the replaced file's sidecar aside there, so a write that
+/// fails (a full disk) leaves the file and its sidecar as they were, a sidecar that cannot be set
+/// aside leaves the file, and another file put at the name since the dialog asked is left alone.
 pub(crate) fn replace_what_was_read_with<Undo: FnOnce(RenameFailed) -> std::io::Result<()>>(
     path: &Path,
     read: FileFingerprint,
     write: impl FnOnce(&mut std::fs::File) -> std::io::Result<()>,
-    before: impl FnOnce() -> std::io::Result<Undo>,
+    before: impl FnOnce(&Checked<'_>) -> std::io::Result<Undo>,
 ) -> std::io::Result<()> {
     replace_name_with(path, write, || {
-        is_still_the_file(path, KnownAs::fingerprint(read))?;
-        before()
+        let still_the_file = is_still_the_file(path, KnownAs::fingerprint(read))?;
+        before(&still_the_file)
     })
 }
 
