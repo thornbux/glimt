@@ -364,7 +364,7 @@ holds only its `mod` lines, and a new module goes into the folder of what it doe
 | `tools/pot.py` | Writes `po/glimt.pot` from `po/no_nb.po` |
 | `tools/flathub-manifest.py` | Writes the Flathub repository's manifest for a release tag |
 | `tools/release-tests/` | `run.sh` builds this and the last release in Docker; `tests.sh` checks them under Xvfb |
-| `tools/screenshots/` | `run.sh` makes `docs/screenshots/` of generated pictures |
+| `tools/screenshots/` | `run.sh` makes `docs/screenshots/` of generated pictures, and `pictures.sh FOLDER` makes those pictures in a new or empty folder, for a test or a screenshot that needs them |
 
 ### Within a file
 
