@@ -1468,8 +1468,8 @@ mod tests {
 
     /// When gio fails, each file is judged by its own name, as gio goes on with the others. One
     /// that went is no failure and keeps its Undo, one still there on a local disk surely stayed
-    /// and is told first, and one on a share may have gone. Before, all of them counted as files
-    /// that may have gone.
+    /// and is told first, and one on a share, or one whose look fails, may have gone. Before, all
+    /// of them counted as files that may have gone.
     /// Risk: after gio fails, the files that went lose their Undo.
     #[test]
     fn a_failed_program_leaves_each_file_judged_by_its_own_name() {
@@ -1479,17 +1479,21 @@ mod tests {
         let went = dir.join("went.png");
         let stayed = dir.join("stayed.png");
         let shared = dir.join("share/shared.png");
+        let unseen = dir.join("unseen.png");
         std::fs::write(&stayed, "x").unwrap();
         std::fs::write(&shared, "x").unwrap();
+        std::fs::write(&unseen, "x").unwrap();
         let share = crate::support::test_support::SimulatedShare::over(&dir);
         share.mounts_nfs_at(&dir.join("share"));
-        let paths = [went.clone(), shared.clone(), stayed.clone()];
+        share.fails(&unseen, libc::EACCES);
+        let paths = [went.clone(), shared.clone(), stayed.clone(), unseen.clone()];
         let left = super::left_by_a_program(&paths, "gio: Error trashing file");
         drop(share);
         let names: Vec<_> = left.iter().map(|(p, _)| p.clone()).collect();
-        assert_eq!(names, [stayed, shared]);
+        assert_eq!(names, [stayed, shared, unseen]);
         assert!(!left[0].1.may_have_been_done());
         assert!(left[1].1.may_have_been_done());
+        assert!(left[2].1.may_have_been_done());
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

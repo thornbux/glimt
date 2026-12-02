@@ -2170,23 +2170,29 @@ fn sync_folder_or_its_file_system(folder: &Path, whole_file_system: bool) -> std
     FOLDERS_SYNCED.with_borrow_mut(|synced| synced.push(folder.to_owned()));
     #[cfg(test)]
     STEPS_AND_SYNCS.with_borrow_mut(|steps| steps.push(("synced", folder.to_owned())));
+    // In a test, the simulated share answers the sync before the disk, and its answer is judged
+    // below as the disk's is.
     #[cfg(test)]
-    simulated_share_before(RawCall::SyncFolder, folder)?;
+    let shared = simulated_share_before(RawCall::SyncFolder, folder);
+    #[cfg(not(test))]
+    let shared = Ok(());
     #[allow(clippy::disallowed_methods)] // a folder, opened only to sync it
-    let synced = std::fs::File::open(folder).and_then(|f| match whole_file_system {
-        false => f.sync_all(),
-        true => {
-            use std::os::fd::AsRawFd;
-            #[allow(unsafe_code)]
-            // SAFETY: `f` keeps the descriptor open for the call, and syncfs only reads it.
-            // The standard library has no syncfs.
-            let r = unsafe { libc::syncfs(f.as_raw_fd()) };
-            match r {
-                0 => Ok(()),
-                _ => Err(std::io::Error::last_os_error()),
+    let synced = shared
+        .and_then(|()| std::fs::File::open(folder))
+        .and_then(|f| match whole_file_system {
+            false => f.sync_all(),
+            true => {
+                use std::os::fd::AsRawFd;
+                #[allow(unsafe_code)]
+                // SAFETY: `f` keeps the descriptor open for the call, and syncfs only reads it.
+                // The standard library has no syncfs.
+                let r = unsafe { libc::syncfs(f.as_raw_fd()) };
+                match r {
+                    0 => Ok(()),
+                    _ => Err(std::io::Error::last_os_error()),
+                }
             }
-        }
-    });
+        });
     match synced {
         Err(e)
             if matches!(
@@ -5811,7 +5817,8 @@ mod tests {
     /// A new file and a file replaced are on disk with their names when the call returns: the
     /// folder that holds each is synced. A copy is not, as nothing counts on its name. A move to
     /// another disk syncs the copy's folder before it unlinks the source, which a test cannot
-    /// reach on one file system.
+    /// reach on one file system. A rename that later steps count on is synced with the folder
+    /// of its new name, and a name without a folder with the current folder.
     #[test]
     fn names_given_are_synced_with_their_folder() {
         let dir = std::env::temp_dir().join(format!("glimt-test-synced-{}", std::process::id()));
@@ -5829,6 +5836,72 @@ mod tests {
         assert!(copied.is_empty());
         let replaced = synced(&|| super::replace_name(&dir.join("a.jpg"), "b").unwrap());
         assert_eq!(replaced, [dir.as_path()]);
+        let moved = synced(&|| {
+            let (a, b) = (dir.join("a.jpg"), dir.join("to/b.jpg"));
+            let renamed = super::move_never_over(super::Checked::in_a_test(&a), &b).unwrap();
+            renamed.sync_folder_of(&b).unwrap();
+        });
+        assert_eq!(moved, [dir.join("to")]);
+        let in_no_folder =
+            synced(&|| super::sync_folder_of(std::path::Path::new("a.jpg")).unwrap());
+        assert_eq!(in_no_folder, [std::path::Path::new(".")]);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// A folder sync that the disk says failed (EIO, a full disk) is an error to tell, and one
+    /// that the file system cannot do at all, as some shares answer, is passed over, as nothing
+    /// more can be done there.
+    #[test]
+    fn a_failed_folder_sync_is_told_and_one_not_possible_is_passed_over() {
+        let dir =
+            std::env::temp_dir().join(format!("glimt-test-sync-failed-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        for (errno, is_told) in [
+            (libc::EIO, true),
+            (libc::ENOSPC, true),
+            (libc::EINVAL, false),
+        ] {
+            let share = crate::support::test_support::SimulatedShare::over(&dir);
+            share.sync_fails(&dir, errno);
+            let synced = super::sync_folder(&dir);
+            drop(share);
+            assert_eq!(synced.is_err(), is_told, "{errno}");
+        }
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// A file system without a rename in one step that never replaces a file answers EINVAL,
+    /// ENOSYS or EOPNOTSUPP, which the rename takes for "unsupported", so that it goes on with a
+    /// link and an unlink. A folder renamed into itself answers EINVAL on any file system.
+    #[test]
+    fn a_rename_the_file_system_cannot_do_in_one_step_is_unsupported() {
+        let dir =
+            std::env::temp_dir().join(format!("glimt-test-no-one-step-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let e = super::rename_noreplace(&dir, &dir.join("inside")).unwrap_err();
+        assert_eq!(e.kind(), std::io::ErrorKind::Unsupported, "{e}");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// The look before a move to another disk unlinks its source tells a source gone meanwhile
+    /// in words of its own, and passes a failed look on as it is, so that a share that dropped
+    /// for a moment is not told as a file that went.
+    #[test]
+    fn a_source_gone_meanwhile_is_told_apart_from_a_failed_look() {
+        let dir =
+            std::env::temp_dir().join(format!("glimt-test-source-gone-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let a = dir.join("a.png");
+        std::fs::write(&a, "a").unwrap();
+        let at_open = super::fingerprint(&a).unwrap();
+        let share = crate::support::test_support::SimulatedShare::over(&dir);
+        share.fails(&a, libc::EIO);
+        let failed = super::is_still_the_file_copied(&a, at_open).unwrap_err();
+        drop(share);
+        assert_eq!(failed.raw_os_error(), Some(libc::EIO), "{failed}");
+        std::fs::remove_file(&a).unwrap();
+        let gone = super::is_still_the_file_copied(&a, at_open).unwrap_err();
+        assert_eq!(gone.to_string(), super::gone_meanwhile().to_string());
         std::fs::remove_dir_all(dir).unwrap();
     }
 
