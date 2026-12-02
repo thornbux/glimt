@@ -1655,6 +1655,11 @@ const ALLOWED_RAW_CALLS: &[(&str, &str, &str)] = &[
     ),
     (
         "ui/menus.rs",
+        "show_parts",
+        "The one place a label of parts is drawn.",
+    ),
+    (
+        "ui/menus.rs",
         "tip",
         "The one place a tooltip of text is drawn.",
     ),

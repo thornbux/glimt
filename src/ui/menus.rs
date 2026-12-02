@@ -93,9 +93,21 @@ impl OpenWith {
     }
 }
 
+/// A part of a label of parts (`DrawShown::show_parts`): a shown text in its own format, such
+/// as a key's name drawn as a key cap among plain text.
+pub(crate) struct ShownPart {
+    pub(crate) text: ShownText,
+    pub(crate) format: egui::TextFormat,
+    /// Where the rows start that the part's paragraph wraps onto, in points from the left: the
+    /// hanging indent of a list's item, whose wrapped rows start under its text, not under its
+    /// dash. The part that starts a paragraph sets it for the whole paragraph.
+    pub(crate) wrap_indent: f32,
+}
+
 /// The ways a shown text is drawn other than a button: a label, a weak, strong or heading label,
-/// a tooltip, a combo box's text, a field's hint, a slider's text, a part of a laid out text, a
-/// text painted by hand, a window's title, a collapsing header and what a screen reader says.
+/// a label of parts in their own formats, a tooltip, a combo box's text, a field's hint, a
+/// slider's text, a part of a laid out text, a text painted by hand, a window's title, a
+/// collapsing header and what a screen reader says.
 /// Each takes a `ShownText`, so a raw name or a `String` cannot be drawn, and `clippy.toml`
 /// refuses the egui call each of them makes. egui's `From<String>` and `From<&str>` for
 /// `RichText` and `WidgetText` stay open, as an impl's method has no path that clippy can
@@ -117,6 +129,9 @@ pub(crate) trait DrawShown {
         text: impl AsRef<ShownText>,
         style: impl FnOnce(egui::RichText) -> egui::RichText,
     ) -> egui::Response;
+    /// Draws `parts` one after the other as one label, which wraps at the width there is and
+    /// is read whole to a screen reader.
+    fn show_parts(&mut self, parts: &[ShownPart]) -> egui::Response;
 }
 
 impl DrawShown for egui::Ui {
@@ -143,6 +158,17 @@ impl DrawShown for egui::Ui {
     ) -> egui::Response {
         #[allow(clippy::disallowed_methods)] // The one place a label of a styled text is drawn.
         self.add(egui::Label::new(style(rich(text))))
+    }
+    fn show_parts(&mut self, parts: &[ShownPart]) -> egui::Response {
+        let mut job = egui::text::LayoutJob::default();
+        for part in parts {
+            job.append_shown(&part.text, 0.0, part.format.clone());
+            if let Some(section) = job.sections.last_mut() {
+                section.wrap_indent = part.wrap_indent;
+            }
+        }
+        #[allow(clippy::disallowed_methods)] // The one place a label of parts is drawn.
+        self.label(job)
     }
 }
 
@@ -768,7 +794,13 @@ impl crate::App {
         };
         let text = with_icon(ui, icon, label);
         #[allow(clippy::disallowed_methods)] // menu_button notes it by the action's label.
-        menu_button(ui, chosen, egui::Button::new(text), Action::Slideshow);
+        menu_button(
+            ui,
+            chosen,
+            egui::Button::new(text),
+            Action::Slideshow,
+            false,
+        );
         menu_toggle(
             ui,
             chosen,
@@ -1279,7 +1311,7 @@ pub(crate) fn window<'open>(title: impl AsRef<ShownText>) -> egui::Window<'open>
 }
 
 /// Returns a header of `text` that opens and closes what is under it.
-pub(crate) fn collapsing(text: impl AsRef<ShownText>) -> egui::CollapsingHeader {
+pub(crate) fn collapsing(text: impl AsRef<ShownText>) -> egui::CollapsingHeader<'static> {
     #[allow(clippy::disallowed_methods)] // The one place a collapsing header is made.
     egui::CollapsingHeader::new(text.as_ref().as_str())
 }
@@ -1470,7 +1502,7 @@ pub(crate) fn with_icon(
 pub(crate) fn menu_item(ui: &mut egui::Ui, chosen: &mut Option<Action>, action: Action) {
     let text = with_icon(ui, action.icon(), action.label());
     #[allow(clippy::disallowed_methods)] // menu_button notes it by the action's label.
-    menu_button(ui, chosen, egui::Button::new(text), action);
+    menu_button(ui, chosen, egui::Button::new(text), action, false);
 }
 
 /// A menu entry with a check mark when `on`.
@@ -1487,22 +1519,36 @@ pub(crate) fn menu_toggle(
     }
     #[allow(clippy::disallowed_methods)] // menu_button notes it by the action's label.
     let button = egui::Button::selectable(on, text);
-    menu_button(ui, chosen, button, action);
+    menu_button(ui, chosen, button, action, on);
 }
 
+/// Draws a menu entry of `button` with the action's keys after it, and sets `chosen` when it is
+/// clicked. `on` tells whether the entry is a row that is on.
 pub(crate) fn menu_button(
     ui: &mut egui::Ui,
     chosen: &mut Option<Action>,
     mut button: egui::Button,
     action: Action,
+    on: bool,
 ) {
     if let Some(text) = shortcut_text(ui.ctx(), action) {
+        let keys = rich(text).color(keys_colour(ui.visuals(), on));
         #[allow(clippy::disallowed_methods)] // The one place a shortcut's keys are drawn.
-        let with_keys = button.shortcut_text(text);
+        let with_keys = button.shortcut_text(keys);
         button = with_keys;
     }
     if noted(&ui.add(button), &action.label()).clicked() {
         *chosen = Some(action);
+    }
+}
+
+/// Returns the colour of a menu row's keys: the dim text's colour, or the row's own text colour
+/// when the row is on. A row that is on is drawn in the accent colour, on which no dim grey can
+/// be read, so its keys follow its label, as its icon does.
+fn keys_colour(visuals: &egui::Visuals, on: bool) -> egui::Color32 {
+    match on {
+        true => visuals.selection.stroke.color,
+        false => visuals.weak_text_color(),
     }
 }
 
@@ -1563,6 +1609,32 @@ mod tests {
             std::thread::sleep(std::time::Duration::from_millis(1));
         }
         panic!("no answer for {key}");
+    }
+
+    /// The keys of a menu row that is on stand out from the accent as much as the row's label,
+    /// and those of any other row are in the dim text's colour, in every built-in theme on a
+    /// dark and on a light desktop.
+    /// Risk: the keys of a row that is on, such as Show Info Panel's Ctrl+K, drawn in the dim
+    /// grey on the accent, where they stood out by 1.04 in Dark.
+    #[test]
+    fn a_menu_rows_keys_show_on_the_accent() {
+        use crate::ui::file_list::contrast;
+        use crate::ui::theme::{BUILT_IN, apply, built_in_theme};
+        for (name, _) in BUILT_IN {
+            for desktop_dark in [true, false] {
+                let ctx = egui::Context::default();
+                apply(&ctx, &built_in_theme(name), Some(desktop_dark), None);
+                let visuals = ctx.global_style().visuals.clone();
+                let accent = visuals.selection.bg_fill;
+                let label = contrast(visuals.selection.stroke.color, accent);
+                let keys = contrast(keys_colour(&visuals, true), accent);
+                assert!(
+                    keys >= label,
+                    "{name}, dark desktop {desktop_dark}: keys {keys}, label {label}"
+                );
+                assert_eq!(keys_colour(&visuals, false), visuals.weak_text_color());
+            }
+        }
     }
 
     #[test]

@@ -242,6 +242,23 @@ fn draw_in_child_outside_budget(
     limit: std::time::Duration,
     fonts: &'static [u8],
 ) -> Result<(image::DynamicImage, Option<[usize; 2]>), DecodeError> {
+    let (out, errors, ended) = run_drawing_child(path, max, limit, fonts)?;
+    let out = out.ok_or(DecodeError::new(
+        DecodeFailure::TooLarge,
+        ShownText::untranslated("SVG too large"),
+    ))?;
+    read_child_answer(out, &errors, ended)
+}
+
+/// Starts a drawing child as `draw_in_child_outside_budget` does, and waits for it. Returns
+/// what it wrote on its output, `None` when that was more than the largest picture, what it
+/// wrote on its errors, and how it ended, or the error when it could not be started.
+fn run_drawing_child(
+    path: &Path,
+    max: Option<[u32; 2]>,
+    limit: std::time::Duration,
+    fonts: &'static [u8],
+) -> Result<(Option<Vec<u8>>, String, Ended), DecodeError> {
     use std::io::Write;
     let picture = largest_picture(max);
     let mut command = crate::files::external::stoppable_command("/proc/self/exe");
@@ -261,13 +278,12 @@ fn draw_in_child_outside_budget(
             move || input.write_all(fonts),
         );
     }
-    let (out, errors, ended) =
-        crate::files::external::counted_output_of(&mut child, picture + 4096, limit, |_| true);
-    let out = out.ok_or(DecodeError::new(
-        DecodeFailure::TooLarge,
-        ShownText::untranslated("SVG too large"),
-    ))?;
-    read_child_answer(out, &errors, ended)
+    Ok(crate::files::external::counted_output_of(
+        &mut child,
+        picture + 4096,
+        limit,
+        |_| true,
+    ))
 }
 
 /// Returns the system's fonts as `font_list` writes them, read once for every drawing child.
@@ -704,14 +720,25 @@ mod tests {
             );
         }
         // The child's own limit of processor time ends it too, when its parent would wait
-        // longer, as it would not wait at all once it is gone.
-        let started = Instant::now();
+        // longer, as it would not wait at all once it is gone. That limit writes its mark on
+        // the child's errors, and the parent's watchdog does not end the child. The parent's
+        // limit only stops a hang: a loaded machine that gives the child a small share of the
+        // processor makes the child take longer, but nowhere near ten minutes. Before, the test
+        // told the two limits apart by the time taken, which a loaded machine stretched past it.
         let file = dir.join("repeated.svg");
-        let why = super::draw_in_child(&file, Some([1920, 1080]), Duration::from_secs(120));
-        let why = why.unwrap_err();
+        let fonts = super::system_font_list();
+        let hang = Duration::from_secs(600);
+        let ran = super::run_drawing_child(&file, Some([1920, 1080]), hang, fonts).unwrap();
+        let (out, errors, ended) = ran;
+        assert_ne!(
+            ended,
+            crate::files::external::Ended::TimedOut,
+            "the child's own limit of processor time did not end it in {hang:?}"
+        );
+        assert!(errors.contains(super::OUT_OF_TIME_MARK), "{errors}");
+        let why = super::read_child_answer(out.unwrap_or_default(), &errors, ended).unwrap_err();
         let timed_out = crate::images::decode::DecodeFailure::TimedOut;
         assert_eq!(why.why, timed_out, "{why}");
-        assert!(started.elapsed() < Duration::from_secs(60));
         // Red at a quarter of its strength, through two groups at half opacity.
         let few = svg("<g opacity=\"0.5\"><g opacity=\"0.5\">\
                        <rect width=\"100\" height=\"100\" fill=\"red\"/></g></g>");
@@ -1131,7 +1158,7 @@ mod tests {
                    <rect width=\"100000\" height=\"50000\" fill=\"red\"/></svg>";
         std::fs::write(&file, svg).unwrap();
         let (frames, orig, _) = crate::images::decode::decode(&file, [64, 64], true, 0).unwrap();
-        let [w, h] = frames[0].0.size;
+        let [w, h] = frames[0].0.resolution();
         assert!(w <= 64 && h <= 33, "{w}×{h}");
         assert!(orig[0] >= 8192 && orig[1] >= 4096, "{orig:?}");
         let (img, _) = super::load(&file, Some([8, 8])).unwrap();

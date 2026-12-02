@@ -970,8 +970,8 @@ impl crate::App {
             Some(Some(tex)) => {
                 // Fit the box, but never enlarge a small image. One the cache cut down to its
                 // size (256 pixels) does fill a box larger on a scaled screen.
-                let px = tex.size_vec2() / ui.ctx().pixels_per_point();
-                let cut = tex.size().into_iter().max() >= Some(256);
+                let px = tex.resolution_vec2() / ui.ctx().pixels_per_point();
+                let cut = tex.resolution().into_iter().max() >= Some(256);
                 // The thumbnail fits the frame given, because a narrow calendar day has less
                 // room than a list row.
                 let fit = (frame.width() / px.x).min(frame.height() / px.y);

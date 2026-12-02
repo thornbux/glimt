@@ -5,6 +5,45 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed
+
+- egui and eframe 0.38 (from 0.37). The font stack is one again: egui shapes text with the same
+  harfrust, skrifa and read-fonts as resvg, so three crates fewer go into the build with SVG. The
+  manual's tables of options and commands show them in a box with rounded corners, a single-line
+  text field shows its text centred in the field and on whole pixels, and the hover highlight of
+  the panels' resize lines and of the scroll bars fades in.
+- The keyboard focus ring shows on every widget that the keyboard or a screen reader gave the
+  focus, not only once Tab had moved it there: also on a menu's entry reached with the arrow keys
+  after the menu was opened with the mouse, and where a screen reader such as Orca put the focus.
+  A press of the mouse still takes the focus and the ring away; text fields show their own focus,
+  and the image area none.
+- The Help Manual's lists wrap under their text, not back under the dash, and the keys in the
+  manual and in Help → Keyboard Shortcuts are drawn as key caps. The text is selected, copied
+  and read by a screen reader as before.
+- The info panel's rows, the print and Save As dialogs' settings and the Lightroom import's
+  folders are striped row by row, as the window of every EXIF field, the Help windows' tables and
+  Preferences' keys already were. The login dialog's fields are not.
+
+### Fixed
+
+- On Wayland, a text field with the keyboard focus (the folder field, the search, Preferences,
+  the info panel's keywords and comment, a rename) no longer makes the window draw itself again at
+  the screen's refresh rate for as long as the field has the focus (egui 0.38).
+- Moving the window no longer draws it again (egui 0.38). Its place is still remembered for the
+  next start, as every way to close the window draws a frame first.
+- A second right-click on a file or folder in the list, or on a keyword of the info panel's tree,
+  while its menu is open opens the menu again at the pointer; before, it closed the menu
+  (egui 0.38).
+- Dim text is readable in every theme. The info panel's field names, the dialogs' and
+  Preferences' notes, the hints in text fields and the keys and icons in the menus keep a contrast
+  of at least 4.5:1 (WCAG AA) on the panel, a window, a striped row, a text field, a menu row
+  under the pointer and the calendar's days, and still read as dimmer than the text; before, they
+  had about 2.5:1 to 2.9:1 in the Dark, Light and Desktop themes. A theme of the user's gets the
+  same, unless its own text is fainter than that. To leave room for it, the text of the Dark
+  theme, and of the Desktop theme on a dark desktop, is a brighter grey. The keys of a menu row
+  that is on, such as Show Info Panel's Ctrl+K while the panel shows, are in the row's own colour,
+  as its icon is, where the dim grey could hardly be seen on the accent.
+
 ## [0.114.0] - 2026-12-02
 
 ### Changed

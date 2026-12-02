@@ -1824,4 +1824,271 @@ mod tests {
         assert!(log.take_failure().is_none(), "told once");
         std::fs::remove_dir_all(dir).unwrap();
     }
+
+    /// The case of a Move, a Copy or the Undo of a Move (`job`) of photos with their sidecars
+    /// between the folders `from` and `to` in `dir`, on `disk`: a JPEG with its sidecar, a RAW
+    /// file with its own sidecar and Adobe's beside a JPEG of its name stem that stays, and a
+    /// photo whose name another file has taken where it goes. The Undo of a Move starts where
+    /// the Move put the photos.
+    fn photos_moved(
+        dir: &std::path::Path,
+        job: crate::support::test_support::CaseJob,
+        disk: crate::support::test_support::CaseDisk,
+    ) -> crate::support::test_support::Case {
+        use crate::support::test_support::{Case, CaseFile, CaseFileIs, CaseJob, CaseTo};
+        let (from, to) = (dir.join("from"), dir.join("to"));
+        // An Undo takes the photos back from where the Move put them.
+        let (there, back) = match job {
+            CaseJob::UndoOfAMove => (&to, &from),
+            _ => (&from, &to),
+        };
+        let (a, raw, taken) = (
+            there.join("a.jpg"),
+            there.join("IMG_1.CR2"),
+            there.join("c.jpg"),
+        );
+        let file = |path: PathBuf, is, marks| CaseFile { path, is, marks };
+        let sidecar = |path: PathBuf, of: &PathBuf, marks| {
+            file(path, CaseFileIs::Sidecar(vec![of.clone()]), marks)
+        };
+        let files = vec![
+            file(a.clone(), CaseFileIs::Photo, (1, 1)),
+            sidecar(there.join("a.jpg.xmp"), &a, (0, 0)),
+            file(raw.clone(), CaseFileIs::Photo, (2, 2)),
+            sidecar(there.join("IMG_1.CR2.xmp"), &raw, (0, 0)),
+            sidecar(there.join("IMG_1.XMP"), &raw, (0, 0)),
+            file(there.join("IMG_1.JPG"), CaseFileIs::Photo, (4, 3)),
+            file(taken.clone(), CaseFileIs::Photo, (8, 4)),
+            file(back.join("c.jpg"), CaseFileIs::Other, (16, 5)),
+        ];
+        let picked = vec![a, raw, taken];
+        let to = match job {
+            CaseJob::UndoOfAMove => CaseTo::Names(
+                picked
+                    .iter()
+                    .map(|p| back.join(p.file_name().unwrap()))
+                    .collect(),
+            ),
+            _ => CaseTo::Folder(back.clone()),
+        };
+        Case {
+            dir: dir.to_path_buf(),
+            files,
+            picked,
+            to,
+            job,
+            disk,
+        }
+    }
+
+    /// Does the job of `case`, a Move, a Copy or the Undo of a Move, as the window's job does,
+    /// with a log for a Move and its Undo.
+    fn transfer_job(case: &crate::support::test_support::Case) {
+        use crate::support::test_support::{CaseJob, CaseTo};
+        let log = (case.job != CaseJob::Copy).then(|| super::journal::start_move_log(&case.logs()));
+        let mut log = log.map(Result::unwrap);
+        match (&case.to, case.job) {
+            (CaseTo::Names(before), CaseJob::UndoOfAMove) => {
+                let fingerprint = |now| crate::files::file_io::fingerprint(now).unwrap();
+                let moved = (before.iter().zip(&case.picked))
+                    .map(|(before, now)| (before.clone(), now.clone(), fingerprint(now)))
+                    .collect();
+                let (_back, _left, _errors) = super::move_back(moved, log.as_mut());
+            }
+            (CaseTo::Folder(to), job) => {
+                let transfer = match job {
+                    CaseJob::Copy => super::Transfer::Copy,
+                    _ => super::Transfer::Move,
+                };
+                let writes = crate::files::file_ops::JobWrites::TheFiles;
+                let job = super::Job::new("Moving", case.picked.len(), writes, Vec::new());
+                let picked = crate::files::file_io::PickedFiles::new(case.picked.clone());
+                let (_, picked) = picked.wait_for_fingerprints();
+                let how = (transfer, log.as_mut());
+                let (_errors, _put) = super::put_files(&case.picked, (&picked, to), how, &job);
+            }
+            (to, job) => panic!("no transfer {job:?} to {to:?}"),
+        }
+    }
+
+    /// Does what the next start does with the logs of Moves that `case` left: the marks follow
+    /// the files that went, and each log goes once they have.
+    fn start_after_a_transfer(
+        case: &crate::support::test_support::Case,
+    ) -> crate::support::test_support::Started {
+        let mut went = Vec::new();
+        for (log, files) in super::journal::move_jobs_cut_short(&case.logs()) {
+            went.extend(files);
+            log.remove_once_followed();
+        }
+        // The log goes after the writes of the user's folders and then of Glimt's own files.
+        crate::files::file_io::wait_for_queued_writes();
+        crate::files::file_io::wait_for_queued_writes();
+        crate::support::test_support::Started {
+            followed: went,
+            ..Default::default()
+        }
+    }
+
+    /// Returns whether `stop` at the moment `at` of a Move's `moments` on `disk` is a power cut
+    /// that may keep a step of the Move while it loses the line of the Move's log about it,
+    /// which is not synced. That is one that keeps every change of names or those up to a
+    /// moment after the last sync, and one that keeps those up to the last sync when that sync
+    /// made a step lasting: after the end of the job, whose last sync of its folders made the
+    /// renames lasting, and at any moment on another disk, where each copy's folder is synced
+    /// before the file goes. The file's marks would stay at its old name (F2 of the kill
+    /// simulation in 0.115, which waits for the maintainer's fix).
+    fn keeps_a_rename_without_its_line(
+        stop: &crate::support::test_support::Stop,
+        (at, moments): (usize, usize),
+        disk: crate::support::test_support::CaseDisk,
+    ) -> bool {
+        use crate::support::test_support::{CaseDisk, KeptNames, Stop};
+        match stop {
+            Stop::PowerCut(KeptNames::All | KeptNames::UpToAMoment(_), _) => true,
+            Stop::PowerCut(KeptNames::UpToTheLastSync, _) => {
+                at > moments || disk == CaseDisk::AnotherDisk
+            }
+            Stop::PowerCut(KeptNames::SyncedInEachFolder, _) | Stop::Kill => false,
+        }
+    }
+
+    /// Returns the ways a Move and its Undo are stopped at the moment `at` of their `moments`:
+    /// each of `EVERY_STOP` but a power cut that may keep a rename without its line (F2,
+    /// `keeps_a_rename_without_its_line`).
+    fn stops_of_a_move(at: usize, moments: usize) -> Vec<crate::support::test_support::Stop> {
+        (crate::support::test_support::EVERY_STOP.into_iter())
+            .filter(|stop| {
+                // The fixed cases are on disks where a Move syncs no folder before its end.
+                let local = crate::support::test_support::CaseDisk::Local;
+                !keeps_a_rename_without_its_line(stop, (at, moments), local)
+            })
+            .collect()
+    }
+
+    /// Returns which job the case of `seed` of a property test does: a Move, a Copy or the Undo
+    /// of a Move.
+    fn transfer_of(seed: u64) -> crate::support::test_support::CaseJob {
+        use crate::support::test_support::CaseJob;
+        [CaseJob::Move, CaseJob::Copy, CaseJob::UndoOfAMove][(seed % 3) as usize]
+    }
+
+    /// Returns the moment that a property test picks for the case of `seed`, whose job passes
+    /// through `moments` moments, and how the job is stopped there: a kill, or a power cut that
+    /// leaves the bytes of the job's log that were synced and those after them up to a length it
+    /// picks, with the changes of names synced in each folder, up to the last sync, or up to a
+    /// moment it picks. A Move and its Undo leave out a power cut that may keep a rename without
+    /// its line (F2, `keeps_a_rename_without_its_line`).
+    fn random_stop_of_a_transfer(
+        seed: u64,
+        moments: usize,
+    ) -> Option<(usize, crate::support::test_support::Stop)> {
+        use crate::support::test_support::{Case, CaseJob, KeptBytes, KeptNames, Seeded, Stop};
+        // Other numbers than those that made the case.
+        let mut random = Seeded::new(seed.wrapping_mul(0x2545_f491_4f6c_dd1d));
+        let at = 1 + random.below(moments + 1);
+        let bytes = KeptBytes::UpToALength(random.number() as u64);
+        let names = [
+            KeptNames::SyncedInEachFolder,
+            KeptNames::UpToTheLastSync,
+            KeptNames::UpToAMoment(random.number() as u64),
+        ];
+        let stops =
+            std::iter::once(Stop::Kill).chain(names.map(|names| Stop::PowerCut(names, bytes)));
+        let stops: Vec<Stop> = (stops.filter(|stop| match transfer_of(seed) {
+            CaseJob::Copy => true,
+            job => {
+                let disk = Case::generated(std::path::Path::new(""), seed, job).disk;
+                !keeps_a_rename_without_its_line(stop, (at, moments), disk)
+            }
+        }))
+        .collect();
+        Some((at, stops[random.below(stops.len())]))
+    }
+
+    /// A Move of photos with their sidecars, killed, and cut off by a power cut, at each moment
+    /// of its job and after its end, on a disk that renames in one step and on one that renames
+    /// by a link and an unlink, and the next start.
+    /// Risk: a kill between two steps of a Move loses a photo or a sidecar, parts them, or
+    /// leaves a photo's marks at another name than its own once the next start has followed it.
+    #[test]
+    fn a_move_killed_at_any_moment_is_put_right_at_the_next_start() {
+        use crate::support::test_support::{CaseDisk, CaseJob, KilledJob};
+        let disks = [CaseDisk::Local, CaseDisk::NoRenameInOneStep];
+        let case = |dir: &std::path::Path, seed: u64| {
+            photos_moved(dir, CaseJob::Move, disks[seed as usize])
+        };
+        let killed = KilledJob {
+            name: "move",
+            case: &case,
+            job: &transfer_job,
+            start: &|case, _| start_after_a_transfer(case),
+        };
+        killed.at_every_moment(&[0, 1], &stops_of_a_move);
+    }
+
+    /// The Undo of a Move of photos with their sidecars, killed, and cut off by a power cut, at
+    /// each moment of its job and after its end, on a disk that renames in one step and on one
+    /// that renames by a link and an unlink, and the next start.
+    /// Risk: a kill between two steps of the Undo of a Move loses a photo or a sidecar, parts
+    /// them, or leaves a photo's marks at another name than its own after the next start.
+    #[test]
+    fn an_undo_of_a_move_killed_at_any_moment_is_put_right_at_the_next_start() {
+        use crate::support::test_support::{CaseDisk, CaseJob, KilledJob};
+        let disks = [CaseDisk::Local, CaseDisk::NoRenameInOneStep];
+        let case = |dir: &std::path::Path, seed: u64| {
+            photos_moved(dir, CaseJob::UndoOfAMove, disks[seed as usize])
+        };
+        let killed = KilledJob {
+            name: "undo-of-a-move",
+            case: &case,
+            job: &transfer_job,
+            start: &|case, _| start_after_a_transfer(case),
+        };
+        killed.at_every_moment(&[0, 1], &stops_of_a_move);
+    }
+
+    /// A Copy of photos with their sidecars, killed, and cut off by a power cut, at each moment
+    /// of its job and after its end.
+    /// It keeps no log, so the next start has nothing to do. A copy of a photo that the kill
+    /// left without the copy of its sidecar is not checked against (F3 of the kill simulation
+    /// in 0.115, which waits for the maintainer's decision).
+    /// Risk: a kill during a Copy changes or takes away a photo, a sidecar or its marks, or
+    /// leaves a part of a copy under a name of its own, or a copy of a sidecar without its photo.
+    #[test]
+    fn a_copy_killed_at_any_moment_leaves_the_photos_as_they_were() {
+        use crate::support::test_support::{CaseDisk, CaseJob, KilledJob};
+        let case = |dir: &std::path::Path, _| photos_moved(dir, CaseJob::Copy, CaseDisk::Local);
+        let killed = KilledJob {
+            name: "copy",
+            case: &case,
+            job: &transfer_job,
+            start: &|_, _| Default::default(),
+        };
+        let every_stop = |_, _| crate::support::test_support::EVERY_STOP.to_vec();
+        killed.at_every_moment(&[0], &every_stop);
+    }
+
+    /// Property: folders of photos made from a seed (`Case::generated`), with and without their
+    /// own sidecars, RAW files of one name stem or two with JPEGs beside them and Adobe's
+    /// sidecars, and other files at names they would take, Moved, Copied, or Moved back by an
+    /// Undo, on a disk that renames in one step, by a link and an unlink, or onto another disk.
+    /// Each job is killed, or cut off by a power cut, at a moment its seed picks, and then the
+    /// next start puts it right. A failure names its seed, which GLIMT_FUZZ=1 GLIMT_FUZZ_SEED=S
+    /// runs again alone.
+    /// Risk: a kill or a power cut between two steps of a Move, a Copy or an Undo of a Move, in a
+    /// folder and on a disk that no fixed test has, loses a photo or a sidecar, parts them, or
+    /// leaves a photo's marks at another name than its own once the next start has followed it.
+    #[test]
+    fn transfers_of_random_folders_stopped_at_random_moments_are_put_right() {
+        use crate::support::test_support::{Case, KilledJob};
+        let case = |dir: &std::path::Path, seed: u64| Case::generated(dir, seed, transfer_of(seed));
+        let killed = KilledJob {
+            name: "transfers",
+            case: &case,
+            job: &transfer_job,
+            start: &|case, _| start_after_a_transfer(case),
+        };
+        killed.at_random_moments(128, &random_stop_of_a_transfer);
+    }
 }

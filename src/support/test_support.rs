@@ -7,7 +7,10 @@
 //! `draw_until_answered` has waited for the background work that the panel asked for.
 //! `SimulatedShare` puts a share that drops for a moment, or lacks a way to rename, over a test's
 //! folder, whose answers file_io takes before the disk's and after them (`simulated_share_before`,
-//! `simulated_share_after`).
+//! `simulated_share_after`). `KilledJob` runs a job of a `Case` in a child process that the share
+//! kills at a moment of the job, does what the next start does, and checks what must hold after
+//! it (`assert_put_right`). `Seeded` gives the numbers of a seed, for `broken` and for the cases
+//! of a property test (`Case::generated`, `case_seeds`).
 
 use crate::support::threads::lock_even_if_poisoned;
 
@@ -44,6 +47,34 @@ static OWN_WRITER: std::sync::Mutex<()> = std::sync::Mutex::new(());
 /// They are shared by every thread, as the work that looks runs in threads of its own, and each
 /// share holds rules only for the names in its own folder.
 static SHARES: std::sync::Mutex<Vec<ShareRules>> = std::sync::Mutex::new(Vec::new());
+
+/// The variables by which a test tells the child process that runs it again
+/// (`run_killed_at`) the folder of its case, the seed the case was made from, the moment at
+/// which its share kills it, and whether the share writes down each moment for a power cut.
+const CHILD_FOLDER: &str = "GLIMT_TEST_KILLED_FOLDER";
+const CHILD_SEED: &str = "GLIMT_TEST_KILLED_SEED";
+const CHILD_KILLED_AT: &str = "GLIMT_TEST_KILLED_AT";
+const CHILD_NOTES_MOMENTS: &str = "GLIMT_TEST_KILLED_NOTES_MOMENTS";
+
+/// The folder of a case where its job keeps its log or plan (`Case::logs`).
+const CASE_LOGS: &str = "logs";
+
+/// What a child process writes in the file of its mark beside its case's folder
+/// (`run_killed_at`) when its share kills it, when it was not killed after all, and when its
+/// job ended before that moment came, so that its test tells these from a failure of the child.
+const KILLED_MARK: &str = "killed";
+const NOT_KILLED_MARK: &str = "not killed";
+const ENDED_MARK: &str = "ended";
+
+/// The ways a test stops a job at each of its moments (`KilledJob::at_every_moment`): a kill,
+/// and a power cut that leaves only the bytes of the job logs that were synced, with every
+/// change of names, with those up to the last sync, and with those synced in each folder.
+pub(crate) const EVERY_STOP: [Stop; 4] = [
+    Stop::Kill,
+    Stop::PowerCut(KeptNames::All, KeptBytes::Synced),
+    Stop::PowerCut(KeptNames::UpToTheLastSync, KeptBytes::Synced),
+    Stop::PowerCut(KeptNames::SyncedInEachFolder, KeptBytes::Synced),
+];
 
 // What this thread's test holds of the shared settings: their lock to read them, kept until the
 // test's thread ends, and whether it holds them to change them.
@@ -109,6 +140,34 @@ pub(crate) enum RawCall {
     LockNewFile,
     /// A look at a file picked at the name, for its fingerprint (`file_io::PickedFiles`).
     LookAtPicked,
+    /// The look at the name by which two names are told one file or two (`save::same_file`).
+    LookToTellOneFile,
+    /// An open of the file at the name to read it (`decode::open_regular`).
+    Open,
+    /// The look by which a copy finds the file at the name still the one shown
+    /// (`save::CopyAs::is_still_the_file_shown`), right after it.
+    LookedAtTheFileShown,
+}
+
+impl RawCall {
+    /// Returns whether the call changes the names on the disk or makes them lasting, so that a
+    /// kill right before it leaves another state of the disk than one after the call before
+    /// (`SimulatedShare::kills_at`). A look changes nothing. Nor does the lock of a new file for
+    /// a start: a job log is made and locked in a hidden folder of its own before it takes its
+    /// name, which a start does not read (`JobLog::start`).
+    fn changes_names(&self) -> bool {
+        matches!(
+            self,
+            RawCall::RenameInOneStep
+                | RawCall::Link
+                | RawCall::Unlink
+                | RawCall::Replace
+                | RawCall::Remove
+                | RawCall::Move
+                | RawCall::SyncFolder
+                | RawCall::OpenToCopy
+        )
+    }
 }
 
 /// A share that a test puts over its folder, as one that drops for a moment or whose file
@@ -134,6 +193,7 @@ impl SimulatedShare {
             dir: dir.into(),
             rules: Vec::new(),
             looks: 0,
+            kill: None,
         });
         SimulatedShare { dir: dir.into() }
     }
@@ -141,6 +201,22 @@ impl SimulatedShare {
     /// Makes the looks at the name `name` fail with the error number `errno` from now on.
     pub(crate) fn fails(&self, name: &std::path::Path, errno: i32) {
         self.add(Names::these(&[name]), None, Answer::LooksFail(errno));
+    }
+
+    /// Makes the look at the name `name` by which two names are told one file or two
+    /// (`save::same_file`) fail with the error number `errno`, while every other look at it
+    /// answers, as a share that drops for a moment at that look.
+    pub(crate) fn fails_the_look_of_same_file(&self, name: &std::path::Path, errno: i32) {
+        let answer = Answer::SameFileLookFails(errno);
+        self.add(Names::these(&[name]), None, answer);
+    }
+
+    /// Makes each open of the file at the name `name` to read it (`decode::open_regular`) fail
+    /// with the error number `errno`, while a look at it still answers, as a share whose cache
+    /// still shows a name that the server removed (ENOENT), or one that stopped answering while
+    /// the file keeps its inode and time (EIO).
+    pub(crate) fn opens_fail(&self, name: &std::path::Path, errno: i32) {
+        self.add(Names::these(&[name]), None, Answer::OpensFail(errno));
     }
 
     /// Makes the looks at the names `names` fail with the error number `errno` from the moment a
@@ -260,6 +336,19 @@ impl SimulatedShare {
         self.add(Names::these(&[name]), None, answer);
     }
 
+    /// Makes the work `work` run once right after a copy found the file at the name `name` still
+    /// the one shown (`save::CopyAs::is_still_the_file_shown`), as another program that renames
+    /// files in that moment.
+    pub(crate) fn after_the_look_at_the_file_shown(
+        &self,
+        name: &std::path::Path,
+        work: impl FnOnce() + Send + 'static,
+    ) {
+        let work = Work(Box::new(move |_| work()));
+        let answer = Answer::Runs(RawCall::LookedAtTheFileShown, Some(work));
+        self.add(Names::these(&[name]), None, answer);
+    }
+
     /// Makes the work `work` run once with the path of a file that a lock without a wait
     /// (`file_io::open_if_unlocked`) made new in the share's folder and has not locked yet, as
     /// another window could act in that moment.
@@ -295,6 +384,57 @@ impl SimulatedShare {
     pub(crate) fn looks_made(&self) -> usize {
         let shares = lock_even_if_poisoned(&SHARES);
         (shares.iter().find(|share| share.dir == self.dir)).map_or(0, |share| share.looks)
+    }
+
+    /// Makes the share kill the process it is in at its `at`th moment from now, as a SIGKILL
+    /// would: no `Drop` runs, nothing unwinds, every thread stops where it is, and the kernel
+    /// lets go of the process's locks. A moment is the time right before each call on a name in
+    /// its folder that changes the names there or makes them lasting (`RawCall::changes_names`),
+    /// and right after each such call. Between two moments the disk changes by one call or by
+    /// none, so a kill at each moment of a job leaves each state its steps pass through. A test
+    /// runs such a job in a child process (`run_killed_at`).
+    pub(crate) fn kills_at(&self, at: usize) {
+        let mut shares = lock_even_if_poisoned(&SHARES);
+        if let Some(share) = shares.iter_mut().find(|share| share.dir == self.dir) {
+            share.kill = Some(KillAt {
+                at,
+                counted: 0,
+                notes: None,
+            });
+        }
+    }
+
+    /// Makes the share write down, at each moment of its kill (`kills_at`), the names in its
+    /// folder and the bytes of its job logs, in the file `notes`, and keep a name of each file
+    /// that a step unlinks in the folder `kept`, so that the test that ran the killed process
+    /// can put the folder back as a power cut would leave it (`put_names_back`). The names as
+    /// they are now are written down first.
+    pub(crate) fn notes_each_moment(&self, notes: &std::path::Path, kept: &std::path::Path) {
+        std::fs::create_dir_all(kept).unwrap();
+        let mut shares = lock_even_if_poisoned(&SHARES);
+        let share = shares
+            .iter_mut()
+            .find(|share| share.dir == self.dir)
+            .unwrap();
+        let kill = share.kill.as_mut().expect("a share that kills");
+        let file = std::fs::File::options()
+            .create_new(true)
+            .append(true)
+            .open(notes);
+        let mut noted = MomentNotes {
+            file: file.unwrap(),
+            kept: kept.to_path_buf(),
+            logs_noted: Default::default(),
+        };
+        noted.write_moment(&share.dir, None);
+        kill.notes = Some(noted);
+    }
+
+    /// Returns how many moments the share has counted since `kills_at`.
+    pub(crate) fn moments_counted(&self) -> usize {
+        let shares = lock_even_if_poisoned(&SHARES);
+        let share = shares.iter().find(|share| share.dir == self.dir);
+        (share.and_then(|share| share.kill.as_ref())).map_or(0, |kill| kill.counted)
     }
 
     /// Adds the rule that the calls on `names` get the answer `answer`, from the moment a step
@@ -338,11 +478,254 @@ impl Drop for SimulatedShare {
     }
 }
 
-/// The rules of one simulated share over the folder `dir`, and the looks it counted.
+/// The rules of one simulated share over the folder `dir`, the looks it counted, and the moment
+/// at which it kills the process, when it does (`SimulatedShare::kills_at`).
 struct ShareRules {
     dir: std::path::PathBuf,
     rules: Vec<Rule>,
     looks: usize,
+    kill: Option<KillAt>,
+}
+
+impl ShareRules {
+    /// Counts a moment toward the share's kill (`SimulatedShare::kills_at`), at the call `call`
+    /// on `path` or after a call (`None`), and kills the process when it is the one. A share
+    /// that plays a power cut first writes the moment down (`notes_each_moment`).
+    fn count_moment(&mut self, call: Option<&RawCall>, path: &std::path::Path) {
+        let Some(kill) = &mut self.kill else {
+            return;
+        };
+        kill.counted += 1;
+        if let Some(notes) = &mut kill.notes {
+            let synced = (call == Some(&RawCall::SyncFolder)).then_some(path);
+            notes.write_moment(&self.dir, synced);
+            if call == Some(&RawCall::Unlink) {
+                notes.keep(path);
+            }
+        }
+        if kill.counted == kill.at {
+            kill_this_process(&self.dir, kill.at);
+        }
+    }
+}
+
+/// The moment at which a simulated share kills its process (`SimulatedShare::kills_at`), the
+/// moments it has counted so far, and what it writes down of each for a power cut.
+struct KillAt {
+    at: usize,
+    counted: usize,
+    notes: Option<MomentNotes>,
+}
+
+/// What a share that plays a power cut writes down at each moment of its kill
+/// (`SimulatedShare::notes_each_moment`), so that the test that ran the killed process can put
+/// the folder back as a power cut would leave it (`put_names_back`). Each moment is a line
+/// `moment`, or `moment synced FOLDER` when its call syncs a folder, then a line `name INODE
+/// KIND NAME` for each name in the folder (`d` for a folder, `f` otherwise), and `log INODE
+/// BYTES` for each job log whose length changed since it was last written down, its bytes in
+/// hex. A line `synced NAME LENGTH` tells that a job log's bytes are on disk
+/// (`simulated_share_synced`). Names are relative to the share's folder, and fields are parted by
+/// tabs.
+struct MomentNotes {
+    file: std::fs::File,
+    /// The folder that keeps a name of each file that a step unlinks, by its inode.
+    kept: std::path::PathBuf,
+    /// The length of each job log whose bytes were last written down, by its inode.
+    logs_noted: std::collections::HashMap<u64, u64>,
+}
+
+impl MomentNotes {
+    /// Writes down the names in the folder `dir` at a moment whose call syncs the folder
+    /// `synced`, when it does, and the bytes of each job log that changed since they were last
+    /// written down.
+    fn write_moment(&mut self, dir: &std::path::Path, synced: Option<&std::path::Path>) {
+        use std::os::unix::fs::MetadataExt;
+        let relative = |path: &std::path::Path| {
+            (path.strip_prefix(dir).unwrap().to_string_lossy()).into_owned()
+        };
+        let mut text = match synced {
+            Some(folder) => format!("moment\tsynced\t{}\n", relative(folder)),
+            None => "moment\n".to_owned(),
+        };
+        for (path, meta) in names_below(dir) {
+            let (ino, name) = (meta.ino(), relative(&path));
+            let kind = if meta.is_dir() { "d" } else { "f" };
+            text.push_str(&format!("name\t{ino}\t{kind}\t{name}\n"));
+            let is_log = meta.is_file() && path.starts_with(dir.join(CASE_LOGS));
+            if is_log && self.logs_noted.insert(ino, meta.len()) != Some(meta.len()) {
+                let bytes = std::fs::read(&path).unwrap();
+                let hex: String = bytes.iter().map(|byte| format!("{byte:02x}")).collect();
+                text.push_str(&format!("log\t{ino}\t{hex}\n"));
+            }
+        }
+        self.write(&text);
+    }
+
+    /// Keeps a name of the file at `path`, which a step is about to unlink, in the folder of
+    /// the names kept, so that a power cut can bring its unlinked name back.
+    fn keep(&self, path: &std::path::Path) {
+        use std::os::unix::fs::MetadataExt;
+        let ino = std::fs::symlink_metadata(path).unwrap().ino();
+        // Not told: a name kept already of this file is as good.
+        let _ = std::fs::hard_link(path, self.kept.join(ino.to_string()));
+    }
+
+    /// Writes `text` at the end of the notes.
+    fn write(&mut self, text: &str) {
+        std::io::Write::write_all(&mut self.file, text.as_bytes()).unwrap();
+    }
+}
+
+/// The names in a folder and below it, each with its inode and whether it is a folder.
+type NamesOnDisk = std::collections::BTreeMap<std::path::PathBuf, (u64, bool)>;
+
+/// What a child process that a share killed wrote down of the moments of its job
+/// (`MomentNotes`): the names in the case's folder at each moment, from before the first one to
+/// the kill, each with the folder that its call synced, when it did; the last bytes written down
+/// of each job log, by its inode; and the length of each log's bytes that were on disk, by its
+/// name.
+#[derive(Default)]
+struct MomentsNoted {
+    moments: Vec<(Option<std::path::PathBuf>, NamesOnDisk)>,
+    log_bytes: std::collections::HashMap<u64, Vec<u8>>,
+    log_synced: std::collections::HashMap<std::path::PathBuf, u64>,
+}
+
+impl MomentsNoted {
+    /// Reads what a killed child process wrote down in the file `notes`.
+    fn read(notes: &std::path::Path) -> MomentsNoted {
+        let text = std::fs::read_to_string(notes).unwrap();
+        let mut noted = MomentsNoted::default();
+        let number = |field: &str| -> u64 { field.parse().unwrap() };
+        for line in text.lines() {
+            let fields: Vec<&str> = line.split('\t').collect();
+            match fields[..] {
+                ["moment"] => noted.moments.push((None, NamesOnDisk::new())),
+                ["moment", "synced", folder] => noted
+                    .moments
+                    .push((Some(folder.into()), NamesOnDisk::new())),
+                ["name", ino, kind, name] => {
+                    let names = &mut noted.moments.last_mut().unwrap().1;
+                    names.insert(name.into(), (number(ino), kind == "d"));
+                }
+                ["log", ino, hex] => {
+                    let byte = |at: usize| u8::from_str_radix(&hex[at..at + 2], 16).unwrap();
+                    let bytes = (0..hex.len()).step_by(2).map(byte).collect();
+                    noted.log_bytes.insert(number(ino), bytes);
+                }
+                ["synced", name, length] => {
+                    let synced = noted.log_synced.entry(name.into()).or_default();
+                    *synced = (*synced).max(number(length));
+                }
+                _ => panic!("no line of the notes: {line:?}"),
+            }
+        }
+        noted
+    }
+
+    /// Returns the names that a power cut at the last moment leaves on the disk, as `kept`
+    /// says which changes of names stay. A sync of a folder at a moment before the last was
+    /// made, and made the changes before it lasting.
+    fn names_after_a_power_cut(&self, kept: KeptNames) -> NamesOnDisk {
+        let cut = self.moments.len() - 1;
+        let last_sync = (0..cut).rev().find(|&m| self.moments[m].0.is_some());
+        let last_sync = last_sync.unwrap_or(0);
+        let at = |moment: usize| self.moments[moment].1.clone();
+        match kept {
+            KeptNames::All => at(cut),
+            KeptNames::UpToTheLastSync => at(last_sync),
+            KeptNames::UpToAMoment(pick) => {
+                at(last_sync + (pick % (cut - last_sync + 1) as u64) as usize)
+            }
+            KeptNames::SyncedInEachFolder => self.names_synced_in_each_folder(),
+        }
+    }
+
+    /// Adds the names in the folder `dir` now as the last moment, with the bytes of its job logs,
+    /// for a job that ended after its last moment.
+    fn add_the_names_now(&mut self, dir: &std::path::Path) {
+        use std::os::unix::fs::MetadataExt;
+        let mut names = NamesOnDisk::new();
+        for (path, meta) in names_below(dir) {
+            let name = path.strip_prefix(dir).unwrap().to_path_buf();
+            if meta.is_file() && name.starts_with(CASE_LOGS) {
+                self.log_bytes
+                    .insert(meta.ino(), std::fs::read(&path).unwrap());
+            }
+            names.insert(name, (meta.ino(), meta.is_dir()));
+        }
+        self.moments.push((None, names));
+    }
+
+    /// Returns the bytes of the job log `name` of the inode `ino` that a power cut leaves, as
+    /// `bytes` says.
+    fn bytes_of_log(&self, (name, ino): (&std::path::Path, u64), bytes: KeptBytes) -> Vec<u8> {
+        let all = self.log_bytes.get(&ino).cloned().unwrap_or_default();
+        let synced = self.log_synced.get(name).copied().unwrap_or(0) as usize;
+        let synced = synced.min(all.len());
+        let length = match bytes {
+            KeptBytes::Synced => synced,
+            KeptBytes::UpToALength(pick) => {
+                synced + (pick % (all.len() - synced + 1) as u64) as usize
+            }
+        };
+        all[..length].to_vec()
+    }
+
+    /// Returns the names that a power cut at the last moment leaves when only a sync of a folder
+    /// makes the changes of names in it lasting: a change between two moments stays only when
+    /// each folder it touches was synced after it. Any other change is undone whole, and so is
+    /// every later change of one of its names. A folder that the change removed is left out, as
+    /// its removal is a change of the folder it was in. Fails when a change that stays would be
+    /// undone after one undone before it, which this model cannot show without a rename done by
+    /// half.
+    fn names_synced_in_each_folder(&self) -> NamesOnDisk {
+        let cut = self.moments.len() - 1;
+        let syncs: Vec<(usize, &std::path::Path)> = (0..cut)
+            .filter_map(|m| Some((m, self.moments[m].0.as_deref()?)))
+            .collect();
+        let mut undone_names = std::collections::HashSet::new();
+        let mut undone = Vec::new();
+        for m in 1..=cut {
+            let (before, after) = (&self.moments[m - 1].1, &self.moments[m].1);
+            let gone: Vec<_> = (before.iter())
+                .filter(|(name, was)| after.get(*name) != Some(was))
+                .collect();
+            let came: Vec<_> = (after.iter())
+                .filter(|(name, is)| before.get(*name) != Some(is))
+                .collect();
+            let names: std::collections::HashSet<&std::path::PathBuf> =
+                gone.iter().chain(&came).map(|(name, _)| *name).collect();
+            let still_there = |folder: &&std::path::Path| {
+                folder.as_os_str().is_empty() || after.contains_key(*folder)
+            };
+            let folders: std::collections::HashSet<&std::path::Path> = names
+                .iter()
+                .filter_map(|name| name.parent())
+                .filter(still_there)
+                .collect();
+            let lasts = (folders.iter())
+                .all(|folder| syncs.iter().any(|(s, synced)| *s >= m && synced == folder));
+            let follows_one_undone = names.iter().any(|name| undone_names.contains(*name));
+            if lasts && follows_one_undone {
+                panic!("the change of {names:?} at moment {m} lasts, but follows one undone");
+            }
+            if !lasts || follows_one_undone {
+                undone_names.extend(names);
+                undone.push((gone, came));
+            }
+        }
+        let mut names = self.moments[cut].1.clone();
+        for (gone, came) in undone.into_iter().rev() {
+            for (name, _) in came {
+                names.remove(name);
+            }
+            for (name, was) in gone {
+                names.insert(name.clone(), *was);
+            }
+        }
+        names
+    }
 }
 
 /// A rule of a simulated share: the calls on `names` get the answer `answer` from the moment a
@@ -392,6 +775,10 @@ impl Names {
 enum Answer {
     /// The looks fail with this error number, and the folders of the names cannot be read.
     LooksFail(i32),
+    /// The look by which two names are told one file or two fails with this error number.
+    SameFileLookFails(i32),
+    /// The opens to read the file fail with this error number.
+    OpensFail(i32),
     /// A step from the name is done, and then answers this error number.
     LosesAnswers(i32),
     /// The unlink fails with this error number, and the name stays.
@@ -428,6 +815,8 @@ impl Answer {
         matches!(
             (self, call),
             (Answer::LooksFail(_), RawCall::Look | RawCall::ReadFolder)
+                | (Answer::SameFileLookFails(_), RawCall::LookToTellOneFile)
+                | (Answer::OpensFail(_), RawCall::Open)
                 | (Answer::UnlinkFails(_), RawCall::Unlink)
                 | (Answer::ReplaceFails(_), RawCall::Replace)
                 | (Answer::NoRenameInOneStep, RawCall::RenameInOneStep)
@@ -456,6 +845,453 @@ struct Work(Box<dyn FnOnce(&std::path::Path) + Send>);
 impl std::fmt::Debug for Work {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str("Work")
+    }
+}
+
+/// What the job of a case does with the photos it takes (`KilledJob`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum CaseJob {
+    Move,
+    Copy,
+    UndoOfAMove,
+    RenameMany,
+}
+
+/// The disk that the folder of a case plays, through the rules of its simulated share, both in
+/// the child process that does the job and at the next start.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum CaseDisk {
+    /// A local disk, which renames a file in one step.
+    Local,
+    /// A file system without a rename in one step that never replaces a file. It renames by a
+    /// hard link and an unlink, as FAT, NTFS or exFAT through FUSE and NFS do.
+    NoRenameInOneStep,
+    /// Another disk than the one the photos come from, so that a move is a copy and an unlink.
+    AnotherDisk,
+}
+
+impl CaseDisk {
+    /// Gives the share `share` the rules of this disk.
+    fn put_under(self, share: &SimulatedShare) {
+        match self {
+            CaseDisk::Local => {}
+            CaseDisk::NoRenameInOneStep => share.cannot_rename_in_one_step(),
+            CaseDisk::AnotherDisk => share.moves_cross_devices(),
+        }
+    }
+}
+
+/// What a file of a case is to the job.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum CaseFileIs {
+    /// A photo.
+    Photo,
+    /// A sidecar of these photos, by the names they were made at: Glimt's own of one photo, or
+    /// Adobe's of the RAW files of one name stem, which it must stay beside.
+    Sidecar(Vec<std::path::PathBuf>),
+    /// A file that the job does not take, such as one at a name that a photo would go to.
+    Other,
+}
+
+/// A file of a case: the name it was made at, what it is, and its marks and stars, which no
+/// other file of the case has. It holds the text of the name it was made at, by which it is
+/// found wherever a job left it.
+#[derive(Clone, Debug)]
+pub(crate) struct CaseFile {
+    pub(crate) path: std::path::PathBuf,
+    pub(crate) is: CaseFileIs,
+    pub(crate) marks: (u8, u8),
+}
+
+/// Where the photos that the job of a case takes go.
+#[derive(Clone, Debug)]
+pub(crate) enum CaseTo {
+    /// Into this folder, for a Move or a Copy.
+    Folder(std::path::PathBuf),
+    /// To these names, one for each photo picked, for Rename Many and the Undo of a Move.
+    Names(Vec<std::path::PathBuf>),
+}
+
+/// A folder of photos, their sidecars and other files that a test makes for a job it kills in a
+/// child process (`KilledJob`), with the photos that the job takes, where they go, and the disk.
+#[derive(Clone, Debug)]
+pub(crate) struct Case {
+    pub(crate) dir: std::path::PathBuf,
+    pub(crate) files: Vec<CaseFile>,
+    pub(crate) picked: Vec<std::path::PathBuf>,
+    pub(crate) to: CaseTo,
+    pub(crate) job: CaseJob,
+    pub(crate) disk: CaseDisk,
+}
+
+impl Case {
+    /// Returns the folder where the job of the case keeps its log or plan.
+    pub(crate) fn logs(&self) -> std::path::PathBuf {
+        self.dir.join(CASE_LOGS)
+    }
+
+    /// Returns the marks and stars of the files of the case, by the names they were made at.
+    pub(crate) fn marks(&self) -> std::collections::HashMap<std::path::PathBuf, (u8, u8)> {
+        (self.files.iter())
+            .filter(|file| file.marks != (0, 0))
+            .map(|file| (file.path.clone(), file.marks))
+            .collect()
+    }
+
+    /// Returns the case that `seed` makes in the folder `dir` for `job`, as a property test
+    /// takes it. It has one to five photos, of names and extensions in either case, each with
+    /// Glimt's own sidecar or not, among them RAW files of one name stem or two (`IMG_1.CR2`,
+    /// `img_1.NEF`) with Adobe's sidecar of their stem or not, and JPEGs beside them. A random
+    /// choice of the photos is picked, in a random order. A Move, a Copy and the Undo of a Move
+    /// find other files at some of the names they would take, and the photos of a Rename Many get
+    /// names of their own, take each other's or the next one's, or one that another photo has.
+    /// The disk is local, or one that renames by a link and an unlink, and for a Move or its Undo
+    /// another disk too. Each photo and other file has marks of its own.
+    pub(crate) fn generated(dir: &std::path::Path, seed: u64, job: CaseJob) -> Case {
+        let mut random = Seeded::new(seed);
+        let disks = [
+            CaseDisk::Local,
+            CaseDisk::NoRenameInOneStep,
+            CaseDisk::AnotherDisk,
+        ];
+        let disks = match job {
+            CaseJob::Move | CaseJob::UndoOfAMove => &disks[..],
+            CaseJob::Copy | CaseJob::RenameMany => &disks[..2],
+        };
+        let disk = disks[random.below(disks.len())];
+        let (there, other) = match job {
+            CaseJob::UndoOfAMove => (dir.join("to"), dir.join("from")),
+            CaseJob::RenameMany => (dir.join("photos"), dir.join("photos")),
+            CaseJob::Move | CaseJob::Copy => (dir.join("from"), dir.join("to")),
+        };
+        let mut files = generated_photos(&mut random, &there);
+        let photos: Vec<std::path::PathBuf> = (files.iter())
+            .filter(|file| file.is == CaseFileIs::Photo)
+            .map(|file| file.path.clone())
+            .collect();
+        let mut picked = photos.clone();
+        // A random order: each place takes the photo of a place at or after it.
+        for k in 0..picked.len() {
+            let other = k + random.below(picked.len() - k);
+            picked.swap(k, other);
+        }
+        picked.truncate(1 + random.below(picked.len()));
+        if job != CaseJob::RenameMany {
+            for photo in &picked {
+                let own = crate::metadata::xmp::sidecar(photo);
+                let has_own = files.iter().any(|file| file.path == own);
+                let taken = match random.below(4) {
+                    0 => Some(other.join(photo.file_name().unwrap())),
+                    1 if has_own => Some(other.join(own.file_name().unwrap())),
+                    _ => None,
+                };
+                files.extend(taken.map(|path| CaseFile {
+                    path,
+                    is: CaseFileIs::Other,
+                    marks: (0, 0),
+                }));
+            }
+        }
+        for (k, file) in files.iter_mut().enumerate() {
+            if file.is != CaseFileIs::Photo && file.is != CaseFileIs::Other {
+                continue;
+            }
+            file.marks = ((k + 1) as u8, (k % 6) as u8);
+        }
+        let to = match job {
+            CaseJob::RenameMany => CaseTo::Names(new_names(&mut random, &picked, &photos)),
+            CaseJob::UndoOfAMove => CaseTo::Names(
+                picked
+                    .iter()
+                    .map(|p| other.join(p.file_name().unwrap()))
+                    .collect(),
+            ),
+            CaseJob::Move | CaseJob::Copy => CaseTo::Folder(other),
+        };
+        Case {
+            dir: dir.to_path_buf(),
+            files,
+            picked,
+            to,
+            job,
+            disk,
+        }
+    }
+
+    /// Makes the folder of the case anew, with its files, the folder they go to and the folder
+    /// of its logs.
+    fn make(&self) {
+        // Not told: a folder is there only when an earlier run left one.
+        let _ = std::fs::remove_dir_all(&self.dir);
+        std::fs::create_dir_all(self.logs()).unwrap();
+        if let CaseTo::Folder(folder) = &self.to {
+            std::fs::create_dir_all(folder).unwrap();
+        }
+        for file in &self.files {
+            std::fs::create_dir_all(file.path.parent().unwrap()).unwrap();
+            std::fs::write(&file.path, file.path.as_os_str().as_encoded_bytes()).unwrap();
+        }
+    }
+}
+
+/// What the next start did with what a killed job left (`KilledJob::start`).
+#[derive(Debug, Default)]
+pub(crate) struct Started {
+    /// The renames whose marks and stars the window then follows, as (old name, new name).
+    pub(crate) followed: Vec<(std::path::PathBuf, std::path::PathBuf)>,
+    pub(crate) names: NamesAfterTheStart,
+}
+
+/// Whether the next start after a kill put every name right, or left the names of a Rename
+/// Many as they are (`journal::leave_names`).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) enum NamesAfterTheStart {
+    #[default]
+    PutRight,
+    /// A sidecar may then be apart from its photo, and a photo under a hidden name, as the user
+    /// is offered this only with the list of those files to rename by hand
+    /// (`journal::names_left`).
+    LeftAsTheyAre,
+}
+
+/// What became of the job of a child process that a test ran to kill it (`run_killed_at`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum ChildRun {
+    /// The share killed it at its moment.
+    Killed,
+    /// The job ended before that moment came.
+    Ended,
+}
+
+/// How the process of a job is stopped at one of its moments (`KilledJob::killed_at`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum Stop {
+    /// A kill alone, after which every change that the job made stays.
+    Kill,
+    /// A kill and a power cut, after which the changes of names stay that the first says, and
+    /// the bytes of the job logs that the second says.
+    PowerCut(KeptNames, KeptBytes),
+}
+
+/// Which changes of names a power cut leaves (`Stop::PowerCut`). A rename is one step, so a
+/// power cut leaves the file under its old name or its new one, never both and never neither.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum KeptNames {
+    /// Every change, as when the disk wrote each one before the power cut on its own.
+    All,
+    /// The changes up to the last sync of any folder, which on a disk with one journal (ext4,
+    /// xfs) makes every change before it lasting, and none after it.
+    UpToTheLastSync,
+    /// The changes up to a moment between the last sync and the kill, picked by this number.
+    UpToAMoment(u64),
+    /// Only the changes each of whose folders was synced after it, as on a disk where a sync
+    /// makes only its own folder lasting (`MomentsNoted::names_synced_in_each_folder`).
+    SyncedInEachFolder,
+}
+
+/// Which bytes of the job logs a power cut leaves (`Stop::PowerCut`). A log's bytes that were
+/// synced stay, and those written after its last sync may go, whatever became of the names.
+/// A copy's bytes are synced before the copy takes its name (`file_io::copy_into`), so they
+/// stay.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum KeptBytes {
+    /// Only the bytes that were synced.
+    Synced,
+    /// The bytes that were synced, and those after them up to a length picked by this number.
+    UpToALength(u64),
+}
+
+/// Numbers from a seed, for the cases of a property test (`Case::generated`) and the broken
+/// inputs of a parser's test (`broken`): a xorshift, which always gives the same numbers for a
+/// seed, so that a failure comes again.
+pub(crate) struct Seeded(u64);
+
+impl Seeded {
+    /// Returns the numbers of `seed`. A seed of 0, which a xorshift keeps at 0, gives those of
+    /// another seed.
+    pub(crate) fn new(seed: u64) -> Seeded {
+        Seeded(if seed == 0 {
+            0x9e37_79b9_7f4a_7c15
+        } else {
+            seed
+        })
+    }
+
+    /// Returns the next number.
+    pub(crate) fn number(&mut self) -> usize {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        self.0 as usize
+    }
+
+    /// Returns the next number below `n`, which is more than 0.
+    pub(crate) fn below(&mut self, n: usize) -> usize {
+        self.number() % n
+    }
+
+    /// Returns whether a chance of one in `n` came up.
+    pub(crate) fn one_in(&mut self, n: usize) -> bool {
+        self.below(n) == 0
+    }
+}
+
+/// How a test plays a job that the share over the folder of its case kills in a child process
+/// (`SimulatedShare::kills_at`), and the next start in its own process after the kill.
+pub(crate) struct KilledJob<'a> {
+    /// A name of the test's own, for the folders of its cases.
+    pub(crate) name: &'a str,
+    /// Returns the case that a seed makes in a folder.
+    pub(crate) case: &'a dyn Fn(&std::path::Path, u64) -> Case,
+    /// Does the job on the case: in the child process that is killed, or in the test's own
+    /// process to count its moments.
+    pub(crate) job: &'a dyn Fn(&Case),
+    /// Does what the next start does with what the job left, given the case and its seed.
+    pub(crate) start: &'a dyn Fn(&Case, u64) -> Started,
+}
+
+impl KilledJob<'_> {
+    /// Stops the job of the case of each of `seeds` at each of its moments, and once after its
+    /// end, each time in a child process, in each of the ways that `stops` gives for the moment
+    /// and the number of moments of the job. After each stop, it checks what must hold once the
+    /// next start has put things right (`killed_at`). In the child process, it does the job alone
+    /// (`is_done_in_a_child`).
+    pub(crate) fn at_every_moment(&self, seeds: &[u64], stops: &dyn Fn(usize, usize) -> Vec<Stop>) {
+        if self.is_done_in_a_child() {
+            return;
+        }
+        for &seed in seeds {
+            let moments = self.moments_of(seed);
+            for at in 1..=moments + 1 {
+                for stop in stops(at, moments) {
+                    self.killed_at(seed, at, stop);
+                }
+            }
+        }
+    }
+
+    /// Does the job, killed at the moment its test asked for, when this process is a child that
+    /// a test runs to kill it (`run_killed_at`). Returns whether it is such a child.
+    pub(crate) fn is_done_in_a_child(&self) -> bool {
+        let Some((dir, seed, at, notes_moments)) = child_case() else {
+            return false;
+        };
+        let case = (self.case)(&dir, seed);
+        let share = SimulatedShare::over(&case.dir);
+        case.disk.put_under(&share);
+        share.kills_at(at);
+        if notes_moments {
+            share.notes_each_moment(&beside(&dir, "moments"), &beside(&dir, "kept"));
+        }
+        (self.job)(&case);
+        // A rule of the disk that this job never reached tested nothing, and fails nothing.
+        share.take_rules_not_reached();
+        std::fs::write(beside(&dir, "mark"), ENDED_MARK).unwrap();
+        true
+    }
+
+    /// Returns how many moments the job of the case of `seed` passes through
+    /// (`SimulatedShare::kills_at`), done in this process on a folder of its own.
+    pub(crate) fn moments_of(&self, seed: u64) -> usize {
+        let dir = self.folder(seed, 0);
+        let case = (self.case)(&dir, seed);
+        case.make();
+        let share = SimulatedShare::over(&dir);
+        case.disk.put_under(&share);
+        share.kills_at(usize::MAX);
+        (self.job)(&case);
+        let moments = share.moments_counted();
+        share.take_rules_not_reached();
+        drop(share);
+        std::fs::remove_dir_all(&dir).unwrap();
+        moments
+    }
+
+    /// Stops the job of the case of each seed of `case_seeds(cases)` once, in a child process,
+    /// at the moment and in the way that `pick` gives for the seed and the job's number of
+    /// moments, or not at all when it gives none. After the stop, it checks what must hold once
+    /// the next start has put things right (`killed_at`). In the child process, it does the job
+    /// alone (`is_done_in_a_child`).
+    pub(crate) fn at_random_moments(
+        &self,
+        cases: u64,
+        pick: &dyn Fn(u64, usize) -> Option<(usize, Stop)>,
+    ) {
+        if self.is_done_in_a_child() {
+            return;
+        }
+        for seed in case_seeds(cases) {
+            if let Some((at, stop)) = pick(seed, self.moments_of(seed)) {
+                let again = format!("; GLIMT_FUZZ=1 GLIMT_FUZZ_SEED={seed} runs it again");
+                self.stopped_at(seed, (at, stop), &again);
+            }
+        }
+    }
+
+    /// Kills the job of the case of `seed` at its moment `at` in a child process
+    /// (`run_killed_at`), or lets it end when it has fewer moments, and plays a power cut then
+    /// when `stop` says so. Then plays the next start, and checks that every file and its marks
+    /// were put right (`assert_put_right`), and that a second start finds nothing more to do and
+    /// changes nothing.
+    pub(crate) fn killed_at(&self, seed: u64, at: usize, stop: Stop) {
+        self.stopped_at(seed, (at, stop), "");
+    }
+
+    /// Stops the job of the case of `seed` as `killed_at` does, and adds `again` to what a
+    /// failure tells, how to run the case again.
+    fn stopped_at(&self, seed: u64, (at, stop): (usize, Stop), again: &str) {
+        let dir = self.folder(seed, at);
+        let case = (self.case)(&dir, seed);
+        case.make();
+        let run = run_killed_at(&dir, seed, (at, stop != Stop::Kill));
+        let when = format!(
+            "{}, the case of seed {seed} at moment {at} ({run:?}, {stop:?}){again}",
+            self.name
+        );
+        if let Stop::PowerCut(names, bytes) = stop {
+            let mut noted = MomentsNoted::read(&beside(&dir, "moments"));
+            // A job that ended made its last changes after its last moment.
+            if run == ChildRun::Ended {
+                noted.add_the_names_now(&dir);
+            }
+            put_names_back(&dir, &noted, (names, bytes));
+        }
+        let share = SimulatedShare::over(&dir);
+        case.disk.put_under(&share);
+        let started = (self.start)(&case, seed);
+        let marks = marks_followed(&case.marks(), &started.followed);
+        assert_put_right(&case, (&marks, started.names), &when);
+        // Every look of the start was answered, so it was sure of each log and removed it.
+        let logs = std::fs::read_dir(case.logs())
+            .unwrap()
+            .map(|entry| entry.unwrap().path());
+        let logs: Vec<_> = logs.filter(|path| !path.is_dir()).collect();
+        assert!(logs.is_empty(), "{when}: the start left the logs {logs:?}");
+        let left = disk_state(&dir);
+        let again = (self.start)(&case, seed).followed;
+        assert!(
+            again.is_empty(),
+            "{when}: a second start followed {again:?}"
+        );
+        assert_eq!(
+            disk_state(&dir),
+            left,
+            "{when}: a second start changed the disk"
+        );
+        share.take_rules_not_reached();
+        drop(share);
+        std::fs::remove_dir_all(&dir).unwrap();
+        // Not told: the notes are there only after a power cut.
+        let _ = std::fs::remove_file(beside(&dir, "moments"));
+        // Not told: the names kept are there only after a power cut.
+        let _ = std::fs::remove_dir_all(beside(&dir, "kept"));
+        std::fs::remove_file(beside(&dir, "mark")).unwrap();
+    }
+
+    /// Returns the folder of the case of `seed` killed at the moment `at`, of this test alone.
+    fn folder(&self, seed: u64, at: usize) -> std::path::PathBuf {
+        let (name, id) = (self.name, std::process::id());
+        std::env::temp_dir().join(format!("glimt-test-killed-{name}-{id}-{seed}-{at}"))
     }
 }
 
@@ -601,6 +1437,9 @@ pub(crate) fn simulated_share_before(call: RawCall, path: &std::path::Path) -> s
     if matches!(call, RawCall::Look) {
         share.looks += 1;
     }
+    if call.changes_names() {
+        share.count_moment(Some(&call), path);
+    }
     let answering =
         (share.rules.iter_mut()).find(|rule| rule.holds_for(path) && rule.answer.is_before(&call));
     let Some(rule) = answering else {
@@ -622,6 +1461,8 @@ pub(crate) fn simulated_share_before(call: RawCall, path: &std::path::Path) -> s
             Ok(())
         }
         Answer::LooksFail(errno)
+        | Answer::SameFileLookFails(errno)
+        | Answer::OpensFail(errno)
         | Answer::LosesAnswers(errno)
         | Answer::UnlinkFails(errno)
         | Answer::ReplaceFails(errno)
@@ -679,13 +1520,14 @@ pub(crate) fn simulated_share_after(
 ) -> std::io::Result<()> {
     // A link is no step of its own: the rename it is a part of is told when it ends.
     if !matches!(call, RawCall::Link) {
-        simulated_share_after_step(path, &result);
+        tell_step_done(path, &result);
     }
-    result?;
     let mut shares = lock_even_if_poisoned(&SHARES);
     let Some(share) = shares.iter_mut().find(|share| path.starts_with(&share.dir)) else {
-        return Ok(());
+        return result;
     };
+    share.count_moment(None, path);
+    result?;
     let answering =
         (share.rules.iter_mut()).find(|rule| rule.holds_for(path) && rule.answer.is_after(&call));
     let Some(rule) = answering else {
@@ -712,9 +1554,21 @@ pub(crate) fn simulated_share_mounted_as(path: &std::path::Path) -> Option<&'sta
     Some("nfs")
 }
 
-/// Tells the simulated share over `path` the answer `result` of a step from that name. When the
-/// step was done, the looks that its rules fail after such a step fail from now on.
+/// Tells the simulated share over `path` the answer `result` of a step from that name, which
+/// also is a moment of its kill (`SimulatedShare::kills_at`). When the step was done, the looks
+/// that its rules fail after such a step fail from now on.
 pub(crate) fn simulated_share_after_step(path: &std::path::Path, result: &std::io::Result<()>) {
+    let mut shares = lock_even_if_poisoned(&SHARES);
+    if let Some(share) = shares.iter_mut().find(|share| path.starts_with(&share.dir)) {
+        share.count_moment(None, path);
+    }
+    drop(shares);
+    tell_step_done(path, result);
+}
+
+/// Tells the simulated share over `path` the answer `result` of a step from that name, as
+/// `simulated_share_after_step` does, without a moment of its own.
+fn tell_step_done(path: &std::path::Path, result: &std::io::Result<()>) {
     if result.is_err() {
         return;
     }
@@ -747,6 +1601,442 @@ fn copy_as_a_rename_by_copy(
         .set_modified(replaced)
 }
 
+/// Runs this thread's test again in a child process, as a test that runs a `KilledJob` does: on
+/// the case of `seed` in the folder `dir`, made already, whose share kills the child at its
+/// moment `at`, and writes each moment down for a power cut when `notes_moments` says so
+/// (`SimulatedShare::notes_each_moment`). Returns whether it was killed, or its job ended
+/// before that moment, as the child marks in a file beside `dir`. Fails the test when the child
+/// failed otherwise.
+pub(crate) fn run_killed_at(
+    dir: &std::path::Path,
+    seed: u64,
+    (at, notes_moments): (usize, bool),
+) -> ChildRun {
+    // The test harness names each test's thread after the test.
+    let test = std::thread::current().name().unwrap().to_owned();
+    let program = std::env::current_exe().unwrap();
+    let mut command = crate::files::external::stoppable_command(program.to_str().unwrap());
+    command
+        .args(["--exact", &test, "--nocapture", "--test-threads=1"])
+        .env(CHILD_FOLDER, dir)
+        .env(CHILD_SEED, seed.to_string())
+        .env(CHILD_KILLED_AT, at.to_string());
+    if notes_moments {
+        command.env(CHILD_NOTES_MOMENTS, "yes");
+    }
+    let limit = std::time::Duration::from_secs(120);
+    let ran = crate::files::external::run_limited(command, 1 << 20, limit);
+    let mark = std::fs::read_to_string(beside(dir, "mark")).unwrap_or_default();
+    match (ran, mark.as_str()) {
+        (Err(_), KILLED_MARK) => ChildRun::Killed,
+        (Ok(_), ENDED_MARK) => ChildRun::Ended,
+        (ran, mark) => {
+            let ran = ran.map(|out| String::from_utf8_lossy(&out).into_owned());
+            panic!("{test} of seed {seed} at moment {at} failed in its child ({mark:?}): {ran:?}")
+        }
+    }
+}
+
+/// Kills this process with SIGKILL, as a logout or `kill -9` does, at the moment `at` of the
+/// share over the folder `dir` (`SimulatedShare::kills_at`), and first marks so in a file beside
+/// it. No `Drop` runs and nothing unwinds, and the kernel lets go of the process's locks. An
+/// abort would do the same, but it writes a core file of the process, which takes long and lands
+/// in the folder the process runs in.
+fn kill_this_process(dir: &std::path::Path, at: usize) -> ! {
+    let mark = beside(dir, "mark");
+    std::fs::write(&mark, KILLED_MARK).unwrap();
+    let kill = format!("kill -KILL {}", std::process::id());
+    let killed = crate::files::external::command("sh")
+        .args(["-c", &kill])
+        .status();
+    // The signal ends this process before the wait for the shell returns. A shell that could
+    // not send it leaves the mark of a process not killed.
+    std::fs::write(&mark, NOT_KILLED_MARK).unwrap();
+    panic!("the process was not killed at moment {at}: {killed:?}");
+}
+
+/// Returns the folder, the seed and the moment of the kill of the case that a test runs this
+/// process for (`run_killed_at`), and whether its share writes each moment down for a power
+/// cut. Returns `None` in a test's own run.
+fn child_case() -> Option<(std::path::PathBuf, u64, usize, bool)> {
+    let folder = std::env::var_os(CHILD_FOLDER)?;
+    let number = |name| std::env::var(name).ok()?.parse().ok();
+    let notes_moments = std::env::var_os(CHILD_NOTES_MOMENTS).is_some();
+    let (seed, at) = (number(CHILD_SEED)?, number(CHILD_KILLED_AT)? as usize);
+    Some((folder.into(), seed, at, notes_moments))
+}
+
+/// Returns one to five photos in the folder `there` that `random` makes for a property test's
+/// case (`Case::generated`), each with Glimt's own sidecar or not, and Adobe's sidecar of the RAW
+/// files of each name stem, in either case, or not. The marks are left to the case.
+fn generated_photos(random: &mut Seeded, there: &std::path::Path) -> Vec<CaseFile> {
+    let (stems, extensions) = (
+        ["a", "b", "IMG_1", "img_1"],
+        ["jpg", "JPG", "png", "CR2", "cr2", "NEF", "dng"],
+    );
+    let mut files: Vec<CaseFile> = Vec::new();
+    let file = |path: std::path::PathBuf, is| CaseFile {
+        path,
+        is,
+        marks: (0, 0),
+    };
+    for _ in 0..1 + random.below(5) {
+        let stem = stems[random.below(stems.len())];
+        let photo = there.join(format!(
+            "{stem}.{}",
+            extensions[random.below(extensions.len())]
+        ));
+        if files.iter().any(|file| file.path == photo) {
+            continue;
+        }
+        files.push(file(photo.clone(), CaseFileIs::Photo));
+        if random.one_in(2) {
+            let own = crate::metadata::xmp::sidecar(&photo);
+            files.push(file(own, CaseFileIs::Sidecar(vec![photo])));
+        }
+    }
+    // Adobe's sidecar belongs to the RAW files of its name stem in either case, but not to a
+    // DNG or a JPEG.
+    let is_raw = |path: &std::path::Path| {
+        (path.extension())
+            .is_some_and(|e| e.eq_ignore_ascii_case("cr2") || e.eq_ignore_ascii_case("nef"))
+    };
+    let stem = |path: &std::path::Path| path.file_stem().unwrap().to_string_lossy().to_lowercase();
+    let raws: Vec<std::path::PathBuf> = (files.iter())
+        .filter(|file| file.is == CaseFileIs::Photo && is_raw(&file.path))
+        .map(|file| file.path.clone())
+        .collect();
+    let mut stems_seen = Vec::new();
+    for raw in &raws {
+        if stems_seen.contains(&stem(raw)) || random.one_in(2) {
+            stems_seen.push(stem(raw));
+            continue;
+        }
+        stems_seen.push(stem(raw));
+        let of_stem: Vec<_> = raws
+            .iter()
+            .filter(|r| stem(r) == stem(raw))
+            .cloned()
+            .collect();
+        let extension = ["xmp", "XMP"][random.below(2)];
+        let name = format!("{}.{extension}", raw.file_stem().unwrap().to_string_lossy());
+        files.push(file(there.join(name), CaseFileIs::Sidecar(of_stem)));
+    }
+    files
+}
+
+/// Returns the new names of the photos `picked` of a Rename Many that `random` picks, among the
+/// photos `photos` of their folder: names of their own with their extensions, each other's
+/// names in a ring, or the next one's with a name of its own for the last. Or one of them takes
+/// the name of a photo not picked, which refuses the renames.
+fn new_names(
+    random: &mut Seeded,
+    picked: &[std::path::PathBuf],
+    photos: &[std::path::PathBuf],
+) -> Vec<std::path::PathBuf> {
+    let own = |k: usize, photo: &std::path::PathBuf| {
+        let extension = photo.extension().unwrap().to_string_lossy();
+        photo.with_file_name(format!("n{k}.{extension}"))
+    };
+    let mut names: Vec<_> = picked.iter().enumerate().map(|(k, p)| own(k, p)).collect();
+    let n = picked.len();
+    match random.below(4) {
+        1 if n > 1 => names = (0..n).map(|k| picked[(k + 1) % n].clone()).collect(),
+        2 if n > 1 => names[..n - 1].clone_from_slice(&picked[1..]),
+        3 => {
+            if let Some(taken) = photos.iter().find(|photo| !picked.contains(photo)) {
+                names[n - 1] = taken.clone();
+            }
+        }
+        _ => {}
+    }
+    names
+}
+
+/// Returns the seeds of a property test's `cases` cases, 1, 2, 3 and on. GLIMT_FUZZ=N gives N of
+/// them instead, and GLIMT_FUZZ_SEED=S makes S the first, so that GLIMT_FUZZ=1
+/// GLIMT_FUZZ_SEED=S runs the case of seed S alone again, as a failure says.
+pub(crate) fn case_seeds(cases: u64) -> std::ops::Range<u64> {
+    let number = |name| std::env::var(name).ok()?.parse::<u64>().ok();
+    let first = number("GLIMT_FUZZ_SEED").unwrap_or(1);
+    first..first + number("GLIMT_FUZZ").unwrap_or(cases)
+}
+
+/// Returns the file or folder named `what` beside the folder `dir` of a case, where a child
+/// process killed on it marks how it ended, and writes down its moments and the names it kept
+/// for a power cut.
+fn beside(dir: &std::path::Path, what: &str) -> std::path::PathBuf {
+    let mut name = dir.file_name().unwrap().to_owned();
+    name.push(format!(".{what}"));
+    dir.with_file_name(name)
+}
+
+/// Puts the folder `dir` of a killed job's case as a power cut leaves it after what the child
+/// process `noted`: at the names that `kept` says stay (`MomentsNoted::names_after_a_power_cut`),
+/// each file under the inode it had, and each job log with the bytes that `bytes` says stay. A
+/// name comes back as a hard link to its inode, from a name the inode has now or from the folder
+/// beside `dir` that kept a name of each file unlinked.
+fn put_names_back(
+    dir: &std::path::Path,
+    noted: &MomentsNoted,
+    (kept, bytes): (KeptNames, KeptBytes),
+) {
+    use std::os::unix::fs::MetadataExt;
+    let names = noted.names_after_a_power_cut(kept);
+    let is_log = |name: &std::path::Path| name.starts_with(CASE_LOGS);
+    // A name of each file that stays is kept beside the folder while the names in it change.
+    let staging = beside(dir, "staging");
+    std::fs::create_dir_all(&staging).unwrap();
+    let (now, kept_names) = (names_below(dir), names_below(&beside(dir, "kept")));
+    let inodes: std::collections::HashMap<u64, &std::path::PathBuf> =
+        (now.iter().chain(&kept_names))
+            .filter(|(_, meta)| meta.is_file())
+            .map(|(path, meta)| (meta.ino(), path))
+            .collect();
+    for (name, &(ino, is_folder)) in &names {
+        if !is_folder && !is_log(name) {
+            let from = inodes
+                .get(&ino)
+                .unwrap_or_else(|| panic!("no name of {name:?} is left"));
+            // Not told: a name of this inode staged already is as good.
+            let _ = std::fs::hard_link(from, staging.join(ino.to_string()));
+        }
+    }
+    let mut stayed = std::collections::HashSet::new();
+    for (path, meta) in &now {
+        let name = path.strip_prefix(dir).unwrap();
+        let is_a_log = meta.is_file() && is_log(name);
+        if !is_a_log && names.get(name) == Some(&(meta.ino(), meta.is_dir())) {
+            stayed.insert(name.to_path_buf());
+            continue;
+        }
+        // Not told: a name in a folder removed before it went with the folder.
+        let _ = match meta.is_dir() {
+            true => std::fs::remove_dir_all(path),
+            false => std::fs::remove_file(path),
+        };
+    }
+    // A folder sorts before the names in it.
+    for (name, &(ino, is_folder)) in names.iter().filter(|(name, _)| !stayed.contains(*name)) {
+        let path = dir.join(name);
+        match (is_folder, is_log(name)) {
+            (true, _) => std::fs::create_dir_all(&path).unwrap(),
+            (false, true) => std::fs::write(&path, noted.bytes_of_log((name, ino), bytes)).unwrap(),
+            (false, false) => std::fs::hard_link(staging.join(ino.to_string()), &path).unwrap(),
+        }
+    }
+    std::fs::remove_dir_all(&staging).unwrap();
+}
+
+/// Writes down, for the power cut that the simulated share over `path` plays, that the first
+/// `length` bytes of the job log at `path` are on disk now (`SimulatedShare::notes_each_moment`).
+pub(crate) fn simulated_share_synced(path: &std::path::Path, length: u64) {
+    let mut shares = lock_even_if_poisoned(&SHARES);
+    let Some(share) = shares.iter_mut().find(|share| path.starts_with(&share.dir)) else {
+        return;
+    };
+    let name = path
+        .strip_prefix(&share.dir)
+        .unwrap()
+        .to_string_lossy()
+        .into_owned();
+    if let Some(notes) = share.kill.as_mut().and_then(|kill| kill.notes.as_mut()) {
+        notes.write(&format!("synced\t{name}\t{length}\n"));
+    }
+}
+
+/// Returns `marks` after the window followed the renames `followed`, (old name, new name), all
+/// at once, as it follows the names of a swap.
+pub(crate) fn marks_followed(
+    marks: &std::collections::HashMap<std::path::PathBuf, (u8, u8)>,
+    followed: &[(std::path::PathBuf, std::path::PathBuf)],
+) -> std::collections::HashMap<std::path::PathBuf, (u8, u8)> {
+    let mut after = marks.clone();
+    for (from, _) in followed {
+        after.remove(from);
+    }
+    for (from, to) in followed {
+        if let Some(&moved) = marks.get(from) {
+            after.insert(to.clone(), moved);
+        }
+    }
+    after
+}
+
+/// Checks what must hold of the folder of `case` once the next start after a kill of its job
+/// has put it right, with the marks and stars `marks` that the window then has. `when` says
+/// which run it is. Each file of the case is still there. A Copy leaves each where it was made,
+/// and puts only whole copies in its folder. Any other job leaves each under one name, or under
+/// two that are one file, or two whole copies after a move to another disk cut short between
+/// its copy and its unlink. Each file's marks are at one of its names, and no name holds a file
+/// with the marks of another. Unless the start left the `names` of a Rename Many as they are, no
+/// file is left under a hidden name of Rename Many, and each sidecar is beside one name of a
+/// photo it belongs to.
+pub(crate) fn assert_put_right(
+    case: &Case,
+    (marks, names): (
+        &std::collections::HashMap<std::path::PathBuf, (u8, u8)>,
+        NamesAfterTheStart,
+    ),
+    when: &str,
+) {
+    let are_put_right = names == NamesAfterTheStart::PutRight;
+    let found = files_found(case, when);
+    let names_of = |k: usize| -> Vec<&(std::path::PathBuf, u64, usize)> {
+        found.iter().filter(|(_, _, of)| *of == k).collect()
+    };
+    for (k, file) in case.files.iter().enumerate() {
+        let names = names_of(k);
+        let path = &file.path;
+        assert!(!names.is_empty(), "{when}: {path:?} is lost");
+        let files: std::collections::HashSet<u64> = names.iter().map(|(_, ino, _)| *ino).collect();
+        match case.job {
+            CaseJob::Copy => assert!(
+                names.iter().any(|(name, _, _)| name == path),
+                "{when}: a Copy took {path:?} away: {names:?}"
+            ),
+            _ => assert!(
+                files.len() == 1 || (case.disk == CaseDisk::AnotherDisk && names.len() == 2),
+                "{when}: {path:?} is under {names:?}"
+            ),
+        }
+        let hidden = crate::files::journal::HIDDEN_NAME;
+        let is_hidden = |name: &std::path::Path| {
+            (name.file_name().unwrap().to_string_lossy()).starts_with(hidden)
+        };
+        assert!(
+            !are_put_right || !names.iter().any(|(name, _, _)| is_hidden(name)),
+            "{when}: {path:?} is left under a hidden name: {names:?}"
+        );
+        if let (CaseFileIs::Sidecar(photos), true) = (&file.is, are_put_right) {
+            assert_beside_its_photo(case, &found, (k, photos), when);
+        }
+        let has_its_marks = names
+            .iter()
+            .any(|(name, _, _)| marks.get(name) == Some(&file.marks));
+        assert!(
+            file.marks == (0, 0) || has_its_marks,
+            "{when}: the marks of {path:?} are at none of its names {names:?}: {marks:?}"
+        );
+    }
+    for (name, marked) in marks {
+        let at_name = found.iter().find(|(found, _, _)| found == name);
+        if let Some((_, _, k)) = at_name {
+            let holds = &case.files[*k];
+            assert!(
+                holds.marks == *marked,
+                "{when}: {name:?} holds {:?} with the marks of another file",
+                holds.path
+            );
+        }
+    }
+}
+
+/// Checks that the sidecar of `case` at its place `k` in `case.files`, of the `photos`, is beside
+/// one name of one of them in what was `found`: Glimt's own sidecar at the photo's name with
+/// `.xmp` added, and Adobe's in its folder with its name stem in any case. A Copy leaves the
+/// sidecar where it was, beside its photo, and each copy of it is beside a copy of a photo.
+fn assert_beside_its_photo(
+    case: &Case,
+    found: &[(std::path::PathBuf, u64, usize)],
+    (k, photos): (usize, &[std::path::PathBuf]),
+    when: &str,
+) {
+    let side = &case.files[k].path;
+    let is_own = photos.len() == 1 && *side == crate::metadata::xmp::sidecar(&photos[0]);
+    let stem = |p: &std::path::Path| p.file_stem().unwrap().to_string_lossy().to_lowercase();
+    let is_beside = |at: &std::path::Path, photo: &std::path::Path| match is_own {
+        true => at == crate::metadata::xmp::sidecar(photo),
+        false => at.parent() == photo.parent() && stem(at) == stem(photo),
+    };
+    let photo_names: Vec<&std::path::PathBuf> = (found.iter())
+        .filter(|(_, _, of)| photos.contains(&case.files[*of].path))
+        .map(|(name, _, _)| name)
+        .collect();
+    let mut names = (found.iter().filter(|(_, _, of)| *of == k)).map(|(name, _, _)| name);
+    // Adobe's sidecar of several RAW files belongs to neither while one of them stays, and
+    // stays where it is (`xmp::adobe_sidecars_of`), also when Rename Many gives each a new name.
+    if photos.len() > 1 && found.iter().any(|(name, _, of)| *of == k && name == side) {
+        return;
+    }
+    match case.job {
+        CaseJob::Copy => {
+            for at in names.filter(|at| *at != side) {
+                let mut copies = photo_names.iter().filter(|photo| !photos.contains(photo));
+                assert!(
+                    copies.any(|photo| is_beside(at, photo)),
+                    "{when}: the copy {at:?} of {side:?} is beside no copy of {photos:?}"
+                );
+            }
+        }
+        _ => assert!(
+            names.any(|at| photo_names.iter().any(|photo| is_beside(at, photo))),
+            "{when}: {side:?} is beside none of {photos:?}: {found:?}"
+        ),
+    }
+}
+
+/// Returns each file in the folder of `case` but its logs, with its inode and its place in
+/// `case.files`, the file of the case whose text it holds. A copy's hidden part is left out, as
+/// a kill during the copy leaves it there and nothing removes it, which `file_io::copy_whole`
+/// names as a shortcut. Fails `when` on any other file.
+fn files_found(case: &Case, when: &str) -> Vec<(std::path::PathBuf, u64, usize)> {
+    use std::os::unix::fs::MetadataExt;
+    let logs = case.logs();
+    let mut found = Vec::new();
+    for (path, meta) in names_below(&case.dir) {
+        let name = path.file_name().unwrap().to_string_lossy().into_owned();
+        if path.starts_with(&logs) || meta.is_dir() {
+            continue;
+        }
+        if name.starts_with(crate::files::file_io::TMP_PREFIX) {
+            continue;
+        }
+        assert!(meta.is_file(), "{when}: {path:?} is no file");
+        let bytes = std::fs::read(&path).unwrap();
+        let of =
+            (case.files.iter()).position(|file| file.path.as_os_str().as_encoded_bytes() == bytes);
+        let of = of.unwrap_or_else(|| panic!("{when}: {path:?} holds no file of the case"));
+        found.push((path, meta.ino(), of));
+    }
+    found
+}
+
+/// Returns every name in the folder `dir` and below it, with the inode and the bytes of each
+/// file, sorted, to tell whether anything there changed.
+fn disk_state(dir: &std::path::Path) -> Vec<(std::path::PathBuf, u64, Vec<u8>)> {
+    use std::os::unix::fs::MetadataExt;
+    let mut state: Vec<_> = (names_below(dir).into_iter())
+        .map(|(path, meta)| {
+            let bytes = match meta.is_file() {
+                true => std::fs::read(&path).unwrap(),
+                false => Vec::new(),
+            };
+            (path, meta.ino(), bytes)
+        })
+        .collect();
+    state.sort();
+    state
+}
+
+/// Returns every name in the folder `dir` and below it, with what a look at it without
+/// following a link finds.
+fn names_below(dir: &std::path::Path) -> Vec<(std::path::PathBuf, std::fs::Metadata)> {
+    let mut names = Vec::new();
+    let mut folders = vec![dir.to_path_buf()];
+    while let Some(folder) = folders.pop() {
+        for entry in std::fs::read_dir(&folder).unwrap() {
+            let path = entry.unwrap().path();
+            let meta = std::fs::symlink_metadata(&path).unwrap();
+            if meta.is_dir() {
+                folders.push(path.clone());
+            }
+            names.push((path, meta));
+        }
+    }
+    names
+}
+
 /// Broken forms of `seed`, as a damaged or crafted file has them, for the parsers' tests: bits
 /// flipped, bytes changed, cut short, a piece doubled. Always the same ones for a seed, so a
 /// failure comes again; GLIMT_FUZZ=N for N of them instead of 2,000, GLIMT_FUZZ_SEED=S for
@@ -755,17 +2045,10 @@ pub(crate) fn broken(seed: &[u8]) -> impl Iterator<Item = Vec<u8>> + '_ {
     let n = std::env::var("GLIMT_FUZZ")
         .ok()
         .and_then(|n| n.parse().ok());
-    // Another seed (GLIMT_FUZZ_SEED) gives other mutations; never 0, which xorshift keeps.
-    let seed_value = (std::env::var("GLIMT_FUZZ_SEED").ok())
-        .and_then(|s| s.parse::<u64>().ok())
-        .filter(|&s| s != 0);
-    let mut x: u64 = seed_value.unwrap_or(0x9e37_79b9_7f4a_7c15);
-    let mut next = move || {
-        x ^= x << 13;
-        x ^= x >> 7;
-        x ^= x << 17;
-        x as usize
-    };
+    // Another seed (GLIMT_FUZZ_SEED) gives other mutations.
+    let seed_value = (std::env::var("GLIMT_FUZZ_SEED").ok()).and_then(|s| s.parse::<u64>().ok());
+    let mut numbers = Seeded::new(seed_value.unwrap_or(0));
+    let mut next = move || numbers.number();
     (0..n.unwrap_or(2000)).map(move |_| {
         let mut v = seed.to_vec();
         for _ in 0..1 + next() % 4 {

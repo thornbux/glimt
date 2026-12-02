@@ -1056,7 +1056,7 @@ impl crate::App {
             return Some((t.clone(), *orig, false));
         }
         if let Some(t) = (self.thumbs).thumbnail_of(name, identity) {
-            return Some((t.clone(), t.size(), true));
+            return Some((t.clone(), t.resolution(), true));
         }
         if is_video(Path::new(name)) {
             return None;
@@ -1225,7 +1225,7 @@ impl crate::App {
         let sharper = self.list.loaded_images().get(&i).is_some_and(|s| {
             !s.is_full_resolution
                 && zoom.is_some_and(|z| {
-                    s.texture.size()[0] as f32 + 1.0 < s.original_size[0] as f32 * z.min(1.0)
+                    s.texture.resolution()[0] as f32 + 1.0 < s.original_size[0] as f32 * z.min(1.0)
                 })
         });
         if sharper {
@@ -1666,7 +1666,12 @@ impl crate::App {
         let decode_box = self.decode_box(self.list.shown());
         let grown = loaded.is_some_and(|s| {
             !s.is_full_resolution
-                && grown(decode_box, s.decoded_for, s.texture.size(), s.original_size)
+                && grown(
+                    decode_box,
+                    s.decoded_for,
+                    s.texture.resolution(),
+                    s.original_size,
+                )
         });
         let view = area.size() * ppp;
         let view = if self.viewing.turn.0 % 2 == 1 {
@@ -1675,7 +1680,7 @@ impl crate::App {
             [view.x, view.y]
         };
         let too_small = loaded.is_some_and(|s| {
-            !s.is_full_resolution && too_small(s.texture.size(), s.original_size, scale, view)
+            !s.is_full_resolution && too_small(s.texture.resolution(), s.original_size, scale, view)
         });
         // When not zoomed, the image is decoded again to the size shown, which the decoders'
         // limit now holds. It gets full resolution only where that is larger than a texture may
