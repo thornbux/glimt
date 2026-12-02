@@ -8181,14 +8181,19 @@ mod tests {
             read: crate::files::file_io::fingerprint(&a),
             ..app.shown_copy()
         };
-        let swap = &crate::images::save::SWAPPED_AFTER_LOOK;
-        lock_even_if_poisoned(swap).push((a.clone(), vec![(a.clone(), b.clone())]));
+        // Another program swaps the two right after the look. The share fails the test when the
+        // look never came.
+        let share = crate::support::test_support::SimulatedShare::over(&d);
+        let (to_swap, other) = (a.clone(), b.clone());
+        share.after_the_look_at_the_file_shown(&a, move || {
+            let aside = to_swap.with_extension("swapping");
+            for (from, to) in [(&to_swap, &aside), (&other, &to_swap), (&aside, &other)] {
+                std::fs::rename(from, to).unwrap();
+            }
+        });
         app.export_frames(&ctx, a.clone(), None, (d.clone(), None), how);
         assert!(run_background_until(&mut app, &ctx, |app| !app.working()));
-        assert!(
-            !lock_even_if_poisoned(swap).iter().any(|s| s.0 == a),
-            "never looked at"
-        );
+        drop(share);
         assert!(std::fs::symlink_metadata(d.join("a-frames").join("a-001.png")).is_err());
         assert_eq!(app.window.failed_writes_told(), 1);
         std::fs::remove_dir_all(d).unwrap();
@@ -8215,12 +8220,11 @@ mod tests {
             ..app.shown_copy()
         };
         let at_pick = crate::files::file_io::fingerprint(&gif);
-        crate::support::threads::lock_even_if_poisoned(&crate::images::save::LOOK_FAILS)
-            .push(gif.clone());
+        let share = crate::support::test_support::SimulatedShare::over(&d);
+        share.fails_the_look_of_same_file(&gif, libc::EIO);
         app.export_frames(&ctx, gif.clone(), Some(0), (gif.clone(), at_pick), how);
         let told = run_background_until(&mut app, &ctx, |app| app.window.failed_writes_told() > 0);
-        crate::support::threads::lock_even_if_poisoned(&crate::images::save::LOOK_FAILS)
-            .retain(|f| *f != gif);
+        drop(share);
         assert!(told);
         assert_eq!(std::fs::read(&gif).unwrap(), before);
         std::fs::remove_dir_all(d).unwrap();

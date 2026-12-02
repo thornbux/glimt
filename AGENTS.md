@@ -358,6 +358,7 @@ holds only its `mod` lines, and a new module goes into the folder of what it doe
 | `examples/tools/` | Tools: desktop files and their scripts, and `test-model.py`, a stand-in model |
 | `flatpak/` | The Flatpak manifest, and `cargo-sources.json`, the crates it builds from offline |
 | `tools/check.sh` | Runs the checks before a commit in Docker |
+| `tools/mutants.sh` | Runs cargo-mutants in Docker on the code that decides about the user's files, or on the files named |
 | `tools/sbom.py` | Writes `sbom.cdx.json` and `THIRD-PARTY-LICENSES.txt` |
 | `tools/flatpak-sources.py` | Writes `flatpak/cargo-sources.json` from `Cargo.lock` |
 | `tools/package-smoke.sh` | The release workflow's smoke test of the AppImage and the Flatpak bundle |
@@ -1126,12 +1127,19 @@ from every thread: a look that fails, from now on or once a step was done (a cop
 them); a step that is done and whose answer is lost; an unlink or a replace's rename that fails;
 a rename that cannot be made in one step or by a link; a move that crosses to another disk; a
 folder sync that fails; a folder counted as an NFS mount; a look at a file picked that gives no
-answer; and a moment in which another program acts, right before or after a copy opens its file
-or before a new file is locked. The test names each error number itself, and the share counts
+answer; the look by which two names are told one file, failing alone; an open of a file to read
+it that fails while a look still finds it; and a moment in which
+another program acts, right before or after a copy opens its file, right after a copy found its
+file still the one shown, or before a new file is locked. The test names each error number itself, and the share counts
 the looks made. A rule that no call reached fails the test when the
 share is dropped. A test whose rule guards a way the code must not take says so with
 `take_rules_not_reached`. A record of what was done (`STEPS_AND_SYNCS`, `FOLDERS_SYNCED`) is no
 rule, and stays a hook of file_io's own thread.
+
+The tests themselves are tested by mutation: `tools/mutants.sh [FILE…]` runs cargo-mutants on the
+code that decides about the user's files (job_decisions.rs, transfer_plan.rs, the steps of
+file_io.rs and journal.rs, or the files named), and each mutant that survives gets a test that
+catches it, or a reason it needs none that the maintainer reads before the release.
 
 A fix in the window code that a unit test cannot reach (painting, keys, clicks) gets a check in
 `tools/release-tests/tests.sh`. The check does the steps with keys, `--remote` and clicks by

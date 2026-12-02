@@ -109,6 +109,13 @@ pub(crate) enum RawCall {
     LockNewFile,
     /// A look at a file picked at the name, for its fingerprint (`file_io::PickedFiles`).
     LookAtPicked,
+    /// The look at the name by which two names are told one file or two (`save::same_file`).
+    LookToTellOneFile,
+    /// An open of the file at the name to read it (`decode::open_regular`).
+    Open,
+    /// The look by which a copy finds the file at the name still the one shown
+    /// (`save::CopyAs::is_still_the_file_shown`), right after it.
+    LookedAtTheFileShown,
 }
 
 /// A share that a test puts over its folder, as one that drops for a moment or whose file
@@ -141,6 +148,22 @@ impl SimulatedShare {
     /// Makes the looks at the name `name` fail with the error number `errno` from now on.
     pub(crate) fn fails(&self, name: &std::path::Path, errno: i32) {
         self.add(Names::these(&[name]), None, Answer::LooksFail(errno));
+    }
+
+    /// Makes the look at the name `name` by which two names are told one file or two
+    /// (`save::same_file`) fail with the error number `errno`, while every other look at it
+    /// answers, as a share that drops for a moment at that look.
+    pub(crate) fn fails_the_look_of_same_file(&self, name: &std::path::Path, errno: i32) {
+        let answer = Answer::SameFileLookFails(errno);
+        self.add(Names::these(&[name]), None, answer);
+    }
+
+    /// Makes each open of the file at the name `name` to read it (`decode::open_regular`) fail
+    /// with the error number `errno`, while a look at it still answers, as a share whose cache
+    /// still shows a name that the server removed (ENOENT), or one that stopped answering while
+    /// the file keeps its inode and time (EIO).
+    pub(crate) fn opens_fail(&self, name: &std::path::Path, errno: i32) {
+        self.add(Names::these(&[name]), None, Answer::OpensFail(errno));
     }
 
     /// Makes the looks at the names `names` fail with the error number `errno` from the moment a
@@ -257,6 +280,19 @@ impl SimulatedShare {
     ) {
         let work = Work(Box::new(move |_| work()));
         let answer = Answer::Runs(RawCall::OpenedToCopy, Some(work));
+        self.add(Names::these(&[name]), None, answer);
+    }
+
+    /// Makes the work `work` run once right after a copy found the file at the name `name` still
+    /// the one shown (`save::CopyAs::is_still_the_file_shown`), as another program that renames
+    /// files in that moment.
+    pub(crate) fn after_the_look_at_the_file_shown(
+        &self,
+        name: &std::path::Path,
+        work: impl FnOnce() + Send + 'static,
+    ) {
+        let work = Work(Box::new(move |_| work()));
+        let answer = Answer::Runs(RawCall::LookedAtTheFileShown, Some(work));
         self.add(Names::these(&[name]), None, answer);
     }
 
@@ -392,6 +428,10 @@ impl Names {
 enum Answer {
     /// The looks fail with this error number, and the folders of the names cannot be read.
     LooksFail(i32),
+    /// The look by which two names are told one file or two fails with this error number.
+    SameFileLookFails(i32),
+    /// The opens to read the file fail with this error number.
+    OpensFail(i32),
     /// A step from the name is done, and then answers this error number.
     LosesAnswers(i32),
     /// The unlink fails with this error number, and the name stays.
@@ -428,6 +468,8 @@ impl Answer {
         matches!(
             (self, call),
             (Answer::LooksFail(_), RawCall::Look | RawCall::ReadFolder)
+                | (Answer::SameFileLookFails(_), RawCall::LookToTellOneFile)
+                | (Answer::OpensFail(_), RawCall::Open)
                 | (Answer::UnlinkFails(_), RawCall::Unlink)
                 | (Answer::ReplaceFails(_), RawCall::Replace)
                 | (Answer::NoRenameInOneStep, RawCall::RenameInOneStep)
@@ -622,6 +664,8 @@ pub(crate) fn simulated_share_before(call: RawCall, path: &std::path::Path) -> s
             Ok(())
         }
         Answer::LooksFail(errno)
+        | Answer::SameFileLookFails(errno)
+        | Answer::OpensFail(errno)
         | Answer::LosesAnswers(errno)
         | Answer::UnlinkFails(errno)
         | Answer::ReplaceFails(errno)
