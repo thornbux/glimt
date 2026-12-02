@@ -71,10 +71,14 @@ and versions follow [Semantic Versioning](https://semver.org/).
   was cut short right. Before, the plan went first, and Glimt killed in that moment (a logout's
   SIGKILL, `kill -9`) left the marks and stars at the old names, after a swap on the other photo.
   The next start now follows such a plan without asking: each photo gets the marks and stars it
-  had at its old name when the job began, which loses a mark changed there while the job ran,
-  and the entries of a swap or shift go through its hidden names, so that a follow the window had
-  made before the kill moves nothing back to the other photo. Put back and Leave the names as
-  they are still remove the plan before the marks follow.
+  had at its old name when the job began, or when Finish began, which loses a mark changed there
+  while the job or Finish ran, and the entries of a swap or shift go through its hidden names, so
+  that a follow the window had made before the kill moves nothing back to the other photo. A plan
+  that Glimt 0.114 left is asked about as before. Until the plan goes, a mark, a star or another
+  file operation on its files is refused ("Still working on these files"), so that a start
+  after a kill does not undo it; when the plan cannot note that the entries of a swap reached
+  its hidden names, this is told, and the entries and the files wait for the next start. Put
+  back and Leave the names as they are still remove the plan before the marks follow.
 
 ## [0.114.0] - 2026-12-02
 
