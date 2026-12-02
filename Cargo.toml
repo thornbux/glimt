@@ -13,7 +13,7 @@ readme = "README.md"
 categories = ["multimedia::images"]
 
 [dependencies]
-eframe = { version = "0.37.0", default-features = false, features = ["clipboard", "default_fonts", "glow", "wayland", "x11"] }
+eframe = { version = "0.38.0", default-features = false, features = ["clipboard", "default_fonts", "glow", "wayland", "x11"] }
 fast_image_resize = { version = "6.2.0", default-features = false, features = ["image"] }
 image = { version = "0.25.10", default-features = false, features = ["jpeg", "png", "webp", "gif", "tiff", "pnm", "bmp", "ico", "qoi", "hdr"] }
 # Already in Cargo.lock through eframe and others; here for O_NOFOLLOW, whose value differs

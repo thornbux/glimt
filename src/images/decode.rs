@@ -864,7 +864,7 @@ pub fn let_this_thread_go_first(goes_first: bool) {
 
 pub fn histogram(img: &egui::ColorImage) -> Box<HistogramCounts> {
     let mut h = Box::new([[0; 256]; 5]);
-    for p in &img.pixels {
+    for p in img.pixels() {
         let [r, g, b, a] = p.to_array();
         h[4][a as usize] += 1;
         h[0][r as usize] += 1;
@@ -1257,7 +1257,7 @@ pub fn animation(path: &Path, max: [u32; 2]) -> Option<(Frames, [usize; 2])> {
         let img = frame.into_buffer();
         orig = [img.width() as usize, img.height() as usize];
         let img = color_image(to_display(shrink(img.into(), max).ok()?, None));
-        bytes += img.pixels.len() * 4;
+        bytes += img.pixels().len() * 4;
         out.push((img, ms));
         // Tiny frames pass the memory budget in their thousands, and each becomes a texture
         // when shown, so there are 1,000 at most, and fewer of a large canvas.
@@ -2695,7 +2695,7 @@ mod tests {
     fn counts_alpha() {
         let mut img = eframe::egui::ColorImage::new([2, 1], vec![eframe::egui::Color32::BLACK; 2]);
         assert_eq!(super::histogram(&img)[4][255], 2);
-        img.pixels[1] = eframe::egui::Color32::TRANSPARENT;
+        img.pixels_mut()[1] = eframe::egui::Color32::TRANSPARENT;
         let h = super::histogram(&img);
         assert_eq!((h[4][0], h[4][255]), (1, 1));
     }
@@ -2877,8 +2877,8 @@ mod tests {
         let (frames, orig, _) = super::decode(&file, [50, 50], true, 0).unwrap();
         let shown = &frames[0].0;
         assert_eq!(orig, [200, 400]);
-        assert_eq!(shown.size, [25, 50]);
-        let (top, bottom) = (shown.pixels[0], shown.pixels[shown.pixels.len() - 1]);
+        assert_eq!(shown.resolution(), [25, 50]);
+        let (top, bottom) = (shown.pixels()[0], shown.pixels()[shown.pixels().len() - 1]);
         assert!(top.r() > 200 && top.b() < 50, "{top:?}");
         assert!(bottom.b() > 200 && bottom.r() < 50, "{bottom:?}");
         std::fs::remove_dir_all(dir).unwrap();
@@ -3284,7 +3284,7 @@ mod tests {
             .write_image::<colortype::Gray32Float>(60, 30, &gray)
             .unwrap();
         let (frames, orig, _) = super::decode(&dir.join("gray.tif"), [100, 100], true, 0).unwrap();
-        let px = &frames[0].0.pixels;
+        let px = frames[0].0.pixels();
         assert_eq!(orig, [60, 30]);
         assert_eq!((px[0].r(), px[1].r(), px[px.len() - 1].r()), (0, 0, 255));
         let rgb: Vec<f32> = (0..60 * 30 * 3).map(|i| (i % 3) as f32 * 0.5).collect();
@@ -3313,7 +3313,7 @@ mod tests {
             .save(dir.join("a.hdr"))
             .unwrap();
         let (frames, orig, _) = super::decode(&dir.join("a.hdr"), [100, 100], true, 0).unwrap();
-        let px = &frames[0].0.pixels;
+        let px = frames[0].0.pixels();
         assert_eq!(orig, [100, 10]);
         let (dark, mid, bright) = (px[0].r(), px[50].r(), px[99].r());
         assert!(
@@ -3352,7 +3352,7 @@ mod tests {
         assert_eq!(images, ["a.gel", "b.lsm"].map(std::ffi::OsString::from));
         for name in images {
             let (frames, orig, _) = super::decode(&dir.join(name), [100, 100], true, 0).unwrap();
-            assert_eq!((frames[0].0.size, orig), ([60, 30], [60, 30]));
+            assert_eq!((frames[0].0.resolution(), orig), ([60, 30], [60, 30]));
         }
         std::fs::remove_dir_all(dir).unwrap();
     }
@@ -3611,7 +3611,7 @@ mod tests {
         );
         for name in images {
             let (frames, orig, _) = super::decode(&dir.join(name), [100, 100], true, 0).unwrap();
-            assert_eq!((frames[0].0.size, orig), ([60, 30], [60, 30]));
+            assert_eq!((frames[0].0.resolution(), orig), ([60, 30], [60, 30]));
         }
         std::fs::remove_dir_all(dir).unwrap();
     }
@@ -3650,7 +3650,7 @@ mod tests {
             }
             let decoded = super::decode(&path, [100, 100], true, 0);
             let (frames, size, _) = decoded.unwrap_or_else(|e| panic!("{ext}: {e}"));
-            assert_eq!((frames[0].0.size, size), ([6, 4], [6, 4]), "{ext}");
+            assert_eq!((frames[0].0.resolution(), size), ([6, 4], [6, 4]), "{ext}");
         }
         std::fs::remove_dir_all(dir).unwrap();
     }
@@ -3686,7 +3686,7 @@ mod tests {
         std::fs::remove_file(dir.join(".b.png")).unwrap();
         let (frames, orig, _) = super::decode(&dir.join("a.png"), [100, 100], true, 0).unwrap();
         assert_eq!(
-            (frames.len(), frames[0].0.size, orig),
+            (frames.len(), frames[0].0.resolution(), orig),
             (1, [100, 50], [400, 200])
         );
         // An animated GIF gives every frame with its delay (5 ms counts as 100 ms).

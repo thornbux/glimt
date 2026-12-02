@@ -1094,8 +1094,9 @@ fn preview(ui: &mut egui::Ui, dialog: &PrintDialog, c: &crate::files::config::Co
     let layout = layout_from_settings(c);
     let n = layout.per_page.min(dialog.paths.len());
     let size = |k: usize| {
-        (dialog.previews.get(k).and_then(Option::as_ref))
-            .map_or([4, 3], |t| [t.size()[0] as u32, t.size()[1] as u32])
+        (dialog.previews.get(k).and_then(Option::as_ref)).map_or([4, 3], |t| {
+            [t.resolution()[0] as u32, t.resolution()[1] as u32]
+        })
     };
     let sizes: Vec<[u32; 2]> = (0..n).map(size).collect();
     let page = lay_out_page(&layout, &sizes, c.print_caption);

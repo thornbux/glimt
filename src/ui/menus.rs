@@ -1279,7 +1279,7 @@ pub(crate) fn window<'open>(title: impl AsRef<ShownText>) -> egui::Window<'open>
 }
 
 /// Returns a header of `text` that opens and closes what is under it.
-pub(crate) fn collapsing(text: impl AsRef<ShownText>) -> egui::CollapsingHeader {
+pub(crate) fn collapsing(text: impl AsRef<ShownText>) -> egui::CollapsingHeader<'static> {
     #[allow(clippy::disallowed_methods)] // The one place a collapsing header is made.
     egui::CollapsingHeader::new(text.as_ref().as_str())
 }

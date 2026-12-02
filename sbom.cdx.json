@@ -1,7 +1,7 @@
 {
  "bomFormat": "CycloneDX",
  "specVersion": "1.5",
- "serialNumber": "urn:uuid:f7c4a58b-74d1-54e0-9147-f9f8698e37c4",
+ "serialNumber": "urn:uuid:9e00f7e0-928c-5a41-a0a8-f8754d0c5cb1",
  "version": 1,
  "metadata": {
   "tools": {
@@ -1510,20 +1510,20 @@
   },
   {
    "type": "library",
-   "bom-ref": "pkg:cargo/ecolor@0.37.0",
+   "bom-ref": "pkg:cargo/ecolor@0.38.0",
    "name": "ecolor",
-   "version": "0.37.0",
+   "version": "0.38.0",
    "description": "Color structs and color conversion utilities",
    "licenses": [
     {
      "expression": "MIT OR Apache-2.0"
     }
    ],
-   "purl": "pkg:cargo/ecolor@0.37.0",
+   "purl": "pkg:cargo/ecolor@0.38.0",
    "hashes": [
     {
      "alg": "SHA-256",
-     "content": "31bcbef0d4263a63eb32c4834e5d711613035ce1333468e107d928923e21e6e2"
+     "content": "aa37fe156f296ffe69bb2a132b513cbe06075b3f8f8157179c06f9ea7b274c05"
     }
    ],
    "externalReferences": [
@@ -1535,20 +1535,20 @@
   },
   {
    "type": "library",
-   "bom-ref": "pkg:cargo/eframe@0.37.0",
+   "bom-ref": "pkg:cargo/eframe@0.38.0",
    "name": "eframe",
-   "version": "0.37.0",
+   "version": "0.38.0",
    "description": "egui framework - write GUI apps that compiles to web and/or natively",
    "licenses": [
     {
      "expression": "MIT OR Apache-2.0"
     }
    ],
-   "purl": "pkg:cargo/eframe@0.37.0",
+   "purl": "pkg:cargo/eframe@0.38.0",
    "hashes": [
     {
      "alg": "SHA-256",
-     "content": "9c5642501a65ca657d05f00c643a5c14ff2346cb3818032bfe23d58e1f8e5f84"
+     "content": "3b97e2e4b2c3b6322927d71869d13046eccaf0e7c8dd6f41da503a4d5aca5278"
     }
    ],
    "externalReferences": [
@@ -1560,20 +1560,20 @@
   },
   {
    "type": "library",
-   "bom-ref": "pkg:cargo/egui-wgpu@0.37.0",
+   "bom-ref": "pkg:cargo/egui-wgpu@0.38.0",
    "name": "egui-wgpu",
-   "version": "0.37.0",
+   "version": "0.38.0",
    "description": "Bindings for using egui natively using the wgpu library",
    "licenses": [
     {
      "expression": "MIT OR Apache-2.0"
     }
    ],
-   "purl": "pkg:cargo/egui-wgpu@0.37.0",
+   "purl": "pkg:cargo/egui-wgpu@0.38.0",
    "hashes": [
     {
      "alg": "SHA-256",
-     "content": "0309cbe1febed48af5b974e4bcc424b35e9664863a4d402697147b57a488c864"
+     "content": "aa5855839e41b3c9728fe509daa35e0c4f765216d60f93eef9c5b48290eaf63e"
     }
    ],
    "externalReferences": [
@@ -1585,20 +1585,20 @@
   },
   {
    "type": "library",
-   "bom-ref": "pkg:cargo/egui-winit@0.37.0",
+   "bom-ref": "pkg:cargo/egui-winit@0.38.0",
    "name": "egui-winit",
-   "version": "0.37.0",
+   "version": "0.38.0",
    "description": "Bindings for using egui with winit",
    "licenses": [
     {
      "expression": "MIT OR Apache-2.0"
     }
    ],
-   "purl": "pkg:cargo/egui-winit@0.37.0",
+   "purl": "pkg:cargo/egui-winit@0.38.0",
    "hashes": [
     {
      "alg": "SHA-256",
-     "content": "e4e449f4c4a2a60c7ccb4ba7fa4078417bfe1f9ddc03b5e05ce75748e33a70de"
+     "content": "716ad746afba4b2d6ce5983692f33289f0b2d262fcf9a6ba08f10a420c0aa8bf"
     }
    ],
    "externalReferences": [
@@ -1610,20 +1610,20 @@
   },
   {
    "type": "library",
-   "bom-ref": "pkg:cargo/egui@0.37.0",
+   "bom-ref": "pkg:cargo/egui@0.38.0",
    "name": "egui",
-   "version": "0.37.0",
+   "version": "0.38.0",
    "description": "An easy-to-use immediate mode GUI that runs on both web and native",
    "licenses": [
     {
      "expression": "MIT OR Apache-2.0"
     }
    ],
-   "purl": "pkg:cargo/egui@0.37.0",
+   "purl": "pkg:cargo/egui@0.38.0",
    "hashes": [
     {
      "alg": "SHA-256",
-     "content": "bec9144f49b7a28b5f395d3147e325b4fe3e77ba686eac11d1bdf0a7da3f375f"
+     "content": "e31ec8afef9124ff0d878187fc02023e61af8823e328bbefd4a4c2b112ca438b"
     }
    ],
    "externalReferences": [
@@ -1635,20 +1635,20 @@
   },
   {
    "type": "library",
-   "bom-ref": "pkg:cargo/egui_glow@0.37.0",
+   "bom-ref": "pkg:cargo/egui_glow@0.38.0",
    "name": "egui_glow",
-   "version": "0.37.0",
+   "version": "0.38.0",
    "description": "Bindings for using egui natively using the glow library",
    "licenses": [
     {
      "expression": "MIT OR Apache-2.0"
     }
    ],
-   "purl": "pkg:cargo/egui_glow@0.37.0",
+   "purl": "pkg:cargo/egui_glow@0.38.0",
    "hashes": [
     {
      "alg": "SHA-256",
-     "content": "9275ca5cc35a6b7c94e0e8cedf22542f66cb0cf45ed8ab2657c78ff49fec7268"
+     "content": "b9a5431dcfd4e6df7a1fe48c2f00ecb7b82c330eb13ce38f0acc1f00bf53b696"
     }
    ],
    "externalReferences": [
@@ -1685,20 +1685,20 @@
   },
   {
    "type": "library",
-   "bom-ref": "pkg:cargo/emath@0.37.0",
+   "bom-ref": "pkg:cargo/emath@0.38.0",
    "name": "emath",
-   "version": "0.37.0",
+   "version": "0.38.0",
    "description": "Minimal 2D math library for GUI work",
    "licenses": [
     {
      "expression": "MIT OR Apache-2.0"
     }
    ],
-   "purl": "pkg:cargo/emath@0.37.0",
+   "purl": "pkg:cargo/emath@0.38.0",
    "hashes": [
     {
      "alg": "SHA-256",
-     "content": "e73ce90f54750be8672c02be0743fe47530e6f251e066f0ee2869b59eb297af5"
+     "content": "38818ee44b05cd130535c99758d0c991286c052ffaccf4104d2a096698c7c906"
     }
    ],
    "externalReferences": [
@@ -1785,20 +1785,20 @@
   },
   {
    "type": "library",
-   "bom-ref": "pkg:cargo/epaint@0.37.0",
+   "bom-ref": "pkg:cargo/epaint@0.38.0",
    "name": "epaint",
-   "version": "0.37.0",
+   "version": "0.38.0",
    "description": "Minimal 2D graphics library for GUI work",
    "licenses": [
     {
      "expression": "MIT OR Apache-2.0"
     }
    ],
-   "purl": "pkg:cargo/epaint@0.37.0",
+   "purl": "pkg:cargo/epaint@0.38.0",
    "hashes": [
     {
      "alg": "SHA-256",
-     "content": "97bac86ae3dde93fc3951e790951caea739ff39a6c89d909cdaf1d9278dbb1bd"
+     "content": "21e2d10b3623c6d8f717d1aade61137eda2a4c40d99d4ddb06395712d3a560ac"
     }
    ],
    "externalReferences": [
@@ -1810,20 +1810,20 @@
   },
   {
    "type": "library",
-   "bom-ref": "pkg:cargo/epaint_default_fonts@0.37.0",
+   "bom-ref": "pkg:cargo/epaint_default_fonts@0.38.0",
    "name": "epaint_default_fonts",
-   "version": "0.37.0",
+   "version": "0.38.0",
    "description": "Default fonts for use in epaint / egui",
    "licenses": [
     {
      "expression": "(MIT OR Apache-2.0) AND OFL-1.1 AND Ubuntu-font-1.0"
     }
    ],
-   "purl": "pkg:cargo/epaint_default_fonts@0.37.0",
+   "purl": "pkg:cargo/epaint_default_fonts@0.38.0",
    "hashes": [
     {
      "alg": "SHA-256",
-     "content": "cfc1cc505827f4c23eedc297975a0fd038268d41293f389dd8ff3b574aefab19"
+     "content": "d0ae6efb3ef44405ea764cb736c6886414b9b9dc4cc0ffb6fb0fb68dbc42da64"
     }
    ],
    "externalReferences": [
@@ -2060,20 +2060,45 @@
   },
   {
    "type": "library",
-   "bom-ref": "pkg:cargo/fearless_simd@0.4.1",
+   "bom-ref": "pkg:cargo/fearless_simd@1.3.0",
    "name": "fearless_simd",
-   "version": "0.4.1",
+   "version": "1.3.0",
    "description": "Safer and easier SIMD",
    "licenses": [
     {
      "expression": "Apache-2.0 OR MIT"
     }
    ],
-   "purl": "pkg:cargo/fearless_simd@0.4.1",
+   "purl": "pkg:cargo/fearless_simd@1.3.0",
    "hashes": [
     {
      "alg": "SHA-256",
-     "content": "b97b65636e5b9ef369943878ac74335ba1c55c1cb6adbf1e2c293c624248d693"
+     "content": "6a7107516a8be9a4ffe92495f3dbfe04348be0ad18f17c67a1d846511f99e599"
+    }
+   ],
+   "externalReferences": [
+    {
+     "type": "vcs",
+     "url": "https://github.com/linebender/fearless_simd"
+    }
+   ]
+  },
+  {
+   "type": "library",
+   "bom-ref": "pkg:cargo/fearless_simd_macros@0.1.0",
+   "name": "fearless_simd_macros",
+   "version": "0.1.0",
+   "description": "Procedural macros for fearless_simd",
+   "licenses": [
+    {
+     "expression": "Apache-2.0 OR MIT"
+    }
+   ],
+   "purl": "pkg:cargo/fearless_simd_macros@0.1.0",
+   "hashes": [
+    {
+     "alg": "SHA-256",
+     "content": "3e91d94c6885390b81782d7ee60fd6583b33907333a8b340de25ccf468353315"
     }
    ],
    "externalReferences": [
@@ -2560,20 +2585,20 @@
   },
   {
    "type": "library",
-   "bom-ref": "pkg:cargo/glifo@0.3.0",
+   "bom-ref": "pkg:cargo/glifo@0.5.0",
    "name": "glifo",
-   "version": "0.3.0",
+   "version": "0.5.0",
    "description": "Glifo provides APIs for efficiently rendering text.",
    "licenses": [
     {
      "expression": "Apache-2.0 OR MIT"
     }
    ],
-   "purl": "pkg:cargo/glifo@0.3.0",
+   "purl": "pkg:cargo/glifo@0.5.0",
    "hashes": [
     {
      "alg": "SHA-256",
-     "content": "282a26c1e23de04bdab3e34a21b6f877a479b96737792516b9b8b8f69b6661be"
+     "content": "9ae2e3b09ea1cc45c994a405e4d4154901d4caa867d3e1be3a02be641f62fefa"
     }
    ],
    "externalReferences": [
@@ -2755,31 +2780,6 @@
     {
      "type": "vcs",
      "url": "https://github.com/VoidStarKat/half-rs"
-    }
-   ]
-  },
-  {
-   "type": "library",
-   "bom-ref": "pkg:cargo/harfrust@0.12.0",
-   "name": "harfrust",
-   "version": "0.12.0",
-   "description": "A complete HarfBuzz shaping algorithm port to Rust.",
-   "licenses": [
-    {
-     "expression": "MIT"
-    }
-   ],
-   "purl": "pkg:cargo/harfrust@0.12.0",
-   "hashes": [
-    {
-     "alg": "SHA-256",
-     "content": "c03d949a14aa089bbb282f7dd76a498a7f684428e4257202efc119ec010376f9"
-    }
-   ],
-   "externalReferences": [
-    {
-     "type": "vcs",
-     "url": "https://github.com/harfbuzz/harfrust"
     }
    ]
   },
@@ -4660,31 +4660,6 @@
   },
   {
    "type": "library",
-   "bom-ref": "pkg:cargo/read-fonts@0.41.0",
-   "name": "read-fonts",
-   "version": "0.41.0",
-   "description": "Reading OpenType font files.",
-   "licenses": [
-    {
-     "expression": "MIT OR Apache-2.0"
-    }
-   ],
-   "purl": "pkg:cargo/read-fonts@0.41.0",
-   "hashes": [
-    {
-     "alg": "SHA-256",
-     "content": "046a7d674daf459825b32f5062056d6882db0d2f5a479fbd76ccfc870ac18709"
-    }
-   ],
-   "externalReferences": [
-    {
-     "type": "vcs",
-     "url": "https://github.com/googlefonts/fontations"
-    }
-   ]
-  },
-  {
-   "type": "library",
    "bom-ref": "pkg:cargo/read-fonts@0.46.0",
    "name": "read-fonts",
    "version": "0.46.0",
@@ -5330,31 +5305,6 @@
     {
      "type": "vcs",
      "url": "https://github.com/jedisct1/rust-siphash"
-    }
-   ]
-  },
-  {
-   "type": "library",
-   "bom-ref": "pkg:cargo/skrifa@0.44.0",
-   "name": "skrifa",
-   "version": "0.44.0",
-   "description": "Metadata reader and glyph scaler for OpenType fonts.",
-   "licenses": [
-    {
-     "expression": "MIT OR Apache-2.0"
-    }
-   ],
-   "purl": "pkg:cargo/skrifa@0.44.0",
-   "hashes": [
-    {
-     "alg": "SHA-256",
-     "content": "819ab7d62b1d3e72d9d9dea5650bac30424f9111364bb94928dbf5ecad1baa68"
-    }
-   ],
-   "externalReferences": [
-    {
-     "type": "vcs",
-     "url": "https://github.com/googlefonts/fontations"
     }
    ]
   },
@@ -6460,20 +6410,20 @@
   },
   {
    "type": "library",
-   "bom-ref": "pkg:cargo/vello_common@0.2.0",
+   "bom-ref": "pkg:cargo/vello_common@0.4.0",
    "name": "vello_common",
-   "version": "0.2.0",
+   "version": "0.4.0",
    "description": "Core data structures and utilities shared across the Vello rendering, including geometry processing and tiling logic.",
    "licenses": [
     {
      "expression": "Apache-2.0 OR MIT"
     }
    ],
-   "purl": "pkg:cargo/vello_common@0.2.0",
+   "purl": "pkg:cargo/vello_common@0.4.0",
    "hashes": [
     {
      "alg": "SHA-256",
-     "content": "bbb2141a2bca6e6d598e471fd4d1d7eed8e020aad6a28187edda07f091a325dd"
+     "content": "6d9447018538224861c1bd825471dcc67ffa973c97de666bf6296b72dbb2f166"
     }
    ],
    "externalReferences": [
@@ -6485,20 +6435,20 @@
   },
   {
    "type": "library",
-   "bom-ref": "pkg:cargo/vello_cpu@0.2.0",
+   "bom-ref": "pkg:cargo/vello_cpu@0.4.0",
    "name": "vello_cpu",
-   "version": "0.2.0",
+   "version": "0.4.0",
    "description": "A CPU-based renderer for Vello, optimized for SIMD and multithreaded execution.",
    "licenses": [
     {
      "expression": "Apache-2.0 OR MIT"
     }
    ],
-   "purl": "pkg:cargo/vello_cpu@0.2.0",
+   "purl": "pkg:cargo/vello_cpu@0.4.0",
    "hashes": [
     {
      "alg": "SHA-256",
-     "content": "ace506ca414548966fcf3c283be94eb1cad8254de488791ee698bf438b0890a9"
+     "content": "5d6b3db720c5d3aa8783cb1c042d8a77142df70bd0f742dc9005f6d6efe33ebf"
     }
    ],
    "externalReferences": [
@@ -8174,21 +8124,21 @@
    "dependsOn": []
   },
   {
-   "ref": "pkg:cargo/ecolor@0.37.0",
+   "ref": "pkg:cargo/ecolor@0.38.0",
    "dependsOn": [
     "pkg:cargo/bytemuck@1.25.2",
-    "pkg:cargo/emath@0.37.0"
+    "pkg:cargo/emath@0.38.0"
    ]
   },
   {
-   "ref": "pkg:cargo/eframe@0.37.0",
+   "ref": "pkg:cargo/eframe@0.38.0",
    "dependsOn": [
     "pkg:cargo/ahash@0.8.15",
     "pkg:cargo/document-features@0.2.12",
-    "pkg:cargo/egui-wgpu@0.37.0",
-    "pkg:cargo/egui-winit@0.37.0",
-    "pkg:cargo/egui@0.37.0",
-    "pkg:cargo/egui_glow@0.37.0",
+    "pkg:cargo/egui-wgpu@0.38.0",
+    "pkg:cargo/egui-winit@0.38.0",
+    "pkg:cargo/egui@0.38.0",
+    "pkg:cargo/egui_glow@0.38.0",
     "pkg:cargo/glow@0.17.0",
     "pkg:cargo/glutin-winit@0.5.0",
     "pkg:cargo/glutin@0.32.3",
@@ -8203,13 +8153,13 @@
    ]
   },
   {
-   "ref": "pkg:cargo/egui-wgpu@0.37.0",
+   "ref": "pkg:cargo/egui-wgpu@0.38.0",
    "dependsOn": [
     "pkg:cargo/ahash@0.8.15",
     "pkg:cargo/bytemuck@1.25.2",
     "pkg:cargo/document-features@0.2.12",
-    "pkg:cargo/egui@0.37.0",
-    "pkg:cargo/epaint@0.37.0",
+    "pkg:cargo/egui@0.38.0",
+    "pkg:cargo/epaint@0.38.0",
     "pkg:cargo/log@0.4.35",
     "pkg:cargo/profiling@1.0.18",
     "pkg:cargo/thiserror@2.0.21",
@@ -8220,12 +8170,12 @@
    ]
   },
   {
-   "ref": "pkg:cargo/egui-winit@0.37.0",
+   "ref": "pkg:cargo/egui-winit@0.38.0",
    "dependsOn": [
     "pkg:cargo/accesskit_winit@0.34.2",
     "pkg:cargo/arboard@3.7.0",
     "pkg:cargo/bytemuck@1.25.2",
-    "pkg:cargo/egui@0.37.0",
+    "pkg:cargo/egui@0.38.0",
     "pkg:cargo/log@0.4.35",
     "pkg:cargo/profiling@1.0.18",
     "pkg:cargo/raw-window-handle@0.6.2",
@@ -8235,13 +8185,13 @@
    ]
   },
   {
-   "ref": "pkg:cargo/egui@0.37.0",
+   "ref": "pkg:cargo/egui@0.38.0",
    "dependsOn": [
     "pkg:cargo/accesskit@0.25.2",
     "pkg:cargo/ahash@0.8.15",
     "pkg:cargo/bitflags@2.13.2",
-    "pkg:cargo/emath@0.37.0",
-    "pkg:cargo/epaint@0.37.0",
+    "pkg:cargo/emath@0.38.0",
+    "pkg:cargo/epaint@0.38.0",
     "pkg:cargo/itertools@0.15.0",
     "pkg:cargo/log@0.4.35",
     "pkg:cargo/nohash-hasher@0.2.0",
@@ -8251,10 +8201,10 @@
    ]
   },
   {
-   "ref": "pkg:cargo/egui_glow@0.37.0",
+   "ref": "pkg:cargo/egui_glow@0.38.0",
    "dependsOn": [
     "pkg:cargo/bytemuck@1.25.2",
-    "pkg:cargo/egui@0.37.0",
+    "pkg:cargo/egui@0.38.0",
     "pkg:cargo/glow@0.17.0",
     "pkg:cargo/log@0.4.35",
     "pkg:cargo/profiling@1.0.18",
@@ -8266,7 +8216,7 @@
    "dependsOn": []
   },
   {
-   "ref": "pkg:cargo/emath@0.37.0",
+   "ref": "pkg:cargo/emath@0.38.0",
    "dependsOn": [
     "pkg:cargo/bytemuck@1.25.2"
    ]
@@ -8291,30 +8241,30 @@
    ]
   },
   {
-   "ref": "pkg:cargo/epaint@0.37.0",
+   "ref": "pkg:cargo/epaint@0.38.0",
    "dependsOn": [
     "pkg:cargo/ahash@0.8.15",
     "pkg:cargo/bytemuck@1.25.2",
-    "pkg:cargo/ecolor@0.37.0",
-    "pkg:cargo/emath@0.37.0",
-    "pkg:cargo/epaint_default_fonts@0.37.0",
+    "pkg:cargo/ecolor@0.38.0",
+    "pkg:cargo/emath@0.38.0",
+    "pkg:cargo/epaint_default_fonts@0.38.0",
     "pkg:cargo/font-types@0.12.7",
-    "pkg:cargo/harfrust@0.12.0",
+    "pkg:cargo/harfrust@0.15.0",
     "pkg:cargo/log@0.4.35",
     "pkg:cargo/nohash-hasher@0.2.0",
     "pkg:cargo/parking_lot@0.12.5",
     "pkg:cargo/profiling@1.0.18",
     "pkg:cargo/self_cell@1.3.0",
-    "pkg:cargo/skrifa@0.44.0",
+    "pkg:cargo/skrifa@0.49.0",
     "pkg:cargo/smallvec@1.16.6",
     "pkg:cargo/unicode-general-category@1.1.0",
     "pkg:cargo/unicode-properties@0.1.5",
     "pkg:cargo/unicode-segmentation@1.13.3",
-    "pkg:cargo/vello_cpu@0.2.0"
+    "pkg:cargo/vello_cpu@0.4.0"
    ]
   },
   {
-   "ref": "pkg:cargo/epaint_default_fonts@0.37.0",
+   "ref": "pkg:cargo/epaint_default_fonts@0.38.0",
    "dependsOn": []
   },
   {
@@ -8373,8 +8323,16 @@
    ]
   },
   {
-   "ref": "pkg:cargo/fearless_simd@0.4.1",
+   "ref": "pkg:cargo/fearless_simd@1.3.0",
    "dependsOn": []
+  },
+  {
+   "ref": "pkg:cargo/fearless_simd_macros@0.1.0",
+   "dependsOn": [
+    "pkg:cargo/proc-macro2@1.0.107",
+    "pkg:cargo/quote@1.0.47",
+    "pkg:cargo/syn@3.0.10"
+   ]
   },
   {
    "ref": "pkg:cargo/find-msvc-tools@0.1.16",
@@ -8495,23 +8453,23 @@
    ]
   },
   {
-   "ref": "pkg:cargo/glifo@0.3.0",
+   "ref": "pkg:cargo/glifo@0.5.0",
    "dependsOn": [
     "pkg:cargo/bytemuck@1.25.2",
     "pkg:cargo/foldhash@0.2.0",
     "pkg:cargo/hashbrown@0.17.2",
     "pkg:cargo/log@0.4.35",
     "pkg:cargo/peniko@0.6.1",
-    "pkg:cargo/skrifa@0.44.0",
+    "pkg:cargo/skrifa@0.49.0",
     "pkg:cargo/smallvec@1.16.6",
-    "pkg:cargo/vello_common@0.2.0"
+    "pkg:cargo/vello_common@0.4.0"
    ]
   },
   {
    "ref": "pkg:cargo/glimt@0.114.0",
    "dependsOn": [
     "pkg:cargo/arboard@3.7.0",
-    "pkg:cargo/eframe@0.37.0",
+    "pkg:cargo/eframe@0.38.0",
     "pkg:cargo/fast_image_resize@6.2.0",
     "pkg:cargo/flate2@1.1.11",
     "pkg:cargo/futures-lite@2.6.1",
@@ -8582,15 +8540,6 @@
     "pkg:cargo/cfg-if@1.0.5",
     "pkg:cargo/num-traits@0.2.19",
     "pkg:cargo/zerocopy@0.8.66"
-   ]
-  },
-  {
-   "ref": "pkg:cargo/harfrust@0.12.0",
-   "dependsOn": [
-    "pkg:cargo/bitflags@2.13.2",
-    "pkg:cargo/bytemuck@1.25.2",
-    "pkg:cargo/read-fonts@0.41.0",
-    "pkg:cargo/smallvec@1.16.6"
    ]
   },
   {
@@ -9126,14 +9075,6 @@
    "dependsOn": []
   },
   {
-   "ref": "pkg:cargo/read-fonts@0.41.0",
-   "dependsOn": [
-    "pkg:cargo/bytemuck@1.25.2",
-    "pkg:cargo/font-types@0.12.7",
-    "pkg:cargo/once_cell@1.21.4"
-   ]
-  },
-  {
    "ref": "pkg:cargo/read-fonts@0.46.0",
    "dependsOn": [
     "pkg:cargo/bytemuck@1.25.2",
@@ -9299,13 +9240,6 @@
   {
    "ref": "pkg:cargo/siphasher@1.0.4",
    "dependsOn": []
-  },
-  {
-   "ref": "pkg:cargo/skrifa@0.44.0",
-   "dependsOn": [
-    "pkg:cargo/bytemuck@1.25.2",
-    "pkg:cargo/read-fonts@0.41.0"
-   ]
   },
   {
    "ref": "pkg:cargo/skrifa@0.49.0",
@@ -9644,10 +9578,11 @@
    ]
   },
   {
-   "ref": "pkg:cargo/vello_common@0.2.0",
+   "ref": "pkg:cargo/vello_common@0.4.0",
    "dependsOn": [
     "pkg:cargo/bytemuck@1.25.2",
-    "pkg:cargo/fearless_simd@0.4.1",
+    "pkg:cargo/fearless_simd@1.3.0",
+    "pkg:cargo/fearless_simd_macros@0.1.0",
     "pkg:cargo/guillotiere@0.7.0",
     "pkg:cargo/log@0.4.35",
     "pkg:cargo/peniko@0.6.1",
@@ -9656,12 +9591,14 @@
    ]
   },
   {
-   "ref": "pkg:cargo/vello_cpu@0.2.0",
+   "ref": "pkg:cargo/vello_cpu@0.4.0",
    "dependsOn": [
     "pkg:cargo/bytemuck@1.25.2",
-    "pkg:cargo/glifo@0.3.0",
+    "pkg:cargo/fearless_simd@1.3.0",
+    "pkg:cargo/fearless_simd_macros@0.1.0",
+    "pkg:cargo/glifo@0.5.0",
     "pkg:cargo/hashbrown@0.17.2",
-    "pkg:cargo/vello_common@0.2.0"
+    "pkg:cargo/vello_common@0.4.0"
    ]
   },
   {
