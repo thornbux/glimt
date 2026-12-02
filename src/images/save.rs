@@ -92,26 +92,6 @@ pub(crate) const MAX_JPEG_EXIF: usize = 65_527;
 /// hold the old orientation.
 const DROPPED_PHOTOSHOP_RESOURCES: [u16; 4] = [0x0409, 0x040C, 0x0422, 0x0424];
 
-/// Makes a look at each of these names in `same_file` fail with an error other than NotFound, as
-/// on a share that drops for a moment. It holds for every thread, so that it also reaches the
-/// background thread of Save This Frame. Each test puts its own name and takes only that one
-/// out, so that tests that run at the same time never take each other's.
-#[cfg(test)]
-pub(crate) static LOOK_FAILS: std::sync::Mutex<Vec<std::path::PathBuf>> =
-    std::sync::Mutex::new(Vec::new());
-
-/// Swaps the names of each pair, once, right after `CopyAs::is_still_the_file_shown` found the
-/// file at the name looked at still the one shown, as another program that renames files in that
-/// moment. It holds for every thread, so that it reaches the background thread of Export Frames.
-/// Each test puts its own entry, by the name it looks at, so that tests that run at the same time
-/// never take each other's.
-// shortcut: this is a hook of its own beside LOOK_FAILS; it moves into
-// `test_support::SimulatedShare` as a rule (names swapped right after a look) when the share's
-// tests next change.
-#[cfg(test)]
-pub(crate) static SWAPPED_AFTER_LOOK: std::sync::Mutex<Vec<SwappedAfterLook>> =
-    std::sync::Mutex::new(Vec::new());
-
 // Makes `same_file_by_opening` on this thread find this name gone, while a look still finds it,
 // as on a share whose cache still shows a name that the server removed.
 #[cfg(test)]
@@ -171,19 +151,16 @@ impl CopyAs {
         let looked = crate::files::file_io::is_still_the_file(path, known)
             .map(|_| ())
             .map_err(|e| ShownText::of_error(&e));
+        // In a test, another program may act right after the look.
         #[cfg(test)]
-        tests::swap_after_look(path);
+        crate::support::test_support::simulated_share_before(
+            crate::support::test_support::RawCall::LookedAtTheFileShown,
+            path,
+        )
+        .map_err(|e| ShownText::of_error(&e))?;
         looked
     }
 }
-
-/// The name a test's look is at, and the pairs of names swapped right after it
-/// (`SWAPPED_AFTER_LOOK`).
-#[cfg(test)]
-pub(crate) type SwappedAfterLook = (
-    std::path::PathBuf,
-    Vec<(std::path::PathBuf, std::path::PathBuf)>,
-);
 
 /// A copy of an image made in memory (`copy_bytes`), or a frame of it (`frame_png`), to be saved
 /// as a file (`save_copy_with_sidecar`): its bytes, and the sidecar of the image it was made
@@ -1232,15 +1209,14 @@ pub(crate) fn same_file(a: &Path, b: &Path) -> std::io::Result<bool> {
     })
 }
 
-/// Looks at `p` for `same_file`, which a test can make fail (`LOOK_FAILS`).
+/// Looks at `p` for `same_file`. In a test, the simulated share may fail this look alone
+/// (`SimulatedShare::fails_the_look_of_same_file`).
 fn look_in_same_file(p: &Path) -> std::io::Result<std::fs::Metadata> {
     #[cfg(test)]
-    if crate::support::threads::lock_even_if_poisoned(&LOOK_FAILS)
-        .iter()
-        .any(|f| f == p)
-    {
-        return Err(std::io::Error::other("the share stopped answering"));
-    }
+    crate::support::test_support::simulated_share_before(
+        crate::support::test_support::RawCall::LookToTellOneFile,
+        p,
+    )?;
     crate::files::file_io::look_through(p).metadata()
 }
 
@@ -3487,9 +3463,11 @@ mod tests {
             webp_quality: 90,
             strip: true,
         };
-        crate::support::threads::lock_even_if_poisoned(&super::LOOK_FAILS).push(a.clone());
-        let saved = super::save_as(&a, &how, &a, fingerprint(&a));
-        crate::support::threads::lock_even_if_poisoned(&super::LOOK_FAILS).retain(|f| *f != a);
+        let at_pick = fingerprint(&a);
+        let share = crate::support::test_support::SimulatedShare::over(&dir);
+        share.fails_the_look_of_same_file(&a, libc::EIO);
+        let saved = super::save_as(&a, &how, &a, at_pick);
+        drop(share);
         assert!(saved.is_err());
         assert_eq!(std::fs::read(&a).unwrap(), before);
         std::fs::remove_dir_all(dir).unwrap();
@@ -4059,24 +4037,6 @@ mod tests {
         assert_eq!(image::image_dimensions(&long).unwrap(), (8, 8));
         assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 2);
         std::fs::remove_dir_all(dir).unwrap();
-    }
-
-    /// Swaps the pairs of names of `SWAPPED_AFTER_LOOK` when it names `path` as the name looked
-    /// at, once.
-    pub(super) fn swap_after_look(path: &std::path::Path) {
-        let swap = {
-            let mut all =
-                crate::support::threads::lock_even_if_poisoned(&super::SWAPPED_AFTER_LOOK);
-            all.iter()
-                .position(|s| s.0 == path)
-                .map(|at| all.remove(at))
-        };
-        for (a, b) in swap.map(|s| s.1).unwrap_or_default() {
-            let aside = a.with_extension("swapping");
-            for (from, to) in [(&a, &aside), (&b, &a), (&aside, &b)] {
-                std::fs::rename(from, to).unwrap();
-            }
-        }
     }
 
     /// The copy of the whole image in `format` (`None` for the original's), with its metadata
@@ -4893,7 +4853,6 @@ mod tests {
     /// read after the look, so the copy got the other photo's keywords.
     #[test]
     fn a_copy_takes_no_sidecar_of_a_file_put_at_the_name_after_its_look() {
-        use crate::support::threads::lock_even_if_poisoned;
         let dir = std::env::temp_dir().join(format!("glimt-copy-swapped-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
@@ -4907,13 +4866,20 @@ mod tests {
             read: crate::files::file_io::fingerprint(&a),
             ..copy_as(None, false)
         };
-        let swapped = vec![(a.clone(), b.clone()), (side(&a), side(&b))];
-        lock_even_if_poisoned(&super::SWAPPED_AFTER_LOOK).push((a.clone(), swapped));
+        // Another program swaps the photos and their sidecars right after the look. The share
+        // fails the test when the look never came.
+        let share = crate::support::test_support::SimulatedShare::over(&dir);
+        let swapped = [(a.clone(), b.clone()), (side(&a), side(&b))];
+        share.after_the_look_at_the_file_shown(&a, move || {
+            for (a, b) in swapped {
+                let aside = a.with_extension("swapping");
+                for (from, to) in [(&a, &aside), (&b, &a), (&aside, &b)] {
+                    std::fs::rename(from, to).unwrap();
+                }
+            }
+        });
         let saved = super::save_as(&a, &how, &c, None);
-        let left = lock_even_if_poisoned(&super::SWAPPED_AFTER_LOOK)
-            .iter()
-            .any(|s| s.0 == a);
-        assert!(!left, "never looked at");
+        drop(share);
         assert_eq!(saved.unwrap().0, c);
         assert_eq!(image::image_dimensions(&c).unwrap(), (4, 3));
         assert_eq!(std::fs::read_to_string(side(&c)).unwrap(), "a's");
