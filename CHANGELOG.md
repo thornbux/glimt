@@ -43,6 +43,15 @@ and versions follow [Semantic Versioning](https://semver.org/).
   theme, and of the Desktop theme on a dark desktop, is a brighter grey. The keys of a menu row
   that is on, such as Show Info Panel's Ctrl+K while the panel shows, are in the row's own colour,
   as its icon is, where the dim grey could hardly be seen on the accent.
+- Text on the accent is readable in every theme: a selected item, the folder path's current
+  folder, a menu row that is on, selected text and a key of the Keyboard Map keep a contrast of at
+  least 4.5:1. The accent is darkened under white text (or lightened under black text) only as
+  far as that needs, as Dark's and GNOME's blue were at 3.3:1 and 3.8:1; in Nord and the High
+  Contrast themes the theme's text colour was drawn on the accent (1.4:1 to 2.4:1), and now the
+  selection's own is. Links keep 4.5:1 on the panel, a window and a striped row, mixed from the
+  accent as little as that needs. Check Images shows its count beside the progress bar, where it
+  was on the bar and could not be read in some themes. Save as Theme still writes the accent
+  itself.
 
 ## [0.114.0] - 2026-12-02
 
