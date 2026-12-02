@@ -10538,6 +10538,16 @@ mod tests {
         );
         assert!(!app.are_free_to_change(std::slice::from_ref(&a)));
         assert!(app.notice.text().is_some_and(|t| t.contains("later start")));
+        // An add of a.png, now b's photo, is refused too, as the next start's follow would move
+        // its entry on to b.png (R2-1).
+        let k = (0..app.list.files().len()).find(|&i| app.path(i) == a);
+        app.list.select([k.unwrap()].into());
+        let added_to = crate::model::collections::CollectionAddedTo::Saved(saved.clone());
+        let targets = app.targets().unwrap();
+        app.add_to_collection(&ctx, targets, added_to);
+        assert!(run_background_until(&mut app, &ctx, |app| !app.working()));
+        let entries = crate::model::collections::load(&saved).unwrap();
+        assert!(!entries.contains(&a), "added at a held name: {entries:?}");
         // The plan as a kill leaves it, no longer locked by this window.
         let copy = dir.join("plan-at-the-kill");
         std::fs::copy(&plan_path, &copy).unwrap();
