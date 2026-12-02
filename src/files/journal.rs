@@ -6814,4 +6814,210 @@ mod tests {
         super::TEST_MOUNTS_SHOWING.with_borrow_mut(Vec::clear);
         std::fs::remove_dir_all(&dir).unwrap();
     }
+
+    /// A temporary folder of its own for one of the tests below, made anew.
+    fn mutants_dir(name: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "glimt-test-journal-left-{name}-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    /// A Finish that fails, and whose undo of its own steps leaves a file stuck, counts both files
+    /// as left, so that the plan stays for them. Counted as nothing left, the plan would go with
+    /// a file under a name the plan alone knows.
+    #[test]
+    fn a_finish_whose_undo_is_stuck_counts_the_stuck_file() {
+        let dir = mutants_dir("finish-stuck");
+        let (a, b, c, d) = (dir.join("a"), dir.join("b"), dir.join("c"), dir.join("d"));
+        for name in [&a, &c, &d] {
+            std::fs::write(name, "x").unwrap();
+        }
+        // a → b is done, c → d is refused (d is taken), and the look at b fails after a's step,
+        // so the undo of a → b is stuck.
+        let share = crate::support::test_support::SimulatedShare::over(&dir);
+        share.fails_after_step(&a, &[&b], libc::EIO);
+        let moves = [(a.clone(), b.clone()), (c.clone(), d.clone())];
+        let finished = super::finish(&moves, 0);
+        drop(share);
+        assert_eq!(finished, (0, 2));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// A delete that cannot tell whether a file went keeps its log for the next start, which then
+    /// finds out, so that the marks of a file that stayed are not forgotten with the log.
+    #[test]
+    fn a_delete_that_cannot_tell_keeps_its_log() {
+        let dir = mutants_dir("delete-kept");
+        let (jobs, photo) = (dir.join("jobs"), dir.join("a.png"));
+        std::fs::write(&photo, "x").unwrap();
+        let mut log = super::start_delete_log(&jobs, "delete", None).unwrap();
+        log.note(std::slice::from_ref(&photo));
+        log.keep_for_the_next_start();
+        log.remove_once_forgotten();
+        crate::files::file_io::wait_for_queued_writes();
+        crate::files::file_io::wait_for_queued_writes();
+        assert_eq!(std::fs::read_dir(&jobs).unwrap().count(), 1);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// Only the middle of a swap waits for its names on disk before its count; the other steps
+    /// are counted without a sync of their own. A share whose syncs fail refuses the middle alone.
+    #[test]
+    fn only_the_middle_of_a_swap_waits_for_its_names_on_disk() {
+        let dir = mutants_dir("swap-middle");
+        let name = |n: &str| dir.join(n);
+        let swap = vec![
+            (name("a"), name(".t0")),
+            (name("b"), name(".t1")),
+            (name(".t0"), name("b")),
+            (name(".t1"), name("a")),
+        ];
+        let mut plan = super::start_journal(&dir, &swap).unwrap();
+        let share = crate::support::test_support::SimulatedShare::over(&dir);
+        share.syncs_fail(libc::EIO);
+        let first = plan.count_rename_done();
+        let middle = plan.count_rename_done();
+        drop(share);
+        assert!(first.is_ok() && middle.is_err(), "{first:?} {middle:?}");
+        plan.keep_on_disk();
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// A name that is there, or surely gone, can be looked at; one whose look fails cannot, so
+    /// that leaving the names keeps the plan for a later start.
+    #[test]
+    fn a_name_can_be_looked_at_unless_its_look_fails() {
+        let dir = mutants_dir("looked-at");
+        let (there, gone, failing) = (dir.join("a"), dir.join("b"), dir.join("c"));
+        std::fs::write(&there, "x").unwrap();
+        std::fs::write(&failing, "x").unwrap();
+        let share = crate::support::test_support::SimulatedShare::over(&dir);
+        share.fails(&failing, libc::EIO);
+        let looked = [&there, &gone, &failing].map(|p| super::can_be_looked_at(p).is_ok());
+        drop(share);
+        assert_eq!(looked, [true, true, false]);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// A photo deleted for good, or not as the delete left it, whose hidden sidecar cannot be
+    /// looked at keeps the log for a later start, so that its sidecar is put right then.
+    #[test]
+    fn a_hidden_sidecar_of_a_photo_that_went_that_cannot_be_looked_at_waits() {
+        let dir = mutants_dir("hidden-unseen");
+        let photo = dir.join("a.png");
+        let side = crate::metadata::xmp::sidecar(&photo);
+        let hidden = crate::files::file_io::tmp_path(&side);
+        std::fs::write(&hidden, "x").unwrap();
+        let share = crate::support::test_support::SimulatedShare::over(&dir);
+        share.fails(&hidden, libc::EIO);
+        let noted = [[photo.clone(), side, hidden]];
+        let (_, unseen) =
+            super::sidecars_back_from_hiding(&noted, std::slice::from_ref(&photo), &[], &[]);
+        drop(share);
+        assert_eq!(unseen, [photo]);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// A sidecar put aside whose own name another file has taken since stays hidden, and that is
+    /// what is told; a failure of another kind is told as one that may have left it hidden.
+    #[test]
+    fn a_hidden_sidecar_is_told_by_why_it_could_not_go_back() {
+        let dir = mutants_dir("hidden-back");
+        let photo = dir.join("a.png");
+        let side = crate::metadata::xmp::sidecar(&photo);
+        let hidden = crate::files::file_io::tmp_path(&side);
+        std::fs::write(&hidden, "hidden").unwrap();
+        std::fs::write(&side, "another").unwrap();
+        let _ = crate::files::file_io::take_save_error();
+        assert!(!super::give_back_from_hiding(&photo, &side, &hidden));
+        let told = crate::files::file_io::take_save_error().map(|f| f.text());
+        assert!(
+            told.as_deref().is_some_and(|t| t.contains("taken")),
+            "{told:?}"
+        );
+        std::fs::remove_file(&side).unwrap();
+        let share = crate::support::test_support::SimulatedShare::over(&dir);
+        share.fails(&hidden, libc::EIO);
+        super::give_back_from_hiding(&photo, &side, &hidden);
+        drop(share);
+        let told = crate::files::file_io::take_save_error().map(|f| f.text());
+        assert!(
+            told.as_deref().is_some_and(|t| t.contains("hidden name")),
+            "{told:?}"
+        );
+        assert!(
+            told.as_deref().is_some_and(|t| !t.contains("taken")),
+            "{told:?}"
+        );
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// A sidecar that another window wrote at a photo's old name follows the photo to the name a
+    /// finished plan gave it, so that the photo keeps its keywords, and stays while no photo is
+    /// at that name.
+    #[test]
+    fn a_sidecar_at_a_photos_old_name_follows_it_after_a_finish() {
+        let dir = mutants_dir("unplanned-follows");
+        let (a, b) = (dir.join("a.png"), dir.join("b.png"));
+        std::fs::write(&b, "photo").unwrap();
+        let (at_a, at_b) = (
+            crate::metadata::xmp::sidecar(&a),
+            crate::metadata::xmp::sidecar(&b),
+        );
+        std::fs::write(&at_a, "keywords").unwrap();
+        let moves = [(a, b.clone())];
+        // Not while the photo is not at its new name: the sidecar then has no photo to follow.
+        std::fs::rename(&b, dir.join("away.png")).unwrap();
+        super::unplanned_sidecars_follow_their_photos(&moves, |file| file.last().copied());
+        assert!(at_a.exists() && !at_b.exists());
+        std::fs::rename(dir.join("away.png"), &b).unwrap();
+        super::unplanned_sidecars_follow_their_photos(&moves, |file| file.last().copied());
+        assert!(!at_a.exists() && at_b.exists());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// A plan whose steps have no fingerprints, as a damaged plan may have, is still put right by
+    /// its names, with no panic: its list of fingerprints has one entry for each step.
+    #[test]
+    fn a_plan_without_fingerprints_is_put_right_by_its_names() {
+        let dir = mutants_dir("plan-no-prints");
+        let (jobs, a, b) = (dir.join("jobs"), dir.join("a.png"), dir.join("b.png"));
+        std::fs::write(&b, "photo").unwrap();
+        let records = [super::Record::Step {
+            number: 0,
+            from: a.clone(),
+            to: Some(b.clone()),
+            fingerprint: None,
+        }];
+        let plan = super::JobLog::start(&jobs, "rename", &records).unwrap();
+        let path = plan.path().clone();
+        drop(plan);
+        let moves = [(a.clone(), b.clone())];
+        assert_eq!(super::repaired(&path, &moves, Some(1), true), Some((1, 0)));
+        assert!(a.exists() && !b.exists());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// A sidecar that cannot follow its photo, as another file has its new name, is an error to
+    /// tell, as the sidecar is not at its new name; only a step that left it there counts as done.
+    #[test]
+    fn a_sidecar_that_cannot_follow_is_told() {
+        let dir = mutants_dir("unplanned-taken");
+        let (a, b) = (dir.join("a.png"), dir.join("b.png"));
+        std::fs::write(&b, "photo").unwrap();
+        let (at_a, at_b) = (
+            crate::metadata::xmp::sidecar(&a),
+            crate::metadata::xmp::sidecar(&b),
+        );
+        std::fs::write(&at_a, "keywords").unwrap();
+        std::fs::write(&at_b, "another").unwrap();
+        let mut names = crate::metadata::xmp::AdobeNames::default();
+        let followed = super::unplanned_sidecar_follows(&a, &b, &mut names);
+        assert!(followed.is_err(), "{followed:?}");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 }
