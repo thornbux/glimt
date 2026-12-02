@@ -5,8 +5,9 @@
 //! EXIF only in a text chunk. `set_attribute` and `attribute` set and read a file's extended
 //! attribute. `assert_panel_slides` checks that a panel slides out and then rests, after
 //! `draw_until_answered` has waited for the background work that the panel asked for.
-//! `SimulatedShare` puts a share that drops for a moment over a test's folder, whose answers
-//! file_io takes before the disk's (`simulated_share_before`, `simulated_share_after_step`).
+//! `SimulatedShare` puts a share that drops for a moment, or lacks a way to rename, over a test's
+//! folder, whose answers file_io takes before the disk's and after them (`simulated_share_before`,
+//! `simulated_share_after`).
 
 use crate::support::threads::lock_even_if_poisoned;
 
@@ -79,19 +80,44 @@ impl Drop for SharedSettingsChanged {
 }
 
 /// A raw call on a name that the simulated share over its folder answers before the disk
-/// (`simulated_share_before`).
+/// (`simulated_share_before`), or after it (`simulated_share_after`).
+#[derive(Debug, PartialEq)]
 pub(crate) enum RawCall {
     /// A look at the name (stat or lstat), which the share counts.
     Look,
     /// A reading of the folder of that name.
     ReadFolder,
+    /// A rename from the name in one step that never replaces a file (RENAME_NOREPLACE).
+    RenameInOneStep,
+    /// A hard link of the name, by which a rename that cannot be made in one step is made.
+    Link,
+    /// The unlink of the name, the old name of a file that was linked or copied at its new one.
+    Unlink,
+    /// The rename by which a replace gives a new version the name.
+    Replace,
+    /// The removal of the name, a file deleted for good.
+    Remove,
+    /// A move from the name, which may cross to another file system.
+    Move,
+    /// A sync of the folder of that name to disk.
+    SyncFolder,
+    /// The open of the file at the name to copy it, right before it.
+    OpenToCopy,
+    /// The open of the file at the name to copy it, right after it.
+    OpenedToCopy,
+    /// The lock of a file that was made new at the name, right before it.
+    LockNewFile,
+    /// A look at a file picked at the name, for its fingerprint (`file_io::PickedFiles`).
+    LookAtPicked,
 }
 
-/// A share that a test puts over its folder, as one that drops for a moment: the looks at the
-/// names it is told of fail with the error it is told, and the folders of those names cannot be
-/// read. A test names the error itself, such as EIO, the lost answer of a share. It counts
-/// the looks at the names in its folder, made by every thread. Its rules go when it is dropped,
-/// and a rule that failed no look then fails the test, as the test tested nothing with it.
+/// A share that a test puts over its folder, as one that drops for a moment or whose file
+/// system lacks a way to rename. Its rules say what it answers to the calls on the names in its
+/// folder, before the disk does or after it: a look that fails, a step whose answer is lost, an
+/// unlink that fails, a rename that cannot be made in one step. A test names each error itself,
+/// such as EIO, the lost answer of a share. The share answers the calls of every thread, and it
+/// counts the looks at the names in its folder. Its rules go when it is dropped, and a rule that
+/// no call reached then fails the test, as the test tested nothing with it.
 pub(crate) struct SimulatedShare {
     dir: std::path::PathBuf,
 }
@@ -114,7 +140,7 @@ impl SimulatedShare {
 
     /// Makes the looks at the name `name` fail with the error number `errno` from now on.
     pub(crate) fn fails(&self, name: &std::path::Path, errno: i32) {
-        self.add(vec![name.into()], None, errno);
+        self.add(Names::these(&[name]), None, Answer::LooksFail(errno));
     }
 
     /// Makes the looks at the names `names` fail with the error number `errno` from the moment a
@@ -127,8 +153,141 @@ impl SimulatedShare {
         names: &[&std::path::Path],
         errno: i32,
     ) {
-        let names = names.iter().map(|&name| name.into()).collect();
-        self.add(names, Some(step.into()), errno);
+        let answer = Answer::LooksFail(errno);
+        self.add(Names::these(names), Some(step.into()), answer);
+    }
+
+    /// Makes each step from the name `name` be done and then fail with the error number
+    /// `errno`, as on a share that did the step and lost its answer: a rename in one step, the
+    /// rename by which a replace gives a new version this name, and a delete for good.
+    pub(crate) fn loses_answers_from(&self, name: &std::path::Path, errno: i32) {
+        self.add(Names::these(&[name]), None, Answer::LosesAnswers(errno));
+    }
+
+    /// Makes the unlink of the name `name`, the old name of a file linked or copied at its new
+    /// one, fail with the error number `errno` while the name stays, as a share does that lost
+    /// its answer, or a folder whose file cannot be removed.
+    pub(crate) fn unlink_fails(&self, name: &std::path::Path, errno: i32) {
+        self.add(Names::these(&[name]), None, Answer::UnlinkFails(errno));
+    }
+
+    /// Makes the rename by which a replace gives a new version the name `name` fail with the
+    /// error number `errno`, as a share does whose file is held open elsewhere (EBUSY), or a
+    /// folder with the sticky bit for another user's file (EPERM).
+    pub(crate) fn replace_fails(&self, name: &std::path::Path, errno: i32) {
+        self.add(Names::these(&[name]), None, Answer::ReplaceFails(errno));
+    }
+
+    /// Makes the rename by which a replace gives a new version the name `name` copy the new
+    /// version to the name as a new file with the replaced file's time, and then fail with the
+    /// error number `errno`, with the new version still beside it. rclone and s3fs on S3 rename
+    /// so, by a copy and a delete, and the delete can fail on the network.
+    pub(crate) fn replace_copies_then_fails(&self, name: &std::path::Path, errno: i32) {
+        let answer = Answer::ReplaceCopiesThenFails(errno);
+        self.add(Names::these(&[name]), None, answer);
+    }
+
+    /// Makes a hard link of the name `name` be made and then answer AlreadyExists, as an NFSv3
+    /// LINK sent again after its first answer was lost does.
+    pub(crate) fn link_answers_already_there(&self, name: &std::path::Path) {
+        self.add(Names::these(&[name]), None, Answer::LinkAnswersExists);
+    }
+
+    /// Makes the share's file system lack a rename in one step that never replaces a file
+    /// (RENAME_NOREPLACE), as FAT, NTFS or exFAT through FUSE, NFS and many FUSE shares do.
+    pub(crate) fn cannot_rename_in_one_step(&self) {
+        self.add(Names::Everywhere, None, Answer::NoRenameInOneStep);
+    }
+
+    /// Makes the share's file system lack hard links, as rclone, s3fs and MTP do.
+    pub(crate) fn cannot_link(&self) {
+        self.add(Names::Everywhere, None, Answer::NoLinks);
+    }
+
+    /// Makes the unlink of every name in the share's folder, the old name of a file linked or
+    /// copied at its new one, fail with the error number `errno` while the name stays, as NFS
+    /// and sshfs do for a file unlinked while it is open (EBUSY).
+    pub(crate) fn unlinks_of_every_name_fail(&self, errno: i32) {
+        self.add(Names::Everywhere, None, Answer::UnlinkFails(errno));
+    }
+
+    /// Makes a move from a name in the share's folder cross to another file system, so that it
+    /// is a copy and an unlink, as a move to another disk is, and a test needs no second disk.
+    pub(crate) fn moves_cross_devices(&self) {
+        self.add(Names::Everywhere, None, Answer::MovesCrossDevices);
+    }
+
+    /// Makes the sync of every folder in the share's folder, the folder itself among them, fail
+    /// with the error number `errno`, as a disk that fails does.
+    pub(crate) fn syncs_fail(&self, errno: i32) {
+        self.add(Names::Everywhere, None, Answer::SyncFails(errno));
+    }
+
+    /// Makes the sync of the folder `folder` alone fail with the error number `errno`, so that a
+    /// test can let the other folders sync while the folder of the renames fails.
+    pub(crate) fn sync_fails(&self, folder: &std::path::Path, errno: i32) {
+        self.add(Names::these(&[folder]), None, Answer::SyncFails(errno));
+    }
+
+    /// Makes the names in the folder `folder`, the share's own or one inside it, count as names
+    /// on an NFS mount where a failed step is judged (`file_io::may_have_been_done`), so that a
+    /// test needs no share.
+    pub(crate) fn mounts_nfs_at(&self, folder: &std::path::Path) {
+        self.add(Names::Below(folder.into()), None, Answer::MountedAsNfs);
+    }
+
+    /// Makes the work `work` run once right before a copy opens the file at the name `name`, as
+    /// another program that puts another file at the name after the look before the copy.
+    pub(crate) fn before_open_to_copy(
+        &self,
+        name: &std::path::Path,
+        work: impl FnOnce() + Send + 'static,
+    ) {
+        let work = Work(Box::new(move |_| work()));
+        let answer = Answer::Runs(RawCall::OpenToCopy, Some(work));
+        self.add(Names::these(&[name]), None, answer);
+    }
+
+    /// Makes the work `work` run once right after a copy opened the file at the name `name`, as
+    /// a sync client that puts a new version at the name in that moment.
+    pub(crate) fn after_open_to_copy(
+        &self,
+        name: &std::path::Path,
+        work: impl FnOnce() + Send + 'static,
+    ) {
+        let work = Work(Box::new(move |_| work()));
+        let answer = Answer::Runs(RawCall::OpenedToCopy, Some(work));
+        self.add(Names::these(&[name]), None, answer);
+    }
+
+    /// Makes the work `work` run once with the path of a file that a lock without a wait
+    /// (`file_io::open_if_unlocked`) made new in the share's folder and has not locked yet, as
+    /// another window could act in that moment.
+    pub(crate) fn before_new_file_is_locked(
+        &self,
+        work: impl FnOnce(&std::path::Path) + Send + 'static,
+    ) {
+        let answer = Answer::Runs(RawCall::LockNewFile, Some(Work(Box::new(work))));
+        self.add(Names::Everywhere, None, answer);
+    }
+
+    /// Makes the look at the file picked at the name `name` (`file_io::PickedFiles`) give no
+    /// answer until the share is dropped, as on a share that stopped answering.
+    pub(crate) fn stalls_the_pick_of(&self, name: &std::path::Path) {
+        self.add(Names::these(&[name]), None, Answer::StallsThePick);
+    }
+
+    /// Takes the rules that no call reached away, and returns how many there were. A test whose
+    /// rules guard a way that the code must not take asserts that they were not reached, and
+    /// the share then fails no test for them.
+    pub(crate) fn take_rules_not_reached(&self) -> usize {
+        let mut shares = lock_even_if_poisoned(&SHARES);
+        let Some(share) = shares.iter_mut().find(|share| share.dir == self.dir) else {
+            return 0;
+        };
+        let before = share.rules.len();
+        share.rules.retain(|rule| rule.hits > 0);
+        before - share.rules.len()
     }
 
     /// Returns how many looks at the names in the share's folder were made since it was put
@@ -138,22 +297,22 @@ impl SimulatedShare {
         (shares.iter().find(|share| share.dir == self.dir)).map_or(0, |share| share.looks)
     }
 
-    /// Adds the rule that the looks at `names` fail with the error number `errno`, from the
-    /// moment a step from `after_step` was done, or from now on when it is `None`.
-    fn add(
-        &self,
-        names: Vec<std::path::PathBuf>,
-        after_step: Option<std::path::PathBuf>,
-        errno: i32,
-    ) {
-        let outside = (names.iter().chain(&after_step)).find(|name| !name.starts_with(&self.dir));
+    /// Adds the rule that the calls on `names` get the answer `answer`, from the moment a step
+    /// from `after_step` was done, or from now on when it is `None`.
+    fn add(&self, names: Names, after_step: Option<std::path::PathBuf>, answer: Answer) {
+        let named = match &names {
+            Names::These(names) => names.as_slice(),
+            Names::Below(folder) => std::slice::from_ref(folder),
+            Names::Everywhere => &[],
+        };
+        let outside = (named.iter().chain(&after_step)).find(|name| !name.starts_with(&self.dir));
         assert!(outside.is_none(), "{outside:?} is outside {:?}", self.dir);
         let mut shares = lock_even_if_poisoned(&SHARES);
         if let Some(share) = shares.iter_mut().find(|share| share.dir == self.dir) {
             share.rules.push(Rule {
                 names,
                 after_step,
-                errno,
+                answer,
                 hits: 0,
             });
         }
@@ -168,14 +327,11 @@ impl Drop for SimulatedShare {
         };
         let share = shares.remove(at);
         drop(shares);
-        let unused: Vec<_> = (share.rules.iter())
-            .filter(|rule| rule.hits == 0)
-            .map(|rule| &rule.names)
-            .collect();
+        let unused: Vec<_> = (share.rules.iter()).filter(|rule| rule.hits == 0).collect();
         // A test that failed already is not failed again, which would abort the run.
         if !unused.is_empty() && !std::thread::panicking() {
             panic!(
-                "rules of the share over {:?} that failed no look: {unused:?}",
+                "rules of the share over {:?} that no call reached: {unused:?}",
                 self.dir
             );
         }
@@ -189,14 +345,118 @@ struct ShareRules {
     looks: usize,
 }
 
-/// A rule of a simulated share: the looks at `names` fail with the error number `errno` from the
-/// moment a step from `after_step` was done, or now when it is `None`. `hits` counts the looks
-/// it failed.
+/// A rule of a simulated share: the calls on `names` get the answer `answer` from the moment a
+/// step from `after_step` was done, or now when it is `None`. `hits` counts the calls it
+/// answered.
+#[derive(Debug)]
 struct Rule {
-    names: Vec<std::path::PathBuf>,
+    names: Names,
     after_step: Option<std::path::PathBuf>,
-    errno: i32,
+    answer: Answer,
     hits: usize,
+}
+
+impl Rule {
+    /// Returns whether the rule answers the calls on the name `path` now.
+    fn holds_for(&self, path: &std::path::Path) -> bool {
+        self.after_step.is_none()
+            && match &self.names {
+                Names::These(names) => names.iter().any(|name| name == path),
+                Names::Below(folder) => path.starts_with(folder),
+                Names::Everywhere => true,
+            }
+    }
+}
+
+/// The names whose calls a rule of a simulated share answers.
+#[derive(Debug)]
+enum Names {
+    /// These names only.
+    These(Vec<std::path::PathBuf>),
+    /// Every name in this folder, the folder itself among them.
+    Below(std::path::PathBuf),
+    /// Every name in the share's folder, the folder itself among them.
+    Everywhere,
+}
+
+impl Names {
+    /// Returns the names `names` alone.
+    fn these(names: &[&std::path::Path]) -> Names {
+        Names::These(names.iter().map(|&name| name.into()).collect())
+    }
+}
+
+/// What a rule of a simulated share answers to the calls on its names. Each error number is the
+/// test's own.
+#[derive(Debug)]
+enum Answer {
+    /// The looks fail with this error number, and the folders of the names cannot be read.
+    LooksFail(i32),
+    /// A step from the name is done, and then answers this error number.
+    LosesAnswers(i32),
+    /// The unlink fails with this error number, and the name stays.
+    UnlinkFails(i32),
+    /// The replace's rename to the name fails with this error number.
+    ReplaceFails(i32),
+    /// The replace's rename copies the new version to the name, and then fails with this error
+    /// number.
+    ReplaceCopiesThenFails(i32),
+    /// A hard link is made, and then answers AlreadyExists.
+    LinkAnswersExists,
+    /// A rename in one step that never replaces a file is not supported.
+    NoRenameInOneStep,
+    /// A hard link is not supported.
+    NoLinks,
+    /// A move crosses to another file system.
+    MovesCrossDevices,
+    /// The sync of a folder fails with this error number.
+    SyncFails(i32),
+    /// The names are on an NFS mount.
+    MountedAsNfs,
+    /// The work is done once at the moment of the call, as another program would act then.
+    Runs(RawCall, Option<Work>),
+    /// The look at a file picked gives no answer while the rule stands.
+    StallsThePick,
+}
+
+impl Answer {
+    /// Returns whether this is the share's answer to the call `call` before the disk gets it.
+    fn is_before(&self, call: &RawCall) -> bool {
+        if let Answer::Runs(at, work) = self {
+            return at == call && work.is_some();
+        }
+        matches!(
+            (self, call),
+            (Answer::LooksFail(_), RawCall::Look | RawCall::ReadFolder)
+                | (Answer::UnlinkFails(_), RawCall::Unlink)
+                | (Answer::ReplaceFails(_), RawCall::Replace)
+                | (Answer::NoRenameInOneStep, RawCall::RenameInOneStep)
+                | (Answer::NoLinks, RawCall::Link)
+                | (Answer::MovesCrossDevices, RawCall::Move)
+                | (Answer::SyncFails(_), RawCall::SyncFolder)
+                | (Answer::StallsThePick, RawCall::LookAtPicked)
+        )
+    }
+
+    /// Returns whether this is the share's answer to the call `call` after the disk did it.
+    fn is_after(&self, call: &RawCall) -> bool {
+        matches!(
+            (self, call),
+            (
+                Answer::LosesAnswers(_),
+                RawCall::RenameInOneStep | RawCall::Replace | RawCall::Remove
+            ) | (Answer::LinkAnswersExists, RawCall::Link)
+        )
+    }
+}
+
+/// What a rule of a simulated share does once at the moment of a call, given the name called.
+struct Work(Box<dyn FnOnce(&std::path::Path) + Send>);
+
+impl std::fmt::Debug for Work {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Work")
+    }
 }
 
 /// An `App` for a test, on folder `dir`, listed: its own settings, no remote control,
@@ -330,8 +590,9 @@ pub(crate) fn run_background_until(
 }
 
 /// Answers the raw call `call` on the name `path` as the simulated share over its folder does,
-/// before the disk: with the error of a rule of the share that fails the looks at that name. A
-/// look is counted. Returns `Ok(())` when no share is over `path`, or when no rule fails it.
+/// before the disk: with the error of a rule of the share that answers that call on that name.
+/// A look is counted. Returns `Ok(())` when no share is over `path`, or when no rule answers the
+/// call, and the disk is then asked.
 pub(crate) fn simulated_share_before(call: RawCall, path: &std::path::Path) -> std::io::Result<()> {
     let mut shares = lock_even_if_poisoned(&SHARES);
     let Some(share) = shares.iter_mut().find(|share| path.starts_with(&share.dir)) else {
@@ -340,15 +601,115 @@ pub(crate) fn simulated_share_before(call: RawCall, path: &std::path::Path) -> s
     if matches!(call, RawCall::Look) {
         share.looks += 1;
     }
-    let failing = (share.rules.iter_mut())
-        .find(|rule| rule.after_step.is_none() && rule.names.iter().any(|name| name == path));
-    match failing {
-        Some(rule) => {
-            rule.hits += 1;
-            Err(std::io::Error::from_raw_os_error(rule.errno))
+    let answering =
+        (share.rules.iter_mut()).find(|rule| rule.holds_for(path) && rule.answer.is_before(&call));
+    let Some(rule) = answering else {
+        return Ok(());
+    };
+    rule.hits += 1;
+    let failed = |errno: i32| Err(std::io::Error::from_raw_os_error(errno));
+    match &mut rule.answer {
+        Answer::NoRenameInOneStep | Answer::NoLinks => Err(std::io::ErrorKind::Unsupported.into()),
+        Answer::MovesCrossDevices => Err(std::io::ErrorKind::CrossesDevices.into()),
+        Answer::StallsThePick => Err(std::io::ErrorKind::WouldBlock.into()),
+        // The work runs without the lock, as it may call on the share's names itself.
+        Answer::Runs(_, work) => {
+            let work = work.take();
+            drop(shares);
+            if let Some(Work(work)) = work {
+                work(path);
+            }
+            Ok(())
         }
-        None => Ok(()),
+        Answer::LooksFail(errno)
+        | Answer::LosesAnswers(errno)
+        | Answer::UnlinkFails(errno)
+        | Answer::ReplaceFails(errno)
+        | Answer::SyncFails(errno) => failed(*errno),
+        Answer::ReplaceCopiesThenFails(_) | Answer::LinkAnswersExists | Answer::MountedAsNfs => {
+            Ok(())
+        }
     }
+}
+
+/// Answers the rename by which a replace gives the new version `new_version` the name `path`, as
+/// the simulated share over its folder does before the disk: with the error of a rule that fails
+/// it, after a copy of the new version to the name when the rule renames by a copy
+/// (`SimulatedShare::replace_copies_then_fails`). Returns `Ok(())` when no rule answers it. The
+/// copy is made here alone, so that no look reaches a change on the disk.
+pub(crate) fn simulated_share_before_replace(
+    new_version: &std::path::Path,
+    path: &std::path::Path,
+) -> std::io::Result<()> {
+    let copies_then_fails = {
+        let mut shares = lock_even_if_poisoned(&SHARES);
+        let share = shares.iter_mut().find(|share| path.starts_with(&share.dir));
+        let rule = share.and_then(|share| {
+            (share.rules.iter_mut()).find(|rule| {
+                rule.holds_for(path) && matches!(rule.answer, Answer::ReplaceCopiesThenFails(_))
+            })
+        });
+        match rule {
+            Some(Rule {
+                answer: Answer::ReplaceCopiesThenFails(errno),
+                hits,
+                ..
+            }) => {
+                *hits += 1;
+                Some(*errno)
+            }
+            _ => None,
+        }
+    };
+    let Some(errno) = copies_then_fails else {
+        return simulated_share_before(RawCall::Replace, path);
+    };
+    copy_as_a_rename_by_copy(new_version, path)?;
+    Err(std::io::Error::from_raw_os_error(errno))
+}
+
+/// Answers the raw call `call` on the name `path`, which the disk answered with `result`, as the
+/// simulated share over its folder does after the disk: a step done is told to the share
+/// (`simulated_share_after_step`), and a rule of the share may then lose its answer. Returns
+/// `result` when no rule answers the call after the disk.
+pub(crate) fn simulated_share_after(
+    call: RawCall,
+    path: &std::path::Path,
+    result: std::io::Result<()>,
+) -> std::io::Result<()> {
+    // A link is no step of its own: the rename it is a part of is told when it ends.
+    if !matches!(call, RawCall::Link) {
+        simulated_share_after_step(path, &result);
+    }
+    result?;
+    let mut shares = lock_even_if_poisoned(&SHARES);
+    let Some(share) = shares.iter_mut().find(|share| path.starts_with(&share.dir)) else {
+        return Ok(());
+    };
+    let answering =
+        (share.rules.iter_mut()).find(|rule| rule.holds_for(path) && rule.answer.is_after(&call));
+    let Some(rule) = answering else {
+        return Ok(());
+    };
+    rule.hits += 1;
+    match rule.answer {
+        Answer::LosesAnswers(errno) => Err(std::io::Error::from_raw_os_error(errno)),
+        _ => Err(std::io::ErrorKind::AlreadyExists.into()),
+    }
+}
+
+/// Returns the type of the mount that the simulated share over `path` gives its folder, where a
+/// failed step is judged (`SimulatedShare::mounts_nfs_at`). Returns `None` when no share
+/// over `path` gives one, and the mount table is then read.
+pub(crate) fn simulated_share_mounted_as(path: &std::path::Path) -> Option<&'static str> {
+    let mut shares = lock_even_if_poisoned(&SHARES);
+    let share = shares
+        .iter_mut()
+        .find(|share| path.starts_with(&share.dir))?;
+    let rule = (share.rules.iter_mut())
+        .find(|rule| rule.holds_for(path) && matches!(rule.answer, Answer::MountedAsNfs))?;
+    rule.hits += 1;
+    Some("nfs")
 }
 
 /// Tells the simulated share over `path` the answer `result` of a step from that name. When the
@@ -366,6 +727,24 @@ pub(crate) fn simulated_share_after_step(path: &std::path::Path, result: &std::i
             .filter(|rule| rule.after_step.as_deref() == Some(path))
             .for_each(|rule| rule.after_step = None);
     }
+}
+
+/// Copies the new version `new_version` to the name `path` as a new file with the time of the
+/// file it replaces, as a share that renames by a copy and a delete (rclone, s3fs on S3) does
+/// before its delete fails.
+fn copy_as_a_rename_by_copy(
+    new_version: &std::path::Path,
+    path: &std::path::Path,
+) -> std::io::Result<()> {
+    // The copy keeps the time of the file it replaced, as two versions written in one second
+    // show on a mount that keeps whole seconds.
+    let replaced = std::fs::symlink_metadata(path)?.modified()?;
+    std::fs::remove_file(path)?;
+    std::fs::copy(new_version, path)?;
+    std::fs::File::options()
+        .write(true)
+        .open(path)?
+        .set_modified(replaced)
 }
 
 /// Broken forms of `seed`, as a damaged or crafted file has them, for the parsers' tests: bits
@@ -722,7 +1101,7 @@ mod tests {
     /// reaches fails the test when the share is dropped.
     /// Risk: a test whose rule no code reaches passes without testing anything.
     #[test]
-    #[should_panic(expected = "failed no look")]
+    #[should_panic(expected = "no call reached")]
     fn a_rule_that_fails_no_look_fails_the_test() {
         let id = std::process::id();
         let dir = std::env::temp_dir().join(format!("glimt-test-share-unused-{id}"));

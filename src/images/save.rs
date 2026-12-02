@@ -3684,7 +3684,6 @@ mod tests {
     /// thumbnail.
     #[test]
     fn a_turn_whose_rename_fails_leaves_its_sidecar() {
-        use crate::files::file_io::REPLACE_FAILS;
         let dir = std::env::temp_dir().join(format!("glimt-turn-busy-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let dir = std::fs::canonicalize(&dir).unwrap();
@@ -3695,12 +3694,13 @@ mod tests {
         for (file, errno) in [(&jpeg, libc::EBUSY), (&png, libc::EBUSY)] {
             std::fs::write(crate::metadata::xmp::sidecar(file), &side).unwrap();
             let image = std::fs::read(file).unwrap();
-            REPLACE_FAILS.set(Some((file.clone(), errno)));
+            let share = crate::support::test_support::SimulatedShare::over(&dir);
+            share.replace_fails(file, errno);
             let turned = match file == &jpeg {
                 true => crate::metadata::exif::write_orientation(file, 1, false, true),
                 false => super::save_rotated(file, true, 1, false, 90),
             };
-            REPLACE_FAILS.set(None);
+            drop(share);
             assert!(turned.is_err(), "{}", file.display());
             assert_eq!(std::fs::read(file).unwrap(), image);
             let now = std::fs::read_to_string(crate::metadata::xmp::sidecar(file)).unwrap();
@@ -3720,7 +3720,7 @@ mod tests {
     /// removed before the rename, and lost for good.
     #[test]
     fn a_save_as_whose_rename_fails_keeps_the_sidecar() {
-        use crate::files::file_io::{REPLACE_FAILS, fingerprint};
+        use crate::files::file_io::fingerprint;
         let dir = std::env::temp_dir().join(format!("glimt-save-as-busy-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let dir = std::fs::canonicalize(&dir).unwrap();
@@ -3732,9 +3732,10 @@ mod tests {
         std::fs::write(side(&b), "b's").unwrap();
         let image = std::fs::read(&b).unwrap();
         for errno in [libc::EBUSY, libc::EPERM] {
-            REPLACE_FAILS.set(Some((b.clone(), errno)));
+            let share = crate::support::test_support::SimulatedShare::over(&dir);
+            share.replace_fails(&b, errno);
             let saved = super::save_as(&a, &copy_as(None, false), &b, fingerprint(&b));
-            REPLACE_FAILS.set(None);
+            drop(share);
             assert!(saved.is_err(), "{saved:?}");
             assert_eq!(std::fs::read(&b).unwrap(), image);
             assert_eq!(std::fs::read_to_string(side(&b)).unwrap(), "b's");
@@ -3753,7 +3754,7 @@ mod tests {
     /// sidecar stayed under a hidden name.
     #[test]
     fn a_save_as_whose_rename_lost_its_answer_is_saved() {
-        use crate::files::file_io::{ANSWER_LOST_AT, fingerprint};
+        use crate::files::file_io::fingerprint;
         let dir = std::env::temp_dir().join(format!("glimt-save-as-lost-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let dir = std::fs::canonicalize(&dir).unwrap();
@@ -3763,9 +3764,10 @@ mod tests {
         let side = |p: &std::path::Path| crate::metadata::xmp::sidecar(p);
         std::fs::write(side(&a), "a's").unwrap();
         std::fs::write(side(&b), "b's").unwrap();
-        ANSWER_LOST_AT.set(Some(b.clone()));
+        let share = crate::support::test_support::SimulatedShare::over(&dir);
+        share.loses_answers_from(&b, libc::EIO);
         let saved = super::save_as(&a, &copy_as(None, false), &b, fingerprint(&b));
-        ANSWER_LOST_AT.set(None);
+        drop(share);
         assert_eq!(saved, Ok((b.clone(), None)));
         assert_eq!(image::image_dimensions(&b).unwrap(), (8, 8));
         assert_eq!(std::fs::read_to_string(side(&b)).unwrap(), "a's");
@@ -3784,7 +3786,7 @@ mod tests {
     /// gave.
     #[test]
     fn a_save_as_whose_sidecar_set_aside_lost_its_answer_names_where_it_is() {
-        use crate::files::file_io::{ANSWER_LOST_AT, fingerprint};
+        use crate::files::file_io::fingerprint;
         let dir =
             std::env::temp_dir().join(format!("glimt-save-aside-lost-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
@@ -3794,12 +3796,11 @@ mod tests {
         image::RgbImage::new(4, 4).save(&b).unwrap();
         let side = crate::metadata::xmp::sidecar(&b);
         std::fs::write(&side, "b's").unwrap();
-        ANSWER_LOST_AT.set(Some(side.clone()));
         let share = crate::support::test_support::SimulatedShare::over(&dir);
+        share.loses_answers_from(&side, libc::EIO);
         share.fails_after_step(&side, &[&side], libc::EIO);
         let saved = super::save_as(&a, &copy_as(None, false), &b, fingerprint(&b));
         drop(share);
-        ANSWER_LOST_AT.set(None);
         let told = saved.unwrap_err();
         assert_eq!(image::image_dimensions(&b).unwrap(), (4, 4));
         let hidden: Vec<_> = (std::fs::read_dir(&dir).unwrap())
@@ -3824,15 +3825,22 @@ mod tests {
     /// image got its old orientation back in its sidecar.
     #[test]
     fn a_rename_that_may_have_been_done_puts_nothing_back() {
-        use crate::files::file_io::{RENAME_COPIES_TO, REPLACE_FAILS, fingerprint};
+        use crate::files::file_io::fingerprint;
+        use crate::support::test_support::SimulatedShare;
         let dir = std::env::temp_dir().join(format!("glimt-save-unknown-{}", std::process::id()));
         let side = |p: &std::path::Path| crate::metadata::xmp::sidecar(p);
         let unturned = BRIDGE_XMP.replace("Orientation=\"6\"", "Orientation=\"1\"");
         // The answer lost with the new version still beside the name, and the rename by copy.
-        let lost_answer = |p: &std::path::Path| REPLACE_FAILS.set(Some((p.to_owned(), libc::EIO)));
-        let copied = |p: &std::path::Path| RENAME_COPIES_TO.set(Some(p.to_owned()));
+        let lost_answer =
+            |share: &SimulatedShare, p: &std::path::Path| share.replace_fails(p, libc::EIO);
+        let copied = |share: &SimulatedShare, p: &std::path::Path| {
+            share.replace_copies_then_fails(p, libc::EIO)
+        };
         for (fails, is_copied) in [
-            (&lost_answer as &dyn Fn(&std::path::Path), false),
+            (
+                &lost_answer as &dyn Fn(&SimulatedShare, &std::path::Path),
+                false,
+            ),
             (&copied, true),
         ] {
             std::fs::create_dir_all(&dir).unwrap();
@@ -3849,12 +3857,12 @@ mod tests {
                 std::fs::read(&jpeg).unwrap(),
                 std::fs::read_to_string(side(&jpeg)).unwrap(),
             );
-            fails(&b);
+            let share = SimulatedShare::over(&dir);
+            fails(&share, &b);
             let saved = super::save_as(&a, &copy_as(None, false), &b, fingerprint(&b));
-            fails(&jpeg);
+            fails(&share, &jpeg);
             let turned = crate::metadata::exif::write_orientation(&jpeg, 1, false, true);
-            REPLACE_FAILS.set(None);
-            RENAME_COPIES_TO.set(None);
+            drop(share);
             let size = image::image_dimensions(&b).unwrap();
             assert_eq!(size, if is_copied { (8, 8) } else { (4, 4) });
             let told = saved.unwrap_err();
@@ -3881,7 +3889,7 @@ mod tests {
     /// hidden name for good.
     #[test]
     fn the_next_start_gives_back_a_sidecar_save_as_left_aside() {
-        use crate::files::file_io::{REPLACE_FAILS, fingerprint};
+        use crate::files::file_io::fingerprint;
         let dir = std::env::temp_dir().join(format!("glimt-save-aside-log-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let dir = std::fs::canonicalize(&dir).unwrap();
@@ -3891,9 +3899,10 @@ mod tests {
         let side = crate::metadata::xmp::sidecar(&b);
         std::fs::write(&side, "b's").unwrap();
         super::ASIDE_LOG_DIR.set(Some(logs.clone()));
-        REPLACE_FAILS.set(Some((b.clone(), libc::EIO)));
+        let share = crate::support::test_support::SimulatedShare::over(&dir);
+        share.replace_fails(&b, libc::EIO);
         let saved = super::save_as(&a, &copy_as(None, false), &b, fingerprint(&b));
-        REPLACE_FAILS.set(None);
+        drop(share);
         super::ASIDE_LOG_DIR.set(None);
         assert!(saved.is_err());
         assert!(!side.exists());
@@ -3912,7 +3921,7 @@ mod tests {
     /// without one. Before, it spoke only of the sidecar, and without one it told nothing.
     #[test]
     fn a_save_as_of_unknown_result_tells_where_the_marks_stay() {
-        use crate::files::file_io::{REPLACE_FAILS, fingerprint};
+        use crate::files::file_io::fingerprint;
         let dir = std::env::temp_dir().join(format!("glimt-save-marks-{}", std::process::id()));
         for has_sidecar in [true, false] {
             std::fs::create_dir_all(&dir).unwrap();
@@ -3922,9 +3931,10 @@ mod tests {
             if has_sidecar {
                 std::fs::write(crate::metadata::xmp::sidecar(&b), "b's").unwrap();
             }
-            REPLACE_FAILS.set(Some((b.clone(), libc::EIO)));
+            let share = crate::support::test_support::SimulatedShare::over(&dir);
+            share.replace_fails(&b, libc::EIO);
             let saved = super::save_as(&a, &copy_as(None, false), &b, fingerprint(&b));
-            REPLACE_FAILS.set(None);
+            drop(share);
             let told = saved.unwrap_err();
             assert!(told.contains("marks and stars"), "{has_sidecar}: {told}");
             std::fs::remove_dir_all(&dir).unwrap();
@@ -4824,7 +4834,6 @@ mod tests {
     /// counted as none and was removed with the hidden name after the save.
     #[test]
     fn a_set_aside_that_answered_not_found_on_a_share_names_both_names() {
-        use crate::files::file_io::ON_A_SHARE_IN_A_TEST;
         let dir = std::env::temp_dir().join(format!("glimt-aside-enoent-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let (side, aside) = (dir.join("b.png.xmp"), dir.join(".aside"));
@@ -4835,7 +4844,8 @@ mod tests {
             ))
         };
         let none = |_: &crate::files::file_io::StepError| false;
-        ON_A_SHARE_IN_A_TEST.set(Some(dir.clone()));
+        let share = crate::support::test_support::SimulatedShare::over(&dir);
+        share.mounts_nfs_at(&dir);
         let not_there = crate::files::file_io::put_aside(
             crate::files::file_io::Checked::in_a_test(&side),
             &aside,
@@ -4846,7 +4856,7 @@ mod tests {
         });
         let told = super::is_set_aside(enoent(), &side, &aside, none);
         let no_sidecar = super::is_set_aside(not_there, &side, &aside, none);
-        ON_A_SHARE_IN_A_TEST.set(None);
+        drop(share);
         let told = told.unwrap_err().to_string();
         assert!(told.contains(&aside.display().to_string()), "{told}");
         assert!(no_sidecar.unwrap().is_none());
@@ -4857,18 +4867,19 @@ mod tests {
     /// and the failed sync is told. Before, it was told as not saved, without its sidecar.
     #[test]
     fn a_copy_whose_folder_sync_failed_is_saved_with_its_sidecar() {
-        use crate::files::file_io::{FOLDER_SYNC_FAILS_IN, take_saves_failed};
+        use crate::files::file_io::take_saves_failed;
         let dir = std::env::temp_dir().join(format!("glimt-copy-unsynced-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let (a, b) = (dir.join("a.png"), dir.join("b.png"));
         std::fs::write(&a, b"a").unwrap();
         std::fs::write(crate::metadata::xmp::sidecar(&a), "a's").unwrap();
         take_saves_failed();
-        FOLDER_SYNC_FAILS_IN.set(Some(dir.clone()));
+        let share = crate::support::test_support::SimulatedShare::over(&dir);
+        share.sync_fails(&dir, libc::EIO);
         let sidecar = crate::metadata::xmp::own_sidecar(&a).unwrap();
         let copy = super::MadeCopy::in_a_test(b"x".to_vec(), sidecar);
         let saved = super::save_copy_with_sidecar(&copy, &b, None);
-        FOLDER_SYNC_FAILS_IN.set(None);
+        drop(share);
         assert_eq!(saved.unwrap(), None);
         assert_eq!(std::fs::read(&b).unwrap(), b"x");
         let side = std::fs::read_to_string(crate::metadata::xmp::sidecar(&b)).unwrap();
