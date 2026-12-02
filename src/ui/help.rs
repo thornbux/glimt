@@ -4,7 +4,7 @@ use crate::support::format::ShownText;
 use crate::support::threads::{self, Busy};
 use crate::ui::actions::Action;
 use crate::ui::actions::shortcuts_in_effect;
-use crate::ui::menus::{DrawShown, PaintShown, ShownTip};
+use crate::ui::menus::{DrawShown, PaintShown, ShownPart, ShownTip};
 use eframe::egui;
 use egui::Key;
 
@@ -123,11 +123,11 @@ pub(crate) const MANUAL: &[(&str, &str)] = &[
         "Opening images",
         "Start Glimt with a folder or an image (glimt ~/Pictures), drop one on the window, use \
          File → Open Folder…, type a path in the folder field above the folder list and press \
-         Enter, or click a folder in the list. ⬆ .. goes to the parent folder.\n\n\
+         `Enter`, or click a folder in the list. ⬆ .. goes to the parent folder.\n\n\
          The folder field shows the path as a button for each folder: a click opens that folder. \
          When the path is too long, the first folders are behind … at its start. A click on the \
-         empty part after the folders, or Tab to it, turns it into a text field to type a path \
-         in; Esc turns it back.\n\n\
+         empty part after the folders, or `Tab` to it, turns it into a text field to type a path \
+         in; `Esc` turns it back.\n\n\
          Network shares work too: type smb://server/share (or sftp://…, ftp://… or WebDAV's \
          dav://… and davs://…) and Glimt mounts it with gio, asking for user, domain and password \
          if the share needs them (a password saved in the keyring from Files is used without \
@@ -138,7 +138,7 @@ pub(crate) const MANUAL: &[(&str, &str)] = &[
          folders once a second, but a mount that keeps its listing for a while (rclone's \
          dir-cache-time, s3fs's stat cache) holds it back until that expires, often for \
          minutes. The trash does not \
-         work there, so Delete asks whether to delete the files for good instead. Where the file \
+         work there, so `Delete` asks whether to delete the files for good instead. Where the file \
          system cannot rename a file in one safe step (rclone, s3fs, a phone), Glimt looks first \
          that the new name is free, and a rename the file system refuses names its type. A camera \
          card (FAT or exFAT) allows none of : ? * \" < > | \\ in a name: Rename, Rename Many, \
@@ -151,45 +151,45 @@ pub(crate) const MANUAL: &[(&str, &str)] = &[
          - Show Together with These Images in a folder's right-click menu.\n\n\
          A slideshow then goes through all of them, and random order mixes them.\n\n\
          The toolbar's arrows (Go → Back and Forward) go to the folders shown before, Up to the \
-         parent and Home to the home folder. F5 (View → Refresh) reads the folder again; with \
+         parent and Home to the home folder. `F5` (View → Refresh) reads the folder again; with \
          Refresh the folder when files change (Preferences, on by default) Glimt does so itself, \
          looking at the open folders once a second. With Include Subfolders on it looks at the \
          subfolders too, up to 1,000 a second in turn, so a change deep in a tree of 10,000 \
          folders shows within ten seconds. With Start in the last used folder, Glimt opens that \
          one when it is given none.\n\n\
-         Ctrl+N (Window → New Window) starts another Glimt in the same folder; Ctrl+W and Ctrl+Q \
+         `Ctrl+N` (Window → New Window) starts another Glimt in the same folder; `Ctrl+W` and `Ctrl+Q` \
          close it. Starting Glimt a certain way, and controlling it from scripts, is under Command \
          line at the end.",
     ),
     (
         "Browsing",
         "The keys along the list:\n\n\
-         - Space, Page Down and → show the next image\n\
-         - Backspace, Page Up and ← the previous\n\
-         - Home and End the first and last.\n\n\
+         - `Space`, `Page Down` and `→` show the next image\n\
+         - `Backspace`, `Page Up` and `←` the previous\n\
+         - `Home` and `End` the first and last.\n\n\
          The images on each side are decoded in advance, so browsing is instant. Click a name in \
          the file list to show it.\n\n\
-         In a TIFF with several pages, Ctrl+Page Down and Ctrl+Page Up go to the next and previous \
+         In a TIFF with several pages, `Ctrl+Page Down` and `Ctrl+Page Up` go to the next and previous \
          page, and in an ICO to its next and previous size, the largest first. In an animation \
-         (GIF, WebP, APNG) they stop it at the next or previous frame, and A plays on.\n\n\
+         (GIF, WebP, APNG) they stop it at the next or previous frame, and `A` plays on.\n\n\
          For such a file, File → Save This Frame… saves the frame or page shown as a PNG, and \
          Export Frames… every one of them, at full size, in a new folder.",
     ),
     (
         "Zoom",
-        "X fits the image to the window, Z shows it 1:1, + and - zoom. H fits the width and W the \
+        "`X` fits the image to the window, `Z` shows it 1:1, `+` and `-` zoom. `H` fits the width and `W` the \
          height, and View → Zoom → Fill the View fills it (cut at the sides): these stay for the \
-         next images until X.\n\n\
+         next images until `X`.\n\n\
          The mouse wheel zooms towards the pointer; with Mouse wheel zooms off in Preferences it \
-         browses, and Ctrl+wheel zooms. Preferences also say whether Zoom to Fit enlarges images \
+         browses, and `Ctrl`+wheel zooms. Preferences also say whether Zoom to Fit enlarges images \
          smaller than the window (on by default), whether the zoom and position are kept when \
          changing image, and the colour behind the image, or a checkerboard behind a transparent \
          one. A zoomed image larger than the window \
          can be dragged or moved with the arrow keys.\n\n\
-         - ] and [ rotate the view\n\
-         - Shift+R turns it upside down\n\
-         - Shift+M mirrors and Shift+F flips it (Edit → Orientation).\n\n\
-         The next image is shown as it is. Alt+X turns Auto rotate using EXIF off and on, to see \
+         - `]` and `[` rotate the view\n\
+         - `Shift+R` turns it upside down\n\
+         - `Shift+M` mirrors and `Shift+F` flips it (Edit → Orientation).\n\n\
+         The next image is shown as it is. `Alt+X` turns Auto rotate using EXIF off and on, to see \
          an image as it is stored.\n\n\
          Edit → Orientation → Save Orientation to File stores the rotation in a JPEG as its EXIF \
          orientation, without touching the pixels; a setting does it on every change of image. PNG \
@@ -197,12 +197,12 @@ pub(crate) const MANUAL: &[(&str, &str)] = &[
          losing a pixel, a lossy WebP as lossy again (through ffmpeg, at the quality set in \
          Preferences). A PNG with a palette, or of 1, 2 or 4-bit grey, is saved in full colour or \
          8-bit grey, so its file grows.\n\n\
-         Edit → Crop… (Shift+C): drag over the image to choose the part to keep, then Enter (or \
+         Edit → Crop… (`Shift+C`): drag over the image to choose the part to keep, then `Enter` (or \
          Save Copy) saves it as a new file beside the image, NAME-cropped, as the view shows it \
-         (turned, mirrored); Esc cancels. The image itself is never changed. JPEG is saved at the \
+         (turned, mirrored); `Esc` cancels. The image itself is never changed. JPEG is saved at the \
          quality set in Preferences, PNG and WebP as they were, other formats as PNG; EXIF, XMP \
          and the sidecar go along.\n\n\
-         File → Save As… (Ctrl+Shift+S) saves the shown image again, as the view shows it: as \
+         File → Save As… (`Ctrl+Shift+S`) saves the shown image again, as the view shows it: as \
          JPEG, PNG or WebP (lossless or lossy), at its size or smaller (the longest side in \
          pixels, or a percentage; never larger), at a quality of your choice. Remove EXIF and GPS \
          leaves out the camera, date and place, the XMP and the sidecar, for sharing. The file \
@@ -248,13 +248,13 @@ pub(crate) const MANUAL: &[(&str, &str)] = &[
     (
         "Slideshow",
         "The keys of the slideshow:\n\n\
-         - S starts and stops\n\
-         - P pauses\n\
-         - R switches random order on and off\n\
-         - Ctrl+= and Ctrl+- change the delay.\n\n\
-         Browsing during a slideshow gives the new image the full delay. ← goes back through the \
-         images shown and → forward again, and past the newest one → shows the next image. Home \
-         starts over from the first image, and End shows the last one. The file list stays in \
+         - `S` starts and stops\n\
+         - `P` pauses\n\
+         - `R` switches random order on and off\n\
+         - `Ctrl+=` and `Ctrl+-` change the delay.\n\n\
+         Browsing during a slideshow gives the new image the full delay. `←` goes back through the \
+         images shown and `→` forward again, and past the newest one `→` shows the next image. `Home` \
+         starts over from the first image, and `End` shows the last one. The file list stays in \
          its sort order, also in random order, and a stop keeps the image shown. With \"Include \
          the images in subfolders\" in Preferences it shows those too, as they are read; the list \
          goes back to the folder when the slideshow stops, unless the image shown is in a \
@@ -265,16 +265,16 @@ pub(crate) const MANUAL: &[(&str, &str)] = &[
     ),
     (
         "Selecting and file operations",
-        "In the grid of icons (Ctrl+I), drag a rectangle to select every image it touches, added \
-         to the selection with Ctrl or Shift held (in a collection, start it between the images, \
+        "In the grid of icons (`Ctrl+I`), drag a rectangle to select every image it touches, added \
+         to the selection with `Ctrl` or `Shift` held (in a collection, start it between the images, \
          as dragging an image moves it).\n\n\
-         - Ctrl+click toggles a file\n\
-         - Shift+click or Shift with the arrow keys, Page Up/Down, Home and End selects a range \
-         (outside a slideshow: in a slideshow the arrow keys, Home and End show another image \
-         and clear the selection, also with Shift, so Delete and the like act on the image shown)\n\
-         - Ctrl+A selects all (the matches while searching)\n\
-         - Ctrl+Shift+A none\n\
-         - Ctrl+Shift+I inverts the selection.\n\n\
+         - `Ctrl`+click toggles a file\n\
+         - `Shift`+click or `Shift` with the arrow keys, `Page Up/Down`, `Home` and `End` selects a range \
+         (outside a slideshow: in a slideshow the arrow keys, `Home` and `End` show another image \
+         and clear the selection, also with `Shift`, so `Delete` and the like act on the image shown)\n\
+         - `Ctrl+A` selects all (the matches while searching)\n\
+         - `Ctrl+Shift+A` none\n\
+         - `Ctrl+Shift+I` inverts the selection.\n\n\
          Copy, Move, Rename and Delete act on the selected files, otherwise on the shown image; \
          right-click a file for a menu with them. While a search hides every selected file, they \
          and the other actions on the selection (Print, Copy Path, keywords, collections) do \
@@ -282,13 +282,13 @@ pub(crate) const MANUAL: &[(&str, &str)] = &[
          Rename and New Collection dialogs do the same when the search hides any of the files \
          they act on. While it hides only some of them, an action acts on the files it shows, the \
          status bar counts the selected files it hides, and Delete's question says how many it \
-         leaves out. Delete moves files to the trash and Shift+Delete \
+         leaves out. `Delete` moves files to the trash and `Shift+Delete` \
          deletes them for good. Both ask first, as set under Deleting in Preferences, which can \
-         also turn the Delete key off or use no trash at all. Without gio Glimt moves the files \
+         also turn the `Delete` key off or use no trash at all. Without gio Glimt moves the files \
          into the trash itself; a file on another disk, such as a USB stick, goes into the \
          .Trash/UID or .Trash-UID folder at the top of that disk, and a file on a network share is \
          refused, as gio refuses it.\n\n\
-         Edit → Undo (Ctrl+Z) puts back what this window did last: files or a folder moved to the \
+         Edit → Undo (`Ctrl+Z`) puts back what this window did last: files or a folder moved to the \
          trash come back from it, moved files go back, renamed ones get their old names, with \
          their marks and stars. Undo of a delete also puts files back in the collection shown, \
          and first waits for the marks to be saved, with Stop in the status bar. A file is never \
@@ -299,7 +299,7 @@ pub(crate) const MANUAL: &[(&str, &str)] = &[
          or move is stopped also in the middle of a large file, and no part of that file is left \
          behind. One that took long says when it is done. A copy is written under a hidden name \
          and gets its own when whole, and closing Glimt waits for these to end (close again to \
-         stop them). So does a logout, or a SIGTERM or SIGHUP, which closes Glimt as Ctrl+Q \
+         stop them). So does a logout, or a SIGTERM or SIGHUP, which closes Glimt as `Ctrl+Q` \
          does.\n\n\
          Rename with several files selected asks for a pattern: * is the old name and # a number \
          (### gives 001); existing files are never overwritten. If a crash or a power cut stops it \
@@ -326,14 +326,14 @@ pub(crate) const MANUAL: &[(&str, &str)] = &[
          as GIMP, and Open With Default App in the desktop's own, after asking when there are \
          more than five, as each starts a program of its own. File → Set as Wallpaper makes \
          the shown image the desktop's background, through the desktop portal (GNOME and KDE), \
-         which keeps a copy of its own. Ctrl+Shift+C copies the image \
+         which keeps a copy of its own. `Ctrl+Shift+C` copies the image \
          itself to the clipboard, to paste into other programs. Select → Copy Files to Clipboard \
          copies the files, to paste in a file manager, and Copy Path to Clipboard their paths, \
          quoted for a terminal or unquoted. The quoted paths keep every byte of a name, also \
          of one that is not UTF-8; the unquoted ones put the replacement character in place \
          of such a byte.\n\n\
          Right-click a folder, in the list or the tree, to rename it or move it and all in it to \
-         the trash; File → New Folder (Ctrl+F) makes one.",
+         the trash; File → New Folder (`Ctrl+F`) makes one.",
     ),
     (
         "Finding and sorting",
@@ -355,7 +355,7 @@ pub(crate) const MANUAL: &[(&str, &str)] = &[
          the names that contain them, but . ( ) [ ] + * ? | ^ $ and \\ have their meaning in a \
          pattern. The first EXIF search in a folder reads all files once, which takes \
          a while in large folders.\n\n\
-         With the marks feature, 1–6 toggle a mark, Ctrl+1–6 select the files with it and Alt+0–5 \
+         With the marks feature, `1–6` toggle a mark, `Ctrl+1–6` select the files with it and `Alt+0–5` \
          give stars. mark:2 or stars:3 in the search field shows those files; a setting also \
          writes the stars to XMP sidecars for darktable and digiKam.\n\n\
          These can be combined:\n\n\
@@ -373,7 +373,7 @@ pub(crate) const MANUAL: &[(&str, &str)] = &[
     ),
     (
         "Keywords and comments",
-        "The info panel (Ctrl+K) shows the keywords and comment of the image below its EXIF; Alt+K \
+        "The info panel (`Ctrl+K`) shows the keywords and comment of the image below its EXIF; `Alt+K` \
          puts the cursor in the keywords, separated by commas.\n\n\
          They are saved when you leave the field, to the sidecar photo.jpg.xmp that darktable and \
          digiKam also read (as dc:subject and dc:description); keywords written into the image by \
@@ -398,7 +398,7 @@ pub(crate) const MANUAL: &[(&str, &str)] = &[
     ),
     (
         "Printing",
-        "File → Print (Ctrl+P) prints the selected images, or the shown one, one per page, as \
+        "File → Print (`Ctrl+P`) prints the selected images, or the shown one, one per page, as \
          large as fits or at an Image size of 10 to 100 %, or several on a page as a contact sheet \
          (Images per page: 2 to 20, in a grid). The dialog shows the first page as it will \
          print.\n\n\
@@ -447,7 +447,7 @@ pub(crate) const MANUAL: &[(&str, &str)] = &[
          - camera RAW files through their embedded preview\n\
          - HEIC, AVIF and video through ffmpeg, JPEG XL and SVG, in the builds that have them, as \
          the packages do.\n\n\
-         A video shows as a still frame from it; Enter (File → Play Video) plays it in the player \
+         A video shows as a still frame from it; `Enter` (File → Play Video) plays it in the player \
          set in Preferences, a command line such as mpv --fs, or else in the desktop's default \
          player.\n\n\
          A format of your own teaches Glimt one it does not read itself, such as JPEG 2000, FITS, \
@@ -477,7 +477,7 @@ pub(crate) const MANUAL: &[(&str, &str)] = &[
     ),
     (
         "Sort manager",
-        "Shift+S shows the sort manager on the right, as in Geeqie: a list of folders, added with \
+        "`Shift+S` shows the sort manager on the right, as in Geeqie: a list of folders, added with \
          Add This Folder or Add….\n\n\
          A click on a folder copies the selected files, or the shown one, there, or moves them \
          with Move chosen; × takes the folder off the list. Handy for sorting a card's photos into \
@@ -485,12 +485,12 @@ pub(crate) const MANUAL: &[(&str, &str)] = &[
     ),
     (
         "Pan view",
-        "Ctrl+J (View → Pan View) shows the images of the list as a \
+        "`Ctrl+J` (View → Pan View) shows the images of the list as a \
          timeline, as Geeqie's pan view does: thumbnails under a heading for each day, oldest \
          first, by the file date or, with EXIF date ticked, the date the photo was taken.\n\n\
          A large folder shows the days read so far while the rest is read. A click shows the \
-         image, a double click also closes the view, as Escape does. Ctrl+click adds an image \
-         to the selection, and Shift+click selects the images between, in the order the view \
+         image, a double click also closes the view, as `Escape` does. `Ctrl`+click adds an image \
+         to the selection, and `Shift`+click selects the images between, in the order the view \
          shows them.\n\n\
          Calendar shows the months that have images, a week to a row, each day with its first \
          image and how many it has; a click on a day shows it in the timeline. With Include \
@@ -499,23 +499,23 @@ pub(crate) const MANUAL: &[(&str, &str)] = &[
     (
         "Collections",
         "A collection is a list of images from any folders, as in Geeqie.\n\n\
-         - C makes a new one of the selected files (or the shown image)\n\
+         - `C` makes a new one of the selected files (or the shown image)\n\
          - File → Add to Collection (also in the right-click menu) adds to one\n\
-         - File → Collections or O opens one.\n\n\
+         - File → Collections or `O` opens one.\n\n\
          The file list then shows its images, which browse, sort and play as a slideshow like a \
          folder. As in a folder, it shows only the files of the types the window lists (the \
          types menu beside the sort menu), and names that start with a dot only with View → \
          Show Hidden Files; the entries left \
-         out stay in the collection. Delete takes the shown or selected images out of the \
+         out stay in the collection. `Delete` takes the shown or selected images out of the \
          collection, leaving the files.\n\n\
-         Drag them in the file list to another place (a line shows where they go), or Ctrl+Shift+↑ \
-         and ↓ move them one place earlier or later, Ctrl+Shift+Home and End to the start or end \
+         Drag them in the file list to another place (a line shows where they go), or `Ctrl+Shift+↑` \
+         and `↓` move them one place earlier or later, `Ctrl+Shift+Home` and `End` to the start or end \
          (File → Move in Collection), and the slideshow plays that order. Renaming and moving in \
          Glimt keep them in it.\n\n\
          File → Rename Collection… and Move Collection to Trash act on the open collection (not on \
          a plain list, which is yours); its images stay where they are. Each change is saved at \
          once, as a Geeqie .gqv file in \
-         ~/.local/share/glimt/collections; Geeqie's own collections open too (O, or a .gqv file on \
+         ~/.local/share/glimt/collections; Geeqie's own collections open too (`O`, or a .gqv file on \
          the command line).\n\n\
          A plain list opens the same way: a .txt or .m3u file with one image on each line, \
          relative to the list or absolute, # for comments, as a script or a music player writes \
@@ -567,11 +567,11 @@ pub(crate) const MANUAL: &[(&str, &str)] = &[
          after them, without a mark: ffmpeg not installed, a share away for a moment, a program \
          that ran out of time, or a picture larger than Glimt decodes.\n\n\
          A click on one shows it, Select Them selects them all, to move or delete; Stop or \
-         Escape ends a long check. A folder of 100,000 photos takes some minutes.",
+         `Escape` ends a long check. A folder of 100,000 photos takes some minutes.",
     ),
     (
         "Finding duplicates",
-        "D (File → Find Duplicates) opens a window that compares the images in the list by:\n\n\
+        "`D` (File → Find Duplicates) opens a window that compares the images in the list by:\n\n\
          - checksum (identical files; only files of the same size are read)\n\
          - name\n\
          - size\n\
@@ -604,15 +604,15 @@ pub(crate) const MANUAL: &[(&str, &str)] = &[
          Preferences also sets the size of the menus, lists and text, from 50 to 300 %, and makes \
          them larger still when GNOME's Large Text or text scaling is on.\n\n\
          View → Filter shows the images and thumbnails in greyscale, inverted or with more \
-         contrast, and Shift+G goes to the next filter; the files stay as they are.",
+         contrast, and `Shift+G` goes to the next filter; the files stay as they are.",
     ),
     (
         "Projector",
         "Window → Projector opens a second window with only the image, for another screen or a \
          projector, while you browse in this one: it follows the shown image, the slideshow and, \
          when zoomed, shows the same part of the image.\n\n\
-         Drag it to the other screen and press F or double-click it for full screen there (Wayland \
-         lets no program choose the screen). Esc leaves full screen, and the arrow keys and the \
+         Drag it to the other screen and press `F` or double-click it for full screen there (Wayland \
+         lets no program choose the screen). `Esc` leaves full screen, and the arrow keys and the \
          slideshow keys work in it too.\n\n\
          A yellow ring shows on it where the pointer is over the image here, to point things out; \
          Window → Show the Pointer on the Projector turns it off.",
@@ -620,46 +620,46 @@ pub(crate) const MANUAL: &[(&str, &str)] = &[
     (
         "Layouts",
         "View → Layout shows several images at once: two side by side, two above each other, or \
-         four (2 × 2). L changes to the next, U to two above each other and Y back to one.\n\n\
+         four (2 × 2). `L` changes to the next, `U` to two above each other and `Y` back to one.\n\n\
          The first pane is the shown image; the others show the images that follow it in the list, \
-         so with random order (R) they are random too.\n\n\
+         so with random order (`R`) they are random too.\n\n\
          Zoom and moving a zoomed image apply to every pane, with the mouse wheel and dragging \
-         over any of them, and a click on a pane or Alt+arrow makes the image there the shown one. \
+         over any of them, and a click on a pane or `Alt`+arrow makes the image there the shown one. \
          The status bar tells about the pane under the pointer (outlined), else the first: its \
          size, place and zoom, with a small map of the panes beside it that shows which.\n\n\
          For each layout, the slideshow either changes all images together or one at a time, round \
          the panes; choose in the same menu, as well as Show File Names, in every pane or none. \
-         With full screen (F) the panes fill the screen, as two or four borderless pictures.",
+         With full screen (`F`) the panes fill the screen, as two or four borderless pictures.",
     ),
     (
         "Panels",
         "What the window shows beside the image:\n\n\
-         - T shows thumbnails, Small, Medium or Large in View → Thumbnail Size\n\
-         - Ctrl+I shows the file list as a grid of icons (↑ and ↓ move a row)\n\
+         - `T` shows thumbnails, Small, Medium or Large in View → Thumbnail Size\n\
+         - `Ctrl+I` shows the file list as a grid of icons (`↑` and `↓` move a row)\n\
          - View → Show File Names Under Thumbnails turns the names in the grids off, so more \
          rows fit; a name still shows when the pointer rests on its thumbnail, and a screen \
          reader still reads it\n\
-         - G shows the files as a grid of thumbnails in the image area: the arrow keys move in \
-         it, Enter or a double-click shows the image there, and Esc or G goes back to the grid\n\
-         - Ctrl+T shows the folders as a tree\n\
+         - `G` shows the files as a grid of thumbnails in the image area: the arrow keys move in \
+         it, `Enter` or a double-click shows the image there, and `Esc` or `G` goes back to the grid\n\
+         - `Ctrl+T` shows the folders as a tree\n\
          - View → Include Subfolders lists the images of every folder below (File → Open Folder \
          Recursive… opens a folder with it on). A link to a folder is followed only when it \
          leads to a folder inside the one opened, so a downloaded folder cannot bring in your \
          other folders. Refresh the folder when files change then watches the subfolders too\n\
          - View → Show Hidden Files lists files and folders whose names start with a dot\n\
-         - K shows a histogram (RGB, brightness, off) and J makes it logarithmic\n\
-         - A stops and starts animations\n\
-         - E compares side by side: the next image, or the other of two selected files, at the \
+         - `K` shows a histogram (RGB, brightness, off) and `J` makes it logarithmic\n\
+         - `A` stops and starts animations\n\
+         - `E` compares side by side: the next image, or the other of two selected files, at the \
          same zoom and position\n\
-         - Ctrl+K the info panel (its GPS position opens a map)\n\
-         - Ctrl+E a window with every EXIF field\n\
-         - Ctrl+H hides the file list\n\
-         - F or F11 shows the image full screen, Esc leaves full screen.\n\n\
+         - `Ctrl+K` the info panel (its GPS position opens a map)\n\
+         - `Ctrl+E` a window with every EXIF field\n\
+         - `Ctrl+H` hides the file list\n\
+         - `F` or `F11` shows the image full screen, `Esc` leaves full screen.\n\n\
          In full screen the pointer hides when the mouse has been still for two seconds, and \
          comes back when it moves; while work goes on (a folder read or sorted, a file job) it \
          stays, as the busy pointer, and also while a window or menu is open. Preferences → \
          Image turns this off.\n\n\
-         In full screen, I shows or hides the name, place and EXIF over the image. Preferences → \
+         In full screen, `I` shows or hides the name, place and EXIF over the image. Preferences → \
          Image info template says what it shows, in Geeqie's form: %name%, %keywords%, %camera%, \
          %taken% and the other fields that Preferences lists, | between parts that are left out when empty, \\n for a \
          new line, %% for a %.\n\n\
@@ -702,7 +702,7 @@ pub(crate) const MANUAL: &[(&str, &str)] = &[
          RGB, Display P3 or a file). Use the image's own profile off takes that one for every \
          image. Thumbnails follow neither of these two: they show each image in its own \
          colours, as other programs show them, with images without a profile as sRGB.\n\n\
-         The info panel (Ctrl+K) says which profile an image is shown from. The rendering intent \
+         The info panel (`Ctrl+K`) says which profile an image is shown from. The rendering intent \
          there decides how colours the target cannot show are brought in; only profiles with \
          tables for each intent (LUT profiles) tell them apart.\n\n\
          With a screen profile every image is converted, a few milliseconds each in the \
@@ -716,20 +716,20 @@ pub(crate) const MANUAL: &[(&str, &str)] = &[
          The image itself is read as its alt text, its name and place in the list, its stars, \
          keywords, comment and extended description, again each time you browse: the image area \
          keeps the keyboard focus while nothing else has it, and the arrow keys and every shortcut \
-         still work there. The grid of thumbnails in the image area (G) reads out the chosen \
+         still work there. The grid of thumbnails in the image area (`G`) reads out the chosen \
          image the same way. The notices at the foot of the image, such as a copy that failed \
          or an action the search stops, are read out as they come, without moving the focus.\n\n\
-         Tab moves to the panels and menus, and a ring in the accent colour shows where the \
+         `Tab` moves to the panels and menus, and a ring in the accent colour shows where the \
          keyboard focus is; a click puts it away. Write the alt text yourself in the info panel, \
          or let a tool write it (see Tools).",
     ),
     (
         "Preferences",
-        "Edit → Preferences (Ctrl+O) has the settings: preloading, slideshow, thumbnails, the \
+        "Edit → Preferences (`Ctrl+O`) has the settings: preloading, slideshow, thumbnails, the \
          theme, what is shown, window and memory use, and how deleting works.\n\n\
          The search field at the top takes the keys when Preferences opens: only the sections \
          with every word typed show, in English or in the language shown, and Keyboard shortcuts \
-         only the actions it finds. Esc clears it, and closes Preferences when it is empty.\n\n\
+         only the actions it finds. `Esc` clears it, and closes Preferences when it is empty.\n\n\
          Language: the interface in English, Czech, Danish, Dutch, Finnish, French, German, \
          Icelandic, Italian, Norwegian bokmål and nynorsk, Polish, Brazilian Portuguese, Spanish \
          or Swedish, by the system's language (LANG) or as chosen; a text not translated shows in \
@@ -793,7 +793,7 @@ pub(crate) const MANUAL: &[(&str, &str)] = &[
          glimt --kiosk is for a picture screen: full screen with only the image, browsing and the \
          slideshow but nothing that changes files, and no way out but glimt --remote quit (in a \
          kiosk session such as cage or GNOME Kiosk, the desktop's keys are gone too). Where remote \
-         control cannot work, without $XDG_RUNTIME_DIR, Ctrl+Q closes it. glimt --remote stays \
+         control cannot work, without $XDG_RUNTIME_DIR, `Ctrl+Q` closes it. glimt --remote stays \
          the operator's control of a kiosk: open, subfolders, random, the slideshow, next and \
          previous, title and the queries work, but fullscreen and a run of an action the kiosk \
          does not allow are refused.\n\n\
@@ -1325,7 +1325,7 @@ pub fn window(ctx: &egui::Context, page: &mut Option<Page>, delete_key: bool) {
 fn manual(ui: &mut egui::Ui) {
     for (heading, text) in MANUAL {
         ui.show_strong(english(heading));
-        ui.show_label(english(text));
+        ui.show_parts(&paragraphs(ui, text));
         // The same lists as glimt --help, so they are never behind.
         if *heading == "Command line" {
             table(ui, "options", crate::cli::START_OPTIONS);
@@ -1348,6 +1348,32 @@ fn manual(ui: &mut egui::Ui) {
             }
         });
     });
+}
+
+/// Returns `text`, a section of the manual, as the parts of a label: each line on its own, so
+/// that a line that starts with "- ", an item of a list, wraps onto rows that start under its
+/// text, after the dash, rather than under the dash. A key's name stands between backticks in
+/// the manual, such as `Ctrl+N`, and is drawn as a key cap without them.
+fn paragraphs(ui: &egui::Ui, text: &'static str) -> Vec<ShownPart> {
+    let (format, cap) = (body_format(ui), key_cap_format(ui));
+    let font = &format.font_id;
+    let dash = (ui.ctx()).fonts_mut(|f| f.glyph_width(font, '-') + f.glyph_width(font, ' '));
+    let mut parts = Vec::new();
+    for line in text.split_inclusive('\n') {
+        let wrap_indent = if line.starts_with("- ") { dash } else { 0.0 };
+        // Every second piece between the backticks is a key's name.
+        for (i, piece) in line.split('`').enumerate() {
+            if !piece.is_empty() {
+                let format = if i % 2 == 1 { &cap } else { &format };
+                parts.push(ShownPart {
+                    text: english(piece),
+                    format: format.clone(),
+                    wrap_indent,
+                });
+            }
+        }
+    }
+    parts
 }
 
 /// A striped grid whose columns share the window's width, so long texts wrap and the
@@ -1383,9 +1409,25 @@ fn shortcuts(ui: &mut egui::Ui, delete_key: bool) {
         }
     }
     rows.sort_by_key(|r| r.0 as usize);
+    let (cap, between) = (key_cap_format(ui), body_format(ui));
     grid(ui, "shortcuts", 2).show(ui, |ui| {
         for (action, keys) in rows {
-            ui.show_label(ShownText::join(&keys, &english(", ")));
+            let mut parts = Vec::new();
+            for (i, key) in keys.into_iter().enumerate() {
+                if i > 0 {
+                    parts.push(ShownPart {
+                        text: english(", "),
+                        format: between.clone(),
+                        wrap_indent: 0.0,
+                    });
+                }
+                parts.push(ShownPart {
+                    text: key,
+                    format: cap.clone(),
+                    wrap_indent: 0.0,
+                });
+            }
+            ui.show_parts(&parts);
             ui.show_label(action.label());
             ui.end_row();
         }
@@ -1395,6 +1437,28 @@ fn shortcuts(ui: &mut egui::Ui, delete_key: bool) {
             ui.end_row();
         }
     });
+}
+
+/// Returns the format of a key's name drawn as a key cap: in the box of inline code, outlined
+/// in the weak text's colour, which every theme sets apart from the box.
+fn key_cap_format(ui: &egui::Ui) -> egui::TextFormat {
+    let code = ui.visuals().code;
+    egui::TextFormat {
+        background: code.bg_color,
+        expand_bg: 0.0,
+        background_margin: code.margin,
+        background_corner_radius: code.corner_radius,
+        background_stroke: egui::Stroke::new(1.0, ui.visuals().weak_text_color()),
+        ..body_format(ui)
+    }
+}
+
+/// Returns the format of the body text, in the label's own colour.
+fn body_format(ui: &egui::Ui) -> egui::TextFormat {
+    egui::TextFormat::simple(
+        egui::TextStyle::Body.resolve(ui.style()),
+        egui::Color32::PLACEHOLDER,
+    )
 }
 
 /// A keyboard with the keys Glimt uses highlighted; hover a key to see what it does.
@@ -1713,6 +1777,47 @@ mod tests {
                 assert!(
                     !joined || NAMES.contains(&word),
                     "{heading}: {word} lacks a space after its full stop, or is a name to list"
+                );
+            }
+        }
+    }
+
+    /// The manual's sections are drawn whole, without the backticks of the keys' names, and
+    /// only the lines of a list (those that start with "- ") wrap onto rows indented past their
+    /// dash. A part left out would drop text from the manual and from what a screen reader
+    /// hears.
+    #[test]
+    fn the_manual_is_drawn_whole_with_its_lists_indented() {
+        let ctx = eframe::egui::Context::default();
+        let _ = ctx.run_ui(Default::default(), |ui| {
+            for (heading, text) in super::MANUAL {
+                let parts = super::paragraphs(ui, text);
+                let drawn: String = parts.iter().map(|p| p.text.as_str()).collect();
+                assert_eq!(drawn, text.replace('`', ""), "{heading}");
+                let mut is_item = None;
+                for part in &parts {
+                    let text = part.text.as_str();
+                    let item = *is_item.get_or_insert_with(|| text.starts_with("- "));
+                    assert_eq!(part.wrap_indent > 0.0, item, "{heading}: {text}");
+                    if text.ends_with('\n') {
+                        is_item = None;
+                    }
+                }
+            }
+        });
+    }
+
+    /// Each key's name in the manual stands between two backticks on one line, so that Glimt
+    /// draws it as a key cap and the website's manual.py as a <kbd>. A backtick left alone would
+    /// draw the rest of the line as a key and show a backtick on the website.
+    #[test]
+    fn the_manual_marks_keys_in_pairs() {
+        for (heading, text) in super::MANUAL {
+            for line in text.lines() {
+                let marks = line.matches('`').count();
+                assert!(
+                    marks % 2 == 0 && !line.contains("``"),
+                    "{heading}: a key's mark without its pair, or empty: {line}"
                 );
             }
         }

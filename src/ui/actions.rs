@@ -1744,19 +1744,17 @@ impl crate::App {
             .flatten()
     }
 
-    /// A ring in the accent colour around the widget with the keyboard focus, over everything,
-    /// once Tab has moved it there; a click makes it go. egui draws none in menus and on flat
-    /// buttons, so without it Tab moved an invisible focus. Text fields show their own.
-    pub(crate) fn focus_ring(&mut self, ctx: &egui::Context) {
-        let pressed = ctx.input(|i| {
-            if i.key_pressed(egui::Key::Tab) {
-                self.is_focus_from_keys = true;
-            }
-            i.pointer.any_pressed()
-        });
-        if pressed {
-            self.is_focus_from_keys = false;
-        }
+    /// Draws a ring in the accent colour around the widget with the keyboard focus, over
+    /// everything. egui draws none in menus and on flat buttons, so without it Tab moved an
+    /// invisible focus. Text fields show their own, and the image area, which keeps the focus
+    /// for a screen reader, shows none.
+    ///
+    /// The ring shows whenever another widget has the focus, because only the keyboard or a
+    /// screen reader puts it there: egui gives the focus on a click only to a text field, and
+    /// a press of the pointer takes away the focus there was. egui's `focused_via` cannot tell
+    /// the keyboard from the rest, as its menus move the focus with the arrow keys, and a
+    /// screen reader moves it, without a direction (`FocusDirection::None`).
+    pub(crate) fn focus_ring(&self, ctx: &egui::Context) {
         let Some(id) = ctx.memory(|m| m.focused()) else {
             return;
         };
@@ -1765,11 +1763,8 @@ impl crate::App {
         }
         // A click puts the focus Tab gave away, also on the widget clicked, where egui keeps it:
         // the keys would go there, not to the shortcuts, with no ring to show it.
-        if pressed {
+        if ctx.input(|i| i.pointer.any_pressed()) {
             ctx.memory_mut(|m| m.surrender_focus(id));
-            return;
-        }
-        if !self.is_focus_from_keys {
             return;
         }
         if let Some(widget) = ctx.read_response(id) {
@@ -2913,5 +2908,53 @@ mod tests {
             "{errors:?}"
         );
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// The focus ring shows on a widget that has the focus without Tab, as egui's menus give it
+    /// with the arrow keys and a screen reader gives it (`FocusDirection::None`), and a press on
+    /// the widget takes the focus and the ring away. Before, the ring waited for a Tab after the
+    /// last press, so a menu's arrows and a screen reader moved a focus that nothing showed.
+    #[test]
+    fn the_focus_ring_shows_without_tab_and_goes_with_a_press() {
+        use eframe::egui;
+        let dir = std::env::temp_dir().join(format!("glimt-test-ring-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (app, ctx) = crate::support::test_support::app_on(&dir);
+        // Draws a frame with a button, given the focus without a direction when `focus`, and
+        // returns whether the ring was drawn, and where the button is.
+        let frame = |events: Vec<egui::Event>, focus: bool| {
+            let mut at = egui::Pos2::ZERO;
+            let input = egui::RawInput {
+                events,
+                ..Default::default()
+            };
+            let output = ctx.run_ui(input, |ui| {
+                let button = ui.button("a button");
+                at = button.rect.center();
+                if focus {
+                    button.request_focus();
+                }
+                app.focus_ring(ui.ctx());
+            });
+            let ring = egui::Stroke::new(2.0, ctx.global_style().visuals.selection.bg_fill);
+            let drawn = (output.shapes.iter())
+                .any(|c| matches!(&c.shape, egui::Shape::Rect(r) if r.stroke == ring));
+            (drawn, at)
+        };
+        let (shown, at) = frame(Vec::new(), true);
+        let press = egui::Event::PointerButton {
+            pos: at,
+            button: egui::PointerButton::Primary,
+            pressed: true,
+            modifiers: Default::default(),
+        };
+        let (shown_at_the_press, _) = frame(vec![press], false);
+        let kept = ctx.memory(|m| m.focused().is_some());
+        std::fs::remove_dir_all(dir).unwrap();
+        assert!(shown, "no ring on a widget given the focus without Tab");
+        assert!(
+            !shown_at_the_press && !kept,
+            "a press kept the focus or its ring"
+        );
     }
 }

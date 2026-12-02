@@ -93,9 +93,21 @@ impl OpenWith {
     }
 }
 
+/// A part of a label of parts (`DrawShown::show_parts`): a shown text in its own format, such
+/// as a key's name drawn as a key cap among plain text.
+pub(crate) struct ShownPart {
+    pub(crate) text: ShownText,
+    pub(crate) format: egui::TextFormat,
+    /// Where the rows start that the part's paragraph wraps onto, in points from the left: the
+    /// hanging indent of a list's item, whose wrapped rows start under its text, not under its
+    /// dash. The part that starts a paragraph sets it for the whole paragraph.
+    pub(crate) wrap_indent: f32,
+}
+
 /// The ways a shown text is drawn other than a button: a label, a weak, strong or heading label,
-/// a tooltip, a combo box's text, a field's hint, a slider's text, a part of a laid out text, a
-/// text painted by hand, a window's title, a collapsing header and what a screen reader says.
+/// a label of parts in their own formats, a tooltip, a combo box's text, a field's hint, a
+/// slider's text, a part of a laid out text, a text painted by hand, a window's title, a
+/// collapsing header and what a screen reader says.
 /// Each takes a `ShownText`, so a raw name or a `String` cannot be drawn, and `clippy.toml`
 /// refuses the egui call each of them makes. egui's `From<String>` and `From<&str>` for
 /// `RichText` and `WidgetText` stay open, as an impl's method has no path that clippy can
@@ -117,6 +129,9 @@ pub(crate) trait DrawShown {
         text: impl AsRef<ShownText>,
         style: impl FnOnce(egui::RichText) -> egui::RichText,
     ) -> egui::Response;
+    /// Draws `parts` one after the other as one label, which wraps at the width there is and
+    /// is read whole to a screen reader.
+    fn show_parts(&mut self, parts: &[ShownPart]) -> egui::Response;
 }
 
 impl DrawShown for egui::Ui {
@@ -143,6 +158,17 @@ impl DrawShown for egui::Ui {
     ) -> egui::Response {
         #[allow(clippy::disallowed_methods)] // The one place a label of a styled text is drawn.
         self.add(egui::Label::new(style(rich(text))))
+    }
+    fn show_parts(&mut self, parts: &[ShownPart]) -> egui::Response {
+        let mut job = egui::text::LayoutJob::default();
+        for part in parts {
+            job.append_shown(&part.text, 0.0, part.format.clone());
+            if let Some(section) = job.sections.last_mut() {
+                section.wrap_indent = part.wrap_indent;
+            }
+        }
+        #[allow(clippy::disallowed_methods)] // The one place a label of parts is drawn.
+        self.label(job)
     }
 }
 
@@ -1279,7 +1305,7 @@ pub(crate) fn window<'open>(title: impl AsRef<ShownText>) -> egui::Window<'open>
 }
 
 /// Returns a header of `text` that opens and closes what is under it.
-pub(crate) fn collapsing(text: impl AsRef<ShownText>) -> egui::CollapsingHeader {
+pub(crate) fn collapsing(text: impl AsRef<ShownText>) -> egui::CollapsingHeader<'static> {
     #[allow(clippy::disallowed_methods)] // The one place a collapsing header is made.
     egui::CollapsingHeader::new(text.as_ref().as_str())
 }

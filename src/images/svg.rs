@@ -1131,7 +1131,7 @@ mod tests {
                    <rect width=\"100000\" height=\"50000\" fill=\"red\"/></svg>";
         std::fs::write(&file, svg).unwrap();
         let (frames, orig, _) = crate::images::decode::decode(&file, [64, 64], true, 0).unwrap();
-        let [w, h] = frames[0].0.size;
+        let [w, h] = frames[0].0.resolution();
         assert!(w <= 64 && h <= 33, "{w}×{h}");
         assert!(orig[0] >= 8192 && orig[1] >= 4096, "{orig:?}");
         let (img, _) = super::load(&file, Some([8, 8])).unwrap();
