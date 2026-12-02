@@ -1081,12 +1081,20 @@ impl crate::App {
             CutShortWork::SaveList(..) => Vec::new(),
             _ => self.file_operations.take_cut_short(),
         };
+        // The marks that a Finish's follow starts from, which its plan keeps for a start that
+        // follows it again after a kill (`journal::repair_cut_short`).
+        let old_names: Vec<PathBuf> = (plans.iter())
+            .flat_map(|(_, moves, _)| journal::pairs(moves).into_iter().map(|(from, _)| from))
+            .collect();
+        let marks_now = self.marks_at_old_names(&old_names);
         let (report_tx, kept) = (
             self.file_operations.report_sender(),
             self.file_operations.names_left_kept(),
         );
         self.run_in_background(ctx, held_back_files, move || match work {
-            CutShortWork::PutRight(undo) => put_cut_short_right(plans, undo, &report_tx),
+            CutShortWork::PutRight(undo) => {
+                put_cut_short_right(plans, (undo, &marks_now), &report_tx)
+            }
             CutShortWork::LeaveNames => leave_names_as_they_are(&plans, &report_tx),
             CutShortWork::SaveList(list, file) => save_names_left(&list, &file, kept),
         });
@@ -1381,12 +1389,13 @@ impl crate::App {
 }
 
 /// Puts the old names of the renames cut short `plans` back (`undo`), or finishes them, and
-/// sends what follows the files to `report_tx`. The plans whose repair is refused are asked
-/// about again at once, with the list of their files not under the names they were to get.
-/// Returns what to tell.
+/// sends what follows the files to `report_tx`. A plan finished keeps `marks_now`, the marks
+/// that the window knew at the old names as it began. The plans whose repair is refused are
+/// asked about again at once, with the list of their files not under the names they were to
+/// get. Returns what to tell.
 fn put_cut_short_right(
     plans: Vec<journal::CutShort>,
-    undo: bool,
+    (undo, marks_now): (bool, &journal::MarksAtOldNames),
     report_tx: &AnswerSender<OperationReport>,
 ) -> Option<Told> {
     let (mut renamed, mut left) = (0, 0);
@@ -1397,7 +1406,7 @@ fn put_cut_short_right(
         // Read before the repair, which removes the plan.
         let known = journal::read_marks_at_new_names(&plan);
         // Put right by another window: nothing done here, nothing to tell.
-        let Some(repaired) = journal::repair_cut_short(&plan, &moves, done, undo) else {
+        let Some(repaired) = journal::repair_cut_short(&plan, &moves, done, undo, marks_now) else {
             continue;
         };
         let l = repaired.left;
@@ -1910,6 +1919,84 @@ mod tests {
             );
             std::fs::remove_dir_all(dir).unwrap();
         }
+    }
+
+    /// A swap by Rename Many whose plan Glimt 0.114 left with every rename done, and with no
+    /// marks at the old names: the start asks about it rather than following it, and its Finish
+    /// writes the marks it follows from in the plan, so that a start after a kill before the plan
+    /// went follows it again to the same stars.
+    /// Risk: the start followed such a plan from the marks as they were, and a second follow
+    /// after a kill swapped the stars back to the other photo (A-1 of 0.115's audit).
+    #[cfg(feature = "marks")]
+    #[test]
+    fn a_swap_left_by_glimt_0_114_is_finished_once_with_its_marks() {
+        use crate::files::file_io::write_later_in_user_folders;
+        use crate::files::journal;
+        use crate::support::test_support::run_background_until;
+        let dir =
+            std::env::temp_dir().join(format!("glimt-test-swap-of-0-114-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let (plans, p) = (dir.join("plans"), |n: &str| dir.join(n));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(p("a.png"), "a").unwrap();
+        std::fs::write(p("b.png"), "b").unwrap();
+        let moves = vec![
+            (p("a.png"), p("a.hidden")),
+            (p("b.png"), p("b.hidden")),
+            (p("a.hidden"), p("b.png")),
+            (p("b.hidden"), p("a.png")),
+        ];
+        let mut plan = journal::start_journal(&plans, &moves).unwrap();
+        for (from, to) in &moves {
+            let checked = crate::files::file_io::Checked::in_a_test(from);
+            journal::rename_step(checked, to).unwrap().in_a_test();
+            plan.count_rename_done().unwrap();
+        }
+        plan.keep_on_disk();
+        let (mut app, ctx) = app_on(&dir);
+        for (name, n) in [("a.png", 1), ("b.png", 2)] {
+            let file = crate::support::test_support::unlisted(&[p(name)]);
+            app.marks.rate(&file, n);
+        }
+        assert!(run_background_until(&mut app, &ctx, |app| !app.working()));
+        assert!(
+            journal::renames_done_in(&plans).is_empty(),
+            "followed unasked"
+        );
+        let found = journal::cut_short_plans(&plans);
+        let plan_path = found[0].0.to_path_buf();
+        app.file_operations
+            .ask_again_about_cut_short(found, String::new());
+        // The writes of the user's folders wait, so that the plan is copied after the window
+        // followed it and before it goes, where a kill leaves it.
+        let (release, held) = std::sync::mpsc::channel::<()>();
+        write_later_in_user_folders(move || held.recv().unwrap());
+        app.work_on_cut_short(&ctx, super::CutShortWork::PutRight(false));
+        let stars = |app: &crate::App, n: &str| app.marks.get(&p(n)).1;
+        let swapped = |app: &crate::App| (stars(app, "a.png"), stars(app, "b.png")) == (2, 1);
+        assert!(
+            run_background_until(&mut app, &ctx, swapped),
+            "the Finish's follow"
+        );
+        let at_the_kill = dir.join("plan-at-the-kill");
+        let (from_plan, to_copy) = (plan_path.clone(), at_the_kill.clone());
+        write_later_in_user_folders(move || {
+            std::fs::copy(from_plan, to_copy).unwrap();
+        });
+        release.send(()).unwrap();
+        let is_followed = |app: &crate::App| !app.working() && !plan_path.exists();
+        assert!(run_background_until(&mut app, &ctx, is_followed));
+        std::fs::rename(&at_the_kill, &plan_path).unwrap();
+        let found = journal::renames_done_in(&plans);
+        assert_eq!(found.len(), 1, "the Finish's plan");
+        let report = crate::files::file_ops::OperationReport {
+            renames_done: found,
+            ..Default::default()
+        };
+        let _ = app.file_operations.report_sender().send(report);
+        assert!(run_background_until(&mut app, &ctx, is_followed));
+        assert_eq!((stars(&app, "a.png"), stars(&app, "b.png")), (2, 1));
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// Move To opens the folder chooser before the files picked are looked at, so that a file

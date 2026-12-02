@@ -577,8 +577,9 @@ fn apply_style(style: &mut egui::Style, dark: bool, accent: egui::Color32, theme
 /// on the panel (the info panel) or on a window (the dialogs), so the stripe stands out from both
 /// by `STRIPE_CONTRAST`. It is the background nearer the text, mixed toward the text, as long as
 /// the text on it keeps WCAG AA (4.5). Where the text is too faint for that, as egui's grey text
-/// is on the desktop's dark look, the stripe is the other background mixed away from the text,
-/// toward black or white, which raises the text's contrast instead.
+/// is on the desktop's dark look, the stripe is the other background mixed away from the text:
+/// toward black when that background is darker than the text, else toward white. That raises
+/// the text's contrast instead, or keeps it where the background is black or white already.
 fn stripe_fill(visuals: &egui::Visuals) -> egui::Color32 {
     use crate::ui::file_list::contrast;
     use egui::Color32;
@@ -588,7 +589,9 @@ fn stripe_fill(visuals: &egui::Visuals) -> egui::Color32 {
         true => (panel, window),
         false => (window, panel),
     };
-    let away = match contrast(text, Color32::BLACK) > contrast(text, Color32::WHITE) {
+    // Away from the text is the side of the background, not the side the text contrasts more
+    // with: grey text on white contrasts a little more with black, yet a darker stripe lowers it.
+    let away = match contrast(further, Color32::BLACK) < contrast(text, Color32::BLACK) {
         true => Color32::BLACK,
         false => Color32::WHITE,
     };
@@ -602,7 +605,7 @@ fn stripe_fill(visuals: &egui::Visuals) -> egui::Color32 {
         .find(stands_out);
     toward_the_text.unwrap_or_else(|| {
         // A look with no room either way, such as a user's theme whose text is faint on black,
-        // gets black or white, which never lowers the text's contrast.
+        // gets black or white on the background's side, which never lowers the text's contrast.
         (shares().map(|share| further.lerp_to_gamma(away, share)))
             .find(stands_out)
             .unwrap_or(away)
@@ -1055,6 +1058,32 @@ mod tests {
                     assert!(ratio >= 4.5, "{look}: {text:?} on the stripe: {ratio}");
                 }
             }
+        }
+    }
+
+    /// In a user's theme whose text only just keeps WCAG AA (4.5) on its background, light or
+    /// dark, the stripe never lowers the text's contrast.
+    /// Risk: the stripe taken toward the side the text is on, so #767676 on white falls to 4.06.
+    #[test]
+    fn stripes_keep_a_users_faint_text_readable() {
+        use crate::ui::file_list::contrast;
+        for (dark, background, text) in [
+            ("false", "#ffffff", "#767676"),
+            ("true", "#000000", "#757575"),
+        ] {
+            let theme = super::Theme::parse(&format!(
+                "dark={dark}\npanel={background}\nwindow={background}\ntext={text}\n"
+            ));
+            let ctx = eframe::egui::Context::default();
+            super::apply(&ctx, &theme, None, None);
+            let visuals = ctx.global_style().visuals.clone();
+            let (text, stripe) = (visuals.text_color(), visuals.grid_stripe_fill());
+            let (on_stripe, on_panel) =
+                (contrast(text, stripe), contrast(text, visuals.panel_fill));
+            assert!(
+                on_stripe >= 4.5 && on_stripe >= on_panel,
+                "{text:?} on the stripe {stripe:?}: {on_stripe}, on the panel {on_panel}"
+            );
         }
     }
 

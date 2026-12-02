@@ -6,6 +6,7 @@
 use crate::files::file_io::{IfMissing, ListedFile, Unlisted};
 #[cfg(feature = "marks")]
 use crate::metadata::marks;
+use crate::model::collections::EntriesFreeToChange;
 use crate::model::listing::{Types, is_listed};
 use crate::support::format::ShownText;
 use crate::support::format::{count, escaped_name};
@@ -422,9 +423,16 @@ impl crate::App {
             lr.plan = None;
             lr.planning.clear();
         }
-        match lr.plan {
-            Some(plan) if go && self.can_import_now(&plan) => self.import_lightroom(ctx, plan),
-            _ if !modal.should_close() => self.lightroom = Some(lr),
+        let collections = match &lr.plan {
+            Some(plan) if go => self.can_import_now(plan),
+            _ => None,
+        };
+        match (lr.plan.take(), collections) {
+            (Some(plan), Some(collections)) => self.import_lightroom(ctx, plan, collections),
+            (plan, _) if !modal.should_close() => {
+                lr.plan = plan;
+                self.lightroom = Some(lr);
+            }
             _ => {}
         }
     }
@@ -472,20 +480,31 @@ impl crate::App {
         }
     }
 
-    /// Returns whether the photos that `plan` gives stars are free of the job logs a kill left
-    /// (`are_free_of_jobs_cut_short`). Otherwise it shows a notice, and the dialog stays open with
-    /// its plan, as a star given to a photo that such a log names would be written over when its
-    /// marks follow.
-    fn can_import_now(&mut self, plan: &Plan) -> bool {
+    /// Returns the collections of `plan`, each by its name with its photos, when the photos that
+    /// `plan` gives stars or puts in a collection are free of the job logs a kill left and of the
+    /// plans the window follows (`are_free_of_jobs_cut_short`). Otherwise it returns `None` and
+    /// shows a notice, and the dialog stays open with its plan, as a star given to such a photo
+    /// would be written over when its marks follow, and an entry would be moved to another photo.
+    fn can_import_now(&mut self, plan: &Plan) -> Option<Vec<(String, EntriesFreeToChange)>> {
         let starred: Vec<PathBuf> = plan.stars.iter().map(|(path, _)| path.clone()).collect();
-        self.are_free_of_jobs_cut_short(&starred)
+        if !self.are_free_of_jobs_cut_short(&starred) {
+            return None;
+        }
+        (plan.collections.iter())
+            .map(|(name, paths)| Some((name.clone(), self.entries_free_to_change(paths.clone())?)))
+            .collect()
     }
 
-    /// The keyword tree and stars here; the collections' files, and the stars' XMP when they
-    /// go there, in the background.
-    pub(crate) fn import_lightroom(&mut self, ctx: &egui::Context, plan: Plan) {
+    /// The keyword tree and stars here; the collections' files, `all`, and the stars' XMP when
+    /// they go there, in the background.
+    pub(crate) fn import_lightroom(
+        &mut self,
+        ctx: &egui::Context,
+        plan: Plan,
+        all: Vec<(String, EntriesFreeToChange)>,
+    ) {
         let Plan {
-            collections: all,
+            collections: _,
             keywords,
             stars,
             takes_lightroom_stars,
@@ -568,19 +587,7 @@ impl crate::App {
                 // as not saved.
                 let _ = std::fs::create_dir_all(dir);
             }
-            let failed: Vec<&str> = (all.iter())
-                .filter(|(name, paths)| {
-                    (dir.as_ref()).is_none_or(|d| {
-                        collections::append(
-                            &d.join(format!("{name}.gqv")),
-                            paths,
-                            IfMissing::Create,
-                        )
-                        .is_err()
-                    })
-                })
-                .map(|(name, _)| name.as_str())
-                .collect();
+            let failed = append_to_collections(dir.as_deref(), &all);
             done.insert(0, count(all.len() - failed.len(), "collection"));
             let done = ShownText::join(&done, &ShownText::untranslated(", "));
             let mut msg = tf!("Imported from Lightroom: {done}", done);
@@ -603,6 +610,24 @@ impl crate::App {
             })
         });
     }
+}
+
+/// Adds the photos of each collection of `all`, by its name, to the collection of that name in
+/// `dir`, which is made when it is not there. Returns the names of those that could not be saved,
+/// every name when there is no `dir`.
+fn append_to_collections<'a>(
+    dir: Option<&Path>,
+    all: &'a [(String, EntriesFreeToChange)],
+) -> Vec<&'a str> {
+    (all.iter())
+        .filter(|(name, paths)| {
+            dir.is_none_or(|d| {
+                let file = d.join(format!("{name}.gqv"));
+                collections::append(&file, paths, IfMissing::Create).is_err()
+            })
+        })
+        .map(|(name, _)| name.as_str())
+        .collect()
 }
 
 /// Before `QUERY`, with -bail: each table it reads that is not a table (a view, or a virtual
@@ -1143,7 +1168,7 @@ mod tests {
             differing_stars: 0,
             takes_lightroom_stars: false,
         };
-        app.import_lightroom(&ctx, plan);
+        app.import_lightroom(&ctx, plan, Vec::new());
         let imported = std::iter::from_fn(|| {
             app.notices
                 .recv_timeout(std::time::Duration::from_secs(5))

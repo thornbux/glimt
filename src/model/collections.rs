@@ -81,6 +81,23 @@ pub(crate) enum CollectionAddedTo {
     New(String),
 }
 
+/// Photos whose entries a window may add to a collection or take out of one, as no job log
+/// holds their names back (`App::entries_free_to_change`, the only way to make one). A plan of
+/// Rename Many that the window follows, or that a kill left, moves the entries at its names
+/// again, and would move an entry added or taken out meanwhile to the other photo of a swap.
+pub(crate) struct EntriesFreeToChange {
+    paths: Vec<PathBuf>,
+}
+
+/// A change that the window makes to the open collection's entries (`App::edit_collection`).
+pub(crate) enum CollectionEdit {
+    /// The photos taken out of the collection.
+    TakeOut(EntriesFreeToChange),
+    /// The entries that the window lists, in its order. Only their order changes (`reorder`),
+    /// so no name is added or taken out, and no hold is asked.
+    Reorder(Vec<PathBuf>),
+}
+
 /// A name that the user picked in the chooser to save a list's text at, with the fingerprint of
 /// the file there at the pick. Every list that Glimt writes at a picked name (Save List As, and
 /// the list of the names a Rename Many cut short left) is written through one of these, and
@@ -211,18 +228,33 @@ impl crate::App {
 
     // ---- Collections ----
 
-    /// Makes `change` to the open collection's file as it is then, with what other windows
+    /// Returns `paths` as photos whose collection entries may change now, or `None`, with a
+    /// notice, while a job log holds one of them back (`are_free_of_jobs_cut_short`). Every
+    /// entry the window adds or takes out passes here.
+    pub(crate) fn entries_free_to_change(
+        &mut self,
+        paths: Vec<PathBuf>,
+    ) -> Option<EntriesFreeToChange> {
+        self.are_free_of_jobs_cut_short(&paths)
+            .then_some(EntriesFreeToChange { paths })
+    }
+
+    /// Makes `edit` to the open collection's file as it is then, with what other windows
     /// changed. It is done in the writer thread for the user's folders, because the file and
     /// the folders of its entries are read, and a share that stopped answering would hold the
     /// window. A failure is told as every failed save is.
-    pub(crate) fn edit_collection(
-        &mut self,
-        change: impl FnOnce(&mut Vec<PathBuf>) + Send + 'static,
-    ) {
+    pub(crate) fn edit_collection(&mut self, edit: CollectionEdit) {
         let Some(file) = self.folder.collection() else {
             return;
         };
         let file = file.to_path_buf();
+        let change = move |all: &mut Vec<PathBuf>| match edit {
+            CollectionEdit::TakeOut(out) => {
+                let out: HashSet<PathBuf> = out.paths.into_iter().collect();
+                all.retain(|p| !out.contains(p));
+            }
+            CollectionEdit::Reorder(ours) => reorder(all, &ours),
+        };
         crate::files::file_io::write_later_in_user_folders(move || {
             if let Err(e) = edit_open_collection(&file, change) {
                 crate::files::file_io::save_failed(e);
@@ -233,7 +265,7 @@ impl crate::App {
     /// The collection's file put in the order of the list.
     pub(crate) fn save_collection_order(&mut self) {
         let ours: Vec<PathBuf> = (0..self.list.files().len()).map(|i| self.path(i)).collect();
-        self.edit_collection(move |all| reorder(all, &ours));
+        self.edit_collection(CollectionEdit::Reorder(ours));
     }
 
     /// Move the selected images (or the shown one) of the open collection one place earlier or
@@ -400,7 +432,8 @@ impl crate::App {
     /// files, and a home folder on a share may be slow to write. A new collection's name is
     /// looked up there too, and why there can be none of that name is told. A file whose name
     /// has a line break is left out with a notice, because the collection keeps a name on a
-    /// line.
+    /// line. The files are held back while the add runs, so that a Rename Many or a Move of them
+    /// waits: an entry written after their names have followed would name another photo.
     pub(crate) fn add_to_collection(
         &mut self,
         ctx: &egui::Context,
@@ -409,7 +442,11 @@ impl crate::App {
     ) {
         let mut paths: Vec<PathBuf> = targets.iter().map(|&i| self.path(i)).collect();
         let left_out = crate::files::config::keep_those_that_fit_on_a_line(&mut paths);
-        self.run_in_background(ctx, Vec::new(), move || {
+        let Some(paths) = self.entries_free_to_change(paths) else {
+            return;
+        };
+        let held_back_files = paths.paths.clone();
+        self.run_in_background(ctx, held_back_files, move || {
             // Only a new collection is made. One the menu listed may have been renamed or
             // trashed in another window since, and is then not made again under its old name.
             let (file, if_missing) = match added_to {
@@ -422,6 +459,8 @@ impl crate::App {
                 },
             };
             let name = escaped_name(file.file_stem().unwrap_or_default());
+            #[cfg(test)]
+            crate::support::threads::wait_in_a_test_while_held(&file);
             let (told, failed) = match append(&file, &paths, if_missing) {
                 Ok(n) => (
                     tf!("{n} added to the collection \"{name}\"", n, name),
@@ -524,8 +563,11 @@ impl crate::App {
     /// they are.
     pub(crate) fn remove_from_collection(&mut self, ctx: &egui::Context, targets: Targets) {
         // Out of the collection's file here, at once: the files stay where they are.
-        let out: HashSet<PathBuf> = targets.iter().map(|&i| self.path(i)).collect();
-        self.edit_collection(move |all| all.retain(|p| !out.contains(p)));
+        let out: Vec<PathBuf> = targets.iter().map(|&i| self.path(i)).collect();
+        let Some(out) = self.entries_free_to_change(out) else {
+            return;
+        };
+        self.edit_collection(CollectionEdit::TakeOut(out));
         self.remove_indices(ctx, &targets);
     }
 }
@@ -585,8 +627,10 @@ pub(crate) fn follow_in_collections(pairs: &[(PathBuf, PathBuf)], open: Option<&
 /// has the record, and both when it has not, as then the second half had not begun. In one
 /// move, a second follow would take an entry at its new name, which is the old name of the
 /// other file, back to the old name of its own. The plan goes once these and the marks sent
-/// before are written. Another window that shows the collection may see the hidden names for
-/// that moment. It runs in the writer thread for the user's folders.
+/// before are written. When the record cannot be written, which is told, the entries stay at
+/// the hidden names and the plan stays for the next start. Another window that shows the
+/// collection may see the hidden names for that moment. It runs in the writer thread for the
+/// user's folders.
 pub(crate) fn follow_through_hidden_names(open: Option<PathBuf>, mut plan: RenamesDone) {
     crate::files::file_io::write_later_in_user_folders(move || {
         let Some((first, second)) = plan.halves() else {
@@ -594,13 +638,12 @@ pub(crate) fn follow_through_hidden_names(open: Option<PathBuf>, mut plan: Renam
         };
         if plan.entries_followed() == EntriesFollowed::NotYet {
             follow_entries_now(&first, open.as_deref());
-            // shortcut: without the record, a kill before the plan goes takes the entries
-            // through the first half again at the next start, back to the other file of a swap;
-            // the failure is told, and needs a state folder that fails a write and a kill in
-            // that moment. Keep the plan and the entries at the hidden names until the next
-            // start if it is seen.
+            // Without the record, the second half would make a later follow of the first half
+            // take the entries back to the other file of a swap. So the entries stay at the
+            // hidden names, and the plan stays, with its names held, for the next start, which
+            // follows both halves.
             if let Err(e) = plan.note_entries_at_hidden_names() {
-                crate::files::file_io::save_failed(tf!(
+                return crate::files::file_io::save_failed(tf!(
                     "Could not save {name}: {e}",
                     name = escaped_name(plan.path()),
                     e
@@ -1054,10 +1097,15 @@ pub fn reorder(all: &mut [PathBuf], ours: &[PathBuf]) {
     }
 }
 
-/// Adds `paths` to the collection in `file`, leaving out those it has. A collection not there
-/// yet is made with `IfMissing::Create`, and is a NotFound error with `LeaveMissing`, as `edit`
-/// says.
-pub fn append(file: &Path, paths: &[PathBuf], if_missing: IfMissing) -> std::io::Result<usize> {
+/// Adds `added`, photos that no job log holds back, to the collection in `file`, leaving out
+/// those it has. A collection not there yet is made with `IfMissing::Create`, and is a NotFound
+/// error with `LeaveMissing`, as `edit` says.
+pub(crate) fn append(
+    file: &Path,
+    added: &EntriesFreeToChange,
+    if_missing: IfMissing,
+) -> std::io::Result<usize> {
+    let paths = &added.paths;
     // The first collection of a new install: its folder is not there yet.
     if let Some(dir) = file.parent().filter(|_| if_missing == IfMissing::Create) {
         std::fs::create_dir_all(dir)?;
@@ -1352,6 +1400,40 @@ mod tests {
             &mut app, &ctx, told
         ));
         assert_eq!(super::load(&file).unwrap(), [a]);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// An add holds its files until it is written, so that a Rename Many or a Move of them
+    /// started meanwhile is refused. Its entry, written after their names had followed, would
+    /// else name another photo.
+    #[test]
+    fn an_add_holds_its_files_until_it_is_written() {
+        let dir = std::env::temp_dir().join(format!("glimt-test-gqv-hold-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let a = dir.join("a.png");
+        image::RgbImage::new(2, 2).save(&a).unwrap();
+        let (mut app, ctx) = crate::support::test_support::app_on(&dir);
+        assert!(crate::support::test_support::run_background_until(
+            &mut app,
+            &ctx,
+            |a| !a.folder.is_listing()
+        ));
+        let file = dir.join("trip.gqv");
+        std::fs::write(&file, b"").unwrap();
+        let held = &crate::support::threads::HELD_FILES;
+        crate::support::threads::lock_even_if_poisoned(held).push(file.clone());
+        let targets = app.targets().unwrap();
+        app.add_to_collection(&ctx, targets, super::CollectionAddedTo::Saved(file.clone()));
+        let is_free = app.are_free_to_change(std::slice::from_ref(&a));
+        crate::support::threads::lock_even_if_poisoned(held).retain(|p| *p != file);
+        assert!(!is_free, "a.png was free to change while its add ran");
+        assert!(crate::support::test_support::run_background_until(
+            &mut app,
+            &ctx,
+            |app| !app.working()
+        ));
+        assert_eq!(super::load(&file).unwrap(), std::slice::from_ref(&a));
+        assert!(app.are_free_to_change(std::slice::from_ref(&a)));
         std::fs::remove_dir_all(dir).unwrap();
     }
 
@@ -1691,14 +1773,22 @@ mod tests {
         // that cannot be read is left as it is.
         let dir = std::env::temp_dir().join(format!("glimt-test-gqv-{}", std::process::id()));
         let file = dir.join("a.gqv");
+        let free = |paths: &[PathBuf]| super::EntriesFreeToChange {
+            paths: paths.to_vec(),
+        };
         assert_eq!(
-            super::append(&file, &paths, crate::files::file_io::IfMissing::Create).unwrap(),
+            super::append(
+                &file,
+                &free(&paths),
+                crate::files::file_io::IfMissing::Create
+            )
+            .unwrap(),
             2
         );
         assert_eq!(
             super::append(
                 &file,
-                &paths[..1],
+                &free(&paths[..1]),
                 crate::files::file_io::IfMissing::LeaveMissing
             )
             .unwrap(),
@@ -1708,7 +1798,7 @@ mod tests {
         assert_eq!(
             super::append(
                 &file,
-                &[new.clone(), new],
+                &free(&[new.clone(), new]),
                 crate::files::file_io::IfMissing::LeaveMissing
             )
             .unwrap(),
@@ -1718,7 +1808,7 @@ mod tests {
         let gone = dir.join("gone.gqv");
         let e = super::append(
             &gone,
-            &paths,
+            &free(&paths),
             crate::files::file_io::IfMissing::LeaveMissing,
         )
         .unwrap_err();
@@ -1730,7 +1820,7 @@ mod tests {
         assert!(
             super::append(
                 &unreadable,
-                &paths,
+                &free(&paths),
                 crate::files::file_io::IfMissing::Create
             )
             .is_err()
