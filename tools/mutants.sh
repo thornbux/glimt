@@ -1,0 +1,91 @@
+#!/bin/bash
+# Mutation testing with cargo-mutants, in Docker through tools/check.sh (its image, volumes and
+# turns among the checks), for the code that decides what happens to the user's files:
+#
+#   tools/mutants.sh [FILE…]   the mutants of each file, by default job_decisions.rs,
+#                              transfer_plan.rs, the steps of file_io.rs and journal.rs
+#
+# cargo-mutants changes one thing in the code at a time (a condition turned round, a function
+# that returns a default) and runs the tests. A mutant the tests do not catch is code no test
+# holds: it gets a test, or a reason it needs none. The output of each file is in
+# target/mutants/FILE/mutants.out (missed.txt lists the mutants that survived), and the time
+# each file took is printed at the end.
+#
+# Each file is run twice. First with the tests of the modules that call into it, which catch
+# most mutants in a fraction of the time, then with the whole suite for the mutants that
+# survived the first run, so a mutant that survives both survives every test. A run goes on
+# where the last left off (--iterate): a mutant caught before is not run again. Remove the
+# file's folder in target/mutants to run all its mutants again.
+#
+# The tests of support::source_rules are left out. They read the source, not what it does, and
+# the comment that cargo-mutants writes beside its change makes a line too long for
+# comments_fit_the_width, which would count every mutant as caught.
+#
+# Two mutants are built and tested at once (--jobs 2), and the run takes one of check.sh's
+# turns. The copies are built in the build volume, in a folder of this checkout's own under
+# /target/mutants, which check.sh's sweep keeps. Only this checkout's folder is cleared.
+set -u
+cd "$(dirname "$0")/.." || exit 2
+version=27.1.0
+[ $# -gt 0 ] || set -- src/files/job_decisions.rs src/files/transfer_plan.rs \
+    src/files/file_io.rs src/files/journal.rs
+
+# The steps of file_io and the judgements of their failures, the one part of its 650 mutants
+# that decides about the user's files.
+file_io_steps='(replace|in) (rename_never_over|rename_noreplace|same_file_by_opening|'\
+'SameFile<.*>::remove_second_name|put_aside|PutAside::hidden|unlink|unlink_linked|'\
+'unlink_was_refused|may_have_been_done|may_have_been_done_on|type_of_the_steps_mount|'\
+'step_error_inside|done_after_all|where_a_step_left_the_file|sync_folder_of|sync_folder|'\
+'sync_file_system_of|is_put_on_disk_by_one_sync|sync_of_the_whole_commits|'\
+'sync_folder_or_its_file_system|copy_never_over|move_never_over|put_file_back|remove_checked|'\
+'copy_never_over_until_stopped|move_never_over_until_stopped|copy_whole|create_copy_at|'\
+'copy_into|holds_all_written|remove_copy_made|still_the_file_copied|is_still_the_file_copied|'\
+'is_the_file_picked|copy_until_stopped|replace|taken_back|CopyWritten::whole_at|'\
+'StepError::[a-z_]+|BeforeRename::[a-z_]+|Renamed::[a-z_]+|PendingSync::[a-z_]+|'\
+'FolderSyncs::[a-z_]+)( |$)'
+
+# Runs the mutants of the file $1, in the container. The first run takes the tests of the
+# modules that call into the file, the second the whole suite.
+mutate() {
+    local file=$1 near=() only=() out started
+    case $file in
+    src/files/job_decisions.rs) near=(files::job_decisions files::journal) ;;
+    src/files/transfer_plan.rs) near=(files::transfer_plan files::transfer_steps files::file_ops) ;;
+    src/files/transfer_steps.rs) near=(files::transfer_steps files::file_ops files::journal) ;;
+    src/files/file_io.rs) near=(files::) only=(--re "$file_io_steps") ;;
+    src/files/journal.rs) near=(files::journal files::job_log files::file_ops files::trash) ;;
+    esac
+    out=target/mutants/$(basename "$file" .rs)
+    mkdir -p "$out"
+    local run=(cargo mutants --profile quick --all-features --jobs 2 --iterate -f "$file"
+        "${only[@]}" -o "$out")
+    started=$SECONDS
+    if [ ${#near[@]} -gt 0 ]; then
+        echo "== $file: the tests of ${near[*]}"
+        "${run[@]}" -- -- --skip source_rules "${near[@]}"
+    fi
+    echo "== $file: the whole suite, for the mutants that survived"
+    "${run[@]}" -- -- --skip source_rules
+    local status=$?
+    times="$times$file: $(((SECONDS - started) / 60)) minutes, exit $status"$'\n'
+    [ -s "$out/mutants.out/missed.txt" ] && cat "$out/mutants.out/missed.txt"
+    return $status
+}
+
+files=$(printf ' %q' "$@")
+exec tools/check.sh "
+set -u
+$(declare -p version file_io_steps)
+$(declare -f mutate)
+export TMPDIR=/target/mutants/\$(basename \"\$CARGO_TARGET_DIR\")
+unset CARGO_TARGET_DIR
+rm -rf \"\$TMPDIR\" && mkdir -p \"\$TMPDIR\" || exit 2
+tool=/target/mutants/cargo-mutants-\$version
+[ -x \"\$tool/bin/cargo-mutants\" ] ||
+    cargo install -q --locked --root \"\$tool\" --version \"\$version\" cargo-mutants || exit 2
+export PATH=\"\$tool/bin:\$PATH\"
+times= r=0
+for file in$files; do mutate \"\$file\" || r=1; done
+rm -rf \"\$TMPDIR\"
+printf '%s' \"\$times\"
+exit \$r"
