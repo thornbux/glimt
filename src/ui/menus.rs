@@ -945,7 +945,8 @@ impl crate::App {
         // A turned image still being saved would be written over the tool's edit. The
         // files are held while the tool runs, so a delete, move or rename of them waits.
         // The thread lets go of the files the tool does not take once it has sorted them.
-        let Some(held_back) = self.hold_back_while_writing(targets) else {
+        let any_work = crate::files::file_ops::Waits::ForAnyWork;
+        let Some(held_back) = self.hold_back_while_writing(targets, any_work) else {
             return;
         };
         let (dir, running) = (self.folder.dir().to_path_buf(), self.tools_running.clone());

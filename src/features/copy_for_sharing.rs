@@ -466,7 +466,8 @@ impl crate::App {
         (kept, naming): (HashSet<String>, Naming),
     ) {
         let paths = picked.paths().to_vec();
-        let Some(job) = self.start_job(tr("Copying"), paths.len(), paths.clone()) else {
+        let copies = crate::files::file_ops::JobWrites::Copies;
+        let Some(job) = self.start_job_of(tr("Copying"), paths.len(), copies, paths.clone()) else {
             return;
         };
         let listed = self.folder.takes_files_put_in(&folder);

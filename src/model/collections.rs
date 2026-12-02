@@ -4,6 +4,7 @@
 
 use crate::files::config::fits_on_a_line;
 use crate::files::file_io::IfMissing;
+use crate::files::file_ops::{HeldBackFiles, Waits};
 use crate::files::journal::{EntriesFollowed, RenamesDone};
 use crate::model::listing::real_dir;
 use crate::model::selection::Targets;
@@ -82,11 +83,17 @@ pub(crate) enum CollectionAddedTo {
 }
 
 /// Photos whose entries a window may add to a collection or take out of one, as no job log
-/// holds their names back (`App::entries_free_to_change`, the only way to make one). A plan of
-/// Rename Many that the window follows, or that a kill left, moves the entries at its names
-/// again, and would move an entry added or taken out meanwhile to the other photo of a swap.
+/// holds their names back (`App::entries_free_to_change`, and `add_to_collection`'s hold). A
+/// plan of Rename Many that the window follows, or that a kill left, moves the entries at its
+/// names again, and would move an entry added or taken out meanwhile to the other photo of a
+/// swap.
 pub(crate) struct EntriesFreeToChange {
     paths: Vec<PathBuf>,
+    /// The photos of an add, held back until the add has written them and drops this
+    /// (`Waits::ForTheirNames`), so that a Move, Rename Many or delete of them waits. An entry
+    /// written after their names had followed would name another photo or none. A take-out holds
+    /// none, as it goes to the writer of the user's folders behind every follow sent before it.
+    _held_while_added: Option<HeldBackFiles>,
 }
 
 /// A change that the window makes to the open collection's entries (`App::edit_collection`).
@@ -235,8 +242,11 @@ impl crate::App {
         &mut self,
         paths: Vec<PathBuf>,
     ) -> Option<EntriesFreeToChange> {
-        self.are_free_of_jobs_cut_short(&paths)
-            .then_some(EntriesFreeToChange { paths })
+        let is_free = self.are_free_of_jobs_cut_short(&paths);
+        is_free.then_some(EntriesFreeToChange {
+            paths,
+            _held_while_added: None,
+        })
     }
 
     /// Makes `edit` to the open collection's file as it is then, with what other windows
@@ -432,8 +442,10 @@ impl crate::App {
     /// files, and a home folder on a share may be slow to write. A new collection's name is
     /// looked up there too, and why there can be none of that name is told. A file whose name
     /// has a line break is left out with a notice, because the collection keeps a name on a
-    /// line. The files are held back while the add runs, so that a Rename Many or a Move of them
-    /// waits: an entry written after their names have followed would name another photo.
+    /// line. The files are held back while the add runs, so that a Rename Many, Move or delete of
+    /// them waits: an entry written after their names have followed would name another photo.
+    /// The add waits only for what moves their names (`Waits::ForTheirNames`), not for a Copy, a
+    /// sidecar write or a list being read.
     pub(crate) fn add_to_collection(
         &mut self,
         ctx: &egui::Context,
@@ -442,11 +454,15 @@ impl crate::App {
     ) {
         let mut paths: Vec<PathBuf> = targets.iter().map(|&i| self.path(i)).collect();
         let left_out = crate::files::config::keep_those_that_fit_on_a_line(&mut paths);
-        let Some(paths) = self.entries_free_to_change(paths) else {
+        let Some(held) = self.hold_back_while_writing(paths.clone(), Waits::ForTheirNames) else {
             return;
         };
-        let held_back_files = paths.paths.clone();
-        self.run_in_background(ctx, held_back_files, move || {
+        // The hold asked `are_free_of_jobs_cut_short`, and the work drops it once written.
+        let paths = EntriesFreeToChange {
+            paths,
+            _held_while_added: Some(held),
+        };
+        self.run_in_background(ctx, Vec::new(), move || {
             // Only a new collection is made. One the menu listed may have been renamed or
             // trashed in another window since, and is then not made again under its old name.
             let (file, if_missing) = match added_to {
@@ -1437,6 +1453,68 @@ mod tests {
         std::fs::remove_dir_all(dir).unwrap();
     }
 
+    /// An add waits only for what moves the names of its files (R3-1). It is taken while the
+    /// list is not yet checked, while keywords are written to other files, while a Copy of its
+    /// files runs and while another add of them runs, which 0.115's first hold refused, and it is
+    /// refused while a Move of them runs.
+    #[test]
+    fn an_add_waits_only_for_what_moves_its_files() {
+        use crate::files::file_ops::JobWrites;
+        use crate::support::test_support::run_background_until;
+        use crate::support::threads::{HELD_FILES, lock_even_if_poisoned};
+        let dir =
+            std::env::temp_dir().join(format!("glimt-test-gqv-narrow-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let a = dir.join("a.png");
+        image::RgbImage::new(2, 2).save(&a).unwrap();
+        let (mut app, ctx) = crate::support::test_support::app_on(&dir);
+        assert!(run_background_until(&mut app, &ctx, |a| !a
+            .folder
+            .is_listing()));
+        let (file, other) = (dir.join("trip.gqv"), dir.join("other.gqv"));
+        std::fs::write(&file, b"").unwrap();
+        std::fs::write(&other, b"").unwrap();
+        let copying = app.start_job_of("Copying", 1, JobWrites::Copies, vec![a.clone()]);
+        let keywords =
+            app.start_job_of("Writing", 1, JobWrites::TheirSidecars, vec![dir.join("b")]);
+        assert!(copying.is_some() && keywords.is_some());
+        app.list.set_unchecked_entries(true);
+        // Another add of a.png, held until the test lets it go.
+        lock_even_if_poisoned(&HELD_FILES).push(other.clone());
+        let targets = app.targets().unwrap();
+        app.add_to_collection(
+            &ctx,
+            targets,
+            super::CollectionAddedTo::Saved(other.clone()),
+        );
+        let targets = app.targets().unwrap();
+        app.add_to_collection(&ctx, targets, super::CollectionAddedTo::Saved(file.clone()));
+        let added = run_background_until(&mut app, &ctx, |_| {
+            super::load(&file).is_ok_and(|entries| entries == std::slice::from_ref(&a))
+        });
+        lock_even_if_poisoned(&HELD_FILES).retain(|p| *p != other);
+        assert!(added, "refused: {:?}", app.notice.text());
+        drop((copying, keywords));
+        app.list.set_unchecked_entries(false);
+        assert!(run_background_until(&mut app, &ctx, |app| !app.working()));
+        assert_eq!(super::load(&other).unwrap(), std::slice::from_ref(&a));
+        // A Move of a.png takes its name away, so the add is refused.
+        let moving = app.start_job_of("Moving", 1, JobWrites::TheFiles, vec![a.clone()]);
+        assert!(moving.is_some());
+        std::fs::write(&file, b"").unwrap();
+        let targets = app.targets().unwrap();
+        app.add_to_collection(&ctx, targets, super::CollectionAddedTo::Saved(file.clone()));
+        assert!(run_background_until(&mut app, &ctx, |app| !app.working()));
+        assert!(super::load(&file).unwrap().is_empty());
+        assert!(
+            app.notice
+                .text()
+                .is_some_and(|t| t.contains("Still working"))
+        );
+        drop(moving);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
     /// A file whose name has a line break is refused at the add with a notice, and the others
     /// are added. A collection keeps a name on a line, so it was counted as added and then left
     /// out of the file without a word.
@@ -1775,6 +1853,7 @@ mod tests {
         let file = dir.join("a.gqv");
         let free = |paths: &[PathBuf]| super::EntriesFreeToChange {
             paths: paths.to_vec(),
+            _held_while_added: None,
         };
         assert_eq!(
             super::append(

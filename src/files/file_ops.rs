@@ -396,6 +396,20 @@ impl Drop for UndoUntilStarted {
     }
 }
 
+/// What work on files waits for before it starts, and is refused for meanwhile
+/// (`App::hold_back_while_writing`).
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) enum Waits {
+    /// Every other work on the files, and everything else that `are_free_to_change` refuses.
+    /// Work that changes the files waits so.
+    ForAnyWork,
+    /// Only for what can take their names away or give them to other files: a job log or a
+    /// plan of Rename Many that holds them (`are_free_of_jobs_cut_short`), or a running job that
+    /// moves, renames or deletes them (`JobWrites::TheFiles`). An add to a collection waits so,
+    /// as it names the files and changes none of them.
+    ForTheirNames,
+}
+
 /// Files held back for work that is not a job (`App::hold_back_while_writing`). Other
 /// operations on them wait while it lives. The work moves it into its thread, so the files are
 /// let go when the work ends, also when the thread panics.
@@ -473,12 +487,15 @@ impl Removal {
     }
 }
 
-/// What a job writes: the files themselves (a copy, move, delete or rename), or only their
-/// sidecars (keywords, comments, stars, a Lightroom import). It is named where the job starts,
-/// so that no `bool` can say the one for the other.
+/// What a job writes: the files themselves (a move, delete or rename), new files from them (a
+/// copy), or only their sidecars (keywords, comments, stars, a Lightroom import). It is named
+/// where the job starts, so that no `bool` can say the one for the other.
 #[derive(Clone, Copy, PartialEq)]
 pub(crate) enum JobWrites {
     TheFiles,
+    /// New files made from the files it holds, which it only reads, so their names stay (a Copy,
+    /// Copy for Sharing). An add to a collection does not wait for it (`Waits::ForTheirNames`).
+    Copies,
     /// The files must not be moved, renamed or deleted while it runs.
     TheirSidecars,
 }
@@ -1189,6 +1206,25 @@ impl crate::App {
         is_any_held(running.map(PathBuf::as_path), paths)
     }
 
+    /// Returns whether no job log holds a file of `paths` back (`are_free_of_jobs_cut_short`),
+    /// and no running job that moves, renames or deletes files (`JobWrites::TheFiles`) changes
+    /// one of them, a folder above one or a file inside one. Otherwise it shows a notice. This is
+    /// what `Waits::ForTheirNames` waits for.
+    fn are_their_names_free(&mut self, paths: &[PathBuf]) -> bool {
+        if !self.are_free_of_jobs_cut_short(paths) {
+            return false;
+        }
+        let moving = (self.file_operations.jobs.iter())
+            .filter(|j| j.writes == JobWrites::TheFiles && Arc::strong_count(j) > 1)
+            .flat_map(|j| &j.held_back_files);
+        let is_moved = is_any_held(moving.map(PathBuf::as_path), paths);
+        if is_moved {
+            self.notice
+                .give_error(tr("Still working on these files: try again in a moment"));
+        }
+        !is_moved
+    }
+
     /// Returns whether no file of `paths`, no folder above one and no file inside one is named by
     /// a job log that a kill left, and that no start has decided yet (`HeldAtStart`). Otherwise
     /// it shows a notice. Marks and stars ask it too, as those set at a photo's new name would be
@@ -1244,7 +1280,7 @@ impl crate::App {
         // They wait for a checked list in `write_sidecars` instead, and their job holds back
         // every other operation (`are_free_to_change`'s `writing`). A job that changes none of
         // the user's files, such as a backup, is not refused either.
-        if writes == JobWrites::TheFiles
+        if writes != JobWrites::TheirSidecars
             && !held_back_files.is_empty()
             && !self.are_free_to_change(&held_back_files)
         {
@@ -1862,7 +1898,8 @@ impl crate::App {
     ) {
         // Before, the files were held only from the job's start, so a delete and a rename in
         // the moment before could hand a Move another file of the same name.
-        let Some(held_back) = self.hold_back_while_writing(held_back_files) else {
+        let Some(held_back) = self.hold_back_while_writing(held_back_files, Waits::ForAnyWork)
+        else {
             return;
         };
         let tx = self.file_operations.real_folder_tx.clone();
@@ -1948,7 +1985,11 @@ impl crate::App {
         } else {
             "Moving"
         });
-        let Some(job) = self.start_job(activity, paths.len(), held_back_files) else {
+        let writes = match transfer {
+            Transfer::Copy => JobWrites::Copies,
+            Transfer::Move => JobWrites::TheFiles,
+        };
+        let Some(job) = self.start_job_of(activity, paths.len(), writes, held_back_files) else {
             return;
         };
         // In a collection, the entries follow the files that got there, in
@@ -2902,12 +2943,22 @@ impl crate::App {
 
     // ---- Work in the background: sidecars, frames, the backup and other jobs ----
 
-    /// Holds `paths` back for work that is not a job, once they are free to change. Other
-    /// operations on them wait while the returned `HeldBackFiles` lives, so the work moves it into
-    /// its thread. Returns `None`, with a notice, while something else works on them. Work on none
-    /// of the user's files (an empty `paths`) is never held back and holds nothing.
-    pub(crate) fn hold_back_while_writing(&mut self, paths: Vec<PathBuf>) -> Option<HeldBackFiles> {
-        if !paths.is_empty() && !self.are_free_to_change(&paths) {
+    /// Holds `paths` back for work that is not a job, once nothing that `waits` names works on
+    /// them. Other operations on them wait while the returned `HeldBackFiles` lives, so the work
+    /// moves it into its thread. Returns `None`, with a notice, while something else works on
+    /// them. Work on none of the user's files (an empty `paths`) is never held back and holds
+    /// nothing.
+    pub(crate) fn hold_back_while_writing(
+        &mut self,
+        paths: Vec<PathBuf>,
+        waits: Waits,
+    ) -> Option<HeldBackFiles> {
+        let is_free = paths.is_empty()
+            || match waits {
+                Waits::ForAnyWork => self.are_free_to_change(&paths),
+                Waits::ForTheirNames => self.are_their_names_free(&paths),
+            };
+        if !is_free {
             return None;
         }
         let held = Arc::new(Mutex::new(paths));
@@ -2931,7 +2982,8 @@ impl crate::App {
         // Work that changes none of the user's files (within a job that holds them, or on
         // Glimt's own collections) waits for nothing. A Lightroom import's collections were
         // refused while its own keywords were being written.
-        let Some(held_back) = self.hold_back_while_writing(held_back_files) else {
+        let Some(held_back) = self.hold_back_while_writing(held_back_files, Waits::ForAnyWork)
+        else {
             return false;
         };
         let pointer = Working::new(&self.busy);
@@ -11281,9 +11333,11 @@ mod tests {
         let a = dir.join("a.png");
         image::RgbImage::new(2, 2).save(&a).unwrap();
         let (mut app, _ctx) = crate::support::test_support::app_on(&dir);
-        let held_back = app.hold_back_while_writing(vec![a.clone()]).unwrap();
+        let held_back =
+            (app.hold_back_while_writing(vec![a.clone()], super::Waits::ForAnyWork)).unwrap();
         assert!(!app.are_free_to_change(std::slice::from_ref(&a)));
-        assert!(app.hold_back_while_writing(vec![a.clone()]).is_none());
+        let again = app.hold_back_while_writing(vec![a.clone()], super::Waits::ForAnyWork);
+        assert!(again.is_none());
         drop(held_back);
         assert!(app.are_free_to_change(std::slice::from_ref(&a)));
         std::fs::remove_dir_all(dir).unwrap();
@@ -11422,7 +11476,8 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let (raw, jpeg) = (dir.join("a.cr2"), dir.join("a.jpg"));
         let (mut app, _ctx) = crate::support::test_support::app_on(&dir);
-        let held_back = (app.hold_back_while_writing(vec![raw.clone(), jpeg.clone()])).unwrap();
+        let both = vec![raw.clone(), jpeg.clone()];
+        let held_back = (app.hold_back_while_writing(both, super::Waits::ForAnyWork)).unwrap();
         held_back.hold_only(std::slice::from_ref(&raw));
         assert!(app.are_free_to_change(std::slice::from_ref(&jpeg)));
         assert!(!app.are_free_to_change(std::slice::from_ref(&raw)));

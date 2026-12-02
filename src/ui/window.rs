@@ -1032,7 +1032,10 @@ mod tests {
             app.config.save_orientation = true;
             app.viewing.set_turn((1, false), a.clone());
             // Other work changes a.png, and files are written meanwhile.
-            let held = app.hold_back_while_writing(vec![a.clone()]).unwrap();
+            let any_work = crate::files::file_ops::Waits::ForAnyWork;
+            let held = app
+                .hold_back_while_writing(vec![a.clone()], any_work)
+                .unwrap();
             let writing = crate::support::threads::Working::new(&crate::files::file_io::WRITING);
             for _ in 0..user_closes {
                 assert!(!close_pass(&mut app, &ctx, true));
