@@ -82,11 +82,13 @@ and versions follow [Semantic Versioning](https://semver.org/).
   or a removal from a collection (also by the Lightroom import) or another file operation on its
   files is refused ("Still working on these files"), so that a start after a kill does not undo
   it or move the entry to the other photo of a swap. An add to a collection now holds its files
-  until it is written, as other writes do: a Rename Many, Move or delete of them is refused until
-  then, and the add itself is refused while Rename Many runs, keywords are being written, or a
-  rotation or other work on its files is still being saved. When the plan cannot note that the entries of a swap reached
-  its hidden names, this is told, and the entries and the files wait for the next start. Put
-  back and Leave the names as they are still remove the plan before the marks follow.
+  until it is written, as other writes do: another operation on them, such as a Rename Many,
+  Move or delete, is refused until then. Beside a plan or a job log of its files, the add itself
+  is refused only while a Rename Many, Move or delete of those files runs; a Copy of them,
+  keywords being written, a rotation being saved, another add or a folder still being read does
+  not refuse it, as in 0.114. When the plan cannot note that the entries of a swap reached its
+  hidden names, this is told, and the entries and the files wait for the next start. Put back
+  and Leave the names as they are still remove the plan before the marks follow.
 
 ## [0.114.0] - 2026-12-02
 
