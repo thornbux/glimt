@@ -1,7 +1,7 @@
 {
  "bomFormat": "CycloneDX",
  "specVersion": "1.5",
- "serialNumber": "urn:uuid:b269d0ad-e97e-5b8f-b550-3ab83a1c5c05",
+ "serialNumber": "urn:uuid:f7c4a58b-74d1-54e0-9147-f9f8698e37c4",
  "version": 1,
  "metadata": {
   "tools": {
@@ -2885,20 +2885,20 @@
   },
   {
    "type": "library",
-   "bom-ref": "pkg:cargo/image-webp@0.2.4",
+   "bom-ref": "pkg:cargo/image-webp@0.2.5",
    "name": "image-webp",
-   "version": "0.2.4",
+   "version": "0.2.5",
    "description": "WebP encoding and decoding in pure Rust",
    "licenses": [
     {
      "expression": "MIT OR Apache-2.0"
     }
    ],
-   "purl": "pkg:cargo/image-webp@0.2.4",
+   "purl": "pkg:cargo/image-webp@0.2.5",
    "hashes": [
     {
      "alg": "SHA-256",
-     "content": "525e9ff3e1a4be2fbea1fdf0e98686a6d98b4d8f937e1bf7402245af1909e8c3"
+     "content": "7c8d2831f3eb9706eeac62164959a288f12c047a3c53b353c6c00d5d60eb5c7f"
     }
    ],
    "externalReferences": [
@@ -8620,7 +8620,7 @@
    "dependsOn": []
   },
   {
-   "ref": "pkg:cargo/image-webp@0.2.4",
+   "ref": "pkg:cargo/image-webp@0.2.5",
    "dependsOn": [
     "pkg:cargo/byteorder-lite@0.1.0",
     "pkg:cargo/quick-error@2.0.1"
@@ -8633,7 +8633,7 @@
     "pkg:cargo/byteorder-lite@0.1.0",
     "pkg:cargo/color_quant@1.1.0",
     "pkg:cargo/gif@0.14.2",
-    "pkg:cargo/image-webp@0.2.4",
+    "pkg:cargo/image-webp@0.2.5",
     "pkg:cargo/moxcms@0.8.1",
     "pkg:cargo/num-traits@0.2.19",
     "pkg:cargo/png@0.18.1",
@@ -9174,7 +9174,7 @@
    "dependsOn": [
     "pkg:cargo/bytemuck@1.25.2",
     "pkg:cargo/gif@0.14.2",
-    "pkg:cargo/image-webp@0.2.4",
+    "pkg:cargo/image-webp@0.2.5",
     "pkg:cargo/log@0.4.35",
     "pkg:cargo/pico-args@0.5.0",
     "pkg:cargo/rgb@0.8.53",

@@ -30,7 +30,7 @@ color 0.3.3 (LICENSE-APACHE)
 fdeflate 0.3.7 (LICENSE-APACHE)
 fearless_simd 0.4.1 (LICENSE-APACHE)
 half 2.7.1 (LICENSE-APACHE)
-image-webp 0.2.4 (LICENSE-APACHE)
+image-webp 0.2.5 (LICENSE-APACHE)
 image 0.25.10 (LICENSE-APACHE)
 linebender_resource_handle 0.1.1 (LICENSE-APACHE)
 miniz_oxide 0.8.9 (LICENSE-APACHE.md)
@@ -3741,7 +3741,7 @@ THE SOFTWARE IS PROVIDED “AS IS”, WITHOUT WARRANTY OF ANY KIND, EXPRESS OR I
 
 ==============================================================================
 fdeflate 0.3.7 (LICENSE-MIT)
-image-webp 0.2.4 (LICENSE-MIT)
+image-webp 0.2.5 (LICENSE-MIT)
 image 0.25.10 (LICENSE-MIT)
 ------------------------------------------------------------------------------
 

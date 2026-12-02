@@ -14,7 +14,7 @@ categories = ["multimedia::images"]
 
 [dependencies]
 eframe = { version = "0.37.0", default-features = false, features = ["clipboard", "default_fonts", "glow", "wayland", "x11"] }
-fast_image_resize = { version = "6.1.0", default-features = false, features = ["image"] }
+fast_image_resize = { version = "6.2.0", default-features = false, features = ["image"] }
 image = { version = "0.25.10", default-features = false, features = ["jpeg", "png", "webp", "gif", "tiff", "pnm", "bmp", "ico", "qoi", "hdr"] }
 # Already in Cargo.lock through eframe and others; here for O_NOFOLLOW, whose value differs
 # between processors.
@@ -27,7 +27,7 @@ png = "0.18.1"
 # Already used by image; here for ICC profiles.
 moxcms = "0.8.1"
 # Already used by eframe; here for copying files to the clipboard.
-arboard = { version = "3.6.1", default-features = false }
+arboard = { version = "3.7.0", default-features = false }
 # Already used by image; here for the pages of multi-page TIFFs.
 tiff = { version = "0.11.3", default-features = false }
 # Already used by eframe; here for the window frame on GNOME/Wayland, which shows the title.
@@ -35,13 +35,13 @@ winit = { version = "0.30.13", default-features = false, features = ["wayland-cs
 # The saved file lists packed with zlib; already in through png, at the version png uses.
 miniz_oxide = "0.8.9"
 # Searches with re: and exif:re:.
-regex = "1.13.1"
+regex = "1.13.2"
 # Optional: JPEG XL (feature jxl).
 jxl-oxide = { version = "0.12.6", default-features = false, features = ["image"], optional = true }
 # Optional: SVG (feature svg).
 resvg = { version = "0.50.0", optional = true }
 # A .svgz unpacked with a limit, which usvg's own unpacking has not (already in through usvg).
-flate2 = { version = "1.1.10", optional = true }
+flate2 = { version = "1.1.11", optional = true }
 # Optional: the desktop portals that pass a file or await a dialog (feature portals); already in
 # through AccessKit.
 zbus = { version = "5.19.0", default-features = false, features = ["async-io", "blocking-api"], optional = true }
