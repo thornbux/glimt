@@ -950,6 +950,15 @@ pub(crate) fn spawn_told(
     )
 }
 
+/// Returns the processor time that the calling thread has used, for a test of what work costs.
+/// A loaded machine that keeps the thread waiting to run stretches the time the work takes, but
+/// not the processor time it uses. Returns `None` when the system has no clock of the thread.
+#[cfg(test)]
+pub(crate) fn processor_time_of_this_thread() -> Option<std::time::Duration> {
+    let clock = ThreadClock::of_this_thread()?;
+    clock.used().map(std::time::Duration::from_nanos)
+}
+
 /// Starts a thread for a test, which says nothing of the busy pointer.
 #[cfg(test)]
 pub(crate) fn spawn_in_a_test<R: Send + 'static>(
