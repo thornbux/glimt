@@ -48,6 +48,15 @@ and versions follow [Semantic Versioning](https://semver.org/).
 - A second right-click on a file or folder in the list, or on a keyword of the info panel's tree,
   while its menu is open opens the menu again at the pointer; before, it closed the menu
   (egui 0.38).
+- Dim text is readable in every theme. The info panel's field names, the dialogs' and
+  Preferences' notes, the hints in text fields and the keys and icons in the menus keep a contrast
+  of at least 4.5:1 (WCAG AA) on the panel, a window, a striped row, a text field, a menu row
+  under the pointer and the calendar's days, and still read as dimmer than the text; before, they
+  had about 2.5:1 to 2.9:1 in the Dark, Light and Desktop themes. A theme of the user's gets the
+  same, unless its own text is fainter than that. To leave room for it, the text of the Dark
+  theme, and of the Desktop theme on a dark desktop, is a brighter grey. The keys of a menu row
+  that is on, such as Show Info Panel's Ctrl+K while the panel shows, are in the row's own colour,
+  as its icon is, where the dim grey could hardly be seen on the accent.
 
 ## [0.114.0] - 2026-12-02
 

@@ -549,8 +549,12 @@ fn apply_style(style: &mut egui::Style, dark: bool, accent: egui::Color32, theme
     widgets.active.bg_fill = active;
     widgets.active.bg_stroke = egui::Stroke::NONE;
     widgets.noninteractive.bg_stroke = egui::Stroke::new(1.0, border);
+    // The text of a label. egui's own grey on a dark look is so faint that no dim text could be
+    // dimmer than it and still be read.
+    widgets.noninteractive.fg_stroke.color = pick(theme.text, 190, 80);
     // Every striped grid takes this, so a theme file of the user's gets stripes that show too.
     visuals.grid.stripe_fill = Some(stripe_fill(visuals));
+    visuals.weak_text_color = Some(weak_text_colour(visuals));
 }
 
 /// Works out the colour of a striped grid's stripes from the look's own colours. A grid is drawn
@@ -587,6 +591,31 @@ fn stripe_fill(visuals: &egui::Visuals) -> egui::Color32 {
             .find(stands_out)
             .unwrap_or(away)
     })
+}
+
+/// Works out the colour of dim text from the look's own colours: a weak label, the hint of a
+/// text field, and the keys and icon of a menu's row. It is the text mixed toward the window,
+/// at most as far as egui's own dim text is, and no further than keeps WCAG AA (4.5) on every
+/// background dim text is drawn on. Those are the panel, a window, a grid's stripe, a text
+/// field, a menu's row under the pointer and the calendar's days. Where the text itself is
+/// fainter than that on one of them, which only a user's theme can be, dim text is the text.
+fn weak_text_colour(visuals: &egui::Visuals) -> egui::Color32 {
+    use crate::ui::file_list::contrast;
+    let text = visuals.text_color();
+    let backgrounds = [
+        visuals.panel_fill,
+        visuals.window_fill,
+        visuals.grid_stripe_fill(),
+        visuals.text_edit_bg_color(),
+        visuals.widgets.hovered.weak_bg_fill,
+        visuals.faint_bg_color,
+    ];
+    let most = ((1.0 - visuals.weak_text_alpha) * 100.0).round() as u32;
+    (1..=most)
+        .map(|percent| text.lerp_to_gamma(visuals.window_fill, percent as f32 / 100.0))
+        .take_while(|&dim| (backgrounds.iter()).all(|&background| contrast(dim, background) >= 4.5))
+        .last()
+        .unwrap_or(text)
 }
 
 /// The desktop's dark style, accent colour and contrast, from the XDG desktop portal; `None`
@@ -875,6 +904,49 @@ mod tests {
                     let ratio = contrast(text, stripe);
                     assert!(ratio >= 4.5, "{look}: {text:?} on the stripe: {ratio}");
                 }
+            }
+        }
+    }
+
+    /// Dim text keeps WCAG AA (4.5) on every background it is drawn on, and reads as dimmer than
+    /// the text: the text stands out from the window by at least 1.25 times as much. This holds
+    /// in every built-in theme on a dark and on a light desktop.
+    /// Risk: a weak label, a hint or a menu's keys that cannot be read, as egui's own dim text
+    /// (2.5 to 2.9 in most themes) could not, or dim text that looks like the text.
+    #[test]
+    fn dim_text_is_readable_and_dimmer_in_every_theme() {
+        use crate::ui::file_list::contrast;
+        for (name, _) in super::BUILT_IN {
+            for desktop_dark in [true, false] {
+                let ctx = eframe::egui::Context::default();
+                super::apply(&ctx, &super::built_in_theme(name), Some(desktop_dark), None);
+                let visuals = ctx.global_style().visuals.clone();
+                let (text, dim) = (visuals.text_color(), visuals.weak_text_color());
+                let look = format!("{name}, dark desktop {desktop_dark}");
+                let backgrounds = [
+                    ("panel", visuals.panel_fill),
+                    ("window", visuals.window_fill),
+                    ("stripe", visuals.grid_stripe_fill()),
+                    ("text field", visuals.text_edit_bg_color()),
+                    (
+                        "row under the pointer",
+                        visuals.widgets.hovered.weak_bg_fill,
+                    ),
+                    ("calendar day", visuals.faint_bg_color),
+                ];
+                for (what, background) in backgrounds {
+                    let ratio = contrast(dim, background);
+                    assert!(
+                        ratio >= 4.5,
+                        "{look}: dim text {dim:?} on the {what}: {ratio}"
+                    );
+                }
+                let dimmer =
+                    contrast(text, visuals.window_fill) / contrast(dim, visuals.window_fill);
+                assert!(
+                    dimmer >= 1.25,
+                    "{look}: dim text is dimmer by only {dimmer}"
+                );
             }
         }
     }
