@@ -41,18 +41,20 @@ and versions follow [Semantic Versioning](https://semver.org/).
   as back at its old one, and nothing was told, so the two could end apart. A sidecar that
   surely stayed was told as if the photo were at its new name. The sidecars that had followed
   such a photo stay at their new names, and each is now told too, with both of the photo's
-  names; before, nothing named them. When the photo did go back, a sidecar that had followed it
-  and whose own way back lost its answer is now put beside it, as one that could not follow is,
-  and a sidecar that cannot be put beside it is told at both of its names. Before, both were
-  told as being at their new names.
-- Copy To copies only the photo picked, with its own sidecars. When another program puts
-  another file at the photo's name after the photo was looked at and before it is opened to be
-  copied, nothing is copied, and the photo is told as changed meanwhile. When the name holds
-  another file once the sidecars are copied (they are copied by their names), or the photo is
-  gone, the copy is taken back with the sidecars copied for it, and the user is told why; a copy
-  is taken back only while a file is at the photo's name, so one whose photo is gone stays, told
-  as not taken back. A photo listed through a link is held to the file the link leads to.
-  Before, the copy could get the other file's pixels, or the photo's pixels with the other
+  names; before, nothing named them. When the photo did go back, a sidecar that had followed a
+  moved photo and whose own way back lost its answer is now put beside it, as one that could not
+  follow is; a sidecar that cannot be put beside it, and a copied sidecar whose removal lost its
+  answer, is told at both of its names. Before, both were told as being at their new names.
+- Copy To copies only the photo picked, with its own sidecars. The file that the copy opens is
+  held to the photo picked: when another program put another file at the photo's name, or wrote
+  the photo, after it was looked at and before it was opened, nothing is copied, and the photo
+  is told as changed meanwhile. A photo listed through a link is copied from the file the link
+  leads to, while the name still holds that link. Once the sidecars are copied (they are copied
+  by their names), the photo's name is looked at again. When it holds another file then, or the
+  photo is gone, or the look fails, the copy and the sidecars copied for it are taken back while
+  a file is surely at the photo's name, and the user is told why. When no file is surely there,
+  as when the photo is gone, the copy stays with those sidecars, and the user is told to check
+  them. Before, the copy could get the other file's pixels, or the photo's pixels with the other
   file's sidecar (#347).
 
 ## [0.113.0] - 2026-11-30
