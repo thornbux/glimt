@@ -4,6 +4,7 @@
 
 use crate::files::config::fits_on_a_line;
 use crate::files::file_io::IfMissing;
+use crate::files::journal::{EntriesFollowed, RenamesDone};
 use crate::model::listing::real_dir;
 use crate::model::selection::Targets;
 use crate::support::format::ShownText;
@@ -560,45 +561,97 @@ pub fn saved_collections() -> Vec<(String, PathBuf)> {
     all
 }
 
-/// Makes the entries of every saved collection follow the files or folders moved `(from, to)`,
-/// as Geeqie's collection manager does, so an entry never stays on a name that another file
-/// takes later. The `open` collection is left out, because the window has changed it already,
-/// and a second pass would move a swapped entry back. It runs in the writer thread for the
-/// user's folders, because it reads every saved collection and the folders of their entries.
-/// A collection that holds none of the files is not written.
-// shortcut: each move reads every saved collection whole; keep an index of their entries if
-// someone keeps thousands of large collections.
-pub(crate) fn follow_in_saved_collections(pairs: &[(PathBuf, PathBuf)], open: Option<&Path>) {
+/// Makes the entries of the `open` collection and of every saved collection follow the files or
+/// folders moved `(from, to)`, as Geeqie's collection manager does, so an entry never stays on a
+/// name that another file takes later. It runs in the writer thread for the user's folders,
+/// because it reads every saved collection and the folders of their entries
+/// (`follow_entries_now`).
+pub(crate) fn follow_in_collections(pairs: &[(PathBuf, PathBuf)], open: Option<&Path>) {
+    // No message of a delete has pairs, so each one skips the read of every saved collection.
+    if pairs.is_empty() {
+        return;
+    }
     let (pairs, open) = (pairs.to_vec(), open.map(Path::to_path_buf));
     crate::files::file_io::write_later_in_user_folders(move || {
-        use crate::files::file_ops::{moves_by_source, new_place};
-        let moved = moves_by_source(&pairs);
-        let is_open = |file: &Path| {
-            // A failed look counts as the open one, which is then left alone.
-            (open.as_deref())
-                .is_some_and(|o| crate::images::save::same_file(o, file).unwrap_or(true))
+        follow_entries_now(&pairs, open.as_deref());
+    });
+}
+
+/// Makes the entries of the `open` collection and of every saved collection follow the files
+/// of a Rename Many whose renames swap or shift names, `plan`, through their hidden names: each
+/// to the hidden name of the plan's first half, a `followed` record synced in the plan, and then
+/// on to its new name. Each half moves only entries at names that the other half does not give,
+/// so either may be done twice. A start after a kill does the second half again when the plan
+/// has the record, and both when it has not, as then the second half had not begun. In one
+/// move, a second follow would take an entry at its new name, which is the old name of the
+/// other file, back to the old name of its own. The plan goes once these and the marks sent
+/// before are written. Another window that shows the collection may see the hidden names for
+/// that moment. It runs in the writer thread for the user's folders.
+pub(crate) fn follow_through_hidden_names(open: Option<PathBuf>, mut plan: RenamesDone) {
+    crate::files::file_io::write_later_in_user_folders(move || {
+        let Some((first, second)) = plan.halves() else {
+            return plan.remove_once_followed();
         };
-        for (_, file) in saved_collections().into_iter().filter(|(_, f)| !is_open(f)) {
-            let follow = |all: &mut Vec<PathBuf>| {
-                for p in all {
-                    if let Some(to) = new_place(p, &moved) {
-                        *p = to;
-                    }
-                }
-            };
-            // A collection removed since the folder was read has no entries left to follow.
-            match edit(&file, IfMissing::LeaveMissing, follow) {
-                Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
-                    crate::files::file_io::save_failed(tf!(
-                        "Could not save {name}: {e}",
-                        name = escaped_name(file),
-                        e
-                    ));
-                }
-                _ => {}
+        if plan.entries_followed() == EntriesFollowed::NotYet {
+            follow_entries_now(&first, open.as_deref());
+            // shortcut: without the record, a kill before the plan goes takes the entries
+            // through the first half again at the next start, back to the other file of a swap;
+            // the failure is told, and needs a state folder that fails a write and a kill in
+            // that moment. Keep the plan and the entries at the hidden names until the next
+            // start if it is seen.
+            if let Err(e) = plan.note_entries_at_hidden_names() {
+                crate::files::file_io::save_failed(tf!(
+                    "Could not save {name}: {e}",
+                    name = escaped_name(plan.path()),
+                    e
+                ));
             }
         }
+        follow_entries_now(&second, open.as_deref());
+        plan.remove_once_followed();
     });
+}
+
+/// Makes the entries of the `open` collection, and then those of every saved collection but it,
+/// follow the files or folders moved `(from, to)`, now, in the writer thread for the user's
+/// folders. Each failure is told. A collection that holds none of the files is not written.
+// shortcut: each move reads every saved collection whole; keep an index of their entries if
+// someone keeps thousands of large collections.
+fn follow_entries_now(pairs: &[(PathBuf, PathBuf)], open: Option<&Path>) {
+    use crate::files::file_ops::{moves_by_source, new_place};
+    let moved = moves_by_source(pairs);
+    let follow = |all: &mut Vec<PathBuf>| {
+        for p in all {
+            if let Some(to) = new_place(p, &moved) {
+                *p = to;
+            }
+        }
+    };
+    // The open collection's file follows also when the list holds none of the files, as a
+    // refresh that started before they moved left them out.
+    if let Some(file) = open
+        && let Err(e) = edit_open_collection(file, follow)
+    {
+        crate::files::file_io::save_failed(e);
+    }
+    let is_open = |file: &Path| {
+        // A failed look counts as the open one, which is then left alone, so that no entry
+        // follows twice.
+        open.is_some_and(|o| crate::images::save::same_file(o, file).unwrap_or(true))
+    };
+    for (_, file) in saved_collections().into_iter().filter(|(_, f)| !is_open(f)) {
+        // A collection removed since the folder was read has no entries left to follow.
+        match edit(&file, IfMissing::LeaveMissing, follow) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+                crate::files::file_io::save_failed(tf!(
+                    "Could not save {name}: {e}",
+                    name = escaped_name(file),
+                    e
+                ));
+            }
+            _ => {}
+        }
+    }
 }
 
 /// `name` trimmed, if it can be the name of a collection's file.
@@ -1746,7 +1799,7 @@ mod tests {
         std::fs::write(&saved, super::to_text(std::slice::from_ref(&from), &[])).unwrap();
         std::fs::set_permissions(&saved, std::fs::Permissions::from_mode(0o444)).unwrap();
         crate::files::file_io::take_saves_failed();
-        super::follow_in_saved_collections(&[(from.clone(), from.with_file_name("b.png"))], None);
+        super::follow_in_collections(&[(from.clone(), from.with_file_name("b.png"))], None);
         crate::files::file_io::wait_for_queued_writes();
         let told = crate::files::file_io::take_saves_failed();
         std::fs::remove_file(&saved).unwrap();
@@ -1770,7 +1823,7 @@ mod tests {
         std::fs::write(&saved, super::to_text(&[from.clone(), kept.clone()], &[])).unwrap();
         crate::files::file_io::take_saves_failed();
         let to = from.parent().unwrap().join("new\nline/a.png");
-        super::follow_in_saved_collections(&[(from, to)], None);
+        super::follow_in_collections(&[(from, to)], None);
         crate::files::file_io::wait_for_queued_writes();
         let told = crate::files::file_io::take_saves_failed();
         let now = super::load(&saved).unwrap();

@@ -1,7 +1,9 @@
 //! Rename Many's steps on disk while they run, its plan, a job log (`JobLog`). A crash or a power
 //! cut halfway leaves files under their new names, their old ones, or hidden temporary ones. The
 //! next start finds the plan and puts the old names back or finishes. The plan is locked while
-//! it runs, so a plan that another window is still carrying out is left alone. The logs of Glimt
+//! it runs, so a plan that another window is still carrying out is left alone. Once its renames
+//! are done, it stays until the window has followed them with the marks and collections
+//! (`RenamesDone`), and a start after a kill before then follows them again. The logs of Glimt
 //! 0.92 or older, in folders of their own, are no longer read
 //! (`job_log::clear_old_log_folders`).
 //!
@@ -183,7 +185,8 @@ pub(crate) enum ReadAtStart {
     UndoTrash,
     /// A Rename Folder or a Move Folder to Trash.
     Folder,
-    /// A Rename Many, which `cut_short_plans` puts right after the others.
+    /// A Rename Many: one whose renames are all done is followed (`RenamesDone`), and any other
+    /// is asked about, after the others (`cut_short_plans`).
     Rename,
 }
 
@@ -194,7 +197,7 @@ pub(crate) enum ReadAtStart {
 #[derive(Debug, PartialEq)]
 enum LogAfterTheStart {
     /// The start is done with the log: it decided it, or the log is a plan of Rename Many, which
-    /// the window asks about (`cut_short_plans`). Its names are free.
+    /// the window follows or asks about (`cut_short_plans`). Its names are free.
     Done,
     /// The start found a photo of a delete for good gone for the first time, and told it on its
     /// own (`Tell::FoundGone`). The log and the photo's marks stay for a later start, and the
@@ -217,6 +220,33 @@ pub type Moves = Vec<(PathBuf, PathBuf)>;
 /// a file gone from the name left behind is as it was, and never goes on the photo.
 pub type MarksAtNewNames = HashMap<PathBuf, (u8, u8)>;
 
+/// The marks and stars that the window knew at each old name of a Rename Many's photos when the
+/// job began, (0, 0) for none. The plan holds them, synced before the first rename, so that a
+/// start that finds its renames done gives each photo its marks again whether or not the window
+/// had followed them before a kill (`RenamesDone`).
+pub type MarksAtOldNames = HashMap<PathBuf, (u8, u8)>;
+
+/// The marks and stars that the window knew when a Rename Many began: at each photo's old name,
+/// and at each new name that is no old name of the job.
+#[derive(Clone, Debug, Default)]
+pub struct MarksWhenBegun {
+    pub at_old_names: MarksAtOldNames,
+    pub at_new_names: MarksAtNewNames,
+}
+
+/// How far the entries of the collections have followed a plan of Rename Many whose renames swap
+/// or shift names, which they follow in two halves through the plan's hidden names
+/// (`collections::follow_through_hidden_names`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum EntriesFollowed {
+    /// The plan has no record that they reached the hidden names, so they may be at the old
+    /// names still, or some of them at the hidden names.
+    NotYet,
+    /// The plan's `followed` record says that every entry is past its old name: at its hidden
+    /// name, or at its new name already.
+    ToHiddenNames,
+}
+
 /// What a plan of Rename Many knows of its files: the fingerprint of each step's photo, and the
 /// folders it noted (`folders_noted`).
 type PlanKnown = (Vec<Option<FileFingerprint>>, HashMap<PathBuf, FolderNoted>);
@@ -226,11 +256,25 @@ type PlanKnown = (Vec<Option<FileFingerprint>>, HashMap<PathBuf, FolderNoted>);
 /// not count them.
 pub type CutShort = (JobLogPath, Moves, Option<usize>);
 
+/// What dropping a plan of Rename Many does with it on disk (`Journal`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum WhenDropped {
+    /// Its renames run, or are undone: it goes, once their folders are synced, unless a step
+    /// could not tell what it did (`Journal::keep_on_disk`).
+    Removed,
+    /// Its renames are all done, and the window has not followed them yet: it stays, and the
+    /// next start follows them (`RenamesDone`).
+    Kept,
+    /// The window has followed its renames, whose folders were synced when they were all done:
+    /// it goes. A plan that a power cut brings back is followed again, which is harmless.
+    RemovedAsFollowed,
+}
+
 /// The plan of a Rename Many being carried out, a job log (`JobLog`) in `jobs/` of the kind
 /// "rename": a `step` record for each rename, with the fingerprint of its photo, all written
 /// and synced before the first rename, and a `done` record after each rename. It is removed
-/// when dropped, as the renames are done or undone, and it is left on disk only when Glimt
-/// stops halfway.
+/// when dropped, as the renames are undone, and kept once they are all done until the window
+/// has followed them (`into_renames_done`). It is left on disk when Glimt stops halfway.
 pub struct Journal {
     log: JobLog,
     /// The renames of the plan, in their order, as (old name, new name). Rename Many does each
@@ -246,6 +290,7 @@ pub struct Journal {
     /// counted with the disk synced (`count_middle_of_swap_done`), or `None` when the renames
     /// are no swap. It is taken from the renames themselves (`middle_of_swap`).
     middle_of_swap: Option<usize>,
+    when_dropped: WhenDropped,
 }
 
 impl Journal {
@@ -328,12 +373,194 @@ impl Journal {
     pub fn keep_on_disk(mut self) {
         self.log.keep_for_the_next_start();
     }
+
+    /// Returns the plan, whose renames are all done, to be kept on disk until the window has
+    /// followed them with the marks and collections (`RenamesDone`). The renames' folders and
+    /// the plan's count of its steps are synced first, so that a start after a power cut finds
+    /// either the renames done and counted, or a plan cut short that it asks about. When the
+    /// count cannot be synced, it is told, the plan goes at once as before, and `None` is
+    /// returned: the window then follows the renames without a plan to keep.
+    pub fn into_renames_done(mut self) -> Option<RenamesDone> {
+        tell_when_not_synced(sync_folders(&self.one_name_per_folder));
+        // Nothing is added: the sync makes the counts written so far lasting.
+        if let Err(e) = self.log.add_records_synced(&[]) {
+            crate::files::file_io::save_failed(crate::tf!(
+                "Could not save {name}: {e}",
+                name = escaped_name(&**self.log.path()),
+                e
+            ));
+            return None;
+        }
+        self.when_dropped = WhenDropped::Kept;
+        Some(RenamesDone {
+            plan: self,
+            marks: MarksWhenBegun::default(),
+            entries: EntriesFollowed::NotYet,
+        })
+    }
 }
 
 impl Drop for Journal {
     fn drop(&mut self) {
-        if let Some(sure) = self.log.end_of_job() {
-            remove_plan(self.log.path(), &self.one_name_per_folder, sure);
+        let Some(sure) = self.log.end_of_job() else {
+            return;
+        };
+        match self.when_dropped {
+            WhenDropped::Removed => remove_plan(self.log.path(), &self.one_name_per_folder, sure),
+            WhenDropped::Kept => {}
+            WhenDropped::RemovedAsFollowed => {
+                remove_job_log(self.log.path(), sure);
+            }
+        }
+    }
+}
+
+/// A plan of Rename Many whose renames are all done, held locked and kept on disk until the
+/// window has followed them with the marks and collections, and removed after their writes
+/// (`remove_once_followed`). Before, the plan went first, and Glimt killed before the marks were
+/// written left them at the old names, in a swap on the other photo. Dropped without that, it
+/// stays, and the next start follows it again (`jobs_cut_short`), which is harmless done twice:
+/// the marks are given from the marks the plan holds (`MarksWhenBegun`), and the entries of a
+/// swap go through its hidden names (`EntriesFollowed`).
+pub struct RenamesDone {
+    /// The plan, which stays on disk when dropped (`WhenDropped::Kept`).
+    plan: Journal,
+    /// The marks that the plan's records hold, of a plan found at a start. One that this window's
+    /// job hands on has none, as this window follows the marks it knows, and one that a start's
+    /// Finish hands on has only those at the new names (`finished_plan`).
+    marks: MarksWhenBegun,
+    entries: EntriesFollowed,
+}
+
+impl RenamesDone {
+    /// Returns the plan `log`, read surely at a start, of the renames `moves` that its
+    /// `records` count as all done.
+    fn found(log: JobLog, moves: Moves, records: &[Record]) -> RenamesDone {
+        let mut marks = MarksWhenBegun::default();
+        let mut entries = EntriesFollowed::NotYet;
+        for record in records {
+            match record {
+                Record::Marks {
+                    number,
+                    bits,
+                    stars,
+                } => {
+                    if let Some((from, _)) = moves.get(*number) {
+                        marks.at_old_names.insert(from.clone(), (*bits, *stars));
+                    }
+                }
+                Record::NewMarks {
+                    number,
+                    bits,
+                    stars,
+                } => {
+                    if let Some((_, to)) = moves.get(*number) {
+                        marks.at_new_names.insert(to.clone(), (*bits, *stars));
+                    }
+                }
+                Record::Followed(_) => entries = EntriesFollowed::ToHiddenNames,
+                _ => {}
+            }
+        }
+        let plan = Journal {
+            log,
+            done: moves.len(),
+            one_name_per_folder: one_name_per_folder(&moves),
+            middle_of_swap: middle_of_swap(&moves),
+            moves,
+            when_dropped: WhenDropped::Kept,
+        };
+        RenamesDone {
+            plan,
+            marks,
+            entries,
+        }
+    }
+
+    /// Returns the files that the plan renamed, as (first name, last name), a swap's hidden
+    /// names followed to their ends (`pairs`).
+    pub fn pairs(&self) -> Vec<(PathBuf, PathBuf)> {
+        pairs(&self.plan.moves)
+    }
+
+    /// Returns the marks that the plan holds of when its Rename Many began, as `marks` says. A
+    /// plan of Glimt 0.114 and older has none at the old names.
+    #[cfg(feature = "marks")]
+    pub fn marks_when_begun(&self) -> &MarksWhenBegun {
+        &self.marks
+    }
+
+    /// Returns the renames of a plan that swaps or shifts names in its two halves: the steps
+    /// that give every file its hidden name, and those that take it on to its new name. Returns
+    /// `None` for a plan of new names apart from the old ones, whose entries follow in one go.
+    pub fn halves(&self) -> Option<(Moves, Moves)> {
+        let middle = self.plan.middle_of_swap?;
+        let (first, second) = self.plan.moves.split_at(middle + 1);
+        Some((first.to_vec(), second.to_vec()))
+    }
+
+    /// Returns how far the entries of the collections have followed the plan.
+    pub fn entries_followed(&self) -> EntriesFollowed {
+        self.entries
+    }
+
+    /// Returns the plan's path.
+    pub fn path(&self) -> &Path {
+        self.plan.log.path()
+    }
+
+    /// Notes in the plan, synced, that every entry of the collections is past its old name, at
+    /// the hidden name of the plan's first half (a `followed` record). Returns the error when
+    /// it cannot be written.
+    pub fn note_entries_at_hidden_names(&mut self) -> std::io::Result<()> {
+        let Some(middle) = self.plan.middle_of_swap else {
+            return Ok(());
+        };
+        self.plan
+            .log
+            .add_records_synced(&[Record::Followed(middle)])?;
+        self.entries = EntriesFollowed::ToHiddenNames;
+        Ok(())
+    }
+
+    /// Removes the plan once the window has followed its renames: after the writes it has sent
+    /// to the thread of the user's folders (collections), and then after those it has sent to
+    /// the thread of Glimt's own files (marks), as a Move's log goes (`remove_after_the_writes`).
+    pub fn remove_once_followed(self) {
+        crate::files::file_io::write_later_in_user_folders(move || {
+            crate::files::file_io::write_later(move || self.remove_as_followed());
+        });
+    }
+
+    /// Removes the plan now, as its renames have been followed. It goes as it is dropped.
+    fn remove_as_followed(self) {
+        let mut plan = self.plan;
+        plan.when_dropped = WhenDropped::RemovedAsFollowed;
+    }
+
+    /// Removes the plan at once, as the window does once it has followed it.
+    #[cfg(test)]
+    pub fn remove_now(self) {
+        self.remove_as_followed();
+    }
+}
+
+/// What `repair_cut_short` did with a plan cut short: how many files it renamed and how many it
+/// left, and the plan when it finished the renames, kept until the window has followed them.
+pub struct Repaired {
+    pub renamed: usize,
+    pub left: usize,
+    pub finished: Option<RenamesDone>,
+}
+
+impl Repaired {
+    /// Returns the repair of a plan that renamed nothing, as a file of it was refused or could
+    /// not be told, so that it is asked about again.
+    fn left_alone() -> Repaired {
+        Repaired {
+            renamed: 0,
+            left: 1,
+            finished: None,
         }
     }
 }
@@ -1021,14 +1248,15 @@ fn found_move_log(log: JobLog, sure: Sure) -> MoveLog {
 /// Before it looks at any of the logs, it gives `hold` the names that they hold
 /// (`names_held`), so that the window holds them back while it looks, which on a share that
 /// stopped answering takes as long as the share does. A photo renamed at its new name meanwhile
-/// would leave its marks at its old name. Returns also the names that the logs which stay for a
-/// later start still hold, which the window holds back for the rest of the session: every name of
-/// a log it kept as it was, and the names left in a delete's log written anew, also one whose photo
-/// it found gone for the first time (`LogAfterTheStart`).
+/// would leave its marks at its old name. Returns also the plans of Rename Many whose renames are
+/// all done, which the window follows (`RenamesDone`), and the names that the logs which stay for
+/// a later start still hold, which the window holds back for the rest of the session: every name
+/// of a log it kept as it was, and the names left in a delete's log written anew, also one whose
+/// photo it found gone for the first time (`LogAfterTheStart`).
 pub fn jobs_cut_short_holding_their_names(
     dir: &JobsFolder,
     hold: impl FnOnce(Vec<PathBuf>),
-) -> (JobsCutShort, Vec<PathBuf>) {
+) -> (JobsCutShort, Vec<RenamesDone>, Vec<PathBuf>) {
     // A log of a kind that `read_at_start` has no reader for is not found here: it is kept on
     // disk and told by `logs_left_by_a_kill`.
     let found = crate::files::job_log::logs_left_by_a_kill(dir);
@@ -1047,6 +1275,7 @@ pub fn jobs_cut_short_holding_their_names(
         crate::files::job_log::remove_old_log_written_anew(dir, path);
     }
     let (mut moves, mut deletes, mut others) = (Vec::new(), Vec::new(), Vec::new());
+    let mut renamed = Vec::new();
     // The names that the logs which stay for a later start still hold, and whether this start
     // could not tell what the job of any of them had done.
     let (mut kept, mut is_any_kept) = (Vec::new(), false);
@@ -1092,7 +1321,10 @@ pub fn jobs_cut_short_holding_their_names(
                     LogAfterTheStart::Kept(names)
                 }
             }
-            ReadAtStart::Rename => LogAfterTheStart::Done,
+            ReadAtStart::Rename => {
+                renamed.extend(renames_done_found(found));
+                LogAfterTheStart::Done
+            }
         };
         match left {
             LogAfterTheStart::Done => {}
@@ -1111,7 +1343,7 @@ pub fn jobs_cut_short_holding_their_names(
             folder = escaped_name(&**dir)
         ));
     }
-    ((moves, deletes, others), kept)
+    ((moves, deletes, others), renamed, kept)
 }
 
 /// The job logs in `dir` that Glimt was killed during, as `jobs_cut_short_holding_their_names`
@@ -1119,6 +1351,35 @@ pub fn jobs_cut_short_holding_their_names(
 #[cfg(test)]
 pub fn jobs_cut_short(dir: &Path) -> JobsCutShort {
     jobs_cut_short_holding_their_names(&JobsFolder::in_a_test(dir), |_| {}).0
+}
+
+/// The plans of Rename Many in the folder `dir` of a test's job logs whose renames are all done,
+/// as `jobs_cut_short_holding_their_names` finds them.
+#[cfg(test)]
+pub fn renames_done_in(dir: &Path) -> Vec<RenamesDone> {
+    jobs_cut_short_holding_their_names(&JobsFolder::in_a_test(dir), |_| {}).1
+}
+
+/// Returns the plan of Rename Many `found`, held locked, when its renames are all done
+/// (`job_decisions::renames_are_done`): ended by its job, or by a start's Finish, and kept until
+/// the window had followed them, which a kill cut short. A sidecar written at another name of a
+/// photo goes to the photo's new name first, as after a Finish
+/// (`unplanned_sidecars_follow_their_photos`). Returns `None` for any other plan, which is let go
+/// of here and asked about (`cut_short_plans`), and for one whose names cannot be told now.
+fn renames_done_found(found: crate::files::job_log::FoundLog) -> Option<RenamesDone> {
+    let (moves, done, _) = rename_records(found.job, &found.records)?;
+    let names: Vec<&Path> = (moves.iter())
+        .flat_map(|(a, b)| [a.as_path(), b.as_path()])
+        .collect();
+    let obs = observe(folders_noted(&found.records), &names, &[]);
+    let decided = job_decisions::renames_are_done(&moves, done, &obs);
+    let sure = Sure::of(&decided)?;
+    if decided != Ok(true) {
+        return None;
+    }
+    unplanned_sidecars_follow_their_photos(&moves, |file| file.last().copied());
+    let log = found.log.read_surely(sure);
+    Some(RenamesDone::found(log, moves, &found.records))
 }
 
 /// Returns the names of the user's files and folders that the `records` of a job log name: the
@@ -1884,17 +2145,19 @@ fn sidecars_follow_the_files_that_went(went: &[(PathBuf, PathBuf)]) {
     }
 }
 
-/// Writes the plan of `moves` as `start_journal_with_marks` does, with no marks known at the
-/// new names, as a plan of Glimt 0.98 has none.
+/// Writes the plan of `moves` as `start_journal_with_marks` does, with no marks known, as a
+/// plan of Glimt 0.98 has none.
 #[cfg(test)]
 pub fn start_journal(dir: &Path, moves: &[(PathBuf, PathBuf)]) -> std::io::Result<Journal> {
-    start_journal_with_marks(dir, moves.to_vec(), &MarksAtNewNames::new())
+    start_journal_with_marks(dir, moves.to_vec(), &MarksWhenBegun::default())
 }
 
 /// Writes `moves` down in `dir`, the folder of the job logs, as a job log of the kind "rename",
 /// locked and on disk with its name, before the first of them is done. Each step has the
-/// fingerprint of the photo it moves (`known_fingerprints`), and a `new-marks` record when its
-/// new name is in `marks_at_new_names`, so that a start knows them too (`read_marks_at_new_names`).
+/// fingerprint of the photo it moves (`known_fingerprints`), a `new-marks` record when its new
+/// name is among the `marks` at the new names, so that a start knows them too
+/// (`read_marks_at_new_names`), and a `marks` record when its old name is among those at the old
+/// names, by which a start gives the photo its marks again (`RenamesDone`).
 /// Returns the plan, or the error when it cannot be written, and the renames are then not
 /// started: without the plan, a crash halfway would leave names that no start puts right, and
 /// the marks file, in the same folder, could not follow the new names either. A plan not
@@ -1907,7 +2170,7 @@ pub fn start_journal(dir: &Path, moves: &[(PathBuf, PathBuf)]) -> std::io::Resul
 pub fn start_journal_with_marks(
     dir: &Path,
     moves: Vec<(PathBuf, PathBuf)>,
-    marks_at_new_names: &MarksAtNewNames,
+    marks: &MarksWhenBegun,
 ) -> std::io::Result<Journal> {
     let names = one_name_per_folder(&moves);
     // The folders of the renames come first, so that a start can tell them from an empty mount
@@ -1917,21 +2180,29 @@ pub fn start_journal_with_marks(
         .flat_map(folder_record)
         .collect();
     records.extend(rename_steps(&moves, &known_fingerprints(&moves)));
-    let marks = (moves.iter().enumerate()).filter_map(|(number, (_, to))| {
-        let &(bits, stars) = marks_at_new_names.get(to)?;
-        Some(Record::NewMarks {
-            number,
-            bits,
-            stars,
-        })
-    });
-    records.extend(marks);
+    for (number, (from, to)) in moves.iter().enumerate() {
+        if let Some(&(bits, stars)) = marks.at_new_names.get(to) {
+            records.push(Record::NewMarks {
+                number,
+                bits,
+                stars,
+            });
+        }
+        if let Some(&(bits, stars)) = marks.at_old_names.get(from) {
+            records.push(Record::Marks {
+                number,
+                bits,
+                stars,
+            });
+        }
+    }
     Ok(Journal {
         log: JobLog::start(dir, "rename", &records)?,
         done: 0,
         one_name_per_folder: names,
         middle_of_swap: middle_of_swap(&moves),
         moves,
+        when_dropped: WhenDropped::Removed,
     })
 }
 
@@ -2487,22 +2758,24 @@ pub fn unplanned_sidecar_follows(
 /// Puts the old names back or finishes the renames, by undoing the `done` steps or doing the
 /// rest. For a plan that did not count them, it takes every step, by the names alone. Once
 /// nothing is left, a sidecar written at another name of a photo follows it, as in the window's
-/// undo (`unplanned_sidecars_follow_their_photos`). Returns
-/// (renamed, left). The plan goes when nothing is left, and otherwise it is asked about again
-/// at the next start. Returns `None` when another window has the plan or has put it right
-/// already. Then nothing was done here, and the caller must not tell marks and collections of
-/// the moves a second time (a swap's marks would be swapped back).
+/// undo (`unplanned_sidecars_follow_their_photos`). Returns how many files were renamed and how
+/// many were left. When nothing is left, the plan goes once the old names are back, and a plan
+/// finished is returned with its steps counted, to be kept until the window has followed its
+/// renames (`RenamesDone`). Otherwise the plan is asked about again at the next start. Returns
+/// `None` when another window has the plan or has put it right already. Then nothing was done
+/// here, and the caller must not tell marks and collections of the moves a second time (a
+/// swap's marks would be swapped back).
 pub fn repair_cut_short(
     plan: &JobLogPath,
     moves: &[(PathBuf, PathBuf)],
     done: Option<usize>,
     undo_them: bool,
-) -> Option<(usize, usize)> {
+) -> Option<Repaired> {
     // Only one window at a time works on the plan, and only while it is there. A second window
     // that asked about it too would do the same steps again, on files already put right. That
     // also holds for one that opened it just before the first deleted it, and got the lock once
     // that one let go.
-    let _held =
+    let held =
         crate::files::file_io::open_if_unlocked(plan, crate::files::file_io::Opening::Existing)
             .ok()
             .filter(|file| is_linked(file).unwrap_or(false))?;
@@ -2519,7 +2792,7 @@ pub fn repair_cut_short(
                 name = escaped_name(&**plan),
                 e
             ));
-            return Some((0, 1));
+            return Some(Repaired::left_alone());
         }
     };
     // A name that the start cannot tell about, as on a stick not mounted or an empty mount point
@@ -2531,7 +2804,7 @@ pub fn repair_cut_short(
             .collect();
         let obs = observe(folders, &names, &[]);
         if job_decisions::plan_can_be_put_right(moves, &obs).is_err() {
-            return Some((0, 1));
+            return Some(Repaired::left_alone());
         }
     }
     let taken = match (undo_them, done) {
@@ -2546,7 +2819,7 @@ pub fn repair_cut_short(
     };
     if let Some((name, e)) = another_file_at(taken.into_iter()) {
         crate::files::file_io::save_failed(crate::tf!("{name}: {e}", name = escaped_name(name), e));
-        return Some((0, 1));
+        return Some(Repaired::left_alone());
     }
     let mut first = 0;
     // When the names are put back, the step cut short between its link and its unlink, the
@@ -2579,10 +2852,73 @@ pub fn repair_cut_short(
     }
     // Every step was done, or surely had nothing of the plan's to rename.
     let is_put_right = (left == 0).then_some(()).ok_or(CannotTell);
-    if let Some(sure) = Sure::of(&is_put_right) {
-        remove_plan(plan, &one_name_per_folder(moves), sure);
+    let finished = match (Sure::of(&is_put_right), undo_them) {
+        (Some(sure), false) => finished_plan(plan, held, moves, sure),
+        (Some(sure), true) => {
+            remove_plan(plan, &one_name_per_folder(moves), sure);
+            None
+        }
+        (None, _) => None,
+    };
+    Some(Repaired {
+        renamed: renamed + first,
+        left,
+        finished,
+    })
+}
+
+/// Returns the plan `plan`, held by `held`, whose renames a start's Finish has all done, as
+/// `sure` proves, with every step counted as done, to be kept until the window has followed
+/// them (`RenamesDone`). A start after a kill then follows them again, as it follows a plan that
+/// its job ended. When the count cannot be written, it is told, the plan goes as before, and
+/// `None` is returned: the window then follows the renames without a plan to keep.
+fn finished_plan(
+    plan: &JobLogPath,
+    held: File,
+    moves: &[(PathBuf, PathBuf)],
+    sure: Sure,
+) -> Option<RenamesDone> {
+    let mut journal = Journal {
+        log: JobLog::found(plan.clone(), held).read_surely(sure),
+        done: moves.len(),
+        one_name_per_folder: one_name_per_folder(moves),
+        middle_of_swap: middle_of_swap(moves),
+        moves: moves.to_vec(),
+        when_dropped: WhenDropped::Removed,
+    };
+    // The count is synced with the renames' folders before it (`into_renames_done`).
+    let counted: Vec<Record> = (0..moves.len()).map(Record::Done).collect();
+    if let Err(e) = journal.log.add_records(&counted) {
+        crate::files::file_io::save_failed(crate::tf!(
+            "Could not save {name}: {e}",
+            name = escaped_name(&**plan),
+            e
+        ));
+        // Dropped with its proof, the plan goes.
+        return None;
     }
-    Some((renamed + first, left))
+    let mut finished = journal.into_renames_done()?;
+    // The marks at the new names tell a mark set there while the job ran, which stays with its
+    // photo. Those at the old names are left out: this window has not followed the renames
+    // yet, so it follows the marks at the old names as they are now.
+    finished.marks.at_new_names = read_marks_at_new_names(plan);
+    Some(finished)
+}
+
+/// Repairs the plan as `repair_cut_short` does, and removes a plan finished at once, as the
+/// window does once it has followed it. Returns (renamed, left).
+#[cfg(test)]
+pub fn repaired(
+    plan: &JobLogPath,
+    moves: &[(PathBuf, PathBuf)],
+    done: Option<usize>,
+    undo_them: bool,
+) -> Option<(usize, usize)> {
+    let repaired = repair_cut_short(plan, moves, done, undo_them)?;
+    if let Some(finished) = repaired.finished {
+        finished.remove_now();
+    }
+    Some((repaired.renamed, repaired.left))
 }
 
 /// Returns the list of the files of the plan `plan`, of the renames `moves` of which `done` were
@@ -2846,16 +3182,16 @@ fn tell_when_not_synced(synced: Result<(), (&Path, std::io::Error)>) {
 }
 
 /// Removes `plan`, as `sure` proves it may go, after syncing the folders of `names`. The plan
-/// goes also when the disk says a folder did not get there, and the user is told. The marks and
-/// collections follow the new names as soon as the renames are done, and a plan kept beside
-/// them would move them again at the next start, or swap a swap's marks back.
+/// goes also when the disk says a folder did not get there, and the user is told. A plan whose
+/// renames were done goes only once the window has followed them (`RenamesDone`), and one put
+/// back or left as it is goes before.
 fn remove_plan(plan: &JobLogPath, names: &[PathBuf], sure: Sure) {
     let renames_synced = sync_folders(names);
     // A plan left behind would be offered again at the next start, and putting its old names
     // back would undo a finished rename, so a failure is told.
     remove_job_log(plan, sure);
-    // The plan's folder is synced too, because a plan brought back by a power cut, after the
-    // marks followed, would move them again. A disk that fails both is told once.
+    // The plan's folder is synced too, because a plan brought back by a power cut would be
+    // asked about again. A disk that fails both is told once.
     let plan_name = [plan.to_path_buf()];
     tell_when_not_synced(renames_synced.and(sync_folders(&plan_name)));
 }
@@ -3123,10 +3459,7 @@ mod tests {
         cut.count_step_done();
         std::fs::copy(cut.path(), &plan).unwrap();
         drop(cut);
-        assert_eq!(
-            super::repair_cut_short(&plan, &moves, Some(1), true),
-            Some((3, 0))
-        );
+        assert_eq!(super::repaired(&plan, &moves, Some(1), true), Some((3, 0)));
         assert_eq!((text("a.jpg"), text("b.jpg")), ("a".into(), "b".into()));
         assert!(!p(".tmp-0").exists() && !p(".tmp-1").exists() && !plan.exists());
         std::fs::remove_file(p("a.jpg")).unwrap();
@@ -3148,7 +3481,7 @@ mod tests {
                 false => ("b", "a", 2),
             };
             assert_eq!(
-                super::repair_cut_short(&plan, &moves, Some(1), undo),
+                super::repaired(&plan, &moves, Some(1), undo),
                 Some((steps, 0))
             );
             assert_eq!((text("a.jpg"), text("b.jpg")), (a.into(), b.into()));
@@ -3175,7 +3508,7 @@ mod tests {
             drop(cut);
             let steps = if undo { 4 } else { 1 };
             assert_eq!(
-                super::repair_cut_short(&plan, &chain, Some(1), undo),
+                super::repaired(&plan, &chain, Some(1), undo),
                 Some((steps, 0))
             );
             for n in ["a", "b", "c", "d"] {
@@ -3204,10 +3537,7 @@ mod tests {
                 true => ("a", "b"),
                 false => ("b", "a"),
             };
-            assert_eq!(
-                super::repair_cut_short(&plan, &moves, Some(1), undo),
-                Some((2, 0))
-            );
+            assert_eq!(super::repaired(&plan, &moves, Some(1), undo), Some((2, 0)));
             assert_eq!((text("a.jpg"), text("b.jpg")), (a.into(), b.into()));
             assert!(!p(".tmp-0").exists() && !p(".tmp-1").exists() && !plan.exists());
             std::fs::remove_file(p("a.jpg")).unwrap();
@@ -3260,10 +3590,7 @@ mod tests {
         cut.count_step_done();
         std::fs::copy(cut.path(), &plan).unwrap();
         drop(cut);
-        assert_eq!(
-            super::repair_cut_short(&plan, &moves, Some(2), false),
-            Some((0, 0))
-        );
+        assert_eq!(super::repaired(&plan, &moves, Some(2), false), Some((0, 0)));
         let text = |n| std::fs::read_to_string(p(n)).unwrap();
         assert_eq!((text("a.jpg"), text("b.jpg")), ("b".into(), "a".into()));
         assert!(!plan.exists());
@@ -3353,7 +3680,7 @@ mod tests {
         std::fs::hard_link(p(".tmp-0"), p("b.jpg")).unwrap();
         std::fs::copy(&path, plans.join("linked")).unwrap();
         assert_eq!(
-            super::repair_cut_short(
+            super::repaired(
                 &super::JobLogPath::in_a_test(&plans.join("linked")),
                 &read,
                 Some(2),
@@ -3369,7 +3696,7 @@ mod tests {
         std::fs::hard_link(p(".tmp-0"), p("b.jpg")).unwrap();
         std::fs::copy(&path, plans.join("linked")).unwrap();
         assert_eq!(
-            super::repair_cut_short(
+            super::repaired(
                 &super::JobLogPath::in_a_test(&plans.join("linked")),
                 &read,
                 Some(2),
@@ -3383,12 +3710,9 @@ mod tests {
         // While another window puts it right, this one does nothing.
         let other = std::fs::File::open(&path).unwrap();
         other.lock().unwrap();
-        assert_eq!(super::repair_cut_short(&path, &read, done, true), None);
+        assert_eq!(super::repaired(&path, &read, done, true), None);
         drop(other);
-        assert_eq!(
-            super::repair_cut_short(&path, &read, done, true),
-            Some((2, 0))
-        );
+        assert_eq!(super::repaired(&path, &read, done, true), Some((2, 0)));
         assert_eq!((text("a.jpg"), text("b.jpg")), ("a".into(), "b".into()));
         assert!(!path.exists());
         // One that opened it before it was deleted finds it has no name left.
@@ -3397,14 +3721,14 @@ mod tests {
         std::fs::remove_file(&path).unwrap();
         assert!(!super::is_linked(&opened).unwrap());
         // A second window that asked about it too finds it gone, and does nothing.
-        assert_eq!(super::repair_cut_short(&path, &read, done, true), None);
+        assert_eq!(super::repaired(&path, &read, done, true), None);
         assert_eq!((text("a.jpg"), text("b.jpg")), ("a".into(), "b".into()));
         // Finishing instead gives the new names.
         std::fs::rename(p("a.jpg"), p(".tmp-0")).unwrap();
         std::fs::rename(p("b.jpg"), p(".tmp-1")).unwrap();
         std::fs::copy(&plan, plans.join("crashed")).unwrap();
         assert_eq!(
-            super::repair_cut_short(
+            super::repaired(
                 &super::JobLogPath::in_a_test(&plans.join("crashed")),
                 &moves,
                 Some(2),
@@ -3424,7 +3748,7 @@ mod tests {
         };
         after_three();
         assert_eq!(
-            super::repair_cut_short(
+            super::repaired(
                 &super::JobLogPath::in_a_test(&plans.join("crashed")),
                 &moves,
                 Some(3),
@@ -3436,7 +3760,7 @@ mod tests {
         assert!(!plans.join("crashed").exists());
         after_three();
         assert_eq!(
-            super::repair_cut_short(
+            super::repaired(
                 &super::JobLogPath::in_a_test(&plans.join("crashed")),
                 &moves,
                 Some(3),
@@ -3473,10 +3797,7 @@ mod tests {
         std::fs::remove_file(p("d.jpg")).unwrap();
         std::fs::write(p("d.jpg"), "another").unwrap();
         let (plan, moves, done) = super::cut_short_plans(&plans).remove(0);
-        assert_eq!(
-            super::repair_cut_short(&plan, &moves, done, true),
-            Some((0, 1))
-        );
+        assert_eq!(super::repaired(&plan, &moves, done, true), Some((0, 1)));
         let read = |n: &str| std::fs::read_to_string(p(n)).unwrap();
         assert_eq!(
             (read("b.jpg"), read("d.jpg")),
@@ -3485,10 +3806,7 @@ mod tests {
         assert!(!p("a.jpg").exists() && !p("c.jpg").exists());
         assert_eq!(super::cut_short_plans(&plans).len(), 1);
         std::fs::remove_file(p("d.jpg")).unwrap();
-        assert_eq!(
-            super::repair_cut_short(&plan, &moves, done, true),
-            Some((1, 0))
-        );
+        assert_eq!(super::repaired(&plan, &moves, done, true), Some((1, 0)));
         assert_eq!(read("a.jpg"), "a");
         assert!(super::cut_short_plans(&plans).is_empty());
         assert!(!plan.exists());
@@ -3530,10 +3848,7 @@ mod tests {
         set_time(&p("b.jpg"), 1_700_000_001);
         let (plan, moves, done) = super::cut_short_plans(&plans).remove(0);
         assert!(super::names_left(&plan, &moves, done, true).contains(": "));
-        assert_eq!(
-            super::repair_cut_short(&plan, &moves, done, true),
-            Some((0, 1))
-        );
+        assert_eq!(super::repaired(&plan, &moves, done, true), Some((0, 1)));
         assert_eq!(std::fs::read_to_string(p("b.jpg")).unwrap(), "x");
         assert!(!p("a.jpg").exists());
         std::fs::remove_dir_all(dir).unwrap();
@@ -3564,10 +3879,7 @@ mod tests {
         std::fs::remove_file(p("b.jpg.xmp")).unwrap();
         std::fs::write(p("b.jpg.xmp"), "new keyword").unwrap();
         let (plan, moves, done) = super::cut_short_plans(&plans).remove(0);
-        assert_eq!(
-            super::repair_cut_short(&plan, &moves, done, true),
-            Some((2, 0))
-        );
+        assert_eq!(super::repaired(&plan, &moves, done, true), Some((2, 0)));
         let read = |n: &str| std::fs::read_to_string(p(n)).unwrap();
         assert_eq!(
             (read("a.jpg"), read("a.jpg.xmp")),
@@ -3600,7 +3912,7 @@ mod tests {
         let (plan, moves, done) = super::cut_short_plans(&plans).remove(0);
         let share = crate::support::test_support::SimulatedShare::over(&dir);
         share.fails(&p("b.jpg"), libc::EIO);
-        let repaired = super::repair_cut_short(&plan, &moves, done, true);
+        let repaired = super::repaired(&plan, &moves, done, true);
         drop(share);
         assert_eq!(repaired, Some((0, 1)));
         assert_eq!(std::fs::read_to_string(p("b.jpg")).unwrap(), "a");
@@ -3632,10 +3944,7 @@ mod tests {
         plan.keep_on_disk();
         let (plan, moves, done) = super::cut_short_plans(&plans).remove(0);
         std::fs::write(&plan, [0xff, 0xfe]).unwrap();
-        assert_eq!(
-            super::repair_cut_short(&plan, &moves, done, true),
-            Some((0, 1))
-        );
+        assert_eq!(super::repaired(&plan, &moves, done, true), Some((0, 1)));
         assert_eq!(std::fs::read_to_string(p("b.jpg")).unwrap(), "a");
         let shown = plan.display().to_string();
         assert!(super::names_left(&plan, &moves, done, true).starts_with(&shown));
@@ -3681,10 +3990,7 @@ mod tests {
         };
         let file = std::fs::File::options().append(true).open(&plan).unwrap();
         (super::JobLog::found(plan.clone(), file).add_records(&[written])).unwrap();
-        assert_eq!(
-            super::repair_cut_short(&plan, &moves, done, true),
-            Some((1, 0))
-        );
+        assert_eq!(super::repaired(&plan, &moves, done, true), Some((1, 0)));
         assert_eq!(std::fs::read_to_string(p("a.jpg")).unwrap(), "a");
         std::fs::remove_dir_all(dir).unwrap();
     }
@@ -3735,10 +4041,7 @@ mod tests {
         let (plan, moves, done) = (super::cut_short_plans(&plans).into_iter())
             .find(|(_, moves, _)| moves[0].0 == p("a.png"))
             .expect("the plan is kept");
-        assert_eq!(
-            super::repair_cut_short(&plan, &moves, done, true),
-            Some((1, 0))
-        );
+        assert_eq!(super::repaired(&plan, &moves, done, true), Some((1, 0)));
         assert_eq!(image::image_dimensions(p("a.png")).unwrap(), (4, 4));
         std::fs::remove_dir_all(dir).unwrap();
     }
@@ -3780,10 +4083,7 @@ mod tests {
         // Another program changes the photo now at a.jpg (b's), so the repair is refused.
         std::fs::write(p("a.jpg"), "b, edited").unwrap();
         let (plan, moves, done) = super::cut_short_plans(&plans).remove(0);
-        assert_eq!(
-            super::repair_cut_short(&plan, &moves, done, true),
-            Some((0, 1))
-        );
+        assert_eq!(super::repaired(&plan, &moves, done, true), Some((0, 1)));
         let list = super::names_left(&plan, &moves, done, true);
         let line = |now: &str, meant: &str| {
             (list.lines()).find(|l| l.starts_with(&format!("{now} → {meant}")))
@@ -3881,10 +4181,7 @@ mod tests {
         // The card is imported again, so IMG_1.jpg's name is taken: only IMG_2.jpg goes back.
         std::fs::write(p("IMG_1.jpg"), "new").unwrap();
         let (plan, moves, done) = super::cut_short_plans(&plans).remove(0);
-        assert_eq!(
-            super::repair_cut_short(&plan, &moves, done, true),
-            Some((1, 1))
-        );
+        assert_eq!(super::repaired(&plan, &moves, done, true), Some((1, 1)));
         let followed = super::leave_names(&plan, &moves, done).unwrap();
         assert_eq!(followed, vec![(p("IMG_1.jpg"), p("Trip_1.jpg"))]);
         std::fs::remove_dir_all(dir).unwrap();
@@ -3951,10 +4248,7 @@ mod tests {
         // IMG_1.jpg's name is taken, so only IMG_2.jpg goes back.
         std::fs::write(p("IMG_1.jpg"), "new").unwrap();
         let (plan, moves, done) = super::cut_short_plans(&plans).remove(0);
-        assert_eq!(
-            super::repair_cut_short(&plan, &moves, done, true),
-            Some((1, 1))
-        );
+        assert_eq!(super::repaired(&plan, &moves, done, true), Some((1, 1)));
         let share = crate::support::test_support::SimulatedShare::over(&dir);
         share.fails(&p("Trip_2.jpg"), libc::EIO);
         let followed = super::leave_names(&plan, &moves, done).ok();
@@ -3990,10 +4284,9 @@ mod tests {
         std::fs::remove_dir_all(dir).unwrap();
     }
 
-    /// When the disk says that the renames' folder did not get there, the user is told, and the
-    /// plan goes all the same, both after a Rename Many and after a repair. The marks and
-    /// collections have followed the new names by then, and a plan kept beside them would move
-    /// them again at the next start, or swap a swap's marks back.
+    /// When the disk says that the renames' folder did not get there, the user is told once, and
+    /// the plan goes all the same, both after a Rename Many and after a repair that finished the
+    /// renames, once the window has followed them.
     #[test]
     fn the_plan_goes_and_the_user_is_told_when_the_renames_did_not_reach_the_disk() {
         use crate::files::file_io::take_saves_failed;
@@ -4016,10 +4309,7 @@ mod tests {
         plan.keep_on_disk();
         let share = crate::support::test_support::SimulatedShare::over(&dir);
         share.syncs_fail(libc::EIO);
-        assert_eq!(
-            super::repair_cut_short(&path, &moves, Some(1), false),
-            Some((0, 0))
-        );
+        assert_eq!(super::repaired(&path, &moves, Some(1), false), Some((0, 0)));
         drop(share);
         assert!(!path.exists() && told_once());
         std::fs::remove_dir_all(dir).unwrap();
@@ -4167,7 +4457,7 @@ mod tests {
         drop(cut);
         let share = crate::support::test_support::SimulatedShare::over(&dir);
         share.opens_fail(&p("a.jpg"), libc::ENOENT);
-        super::repair_cut_short(&plan, &moves, Some(0), true);
+        super::repaired(&plan, &moves, Some(0), true);
         drop(share);
         assert!(p("b.jpg").exists());
         std::fs::remove_dir_all(dir).unwrap();
@@ -4209,7 +4499,7 @@ mod tests {
             std::fs::write(p(sidecar_at), "keywords").unwrap();
             let plan = cut_short(&renamed, 1);
             assert_eq!(
-                super::repair_cut_short(&plan, &renamed, Some(1), undo).map(|(_, left)| left),
+                super::repaired(&plan, &renamed, Some(1), undo).map(|(_, left)| left),
                 Some(0)
             );
             assert_eq!(
@@ -4246,7 +4536,7 @@ mod tests {
         std::fs::write(p(&format!("{}.xmp", hidden(0))), "a's").unwrap();
         let plan = cut_short(&swap, 0);
         assert_eq!(
-            super::repair_cut_short(&plan, &swap, Some(0), true).map(|(_, left)| left),
+            super::repaired(&plan, &swap, Some(0), true).map(|(_, left)| left),
             Some(0)
         );
         assert_eq!(text("a.jpg.xmp").as_deref(), Some("a's"));
@@ -4338,7 +4628,7 @@ mod tests {
                             panic!("one plan");
                         };
                         assert_eq!((read, *done), (&moves, Some(cut)));
-                        let (_, left) = super::repair_cut_short(path, read, *done, undo).unwrap();
+                        let (_, left) = super::repaired(path, read, *done, undo).unwrap();
                         let case = format!("{from:?} -> {to:?}, cut {cut}, half {half}");
                         assert_eq!(left, 0, "{case}");
                         assert!(!path.exists(), "{case}");
@@ -4354,11 +4644,7 @@ mod tests {
                         let mut want: Vec<String> = names.iter().map(|n| n.to_string()).collect();
                         want.sort();
                         assert_eq!(there, want, "{case}");
-                        assert_eq!(
-                            super::repair_cut_short(path, read, *done, undo),
-                            None,
-                            "{case}"
-                        );
+                        assert_eq!(super::repaired(path, read, *done, undo), None, "{case}");
                     }
                 }
             }
@@ -4423,7 +4709,7 @@ mod tests {
         // leaves every name as it is. It passed only when both files had the same time.
         let cannot_be_told =
             cut == 0 && counted >= moves.len() / 2 && to.iter().all(|t| from.contains(t));
-        let (_, left) = super::repair_cut_short(path, read, *done, undo).unwrap();
+        let (_, left) = super::repaired(path, read, *done, undo).unwrap();
         if !cannot_be_told {
             assert_eq!(left, 0, "{case}");
             assert!(!path.exists(), "{case}");
@@ -5640,7 +5926,7 @@ mod tests {
         std::fs::rename(&b, away.join("b.jpg")).unwrap();
         super::ON_ANOTHER_DEVICE.with_borrow_mut(|folders| folders.push(stick.clone()));
         let found = super::cut_short_plans(&jobs);
-        let repaired = super::repair_cut_short(&plan, &found[0].1, found[0].2, false);
+        let repaired = super::repaired(&plan, &found[0].1, found[0].2, false);
         super::ON_ANOTHER_DEVICE.with_borrow_mut(Vec::clear);
         assert_eq!(repaired, Some((0, 1)));
         assert!(
@@ -6206,7 +6492,7 @@ mod tests {
         crate::files::file_io::take_saves_failed();
         super::ON_A_BLOCK_DEVICE.with_borrow_mut(|on| on.push(card.clone()));
         let mut held = Vec::new();
-        let ((_, found, _), kept) = super::jobs_cut_short_holding_their_names(
+        let ((_, found, _), _, kept) = super::jobs_cut_short_holding_their_names(
             &super::JobsFolder::in_a_test(&logs),
             |names| held = names,
         );
@@ -6222,7 +6508,7 @@ mod tests {
         assert_eq!(told.len(), 1, "{told:?}");
         assert!(told[0].contains("could not finish"), "{told:?}");
         let logs = super::JobsFolder::in_a_test(&logs);
-        let ((_, found, _), kept) = super::jobs_cut_short_holding_their_names(&logs, |_| {});
+        let ((_, found, _), _, kept) = super::jobs_cut_short_holding_their_names(&logs, |_| {});
         assert!(kept.is_empty());
         assert_eq!(let_go(found), 2);
         let told = crate::files::file_io::take_saves_failed();

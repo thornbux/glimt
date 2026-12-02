@@ -970,6 +970,10 @@ The limits decided:
   are then one file, so nothing is lost.
 - On NFS, the attribute cache can make Glimt refuse once to write a sidecar or collection that
   nobody changed, as changed after its read. The next edit takes a new look and goes through.
+- When Glimt is killed between the end of a Rename Many's renames and the removal of its plan,
+  which waits until the window has followed them, the next start gives each photo again the
+  marks and stars it had at its old name when the job began, and then follows them. A mark
+  changed at a photo's old name while its Rename Many ran is lost then.
 - When two windows change one collection's order within the moment before the other's watcher
   has listed it, the later Move or Sort puts every entry it lists in its own order. No entry is
   lost: `collections::reorder` keeps every entry the file holds and changes only their order.
