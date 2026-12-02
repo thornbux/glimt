@@ -3456,10 +3456,10 @@ fn left_by_trash_as_picked(
 
 /// Deletes `paths` for `delete_now`'s thread, to the trash or for good as `how` says, in chunks
 /// until `job` is stopped. Each chunk is written down in the delete's log, when there is one,
-/// before its files go, so that the next start forgets the marks of those that went when Glimt
-/// is killed before the report. Each failure is added to `errors`. Returns the files gone, the
-/// sidecars that went with them, and the files left alone because they are no longer the ones
-/// `picked`.
+/// on disk before its files go, so that the next start forgets the marks of those that went
+/// when Glimt is killed or the power is cut before the report. Each failure is added to
+/// `errors`. Returns the files gone, the sidecars that went with them, and the files left alone
+/// because they are no longer the ones `picked`.
 fn delete_in_chunks(
     paths: &[PathBuf],
     picked: &PickedFingerprints,
@@ -7314,6 +7314,146 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
+    /// The case of `seed` of a delete for good or a Move to Trash (`job`) of photos in the folder
+    /// `photos` of `dir`. Seed 0 takes two JPEGs without sidecars, as a delete for good syncs its
+    /// log at the `aside` record of a sidecar, and the delete takes its files in the order of
+    /// their sidecar locks. Seed 1 takes a JPEG without a sidecar, one with its sidecar, and a
+    /// RAW file with its own sidecar and Adobe's beside a JPEG of its name stem, which stays.
+    fn photos_deleted(
+        dir: &std::path::Path,
+        job: crate::support::test_support::CaseJob,
+        seed: u64,
+    ) -> crate::support::test_support::Case {
+        use crate::support::test_support::{Case, CaseDisk, CaseFile, CaseFileIs, CaseTo};
+        let photos = dir.join("photos");
+        let (b, a, raw) = (
+            photos.join("b.jpg"),
+            photos.join("a.jpg"),
+            photos.join("IMG_1.CR2"),
+        );
+        let file = |path: PathBuf, is, marks| CaseFile { path, is, marks };
+        let sidecar =
+            |path: PathBuf, of: &PathBuf| file(path, CaseFileIs::Sidecar(vec![of.clone()]), (0, 0));
+        let (files, picked) = match seed {
+            0 => (
+                vec![
+                    file(b.clone(), CaseFileIs::Photo, (1, 1)),
+                    file(a.clone(), CaseFileIs::Photo, (2, 2)),
+                ],
+                vec![b, a],
+            ),
+            _ => (
+                vec![
+                    file(b.clone(), CaseFileIs::Photo, (1, 1)),
+                    file(a.clone(), CaseFileIs::Photo, (2, 2)),
+                    sidecar(photos.join("a.jpg.xmp"), &a),
+                    file(raw.clone(), CaseFileIs::Photo, (4, 3)),
+                    sidecar(photos.join("IMG_1.CR2.xmp"), &raw),
+                    sidecar(photos.join("IMG_1.XMP"), &raw),
+                    file(photos.join("IMG_1.JPG"), CaseFileIs::Photo, (8, 4)),
+                ],
+                vec![b, a, raw],
+            ),
+        };
+        Case {
+            dir: dir.to_path_buf(),
+            files,
+            picked,
+            to: CaseTo::Nowhere,
+            job,
+            disk: CaseDisk::Local,
+        }
+    }
+
+    /// Does the delete of `case`, for good or to the trash as its job says, as the window's job
+    /// does, with its log in the folder of the case's logs.
+    fn delete_job(case: &crate::support::test_support::Case) {
+        let (removal, kind) = match case.job {
+            crate::support::test_support::CaseJob::MoveToTrash => (super::Removal::Trash, "trash"),
+            _ => (super::Removal::ForGood, "delete"),
+        };
+        let mut log = super::journal::start_delete_log(&case.logs(), kind, None).unwrap();
+        let writes = super::JobWrites::TheFiles;
+        let job = super::Job::new("Deleting", case.picked.len(), writes, Vec::new());
+        let picked = crate::files::file_io::PickedFiles::new(case.picked.clone());
+        let (_, picked) = picked.wait_for_fingerprints();
+        let (how, mut errors) = ((removal, Some(&mut log)), Vec::new());
+        let (_gone, _sides, _changed) =
+            super::delete_in_chunks(&case.picked, &picked, how, &job, &mut errors);
+    }
+
+    /// Does what the next starts do with the logs of deletes that `case` left: the marks and
+    /// stars of the files that went are forgotten, and each log goes once they are. A step of a
+    /// delete for good whose file a start finds gone without its `done` is forgotten only by the
+    /// start after it (`job_decisions::sort_deleted`), so the starts go on until no log is left.
+    fn start_after_a_delete(
+        case: &crate::support::test_support::Case,
+    ) -> crate::support::test_support::Started {
+        let mut forgotten = Vec::new();
+        for _ in 0..3 {
+            let found = super::journal::delete_jobs_cut_short(&case.logs());
+            if found.is_empty() {
+                break;
+            }
+            for (log, gone) in found {
+                forgotten.extend(gone);
+                log.remove_once_forgotten();
+            }
+            // The log goes, or is written anew, after the writes of both writer threads.
+            crate::files::file_io::wait_for_queued_writes();
+            crate::files::file_io::wait_for_queued_writes();
+        }
+        crate::support::test_support::Started {
+            forgotten,
+            ..Default::default()
+        }
+    }
+
+    /// A delete for good of photos with their sidecars, killed, and cut off by a power cut, at
+    /// each moment of its job and after its end, and the next starts.
+    /// Risk: a power cut keeps the delete of a file and loses the line of the delete's log about
+    /// it, so that its marks and stars stay at its name, where the next file of that name shows
+    /// them; or a kill leaves a photo that stays without its sidecar, or a sidecar without its
+    /// photo.
+    #[test]
+    fn a_delete_for_good_killed_at_any_moment_is_put_right_at_the_next_start() {
+        use crate::support::test_support::{CaseJob, EVERY_STOP, KilledJob};
+        let case = |dir: &std::path::Path, seed| photos_deleted(dir, CaseJob::DeleteForGood, seed);
+        let killed = KilledJob {
+            name: "delete",
+            case: &case,
+            job: &delete_job,
+            start: &|case, _| start_after_a_delete(case),
+        };
+        killed.at_every_moment(&[0, 1], &|_, _| EVERY_STOP.to_vec());
+    }
+
+    /// A Move to Trash of photos with their sidecars, killed, and cut off by a power cut that
+    /// keeps every change of names, at each moment of its job and after its end, and the next
+    /// start. A power cut that undoes a move into the trash is not played: the test puts back
+    /// only the names in the case's folder, and the trash is the tests' own, outside it.
+    /// Risk: a power cut keeps the move of a file into the trash and loses the line of the log
+    /// about it, so that its marks and stars stay at its name, where the next file of that name
+    /// shows them; or a kill leaves a photo that stays without its sidecar.
+    #[test]
+    fn a_move_to_trash_killed_at_any_moment_is_put_right_at_the_next_start() {
+        use crate::support::test_support::{CaseJob, KeptBytes, KeptNames, KilledJob, Stop};
+        let case = |dir: &std::path::Path, seed| photos_deleted(dir, CaseJob::MoveToTrash, seed);
+        let killed = KilledJob {
+            name: "trash",
+            case: &case,
+            job: &delete_job,
+            start: &|case, _| start_after_a_delete(case),
+        };
+        let stops = |_, _| {
+            vec![
+                Stop::Kill,
+                Stop::PowerCut(KeptNames::All, KeptBytes::Synced),
+            ]
+        };
+        killed.at_every_moment(&[0, 1], &stops);
+    }
+
     /// Glimt killed during a Delete for good after it put a photo's sidecar aside under a hidden
     /// name, and before it deleted the photo or the sidecar, left the sidecar under that name for
     /// good: beside a photo still there without its keywords, comment and alt text, or beside
@@ -7713,12 +7853,13 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// A Delete for good syncs its job log once for each photo whose sidecar it puts aside, at
-    /// the `aside` record, and never for its steps or their `done`, nor for a photo without a
-    /// sidecar, and it syncs the log's folder only when it makes the log. A sync of the log for
-    /// each file, or of its folder for each sidecar, cost a flush of the disk each time.
+    /// A Delete for good syncs its job log once for the steps of a chunk, before they go, and once
+    /// for each photo whose sidecar it puts aside, at the `aside` record, and never for their
+    /// `done`, nor for a photo without a sidecar, and it syncs the log's folder only when it
+    /// makes the log. A sync of the log for each file, or of its folder for each sidecar, cost a
+    /// flush of the disk each time.
     #[test]
-    fn a_delete_for_good_syncs_its_log_once_for_each_sidecar_put_aside() {
+    fn a_delete_for_good_syncs_its_log_for_its_steps_and_each_sidecar_put_aside() {
         use super::journal::LOG_FILES_SYNCED;
         use crate::files::file_io::FOLDERS_SYNCED;
         let dir = contract_folder("aside-log-synced");
@@ -7740,8 +7881,11 @@ mod tests {
         let how = (super::Removal::ForGood, Some(&mut log));
         let (gone, _, _) = super::delete_chunk(&all, &picked, how, &mut errors);
         assert_eq!(gone, all, "{errors:?}");
-        // a.png and b.png have a sidecar each, and c.png none.
-        assert_eq!(LOG_FILES_SYNCED.take(), [log_path.clone(), log_path]);
+        // The steps of the chunk, and a.png's and b.png's sidecars, as c.png has none.
+        assert_eq!(
+            LOG_FILES_SYNCED.take(),
+            [log_path.clone(), log_path.clone(), log_path]
+        );
         let synced = FOLDERS_SYNCED.take();
         assert!(!synced.contains(&logs), "{synced:?}");
         log.remove_once_forgotten();
@@ -7755,8 +7899,8 @@ mod tests {
     /// of files that the next start reads with it, were not synced, so a power cut there could
     /// leave the sidecar hidden for good with no note of it on disk. They are now on disk, with
     /// their folders, by the time the sidecar is put aside. The test reads what was synced at
-    /// the rename itself, as its kill comes only after it. A photo without a sidecar costs no
-    /// sync of the log.
+    /// the rename itself, as its kill comes only after it. The delete of a photo without a
+    /// sidecar costs no sync of the log after the one of its step.
     #[test]
     fn a_delete_for_good_has_its_note_of_a_sidecar_on_disk_before_it_puts_it_aside() {
         use super::journal::{LOG_FILES_SYNCED, SYNCED_AT_PUT_ASIDE};
@@ -7772,8 +7916,8 @@ mod tests {
         let (_, picked) = picked.wait_for_fingerprints();
         let mut log = super::journal::start_delete_log(&logs, "delete", None).unwrap();
         let mut errors = Vec::new();
-        LOG_FILES_SYNCED.take();
         log.note(std::slice::from_ref(&b));
+        LOG_FILES_SYNCED.take();
         let how = (super::Removal::ForGood, Some(&mut log));
         let went = super::delete_chunk(std::slice::from_ref(&b), &picked, how, &mut errors);
         assert_eq!(went.0, std::slice::from_ref(&b), "{errors:?}");
@@ -7836,7 +7980,7 @@ mod tests {
         );
         assert_eq!(moved, (Vec::new(), vec![(a.clone(), to.join("a.png"))]));
         // b.png was written down, and the kill came before it went.
-        log.note(&b, &to.join("b.png"));
+        log.note_in_a_test(&b, &to.join("b.png"));
         drop(log);
         // A copy of the log, to find again as a log that outlived its Move.
         let kept = dir.join("kept");
@@ -7949,7 +8093,7 @@ mod tests {
         let (a, moved) = (dir.join("a.png"), dir.join("sub/a.png"));
         let (mut app, ctx) = app_on(&gqv);
         let mut log = super::journal::start_move_log(&logs).unwrap();
-        log.note(&a, &moved);
+        log.note_in_a_test(&a, &moved);
         std::fs::rename(&a, &moved).unwrap();
         drop(log);
         for (log, went) in super::journal::move_jobs_cut_short(&logs) {
@@ -11307,7 +11451,11 @@ mod tests {
             CutShortAnswer::LeaveTheNamesAsTheyAre => NamesAfterTheStart::LeftAsTheyAre,
             _ => NamesAfterTheStart::PutRight,
         };
-        Started { followed, names }
+        Started {
+            followed,
+            names,
+            ..Default::default()
+        }
     }
 
     /// A Rename Many of photos with their sidecars, to new names and as a swap, killed, and cut

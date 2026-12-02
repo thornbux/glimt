@@ -169,6 +169,14 @@ a wrong result:
 - **`step` and `done`** are written as each step goes, in one write for each chunk of steps, and
   not synced, except the middle of a swap in Rename Many, which is synced before and after as
   `count_middle_of_swap_done` does now.
+- **A Move's `step`s** are written ahead, 1,024 at a time, and synced before the first file of
+  them goes (`MoveLog::note_ahead`, since 0.115). A rename lasts once its folder is synced,
+  which the Move does at its end, so a power cut could otherwise keep a file at its new name
+  and lose the line that makes its marks follow. A line of a file that then stays is passed
+  over by the start, which finds the file at its old name as the line knows it.
+- **A delete's and a Move to Trash's `step`s** are synced in the same way, a chunk at a time,
+  before the first file of the chunk goes (`DeleteLog::note`, since 0.115). A power cut could
+  otherwise keep a file's delete and lose its line, and leave its marks at its name.
 - **`aside`** is synced, with the folders that hold it, before the sidecar is renamed, as now.
 - **`marks` and `place`** are written before the marks writer takes them out of the file, and the
   log is synced before that write. Losing them to a power cut would lose the marks for good.
