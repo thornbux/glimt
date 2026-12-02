@@ -78,9 +78,13 @@ and versions follow [Semantic Versioning](https://semver.org/).
   had at its old name when the job began, or when Finish began, which loses a mark changed there
   while the job or Finish ran, and the entries of a swap or shift go through its hidden names, so
   that a follow the window had made before the kill moves nothing back to the other photo. A plan
-  that Glimt 0.114 left is asked about as before. Until the plan goes, a mark, a star or another
-  file operation on its files is refused ("Still working on these files"), so that a start
-  after a kill does not undo it; when the plan cannot note that the entries of a swap reached
+  that Glimt 0.114 left is asked about as before. Until the plan goes, a mark, a star, an add to
+  or a removal from a collection (also by the Lightroom import) or another file operation on its
+  files is refused ("Still working on these files"), so that a start after a kill does not undo
+  it or move the entry to the other photo of a swap. An add to a collection now holds its files
+  until it is written, as other writes do: a Rename Many, Move or delete of them is refused until
+  then, and the add itself is refused while Rename Many runs, keywords are being written, or a
+  rotation or other work on its files is still being saved. When the plan cannot note that the entries of a swap reached
   its hidden names, this is told, and the entries and the files wait for the next start. Put
   back and Leave the names as they are still remove the plan before the marks follow.
 
