@@ -1518,7 +1518,7 @@ fn sidecars_back_from_hiding(
 fn give_back_from_hiding(photo: &Path, side: &Path, hidden: &Path) -> bool {
     use crate::files::file_io::{rename_never_over, save_failed};
     let noted = || Checked::noted_aside(NotedAside(hidden));
-    // Glimt's own: the sidecar it put aside under its temporary name, given back.
+    // The sidecar that the log notes put aside under a hidden name, given back.
     let given_back = match rename_never_over(noted(), side) {
         Ok(renamed) => renamed.sync_folder_of(side),
         // A second name of the sidecar, which `rename_step` takes away as Rename Many's does.

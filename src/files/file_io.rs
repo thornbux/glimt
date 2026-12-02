@@ -215,12 +215,12 @@ thread_local! {
     // Makes a move by `move_never_over_until_stopped` on this thread a copy and an unlink, as a
     // move to another disk is, so that a test needs no second disk.
     pub(crate) static MOVES_CROSS_DEVICES: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-    // Runs once right after `copy_whole` on this thread opened the file it copies,
-    // so that a test can do there what a sync client could do in that moment.
     // Runs once right before `copy_into` on this thread opens the file it copies, as another
     // program that puts another file at the name after the look before the copy.
     pub(crate) static BEFORE_OPEN_TO_COPY: std::cell::RefCell<Option<Box<dyn FnOnce()>>> =
         const { std::cell::RefCell::new(None) };
+    // Runs once right after `copy_whole` on this thread opened the file it copies,
+    // so that a test can do there what a sync client could do in that moment.
     pub(crate) static AFTER_OPEN_TO_COPY: std::cell::RefCell<Option<Box<dyn FnOnce()>>> =
         const { std::cell::RefCell::new(None) };
     // How many files `write_beside_without_folder_sync` synced on this thread, so that a test

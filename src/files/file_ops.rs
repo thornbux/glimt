@@ -3858,7 +3858,7 @@ fn give_back_put_aside(
     let has_any_aside = !aside.is_empty();
     let mut pending = PendingSync::new();
     for (side, made) in aside.into_iter().rev() {
-        // Glimt's own: the sidecar it put aside under its temporary name, given back.
+        // The sidecar this delete put aside under a hidden name, given back.
         let back = rename_never_over(Checked::put_aside(&made), &side);
         if let Err(e) = back.map(|renamed| pending.add(renamed)) {
             // A photo deleted all the same is not kept, so the next start, which finds it gone,

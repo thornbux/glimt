@@ -6,11 +6,13 @@
 //! A photo is looked at twice, under its sidecar lock when it is moved (a copy takes no lock, as
 //! its photo stays). Right before its step, its name and its new one are looked at. Right after its
 //! step, its sidecars are found (`xmp::sidecars_moving_with`), and each gets its step here
-//! (`sidecar_step`). The sidecars are found after the photo's step, as before this plan, and not
-//! when the photo is looked at. So a sidecar that another program writes while a large photo is
-//! copied to another disk still goes with it. And Adobe's rule of a name stem, which tells a RAW
-//! file on a camera card by who it is (`xmp::adobe_sidecars_of`), sees the photo gone from its old
-//! name, as it sees every photo that went.
+//! (`sidecar_step`). A copy's photo is held to the one picked when it is opened, and looked at
+//! again once its sidecars are copied by their names (#347). The sidecars are found after the
+//! photo's step, as before this plan, and not when the photo is looked at. So a sidecar that
+//! another program writes while a large photo is copied to another disk still goes with it. And
+//! Adobe's rule of a name stem, which tells a RAW file on a camera card by who it is
+//! (`xmp::adobe_sidecars_of`), sees the photo gone from its old name, as it sees every photo that
+//! went.
 
 use crate::files::file_io::{FileFingerprint, StepLeft, Transfer};
 use crate::metadata::xmp;
