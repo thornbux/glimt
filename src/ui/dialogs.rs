@@ -2522,7 +2522,8 @@ mod tests {
         let (app, _ctx) = crate::support::test_support::app_on(&dir);
         // The plan is gone: another window took it.
         let moves = vec![(dir.join("a.jpg"), dir.join("b.jpg"))];
-        let plans = [(dir.join("plan-gone"), moves, Some(1))];
+        let plan = crate::files::job_log::JobLogPath::in_a_test(&dir.join("plan-gone"));
+        let plans = [(plan, moves, Some(1))];
         let told = super::leave_names_as_they_are(&plans, &app.file_operations.report_sender());
         let Some(super::Told::Notice(text)) = told else {
             panic!("{told:?}")

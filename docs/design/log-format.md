@@ -376,7 +376,7 @@ folder that is not empty (section 11).
 ## 11. What 0.95 does with the old folders
 
 0.95 reads no log in `renames/`, `moves/` or `deletes/` and acts on none
-(`journal::clear_old_log_folders`, from the start's thread of the job logs):
+(`job_log::clear_old_log_folders`, from the start's thread of the job logs):
 
 - A folder that holds nothing, or only the folders of lists (`files/`, `collections/`,
   `aside/`, `kept/`) with nothing in them but the lists' lock file `.lock`, is removed, through

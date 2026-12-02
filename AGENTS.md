@@ -339,9 +339,9 @@ holds only its `mod` lines, and a new module goes into the folder of what it doe
 | `src/files/trash.rs` | The trash, and putting a file back for Undo |
 | `src/files/external.rs` | Starting programs (`command`, `host_command`), and ffmpeg, gio and Open With |
 | `src/files/portal.rs` | The desktop portals through zbus (feature `portals`) |
-| `src/files/job_log.rs` | The job log in `jobs/`: one file for each job that changes files, with a header, a version and typed records, its writer and its parser |
+| `src/files/job_log.rs` | The job log in `jobs/`: one file for each job that changes files, with a header, a version and typed records, its writer and its parser, the paths a log is removed by (`JobLogPath`, made only from the folder of the logs, `JobsFolder`, and by `JobLog::start`), and the old logs' folders of Glimt 0.92, removed when empty (`clear_old_log_folders`) |
 | `src/files/job_decisions.rs` | What a start decides about a job log that a kill left, as pure functions without I/O: from the log's records and what the start saw on the disk (`Observations`, gathered by `journal::observe`) to what is done, and the one rule that tells the disk and folder a log noted (`disk_of`, `folder_of`) |
-| `src/files/journal.rs` | Rename Many's steps on disk, put right at the next start after a crash, a Move's log, by which the marks and collections follow the files moved before a kill, a delete's log, by which the marks of the files deleted before a kill are forgotten, and the old logs' folders of Glimt 0.92, removed when empty (`clear_old_log_folders`) |
+| `src/files/journal.rs` | Rename Many's steps on disk, put right at the next start after a crash, a Move's log, by which the marks and collections follow the files moved before a kill, and a delete's log, by which the marks of the files deleted before a kill are forgotten |
 | `src/support.rs` | **The support/ folder:** what the rest is built on |
 | `src/support/test_hooks.rs` | The release tests' hook (feature `test-hooks`): where a widget was drawn (`noted`) |
 | `src/support/test_support.rs` | What tests start from: `app_on`, `contract_folder`, `broken`, `SimulatedShare` |
@@ -734,8 +734,10 @@ arm becomes a method.
     right at the act, which any look then passes, file_io itself, which builds `Checked`, and
     the module of each token (xmp, the trash, journal, marks), which makes its own. A job log, a plan
     of Rename Many or a folder of the old logs found without one goes only through
-    `job_log::remove_job_log`, which takes a `job_log::Sure` that only a sure answer
-    (`job_log::AtStart`) makes, so a start that cannot tell keeps the log
+    `job_log::remove_job_log`, which takes its path as a `job_log::JobLogPath`, which only
+    job_log makes (`JobLog::start`, and the start's readers of the `job_log::JobsFolder` that
+    `jobs_dir` gives), so that no file of the user's goes as a log, and a `job_log::Sure` that
+    only a sure answer (`job_log::AtStart`) makes, so a start that cannot tell keeps the log
     (`source_rules::job_logs_are_removed_in_one_place`);
   - ask whether a name is there with `file_io::is_surely_gone` or `is_surely_there` (or
     `is_followed_to` for a file that a record says was moved there: only NotFound leaves its

@@ -1094,7 +1094,7 @@ fn log_set_aside(
         return None;
     }
     #[cfg(not(test))]
-    let dir = crate::files::job_log::jobs_dir()?;
+    let dir = crate::files::job_log::jobs_dir()?.to_path_buf();
     #[cfg(test)]
     let dir = ASIDE_LOG_DIR.with_borrow(Clone::clone)?;
     let told = |e: std::io::Error| {

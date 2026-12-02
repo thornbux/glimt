@@ -2112,7 +2112,7 @@ mod tests {
             shown(super::recent_path()),
             shown(super::sharing_path()),
             shown(crate::model::collections::collections_dir()),
-            shown(crate::files::job_log::jobs_dir()),
+            shown(crate::files::job_log::jobs_dir().map(|jobs| jobs.to_path_buf())),
             shown(crate::model::saved_list::saved_lists_dir()),
         ];
         #[cfg(feature = "marks")]

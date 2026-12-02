@@ -225,7 +225,7 @@
       <text x="832" y="997" font-size="13" font-weight="700">Rename Many's journal <tspan font-weight="400" font-size="12" fill="#57606a">files/journal.rs</tspan></text>
       <text x="832" y="1019">The plan stays on disk, locked, while it runs.</text>
       <text x="832" y="1035">A crash halfway leaves it behind:</text>
-      <text x="832" y="1057">journal::cut_short_plans finds it at the next start,</text>
+      <text x="832" y="1057">journal::cut_short_plans_in finds it at the next start,</text>
       <text x="832" y="1073">and a dialog puts the old names back</text>
       <text x="832" y="1089">(journal::undo) or finishes (journal::finish).</text>
       <rect x="30" y="1136" width="1140" height="130" rx="6" fill="#fef3e2" stroke="#d08a1a" stroke-width="1.5"/>

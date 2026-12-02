@@ -661,10 +661,8 @@ impl FileOperations {
                     Some(jobs) => {
                         // The folders of the logs of Glimt 0.92 and older are no longer read: an
                         // empty one goes, and one that still holds a log is told.
-                        if let Some(state) = jobs.parent() {
-                            journal::clear_old_log_folders(state);
-                        }
-                        journal::cut_short_plans(&jobs)
+                        crate::files::job_log::clear_old_log_folders(&jobs);
+                        journal::cut_short_plans_in(&jobs)
                     }
                     None => Vec::new(),
                 };
@@ -4233,7 +4231,7 @@ pub(crate) fn rename_files(
     marks_at_new_names: &journal::MarksAtNewNames,
 ) -> Result<(), RenameFailed> {
     rename_files_planned_in(
-        crate::files::job_log::jobs_dir(),
+        crate::files::job_log::jobs_dir().map(|jobs| jobs.to_path_buf()),
         (from, to),
         job,
         picked,
@@ -4529,7 +4527,7 @@ fn send_moves_cut_short(report_tx: &AnswerSender<OperationReport>, held: HeldBac
     // another test left there, and act on them.
     let jobs_dir = crate::files::job_log::jobs_dir().filter(|_| !cfg!(test));
     let hold_names = |names: Vec<PathBuf>| held.hold_only(&names);
-    let ((moves, deletes, others), kept) = match jobs_dir.as_deref() {
+    let ((moves, deletes, others), kept) = match jobs_dir.as_ref() {
         Some(dir) => journal::jobs_cut_short_holding_their_names(dir, hold_names),
         None => Default::default(),
     };
@@ -4596,7 +4594,7 @@ fn job_log_dir(path: &Path) -> Option<PathBuf> {
     {
         // Only a test's logs go by the folder of the job.
         let _ = path;
-        crate::files::job_log::jobs_dir()
+        crate::files::job_log::jobs_dir().map(|jobs| jobs.to_path_buf())
     }
     #[cfg(test)]
     (lock_even_if_poisoned(&JOB_LOGS_KEPT_FOR).iter())
@@ -5045,7 +5043,8 @@ mod tests {
         let config = crate::support::test_support::test_config();
         let (mut app, ctx) = crate::support::test_support::app_starting_on(&dir, config);
         let moves = vec![(dir.join("a.txt"), dir.join("b.txt"))];
-        let plan = (dir.join("plan"), moves, Some(1));
+        let plan = crate::files::job_log::JobLogPath::in_a_test(&dir.join("plan"));
+        let plan = (plan, moves, Some(1));
         app.file_operations
             .ask_again_about_cut_short(vec![plan], String::new());
         let found = |a: &crate::App| a.file_operations.cut_short_rx.is_none();
@@ -5820,7 +5819,7 @@ mod tests {
             error.text
         );
         let plans = crate::files::job_log::jobs_dir().unwrap();
-        let ours = super::journal::cut_short_plans(&plans)
+        let ours = super::journal::cut_short_plans_in(&plans)
             .into_iter()
             .find(|(_, moves, _)| moves[0].0 == p("a.jpg"));
         let (plan, moves, done) = ours.expect("the plan is kept");
@@ -5858,7 +5857,7 @@ mod tests {
         assert_eq!((read("a.jpg"), read("b.jpg")), ("a".into(), "b".into()));
         assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 2);
         let plans = crate::files::job_log::jobs_dir().unwrap();
-        let kept = super::journal::cut_short_plans(&plans)
+        let kept = super::journal::cut_short_plans_in(&plans)
             .into_iter()
             .any(|(_, moves, _)| moves[0].0 == p("a.jpg"));
         assert!(!kept, "a plan was kept");
@@ -7351,8 +7350,10 @@ mod tests {
             crate::files::file_io::wait_for_queued_writes();
         };
         let start_again = |logs: &std::path::Path| {
-            let ((_, found, _), held) =
-                super::journal::jobs_cut_short_holding_their_names(logs, |_| {});
+            let ((_, found, _), held) = super::journal::jobs_cut_short_holding_their_names(
+                &crate::files::job_log::JobsFolder::in_a_test(logs),
+                |_| {},
+            );
             (found, held)
         };
         let (found, held) = start_again(&logs);

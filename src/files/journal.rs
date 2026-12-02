@@ -2,7 +2,8 @@
 //! cut halfway leaves files under their new names, their old ones, or hidden temporary ones. The
 //! next start finds the plan and puts the old names back or finishes. The plan is locked while
 //! it runs, so a plan that another window is still carrying out is left alone. The logs of Glimt
-//! 0.92 or older, in folders of their own, are no longer read (`clear_old_log_folders`).
+//! 0.92 or older, in folders of their own, are no longer read
+//! (`job_log::clear_old_log_folders`).
 //!
 //! A Move keeps a log of the same kind (`MoveLog`), so that the marks and collections of the
 //! files that went before Glimt was killed follow them at the next start. A Delete and a Move to
@@ -15,7 +16,7 @@
 
 use crate::files::file_io::same_file_by_opening;
 use crate::files::file_io::{
-    Checked, FileFingerprint, Look, StandsAlone, is_surely_dir, is_surely_gone, is_surely_there,
+    Checked, FileFingerprint, StandsAlone, is_surely_dir, is_surely_gone, is_surely_there,
     may_have_been_done,
 };
 use crate::files::job_decisions;
@@ -23,28 +24,15 @@ use crate::files::job_decisions::{
     DeleteRecords, DeleteSorted, DiskNow, FolderDone, FolderNoted, FolderSeen, KeySeen,
     Observations, Seen, Tell, delete_records, folders_noted,
 };
-use crate::files::job_log::{AtStart, CannotTell, Direction, JobLog, Record, Sure, remove_job_log};
+use crate::files::job_log::{
+    AtStart, CannotTell, Direction, JobLog, JobLogPath, JobsFolder, Record, Sure, remove_job_log,
+};
 use crate::images::save::same_file;
 use crate::support::format::escaped_name;
 use std::collections::{HashMap, HashSet};
 use std::fs::File;
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
-
-/// The folders, in Glimt's state folder, that Glimt 0.92 and older kept their logs in: Rename
-/// Many's plans, the Moves' logs and the deletes' logs. Glimt 0.93 and 0.94 put every log there
-/// right once and wrote the job logs in `jobs/` instead. This Glimt no longer reads them
-/// (`clear_old_log_folders`).
-pub(crate) const OLD_LOG_FOLDERS: [&str; 3] = ["renames", "moves", "deletes"];
-
-/// The folders that Glimt 0.92 and older kept beside their logs, in a folder of `OLD_LOG_FOLDERS`,
-/// with the lists of each log's files, the collection shown, the sidecars put aside and the
-/// photos kept.
-const OLD_LISTS_FOLDERS: [&str; 4] = ["files", "collections", "aside", "kept"];
-
-/// The lock file that every window took to change a list in a folder of `OLD_LISTS_FOLDERS`.
-/// It is left even when no list is, so it says nothing of a log.
-const OLD_LISTS_LOCK: &str = ".lock";
 
 /// The start of the hidden name that a swap gives a file between its two steps
 /// (`file_ops::rename_files`). No other file takes such a name, and the plan's own steps fill it.
@@ -236,7 +224,7 @@ type PlanKnown = (Vec<Option<FileFingerprint>>, HashMap<PathBuf, FolderNoted>);
 /// A plan left by a Rename Many that was cut short. It holds its file, the renames, and how
 /// many of them were done, which is `None` for a plan of Glimt 0.34 or older, because those did
 /// not count them.
-pub type CutShort = (PathBuf, Moves, Option<usize>);
+pub type CutShort = (JobLogPath, Moves, Option<usize>);
 
 /// The plan of a Rename Many being carried out, a job log (`JobLog`) in `jobs/` of the kind
 /// "rename": a `step` record for each rename, with the fingerprint of its photo, all written
@@ -320,7 +308,7 @@ impl Journal {
     /// Makes every later write of the plan fail, as on a full disk.
     #[cfg(test)]
     pub fn refuse_writes(&mut self) {
-        let path = self.log.path().to_path_buf();
+        let path = self.log.path().clone();
         let mut read_only = JobLog::found(path.clone(), File::open(&path).unwrap());
         if let Some(sure) = self.log.end_of_job() {
             read_only = read_only.read_surely(sure);
@@ -331,7 +319,7 @@ impl Journal {
 
     /// Returns the plan's path.
     #[cfg(test)]
-    pub fn path(&self) -> &Path {
+    pub fn path(&self) -> &JobLogPath {
         self.log.path()
     }
 
@@ -446,7 +434,7 @@ impl MoveLog {
     pub fn refusing_writes(path: &Path) -> MoveLog {
         std::fs::write(path, b"").unwrap();
         MoveLog {
-            log: JobLog::found(path.to_path_buf(), File::open(path).unwrap()),
+            log: JobLog::found(JobLogPath::in_a_test(path), File::open(path).unwrap()),
             steps: 0,
             is_found_at_start: false,
             folders: HashSet::new(),
@@ -941,7 +929,7 @@ fn remove_after_the_writes(mut log: JobLog) {
                     if let Err(e) = written_anew_without(&path, &applied) {
                         crate::files::file_io::save_failed(crate::tf!(
                             "{name}: {e}",
-                            name = escaped_name(path),
+                            name = escaped_name(&*path),
                             e
                         ));
                     }
@@ -956,7 +944,7 @@ fn remove_after_the_writes(mut log: JobLog) {
 /// folders among them, and then removes it. A kill in between leaves both, and the next start
 /// removes the old one unread, as the new one names it (`jobs_cut_short`). The old log stays
 /// whole when the new one cannot be written, and the error is returned.
-fn written_anew_without(path: &Path, applied: &[PathBuf]) -> std::io::Result<()> {
+fn written_anew_without(path: &JobLogPath, applied: &[PathBuf]) -> std::io::Result<()> {
     let crate::files::job_log::LogRead::Log { job, records, .. } =
         crate::files::job_log::read_job_log_without_lock(path)?
     else {
@@ -1025,10 +1013,10 @@ fn found_move_log(log: JobLog, sure: Sure) -> MoveLog {
 /// `put_right_a_delete` gives them). A log in `dir` that another log there names in its
 /// `from-log` record was written anew as that one, which a kill left beside it, and is removed
 /// unread. So is a log of Glimt 0.92 or older that such a record names directly in one of the old
-/// folders beside `dir` (`old_log_written_anew`), with its lists, as Glimt 0.93 and 0.94 wrote
-/// it anew and a kill kept it. A path that such a record names anywhere else is no log, and
-/// nothing is done to it: the folders of Glimt 0.92 and older are no longer read
-/// (`clear_old_log_folders`).
+/// folders beside `dir` (`job_log::remove_old_log_written_anew`), with its lists, as Glimt 0.93
+/// and 0.94 wrote it anew and a kill kept it. A path that such a record names anywhere else is no
+/// log, and nothing is done to it: the folders of Glimt 0.92 and older are no longer read
+/// (`job_log::clear_old_log_folders`).
 ///
 /// Before it looks at any of the logs, it gives `hold` the names that they hold
 /// (`names_held`), so that the window holds them back while it looks, which on a share that
@@ -1038,7 +1026,7 @@ fn found_move_log(log: JobLog, sure: Sure) -> MoveLog {
 /// a log it kept as it was, and the names left in a delete's log written anew, also one whose photo
 /// it found gone for the first time (`LogAfterTheStart`).
 pub fn jobs_cut_short_holding_their_names(
-    dir: &Path,
+    dir: &JobsFolder,
     hold: impl FnOnce(Vec<PathBuf>),
 ) -> (JobsCutShort, Vec<PathBuf>) {
     // A log of a kind that `read_at_start` has no reader for is not found here: it is kept on
@@ -1056,9 +1044,7 @@ pub fn jobs_cut_short_holding_their_names(
         })
         .collect();
     for path in &written_anew {
-        if let Some(sure) = Sure::of(&old_log_written_anew(dir, path)) {
-            remove_old_log_with_its_lists(path, sure);
-        }
+        crate::files::job_log::remove_old_log_written_anew(dir, path);
     }
     let (mut moves, mut deletes, mut others) = (Vec::new(), Vec::new(), Vec::new());
     // The names that the logs which stay for a later start still hold, and whether this start
@@ -1122,7 +1108,7 @@ pub fn jobs_cut_short_holding_their_names(
     if is_any_kept {
         crate::files::file_io::save_failed(crate::tf!(
             "{folder} holds logs of jobs that Glimt stopped during, which this start could not finish yet. They are kept, with the marks and stars of their files, for a later start.",
-            folder = escaped_name(dir)
+            folder = escaped_name(&**dir)
         ));
     }
     ((moves, deletes, others), kept)
@@ -1132,7 +1118,7 @@ pub fn jobs_cut_short_holding_their_names(
 /// finds them, with their names held by nothing.
 #[cfg(test)]
 pub fn jobs_cut_short(dir: &Path) -> JobsCutShort {
-    jobs_cut_short_holding_their_names(dir, |_| {}).0
+    jobs_cut_short_holding_their_names(&JobsFolder::in_a_test(dir), |_| {}).0
 }
 
 /// Returns the names of the user's files and folders that the `records` of a job log name: the
@@ -1231,58 +1217,6 @@ fn tell(tells: &[Tell]) {
             ),
         };
         save_failed(text);
-    }
-}
-
-/// Returns whether `path`, which a job log in `jobs` names in its `from-log` record, is a log of
-/// Glimt 0.92 or older that may go: a file, or no name, directly in a folder of
-/// `OLD_LOG_FOLDERS` beside `jobs`. Returns `CannotTell` for any other path, for a link, and when
-/// the name cannot be looked at. The record is written after the whole log, so it is read only
-/// from a log written anew whole.
-fn old_log_written_anew(jobs: &Path, path: &Path) -> AtStart<()> {
-    let state = jobs.parent().ok_or(CannotTell)?;
-    let (Some(_), Some(folder)) = (path.file_name(), path.parent()) else {
-        return Err(CannotTell);
-    };
-    if !OLD_LOG_FOLDERS
-        .iter()
-        .any(|name| state.join(name) == folder)
-    {
-        return Err(CannotTell);
-    }
-    if !matches!(crate::files::file_io::is_link(folder), Ok(false)) {
-        return Err(CannotTell);
-    }
-    is_file_or_gone(path)
-}
-
-/// Returns `Ok` when `path`, not followed through a link, is a file or surely not there.
-fn is_file_or_gone(path: &Path) -> AtStart<()> {
-    match crate::files::file_io::look_at(path) {
-        Look::There(meta, _) if meta.file_type().is_file() => Ok(()),
-        Look::Gone(_) => Ok(()),
-        Look::There(..) | Look::CannotTell(..) => Err(CannotTell),
-    }
-}
-
-/// Removes the log of Glimt 0.92 or older at `path` and the lists that it kept beside it, in
-/// the folders of `OLD_LISTS_FOLDERS` of its own folder, by the log's name.
-fn remove_old_log_with_its_lists(path: &Path, sure: Sure) {
-    let (Some(name), Some(folder)) = (path.file_name(), path.parent()) else {
-        return;
-    };
-    remove_job_log(path, sure);
-    for lists in OLD_LISTS_FOLDERS {
-        // A link where a folder of lists was is not followed, and a folder is no list: either
-        // stays, and `clear_old_log_folders` tells it.
-        let list = folder.join(lists).join(name);
-        let is_list = matches!(
-            crate::files::file_io::is_link(&folder.join(lists)),
-            Ok(false)
-        );
-        if let (true, Some(sure)) = (is_list, Sure::of(&is_file_or_gone(&list))) {
-            remove_job_log(&list, sure);
-        }
     }
 }
 
@@ -1460,7 +1394,7 @@ fn write_anew(
     job: &str,
     time: std::time::SystemTime,
     records: &[Record],
-    old: &Path,
+    old: &JobLogPath,
 ) -> std::io::Result<()> {
     let (_path, file) = JobLog::start(dir, job, records)?.into_path_and_file();
     // The old log goes only once the new one is whole on disk, with its time.
@@ -2073,17 +2007,14 @@ pub fn note_written_anew(path: &Path, before: FileFingerprint) {
 /// never written over. A plan that a window holds locked is passed over: a running Rename Many
 /// took its fingerprints after the save, which held the photo's sidecar lock that Rename Many
 /// waits for, and one being put right has read them already. A failed write is told.
-fn note_written_anew_in_job_logs(dir: &Path, path: &Path, before: FileFingerprint) {
+fn note_written_anew_in_job_logs(dir: &JobsFolder, path: &Path, before: FileFingerprint) {
     use crate::files::job_log::{LogRead, read_job_log_without_lock};
     let mut now = None;
-    for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
-        // A pipe or a link planted in the state folder is no plan, nor is an entry whose kind
-        // cannot be told.
-        if !crate::files::file_io::entry_kind(&entry).is_surely_file() {
-            continue;
-        }
+    // A pipe or a link planted in the state folder is no plan, nor is an entry whose kind
+    // cannot be told (`JobsFolder::log_files`).
+    for plan in dir.log_files() {
         // It is looked at without its lock first, so that a save waits for no running job's.
-        let Ok(LogRead::Log { job, records, .. }) = read_job_log_without_lock(&entry.path()) else {
+        let Ok(LogRead::Log { job, records, .. }) = read_job_log_without_lock(&plan) else {
             continue;
         };
         let Some((moves, _, known)) = rename_records(job, &records) else {
@@ -2111,15 +2042,15 @@ fn note_written_anew_in_job_logs(dir: &Path, path: &Path, before: FileFingerprin
             .collect();
         // A plan that a window holds now, running or being put right, is passed over.
         let Ok(file) = crate::files::file_io::open_if_unlocked(
-            &entry.path(),
+            &plan,
             crate::files::file_io::Opening::Existing,
         ) else {
             continue;
         };
-        if let Err(e) = JobLog::found(entry.path(), file).add_records(&written) {
+        if let Err(e) = JobLog::found(plan.clone(), file).add_records(&written) {
             crate::files::file_io::save_failed(crate::tf!(
                 "Could not save {name}: {e}",
-                name = escaped_name(entry.path()),
+                name = escaped_name(&*plan),
                 e
             ));
         }
@@ -2282,18 +2213,15 @@ fn later_than_last(last: &mut u128, now: u128) -> u128 {
 /// The plans in `dir`, the folder of the job logs, of renames that were cut short, which are
 /// those no running window holds locked. Each is let go of again, and locked anew when it is
 /// put right (`repair_cut_short`).
-pub fn cut_short_plans(dir: &Path) -> Vec<CutShort> {
+pub fn cut_short_plans_in(dir: &JobsFolder) -> Vec<CutShort> {
     use crate::files::job_log::{LogRead, read_job_log};
-    let entries = std::fs::read_dir(dir).into_iter().flatten().flatten();
-    entries
-        .filter_map(|e| {
-            // A pipe or a link planted in the state folder is no plan, and opening a pipe would
-            // hold the start for good. It reads no more than a decode would. An entry whose kind
-            // cannot be told is passed over too.
-            crate::files::file_io::entry_kind(&e)
-                .is_surely_file()
-                .then_some(())?;
-            let (file, read) = read_job_log(&e.path()).ok()?;
+    // A pipe or a link planted in the state folder is no plan, and opening a pipe would hold the
+    // start for good. An entry whose kind cannot be told is passed over too
+    // (`JobsFolder::log_files`).
+    (dir.log_files().into_iter())
+        .filter_map(|plan| {
+            // It reads no more than a decode would.
+            let (file, read) = read_job_log(&plan).ok()?;
             // A plan another window was finishing is skipped. That window deletes the plan
             // before it lets go of the lock, so a file opened just before then is no longer linked.
             is_linked(&file).ok().filter(|is_linked| *is_linked)?;
@@ -2301,9 +2229,15 @@ pub fn cut_short_plans(dir: &Path) -> Vec<CutShort> {
                 return None;
             };
             let (moves, done, _) = rename_records(job, &records)?;
-            (!moves.is_empty()).then(|| (e.path(), moves, Some(done)))
+            (!moves.is_empty()).then_some((plan, moves, Some(done)))
         })
         .collect()
+}
+
+/// The plans in the folder `dir` of a test's job logs, as `cut_short_plans_in` finds them.
+#[cfg(test)]
+pub fn cut_short_plans(dir: &Path) -> Vec<CutShort> {
+    cut_short_plans_in(&JobsFolder::in_a_test(dir))
 }
 
 /// Does one step of a plan, `a` to `b`, never over another file (`move_never_over`). A step cut
@@ -2555,7 +2489,7 @@ pub fn unplanned_sidecar_follows(
 /// already. Then nothing was done here, and the caller must not tell marks and collections of
 /// the moves a second time (a swap's marks would be swapped back).
 pub fn repair_cut_short(
-    plan: &Path,
+    plan: &JobLogPath,
     moves: &[(PathBuf, PathBuf)],
     done: Option<usize>,
     undo_them: bool,
@@ -2578,7 +2512,7 @@ pub fn repair_cut_short(
         Err(e) => {
             crate::files::file_io::save_failed(crate::tf!(
                 "{name}: {e}",
-                name = escaped_name(plan),
+                name = escaped_name(&**plan),
                 e
             ));
             return Some((0, 1));
@@ -2694,7 +2628,7 @@ pub fn names_left(
 /// `Err(Some(why))` when it could not be opened or another window has it open now. The plan
 /// then stays.
 pub fn leave_names(
-    plan: &Path,
+    plan: &JobLogPath,
     moves: &[(PathBuf, PathBuf)],
     done: Option<usize>,
 ) -> Result<Vec<(PathBuf, PathBuf)>, Option<std::io::Error>> {
@@ -2911,7 +2845,7 @@ fn tell_when_not_synced(synced: Result<(), (&Path, std::io::Error)>) {
 /// goes also when the disk says a folder did not get there, and the user is told. The marks and
 /// collections follow the new names as soon as the renames are done, and a plan kept beside
 /// them would move them again at the next start, or swap a swap's marks back.
-fn remove_plan(plan: &Path, names: &[PathBuf], sure: Sure) {
+fn remove_plan(plan: &JobLogPath, names: &[PathBuf], sure: Sure) {
     let renames_synced = sync_folders(names);
     // A plan left behind would be offered again at the next start, and putting its old names
     // back would undo a finished rename, so a failure is told.
@@ -2920,60 +2854,6 @@ fn remove_plan(plan: &Path, names: &[PathBuf], sure: Sure) {
     // marks followed, would move them again. A disk that fails both is told once.
     let plan_name = [plan.to_path_buf()];
     tell_when_not_synced(renames_synced.and(sync_folders(&plan_name)));
-}
-
-/// Removes each folder of the logs of Glimt 0.92 and older (`OLD_LOG_FOLDERS`) in Glimt's state
-/// folder `state` that holds no log: one that is empty, or that holds only empty folders of
-/// lists and their lock file. This Glimt no longer reads those logs, so a folder that still
-/// holds anything else is left as it is, and the user is told once at this start which Glimt
-/// puts it right. A folder that cannot be looked at is left too, for a later start.
-pub fn clear_old_log_folders(state: &Path) {
-    for name in OLD_LOG_FOLDERS {
-        let folder = state.join(name);
-        if is_surely_gone(&folder) {
-            continue;
-        }
-        let holds = holds_an_old_log(&folder);
-        match (Sure::of(&holds), holds) {
-            (Some(sure), Ok(false)) => {
-                remove_job_log(&folder, sure);
-            }
-            (_, Ok(true)) => crate::files::file_io::save_failed(crate::tf!(
-                "{folder} holds logs that Glimt 0.92 or older left when it was stopped during a Rename Many, a Move or a delete. This Glimt no longer reads them: start Glimt 0.94 once to put them right. Until then they are kept.",
-                folder = escaped_name(folder)
-            )),
-            _ => {}
-        }
-    }
-}
-
-/// Returns whether the folder of old logs `folder` holds anything but folders of lists
-/// (`OLD_LISTS_FOLDERS`) with nothing in them but their lock file: a log, or a list that a log
-/// left. Returns `CannotTell` when the folder, or one of its folders of lists, cannot be read.
-/// No entry is followed through a link, as a link is neither a folder of lists nor a lock file.
-fn holds_an_old_log(folder: &Path) -> AtStart<bool> {
-    let entries = |dir: &Path| -> AtStart<Vec<std::fs::DirEntry>> {
-        let read = std::fs::read_dir(dir).map_err(|_| CannotTell)?;
-        read.collect::<std::io::Result<_>>().map_err(|_| CannotTell)
-    };
-    let kind_of = |entry: &std::fs::DirEntry| match crate::files::file_io::entry_kind(entry) {
-        Look::There(kind, _) => Ok(kind),
-        Look::Gone(_) | Look::CannotTell(..) => Err(CannotTell),
-    };
-    for entry in entries(folder)? {
-        let kind = kind_of(&entry)?;
-        let name = entry.file_name();
-        if !kind.is_dir() || !OLD_LISTS_FOLDERS.iter().any(|lists| name == *lists) {
-            return Ok(true);
-        }
-        for list in entries(&entry.path())? {
-            let kind = kind_of(&list)?;
-            if !kind.is_file() || list.file_name() != OLD_LISTS_LOCK {
-                return Ok(true);
-            }
-        }
-    }
-    Ok(false)
 }
 
 /// Returns whether `file` still has a name. A plan that another window put right and deleted
@@ -3234,7 +3114,7 @@ mod tests {
         // Three steps are done and one counted, and b is there again, made by the third.
         write_with_time(&p("a.jpg"), "a", 0);
         write_with_time(&p("b.jpg"), "b", 1);
-        let plan = plans.join("cut");
+        let plan = super::JobLogPath::in_a_test(&plans.join("cut"));
         let mut cut = start(&moves, 3);
         cut.count_step_done();
         std::fs::copy(cut.path(), &plan).unwrap();
@@ -3253,7 +3133,7 @@ mod tests {
             // link's unlink.
             write_with_time(&p("a.jpg"), "a", 0);
             write_with_time(&p("b.jpg"), "b", 1);
-            let plan = plans.join("cut");
+            let plan = super::JobLogPath::in_a_test(&plans.join("cut"));
             let mut cut = start(&moves, 2);
             std::fs::hard_link(p(".tmp-0"), p("b.jpg")).unwrap();
             cut.count_step_done();
@@ -3311,7 +3191,7 @@ mod tests {
             // Two steps done, one counted.
             write_with_time(&p("a.jpg"), "a", 0);
             write_with_time(&p("b.jpg"), "b", 1);
-            let plan = plans.join("cut");
+            let plan = super::JobLogPath::in_a_test(&plans.join("cut"));
             let mut cut = start(&moves, 2);
             cut.count_step_done();
             std::fs::copy(cut.path(), &plan).unwrap();
@@ -3370,7 +3250,7 @@ mod tests {
         ];
         std::fs::write(p("a.jpg"), "b").unwrap();
         std::fs::write(p("b.jpg"), "a").unwrap();
-        let plan = plans.join("cut");
+        let plan = super::JobLogPath::in_a_test(&plans.join("cut"));
         let mut cut = super::start_journal(&plans, &moves).unwrap();
         cut.count_step_done();
         cut.count_step_done();
@@ -3469,7 +3349,12 @@ mod tests {
         std::fs::hard_link(p(".tmp-0"), p("b.jpg")).unwrap();
         std::fs::copy(&path, plans.join("linked")).unwrap();
         assert_eq!(
-            super::repair_cut_short(&plans.join("linked"), &read, Some(2), false),
+            super::repair_cut_short(
+                &super::JobLogPath::in_a_test(&plans.join("linked")),
+                &read,
+                Some(2),
+                false
+            ),
             Some((2, 0))
         );
         assert_eq!((text("a.jpg"), text("b.jpg")), ("b".into(), "a".into()));
@@ -3480,7 +3365,12 @@ mod tests {
         std::fs::hard_link(p(".tmp-0"), p("b.jpg")).unwrap();
         std::fs::copy(&path, plans.join("linked")).unwrap();
         assert_eq!(
-            super::repair_cut_short(&plans.join("linked"), &read, Some(2), true),
+            super::repair_cut_short(
+                &super::JobLogPath::in_a_test(&plans.join("linked")),
+                &read,
+                Some(2),
+                true
+            ),
             Some((3, 0))
         );
         assert_eq!((text("a.jpg"), text("b.jpg")), ("a".into(), "b".into()));
@@ -3510,7 +3400,12 @@ mod tests {
         std::fs::rename(p("b.jpg"), p(".tmp-1")).unwrap();
         std::fs::copy(&plan, plans.join("crashed")).unwrap();
         assert_eq!(
-            super::repair_cut_short(&plans.join("crashed"), &moves, Some(2), false),
+            super::repair_cut_short(
+                &super::JobLogPath::in_a_test(&plans.join("crashed")),
+                &moves,
+                Some(2),
+                false
+            ),
             Some((2, 0))
         );
         assert_eq!((text("a.jpg"), text("b.jpg")), ("b".into(), "a".into()));
@@ -3525,14 +3420,24 @@ mod tests {
         };
         after_three();
         assert_eq!(
-            super::repair_cut_short(&plans.join("crashed"), &moves, Some(3), false),
+            super::repair_cut_short(
+                &super::JobLogPath::in_a_test(&plans.join("crashed")),
+                &moves,
+                Some(3),
+                false
+            ),
             Some((1, 0))
         );
         assert_eq!((text("a.jpg"), text("b.jpg")), ("b".into(), "a".into()));
         assert!(!plans.join("crashed").exists());
         after_three();
         assert_eq!(
-            super::repair_cut_short(&plans.join("crashed"), &moves, Some(3), true),
+            super::repair_cut_short(
+                &super::JobLogPath::in_a_test(&plans.join("crashed")),
+                &moves,
+                Some(3),
+                true
+            ),
             Some((3, 0))
         );
         assert_eq!((text("a.jpg"), text("b.jpg")), ("a".into(), "b".into()));
@@ -4102,7 +4007,7 @@ mod tests {
         FOLDER_SYNC_FAILS.set(false);
         assert!(!path.exists() && told_once());
         let plan = super::start_journal(&plans, &moves).unwrap();
-        let path = plan.path().to_path_buf();
+        let path = plan.path().clone();
         plan.keep_on_disk();
         FOLDER_SYNC_FAILS.set(true);
         assert_eq!(
@@ -4249,7 +4154,7 @@ mod tests {
         );
         GONE_FROM_THE_SERVER.set(None);
         assert!(step.is_err() && p("a.jpg").exists());
-        let plan = plans.join("cut");
+        let plan = super::JobLogPath::in_a_test(&plans.join("cut"));
         let cut = super::start_journal(&plans, &moves).unwrap();
         std::fs::copy(cut.path(), &plan).unwrap();
         drop(cut);
@@ -4278,7 +4183,7 @@ mod tests {
         let cut_short = |moves: &[(std::path::PathBuf, std::path::PathBuf)], done: usize| {
             let mut plan = super::start_journal(&plans, moves).unwrap();
             (0..done).for_each(|_| plan.count_step_done());
-            let path = plan.path().to_path_buf();
+            let path = plan.path().clone();
             plan.keep_on_disk();
             path
         };
@@ -4548,7 +4453,8 @@ mod tests {
         std::fs::write(dir.join("file"), "").unwrap();
         let _ = crate::files::file_io::take_saves_failed();
         let sure = crate::files::job_log::Sure::of(&Ok::<(), ()>(())).unwrap();
-        super::remove_plan(&dir.join("file").join("plan"), &[], sure);
+        let plan = super::JobLogPath::in_a_test(&dir.join("file").join("plan"));
+        super::remove_plan(&plan, &[], sure);
         let failed = crate::files::file_io::take_saves_failed();
         assert!(
             failed.iter().any(|e| e.contains("Could not remove")),
@@ -5007,6 +4913,7 @@ mod tests {
         let (written_from, _) = super::JobLog::start(&jobs, "move", &[])
             .unwrap()
             .into_path_and_file();
+        let written_from = written_from.to_path_buf();
         for job in ["rename", "delete", "move"] {
             for named in [&photo, &through_parent, &old, &written_from] {
                 let planted = [super::Record::FromLog(named.clone())];
@@ -5044,7 +4951,7 @@ mod tests {
         crate::files::file_io::take_saves_failed();
         drop(super::jobs_cut_short(&jobs));
         assert!(!old.exists() && !deletes.join("files").join("w-1").exists());
-        super::clear_old_log_folders(&state);
+        crate::files::job_log::clear_old_log_folders(&super::JobsFolder::in_a_test(&jobs));
         assert!(!deletes.exists(), "the old folder stayed");
         let told = crate::files::file_io::take_saves_failed();
         assert!(told.is_empty(), "{told:?}");
@@ -5077,7 +4984,8 @@ mod tests {
         std::fs::write(outside.join("photo.jpg"), "a").unwrap();
         std::os::unix::fs::symlink(&outside, moves.join("files")).unwrap();
         crate::files::file_io::take_saves_failed();
-        super::clear_old_log_folders(&state);
+        let jobs = super::JobsFolder::in_a_test(&state.join("jobs"));
+        crate::files::job_log::clear_old_log_folders(&jobs);
         assert!(
             !renames.exists(),
             "an old folder with only a lock file stayed"
@@ -5090,7 +4998,7 @@ mod tests {
         std::fs::remove_file(deletes.join("w-1")).unwrap();
         std::fs::remove_file(deletes.join("files").join("w-1")).unwrap();
         std::fs::remove_file(moves.join("files")).unwrap();
-        super::clear_old_log_folders(&state);
+        crate::files::job_log::clear_old_log_folders(&jobs);
         assert!(!deletes.exists() && !moves.exists());
         assert!(crate::files::file_io::take_saves_failed().is_empty());
         std::fs::remove_dir_all(state).unwrap();
@@ -5717,7 +5625,7 @@ mod tests {
         std::fs::write(&a, "a").unwrap();
         let moves = vec![(a.clone(), b.clone())];
         let journal = super::start_journal(&jobs, &moves).unwrap();
-        let plan = journal.path().to_path_buf();
+        let plan = journal.path().clone();
         std::fs::rename(&a, &b).unwrap();
         journal.keep_on_disk();
         // The stick is not mounted: its mount point is an empty folder on another device.
@@ -6290,8 +6198,10 @@ mod tests {
         crate::files::file_io::take_saves_failed();
         super::ON_A_BLOCK_DEVICE.with_borrow_mut(|on| on.push(card.clone()));
         let mut held = Vec::new();
-        let ((_, found, _), kept) =
-            super::jobs_cut_short_holding_their_names(&logs, |names| held = names);
+        let ((_, found, _), kept) = super::jobs_cut_short_holding_their_names(
+            &super::JobsFolder::in_a_test(&logs),
+            |names| held = names,
+        );
         super::ON_A_BLOCK_DEVICE.with_borrow_mut(Vec::clear);
         assert_eq!(let_go(found), 2);
         assert_eq!(held, [a.clone(), c.clone(), a.clone(), c]);
@@ -6303,6 +6213,7 @@ mod tests {
         let told = crate::files::file_io::take_saves_failed();
         assert_eq!(told.len(), 1, "{told:?}");
         assert!(told[0].contains("could not finish"), "{told:?}");
+        let logs = super::JobsFolder::in_a_test(&logs);
         let ((_, found, _), kept) = super::jobs_cut_short_holding_their_names(&logs, |_| {});
         assert!(kept.is_empty());
         assert_eq!(let_go(found), 2);

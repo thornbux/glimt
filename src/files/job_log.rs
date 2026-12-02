@@ -66,6 +66,21 @@ pub(crate) const RECORD_KINDS: [&str; 16] = [
 /// The name of the folder of the logs in Glimt's state folder, pinned in src/frozen-1.0.txt.
 const JOBS_FOLDER: &str = "jobs";
 
+/// The folders, in Glimt's state folder, that Glimt 0.92 and older kept their logs in: Rename
+/// Many's plans, the Moves' logs and the deletes' logs. Glimt 0.93 and 0.94 put every log there
+/// right once and wrote the job logs in `jobs/` instead. This Glimt no longer reads them
+/// (`clear_old_log_folders`).
+pub(crate) const OLD_LOG_FOLDERS: [&str; 3] = ["renames", "moves", "deletes"];
+
+/// The folders that Glimt 0.92 and older kept beside their logs, in a folder of `OLD_LOG_FOLDERS`,
+/// with the lists of each log's files, the collection shown, the sidecars put aside and the
+/// photos kept.
+const OLD_LISTS_FOLDERS: [&str; 4] = ["files", "collections", "aside", "kept"];
+
+/// The lock file that every window took to change a list in a folder of `OLD_LISTS_FOLDERS`.
+/// It is left even when no list is, so it says nothing of a log.
+const OLD_LISTS_LOCK: &str = ".lock";
+
 /// The most bytes a field may have. A path has at most 4,096 on Linux, so a longer field is
 /// damage, and the read stops there rather than fill the memory.
 const MOST_FIELD_BYTES: u64 = 64 << 10;
@@ -374,6 +389,75 @@ impl Sure {
     }
 }
 
+/// The folder of the job logs, `jobs/` in Glimt's state folder, whose entries a start reads as
+/// the logs that a kill left. Its field is private, so only this module makes one (`jobs_dir`).
+/// So no other module can hand a start's readers a folder of the user's, whose files they would
+/// take for logs and remove (`JobLogPath`).
+#[derive(Debug)]
+pub(crate) struct JobsFolder(PathBuf);
+
+impl JobsFolder {
+    /// Returns the folder `dir` as the folder of the job logs of a test.
+    #[cfg(test)]
+    pub(crate) fn in_a_test(dir: &Path) -> JobsFolder {
+        JobsFolder(dir.to_path_buf())
+    }
+
+    /// Returns the regular files in the folder, each as the path of a job log or a plan, in no
+    /// order. An entry whose kind cannot be told is passed over, and so is a link or a pipe
+    /// planted there, which no reader opens. A folder that cannot be read has none.
+    pub(crate) fn log_files(&self) -> Vec<JobLogPath> {
+        (std::fs::read_dir(&self.0).into_iter().flatten().flatten())
+            .filter(|entry| crate::files::file_io::entry_kind(entry).is_surely_file())
+            .map(|entry| JobLogPath(entry.path()))
+            .collect()
+    }
+}
+
+impl std::ops::Deref for JobsFolder {
+    type Target = Path;
+
+    fn deref(&self) -> &Path {
+        &self.0
+    }
+}
+
+impl AsRef<Path> for JobsFolder {
+    fn as_ref(&self) -> &Path {
+        &self.0
+    }
+}
+
+/// The path of a job log or a plan of Rename Many, or of a folder or a list of the logs of
+/// Glimt 0.92 and older, which `remove_job_log` takes. Its field is private, so only this module
+/// makes one: `JobLog::start`, for the log and the hidden folder that it makes, and the start's
+/// readers of the `JobsFolder` and of the old folders beside it, for what they find there. So no
+/// other module can give a file of the user's as a job log to be removed.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct JobLogPath(PathBuf);
+
+impl JobLogPath {
+    /// Returns `path` as the path of a test's job log.
+    #[cfg(test)]
+    pub(crate) fn in_a_test(path: &Path) -> JobLogPath {
+        JobLogPath(path.to_path_buf())
+    }
+}
+
+impl std::ops::Deref for JobLogPath {
+    type Target = Path;
+
+    fn deref(&self) -> &Path {
+        &self.0
+    }
+}
+
+impl AsRef<Path> for JobLogPath {
+    fn as_ref(&self) -> &Path {
+        &self.0
+    }
+}
+
 /// Which way a failed step went: forward, from its record's `from` to its `to`, or back, a file
 /// put back from the step's `to` to its `from`.
 #[derive(Clone, Copy)]
@@ -385,7 +469,7 @@ pub(crate) enum Direction {
 /// A job log being written, held locked while its job runs, so that no other window takes it
 /// for one that a kill cut short.
 pub(crate) struct JobLog {
-    path: PathBuf,
+    path: JobLogPath,
     file: File,
     /// The proof that the log may be removed: there for the log of a job of this window, and for
     /// a log found at the start only once a reader read it surely (`read_surely`).
@@ -421,8 +505,8 @@ impl JobLog {
         // removed. So may its hidden folder, which holds this log alone or nothing.
         let started: std::io::Result<()> = Ok(());
         let name = crate::files::journal::new_name();
-        let path = dir.join(&name);
-        let hidden = crate::files::file_io::tmp_path(&path);
+        let path = JobLogPath(dir.join(&name));
+        let hidden = JobLogPath(crate::files::file_io::tmp_path(&path));
         std::fs::create_dir(&hidden)?;
         let made = hidden.join(&name);
         let nanos = std::time::SystemTime::now()
@@ -497,7 +581,7 @@ impl JobLog {
 
     /// Returns the log at `path`, held locked as `file`, as a start found it, of this format or
     /// of an older one. It is written to no more, and removed as a log of its job is.
-    pub(crate) fn found(path: PathBuf, file: File) -> JobLog {
+    pub(crate) fn found(path: JobLogPath, file: File) -> JobLog {
         JobLog {
             path,
             file,
@@ -559,7 +643,7 @@ impl JobLog {
     }
 
     /// Returns the log's path.
-    pub(crate) fn path(&self) -> &Path {
+    pub(crate) fn path(&self) -> &JobLogPath {
         &self.path
     }
 
@@ -569,7 +653,7 @@ impl JobLog {
     }
 
     /// Returns the log's path and its file, which holds its lock while it stays open.
-    pub(crate) fn into_path_and_file(self) -> (PathBuf, File) {
+    pub(crate) fn into_path_and_file(self) -> (JobLogPath, File) {
         (self.path, self.file)
     }
 }
@@ -612,9 +696,9 @@ fn last_step_in(records: &[Record]) -> Option<(PathBuf, Option<PathBuf>)> {
 }
 
 /// Returns the folder of the job logs (`JobLog`) in Glimt's state folder.
-pub(crate) fn jobs_dir() -> Option<PathBuf> {
+pub(crate) fn jobs_dir() -> Option<JobsFolder> {
     crate::files::config::xdg_dir("XDG_STATE_HOME", ".local/state", "glimt")
-        .map(|d| d.join(JOBS_FOLDER))
+        .map(|d| JobsFolder(d.join(JOBS_FOLDER)))
 }
 
 /// Opens the job log at `path` and reads it, when no running window holds it locked. Returns the
@@ -646,10 +730,10 @@ pub(crate) fn read_job_log_without_lock(path: &Path) -> std::io::Result<LogRead>
 /// it is older than `EMPTY_LOG_AGE`: a kill between the making of a log and its header leaves
 /// it, and a log made a moment ago is not locked yet. So is a hidden folder that a kill left
 /// inside `JobLog::start`, once it is as old.
-pub(crate) fn logs_left_by_a_kill(dir: &Path) -> Vec<FoundLog> {
+pub(crate) fn logs_left_by_a_kill(dir: &JobsFolder) -> Vec<FoundLog> {
     let (mut found, mut left_alone) = (Vec::new(), 0);
     for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
-        let path = entry.path();
+        let path = JobLogPath(entry.path());
         // An entry whose kind cannot be told is left for a later start.
         let kind = match crate::files::file_io::entry_kind(&entry) {
             Look::There(kind, _) => kind,
@@ -710,7 +794,7 @@ pub(crate) fn logs_left_by_a_kill(dir: &Path) -> Vec<FoundLog> {
     if left_alone > 0 {
         crate::files::file_io::save_failed(crate::tf!(
             "{folder} holds logs that a newer Glimt left, or that this Glimt cannot read. They are kept for a Glimt that can finish them.",
-            folder = escaped_name(dir)
+            folder = escaped_name(&**dir)
         ));
     }
     found
@@ -873,12 +957,133 @@ fn number<T: std::str::FromStr>(field: &[u8]) -> Option<T> {
     std::str::from_utf8(field).ok()?.parse().ok()
 }
 
+/// Removes the log of Glimt 0.92 or older at `path`, which a job log in `jobs` names in its
+/// `from-log` record, with the lists that it kept beside it, when it may go
+/// (`old_log_written_anew`). A path that it may not take for such a log is left alone.
+pub(crate) fn remove_old_log_written_anew(jobs: &JobsFolder, path: &Path) {
+    let old = old_log_written_anew(jobs, path);
+    if let (Some(sure), Ok(old)) = (Sure::of(&old), &old) {
+        remove_old_log_with_its_lists(old, sure);
+    }
+}
+
+/// Returns `path`, which a job log in `jobs` names in its `from-log` record, as a log of Glimt
+/// 0.92 or older that may go: a file, or no name, directly in a folder of
+/// `OLD_LOG_FOLDERS` beside `jobs`. Returns `CannotTell` for any other path, for a link, and when
+/// the name cannot be looked at. The record is written after the whole log, so it is read only
+/// from a log written anew whole.
+fn old_log_written_anew(jobs: &JobsFolder, path: &Path) -> AtStart<JobLogPath> {
+    let state = jobs.parent().ok_or(CannotTell)?;
+    let (Some(_), Some(folder)) = (path.file_name(), path.parent()) else {
+        return Err(CannotTell);
+    };
+    if !OLD_LOG_FOLDERS
+        .iter()
+        .any(|name| state.join(name) == folder)
+    {
+        return Err(CannotTell);
+    }
+    if !matches!(crate::files::file_io::is_link(folder), Ok(false)) {
+        return Err(CannotTell);
+    }
+    is_file_or_gone(path).map(|()| JobLogPath(path.to_path_buf()))
+}
+
+/// Returns `Ok` when `path`, not followed through a link, is a file or surely not there.
+fn is_file_or_gone(path: &Path) -> AtStart<()> {
+    match crate::files::file_io::look_at(path) {
+        Look::There(meta, _) if meta.file_type().is_file() => Ok(()),
+        Look::Gone(_) => Ok(()),
+        Look::There(..) | Look::CannotTell(..) => Err(CannotTell),
+    }
+}
+
+/// Removes the log of Glimt 0.92 or older at `path` and the lists that it kept beside it, in
+/// the folders of `OLD_LISTS_FOLDERS` of its own folder, by the log's name.
+fn remove_old_log_with_its_lists(path: &JobLogPath, sure: Sure) {
+    let (Some(name), Some(folder)) = (path.file_name(), path.parent()) else {
+        return;
+    };
+    remove_job_log(path, sure);
+    for lists in OLD_LISTS_FOLDERS {
+        // A link where a folder of lists was is not followed, and a folder is no list: either
+        // stays, and `clear_old_log_folders` tells it.
+        let list = folder.join(lists).join(name);
+        let is_list = matches!(
+            crate::files::file_io::is_link(&folder.join(lists)),
+            Ok(false)
+        );
+        if let (true, Some(sure)) = (is_list, Sure::of(&is_file_or_gone(&list))) {
+            remove_job_log(&JobLogPath(list), sure);
+        }
+    }
+}
+
+/// Removes each folder of the logs of Glimt 0.92 and older (`OLD_LOG_FOLDERS`) in Glimt's state
+/// folder, beside the folder of the job logs `jobs`, that holds no log: one that is empty, or
+/// that holds only empty folders of lists and their lock file. This Glimt no longer reads those
+/// logs, so a folder that still holds anything else is left as it is, and the user is told once
+/// at this start which Glimt puts it right. A folder that cannot be looked at is left too, for a
+/// later start.
+pub(crate) fn clear_old_log_folders(jobs: &JobsFolder) {
+    let Some(state) = jobs.parent() else {
+        return;
+    };
+    for name in OLD_LOG_FOLDERS {
+        let folder = JobLogPath(state.join(name));
+        if crate::files::file_io::is_surely_gone(&folder) {
+            continue;
+        }
+        let holds = holds_an_old_log(&folder);
+        match (Sure::of(&holds), holds) {
+            (Some(sure), Ok(false)) => {
+                remove_job_log(&folder, sure);
+            }
+            (_, Ok(true)) => crate::files::file_io::save_failed(crate::tf!(
+                "{folder} holds logs that Glimt 0.92 or older left when it was stopped during a Rename Many, a Move or a delete. This Glimt no longer reads them: start Glimt 0.94 once to put them right. Until then they are kept.",
+                folder = escaped_name(&*folder)
+            )),
+            _ => {}
+        }
+    }
+}
+
+/// Returns whether the folder of old logs `folder` holds anything but folders of lists
+/// (`OLD_LISTS_FOLDERS`) with nothing in them but their lock file: a log, or a list that a log
+/// left. Returns `CannotTell` when the folder, or one of its folders of lists, cannot be read.
+/// No entry is followed through a link, as a link is neither a folder of lists nor a lock file.
+fn holds_an_old_log(folder: &Path) -> AtStart<bool> {
+    let entries = |dir: &Path| -> AtStart<Vec<std::fs::DirEntry>> {
+        let read = std::fs::read_dir(dir).map_err(|_| CannotTell)?;
+        read.collect::<std::io::Result<_>>().map_err(|_| CannotTell)
+    };
+    let kind_of = |entry: &std::fs::DirEntry| match crate::files::file_io::entry_kind(entry) {
+        Look::There(kind, _) => Ok(kind),
+        Look::Gone(_) | Look::CannotTell(..) => Err(CannotTell),
+    };
+    for entry in entries(folder)? {
+        let kind = kind_of(&entry)?;
+        let name = entry.file_name();
+        if !kind.is_dir() || !OLD_LISTS_FOLDERS.iter().any(|lists| name == *lists) {
+            return Ok(true);
+        }
+        for list in entries(&entry.path())? {
+            let kind = kind_of(&list)?;
+            if !kind.is_file() || list.file_name() != OLD_LISTS_LOCK {
+                return Ok(true);
+            }
+        }
+    }
+    Ok(false)
+}
+
 /// Removes the job log or plan at `path`, or a folder of the logs of Glimt 0.92 and older that
-/// holds none (`journal::clear_old_log_folders`), the one way any of them is removed
-/// (`source_rules::job_logs_are_removed_in_one_place`). It takes the proof `Sure`, which only a
-/// sure answer makes, so that no log goes after a look or a write that could not tell. A
-/// failure is told. Returns whether it is gone.
-pub(crate) fn remove_job_log(path: &Path, _: Sure) -> bool {
+/// holds none (`clear_old_log_folders`), the one way any of them is removed
+/// (`source_rules::job_logs_are_removed_in_one_place`). It takes the path as a `JobLogPath`,
+/// which only this module makes, so that no file of the user's goes as a log, and the proof
+/// `Sure`, which only a sure answer makes, so that no log goes after a look or a write that could
+/// not tell. A failure is told. Returns whether it is gone.
+pub(crate) fn remove_job_log(path: &JobLogPath, _: Sure) -> bool {
     crate::files::file_io::remove_own_or_tell(path)
 }
 
@@ -1188,7 +1393,7 @@ mod tests {
             .set_modified(hour_ago)
             .unwrap();
         let _ = crate::files::file_io::take_saves_failed();
-        let found = super::logs_left_by_a_kill(&dir);
+        let found = super::logs_left_by_a_kill(&super::JobsFolder::in_a_test(&dir));
         assert_eq!(found.iter().map(|f| f.job).collect::<Vec<_>>(), ["trash"]);
         let told = crate::files::file_io::take_saves_failed();
         assert_eq!(told.len(), 1, "{told:?}");
@@ -1215,7 +1420,7 @@ mod tests {
                 .filter(|e| e.file_type().unwrap().is_file())
                 .filter_map(|e| super::read_job_log(&e.path()).ok().map(|(file, _)| file))
                 .collect();
-            assert!(super::logs_left_by_a_kill(&dir).is_empty());
+            assert!(super::logs_left_by_a_kill(&super::JobsFolder::in_a_test(&dir)).is_empty());
             *held.borrow_mut() = Some(files);
         })));
         let log = super::JobLog::start(&dir, "rename", &[]);
