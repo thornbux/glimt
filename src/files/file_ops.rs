@@ -7083,9 +7083,11 @@ mod tests {
         };
         let mut failed = Vec::new();
         for (name, files, steps, in_folder, in_sub) in cases {
+            // The folder's name has no dot. A move that took more than 2 s names the folder in
+            // its notice, and only an error that names a file of the stem may hold "r.".
             let d = std::env::temp_dir().join(format!(
                 "glimt-test-adobe-stem-{}-{}",
-                name.replace(' ', "-"),
+                name.replace([' ', '.'], "-"),
                 std::process::id()
             ));
             let _ = std::fs::remove_dir_all(&d);
