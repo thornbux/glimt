@@ -248,6 +248,8 @@ python3 tools/pot.py              # po/glimt.pot, after a text is added or chang
   from the release branch `release-X.Y.Z` and merged into it, so that a release gathers several
   changes. The release branch goes into `main` when the release is made (docs/RELEASING.md).
 - **One feature or fix per commit.** Formatting-only changes in a commit of their own.
+- **A change of structure says in its commit message how many lines it added and removed**,
+  so that growth that is not a feature is seen when it happens.
 - **Every commit passes every check above on its own**, in both builds. A commit that breaks
   the build or a test, fixed only by the next commit, cannot be bisected or reverted on its own,
   so amend it before it is pushed.

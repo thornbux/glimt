@@ -24,6 +24,20 @@ A name is imported from the module that defines it (`use crate::files::config::C
 never through main.rs's own imports (`crate::Config`). main.rs, too, names its modules by their
 path, such as `crate::ui::actions::…` (`source_rules::imports_name_where_defined`).
 
+## Size of a file
+
+A file of more than about 3,000 lines of production code, tests not counted, is a sign that it
+holds two things. Split it along what it does before it grows further. This is a number to
+watch, not a check.
+
+A large module's tests may live in a file beside it (`file_ops_tests.rs`, taken in with
+`#[cfg(test)] #[path = "file_ops_tests.rs"] mod tests;` as the module's last item), so that a
+reader of the production code does not scroll past thousands of lines of tests. A file in a
+folder of the module's name (`file_ops/tests.rs`) would make `file_ops.rs` a folder's file,
+which `source_rules::modules_live_in_their_folder` refuses. The first module moved this way
+teaches the source checks to read such a file as tests, which the maintainer approves first.
+Small modules keep `#[cfg(test)] mod tests` at their end.
+
 ## Comments
 
 Comments say why, or what a reader cannot see from the code. They are written for someone new
@@ -50,6 +64,11 @@ but this:
 The doc comment of a function starts with what the function does. When its name does not make
 the result plain, a sentence starting with "Returns" says what it gives back, and when it gives
 back `None`. Comments fit 100 columns (`source_rules::comments_fit_the_width`).
+
+A doc comment is written where the signature leaves something out (a contract, an error case,
+a side effect, a decided limit), not on every function by habit. A private function whose name
+and signature say everything needs none. At 0.114 about one production line in four was a
+comment, and comments were more than half of the growth from 0.110 to 0.114.
 
 - **A shortcut with a known limit** (work in the UI thread, a whole file rewritten) gets a
   comment `shortcut: <the limit>; <when to do more>`, so the next reader knows it was chosen.
@@ -84,6 +103,10 @@ longer one is split into functions named for what each part does, beside it or i
 of that part. The exceptions are the tables with one arm per action (`Action::english`,
 `Action::icon`, `Action::target`, `App::run`). Their arms stay a few lines long, and a longer
 arm becomes a method.
+
+Split a function where it does two things, not where it reaches the limit. A helper that is
+called once and reads only as "the next 30 lines of its caller" makes the reader jump for
+nothing. A function that is exactly at the limit is a sign of a split made for the number.
 
 ## Errors, panics and `unsafe`
 
@@ -194,6 +217,11 @@ state cannot be written at all, and never hidden where it showed with an `if` ch
 - an answer from the disk with "cannot tell" as a case of its own (`file_io::Look`,
   `StepError`), never folded into yes or no.
 
+A type is not added when the value is made in one place and used in one place, when no caller
+could mix it up with another value of the same type, or when it only renames a standard type.
+Typestate and builders are for values with real states or many optional parts, not for a
+struct built once.
+
 A test or a `source_rules` check that fails when new code opens the class again is the fix only
 where no type can hold the rule, and the commit says why. A check that reads the source as text is
 slipped past by a spelling it does not know, and its gaps came back as findings in release after
@@ -225,6 +253,9 @@ a file written while it is read, a kill between two steps), no check of the sour
 it. Its check is then a release test that makes the failure happen.
 
 ## Tests
+
+A test's comment says which risk it covers, in one line. The steps of the test are read from
+its body and its helpers, not retold in a paragraph above it.
 
 The window's logic (the list, the selection, file operations and what follows them) is tested
 without a window: `crate::support::test_support::app_on(dir)` makes an `App` on
