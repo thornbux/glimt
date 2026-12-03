@@ -3,6 +3,7 @@
 //! progress and Stop. A copy is written under a hidden name and gets its own name once it is
 //! whole. No file is ever overwritten.
 
+use crate::files::delete_plan;
 use crate::files::delete_steps::{delete_in_chunks, left_by_trash_as_picked};
 use crate::files::external;
 use crate::files::file_io::{
@@ -1369,27 +1370,7 @@ impl crate::App {
             let mut errors = Vec::new();
             let how = (removal, delete_log.as_mut());
             let (gone, sides, changed) = delete_in_chunks(&paths, &picked, how, &job, &mut errors);
-            let told = match errors.first() {
-                Some(first) => Some(Told::FailedWrite(
-                    tf!(
-                        "Delete failed ({count}): {first}",
-                        count = count(errors.len(), "error"),
-                        first
-                    )
-                    .into(),
-                )),
-                None => job
-                    .report(|| match removal {
-                        Removal::Trash => tf!(
-                            "{count} moved to the trash",
-                            count = count(paths.len(), "file")
-                        ),
-                        Removal::ForGood => {
-                            tf!("{count} deleted", count = count(paths.len(), "file"))
-                        }
-                    })
-                    .map(Told::Notice),
-            };
+            let told = delete_plan::told(removal, paths.len(), &errors, &job);
             // The log's failure is told as a failed write of its own, beside the delete's text.
             let log_failure = start_failure.or_else(|| delete_log.as_mut()?.take_failure());
             let warning = delete_log_dir.zip(log_failure).map(log_not_saved);
@@ -1415,17 +1396,11 @@ impl crate::App {
                     collection: collection.zip(Some(removed)),
                 })
             });
-            let refused = removal == Removal::Trash && !errors.is_empty() && !job.is_stopped();
-            // Those not reached after Stop are still there, as after a failure. A file left
-            // alone is another file now, and the question to delete it for good is not asked.
-            let refused_paths: Vec<PathBuf> = (paths.iter())
-                .filter(|p| !changed.contains(*p))
-                .cloned()
-                .collect();
+            let failed_and_stopped = (!errors.is_empty(), job.is_stopped());
+            let refused =
+                delete_plan::refused_by_the_trash(removal, failed_and_stopped, &paths, &changed);
             let _ = report_tx.send(OperationReport {
-                untrashable: refused
-                    .then(|| left_by_trash_as_picked(&refused_paths, &picked))
-                    .flatten(),
+                untrashable: refused.and_then(|refused| left_by_trash_as_picked(&refused, &picked)),
                 requested: paths,
                 gone,
                 any_failed: !errors.is_empty() || job.is_stopped(),
@@ -2907,7 +2882,7 @@ impl crate::App {
             // What went with the files comes back with them: their places in the
             // collection, their marks and their stars.
             let set: HashSet<&Path> = back.iter().map(PathBuf::as_path).collect();
-            let returned = |p: &Path| p.ancestors().any(|a| set.contains(a));
+            let returned = |p: &Path| delete_plan::came_back(&set, p);
             let collection_failure =
                 (trash_move.collection.as_ref()).and_then(|(file, removed)| {
                     let removed: Vec<_> = (removed.iter())
@@ -2919,27 +2894,8 @@ impl crate::App {
             // Those not put back (a name taken, a rename that failed) stay to be undone
             // again, with their marks and places, which would be lost with this Undo.
             let (marks, kept) = all_marks.into_iter().partition(|(p, _)| returned(p));
-            let left: Vec<PathBuf> = (trash_move.files.into_iter())
-                .filter(|p| !returned(p))
-                .collect();
-            let undo = (!left.is_empty()).then(|| {
-                Undo::Trash(TrashMove {
-                    out_without_answer: (out_without_answer.into_iter())
-                        .filter(|(p, _)| !returned(p))
-                        .collect(),
-                    files: left,
-                    sidecars: trash_move.sidecars,
-                    sidecars_left: trash_move.sidecars_left,
-                    since: trash_move.since,
-                    marks: std::sync::Arc::new(std::sync::Mutex::new(kept)),
-                    collection: (trash_move.collection).map(|(file, removed)| {
-                        (
-                            file,
-                            removed.into_iter().filter(|(_, p)| !returned(p)).collect(),
-                        )
-                    }),
-                })
-            });
+            let undo = delete_plan::left_after_undo(trash_move, &set, out_without_answer, kept)
+                .map(Undo::Trash);
             let _ = report_tx.send(OperationReport {
                 read_folder_again: true,
                 undo: undo.map(|undo| ReportedUndo::Remainder(undo, undo_taken)),
@@ -5566,7 +5522,7 @@ mod tests {
         share.cannot_rename_in_one_step();
         share.unlink_fails(&side, libc::EPERM);
         let mut errors = Vec::new();
-        let (went, _, _) = crate::files::delete_steps::delete_chunk(
+        let (went, _, _) = crate::files::delete_steps::delete_chunk_alone(
             std::slice::from_ref(&photo),
             &picked,
             (super::Removal::Trash, None),
@@ -5600,7 +5556,7 @@ mod tests {
         let mut errors = Vec::new();
         let photos = std::slice::from_ref(&photo);
         let cut = catch_panic(|| {
-            crate::files::delete_steps::delete_chunk(
+            crate::files::delete_steps::delete_chunk_alone(
                 photos,
                 &picked,
                 (super::Removal::Trash, None),
@@ -5638,7 +5594,7 @@ mod tests {
         let (_, picked) = picked.wait_for_fingerprints();
         GIO_REFUSES_IN_A_TEST.set(Some(vec![photos[1].clone()]));
         let mut errors = Vec::new();
-        let (went, _, _) = crate::files::delete_steps::delete_chunk(
+        let (went, _, _) = crate::files::delete_steps::delete_chunk_alone(
             &photos,
             &picked,
             (super::Removal::Trash, None),
@@ -5683,7 +5639,7 @@ mod tests {
         share.cannot_rename_in_one_step();
         share.unlink_fails(&photo, libc::EPERM);
         let mut errors = Vec::new();
-        let (went, _, _) = crate::files::delete_steps::delete_chunk(
+        let (went, _, _) = crate::files::delete_steps::delete_chunk_alone(
             std::slice::from_ref(&photo),
             &picked,
             (super::Removal::Trash, None),
@@ -5726,7 +5682,7 @@ mod tests {
             share.cannot_rename_in_one_step();
             share.unlink_fails(stays, libc::EPERM);
             let mut errors = Vec::new();
-            let (went, _, _) = crate::files::delete_steps::delete_chunk(
+            let (went, _, _) = crate::files::delete_steps::delete_chunk_alone(
                 &both,
                 &picked,
                 (super::Removal::Trash, None),
@@ -6873,8 +6829,8 @@ mod tests {
 
     /// A delete to the trash or for good of two RAW files of one name stem in different chunks
     /// decides about Adobe's sidecar of the stem as one rule for the whole job does
-    /// (`transfer_plan::Leaving`): it leaves with the second of them, and stays beside one of
-    /// them that stays.
+    /// (`transfer_plan::Leaving`), with the folder read once: it leaves with the second of them,
+    /// and stays beside one of them that stays.
     /// Risk: a delete that decides by its chunk sends the sidecar away from a RAW file that stays,
     /// or leaves it behind when both went.
     #[test]
@@ -6916,6 +6872,7 @@ mod tests {
                 let job =
                     super::Job::new("Deleting", all.len(), super::JobWrites::TheFiles, vec![]);
                 let mut errors = Vec::new();
+                crate::metadata::xmp::FOLDERS_LISTED.with(|listed| listed.set(0));
                 let (gone, sides, _) = crate::files::delete_steps::delete_in_chunks(
                     &all,
                     &picked,
@@ -6924,6 +6881,9 @@ mod tests {
                     &mut errors,
                 );
                 let case = format!("{removal:?} {stays:?} {errors:?}");
+                // The folder is read once for the whole job, not once for each chunk.
+                let listed = crate::metadata::xmp::FOLDERS_LISTED.with(|listed| listed.get());
+                assert_eq!(listed, 1, "{case}");
                 assert_eq!(
                     gone.len(),
                     all.len() - usize::from(stays.is_some()),
@@ -7265,7 +7225,7 @@ mod tests {
             let photo = std::slice::from_ref(p);
             let how = (super::Removal::ForGood, Some(&mut log));
             let cut = catch_panic(|| {
-                crate::files::delete_steps::delete_chunk(photo, &picked, how, &mut errors)
+                crate::files::delete_steps::delete_chunk_alone(photo, &picked, how, &mut errors)
             });
             assert!(cut.is_none(), "the kill came");
         }
@@ -7350,7 +7310,7 @@ mod tests {
             let how = (super::Removal::ForGood, Some(&mut log));
             let photo = std::slice::from_ref(p);
             let cut = catch_panic(|| {
-                crate::files::delete_steps::delete_chunk(photo, &picked, how, &mut errors)
+                crate::files::delete_steps::delete_chunk_alone(photo, &picked, how, &mut errors)
             });
             assert!(cut.is_none(), "the kill came");
         }
@@ -7396,7 +7356,7 @@ mod tests {
         share.loses_answers_from(&side, libc::EIO);
         let mut errors = Vec::new();
         let how = (super::Removal::ForGood, None);
-        let (gone, _, _) = crate::files::delete_steps::delete_chunk(
+        let (gone, _, _) = crate::files::delete_steps::delete_chunk_alone(
             std::slice::from_ref(&a),
             &picked,
             how,
@@ -7426,7 +7386,7 @@ mod tests {
         share.loses_answers_from(&a, libc::EIO);
         let mut errors = Vec::new();
         let how = (super::Removal::ForGood, Some(&mut log));
-        let (gone, _, _) = crate::files::delete_steps::delete_chunk(
+        let (gone, _, _) = crate::files::delete_steps::delete_chunk_alone(
             std::slice::from_ref(&a),
             &picked,
             how,
@@ -7478,7 +7438,7 @@ mod tests {
         share.fails_after_step(&side, &[&side], libc::EIO);
         let mut errors = Vec::new();
         let how = (super::Removal::ForGood, Some(&mut log));
-        let (gone, _, _) = crate::files::delete_steps::delete_chunk(
+        let (gone, _, _) = crate::files::delete_steps::delete_chunk_alone(
             std::slice::from_ref(&a),
             &picked,
             how,
@@ -7525,7 +7485,7 @@ mod tests {
         share.fails_after_step(&side, &[&side], libc::EIO);
         let mut errors = Vec::new();
         let how = (super::Removal::ForGood, Some(&mut log));
-        let (gone, _, _) = crate::files::delete_steps::delete_chunk(
+        let (gone, _, _) = crate::files::delete_steps::delete_chunk_alone(
             std::slice::from_ref(&a),
             &picked,
             how,
@@ -7568,7 +7528,7 @@ mod tests {
         share.fails_after_step(&a, &[&a, &side], libc::EIO);
         let mut errors = Vec::new();
         let how = (super::Removal::ForGood, Some(&mut log));
-        let (gone, _, _) = crate::files::delete_steps::delete_chunk(
+        let (gone, _, _) = crate::files::delete_steps::delete_chunk_alone(
             std::slice::from_ref(&a),
             &picked,
             how,
@@ -7617,7 +7577,7 @@ mod tests {
         share.fails_after_step(&a, &[&a], libc::EIO);
         let mut errors = Vec::new();
         let how = (super::Removal::ForGood, Some(&mut log));
-        let (gone, _, _) = crate::files::delete_steps::delete_chunk(
+        let (gone, _, _) = crate::files::delete_steps::delete_chunk_alone(
             std::slice::from_ref(&a),
             &picked,
             how,
@@ -7653,7 +7613,7 @@ mod tests {
         FOLDERS_SYNCED.take();
         let mut errors = Vec::new();
         let how = (super::Removal::ForGood, None);
-        let (gone, _, _) = crate::files::delete_steps::delete_chunk(
+        let (gone, _, _) = crate::files::delete_steps::delete_chunk_alone(
             std::slice::from_ref(&a),
             &picked,
             how,
@@ -7699,7 +7659,7 @@ mod tests {
         let mut errors = Vec::new();
         let how = (super::Removal::ForGood, Some(&mut log));
         let (gone, _, _) =
-            crate::files::delete_steps::delete_chunk(&all, &picked, how, &mut errors);
+            crate::files::delete_steps::delete_chunk_alone(&all, &picked, how, &mut errors);
         assert_eq!(gone, all, "{errors:?}");
         // The steps of the chunk, and a.png's and b.png's sidecars, as c.png has none.
         assert_eq!(
@@ -7739,7 +7699,7 @@ mod tests {
         log.note(std::slice::from_ref(&b));
         LOG_FILES_SYNCED.take();
         let how = (super::Removal::ForGood, Some(&mut log));
-        let went = crate::files::delete_steps::delete_chunk(
+        let went = crate::files::delete_steps::delete_chunk_alone(
             std::slice::from_ref(&b),
             &picked,
             how,
@@ -7755,7 +7715,7 @@ mod tests {
         lock_even_if_poisoned(&BREAKING_FILES).push(side.clone());
         let how = (super::Removal::ForGood, Some(&mut log));
         let cut = catch_panic(|| {
-            crate::files::delete_steps::delete_chunk(
+            crate::files::delete_steps::delete_chunk_alone(
                 std::slice::from_ref(&a),
                 &picked,
                 how,
@@ -8260,7 +8220,7 @@ mod tests {
         let share = crate::support::test_support::SimulatedShare::over(&dir);
         share.cannot_rename_in_one_step();
         share.unlink_fails(&p("c.nef.xmp"), libc::EPERM);
-        let (went, _, _) = crate::files::delete_steps::delete_chunk(
+        let (went, _, _) = crate::files::delete_steps::delete_chunk_alone(
             &paths,
             &picked,
             (super::Removal::ForGood, None),
@@ -8330,7 +8290,7 @@ mod tests {
         let mut errors = Vec::new();
         let share = crate::support::test_support::SimulatedShare::over(&dir);
         share.loses_answers_from(&from.join("a.jpg"), libc::EIO);
-        let (went, _, _) = crate::files::delete_steps::delete_chunk(
+        let (went, _, _) = crate::files::delete_steps::delete_chunk_alone(
             &paths,
             &picked,
             (super::Removal::ForGood, None),

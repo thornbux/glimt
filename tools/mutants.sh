@@ -3,7 +3,8 @@
 # turns among the checks), for the code that decides what happens to the user's files:
 #
 #   tools/mutants.sh [FILE…]   the mutants of each file, by default job_decisions.rs,
-#                              transfer_plan.rs, the steps of file_io.rs and journal.rs
+#                              transfer_plan.rs, delete_plan.rs, the steps of file_io.rs and
+#                              journal.rs
 #
 # cargo-mutants changes one thing in the code at a time (a condition turned round, a function
 # that returns a default) and runs the tests. A mutant the tests do not catch is code no test
@@ -29,7 +30,7 @@ set -u
 cd "$(dirname "$0")/.." || exit 2
 version=27.1.0
 [ $# -gt 0 ] || set -- src/files/job_decisions.rs src/files/transfer_plan.rs \
-    src/files/file_io.rs src/files/journal.rs
+    src/files/delete_plan.rs src/files/file_io.rs src/files/journal.rs
 
 # The steps of file_io and the judgements of their failures, the one part of its 650 mutants
 # that decides about the user's files.
@@ -78,6 +79,7 @@ mutate() {
     src/files/job_decisions.rs) near=(files::job_decisions files::journal files::file_ops) ;;
     src/files/transfer_plan.rs) near=(files::transfer_plan files::transfer_steps files::file_ops) ;;
     src/files/transfer_steps.rs) near=(files::transfer_steps files::file_ops files::journal) ;;
+    src/files/delete_plan.rs) near=(files::delete_plan files::file_ops files::journal) ;;
     src/files/file_io.rs) near=(files::) only=(--re "$file_io_steps") ;;
     src/files/journal.rs) near=(files::journal) only=(--re "$journal_deciders") ;;
     esac
