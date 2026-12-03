@@ -160,6 +160,20 @@ Run `tools/release-tests/run.sh` on the release branch, on the very commit that 
 A change after the run means a new run. A release on the same day as the last one gets the
 whole suite too, never a patch release on trust.
 
+**The limits a release is held to.** The rule is 1.5 times the last release, and 1.5 times a
+fixed reference, Glimt 0.110.0 (`reference` in `tools/release-tests/run.sh`), so that
+slowdowns that each stay within 1.5 times the release before cannot add up past it: the
+release tests fail when, in a folder of 500,000 files, the first image takes more than 1.5
+times the last release's time or the reference's, or RssAnon is more than 1.5 times the last
+release's or the reference's, or when sorting 3,000 JPEGs by EXIF date takes more than 1.5
+times the last release's time or the reference's. Each is the best of two runs of each
+version, with a slack of 100 ms or 20 MB (`within` in `tests.sh`),
+and every version runs on the same machine in the same run. They also fail when the median
+frame takes more than 10 ms of the window thread's processor time with all 500,000 files
+selected. The maintainer sets these numbers, and an agent does not change them. The other
+timings and memory figures in the release tests (`note` lines) are only printed, to compare:
+they stop nothing.
+
 The run builds the branch, the last release and the fixed reference (Glimt 0.110.0, `reference`
 in `run.sh`) with every feature in Docker (`rust:1`), and runs `tools/release-tests/tests.sh`
 there. The last release and the reference are built once and kept by their commits in the volume

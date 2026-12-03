@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Checks that a rewrite of the rules lost no name: every identifier in backticks and every
 # `source_rules::` name of AGENTS.md at REV_OLD appears in at least one of the rules' files at
-# REV_NEW (AGENTS.md, a nested AGENTS.md under src/, and the Markdown files under docs/).
+# REV_NEW (AGENTS.md, a nested AGENTS.md in any folder, and the Markdown files under docs/).
 # It prints each name that is missing, with its line in the old AGENTS.md, and exits 1 when
 # one is. It reads both revisions from git and never changes the checkout.
 #
@@ -19,7 +19,7 @@ trap 'rm -rf "$work"' EXIT
 
 git show "$old_rev:AGENTS.md" >"$work/old.md"
 git ls-tree -r --name-only "$new_rev" |
-    grep -E '^(AGENTS\.md|src/.*/AGENTS\.md|docs/.*\.md)$' >"$work/files"
+    grep -E '^((.*/)?AGENTS\.md|docs/.*\.md)$' >"$work/files"
 while read -r file; do
     git show "$new_rev:$file" >>"$work/new.md"
     printf '\n' >>"$work/new.md"
