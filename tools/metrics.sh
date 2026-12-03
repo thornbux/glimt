@@ -17,13 +17,18 @@ repo=$(git rev-parse --show-toplevel)
 if [ $# -eq 0 ]; then
     set -- "$(git -C "$repo" describe --tags --abbrev=0 --match "v*")" HEAD
 fi
+rules_files='^(.*/)?AGENTS\.md$|^docs/(CODE_STYLE|ARCHITECTURE|FROZEN|RELEASING)\.md$|^docs/adr/[^/]*\.md$'
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 for tag in "$@"; do
     git -C "$repo" rev-parse --verify --quiet "$tag^{commit}" >/dev/null ||
         { echo "metrics.sh: no such commit: $tag" >&2; exit 1; }
     mkdir -p "$work/$tag"
-    git -C "$repo" archive "$tag" AGENTS.md src | tar -x -C "$work/$tag"
+    # The rules are every AGENTS.md and the rules documents in docs/, whichever the tag has, so
+    # that rules moved out of AGENTS.md are still counted.
+    git -C "$repo" ls-tree -r --name-only "$tag" |
+        grep -E "$rules_files" >"$work/$tag/.rules" || true
+    git -C "$repo" archive "$tag" src $(cat "$work/$tag/.rules") | tar -x -C "$work/$tag"
 done
 
 python3 -I - "$repo" "$work" "$@" <<'PYTHON'
@@ -96,6 +101,12 @@ def measure(tag):
     agents = read_lines(os.path.join(root, 'AGENTS.md'))
     with open(os.path.join(root, 'AGENTS.md'), errors='replace') as f:
         agents_words = len(f.read().split())
+    rules_lines = rules_words = 0
+    for name in read_lines(os.path.join(root, '.rules')):
+        with open(os.path.join(root, name), errors='replace') as f:
+            text = f.read()
+        rules_lines += len(text.splitlines())
+        rules_words += len(text.split())
     rules = files.get('src/support/source_rules.rs', [])
     table = None
     raw_call_rows = 0
@@ -123,7 +134,11 @@ def measure(tag):
         'production': production,
         'tests': total - production,
         'rows': [
-            # `wc -l` and `wc -w` of AGENTS.md.
+            # `wc -l` and `wc -w` of every AGENTS.md and of docs/CODE_STYLE.md, ARCHITECTURE.md,
+            # FROZEN.md, RELEASING.md and docs/adr/*.md together, of those the tag has.
+            ('Rules lines (every AGENTS.md and the rules in docs/)', rules_lines),
+            ('Rules words (every AGENTS.md and the rules in docs/)', rules_words),
+            # `wc -l` and `wc -w` of the root AGENTS.md alone.
             ('AGENTS.md lines', len(agents)),
             ('AGENTS.md words', agents_words),
             # Every line of the file, and every line that is `#[test]` after its indent.
