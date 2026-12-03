@@ -29,6 +29,7 @@ use crate::files::job_decisions::{
 use crate::files::job_log::{
     AtStart, CannotTell, Direction, JobLog, JobLogPath, JobsFolder, Record, Sure,
 };
+use crate::files::rename_plan::{middle_of_swap, names_of_each_file, pairs};
 use crate::images::save::same_file;
 use crate::support::format::escaped_name;
 use std::collections::{HashMap, HashSet};
@@ -2343,20 +2344,6 @@ fn marks_records(moves: &[(PathBuf, PathBuf)], at_old_names: &MarksAtOldNames) -
         .collect()
 }
 
-/// Returns the number of the step of `moves` that puts the last file of a swap under its hidden
-/// name: the last of the first half, when each step of the second half takes its file from the
-/// name that the step half a plan before gave it (`file_ops::steps_of_the_renames`). Returns
-/// `None` for renames that are no swap, where no new name is an old name of the renames, so no
-/// step takes a file from another's new name.
-fn middle_of_swap(moves: &[(PathBuf, PathBuf)]) -> Option<usize> {
-    let half = moves.len() / 2;
-    let (first, second) = moves.split_at(half);
-    let is_swap = half > 0
-        && first.len() == second.len()
-        && (first.iter().zip(second)).all(|((_, hidden), (from, _))| hidden == from);
-    is_swap.then(|| half - 1)
-}
-
 /// Returns the `step` records of the renames `moves`, each with the fingerprint at its place
 /// in `known`, and with none where `known` has none.
 fn rename_steps(moves: &[(PathBuf, PathBuf)], known: &[Option<FileFingerprint>]) -> Vec<Record> {
@@ -2528,20 +2515,6 @@ pub fn read_marks_at_new_names(plan: &Path) -> MarksAtNewNames {
             } => Some((moves.get(*number)?.1.clone(), (*bits, *stars))),
             _ => None,
         })
-        .collect()
-}
-
-/// Returns the pairs by which the marks of photos whose renames were undone go back, as (new
-/// name, old name): only those whose new name the window knew the marks of when the job began
-/// (`MarksAtNewNames`), as only there a mark set during the job can be told from an old one.
-/// `renamed` are the photos as (old name, new name).
-pub fn marks_put_back(
-    renamed: &[(PathBuf, PathBuf)],
-    marks_at_new_names: &MarksAtNewNames,
-) -> Vec<(PathBuf, PathBuf)> {
-    (renamed.iter())
-        .filter(|(_, to)| marks_at_new_names.contains_key(to))
-        .map(|(from, to)| (to.clone(), from.clone()))
         .collect()
 }
 
@@ -2750,46 +2723,6 @@ fn repair_step(a: &Path, b: &Path) -> Option<bool> {
             Err(_) => Some(false),
         },
     }
-}
-
-/// The files a plan's `moves` take from their old names to their new ones, as (from, to). The
-/// hidden steps of a swap (a → .t0, b → a, .t0 → b) are followed to their ends, so marks and
-/// collections can follow the files as after a finished Rename Many.
-pub fn pairs(moves: &[(PathBuf, PathBuf)]) -> Vec<(PathBuf, PathBuf)> {
-    (names_of_each_file(moves).into_iter())
-        .filter_map(|names| Some((names.first()?.to_path_buf(), names.last()?.to_path_buf())))
-        .collect()
-}
-
-/// Each file of a plan's `moves`, as the names that the steps give it in turn, from its first to
-/// its last, a swap's hidden name among them.
-fn names_of_each_file(moves: &[(PathBuf, PathBuf)]) -> Vec<Vec<&Path>> {
-    // A file's own name is never the hidden name an earlier step gave another file. Its chain
-    // runs forward through the later steps only, because a swap's steps lead round in a ring.
-    // Both are looked up in maps, so a swap of 100,000 files is followed in one pass.
-    let mut first_to: HashMap<&Path, usize> = HashMap::new();
-    let mut steps_from: HashMap<&Path, Vec<usize>> = HashMap::new();
-    for (k, (a, b)) in moves.iter().enumerate() {
-        first_to.entry(b).or_insert(k);
-        steps_from.entry(a).or_default().push(k);
-    }
-    let starts = (moves.iter().enumerate())
-        .filter(|(k, (a, _))| first_to.get(a.as_path()).is_none_or(|first| first >= k));
-    starts
-        .map(|(k, (a, b))| {
-            let (mut at, mut names): (usize, Vec<&Path>) = (k, vec![a, b]);
-            // The first step after `at` that takes the file on from `end`.
-            let next = |at: usize, end: &Path| {
-                let ks = steps_from.get(end)?;
-                ks.get(ks.partition_point(|&n| n <= at)).copied()
-            };
-            while let Some(n) = names.last().and_then(|end| next(at, end)) {
-                at = n;
-                names.push(&moves[n].1);
-            }
-            names
-        })
-        .collect()
 }
 
 /// Gives each photo of a plan's `moves` that had no sidecar of Glimt's when the renames were
@@ -4479,24 +4412,6 @@ mod tests {
         std::fs::remove_dir_all(dir).unwrap();
     }
 
-    /// The plan finds the middle of a swap from its renames alone, so that it is counted with the
-    /// disk synced, and finds none in renames that are no swap.
-    #[test]
-    fn the_plan_finds_the_middle_of_a_swap_by_its_renames() {
-        let p = |s: &str| std::path::PathBuf::from(s);
-        let swap = [
-            (p("/d/a"), p("/d/.t0")),
-            (p("/d/b"), p("/d/.t1")),
-            (p("/d/.t0"), p("/d/b")),
-            (p("/d/.t1"), p("/d/a")),
-        ];
-        assert_eq!(super::middle_of_swap(&swap), Some(1));
-        let plain = [(p("/d/a"), p("/d/A")), (p("/d/b"), p("/d/B"))];
-        assert_eq!(super::middle_of_swap(&plain), None);
-        assert_eq!(super::middle_of_swap(&plain[..1]), None);
-        assert_eq!(super::middle_of_swap(&[]), None);
-    }
-
     /// The middle of a swap whose count cannot be written (a full state disk) is not taken as
     /// counted, so that the caller undoes the swap. Before, the failure was dropped, and a kill
     /// just after the swap left a plan that the next start read as a swap not begun, whose
@@ -4525,38 +4440,6 @@ mod tests {
         let left = super::cut_short_plans(&dir);
         assert_eq!((left.len(), left[0].2), (1, Some(1)));
         std::fs::remove_dir_all(dir).unwrap();
-    }
-
-    /// A swap's steps are followed to their ends. a goes to b and b to a, and a plain rename is
-    /// itself.
-    #[test]
-    fn pairs_follow_the_steps() {
-        let p = |n: &str| std::path::PathBuf::from(n);
-        let moves = vec![
-            (p("a"), p(".t0")),
-            (p("b"), p(".t1")),
-            (p(".t0"), p("b")),
-            (p(".t1"), p("a")),
-        ];
-        assert_eq!(
-            super::pairs(&moves),
-            vec![(p("a"), p("b")), (p("b"), p("a"))]
-        );
-        assert_eq!(super::pairs(&[(p("c"), p("d"))]), vec![(p("c"), p("d"))]);
-        // A swap of 40,000 files is followed in a moment, not in minutes.
-        let n = 20_000;
-        let mut moves = Vec::new();
-        for k in 0..n {
-            moves.push((p(&format!("a{k}")), p(&format!(".t{k}"))));
-            moves.push((p(&format!("b{k}")), p(&format!("a{k}"))));
-        }
-        moves.extend((0..n).map(|k| (p(&format!(".t{k}")), p(&format!("b{k}")))));
-        let start = std::time::Instant::now();
-        let pairs = super::pairs(&moves);
-        assert!(start.elapsed() < std::time::Duration::from_secs(5));
-        assert_eq!(pairs.len(), 2 * n);
-        assert_eq!(pairs[0], (p("a0"), p("b0")));
-        assert_eq!(pairs[1], (p("b0"), p("a0")));
     }
 
     /// A step whose old name cannot be looked at counts as left, not as gone, so the plan is

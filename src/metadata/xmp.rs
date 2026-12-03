@@ -328,6 +328,12 @@ impl FoundSidecar {
     pub(crate) fn into_path(self) -> PathBuf {
         self.0
     }
+
+    /// The sidecar at `path` in a test, which plans renames of names it made up.
+    #[cfg(test)]
+    pub(crate) fn in_a_test(path: PathBuf) -> FoundSidecar {
+        FoundSidecar(path)
+    }
 }
 
 /// A sidecar found is compared with a path in the tests.

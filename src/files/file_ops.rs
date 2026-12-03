@@ -2337,7 +2337,7 @@ impl crate::App {
         // at its new name while the job ran.
         #[cfg(feature = "marks")]
         if failed && names_known {
-            let back = journal::marks_put_back(&renamed, &job.marks_at_new_names);
+            let back = crate::files::rename_plan::marks_put_back(&renamed, &job.marks_at_new_names);
             self.marks.follow_renames(
                 back,
                 MovesKnownFrom::ARecord,
@@ -4416,7 +4416,7 @@ mod tests {
             std::fs::write(f, "raw").unwrap();
         }
         let mut names = crate::metadata::xmp::AdobeNames::default();
-        crate::files::rename_steps::with_their_sidecars(&from, &to, &mut names);
+        let plan = crate::files::rename_steps::plan_the_renames(&from, &to, &mut names).unwrap();
         let done: Vec<(PathBuf, PathBuf)> = from.iter().cloned().zip(to.clone()).collect();
         for (f, t) in &done {
             std::fs::rename(f, t).unwrap();
@@ -4424,9 +4424,8 @@ mod tests {
         }
         FOLDERS_LISTED.with(|listed| listed.set(0));
         let left = crate::files::rename_steps::undo_photo_by_photo(
-            &done,
-            &|k| k,
-            &|_| true,
+            &plan,
+            done.len(),
             &mut |_| Vec::new(),
             &mut names,
         );
@@ -11244,7 +11243,7 @@ mod tests {
                         &Default::default(),
                     );
                     if let Some(repaired) = repaired.filter(|repaired| repaired.left == 0) {
-                        followed.extend(super::journal::pairs(&moves));
+                        followed.extend(crate::files::rename_plan::pairs(&moves));
                         (repaired.finished.into_iter())
                             .for_each(super::journal::RenamesDone::remove_now);
                     }

@@ -3,8 +3,8 @@
 # turns among the checks), for the code that decides what happens to the user's files:
 #
 #   tools/mutants.sh [FILE…]   the mutants of each file, by default job_decisions.rs,
-#                              transfer_plan.rs, delete_plan.rs, the steps of file_io.rs and
-#                              journal.rs
+#                              transfer_plan.rs, delete_plan.rs, rename_plan.rs, the steps of
+#                              file_io.rs and journal.rs
 #
 # cargo-mutants changes one thing in the code at a time (a condition turned round, a function
 # that returns a default) and runs the tests. A mutant the tests do not catch is code no test
@@ -30,7 +30,7 @@ set -u
 cd "$(dirname "$0")/.." || exit 2
 version=27.1.0
 [ $# -gt 0 ] || set -- src/files/job_decisions.rs src/files/transfer_plan.rs \
-    src/files/delete_plan.rs src/files/file_io.rs src/files/journal.rs
+    src/files/delete_plan.rs src/files/rename_plan.rs src/files/file_io.rs src/files/journal.rs
 
 # The steps of file_io and the judgements of their failures, the one part of its 650 mutants
 # that decides about the user's files.
@@ -53,7 +53,7 @@ journal_deciders='(replace|in) (repair_cut_short|finished_plan|repaired|names_le
 'is_followed|files_of|done_by_names|renames_done_in|renames_done_found|read_at_start|'\
 'move_job_cut_short|folder_job_done|back_from_the_trash|records_without_steps|'\
 'put_right_a_delete|steps_left|is_named_anew|sidecars_back_from_hiding|give_back_from_hiding|'\
-'may_be_hidden|middle_of_swap|rename_records|marks_put_back|another_file_at|'\
+'may_be_hidden|rename_records|another_file_at|'\
 'unplanned_sidecars_follow_their_photos|unplanned_sidecar_follows|repair_step|finish_step|undo|'\
 'finish|do_steps|rename_step|names_held|jobs_cut_short_holding_their_names|can_be_looked_at|'\
 'name_seen|look_at_folder|key_now|halves|marks_when_begun|entries_followed|parse_known_line|'\
@@ -80,6 +80,7 @@ mutate() {
     src/files/transfer_plan.rs) near=(files::transfer_plan files::transfer_steps files::file_ops) ;;
     src/files/transfer_steps.rs) near=(files::transfer_steps files::file_ops files::journal) ;;
     src/files/delete_plan.rs) near=(files::delete_plan files::file_ops files::journal) ;;
+    src/files/rename_plan.rs) near=(files::rename_plan files::journal files::file_ops) ;;
     src/files/file_io.rs) near=(files::) only=(--re "$file_io_steps") ;;
     src/files/journal.rs) near=(files::journal) only=(--re "$journal_deciders") ;;
     esac

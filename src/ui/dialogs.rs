@@ -9,6 +9,7 @@ use crate::files::file_io::{FileFingerprint, PickedFiles, Transfer, fingerprint,
 use crate::files::file_ops::{
     FilesMoved, NOT_ON_FAT, Names, OperationReport, Removal, fat_file_system_type,
 };
+use crate::files::rename_plan;
 use crate::model::list::FileId;
 use crate::model::listing::pattern_name;
 use crate::support::format::{ShownText, count, escaped_file_name, escaped_name};
@@ -1084,7 +1085,7 @@ impl crate::App {
         // The marks that a Finish's follow starts from, which its plan keeps for a start that
         // follows it again after a kill (`journal::repair_cut_short`).
         let old_names: Vec<PathBuf> = (plans.iter())
-            .flat_map(|(_, moves, _)| journal::pairs(moves).into_iter().map(|(from, _)| from))
+            .flat_map(|(_, moves, _)| rename_plan::pairs(moves).into_iter().map(|(from, _)| from))
             .collect();
         let marks_now = self.marks_at_old_names(&old_names);
         let (report_tx, kept) = (
@@ -1416,10 +1417,11 @@ fn put_cut_short_right(
         // goes back with its photo.
         match (undo, l, repaired.finished) {
             (false, 0, Some(finished)) => renames_done.push(finished),
-            (false, 0, None) => moved.extend(journal::pairs(&moves)),
-            (true, 0, _) => {
-                marks_put_back.extend(journal::marks_put_back(&journal::pairs(&moves), &known))
-            }
+            (false, 0, None) => moved.extend(rename_plan::pairs(&moves)),
+            (true, 0, _) => marks_put_back.extend(rename_plan::marks_put_back(
+                &rename_plan::pairs(&moves),
+                &known,
+            )),
             _ => {}
         }
         Extend::extend(&mut marks_at_new_names, known);

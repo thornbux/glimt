@@ -9,6 +9,10 @@ use crate::files::file_ops::{
     Job, Moved, NamesAfterAFailure, RenameFailed, RenameOutcome, ReportedUndo, Undo, UndoOnTheWay,
     UndoTaken, name_in_the_way, with_fingerprint,
 };
+use crate::files::rename_plan::{
+    AfterAFailure, PhotoToRename, RenamePlan, StepEnded, after_a_failure,
+};
+use crate::files::transfer_plan::StepFailed;
 use crate::support::format::{ShownText, escaped_file_name, escaped_name};
 use crate::support::lang::tr;
 use crate::{files::journal, metadata::xmp, tf};
@@ -114,35 +118,21 @@ pub(super) fn rename_files_planned_in(
     picked: &PickedFingerprints,
     marks: &journal::MarksWhenBegun,
 ) -> Result<Option<journal::RenamesDone>, RenameFailed> {
-    // Sidecars go with their files, through the same steps. The folders read for Adobe's
-    // sidecars here are not read again by an undo.
+    // The folders read for Adobe's sidecars here are not read again by an undo.
     let mut names = xmp::AdobeNames::default();
-    let (from, to, photo, staying) = with_their_sidecars(&photos_from, &photos_to, &mut names);
-    let (moves, swap) = steps_of_the_renames(&from, &to, &staying)?;
+    let plan = plan_the_renames(&photos_from, &photos_to, &mut names)?;
     // The plan is on disk while the renames run, so a crash halfway is put right at the next
     // start. Without it, nothing is renamed (`start_journal`).
-    let plan = match plans {
-        Some(dir) => journal::start_journal_with_marks(&dir, moves, marks),
+    let journal = match plans {
+        Some(dir) => journal::start_journal_with_marks(&dir, plan.moves().to_vec(), marks),
         None => Err(std::io::ErrorKind::NotFound.into()),
     };
-    let mut plan = plan.map_err(|e| {
+    let mut journal = journal.map_err(|e| {
         tf!(
             "Could not save the plan of the renames ({e}), so nothing was renamed",
             e
         )
     })?;
-    // The photo whose name or sidecar step `k` renames. A swap's two halves each go through
-    // every entry.
-    let photo_of_step = |k: usize| photo[k % from.len()];
-    let had_sidecar: HashSet<usize> = (from.iter().zip(&photo))
-        .filter(|&(f, &p)| *f == xmp::sidecar(&photos_from[p]))
-        .map(|(_, &p)| p)
-        .collect();
-    // Whether step `k` renames a photo itself, not a sidecar, and one that had no sidecar.
-    let is_bare_photo_step = |k: usize| {
-        let j = k % from.len();
-        (j == 0 || photo[j - 1] != photo[j]) && !had_sidecar.contains(&photo[j])
-    };
     let mut folders = xmp::FolderIds::new();
     let mut lock_photo =
         |p: usize| xmp::lock_sidecars_among([&photos_from[p], &photos_to[p]], &mut folders);
@@ -150,92 +140,96 @@ pub(super) fn rename_files_planned_in(
     for k in 0..plan.moves().len() {
         // On Stop, the names done so far go back, by the same steps a failure takes.
         let stopped = job.is_stopped();
-        let p = photo_of_step(k);
+        let p = plan.photo_of_step(k);
         let mut checked = Ok(());
-        if k == 0 || photo_of_step(k - 1) != p {
+        if plan.is_first_step_of_photo(k) {
             // The locks of the photo before go first, as both may hold one lock.
             locks.clear();
             locks = lock_photo(p);
-            // The second half of a swap takes a photo from its hidden name, which is ours.
-            if !swap || k < from.len() {
-                checked = still_as_planned(&photos_from[p], had_sidecar.contains(&p), picked);
+            if plan.checks_the_photo(k) {
+                checked = still_as_planned(&photos_from[p], plan.had_sidecar(p), picked);
             }
         }
-        let refused = checked.is_err();
         let step = match (stopped, checked) {
-            (true, _) => Err(std::io::Error::other(tr("stopped"))),
-            (false, Err(e)) => Err(e),
-            (false, Ok(())) => (plan.rename_step(k))
-                .map(|renamed| renamed.stands_alone(StandsAlone::SyncedByItsCaller))
-                .map_err(std::io::Error::from),
+            (true, _) => Err((StepEnded::Stopped, std::io::Error::other(tr("stopped")))),
+            (false, Err(e)) => Err((StepEnded::Refused, e)),
+            (false, Ok(())) => do_a_step(&mut journal, k),
         };
-        // A step is counted in the plan once done. When the middle of a swap cannot be
-        // counted, because its names did not reach the disk, it is undone with the rest.
-        let step = step
-            .map_err(|e| (e, k))
-            .and_then(|()| (plan.count_rename_done()).map_err(|e| (e, k + 1)));
-        if let Err((e, done)) = step {
-            // Named by the file and its new name, not a temporary one.
-            let j = k % from.len();
-            let name = |p: &PathBuf| escaped_file_name(p);
-            // A step whose answer was lost (a share's EIO or timeout) may have been done.
-            // Nothing is undone then, because an undo counts on knowing which steps were done.
-            // The plan stays as it is, and the next start finds the step by the names, once the
-            // share's cache has expired. Any other failure did nothing, and is undone at once.
-            let may_be_done = !stopped
-                && !refused
-                && done == k
-                && crate::files::file_io::may_have_been_done(&e, &plan.moves()[k].0);
+        if let Err((ended, e)) = step {
             // Otherwise the renames are undone so that no file is left under a hidden
             // temporary name, by the same steps the next start would take.
             locks.clear();
-            let stuck = match may_be_done {
-                true => 1,
-                false => undo_photo_by_photo(
-                    &plan.moves()[..done],
-                    &photo_of_step,
-                    &is_bare_photo_step,
-                    &mut lock_photo,
-                    &mut names,
-                ),
+            let stuck = match after_a_failure(k, ended) {
+                AfterAFailure::KeepForTheNextStart => 1,
+                AfterAFailure::PutBack(done) => {
+                    undo_photo_by_photo(&plan, done, &mut lock_photo, &mut names)
+                }
             };
-            let (f, t) = (name(&from[j]), name(&to[j]));
+            // Named by the file and its new name, not a temporary one.
+            let (f, t) = plan.names_of_step(k);
+            let (f, t) = (escaped_file_name(f), escaped_file_name(t));
             // When not all were put back (a share that stopped answering, say), the plan stays,
             // and the next start offers to put the files right.
             if stuck > 0 {
-                return Err(names_left_for_the_next_start(plan, (&f, &t), &e));
+                return Err(names_left_for_the_next_start(journal, (&f, &t), &e));
             }
             return Err(RenameFailed {
                 text: tf!("Could not rename {f} to {t}: {e}; nothing renamed", f, t, e),
-                names: NamesAfterAFailure::all_put_back(stopped),
+                names: NamesAfterAFailure::all_put_back(ended == StepEnded::Stopped),
             });
         }
-        // A file is counted when it lands under its name. That is the later half of a swap's
-        // steps, and the sidecars do not count.
-        let landed = if swap {
-            k.checked_sub(plan.moves().len() / 2)
-        } else {
-            Some(k)
-        };
-        if landed.is_some_and(|e| e == 0 || photo[e - 1] != photo[e]) {
+        if plan.lands_a_photo(k) {
             job.count_done(1);
         }
     }
     drop(locks);
     // The plan stays until the window has followed the new names with the marks and
     // collections, so that a kill before their writes leaves it for the next start.
-    Ok(plan.into_renames_done())
+    Ok(journal.into_renames_done())
 }
 
-/// Returns the steps that rename `from` to `to`, and whether they swap names, which they then
-/// do through temporary names, first all to those names and then from them. `staying` are the
-/// sidecars that keep their names, which are still the renames' own. Returns the failure when a
-/// new name is another file's.
-fn steps_of_the_renames(
+/// Does step `k` of the plan `journal` and counts it there. Returns how it ended when it failed
+/// or was not counted, with the error. A step whose answer was lost (a share's EIO or timeout)
+/// may have been done, which the error says (`may_have_been_done`). When the middle of a swap
+/// cannot be counted, because its names did not reach the disk, the step counts as done but not
+/// counted, and it is undone with the rest.
+fn do_a_step(journal: &mut journal::Journal, k: usize) -> Result<(), (StepEnded, std::io::Error)> {
+    match journal.rename_step(k) {
+        Ok(renamed) => {
+            renamed.stands_alone(StandsAlone::SyncedByItsCaller);
+            (journal.count_rename_done()).map_err(|e| (StepEnded::NotCounted, e))
+        }
+        Err(e) => {
+            let e = std::io::Error::from(e);
+            let done = crate::files::file_io::may_have_been_done(&e, &journal.moves()[k].0);
+            Err((StepEnded::Failed(StepFailed::judged(done)), e))
+        }
+    }
+}
+
+/// Plans the renames of the photos `from` to `to` with their sidecars
+/// (`with_their_sidecars`), through hidden names when a new name is an old one
+/// (`is_a_swap`). `names` keeps the folders read for Adobe's sidecars. Returns the failure when
+/// a new name is another file's.
+pub(super) fn plan_the_renames(
     from: &[PathBuf],
     to: &[PathBuf],
-    staying: &[PathBuf],
-) -> Result<(Vec<(PathBuf, PathBuf)>, bool), RenameFailed> {
+    names: &mut xmp::AdobeNames,
+) -> Result<RenamePlan, RenameFailed> {
+    // The temporary name is next to the file, because in a collection the files are in
+    // different folders. It has this Glimt's name, because Flatpak windows can share a process
+    // ID.
+    let tag = crate::files::file_io::instance_tag();
+    let hidden_name =
+        |f: &Path, k: usize| f.with_file_name(format!("{}{tag}-{k}", journal::HIDDEN_NAME));
+    RenamePlan::new(with_their_sidecars(from, to, names), is_a_swap, hidden_name)
+}
+
+/// Returns whether the renames of the files `from` to `to` swap names, which they then do
+/// through temporary names, first all to those names and then from them. `staying` are the
+/// sidecars that keep their names, which are still the renames' own. Returns the failure when a
+/// new name is another file's.
+fn is_a_swap(from: &[PathBuf], to: &[PathBuf], staying: &[PathBuf]) -> Result<bool, RenameFailed> {
     let sources: HashSet<&PathBuf> = from.iter().chain(staying).collect();
     let mut names = xmp::AdobeNames::arriving(to.iter().cloned());
     let mut in_the_way = to
@@ -246,50 +240,25 @@ fn steps_of_the_renames(
     if case_only {
         ours_but_case(from, in_the_way, names_in)?;
     }
-    let swap = case_only || to.iter().any(|t| sources.contains(t));
-    // The temporary name is next to the file, because in a collection the files are in
-    // different folders.
-    let tmp = |f: &Path, k: usize| {
-        // It has this Glimt's name, because Flatpak windows can share a process ID.
-        f.with_file_name(format!(
-            "{}{}-{k}",
-            journal::HIDDEN_NAME,
-            crate::files::file_io::instance_tag()
-        ))
-    };
-    let mut moves: Vec<(PathBuf, PathBuf)> = Vec::new();
-    if swap {
-        moves.extend(from.iter().enumerate().map(|(k, f)| (f.clone(), tmp(f, k))));
-        moves.extend(to.iter().enumerate().map(|(k, t)| (tmp(t, k), t.clone())));
-    } else {
-        moves.extend(from.iter().cloned().zip(to.iter().cloned()));
-    }
-    Ok((moves, swap))
+    Ok(case_only || to.iter().any(|t| sources.contains(t)))
 }
 
-/// Returns the renames of the photos `from` to `to` with those of their sidecars
-/// (`xmp::sidecars_moving_with`), each photo's sidecars right after it, as (from, to, and the
-/// number of the photo of each). Returns too the Adobe sidecars that keep their names, as only
-/// the case of the photo's extension changes (IMG_1.cr2). Their names are still the rename's
-/// own. `names` keeps the folders read for Adobe's sidecars.
-pub(super) fn with_their_sidecars(
+/// Returns the photos `from` to be renamed to `to`, each with the sidecars that move with it
+/// (`xmp::sidecars_moving_with`), among them the Adobe sidecars that keep their names, as only
+/// the case of the photo's extension changes (IMG_1.cr2). `names` keeps the folders read for
+/// Adobe's sidecars.
+fn with_their_sidecars(
     from: &[PathBuf],
     to: &[PathBuf],
     names: &mut xmp::AdobeNames,
-) -> (Vec<PathBuf>, Vec<PathBuf>, Vec<usize>, Vec<PathBuf>) {
-    let (mut froms, mut tos, mut photo, mut staying) = (vec![], vec![], vec![], vec![]);
-    for (p, (f, t)) in from.iter().zip(to).enumerate() {
-        let sides = xmp::sidecars_moving_with(f, t, &HashSet::new(), names);
-        let sides = sides.into_iter().map(|(side, to)| (side.into_path(), to));
-        let (stay, go): (Vec<_>, Vec<_>) = sides.partition(|(f, t)| f == t);
-        staying.extend(stay.into_iter().map(|(side, _)| side));
-        for (f, t) in [(f.clone(), t.clone())].into_iter().chain(go) {
-            froms.push(f);
-            tos.push(t);
-            photo.push(p);
-        }
-    }
-    (froms, tos, photo, staying)
+) -> Vec<PhotoToRename> {
+    (from.iter().zip(to))
+        .map(|(f, t)| PhotoToRename {
+            from: f.clone(),
+            to: t.clone(),
+            sidecars: xmp::sidecars_moving_with(f, t, &HashSet::new(), names),
+        })
+        .collect()
 }
 
 /// Checks the photo at `photo`, under its sidecar's lock right before Rename Many renames it,
@@ -308,32 +277,26 @@ fn still_as_planned(
     }
 }
 
-/// Undoes the steps `done` of Rename Many, last first, as `journal::undo` does, with each
-/// photo's steps under the sidecar locks that `lock_photo` takes for it, as they were done.
-/// `photo_of_step` gives the photo of each step, and `is_bare_photo_step` whether a step renames
-/// a photo that had no sidecar when the renames were planned. Under the locks, each photo is
-/// checked again, as `still_as_planned` checks it on the way there: a sidecar that another
-/// window wrote at its new name after its locks were let go goes back with it. `names` holds the
-/// folders that the renames read for Adobe's sidecars, so that no folder is read again for each
-/// photo. Returns how many steps could not be undone.
+/// Undoes the first `done` steps of the renames `plan`, last first, as `journal::undo` does,
+/// with each photo's steps under the sidecar locks that `lock_photo` takes for it, as they were
+/// done (`RenamePlan::photos_to_put_back`). Under the locks, each photo is checked again, as
+/// `still_as_planned` checks it on the way there: a sidecar that another window wrote at its new
+/// name after its locks were let go goes back with it. `names` holds the folders that the
+/// renames read for Adobe's sidecars, so that no folder is read again for each photo. Returns
+/// how many steps could not be undone.
 pub(super) fn undo_photo_by_photo(
-    done: &[(PathBuf, PathBuf)],
-    photo_of_step: &dyn Fn(usize) -> usize,
-    is_bare_photo_step: &dyn Fn(usize) -> bool,
+    plan: &RenamePlan,
+    done: usize,
     lock_photo: &mut dyn FnMut(usize) -> Vec<xmp::SidecarLock>,
     names: &mut xmp::AdobeNames,
 ) -> usize {
-    let (mut end, mut left) = (done.len(), 0);
-    while end > 0 {
-        let p = photo_of_step(end - 1);
-        let mut start = end - 1;
-        while start > 0 && photo_of_step(start - 1) == p {
-            start -= 1;
-        }
+    let moves = plan.moves();
+    let mut left = 0;
+    for (p, steps) in plan.photos_to_put_back(done) {
         let _locks = lock_photo(p);
-        let photo_steps: Vec<&(PathBuf, PathBuf)> = (start..end)
-            .filter(|&k| is_bare_photo_step(k))
-            .map(|k| &done[k])
+        let photo_steps: Vec<&(PathBuf, PathBuf)> = (steps.clone())
+            .filter(|&k| plan.is_bare_photo_step(k))
+            .map(|k| &moves[k])
             .collect();
         let sidecar_went_back = match (photo_steps.first(), photo_steps.last()) {
             (Some((before, _)), Some((_, now))) => {
@@ -345,10 +308,9 @@ pub(super) fn undo_photo_by_photo(
         // stays for the next start. Its repair moves the sidecar by the same rule, wherever this
         // left it, and tells a move that fails again.
         left += match sidecar_went_back {
-            true => journal::undo(&done[start..end], end - start).1,
-            false => end - start,
+            true => journal::undo(&moves[steps.clone()], steps.len()).1,
+            false => steps.len(),
         };
-        end = start;
     }
     left
 }
