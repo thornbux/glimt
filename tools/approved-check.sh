@@ -74,14 +74,21 @@ def table_rows(text):
     return rows
 
 def item_ends(lines, start):
-    """Returns the index of the last line of the item under the `#[cfg(test)]` at start."""
-    indent = lines[start][: len(lines[start]) - len(lines[start].lstrip())]
+    """Returns the index of the last line of the item under the `#[cfg(test)]` at start: the
+    first line after its attributes where every bracket opened since has closed and that ends in
+    `;` or `}`. Brackets are counted, not indents, as rustfmt splits a statement over deeper
+    lines. Strings, character literals and line comments are left out of the count."""
+    depth, began = 0, False
     for j in range(start + 1, len(lines)):
-        line = lines[j]
-        at_indent = line.startswith(indent) and not line[len(indent):][:1].isspace()
-        if at_indent and line.strip().startswith("#["):
+        code = re.sub(r'"(?:\\.|[^"\\])*"', '""', lines[j])
+        code = re.sub(r"'(?:\\.|[^'\\])'", "''", code)
+        code = code.split("//")[0].rstrip()
+        if not began and depth == 0 and code.strip().startswith("#["):
+            depth += code.count("[") - code.count("]")
             continue
-        if at_indent and line.rstrip().endswith((";", "}")):
+        began = began or depth == 0
+        depth += sum({"(": 1, "[": 1, "{": 1, ")": -1, "]": -1, "}": -1}.get(c, 0) for c in code)
+        if began and depth <= 0 and code.endswith((";", "}")):
             return j
     return len(lines) - 1
 
@@ -229,6 +236,9 @@ CASES = [
     ("allow on a test item", {"src/a.rs": A_RS.replace(
         "fn a() {}", "fn a() {}\n\n#[cfg(test)]\n#[allow(clippy::expect_used)]\nfn helper() {\n"
         "    #[allow(clippy::disallowed_methods)]\n    let x = 1;\n}")}, True),
+    ("allow after a statement rustfmt split, on a test item", {"src/a.rs": A_RS.replace(
+        "fn a() {}", "fn a() {}\n\nfn c() {\n    #[cfg(test)]\n    let x = [1]\n        .iter()\n"
+        "        .count();\n    #[allow(clippy::unwrap_used)]\n    let y = 2;\n}")}, False),
     ("allow in a test module", {"src/support/source_rules.rs":
                                 TABLE + "#[allow(clippy::disallowed_methods)]\nfn x() {}\n"}, True),
     ("renamed with its allows", {"src/a.rs": None, "src/renamed.rs": A_RS,
@@ -243,7 +253,10 @@ def self_test():
     failed = []
     ISOLATED = ["-c", "core.hooksPath=/dev/null", "-c", "commit.gpgsign=false",
                 "-c", "user.name=self-test", "-c", "user.email=self-test@invalid"]
-    ENVIRONMENT = dict(os.environ, GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1")
+    # A git hook that runs this sets GIT_DIR and the like, which would point the test's git
+    # at the user's repository.
+    ENVIRONMENT = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+    ENVIRONMENT.update(GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1")
     # The folder goes when the test ends, also when it fails.
     with tempfile.TemporaryDirectory() as folder:
         REPO = folder
