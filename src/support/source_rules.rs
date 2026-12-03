@@ -322,6 +322,10 @@ const RETIRED_IN_FILE: &[(&str, &str)] = &[
     ("files/journal.rs", "interrupted"),    // cut_short_plans
     ("files/journal.rs", "linked"),         // is_linked
     ("files/journal.rs", "settle"),         // repair_cut_short, run_background_until
+    ("files/rename_steps.rs", "Renamed"),   // RenameOutcome
+    ("files/rename_steps.rs", "begin"),     // start_journal
+    ("files/rename_steps.rs", "did"),       // count_done
+    ("files/rename_steps.rs", "taken"),     // name_in_the_way
     ("files/portal.rs", "DEST"),            // PORTAL_BUS_NAME
     ("files/portal.rs", "PATH"),            // PORTAL_OBJECT_PATH
     ("files/portal.rs", "within"),          // with_time_limit
@@ -5518,6 +5522,7 @@ fn one_rule_tells_the_folder_a_log_noted() {
         "files/job_decisions.rs",
         "files/file_ops.rs",
         "files/delete_steps.rs",
+        "files/rename_steps.rs",
     ];
     let wrong: Vec<String> = (rust_sources().iter())
         .filter(|(file, _)| files.contains(&file.as_str()))
@@ -5708,9 +5713,10 @@ fn finds_a_proof_taken_outside_the_end_of_a_job() {
 #[test]
 fn changes_on_the_disk_in_jobs_keep_their_errors() {
     // The files whose code runs the jobs that keep a log, and the steps those jobs take there.
-    const JOB_FILES: [&str; 8] = [
+    const JOB_FILES: [&str; 9] = [
         "files/file_ops.rs",
         "files/delete_steps.rs",
+        "files/rename_steps.rs",
         "files/transfer_steps.rs",
         "files/trash.rs",
         "images/save.rs",
