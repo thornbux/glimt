@@ -263,8 +263,12 @@ It asks the maintainer before it:
   a check's list of exceptions (`OUTSIDE`, a `source_rules` list, `#[allow(…)]`, a row of
   `ALLOWED_RAW_CALLS`, which every new `#[allow(clippy::disallowed_methods)]` needs). A new
   exception that the rules allow carries its reason, said again in the commit message, and
-  after the maintainer's yes the line `Approved-by: maintainer`, which CI asks for
-  (`tools/approved-check.sh`);
+  after the maintainer's yes the line `Approved-by: maintainer`. CI (`tools/approved-check.sh`)
+  asks for that line only on a commit that changes `clippy.toml` or `src/frozen-1.0.txt`, takes
+  a line out of `src/keys-1.0.txt`, adds a row to `ALLOWED_RAW_CALLS`, or adds an `#[allow(…)]`
+  or `#[expect(…)]` outside the tests. The other cases (`OUTSIDE`, the other `source_rules`
+  lists, a test limit raised, an assertion removed or loosened) are asked for all the same, but
+  CI does not check them;
 - adds a new `source_rules` check or widens one to a new rule (*Fix the root*: a type, a lint
   or module privacy comes first);
 - force-pushes, rewrites pushed history, or resets work it did not make;
