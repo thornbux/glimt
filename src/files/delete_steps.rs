@@ -10,11 +10,12 @@ use crate::files::file_io::{
     Checked, PendingSync, PickedFingerprints, Transfer, done_after_all, is_surely_gone,
     rename_never_over,
 };
-use crate::files::file_ops::{Job, PickedAs, Removal, broke_here};
+use crate::files::file_ops::{Job, PickedAs, Removal, broke_here, folder_log};
 use crate::files::transfer_plan::{Leaving, StepFailed};
 use crate::files::trash::{TrashMove, restore, trash_dirs};
 use crate::support::format::{ShownText, escaped_name};
 use crate::support::threads::catch_panic;
+use crate::viewer::view::Failure;
 use crate::{files::journal, metadata::xmp, tf};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -595,6 +596,47 @@ fn keep_aside_of_a_photo_gone_without_answer(
             ),
         );
     }
+}
+
+/// Moves the folder `dir`, picked as `picked`, to the trash, with a log of it that names the
+/// `collection` shown, so that a kill before the window has forgotten the marks of its files
+/// leaves the next start to forget them. The folder stays without the log. Returns the log, what
+/// became of the folder (`delete_plan::folder_trashed`), and the failure to tell. A log of a
+/// folder that may have gone stays for the next start, which looks again (#308).
+pub(super) fn trash_folder(
+    dir: &Path,
+    picked: &PickedFingerprints,
+    collection: Option<&Path>,
+) -> (
+    Option<crate::files::job_log::JobLog>,
+    delete_plan::FolderTrashed,
+    Option<Failure>,
+) {
+    // Another folder put at its path while the question was open stays.
+    let (log, failed, error) = match picked.still_the_one_picked(dir) {
+        Ok(checked) => match folder_log(dir, None, collection) {
+            Ok(log) => {
+                let failed = crate::files::trash::trash(&[checked]);
+                let error = crate::files::trash::told_failure(&failed).map(Failure::from);
+                (log, Some(failed), error)
+            }
+            Err(warning) => (None, None, Some(warning)),
+        },
+        Err(e) => (
+            None,
+            None,
+            Some(tf!("{name}: {e}", name = escaped_name(dir), e).into()),
+        ),
+    };
+    let answers: Vec<StepFailed> = (failed.iter().flatten())
+        .map(|(_, e)| StepFailed::judged(e.may_have_been_done()))
+        .collect();
+    let trashed = delete_plan::folder_trashed(failed.is_some(), &answers);
+    let mut log = log;
+    if let Some(log) = log.as_mut().filter(|_| trashed.keeps_the_log()) {
+        log.keep_for_the_next_start();
+    }
+    (log, trashed, error)
 }
 
 /// Takes each photo of `went` whose sidecars did not all go to the trash back out of it, with

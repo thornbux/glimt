@@ -15,8 +15,37 @@ use crate::metadata::xmp;
 use crate::support::format::{ShownText, count};
 use crate::support::threads::Told;
 use crate::tf;
+use crate::viewer::view::Failure;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
+
+/// What became of a folder that Trash Folder moved to the trash, by the trash's answer.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum FolderTrashed {
+    /// The trash answered that it went.
+    Gone,
+    /// The trash's step failed and may have been done, so the folder's log stays for the next
+    /// start, which looks again.
+    MayHaveGone,
+    /// It stayed: the trash surely did nothing, or the job never reached the trash.
+    Failed,
+}
+
+impl FolderTrashed {
+    /// Returns whether the folder's log stays for the next start.
+    pub(crate) fn keeps_the_log(self) -> bool {
+        self == FolderTrashed::MayHaveGone
+    }
+
+    /// Returns the folders that count as gone: `dir` when it went, and none after a failure, so
+    /// that the folder is listed again, as after a failed delete of files.
+    pub(crate) fn gone(self, dir: &Path) -> Vec<PathBuf> {
+        match self {
+            FolderTrashed::Gone => vec![dir.to_path_buf()],
+            FolderTrashed::MayHaveGone | FolderTrashed::Failed => Vec::new(),
+        }
+    }
+}
 
 /// Where a sidecar of a photo moved to the trash is, by the answer of its own step.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -288,6 +317,52 @@ pub(crate) fn left_after_undo(
     })
 }
 
+/// Returns what became of a folder that Trash Folder moved, from the trash's answers `failed`,
+/// one for each step that failed. `reached_the_trash` is false when the job stopped before it,
+/// as the folder was no longer the one picked or its log could not be started.
+pub(crate) fn folder_trashed(reached_the_trash: bool, failed: &[StepFailed]) -> FolderTrashed {
+    match (reached_the_trash, failed) {
+        (false, _) => FolderTrashed::Failed,
+        (true, []) => FolderTrashed::Gone,
+        (true, failed) if failed.contains(&StepFailed::MayHaveBeenDone) => {
+            FolderTrashed::MayHaveGone
+        }
+        (true, _) => FolderTrashed::Failed,
+    }
+}
+
+/// Returns the Undo of a Trash Folder that moved the folders `gone` to the trash, beginning at
+/// `since`, with the `collection` shown and the places of its entries it took out. Returns
+/// `None` when nothing went.
+pub(crate) fn undo_of_the_folder(
+    gone: Vec<PathBuf>,
+    since: std::time::SystemTime,
+    collection: Option<(PathBuf, Vec<(usize, PathBuf)>)>,
+) -> Option<TrashMove> {
+    (!gone.is_empty()).then(|| TrashMove {
+        out_without_answer: Default::default(),
+        files: gone,
+        sidecars: Vec::new(),
+        sidecars_left: Vec::new(),
+        since,
+        marks: Default::default(),
+        collection,
+    })
+}
+
+/// Returns what a Trash Folder tells: the failure of its move to the trash, `error`, or else
+/// that the collection shown could not forget the folder's entries, `forgotten`. Returns `None`
+/// when both went well.
+pub(crate) fn told_after_the_folder(
+    error: Option<Failure>,
+    forgotten: Option<Failure>,
+) -> Option<Told> {
+    error
+        .map(|e| e.reworded(|e| tf!("Could not move the folder to the trash: {e}", e)))
+        .or(forgotten)
+        .map(Told::FailedWrite)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -443,5 +518,27 @@ mod tests {
         assert_eq!(left.collection, Some((p("c.gqv"), vec![(1, p("b.jpg"))])));
         let marks = crate::support::threads::lock_even_if_poisoned(&left.marks);
         assert_eq!(*marks, [(p("b.jpg"), (1, 2))]);
+    }
+
+    /// Risk: a Trash Folder whose move may have been done drops the log that the next start
+    /// needs, counts a folder as gone that stayed, or leaves no Undo of one that went.
+    #[test]
+    fn a_folder_is_judged_by_the_trashs_answer() {
+        assert_eq!(folder_trashed(true, &[]), FolderTrashed::Gone);
+        assert_eq!(folder_trashed(true, &[SurelyNot]), FolderTrashed::Failed);
+        let may_have = folder_trashed(true, &[SurelyNot, MayHaveBeenDone]);
+        assert_eq!(may_have, FolderTrashed::MayHaveGone);
+        assert_eq!(folder_trashed(false, &[]), FolderTrashed::Failed);
+        assert!(may_have.keeps_the_log());
+        assert!(!FolderTrashed::Gone.keeps_the_log() && !FolderTrashed::Failed.keeps_the_log());
+        assert_eq!(FolderTrashed::Gone.gone(&p("dir")), [p("dir")]);
+        assert!(may_have.gone(&p("dir")).is_empty());
+        assert!(FolderTrashed::Failed.gone(&p("dir")).is_empty());
+        let since = std::time::UNIX_EPOCH;
+        assert!(undo_of_the_folder(Vec::new(), since, None).is_none());
+        let removed = Some((p("c.gqv"), vec![(0, p("dir/a.jpg"))]));
+        let undo = undo_of_the_folder(vec![p("dir")], since, removed.clone()).unwrap();
+        assert_eq!((undo.files, undo.collection), (vec![p("dir")], removed));
+        assert!(told_after_the_folder(None, None).is_none());
     }
 }

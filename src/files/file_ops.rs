@@ -2656,66 +2656,25 @@ impl crate::App {
         let undo_on_the_way = self.file_operations.undo_on_the_way();
         self.run_in_background(ctx, vec![dir.clone()], Names::Moved, move || {
             let since = std::time::SystemTime::now();
-            // Another folder put at its path while the question was open stays.
             let (_, picked) = picked.wait_for_fingerprints();
-            // A log of the folder, so that a kill before the window has forgotten the marks of
-            // its files leaves the next start to forget them. The folder stays without it.
-            let (log, failed, error) = match picked.still_the_one_picked(&dir) {
-                Ok(checked) => match folder_log(&dir, None, collection.as_deref()) {
-                    Ok(log) => {
-                        let failed = crate::files::trash::trash(&[checked]);
-                        let error = crate::files::trash::told_failure(&failed).map(Failure::from);
-                        (log, failed, error)
-                    }
-                    Err(warning) => (None, Vec::new(), Some(warning)),
-                },
-                Err(e) => (
-                    None,
-                    Vec::new(),
-                    Some(crate::tf!("{name}: {e}", name = escaped_name(&dir), e).into()),
-                ),
-            };
-            // A failed trash that may have moved the folder all the same keeps the log for the
-            // next start, which looks again. Before, a look at the folder's name alone judged
-            // it (#308).
-            let mut log = log;
-            let may_have_gone = failed.iter().any(|(_, e)| e.may_have_been_done());
-            if let Some(log) = log.as_mut().filter(|_| may_have_gone) {
-                log.keep_for_the_next_start();
-            }
-            // After a failure, the folder is listed again, as after a failed delete of files.
-            let gone = if error.is_none() {
-                vec![dir.clone()]
-            } else {
-                Vec::new()
-            };
+            let (log, trashed, error) =
+                crate::files::delete_steps::trash_folder(&dir, &picked, collection.as_deref());
+            let gone = trashed.gone(&dir);
             let (removed, forgotten) = match forget_in_collection(collection.as_deref(), &gone) {
                 Ok(removed) => (removed, None),
                 Err(e) => (Vec::new(), Some(e)),
             };
-            let undo = (!gone.is_empty()).then(|| {
-                Undo::Trash(TrashMove {
-                    out_without_answer: Default::default(),
-                    files: gone.clone(),
-                    sidecars: Vec::new(),
-                    sidecars_left: Vec::new(),
-                    since,
-                    marks: Default::default(),
-                    collection: collection.zip(Some(removed)),
-                })
-            });
+            let undo =
+                delete_plan::undo_of_the_folder(gone.clone(), since, collection.zip(Some(removed)));
             let _ = report_tx.send(OperationReport {
                 requested: vec![dir],
                 gone,
                 any_failed: error.is_some(),
-                undo: undo.map(|undo| ReportedUndo::New(undo, undo_on_the_way)),
+                undo: undo.map(|undo| ReportedUndo::New(Undo::Trash(undo), undo_on_the_way)),
                 job_log: log,
                 ..Default::default()
             });
-            error
-                .map(|e| e.reworded(|e| tf!("Could not move the folder to the trash: {e}", e)))
-                .or(forgotten)
-                .map(Told::FailedWrite)
+            delete_plan::told_after_the_folder(error, forgotten)
         });
     }
 
@@ -4244,7 +4203,7 @@ pub(crate) fn keep_job_logs_in_a_test(folder: &Path) {
 /// the `collection` shown (`journal::start_folder_log`). Returns `None` where no log is kept (in
 /// the tests), and the words of the failure when the log cannot be made, as the job then does
 /// not start: unlike a Move, it frees no room, and it waits for nothing but this one write.
-fn folder_log(
+pub(super) fn folder_log(
     folder: &Path,
     to: Option<&Path>,
     collection: Option<&Path>,
