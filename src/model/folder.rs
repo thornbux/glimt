@@ -2191,7 +2191,10 @@ impl crate::App {
                         (open, next),
                         on_a_share,
                         (&mut gate, &is_wanted),
-                        modified,
+                        |folder: &Path| {
+                            let began = Instant::now();
+                            (modified(folder), began.elapsed())
+                        },
                     );
                     next = (next + looked) % (read.len() - open).max(1);
                     if !changed.is_empty()
@@ -3155,16 +3158,16 @@ fn folders_this_second(open: usize, all: usize, next: usize) -> impl Iterator<It
 /// Looks at the folders of `read` that the watcher looks at in a second, from the `next`th
 /// subfolder on, after the `open` folders first in it (`folders_this_second`), each with `look`
 /// and through `gate` while `is_wanted` says the watcher still runs, and keeps the times it
-/// found. On a share it looks at the subfolders only
-/// while the looks of this second have taken less than `SHARE_LOOKS_A_SECOND`, the time waited
-/// at the gate not counted. Returns the folders whose times changed, and how many subfolders it
-/// looked at.
+/// found. `look` gives a folder's time and how long the look took. On a share it looks at the
+/// subfolders only while the looks of this second have taken less than `SHARE_LOOKS_A_SECOND`,
+/// the time waited at the gate not counted. Returns the folders whose times changed, and how
+/// many subfolders it looked at.
 fn look_this_second(
     read: &mut FoldersRead,
     (open, next): (usize, usize),
     on_a_share: bool,
     (gate, is_wanted): (&mut listing::ReadsFirst, &dyn Fn() -> bool),
-    look: impl Fn(&Path) -> Option<std::time::SystemTime>,
+    look: impl Fn(&Path) -> (Option<std::time::SystemTime>, Duration),
 ) -> (Vec<PathBuf>, usize) {
     let (mut changed, mut looked, mut spent) = (Vec::new(), 0, Duration::ZERO);
     for i in folders_this_second(open, read.len(), next) {
@@ -3178,13 +3181,12 @@ fn look_this_second(
         let Some(_turn) = gate.before_work_nobody_waits_for(&read[i].0, is_wanted) else {
             break;
         };
-        let began = Instant::now();
-        let now = look(&read[i].0);
+        let (now, took) = look(&read[i].0);
         // Only the subfolders' looks count, as the open folders are looked at every second.
         // Before, the open folders' looks took the subfolders' time, and on a share the watcher
         // came round to a subfolder only every few seconds.
         if i >= open {
-            spent += began.elapsed();
+            spent += took;
         }
         if now != read[i].1 {
             changed.push(read[i].0.clone());
@@ -4369,8 +4371,8 @@ mod tests {
                 .collect()
         };
         let look = |_: &std::path::Path| {
-            std::thread::sleep(Duration::from_millis(look_ms));
-            Some(std::time::SystemTime::UNIX_EPOCH)
+            let found = Some(std::time::SystemTime::UNIX_EPOCH);
+            (found, Duration::from_millis(look_ms))
         };
         let gate =
             || crate::model::listing::ReadsFirst::new(Default::default(), Default::default(), true);
@@ -4382,8 +4384,10 @@ mod tests {
         // The open folders' looks take none of the subfolders' time, also when they are slow.
         let slow_open = |p: &std::path::Path| {
             let open = p.ends_with("watched-0") || p.ends_with("watched-1");
-            std::thread::sleep(Duration::from_millis(if open { 150 } else { look_ms }));
-            None
+            (
+                None,
+                Duration::from_millis(if open { 150 } else { look_ms }),
+            )
         };
         let (_, looked) = super::look_this_second(
             &mut read(2 + 500),
@@ -4403,7 +4407,9 @@ mod tests {
         );
         let mut local = read(2 + 1_500);
         let (_, looked) =
-            super::look_this_second(&mut local, (2, 0), false, (&mut gate(), &|| true), |_| None);
+            super::look_this_second(&mut local, (2, 0), false, (&mut gate(), &|| true), |_| {
+                (None, Duration::ZERO)
+            });
         assert_eq!(looked, super::SUBFOLDERS_A_SECOND);
     }
 
