@@ -5,6 +5,20 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed
+
+- Undo of a Move to Trash of two RAW files of one name stem puts Adobe's sidecar (`IMG_1.xmp`)
+  back with the RAW file that the move took it with, also when the other cannot come back because
+  a new file has its name. Before, it came back only with the first of the two, and stayed in the
+  trash when that one could not come back.
+- The start after Glimt was killed during a Move to Trash brings back Adobe's sidecar of a RAW
+  file that stayed by any case of its name (`IMG_1.Xmp`, `img_1.xmp`), as the move finds it, when
+  no other RAW file of its name stem is in the folder. Before, it looked only for `IMG_1.xmp` and
+  `IMG_1.XMP`, and a sidecar of another case stayed in the trash.
+- A Move to Trash counts a sidecar that the trash could not take by the trash's answer, not by a
+  look at its name afterwards. On a share whose cache then said the sidecar was gone, the Undo
+  of a photo that went without it found the sidecar in the way, and the photo stayed in the trash.
+
 ## [0.115.0] - 2026-12-02
 
 ### Changed
