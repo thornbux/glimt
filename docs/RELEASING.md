@@ -3,7 +3,8 @@
 The steps of a release, and how the packages are built and checked. The rules a release follows (the
 two tracks, the audit before the tag, the release tests on the tagged commit), the bar its findings
 are ranked against and the limits decided are below. Only the maintainer decides that a release is
-made: no version, tag or push for a release happens without the maintainer asking for it.
+made: no version, tag or push for a release happens without the maintainer asking for it, or the
+standing authorization below covering it.
 
 ## The rules a release follows
 
