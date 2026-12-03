@@ -81,7 +81,7 @@ def code_only(text):
         out.append("".join(c if c == "\n" else " " for c in text[i:end]))
         return end
     while i < n:
-        raw = re.match(r'b?r(#*)"', text[i:i + 300])
+        raw = re.match(r'[bc]?r(#*)"', text[i:i + 300])
         if text.startswith("//", i):
             end = text.find("\n", i)
             i = blank(n if end < 0 else end)
@@ -276,6 +276,9 @@ CASES = [
         "#[allow(clippy::disallowed_methods)]\n    u: u8,\n}")}, False),
     ("allow after a test item with a string over lines", {"src/a.rs": A_RS.replace(
         "fn a() {}", "fn a() {}\n\n#[cfg(test)]\nconst T: &str = \"{\n(\";\n\n"
+        "#[allow(clippy::disallowed_methods)]\nfn c() {}")}, False),
+    ("allow after a test item with a raw C string", {"src/a.rs": A_RS.replace(
+        "fn a() {}", "fn a() {}\n\n#[cfg(test)]\nconst C: &CStr = cr#\"a\\\"#;\n\n"
         "#[allow(clippy::disallowed_methods)]\nfn c() {}")}, False),
     ("allow in a test module", {"src/support/source_rules.rs":
                                 TABLE + "#[allow(clippy::disallowed_methods)]\nfn x() {}\n"}, True),
