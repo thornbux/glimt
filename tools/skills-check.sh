@@ -7,7 +7,8 @@
 # tool's name, a lint) is listed in NOT_CODE below with its reason.
 #
 # The skills are not in git (.claude/ is ignored), so they are read from the main checkout's
-# .claude/skills, or from the folder given.
+# .claude/skills, or from the folder given. It exits 2 when that folder is missing or holds no
+# */SKILL.md, so that a wrong folder does not pass with nothing checked.
 #
 # Usage: tools/skills-check.sh [SKILLS_FOLDER]
 set -euo pipefail
@@ -48,7 +49,11 @@ for path in pathlib.Path("src").rglob("*"):
 words |= words_of(pathlib.Path("tools/release-tests/tests.sh").read_text(encoding="utf-8"))
 
 missing = []
-for skill in sorted(pathlib.Path(sys.argv[1]).glob("*/SKILL.md")):
+skills = sorted(pathlib.Path(sys.argv[1]).glob("*/SKILL.md"))
+if not skills:
+    print(f"no */SKILL.md in {sys.argv[1]}", file=sys.stderr)
+    sys.exit(2)
+for skill in skills:
     for number, line in enumerate(skill.read_text(encoding="utf-8").split("\n"), 1):
         for span in line.split("`")[1::2]:
             if not identifier.fullmatch(span) or len(span) < 6 or not shaped.search(span):
