@@ -99,6 +99,8 @@ The limits decided, one record each in [docs/adr/](adr/):
   collection at once end in the later one's order.
 - [0008](adr/0008-a-job-log-on-a-share-that-stopped-answering.md): a job log on a share that
   stopped answering waits, and its files wait with it.
+- [0009](adr/0009-a-mark-at-a-name-a-cut-short-swap-reuses.md): after a swap cut short and its
+  names left, a mark set during the job at a reused name follows the pair the plan has there.
 
 ## The steps
 
