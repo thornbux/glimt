@@ -100,7 +100,6 @@ holds only its `mod` lines, and a new module goes into the folder of what it doe
 | `flatpak/` | The Flatpak manifest, and `cargo-sources.json`, the crates it builds from offline |
 | `tools/check.sh` | Runs the checks before a commit in Docker |
 | `tools/metrics.sh` | Prints the size of the rules (every AGENTS.md and the rules in docs/), source_rules, the comments, the long functions and files, and the lines added and removed, as a table for each tag given, for the release note |
-| `tools/agents-trace.sh` | Checks that a rewrite of the rules lost no name of the old AGENTS.md |
 | `tools/skills-check.sh` | Looks up the code names of the local skills (`.claude/skills`) in the code |
 | `tools/approved-check.sh` | Fails on a commit since main that weakens a check without `Approved-by: maintainer` (CI) |
 | `tools/agents-trace.sh` | Checks that a rewrite of the rules lost no name: each name of the old AGENTS.md is in the new rules' files |
