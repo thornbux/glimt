@@ -3,14 +3,15 @@
 //! done put back after a failure or a Stop, each step through file_io and the plan (`journal`).
 
 use crate::files::file_io::{
-    FileFingerprint, ListedFile, PickedFingerprints, StandsAlone, fingerprint,
+    Checked, FileFingerprint, ListedFile, PickedFingerprints, StandsAlone, fingerprint,
 };
 use crate::files::file_ops::{
     Job, Moved, NamesAfterAFailure, RenameFailed, RenameOutcome, ReportedUndo, Undo, UndoOnTheWay,
     UndoTaken, name_in_the_way, with_fingerprint,
 };
+use crate::files::journal::StepProof;
 use crate::files::rename_plan::{
-    AfterAFailure, PhotoToRename, RenamePlan, StepEnded, after_a_failure,
+    AfterAFailure, PhotoToRename, RenamePlan, StepEnded, StepNeeds, after_a_failure,
 };
 use crate::files::transfer_plan::StepFailed;
 use crate::support::format::{ShownText, escaped_file_name, escaped_name};
@@ -124,7 +125,7 @@ pub(super) fn rename_files_planned_in(
     // The plan is on disk while the renames run, so a crash halfway is put right at the next
     // start. Without it, nothing is renamed (`start_journal`).
     let journal = match plans {
-        Some(dir) => journal::start_journal_with_marks(&dir, plan.moves().to_vec(), marks),
+        Some(dir) => journal::start_journal_with_marks(&dir, &plan, marks),
         None => Err(std::io::ErrorKind::NotFound.into()),
     };
     let mut journal = journal.map_err(|e| {
@@ -141,19 +142,24 @@ pub(super) fn rename_files_planned_in(
         // On Stop, the names done so far go back, by the same steps a failure takes.
         let stopped = job.is_stopped();
         let p = plan.photo_of_step(k);
-        let mut checked = Ok(());
         if plan.is_first_step_of_photo(k) {
             // The locks of the photo before go first, as both may hold one lock.
             locks.clear();
             locks = lock_photo(p);
-            if plan.checks_the_photo(k) {
-                checked = still_as_planned(&photos_from[p], plan.had_sidecar(p), picked);
-            }
         }
-        let step = match (stopped, checked) {
+        // The photo is looked at under its locks, right before its step, which is the first of
+        // its steps. A swap's second half takes it from its hidden name, which is the plan's own.
+        let proof = match plan.step_needs(k) {
+            StepNeeds::PhotosLook => {
+                still_as_planned(&photos_from[p], plan.had_sidecar(p), picked).map(StepProof::Photo)
+            }
+            StepNeeds::Sidecar(found) => Ok(StepProof::Sidecar(found)),
+            StepNeeds::HiddenName => Ok(StepProof::HiddenName),
+        };
+        let step = match (stopped, proof) {
             (true, _) => Err((StepEnded::Stopped, std::io::Error::other(tr("stopped")))),
             (false, Err(e)) => Err((StepEnded::Refused, e)),
-            (false, Ok(())) => do_a_step(&mut journal, k),
+            (false, Ok(proof)) => do_a_step(&mut journal, k, proof),
         };
         if let Err((ended, e)) = step {
             // Otherwise the renames are undone so that no file is left under a hidden
@@ -162,7 +168,7 @@ pub(super) fn rename_files_planned_in(
             let stuck = match after_a_failure(k, ended) {
                 AfterAFailure::KeepForTheNextStart => 1,
                 AfterAFailure::PutBack(done) => {
-                    undo_photo_by_photo(&plan, done, &mut lock_photo, &mut names)
+                    undo_photo_by_photo((&plan, &journal), done, &mut lock_photo, &mut names)
                 }
             };
             // Named by the file and its new name, not a temporary one.
@@ -188,13 +194,18 @@ pub(super) fn rename_files_planned_in(
     Ok(journal.into_renames_done())
 }
 
-/// Does step `k` of the plan `journal` and counts it there. Returns how it ended when it failed
+/// Does step `k` of the plan `journal`, with `proof` that it may change its file, and counts it
+/// there. Returns how it ended when it failed
 /// or was not counted, with the error. A step whose answer was lost (a share's EIO or timeout)
 /// may have been done, which the error says (`may_have_been_done`). When the middle of a swap
 /// cannot be counted, because its names did not reach the disk, the step counts as done but not
 /// counted, and it is undone with the rest.
-fn do_a_step(journal: &mut journal::Journal, k: usize) -> Result<(), (StepEnded, std::io::Error)> {
-    match journal.rename_step(k) {
+fn do_a_step(
+    journal: &mut journal::Journal,
+    k: usize,
+    proof: StepProof<'_>,
+) -> Result<(), (StepEnded, std::io::Error)> {
+    match journal.rename_step(k, proof) {
         Ok(renamed) => {
             renamed.stands_alone(StandsAlone::SyncedByItsCaller);
             (journal.count_rename_done()).map_err(|e| (StepEnded::NotCounted, e))
@@ -264,28 +275,29 @@ fn with_their_sidecars(
 /// Checks the photo at `photo`, under its sidecar's lock right before Rename Many renames it,
 /// to be still the one `picked`. When it had no sidecar of Glimt's as the renames were planned
 /// (`had_sidecar`), it checks too that none was written since, as such a sidecar would stay
-/// behind under the old name. Returns the error that stops the renames.
-fn still_as_planned(
-    photo: &Path,
+/// behind under the old name. Returns the proof that the step may rename it, or the error that
+/// stops the renames.
+fn still_as_planned<'a>(
+    photo: &'a Path,
     had_sidecar: bool,
     picked: &PickedFingerprints,
-) -> std::io::Result<()> {
-    picked.still_the_one_picked(photo)?;
+) -> std::io::Result<Checked<'a>> {
+    let checked = picked.still_the_one_picked(photo)?;
     match had_sidecar || xmp::sidecar_of(photo).is_none() {
-        true => Ok(()),
+        true => Ok(checked),
         false => Err(crate::files::file_io::changed_meanwhile()),
     }
 }
 
-/// Undoes the first `done` steps of the renames `plan`, last first, as `journal::undo` does,
-/// with each photo's steps under the sidecar locks that `lock_photo` takes for it, as they were
-/// done (`RenamePlan::photos_to_put_back`). Under the locks, each photo is checked again, as
-/// `still_as_planned` checks it on the way there: a sidecar that another window wrote at its new
-/// name after its locks were let go goes back with it. `names` holds the folders that the
-/// renames read for Adobe's sidecars, so that no folder is read again for each photo. Returns
-/// how many steps could not be undone.
+/// Undoes the first `done` steps of the renames `plan`, last first, those its `journal` did
+/// (`Journal::undo_steps`), with each photo's steps under the sidecar locks that `lock_photo` takes
+/// for it, as they were done (`RenamePlan::photos_to_put_back`). Under the locks, each photo is
+/// checked again, as `still_as_planned` checks it on the way there: a sidecar that another window
+/// wrote at its new name after its locks were let go goes back with it. `names` holds the folders
+/// that the renames read for Adobe's sidecars, so that no folder is read again for each photo.
+/// Returns how many steps could not be undone.
 pub(super) fn undo_photo_by_photo(
-    plan: &RenamePlan,
+    (plan, journal): (&RenamePlan, &journal::Journal),
     done: usize,
     lock_photo: &mut dyn FnMut(usize) -> Vec<xmp::SidecarLock>,
     names: &mut xmp::AdobeNames,
@@ -308,7 +320,7 @@ pub(super) fn undo_photo_by_photo(
         // stays for the next start. Its repair moves the sidecar by the same rule, wherever this
         // left it, and tells a move that fails again.
         left += match sidecar_went_back {
-            true => journal::undo(&moves[steps.clone()], steps.len()).1,
+            true => journal.undo_steps(steps.clone()).1,
             false => steps.len(),
         };
     }

@@ -1200,7 +1200,8 @@ impl<'a> Checked<'a> {
     }
 
     /// The old name of a step of a plan, whose records judge the file, as only the plan names one
-    /// (`journal::PlanStep`): Rename Many's steps, as it runs or is put right at a start.
+    /// (`journal::PlanStep`): a swap's hidden name, a step that Rename Many undoes, or one put
+    /// right at a start.
     pub(crate) fn step_of_a_plan(step: crate::files::journal::PlanStep<'a>) -> Checked<'a> {
         Checked { path: step.path() }
     }

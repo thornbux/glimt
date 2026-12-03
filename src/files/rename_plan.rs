@@ -33,6 +33,9 @@ pub(crate) struct RenamePlan {
     entries: Vec<(PathBuf, PathBuf)>,
     /// The photo of each entry, by its number in the photos given.
     photo: Vec<usize>,
+    /// The sidecar that each entry renames, as xmp found it beside its photo, and `None` for the
+    /// photo itself.
+    sidecars: Vec<Option<xmp::FoundSidecar>>,
     /// The photos that had a sidecar of Glimt's when the renames were planned.
     had_sidecar: HashSet<usize>,
     /// Whether the steps go through hidden names, as a new name is an old one.
@@ -51,22 +54,23 @@ impl RenamePlan {
         hidden_name: impl Fn(&Path, usize) -> PathBuf,
     ) -> Result<RenamePlan, E> {
         let (mut entries, mut photo, mut staying) = (Vec::new(), Vec::new(), Vec::new());
-        let mut had_sidecar = HashSet::new();
+        let (mut sidecars, mut had_sidecar) = (Vec::new(), HashSet::new());
         for (p, file) in photos.into_iter().enumerate() {
             let own = xmp::sidecar(&file.from);
             entries.push((file.from, file.to));
             photo.push(p);
+            sidecars.push(None);
             for (side, to) in file.sidecars {
-                let side = side.into_path();
-                if side == to {
-                    staying.push(side);
+                if side.path() == to {
+                    staying.push(side.into_path());
                     continue;
                 }
-                if side == own {
+                if side.path() == own {
                     had_sidecar.insert(p);
                 }
-                entries.push((side, to));
+                entries.push((side.path().to_path_buf(), to));
                 photo.push(p);
+                sidecars.push(Some(side));
             }
         }
         let (from, to): (Vec<PathBuf>, Vec<PathBuf>) = entries.iter().cloned().unzip();
@@ -82,6 +86,7 @@ impl RenamePlan {
             moves,
             entries,
             photo,
+            sidecars,
             had_sidecar,
             swap,
         })
@@ -109,11 +114,18 @@ impl RenamePlan {
         k == 0 || self.photo_of_step(k - 1) != self.photo_of_step(k)
     }
 
-    /// Returns whether the photo of step `k` is looked at right before the step, to be still
-    /// the one picked: at its first step, but not in the second half of a swap, which takes it
-    /// from its hidden name, which is the plan's own.
-    pub(crate) fn checks_the_photo(&self, k: usize) -> bool {
-        self.is_first_step_of_photo(k) && (!self.swap || k < self.entries.len())
+    /// Returns what step `k` is given as the proof that it may change the file at its old name
+    /// (`journal::StepProof`). A photo is looked at right before its step, to be still the one
+    /// picked, a sidecar is the one that xmp found beside its photo, and a step of a swap's second
+    /// half takes its file from the hidden name that the plan's own step gave it.
+    pub(crate) fn step_needs(&self, k: usize) -> StepNeeds<'_> {
+        if self.swap && k >= self.entries.len() {
+            return StepNeeds::HiddenName;
+        }
+        match &self.sidecars[k] {
+            Some(found) => StepNeeds::Sidecar(found),
+            None => StepNeeds::PhotosLook,
+        }
     }
 
     /// Returns whether photo `p` had a sidecar of Glimt's when the renames were planned.
@@ -153,6 +165,18 @@ impl RenamePlan {
         }
         photos
     }
+}
+
+/// What a step of a Rename Many is given as the proof that it may change the file at its old
+/// name (`RenamePlan::step_needs`).
+#[derive(Debug, PartialEq)]
+pub(crate) enum StepNeeds<'a> {
+    /// The look at the photo right before its step, which is the first of the photo's steps.
+    PhotosLook,
+    /// The sidecar as xmp found it beside its photo when the renames were planned.
+    Sidecar(&'a xmp::FoundSidecar),
+    /// The hidden name that the plan's own step half a plan before gave the file.
+    HiddenName,
 }
 
 /// How a step of a Rename Many ended that stops the renames.
@@ -321,8 +345,9 @@ mod tests {
         assert_eq!(swap.names_of_step(5), &(p("a.jpg.xmp"), p("b.jpg.xmp")));
     }
 
-    /// Risk: a photo is not looked at before its first step, a sidecar or a swap's second half is
-    /// looked at as a photo, or the job counts sidecars or hidden names as photos renamed.
+    /// Risk: a photo is not looked at before its step, a sidecar or a swap's second half is
+    /// looked at as a photo or given another proof than its own, or the job counts sidecars or
+    /// hidden names as photos renamed.
     #[test]
     fn each_step_knows_its_photo() {
         let photos: Photos<'_> = &[
@@ -339,8 +364,17 @@ mod tests {
         };
         let photo: Vec<usize> = (0..10).map(|k| swap.photo_of_step(k)).collect();
         assert_eq!(photo, [0, 0, 1, 1, 2, 0, 0, 1, 1, 2]);
-        assert_eq!(steps(&plain, RenamePlan::checks_the_photo), [0, 2, 4]);
-        assert_eq!(steps(&swap, RenamePlan::checks_the_photo), [0, 2, 4]);
+        let looks = |plan: &RenamePlan, k: usize| plan.step_needs(k) == StepNeeds::PhotosLook;
+        assert_eq!(steps(&plain, looks), [0, 2, 4]);
+        assert_eq!(steps(&swap, looks), [0, 2, 4]);
+        let hidden = |plan: &RenamePlan, k: usize| plan.step_needs(k) == StepNeeds::HiddenName;
+        assert_eq!(steps(&swap, hidden), [5, 6, 7, 8, 9]);
+        assert_eq!(steps(&plain, hidden), []);
+        let sidecar = |plan: &RenamePlan, k: usize| match plan.step_needs(k) {
+            StepNeeds::Sidecar(found) => found.path() == plan.moves()[k].0,
+            _ => false,
+        };
+        assert_eq!(steps(&swap, sidecar), [1, 3]);
         assert_eq!(
             steps(&swap, RenamePlan::is_first_step_of_photo),
             [0, 2, 4, 5, 7, 9]

@@ -4235,7 +4235,7 @@ mod tests {
         let (mut app, ctx) = crate::support::test_support::app_starting_on(&dir, config);
         let moves = vec![(dir.join("a.txt"), dir.join("b.txt"))];
         let plan = crate::files::job_log::JobLogPath::in_a_test(&dir.join("plan"));
-        let plan = (plan, moves, Some(1));
+        let plan = super::journal::CutShort::in_a_test(&plan, &moves, Some(1));
         app.file_operations
             .ask_again_about_cut_short(vec![plan], String::new());
         let found = |a: &crate::App| a.file_operations.cut_short_rx.is_none();
@@ -4417,15 +4417,19 @@ mod tests {
         }
         let mut names = crate::metadata::xmp::AdobeNames::default();
         let plan = crate::files::rename_steps::plan_the_renames(&from, &to, &mut names).unwrap();
-        let done: Vec<(PathBuf, PathBuf)> = from.iter().cloned().zip(to.clone()).collect();
-        for (f, t) in &done {
-            std::fs::rename(f, t).unwrap();
-            std::fs::write(crate::metadata::xmp::sidecar(t), "another window's").unwrap();
+        let marks = Default::default();
+        let mut journal =
+            super::journal::start_journal_with_marks(&p("plans"), &plan, &marks).unwrap();
+        for (k, f) in from.iter().enumerate() {
+            let proof =
+                super::journal::StepProof::Photo(crate::files::file_io::Checked::in_a_test(f));
+            journal.rename_step(k, proof).unwrap().in_a_test();
+            std::fs::write(crate::metadata::xmp::sidecar(&to[k]), "another window's").unwrap();
         }
         FOLDERS_LISTED.with(|listed| listed.set(0));
         let left = crate::files::rename_steps::undo_photo_by_photo(
-            &plan,
-            done.len(),
+            (&plan, &journal),
+            from.len(),
             &mut |_| Vec::new(),
             &mut names,
         );
@@ -5022,9 +5026,10 @@ mod tests {
         let plans = crate::files::job_log::jobs_dir().unwrap();
         let ours = super::journal::cut_short_plans_in(&plans)
             .into_iter()
-            .find(|(_, moves, _)| moves[0].0 == p("a.jpg"));
-        let (plan, moves, done) = ours.expect("the plan is kept");
-        let (_, left) = super::journal::repaired(&plan, &moves, done, true).unwrap();
+            .find(|plan| plan.moves()[0].0 == p("a.jpg"));
+        let plan = ours.expect("the plan is kept");
+        let (_, left) =
+            super::journal::repaired(plan.path(), plan.moves(), plan.done(), true).unwrap();
         assert_eq!(left, 0);
         let read = |n: &str| std::fs::read_to_string(p(n)).unwrap();
         assert_eq!((read("a.jpg"), read("b.jpg")), ("a".into(), "b".into()));
@@ -5060,7 +5065,7 @@ mod tests {
         let plans = crate::files::job_log::jobs_dir().unwrap();
         let kept = super::journal::cut_short_plans_in(&plans)
             .into_iter()
-            .any(|(_, moves, _)| moves[0].0 == p("a.jpg"));
+            .any(|plan| plan.moves()[0].0 == p("a.jpg"));
         assert!(!kept, "a plan was kept");
         std::fs::remove_dir_all(dir).unwrap();
     }
@@ -11229,27 +11234,22 @@ mod tests {
             followed.extend(plan.pairs());
             plan.remove_now();
         }
-        for (plan, moves, done) in super::journal::cut_short_plans(&case.logs()) {
+        for plan in super::journal::cut_short_plans(&case.logs()) {
             match answer {
                 CutShortAnswer::PutTheOldNamesBack => {
-                    super::journal::repaired(&plan, &moves, done, true);
+                    super::journal::repaired(plan.path(), plan.moves(), plan.done(), true);
                 }
                 CutShortAnswer::Finish => {
-                    let repaired = super::journal::repair_cut_short(
-                        &plan,
-                        &moves,
-                        done,
-                        false,
-                        &Default::default(),
-                    );
+                    let repaired =
+                        super::journal::repair_cut_short(&plan, false, &Default::default());
                     if let Some(repaired) = repaired.filter(|repaired| repaired.left == 0) {
-                        followed.extend(crate::files::rename_plan::pairs(&moves));
+                        followed.extend(crate::files::rename_plan::pairs(plan.moves()));
                         (repaired.finished.into_iter())
                             .for_each(super::journal::RenamesDone::remove_now);
                     }
                 }
                 CutShortAnswer::LeaveTheNamesAsTheyAre => {
-                    let left = super::journal::leave_names(&plan, &moves, done);
+                    let left = super::journal::leave_names(&plan);
                     followed.extend(left.unwrap_or_default());
                 }
             }
