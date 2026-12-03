@@ -617,9 +617,9 @@ fn take_back_from_the_trash(
         collection: None,
     };
     let mut first_left = Vec::new();
-    for photo in went.iter().filter(|w| !w.went_whole()) {
+    for photo in went {
         // A sidecar whose move the trash told as failed counts as left, also one that may have
-        // gone all the same, as it may still be there.
+        // gone all the same, as it may still be there. A photo with none left went whole.
         let (gone, left): (Vec<_>, Vec<_>) =
             (photo.sidecars.iter()).partition(|(_, went)| *went == SidecarWent::Gone);
         let gone = gone.into_iter().map(|(side, _)| side.clone());

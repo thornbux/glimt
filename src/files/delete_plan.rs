@@ -45,16 +45,6 @@ pub(crate) struct WentToTheTrash {
     pub(crate) sidecars: Vec<(PathBuf, SidecarWent)>,
 }
 
-impl WentToTheTrash {
-    /// Returns whether every sidecar of the photo went with it. A photo one of whose sidecars
-    /// did not surely go is taken back out of the trash to it.
-    pub(crate) fn went_whole(&self) -> bool {
-        self.sidecars
-            .iter()
-            .all(|(_, went)| *went == SidecarWent::Gone)
-    }
-}
-
 /// What a chunk moved to the trash does after the trash's answers (`after_the_trash`).
 #[derive(Debug, Default, PartialEq)]
 pub(crate) struct AfterTheTrash {
@@ -441,9 +431,15 @@ mod tests {
         };
         let came = [p("dir"), p("a.jpg")];
         let back: HashSet<&Path> = came.iter().map(PathBuf::as_path).collect();
-        let out = HashMap::new();
+        // Only a file still in the trash keeps its rename out that may have been done.
+        let fingerprint = (None, 1, (2, 3));
+        let out = HashMap::from([(p("a.jpg"), fingerprint), (p("b.jpg"), fingerprint)]);
         let left = left_after_undo(trash_move, &back, out, vec![(p("b.jpg"), (1, 2))]).unwrap();
         assert_eq!(left.files, [p("b.jpg")]);
+        assert_eq!(
+            left.out_without_answer,
+            HashMap::from([(p("b.jpg"), fingerprint)])
+        );
         assert_eq!(left.collection, Some((p("c.gqv"), vec![(1, p("b.jpg"))])));
         let marks = crate::support::threads::lock_even_if_poisoned(&left.marks);
         assert_eq!(*marks, [(p("b.jpg"), (1, 2))]);
