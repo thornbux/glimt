@@ -167,6 +167,52 @@ pub(crate) fn restore_until(
     restore_between(trash_move, dirs_of, latest, &mut |_: Restoring| {})
 }
 
+/// Returns Adobe's sidecars of the RAW files `raws` that the trash folders of `dirs_of` hold,
+/// each after its RAW file and named in the RAW file's folder as given
+/// (`xmp::is_adobe_sidecar_of`). The case of such a sidecar's name cannot be known from the RAW
+/// file, and once it went to the trash its folder no longer shows it, so the trash is read for
+/// it. The trash folders of each folder are read once.
+pub(crate) fn adobe_sidecars_in_the_trash(
+    raws: &[PathBuf],
+    dirs_of: impl Fn(&Path) -> Vec<(PathBuf, PathBuf, Option<std::fs::File>)>,
+) -> Vec<(PathBuf, PathBuf)> {
+    use crate::metadata::xmp;
+    // The names in the trash of each folder, by their Adobe name stem. The top's trash names a
+    // file by its real path, the home trash by the path as it was given.
+    let mut by_folder: HashMap<PathBuf, HashMap<String, Vec<OsString>>> = HashMap::new();
+    let mut found = Vec::new();
+    let mut seen = HashSet::new();
+    for raw in raws {
+        let Some((folder, stem)) = xmp::adobe_stem(raw) else {
+            continue;
+        };
+        let by_stem = by_folder.entry(folder.to_path_buf()).or_insert_with(|| {
+            let real = crate::model::listing::real_dir(folder);
+            let mut by_stem: HashMap<String, Vec<OsString>> = HashMap::new();
+            for (dir, top, opened) in dirs_of(raw) {
+                let through = opened.as_ref().map(crate::files::file_io::path_through);
+                for t in read_trash(through.as_ref().unwrap_or(&dir), &top) {
+                    let at = t.from.parent();
+                    if (at == Some(folder) || at == Some(real.as_path()))
+                        && let Some((_, stem)) = xmp::adobe_stem(&t.from)
+                        && let Some(name) = t.from.file_name()
+                    {
+                        by_stem.entry(stem).or_default().push(name.to_owned());
+                    }
+                }
+            }
+            by_stem
+        });
+        let names = by_stem.get(&stem).into_iter().flatten();
+        for side in names.map(|name| folder.join(name)) {
+            if xmp::is_adobe_sidecar_of(&side, raw) && seen.insert(side.clone()) {
+                found.push((raw.clone(), side));
+            }
+        }
+    }
+    found
+}
+
 /// Puts back what `trash_move` moved to the trash by the time `latest`, as `restore_until` says,
 /// and calls `on_back` with each file or folder before it comes back and once it is back.
 fn restore_between(

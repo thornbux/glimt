@@ -7163,6 +7163,36 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
+    /// Glimt killed during a Move to Trash after Adobe's sidecar of a RAW file went, and before
+    /// the RAW file, leaves the sidecar in the trash. The next start takes it back by the name
+    /// it had, in any case that the rule of Adobe's sidecars takes (`IMG_1.Xmp`). Before, the
+    /// start looked only for `IMG_1.xmp` and `IMG_1.XMP`.
+    /// Risk: a RAW file left without its keywords and edits after a kill.
+    #[test]
+    fn a_killed_move_to_trash_takes_back_adobes_sidecar_in_any_case() {
+        let dir = contract_folder("killed-trash-adobe");
+        let logs = dir.join("logs");
+        let (raw, side) = (dir.join("IMG_1.CR2"), dir.join("IMG_1.Xmp"));
+        std::fs::write(&raw, "raw").unwrap();
+        std::fs::write(&side, "adobe").unwrap();
+        let mut log = super::journal::start_delete_log(&logs, "trash", None).unwrap();
+        log.note(std::slice::from_ref(&raw));
+        // The sidecar went to the trash, and the kill came before the RAW file.
+        assert!(
+            crate::files::trash::trash(&[crate::files::file_io::Checked::in_a_test(&side)])
+                .is_empty()
+        );
+        assert!(!side.exists());
+        drop(log);
+        let found = super::journal::delete_jobs_cut_short(&logs);
+        assert_eq!(found.len(), 1);
+        assert!(found[0].1.is_empty(), "IMG_1.CR2 did not go");
+        assert_eq!(std::fs::read_to_string(&side).unwrap(), "adobe");
+        drop(found);
+        std::fs::remove_dir_all(&dir).unwrap();
+        empty_trash_of(&dir);
+    }
+
     /// The case of `seed` of a delete for good or a Move to Trash (`job`) of photos in the folder
     /// `photos` of `dir`. Seed 0 takes two JPEGs without sidecars, as a delete for good syncs its
     /// log at the `aside` record of a sidecar, and the delete takes its files in the order of

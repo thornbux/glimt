@@ -1958,19 +1958,21 @@ pub(crate) fn may_be_hidden(
 /// One trashed later is one the user trashed on purpose, also when the log is read again at a
 /// start weeks later (`trash::restore_until`). Only a sidecar whose name is surely free is
 /// looked for, and none comes back over a file. Adobe's sidecar comes back only to a RAW file
-/// that owns it alone (`xmp::shares_its_adobe_stem`). One that cannot come back is told.
+/// that owns it alone (`xmp::shares_its_adobe_stem`), by any name that the rule of
+/// `xmp::is_adobe_sidecar_of` gives it, which the trash is read for. One that cannot come back
+/// is told.
 fn sidecars_back_from_the_trash(stayed: &[PathBuf], since: std::time::SystemTime) {
     use crate::metadata::xmp;
     let mut names = xmp::AdobeNames::default();
-    // Adobe's sidecar has the RAW file's name stem, with the extension in either case.
+    let raws: Vec<PathBuf> = (stayed.iter())
+        .filter(|p| xmp::adobe_stem(p).is_some() && !xmp::shares_its_adobe_stem(p, &mut names))
+        .cloned()
+        .collect();
+    let trash_dirs = crate::files::trash::trash_dirs;
+    let adobe = crate::files::trash::adobe_sidecars_in_the_trash(&raws, trash_dirs);
     let sidecars: Vec<(PathBuf, PathBuf)> = (stayed.iter())
-        .flat_map(|p| {
-            let adobe = (xmp::adobe_stem(p))
-                .filter(|_| !xmp::shares_its_adobe_stem(p, &mut names))
-                .map(|_| ["xmp", "XMP"].map(|e| p.with_extension(e)));
-            let sides = std::iter::once(xmp::sidecar(p)).chain(adobe.into_iter().flatten());
-            sides.map(|side| (p.clone(), side)).collect::<Vec<_>>()
-        })
+        .map(|p| (p.clone(), xmp::sidecar(p)))
+        .chain(adobe)
         .filter(|(_, side)| is_surely_gone(side))
         .collect();
     if sidecars.is_empty() {
@@ -1986,7 +1988,6 @@ fn sidecars_back_from_the_trash(stayed: &[PathBuf], since: std::time::SystemTime
         marks: Default::default(),
         collection: None,
     };
-    let trash_dirs = crate::files::trash::trash_dirs;
     let restored = crate::files::trash::restore_until(&trash_move, trash_dirs, since);
     if let (_, Some(error)) = restored {
         crate::files::file_io::save_failed(error);

@@ -1346,6 +1346,12 @@ pub(crate) fn adobe_stem(path: &Path) -> Option<(&Path, String)> {
     Some((path.parent()?, stem.to_string_lossy().to_lowercase()))
 }
 
+/// Returns whether `side` is named as Adobe's sidecar of the RAW file `raw`: in its folder, of
+/// its name stem in any case, with `.xmp` in any case, as `adobe_sidecars_of` finds them.
+pub(crate) fn is_adobe_sidecar_of(side: &Path, raw: &Path) -> bool {
+    is_adobe_raw(raw) && is_adobe_sidecar_name(side) && adobe_stem(side) == adobe_stem(raw)
+}
+
 /// Returns the RAW files and Adobe sidecars in the folder `dir`, by name stem. A folder that
 /// cannot be read has none.
 fn list_adobe_names(dir: &Path) -> std::collections::HashMap<String, StemNames> {
