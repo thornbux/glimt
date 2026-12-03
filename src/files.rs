@@ -4,6 +4,7 @@
 
 pub(crate) mod backup;
 pub(crate) mod config;
+pub(crate) mod delete_steps;
 pub(crate) mod external;
 pub(crate) mod file_io;
 pub(crate) mod file_ops;

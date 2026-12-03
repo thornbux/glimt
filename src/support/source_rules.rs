@@ -274,6 +274,10 @@ const RETIRED_IN_FILE: &[(&str, &str)] = &[
     ("files/config.rs", "LOCKED"),          // SETTINGS_LOCKED
     ("files/config.rs", "SAVED"),           // LAST_SAVED_TEXT
     ("files/config.rs", "pos"),             // position
+    ("files/delete_steps.rs", "Thrown"),    // TrashMove
+    ("files/delete_steps.rs", "caught"),    // catch_panic
+    ("files/delete_steps.rs", "did"),       // count_done
+    ("files/delete_steps.rs", "thrown"),    // trash_move
     ("files/external.rs", "LIMIT"),         // PROGRAM_TIME_LIMIT
     ("files/external.rs", "failure"),       // failure_text
     ("files/external.rs", "heif"),          // decode_heif
@@ -1217,7 +1221,7 @@ const LOOK_ON_ITS_OWN: [(&str, &str, &str); 3] = [
         "a file an earlier Undo took out without an answer, looked at before any step of this one",
     ),
     (
-        "files/file_ops.rs",
+        "files/delete_steps.rs",
         "is_deleted",
         "a photo whose delete answered done or was judged done after all, looked at after that",
     ),
@@ -5513,6 +5517,7 @@ fn one_rule_tells_the_folder_a_log_noted() {
         "files/job_log.rs",
         "files/job_decisions.rs",
         "files/file_ops.rs",
+        "files/delete_steps.rs",
     ];
     let wrong: Vec<String> = (rust_sources().iter())
         .filter(|(file, _)| files.contains(&file.as_str()))
@@ -5703,8 +5708,9 @@ fn finds_a_proof_taken_outside_the_end_of_a_job() {
 #[test]
 fn changes_on_the_disk_in_jobs_keep_their_errors() {
     // The files whose code runs the jobs that keep a log, and the steps those jobs take there.
-    const JOB_FILES: [&str; 7] = [
+    const JOB_FILES: [&str; 8] = [
         "files/file_ops.rs",
+        "files/delete_steps.rs",
         "files/transfer_steps.rs",
         "files/trash.rs",
         "images/save.rs",
