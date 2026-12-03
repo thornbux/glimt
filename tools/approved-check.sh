@@ -73,32 +73,61 @@ def table_rows(text):
                 row = None
     return rows
 
-def item_ends(lines, start):
-    """Returns the index of the last line of the item under the `#[cfg(test)]` at start: the
-    first line after its attributes where every bracket opened since has closed and that ends in
-    `;` or `}`. Brackets are counted, not indents, as rustfmt splits a statement over deeper
-    lines. Strings, character literals and line comments are left out of the count."""
-    depth, began = 0, False
-    for j in range(start + 1, len(lines)):
-        code = re.sub(r'"(?:\\.|[^"\\])*"', '""', lines[j])
-        code = re.sub(r"'(?:\\.|[^'\\])'", "''", code)
-        code = code.split("//")[0].rstrip()
-        if not began and depth == 0 and code.strip().startswith("#["):
-            depth += code.count("[") - code.count("]")
-            continue
-        began = began or depth == 0
-        depth += sum({"(": 1, "[": 1, "{": 1, ")": -1, "]": -1, "}": -1}.get(c, 0) for c in code)
-        if began and depth <= 0 and code.endswith((";", "}")):
+def code_only(text):
+    """Returns text with every string, character literal and comment blanked to spaces, its
+    newlines kept, read in one pass so a literal or comment over several lines is left out too."""
+    out, i, n = [], 0, len(text)
+    def blank(end):
+        out.append("".join(c if c == "\n" else " " for c in text[i:end]))
+        return end
+    while i < n:
+        raw = re.match(r'b?r(#*)"', text[i:i + 300])
+        if text.startswith("//", i):
+            end = text.find("\n", i)
+            i = blank(n if end < 0 else end)
+        elif text.startswith("/*", i):
+            depth, j = 1, i + 2
+            while j < n and depth:
+                depth += {"/*": 1, "*/": -1}.get(text[j:j + 2], 0)
+                j += 2 if text[j:j + 2] in ("/*", "*/") else 1
+            i = blank(j)
+        elif raw and (i == 0 or not (text[i - 1].isalnum() or text[i - 1] == "_")):
+            end = text.find('"' + raw.group(1), i + raw.end())
+            i = blank(n if end < 0 else end + 1 + len(raw.group(1)))
+        elif text[i] == '"':
+            j = i + 1
+            while j < n and text[j] != '"':
+                j += 2 if text[j] == "\\" else 1
+            i = blank(j + 1)
+        elif text[i] == "'" and re.match(r"'(?:\\.[^']*|[^'\\])'", text[i:i + 12]):
+            i = blank(i + re.match(r"'(?:\\.[^']*|[^'\\])'", text[i:i + 12]).end())
+        else:
+            out.append(text[i])
+            i += 1
+    return "".join(out)
+
+def item_ends(code, start):
+    """Returns the index of the last line of the item under the `#[cfg(test)]` at start, in the
+    lines of code_only: the first line where every bracket opened since has closed and that ends
+    in `;`, `}` or `,` (a field, a variant or a match arm). Brackets are
+    counted, not indents, as rustfmt splits an attribute or a statement over deeper lines."""
+    depth = 0
+    for j in range(start + 1, len(code)):
+        line = code[j].strip()
+        depth += sum({"(": 1, "[": 1, "{": 1, ")": -1, "]": -1, "}": -1}.get(c, 0) for c in line)
+        # An attribute's line, `#[…]` or the `)]` that ends one rustfmt split, ends in `]`.
+        if depth <= 0 and line.endswith((";", "}", ",")):
             return j
-    return len(lines) - 1
+    return len(code) - 1
 
 def production_allows(text):
     """Returns the allow and expect attributes outside `#[cfg(test)]` items, as a multiset."""
     lines = text.split("\n")
+    blanked = code_only(text).split("\n")
     kept, i = [], 0
     while i < len(lines):
-        if lines[i].strip() == "#[cfg(test)]":
-            i = item_ends(lines, i) + 1
+        if blanked[i].strip() == "#[cfg(test)]":
+            i = item_ends(blanked, i) + 1
         else:
             kept.append(lines[i])
             i += 1
@@ -239,6 +268,15 @@ CASES = [
     ("allow after a statement rustfmt split, on a test item", {"src/a.rs": A_RS.replace(
         "fn a() {}", "fn a() {}\n\nfn c() {\n    #[cfg(test)]\n    let x = [1]\n        .iter()\n"
         "        .count();\n    #[allow(clippy::unwrap_used)]\n    let y = 2;\n}")}, False),
+    ("allow after a test item's attribute rustfmt split", {"src/a.rs": A_RS.replace(
+        "fn a() {}", "fn a() {}\n\n#[cfg(test)]\n#[allow(\n    dead_code,\n)]\nfn h() {}\n\n"
+        "#[allow(clippy::disallowed_methods)]\nfn c() {}")}, False),
+    ("allow after a test field that is not the last", {"src/a.rs": A_RS.replace(
+        "fn a() {}", "fn a() {}\n\nstruct S {\n    #[cfg(test)]\n    t: u8,\n    "
+        "#[allow(clippy::disallowed_methods)]\n    u: u8,\n}")}, False),
+    ("allow after a test item with a string over lines", {"src/a.rs": A_RS.replace(
+        "fn a() {}", "fn a() {}\n\n#[cfg(test)]\nconst T: &str = \"{\n(\";\n\n"
+        "#[allow(clippy::disallowed_methods)]\nfn c() {}")}, False),
     ("allow in a test module", {"src/support/source_rules.rs":
                                 TABLE + "#[allow(clippy::disallowed_methods)]\nfn x() {}\n"}, True),
     ("renamed with its allows", {"src/a.rs": None, "src/renamed.rs": A_RS,
