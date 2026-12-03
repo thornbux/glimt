@@ -18,6 +18,10 @@ and versions follow [Semantic Versioning](https://semver.org/).
 - A Move to Trash counts a sidecar that the trash could not take by the trash's answer, not by a
   look at its name afterwards. On a share whose cache then said the sidecar was gone, the Undo
   of a photo that went without it found the sidecar in the way, and the photo stayed in the trash.
+- A Move to Trash takes a photo back out of the trash when one of its sidecars may not have gone
+  with it. It now takes that sidecar back too when a share did its move and lost the answer, from
+  the trash if it is there. Before, the photo came back without it, and the sidecar stayed in the
+  trash.
 
 ## [0.115.0] - 2026-12-02
 
