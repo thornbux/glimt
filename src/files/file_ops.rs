@@ -5729,6 +5729,35 @@ mod tests {
         empty_trash_of(&dir);
     }
 
+    /// A Move to Trash whose sidecar's move a share did and lost the answer of, where no look can
+    /// tell where the sidecar is, takes the photo back out of the trash, and the sidecar with it.
+    /// Before, the sidecar counted as still at its name, and stayed in the trash, parted from its
+    /// photo.
+    /// Risk: a photo back from the trash without its keywords, which wait in the trash.
+    #[test]
+    fn a_sidecar_whose_trash_lost_its_answer_comes_back_with_its_photo() {
+        let dir = contract_folder("trash-sidecar-lost");
+        let a = dir.join("a.png");
+        let side = crate::metadata::xmp::sidecar(&a);
+        let picked = crate::files::file_io::PickedFiles::new(vec![a.clone()]);
+        let (_, picked) = picked.wait_for_fingerprints();
+        let share = crate::support::test_support::SimulatedShare::over(&dir);
+        share.loses_answers_from(&side, libc::EIO);
+        share.fails_after_step(&side, &[&side], libc::EIO);
+        let mut errors = Vec::new();
+        let (gone, _, _) = crate::files::delete_steps::delete_chunk_alone(
+            std::slice::from_ref(&a),
+            &picked,
+            (super::Removal::Trash, None),
+            &mut errors,
+        );
+        drop(share);
+        assert!(gone.is_empty() && a.exists(), "{errors:?}");
+        assert_eq!(std::fs::read_to_string(&side).unwrap(), "a", "{errors:?}");
+        std::fs::remove_dir_all(&dir).unwrap();
+        empty_trash_of(&dir);
+    }
+
     /// A Move to Trash that takes a photo's sidecar but not the photo takes the sidecar back
     /// out of the trash, so that the photo keeps its keywords.
     #[test]

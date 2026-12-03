@@ -600,8 +600,11 @@ fn keep_aside_of_a_photo_gone_without_answer(
 /// Takes each photo of `went` whose sidecars did not all go to the trash back out of it, with
 /// those of its sidecars that went, so that the photo and its keywords stay together.
 /// Otherwise the sidecar would wait at the old name for the next file of that name. The move to
-/// the trash began at `since`. Returns the files taken back, each told in `errors`. A file that
-/// cannot come back stays in the trash, and its Undo puts it back beside the sidecar left.
+/// the trash began at `since`. A sidecar whose move may have been done is looked for in the trash
+/// and not counted in the way at its name, as for an Undo (`sidecars_for_the_undo`), so that it
+/// comes back to its photo wherever it is. Returns the files taken back, each told in `errors`.
+/// A file that cannot come back stays in the trash, and its Undo puts it back beside the sidecar
+/// left.
 fn take_back_from_the_trash(
     went: &[WentToTheTrash],
     since: std::time::SystemTime,
@@ -618,21 +621,21 @@ fn take_back_from_the_trash(
     };
     let mut first_left = Vec::new();
     for photo in went {
-        // A sidecar whose move the trash told as failed counts as left, also one that may have
-        // gone all the same, as it may still be there. A photo with none left went whole.
-        let (gone, left): (Vec<_>, Vec<_>) =
-            (photo.sidecars.iter()).partition(|(_, went)| *went == SidecarWent::Gone);
-        let gone = gone.into_iter().map(|(side, _)| side.clone());
-        let left: Vec<PathBuf> = left.into_iter().map(|(side, _)| side.clone()).collect();
-        let file = photo.photo.clone();
+        let sides: Vec<TrashedSidecar> = (photo.sidecars.iter())
+            .map(|(side, went)| TrashedSidecar {
+                photo: photo.photo.clone(),
+                sidecar: side.clone(),
+                went: *went,
+            })
+            .collect();
+        // A photo with no sidecar that may still be at its name went whole.
+        let (in_the_trash, left) = delete_plan::sidecars_for_the_undo(&sides);
         let Some(side) = left.first() else {
             continue;
         };
-        first_left.push((file.clone(), side.clone()));
-        trash_move.files.push(file);
-        trash_move
-            .sidecars
-            .extend(gone.map(|side| (photo.photo.clone(), side)));
+        first_left.push((photo.photo.clone(), side.clone()));
+        trash_move.files.push(photo.photo.clone());
+        trash_move.sidecars.extend(in_the_trash);
         trash_move.sidecars_left.extend(left);
     }
     if trash_move.files.is_empty() {
