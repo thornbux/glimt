@@ -62,34 +62,84 @@ pub(crate) enum SidecarWent {
 /// A sidecar of a photo that went to the trash, and where its step's answer left it.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct TrashedSidecar {
-    pub(crate) photo: PathBuf,
-    pub(crate) sidecar: PathBuf,
-    pub(crate) went: SidecarWent,
+    photo: PathBuf,
+    sidecar: PathBuf,
+    went: SidecarWent,
+}
+
+impl TrashedSidecar {
+    /// Makes the sidecar `sidecar` of `photo`, which a move to the trash or a delete for good
+    /// took, placed by its step's answer `failed`: `None` when no failure was told of it
+    /// (`sidecar_went`).
+    pub(crate) fn new(photo: PathBuf, sidecar: PathBuf, failed: Option<StepFailed>) -> Self {
+        TrashedSidecar {
+            photo,
+            sidecar,
+            went: sidecar_went(failed),
+        }
+    }
+
+    /// Returns the sidecar's name before the move.
+    #[cfg(test)]
+    pub(crate) fn sidecar(&self) -> &Path {
+        &self.sidecar
+    }
 }
 
 /// A photo that the trash answered went, with its sidecars by the trash's answer for each.
 #[derive(Debug, PartialEq)]
 pub(crate) struct WentToTheTrash {
-    pub(crate) photo: PathBuf,
-    pub(crate) sidecars: Vec<(PathBuf, SidecarWent)>,
+    photo: PathBuf,
+    sidecars: Vec<TrashedSidecar>,
+}
+
+impl WentToTheTrash {
+    /// Returns the photo that went.
+    pub(crate) fn photo(&self) -> &Path {
+        &self.photo
+    }
+
+    /// Returns its sidecars, each by its step's answer.
+    pub(crate) fn sidecars(&self) -> &[TrashedSidecar] {
+        &self.sidecars
+    }
+
+    /// Returns the photo and its sidecars.
+    pub(crate) fn into_parts(self) -> (PathBuf, Vec<TrashedSidecar>) {
+        (self.photo, self.sidecars)
+    }
 }
 
 /// What a chunk moved to the trash does after the trash's answers (`after_the_trash`).
-#[derive(Debug, Default, PartialEq)]
+#[derive(Debug, PartialEq)]
 pub(crate) struct AfterTheTrash {
     /// The photos that went, in the order they were given.
-    pub(crate) went: Vec<WentToTheTrash>,
+    went: Vec<WentToTheTrash>,
     /// The sidecars that went or may have gone of photos whose step surely did nothing, which
     /// come back out of the trash to them when they are there. Adobe's sidecar of a stem that
     /// went with another RAW file of the stem is among them for a RAW file of the stem that
     /// stayed. Each is given after its photo.
-    pub(crate) sidecars_back: Vec<(PathBuf, PathBuf)>,
+    sidecars_back: Vec<(PathBuf, PathBuf)>,
     /// The photos that did not surely go: those whose step surely did nothing, and those that
     /// may have gone.
-    pub(crate) stayed: Vec<PathBuf>,
+    stayed: Vec<PathBuf>,
     /// Whether a photo may have gone all the same, so that the log stays for the next start,
     /// which looks again.
-    pub(crate) keeps_the_log: bool,
+    keeps_the_log: bool,
+}
+
+impl AfterTheTrash {
+    /// Returns whether a photo may have gone all the same, so that the log stays for the next
+    /// start, which looks again.
+    pub(crate) fn keeps_the_log(&self) -> bool {
+        self.keeps_the_log
+    }
+
+    /// Returns the photos that went, the sidecars that come back out of the trash to photos
+    /// that stayed, and the photos that did not surely go, as the fields say.
+    pub(crate) fn into_parts(self) -> (Vec<WentToTheTrash>, Vec<(PathBuf, PathBuf)>, Vec<PathBuf>) {
+        (self.went, self.sidecars_back, self.stayed)
+    }
 }
 
 /// What a delete for good keeps of its log for a later start, after a step that failed.
@@ -103,6 +153,27 @@ pub(crate) enum KeepLog {
     /// The log stays without the photo written down as kept, as the photo may have been deleted
     /// (`DeleteLog::keep_log_for_a_later_start`).
     WithoutThePhoto,
+}
+
+/// What the delete for good of a photo answered.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum Removed {
+    /// It was not deleted: a sidecar could not be put aside, or the delete failed and was not
+    /// done after all.
+    No,
+    /// The delete answered done.
+    Answered,
+    /// The delete failed and was judged done after all (`done_after_all`).
+    AfterAnError,
+}
+
+/// What the look at a photo's name after its delete found.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum LookAfter {
+    /// The name is surely gone.
+    Gone,
+    /// The name is there, or the look failed.
+    NotSurelyGone,
 }
 
 /// What a delete for good does with a photo and its sidecars put aside, after the photo's delete
@@ -150,13 +221,13 @@ pub(crate) fn after_the_trash(
         .collect();
     let went = (went_with.into_iter())
         .map(|(photo, sides)| WentToTheTrash {
-            photo,
             sidecars: (sides.into_iter())
                 .map(|side| {
-                    let went = sidecar_went(failed.get(&side).copied());
-                    (side, went)
+                    let failed = failed.get(&side).copied();
+                    TrashedSidecar::new(photo.clone(), side, failed)
                 })
                 .collect(),
+            photo,
         })
         .collect();
     AfterTheTrash {
@@ -169,7 +240,7 @@ pub(crate) fn after_the_trash(
 
 /// Returns where a sidecar is after a move to the trash whose answer for it was `failed`: `None`
 /// when the trash told no failure of it.
-pub(crate) fn sidecar_went(failed: Option<StepFailed>) -> SidecarWent {
+fn sidecar_went(failed: Option<StepFailed>) -> SidecarWent {
     match failed {
         None => SidecarWent::Gone,
         Some(StepFailed::SurelyNot) => SidecarWent::Left,
@@ -207,28 +278,27 @@ pub(crate) fn kept_after_a_failed_put_aside(failed: StepFailed) -> KeepLog {
 }
 
 /// Returns what a delete for good keeps of its log after a sidecar put aside could not get its
-/// name back, its photo's delete having answered done (`deleted`) or not. A photo deleted all the
-/// same is not kept, so that the next start, which finds it gone, deletes its hidden sidecar and
-/// forgets its marks.
-pub(crate) fn kept_after_a_failed_give_back(deleted: bool) -> KeepLog {
-    match deleted {
-        true => KeepLog::WithoutThePhoto,
-        false => KeepLog::ForThePhoto,
+/// name back, by what its photo's delete answered (`removed`). A photo deleted all the same is
+/// not kept, so that the next start, which finds it gone, deletes its hidden sidecar and forgets
+/// its marks.
+pub(crate) fn kept_after_a_failed_give_back(removed: Removed) -> KeepLog {
+    match removed {
+        Removed::Answered | Removed::AfterAnError => KeepLog::WithoutThePhoto,
+        Removed::No => KeepLog::ForThePhoto,
     }
 }
 
-/// Returns what a delete for good does with a photo whose delete answered done or was judged done
-/// after all (`deleted`), whose look after it found it surely gone (`is_gone`), and whose remove
-/// answered at once (`answered`), or failed and was judged done after all. A delete that
-/// answered done, followed by a look that failed, may have deleted the photo, so the log stays
-/// for the next start. A photo gone without an answer keeps its sidecars hidden, as another
-/// program may have moved it away at that moment (#176).
-pub(crate) fn after_the_delete(deleted: bool, is_gone: bool, answered: bool) -> AfterTheDelete {
-    match (deleted && is_gone, answered) {
-        (false, _) if deleted => AfterTheDelete::GiveBack(KeepLog::WithoutThePhoto),
-        (false, _) => AfterTheDelete::GiveBack(KeepLog::No),
-        (true, false) => AfterTheDelete::KeepAside,
-        (true, true) => AfterTheDelete::RemoveHidden,
+/// Returns what a delete for good does with a photo by what its delete answered (`removed`) and
+/// what the look after it found (`look`). A delete that was done, followed by a look that failed,
+/// may have deleted the photo, so the log stays for the next start. A photo gone without an
+/// answer keeps its sidecars hidden, as another program may have moved it away at that moment
+/// (#176).
+pub(crate) fn after_the_delete(removed: Removed, look: LookAfter) -> AfterTheDelete {
+    match (removed, look) {
+        (Removed::No, _) => AfterTheDelete::GiveBack(KeepLog::No),
+        (_, LookAfter::NotSurelyGone) => AfterTheDelete::GiveBack(KeepLog::WithoutThePhoto),
+        (Removed::AfterAnError, LookAfter::Gone) => AfterTheDelete::KeepAside,
+        (Removed::Answered, LookAfter::Gone) => AfterTheDelete::RemoveHidden,
     }
 }
 
@@ -393,17 +463,19 @@ mod tests {
             (p("c.jpg"), MayHaveBeenDone),
         ]);
         let judged = after_the_trash(photos, &failed);
-        let went = |photo: &str, sides: &[(&str, SidecarWent)]| WentToTheTrash {
+        let went = |photo: &str, sides: &[(&str, Option<StepFailed>)]| WentToTheTrash {
             photo: p(photo),
-            sidecars: sides.iter().map(|(n, went)| (p(n), *went)).collect(),
+            sidecars: (sides.iter())
+                .map(|(n, failed)| TrashedSidecar::new(p(photo), p(n), *failed))
+                .collect(),
         };
         assert_eq!(
             judged,
             AfterTheTrash {
                 went: vec![
-                    went("a.jpg", &[("a.jpg.xmp", SidecarWent::Gone)]),
-                    went("r.nef", &[("r.nef.xmp", SidecarWent::Gone)]),
-                    went("b.jpg", &[("b.jpg.xmp", SidecarWent::MayHaveGone)]),
+                    went("a.jpg", &[("a.jpg.xmp", None)]),
+                    went("r.nef", &[("r.nef.xmp", None)]),
+                    went("b.jpg", &[("b.jpg.xmp", Some(MayHaveBeenDone))]),
                 ],
                 sidecars_back: vec![(p("r.cr2"), p("r.cr2.xmp")), (p("r.cr2"), p("r.xmp"))],
                 stayed: vec![p("r.cr2"), p("c.jpg")],
@@ -442,15 +514,11 @@ mod tests {
     /// photo cannot come back beside it, or one in the trash for one at its name.
     #[test]
     fn the_undo_counts_each_sidecar_by_its_answer() {
-        let side = |name: &str, went| TrashedSidecar {
-            photo: p("a.jpg"),
-            sidecar: p(name),
-            went,
-        };
+        let side = |name: &str, failed| TrashedSidecar::new(p("a.jpg"), p(name), failed);
         let sides = [
-            side("gone.xmp", SidecarWent::Gone),
-            side("left.xmp", SidecarWent::Left),
-            side("doubt.xmp", SidecarWent::MayHaveGone),
+            side("gone.xmp", None),
+            side("left.xmp", Some(SurelyNot)),
+            side("doubt.xmp", Some(MayHaveBeenDone)),
         ];
         let (in_the_trash, beside) = sidecars_for_the_undo(&sides);
         let with_the_photo = |name: &str| (p("a.jpg"), p(name));
@@ -473,17 +541,20 @@ mod tests {
     fn a_delete_for_good_decides_after_each_photo() {
         use AfterTheDelete::{GiveBack, KeepAside, RemoveHidden};
         let rows = [
-            (false, false, true, GiveBack(KeepLog::No)),
-            (true, false, true, GiveBack(KeepLog::WithoutThePhoto)),
-            (true, true, false, KeepAside),
-            (true, true, true, RemoveHidden),
+            (Removed::No, LookAfter::NotSurelyGone, GiveBack(KeepLog::No)),
+            (
+                Removed::Answered,
+                LookAfter::NotSurelyGone,
+                GiveBack(KeepLog::WithoutThePhoto),
+            ),
+            (Removed::AfterAnError, LookAfter::Gone, KeepAside),
+            (Removed::Answered, LookAfter::Gone, RemoveHidden),
         ];
-        for (deleted, is_gone, answered, after) in rows {
-            let row = (deleted, is_gone, answered);
+        for (removed, look, after) in rows {
             assert_eq!(
-                after_the_delete(deleted, is_gone, answered),
+                after_the_delete(removed, look),
                 after,
-                "{row:?}"
+                "{removed:?} {look:?}"
             );
         }
         assert_eq!(
@@ -492,10 +563,13 @@ mod tests {
         );
         assert_eq!(kept_after_a_failed_put_aside(SurelyNot), KeepLog::No);
         assert_eq!(
-            kept_after_a_failed_give_back(true),
+            kept_after_a_failed_give_back(Removed::Answered),
             KeepLog::WithoutThePhoto
         );
-        assert_eq!(kept_after_a_failed_give_back(false), KeepLog::ForThePhoto);
+        assert_eq!(
+            kept_after_a_failed_give_back(Removed::No),
+            KeepLog::ForThePhoto
+        );
     }
 
     /// Risk: the question to delete for good is asked of a file left alone, or after a Stop.

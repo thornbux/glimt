@@ -7019,14 +7019,14 @@ mod tests {
                     None => {
                         assert!(!side.exists(), "{case}");
                         assert_eq!(
-                            sides.iter().filter(|s| s.sidecar == side).count(),
+                            sides.iter().filter(|s| s.sidecar() == side).count(),
                             1,
                             "{case}"
                         );
                     }
                     Some(_) => {
                         assert_eq!(std::fs::read_to_string(&side).unwrap(), "adobe", "{case}");
-                        assert!(!sides.iter().any(|s| s.sidecar == side), "{case}");
+                        assert!(!sides.iter().any(|s| s.sidecar() == side), "{case}");
                     }
                 }
                 empty_trash_of(&d);

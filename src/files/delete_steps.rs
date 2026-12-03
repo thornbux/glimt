@@ -3,8 +3,8 @@
 //! through file_io.
 
 use crate::files::delete_plan::{
-    self, AfterTheDelete, KeepLog, SidecarWent, TrashedSidecar, WentToTheTrash, after_the_delete,
-    kept_after_a_failed_give_back, kept_after_a_failed_put_aside,
+    self, AfterTheDelete, KeepLog, LookAfter, Removed, TrashedSidecar, WentToTheTrash,
+    after_the_delete, kept_after_a_failed_give_back, kept_after_a_failed_put_aside,
 };
 use crate::files::file_io::{
     Checked, PendingSync, PickedFingerprints, Transfer, done_after_all, is_surely_gone,
@@ -111,13 +111,10 @@ pub(super) fn delete_in_chunks(
                 .filter(|p| is_surely_gone(p))
                 .cloned()
                 .collect();
+            let no_answer = Some(StepFailed::MayHaveBeenDone);
             let side: Vec<TrashedSidecar> = (found.into_iter())
                 .filter(|(photo, _)| went.contains(photo))
-                .map(|(photo, sidecar)| TrashedSidecar {
-                    photo,
-                    sidecar,
-                    went: SidecarWent::MayHaveGone,
-                })
+                .map(|(photo, sidecar)| TrashedSidecar::new(photo, sidecar, no_answer))
                 .collect();
             // The next start looks again for a sidecar of a photo that stayed.
             if let Some(log) = delete_log
@@ -247,28 +244,27 @@ fn delete_chunk(
         .map(|(p, e)| (p.clone(), StepFailed::judged(e.may_have_been_done())))
         .collect();
     let judged = delete_plan::after_the_trash(sidecars_of_file, &answers);
-    if let Some(log) = log.filter(|_| judged.keeps_the_log) {
+    if let Some(log) = log.filter(|_| judged.keeps_the_log()) {
         log.keep_for_the_next_start();
     }
+    let (judged_went, sidecars_back, stayed) = judged.into_parts();
     // A sidecar that stays is told, as the photo's own errors are, because the next file of that
     // name would show its keywords.
     let mut back = HashSet::new();
     if let Some(e) = crate::files::trash::told_failure(&failed) {
-        take_back_sidecars(judged.sidecars_back, since, errors);
-        back = take_back_from_the_trash(&judged.went, since, errors);
+        take_back_sidecars(sidecars_back, since, errors);
+        back = take_back_from_the_trash(&judged_went, since, errors);
         errors.push(e);
     }
-    for p in judged.stayed.iter().chain(&back) {
+    for p in stayed.iter().chain(&back) {
         leaving.stays(p);
     }
-    let went_for_good = judged.went.into_iter().filter(|w| !back.contains(&w.photo));
+    let went_for_good = judged_went
+        .into_iter()
+        .filter(|w| !back.contains(w.photo()));
     let (mut went, mut side) = (Vec::new(), Vec::new());
-    for WentToTheTrash { photo, sidecars } in went_for_good {
-        side.extend(sidecars.into_iter().map(|(sidecar, went)| TrashedSidecar {
-            photo: photo.clone(),
-            sidecar,
-            went,
-        }));
+    for (photo, sidecars) in went_for_good.map(WentToTheTrash::into_parts) {
+        side.extend(sidecars);
         went.push(photo);
     }
     (went, side, left_alone)
@@ -411,26 +407,36 @@ fn delete_for_good(
         // A test's kill comes here, between the sidecars put aside and the photo deleted.
         #[cfg(test)]
         (aside.iter()).for_each(|(side, _)| crate::support::threads::panic_in_a_test_at(side));
-        let mut gone_without_answer = false;
-        let deleted = all_aside.map_err(|(at, e)| failed(&at, e)).is_ok() && {
-            // Delete without the trash, the one place.
-            let removed = crate::files::file_io::remove_checked(checked);
-            #[cfg(test)]
-            let removed = crate::support::test_support::simulated_share_after(
-                crate::support::test_support::RawCall::Remove,
-                p,
-                removed,
-            );
-            // A delete that a share did and lost the answer of is done, its sidecars kept.
-            gone_without_answer = removed.is_err();
-            let removed = note_failed(log.as_deref_mut(), p, done_after_all(removed, p, None));
-            removed.map_err(|e| failed(p, e)).is_ok()
+        let removed = match all_aside.map_err(|(at, e)| failed(&at, e)) {
+            Err(()) => Removed::No,
+            Ok(()) => {
+                // Delete without the trash, the one place.
+                let removed = crate::files::file_io::remove_checked(checked);
+                #[cfg(test)]
+                let removed = crate::support::test_support::simulated_share_after(
+                    crate::support::test_support::RawCall::Remove,
+                    p,
+                    removed,
+                );
+                // A delete that a share did and lost the answer of is done, its sidecars kept.
+                let answered = removed.is_ok();
+                let removed = note_failed(log.as_deref_mut(), p, done_after_all(removed, p, None));
+                match (removed.map_err(|e| failed(p, e)), answered) {
+                    (Err(()), _) => Removed::No,
+                    (Ok(()), true) => Removed::Answered,
+                    (Ok(()), false) => Removed::AfterAnError,
+                }
+            }
         };
-        let is_gone = deleted && is_deleted(p);
-        match after_the_delete(deleted, is_gone, !gone_without_answer) {
+        let look = match removed {
+            Removed::No => LookAfter::NotSurelyGone,
+            Removed::Answered | Removed::AfterAnError if is_deleted(p) => LookAfter::Gone,
+            Removed::Answered | Removed::AfterAnError => LookAfter::NotSurelyGone,
+        };
+        match after_the_delete(removed, look) {
             AfterTheDelete::GiveBack(keep) => {
                 keep_the_log(log.as_deref_mut(), keep, p);
-                give_back_put_aside(aside, (p, deleted), log.as_deref_mut(), &mut failed);
+                give_back_put_aside(aside, (p, removed), log.as_deref_mut(), &mut failed);
                 leaving.stays(p);
                 continue;
             }
@@ -476,11 +482,7 @@ fn remove_hidden_sidecars(
         // A removal that a share did and lost the answer of is done. Before, the user was
         // told that the sidecar could not be deleted when it was gone.
         match crate::files::file_io::done_after_all(removed, made.hidden(), None) {
-            Ok(()) => sides.push(TrashedSidecar {
-                photo: p.to_path_buf(),
-                sidecar: side,
-                went: SidecarWent::Gone,
-            }),
+            Ok(()) => sides.push(TrashedSidecar::new(p.to_path_buf(), side, None)),
             Err(e) => failed(&side, e),
         }
     }
@@ -491,11 +493,11 @@ fn remove_hidden_sidecars(
 /// its own name back, last first, as a batch of its own. The batch's folder is synced before the
 /// job ends and its log goes, as the log may be on another disk, whose removal could reach it
 /// before them. A sidecar that cannot come back keeps the log for the next start, which gives
-/// it back to a photo still there, and is told through `failed`. `deleted` says whether the
-/// photo's delete answered done, so that a photo deleted all the same is not kept.
+/// it back to a photo still there, and is told through `failed`. `removed` says what the photo's
+/// delete answered, so that a photo deleted all the same is not kept.
 fn give_back_put_aside(
     aside: Vec<(PathBuf, crate::files::file_io::PutAside)>,
-    (p, deleted): (&Path, bool),
+    (p, removed): (&Path, Removed),
     mut log: Option<&mut journal::DeleteLog>,
     failed: &mut impl FnMut(&Path, std::io::Error),
 ) {
@@ -509,7 +511,7 @@ fn give_back_put_aside(
             // deletes its hidden sidecar and forgets its marks.
             keep_the_log(
                 log.as_deref_mut(),
-                kept_after_a_failed_give_back(deleted),
+                kept_after_a_failed_give_back(removed),
                 p,
             );
             failed(&side, journal::may_be_hidden(e, p, made.hidden()));
@@ -663,20 +665,13 @@ fn take_back_from_the_trash(
     };
     let mut first_left = Vec::new();
     for photo in went {
-        let sides: Vec<TrashedSidecar> = (photo.sidecars.iter())
-            .map(|(side, went)| TrashedSidecar {
-                photo: photo.photo.clone(),
-                sidecar: side.clone(),
-                went: *went,
-            })
-            .collect();
         // A photo with no sidecar that may still be at its name went whole.
-        let (in_the_trash, left) = delete_plan::sidecars_for_the_undo(&sides);
+        let (in_the_trash, left) = delete_plan::sidecars_for_the_undo(photo.sidecars());
         let Some(side) = left.first() else {
             continue;
         };
-        first_left.push((photo.photo.clone(), side.clone()));
-        trash_move.files.push(photo.photo.clone());
+        first_left.push((photo.photo().to_path_buf(), side.clone()));
+        trash_move.files.push(photo.photo().to_path_buf());
         trash_move.sidecars.extend(in_the_trash);
         trash_move.sidecars_left.extend(left);
     }
