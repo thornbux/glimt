@@ -5,6 +5,13 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed
+
+- The start after Glimt was killed during a Rename Many, when the user puts the old names back,
+  keeps a photo at its new name when the sidecar that another window wrote there cannot go back
+  with it, and asks again at the next start, as the window's own undo does. Before, it put the
+  photo back and left the sidecar at the new name, parted from its photo.
+
 ## [0.116.0] - 2026-12-03
 
 ### Fixed
