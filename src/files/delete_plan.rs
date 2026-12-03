@@ -482,6 +482,11 @@ mod tests {
                 keeps_the_log: true,
             }
         );
+        // Risk: the steps read the plan through keeps_the_log(), and a photo that may have gone
+        // loses its log, with its marks at its name for the next file there.
+        let photos = vec![(p("c.jpg"), vec![p("c.jpg.xmp")])];
+        let may_have_gone = HashMap::from([(p("c.jpg"), MayHaveBeenDone)]);
+        assert!(after_the_trash(photos, &may_have_gone).keeps_the_log());
         // Without a photo that may have gone, the log goes as usual.
         let only_surely = HashMap::from([(p("a.jpg"), SurelyNot)]);
         let judged = after_the_trash(vec![(p("a.jpg"), vec![p("a.jpg.xmp")])], &only_surely);
