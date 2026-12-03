@@ -11424,11 +11424,19 @@ fn the_rules_name_what_exists() {
         "has_sidecar",      // the naming rule's example
         "FLATPAK_USER_DIR", // flatpak's own variable, in RELEASING.md
     ];
-    fn read_tree(path: &Path, into: &mut String) {
+    // Under src only the code is read (.rs, and the .txt files the code reads), because a rules
+    // document there, such as src/files/AGENTS.md, would otherwise find its own names.
+    fn read_tree(path: &Path, only_code: bool, into: &mut String) {
         if path.is_dir() {
             for entry in std::fs::read_dir(path).unwrap().flatten() {
-                read_tree(&entry.path(), into);
+                read_tree(&entry.path(), only_code, into);
             }
+        } else if only_code
+            && !path
+                .extension()
+                .is_some_and(|extension| extension == "rs" || extension == "txt")
+        {
+            // A file under src that is no code is left out.
         } else if let Ok(text) = std::fs::read_to_string(path) {
             into.push_str(&text);
             into.push('\n');
@@ -11437,12 +11445,16 @@ fn the_rules_name_what_exists() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     let mut code = String::new();
     for part in ["src", "tools", ".github", "Cargo.toml", "clippy.toml"] {
-        read_tree(&root.join(part), &mut code);
+        read_tree(&root.join(part), part == "src", &mut code);
     }
     let words: std::collections::HashSet<&str> =
         (code.split(|c: char| !c.is_ascii_alphanumeric() && c != '_')).collect();
     let mut wrong = Vec::new();
-    let mut docs = vec!["AGENTS.md".to_owned(), "src/files/AGENTS.md".to_owned()];
+    let mut docs = vec![
+        "AGENTS.md".to_owned(),
+        "po/AGENTS.md".to_owned(),
+        "src/files/AGENTS.md".to_owned(),
+    ];
     for folder in ["docs", "docs/adr"] {
         for entry in std::fs::read_dir(root.join(folder)).unwrap().flatten() {
             let name = entry.file_name().to_string_lossy().into_owned();

@@ -4,25 +4,47 @@
 # decides, and what it asks*). Such a commit:
 # - changes clippy.toml or src/frozen-1.0.txt;
 # - takes a line out of src/keys-1.0.txt (a new action adds one there without asking);
-# - adds a row to source_rules::ALLOWED_RAW_CALLS;
-# - adds an #[allow(…)] or #[expect(…)] to code outside the tests.
+# - adds a row to source_rules::ALLOWED_RAW_CALLS: a row whose text was not in the table before,
+#   also when another row goes out in the same commit;
+# - adds an #[allow(…)] or #[expect(…)] to code outside the tests: one more of an attribute's
+#   text in a file than the file had before. A renamed file is compared with its old name. Code
+#   moved from one file to another without a rename counts as new in its new file, and needs the
+#   line: that is on purpose, not a false positive, as moved code is the place an exception
+#   slips in.
+# Outside the tests means not inside an item under `#[cfg(test)]`, and not in a file whose
+# module, or a module above it, is declared under `#[cfg(test)]` (source_rules.rs,
+# test_support.rs), as the mod lines from src/main.rs down say.
 # The line marks a choice made on purpose; it locks nothing, as anyone can write it.
 #
 # It reads the commits from BASE to HEAD, merges left out, and prints each commit that needs the
 # line and lacks it, with the reasons, and exits 1 when there is one.
 #
 # Usage: tools/approved-check.sh [BASE]   (BASE defaults to the merge base with origin/main)
+#        tools/approved-check.sh --self-test   (checks the verdicts on a throw-away repository)
 set -euo pipefail
 cd "$(dirname "$0")/.."
-base=${1:-$(git merge-base HEAD origin/main)}
+if [ "${1:-}" = --self-test ]; then
+    base=--self-test
+else
+    base=${1:-$(git merge-base HEAD origin/main)}
+fi
 
 python3 -I - "$base" <<'EOF'
+import collections
+import os
 import re
 import subprocess
 import sys
+import tempfile
+
+REPO = None
+# The self-test's git reads none of the user's settings, hooks or signing.
+ISOLATED = []
+ENVIRONMENT = None
 
 def git(*args):
-    return subprocess.run(["git", *args], check=True, capture_output=True, text=True).stdout
+    return subprocess.run(["git", *ISOLATED, *args], cwd=REPO, env=ENVIRONMENT, check=True,
+                          capture_output=True, text=True).stdout
 
 def show(commit, path):
     try:
@@ -30,30 +52,110 @@ def show(commit, path):
     except subprocess.CalledProcessError:
         return ""
 
+def collapsed(text):
+    return " ".join(text.split())
+
 def table_rows(text):
-    """Counts the rows of ALLOWED_RAW_CALLS: one opening parenthesis at the table's indent."""
+    """Returns the rows of ALLOWED_RAW_CALLS as a multiset of their texts."""
+    rows = collections.Counter()
     start = text.find("const ALLOWED_RAW_CALLS")
     if start < 0:
-        return 0
-    end = text.find("\n];", start)
-    return len(re.findall(r"^    \(", text[start:end], re.M))
+        return rows
+    lines = text[start:text.find("\n];", start)].split("\n")
+    row = None
+    for line in lines[1:]:
+        if line.startswith("    ("):
+            row = []
+        if row is not None:
+            row.append(line)
+            if line.rstrip().endswith("),") and (line.startswith("    )") or len(row) == 1):
+                rows[collapsed("\n".join(row))] += 1
+                row = None
+    return rows
+
+def item_ends(lines, start):
+    """Returns the index of the last line of the item under the `#[cfg(test)]` at start."""
+    indent = lines[start][: len(lines[start]) - len(lines[start].lstrip())]
+    for j in range(start + 1, len(lines)):
+        line = lines[j]
+        at_indent = line.startswith(indent) and not line[len(indent):][:1].isspace()
+        if at_indent and line.strip().startswith("#["):
+            continue
+        if at_indent and line.rstrip().endswith((";", "}")):
+            return j
+    return len(lines) - 1
 
 def production_allows(text):
-    """Counts the allow and expect attributes before the file's tests."""
-    tests = re.search(r"^#\[cfg\(test\)\]\s*\nmod tests", text, re.M)
-    code = text[: tests.start()] if tests else text
-    return len(re.findall(r"#!?\[\s*(allow|expect)\s*\(", code))
+    """Returns the allow and expect attributes outside `#[cfg(test)]` items, as a multiset."""
+    lines = text.split("\n")
+    kept, i = [], 0
+    while i < len(lines):
+        if lines[i].strip() == "#[cfg(test)]":
+            i = item_ends(lines, i) + 1
+        else:
+            kept.append(lines[i])
+            i += 1
+    code = "\n".join(kept)
+    found = collections.Counter()
+    for match in re.finditer(r"#!?\[\s*(allow|expect)\s*\(", code):
+        depth, j = 0, match.start() + 1
+        while j < len(code):
+            depth += {"[": 1, "]": -1}.get(code[j], 0)
+            if depth == 0:
+                break
+            j += 1
+        found[collapsed(code[match.start(): j + 1])] += 1
+    return found
 
-missing = []
-for commit in git("rev-list", "--no-merges", "--reverse", f"{sys.argv[1]}..HEAD").split():
-    message = git("log", "-1", "--format=%B", commit)
-    if re.search(r"^Approved-by: maintainer\s*$", message, re.M):
-        continue
+MOD_LINE = re.compile(r"^(pub(\([^)]*\))?\s+)?mod\s+(\w+)\s*;")
+PATH_ATTRIBUTE = re.compile(r'^#\[path\s*=\s*"([^"]+)"\]')
+
+def test_module_files(commit):
+    """Returns the .rs files of modules declared under `#[cfg(test)]`, or under such a module,
+    found by following the mod lines down from src/main.rs and src/lib.rs."""
+    files = set(git("ls-tree", "-r", "--name-only", commit, "--", "src").split())
+    found = set()
+    todo = [(root, False) for root in ("src/main.rs", "src/lib.rs") if root in files]
+    seen = set()
+    while todo:
+        path, is_test = todo.pop()
+        if path in seen:
+            continue
+        seen.add(path)
+        if is_test:
+            found.add(path)
+        folder = os.path.dirname(path)
+        name = os.path.basename(path)
+        children = folder if name in ("main.rs", "lib.rs", "mod.rs") else path[:-3]
+        attributes = []
+        for line in show(commit, path).split("\n"):
+            match = MOD_LINE.match(line)
+            if match:
+                under_test = "#[cfg(test)]" in attributes
+                given = next((m.group(1) for m in map(PATH_ATTRIBUTE.match, attributes) if m),
+                             None)
+                options = ([os.path.normpath(os.path.join(folder, given))] if given else
+                           [f"{children}/{match.group(3)}.rs",
+                            f"{children}/{match.group(3)}/mod.rs"])
+                for child in options:
+                    if child in files:
+                        todo.append((child, is_test or under_test))
+            if line.startswith("#["):
+                attributes.append(line.strip())
+            elif line.strip() and not line.startswith("//"):
+                attributes = []
+    return found
+
+def reasons_of(commit):
+    """Returns the reasons a commit needs the line, and an empty list when it needs none."""
     parent = f"{commit}^"
     reasons = []
-    changed = git("diff", "--name-only", parent, commit).split()
+    changed = {}
+    for line in git("diff", "-M", "--name-status", parent, commit).splitlines():
+        fields = line.split("\t")
+        changed[fields[-1]] = fields[1] if fields[0].startswith("R") else fields[-1]
     for path in ("clippy.toml", "src/frozen-1.0.txt"):
-        if path in changed:
+        if path in changed or path in changed.values():
             reasons.append(f"changes {path}")
     if "src/keys-1.0.txt" in changed:
         diff = git("diff", "-U0", parent, commit, "--", "src/keys-1.0.txt")
@@ -62,16 +164,124 @@ for commit in git("rev-list", "--no-merges", "--reverse", f"{sys.argv[1]}..HEAD"
     if "src/support/source_rules.rs" in changed:
         before = table_rows(show(parent, "src/support/source_rules.rs"))
         after = table_rows(show(commit, "src/support/source_rules.rs"))
-        if after > before:
-            reasons.append(f"adds {after - before} row(s) to ALLOWED_RAW_CALLS")
+        added = sum((after - before).values())
+        if added:
+            reasons.append(f"adds {added} row(s) to ALLOWED_RAW_CALLS")
     rust = [p for p in changed if p.startswith("src/") and p.endswith(".rs")]
-    before = sum(production_allows(show(parent, p)) for p in rust)
-    after = sum(production_allows(show(commit, p)) for p in rust)
-    if after > before:
-        reasons.append(f"adds {after - before} #[allow] or #[expect] outside the tests")
-    if reasons:
-        subject = message.split("\n")[0]
-        missing.append(f"{commit[:8]} {subject}\n  " + "; ".join(reasons))
+    added = {}
+    for path in rust:
+        before = production_allows(show(parent, changed[path]))
+        more = production_allows(show(commit, path)) - before
+        if more:
+            added[path] = more
+    # The module tree is read only when an attribute was added, as it reads every file.
+    tests_after = test_module_files(commit) if added else set()
+    for path, more in added.items():
+        if path not in tests_after:
+            for attribute, count in more.items():
+                reasons.append(f"adds {attribute} to {path}" +
+                               (f" ({count} times)" if count > 1 else ""))
+    return reasons
+
+def check(base):
+    missing = []
+    for commit in git("rev-list", "--no-merges", "--reverse", f"{base}..HEAD").split():
+        message = git("log", "-1", "--format=%B", commit)
+        if re.search(r"^Approved-by: maintainer\s*$", message, re.M):
+            continue
+        reasons = reasons_of(commit)
+        if reasons:
+            subject = message.split("\n")[0]
+            missing.append(f"{commit[:8]} {subject}\n  " + "; ".join(reasons))
+    return missing
+
+TABLE = """const ALLOWED_RAW_CALLS: &[(&str, &str, &str)] = &[
+    ("a.rs", "one", "the first reason"),
+    (
+        "b.rs",
+        "two",
+        "the second reason",
+    ),
+];
+"""
+A_RS = """#[allow(clippy::unwrap_used)] // cannot fail
+fn a() {}
+
+#[cfg(test)]
+mod tests {
+    fn t() {}
+}
+"""
+# Each case: its name, the files it writes (None removes one), its message, and whether the
+# commit needs the line and lacks it.
+CASES = [
+    ("row added", {"src/support/source_rules.rs":
+                   TABLE.replace("];", '    ("c.rs", "three", "a third reason"),\n];')}, False),
+    ("row swapped", {"src/support/source_rules.rs":
+                     TABLE.replace('"a.rs", "one"', '"c.rs", "three"')}, False),
+    ("row removed", {"src/support/source_rules.rs":
+                     TABLE.replace('    ("a.rs", "one", "the first reason"),\n', "")}, True),
+    ("allow swapped", {"src/a.rs": A_RS.replace("unwrap_used", "disallowed_methods")}, False),
+    ("allow split by rustfmt", {"src/a.rs": A_RS.replace(
+        "fn a() {}", "#[allow(\n    clippy::expect_used, // cannot fail\n)]\nfn b() {}")}, False),
+    ("allow in the tests", {"src/a.rs": A_RS.replace(
+        "    fn t() {}", "    #[allow(clippy::disallowed_methods)]\n    fn t() {}")}, True),
+    ("allow on a test item", {"src/a.rs": A_RS.replace(
+        "fn a() {}", "fn a() {}\n\n#[cfg(test)]\n#[allow(clippy::expect_used)]\nfn helper() {\n"
+        "    #[allow(clippy::disallowed_methods)]\n    let x = 1;\n}")}, True),
+    ("allow in a test module", {"src/support/source_rules.rs":
+                                TABLE + "#[allow(clippy::disallowed_methods)]\nfn x() {}\n"}, True),
+    ("renamed with its allows", {"src/a.rs": None, "src/renamed.rs": A_RS,
+                                 "src/main.rs": "mod renamed;\nmod support;\n"}, True),
+    ("clippy.toml", {"clippy.toml": "disallowed-methods = []\n"}, False),
+    ("keys line removed and added", {"src/keys-1.0.txt": "action One\naction Three\n"}, False),
+    ("keys line added", {"src/keys-1.0.txt": "action One\naction Two\naction Three\n"}, True),
+]
+
+def self_test():
+    global REPO, ISOLATED, ENVIRONMENT
+    failed = []
+    ISOLATED = ["-c", "core.hooksPath=/dev/null", "-c", "commit.gpgsign=false",
+                "-c", "user.name=self-test", "-c", "user.email=self-test@invalid"]
+    ENVIRONMENT = dict(os.environ, GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1")
+    # The folder goes when the test ends, also when it fails.
+    with tempfile.TemporaryDirectory() as folder:
+        REPO = folder
+        def commit(files, message):
+            for path, text in files.items():
+                full = os.path.join(folder, path)
+                if text is None:
+                    os.remove(full)
+                    continue
+                os.makedirs(os.path.dirname(full), exist_ok=True)
+                with open(full, "w") as f:
+                    f.write(text)
+            git("add", "-A")
+            git("commit", "-q", "-m", message)
+            return git("rev-parse", "HEAD").strip()
+        git("init", "-q")
+        base = commit({"src/main.rs": "mod a;\nmod support;\n",
+                "src/support.rs": "#[cfg(test)]\npub(crate) mod source_rules;\n",
+                "src/support/source_rules.rs": TABLE, "src/a.rs": A_RS,
+                "clippy.toml": "", "src/keys-1.0.txt": "action One\naction Two\n"}, "base")
+        cases = CASES + [("approved", {"clippy.toml": "msrv = \"1.80\"\n"}, True)]
+        # Each case is a commit of its own on the base, so that no case sees another's change.
+        for name, files, passes in cases:
+            git("checkout", "-q", "--detach", base)
+            message = name + ("\n\nApproved-by: maintainer" if name == "approved" else "")
+            commit(files, message)
+            passed = not check(base)
+            if passed != passes:
+                failed.append(f"{name}: {'passed' if passed else 'needs the line'}, "
+                              f"expected {'pass' if passes else 'needs the line'}")
+    for entry in failed:
+        print(entry)
+    print(f"approved-check self-test: {len(cases) - len(failed)} of {len(cases)} verdicts right.")
+    return 1 if failed else 0
+
+if sys.argv[1] == "--self-test":
+    sys.exit(self_test())
+missing = check(sys.argv[1])
 for entry in missing:
     print(entry)
 if missing:
