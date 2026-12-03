@@ -20,8 +20,9 @@ and versions follow [Semantic Versioning](https://semver.org/).
   of a photo that went without it found the sidecar in the way, and the photo stayed in the trash.
 - A Move to Trash takes a photo back out of the trash when one of its sidecars may not have gone
   with it. It now takes that sidecar back too when a share did its move and lost the answer, from
-  the trash if it is there. Before, the photo came back without it, and the sidecar stayed in the
-  trash.
+  the trash if it is there. So does a photo that the trash refused, also a RAW file that stayed
+  for Adobe's sidecar of its name stem (`IMG_1.xmp`). Before, the photo came back or stayed
+  without it, and the sidecar stayed in the trash.
 
 ## [0.115.0] - 2026-12-02
 
