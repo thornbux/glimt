@@ -7436,6 +7436,75 @@ mod tests {
         }
     }
 
+    /// A delete to the trash or for good of two RAW files of one name stem in different chunks
+    /// decides about Adobe's sidecar of the stem as one rule for the whole job does
+    /// (`transfer_plan::Leaving`): it leaves with the second of them, and stays beside one of
+    /// them that stays.
+    /// Risk: a delete that decides by its chunk sends the sidecar away from a RAW file that stays,
+    /// or leaves it behind when both went.
+    #[test]
+    fn a_delete_decides_about_adobes_sidecar_for_the_whole_job() {
+        let d =
+            std::env::temp_dir().join(format!("glimt-test-adobe-chunks-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        let fillers: Vec<PathBuf> = (0..12).map(|i| d.join(format!("f{i}.jpg"))).collect();
+        // A stem whose two RAW files fall in different chunks of the sidecar locks.
+        let chunk_of = |all: &[PathBuf], p: &PathBuf| {
+            let chunks = crate::metadata::xmp::chunks_by_sidecar_lock(all, 100);
+            chunks.iter().position(|c| c.contains(p))
+        };
+        let (cr2, nef, side, all) = (0..200)
+            .map(|k| {
+                let (cr2, nef) = (
+                    d.join(format!("IMG_{k}.CR2")),
+                    d.join(format!("IMG_{k}.NEF")),
+                );
+                let side = d.join(format!("IMG_{k}.XMP"));
+                let all = [fillers.clone(), vec![cr2.clone(), nef.clone()]].concat();
+                (cr2, nef, side, all)
+            })
+            .find(|(cr2, nef, _, all)| chunk_of(all, cr2) != chunk_of(all, nef))
+            .unwrap();
+        for removal in [super::Removal::Trash, super::Removal::ForGood] {
+            for stays in [None, Some(&cr2), Some(&nef)] {
+                for f in &all {
+                    std::fs::write(f, "photo").unwrap();
+                }
+                std::fs::write(&side, "adobe").unwrap();
+                let picked = crate::files::file_io::PickedFiles::new(all.clone());
+                let (_, picked) = picked.wait_for_fingerprints();
+                // Changed after the pick, it is left alone.
+                if let Some(stays) = stays {
+                    std::fs::write(stays, "changed since").unwrap();
+                }
+                let job =
+                    super::Job::new("Deleting", all.len(), super::JobWrites::TheFiles, vec![]);
+                let mut errors = Vec::new();
+                let (gone, sides, _) =
+                    super::delete_in_chunks(&all, &picked, (removal, None), &job, &mut errors);
+                let case = format!("{removal:?} {stays:?} {errors:?}");
+                assert_eq!(
+                    gone.len(),
+                    all.len() - usize::from(stays.is_some()),
+                    "{case}"
+                );
+                match stays {
+                    None => {
+                        assert!(!side.exists(), "{case}");
+                        assert_eq!(sides.iter().filter(|s| **s == side).count(), 1, "{case}");
+                    }
+                    Some(_) => {
+                        assert_eq!(std::fs::read_to_string(&side).unwrap(), "adobe", "{case}");
+                        assert!(!sides.contains(&side), "{case}");
+                    }
+                }
+                empty_trash_of(&d);
+            }
+        }
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
     /// Glimt killed during a Delete leaves the delete's log, and the next start forgets the
     /// marks of the files that went, and only those. Before, the marks were forgotten only in
     /// the delete's last report, so a kill (a logout's SIGKILL, a third close) left the stars of
