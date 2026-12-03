@@ -5717,6 +5717,34 @@ mod tests {
         empty_trash_of(&dir);
     }
 
+    /// A Move to Trash whose gio refuses the photo, after it took the photo's sidecar, whose
+    /// look then fails, takes the sidecar back out of the trash. Before, only a sidecar that
+    /// surely went came back to a photo that stayed, and this one waited in the trash.
+    /// Risk: a photo that stayed loses its keywords to the trash, with no record of them.
+    #[test]
+    fn a_sidecar_whose_trash_lost_its_answer_comes_back_to_a_photo_that_stayed() {
+        let dir = contract_folder("trash-stayed-sidecar-lost");
+        let a = dir.join("a.png");
+        let side = crate::metadata::xmp::sidecar(&a);
+        let picked = crate::files::file_io::PickedFiles::new(vec![a.clone()]);
+        let (_, picked) = picked.wait_for_fingerprints();
+        crate::files::trash::GIO_REFUSES_IN_A_TEST.set(Some(vec![a.clone()]));
+        let share = crate::support::test_support::SimulatedShare::over(&dir);
+        share.fails_after_step(&side, &[&side], libc::EIO);
+        let mut errors = Vec::new();
+        let (gone, _, _) = crate::files::delete_steps::delete_chunk_alone(
+            std::slice::from_ref(&a),
+            &picked,
+            (super::Removal::Trash, None),
+            &mut errors,
+        );
+        drop(share);
+        assert!(gone.is_empty() && a.exists(), "{errors:?}");
+        assert_eq!(std::fs::read_to_string(&side).unwrap(), "a", "{errors:?}");
+        std::fs::remove_dir_all(&dir).unwrap();
+        empty_trash_of(&dir);
+    }
+
     /// A Move to Trash that takes a photo's sidecar but not the photo takes the sidecar back
     /// out of the trash, so that the photo keeps its keywords.
     #[test]

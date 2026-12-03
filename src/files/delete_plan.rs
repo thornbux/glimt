@@ -79,9 +79,10 @@ pub(crate) struct WentToTheTrash {
 pub(crate) struct AfterTheTrash {
     /// The photos that went, in the order they were given.
     pub(crate) went: Vec<WentToTheTrash>,
-    /// The sidecars that went of photos whose step surely did nothing, which come back out of the
-    /// trash to them. Adobe's sidecar of a stem that went with another RAW file of the stem is
-    /// among them for a RAW file of the stem that stayed. Each is given after its photo.
+    /// The sidecars that went or may have gone of photos whose step surely did nothing, which
+    /// come back out of the trash to them when they are there. Adobe's sidecar of a stem that
+    /// went with another RAW file of the stem is among them for a RAW file of the stem that
+    /// stayed. Each is given after its photo.
     pub(crate) sidecars_back: Vec<(PathBuf, PathBuf)>,
     /// The photos that did not surely go: those whose step surely did nothing, and those that
     /// may have gone.
@@ -139,10 +140,12 @@ pub(crate) fn after_the_trash(
             sides.extend(theirs);
         }
     }
+    // A sidecar whose move may have been done is looked for in the trash too, as for an Undo;
+    // one that the trash surely left stays at its name, and is never looked for there.
     let sidecars_back = (stayed.iter())
         .filter(|(p, _)| did_surely_nothing(p))
         .flat_map(|(p, sides)| sides.iter().map(move |side| (p, side)))
-        .filter(|(_, side)| !failed.contains_key(*side))
+        .filter(|(_, side)| sidecar_went(failed.get(*side).copied()) != SidecarWent::Left)
         .map(|(p, side)| (p.clone(), side.clone()))
         .collect();
     let went = (went_with.into_iter())
@@ -412,6 +415,27 @@ mod tests {
         let judged = after_the_trash(vec![(p("a.jpg"), vec![p("a.jpg.xmp")])], &only_surely);
         assert!(!judged.keeps_the_log);
         assert_eq!(judged.sidecars_back, [(p("a.jpg"), p("a.jpg.xmp"))]);
+        // Risk: a sidecar whose move lost its answer, of a photo that surely stayed, waits in
+        // the trash with no record, also Adobe's given to a RAW file that stayed; one that the
+        // trash surely left is never looked for there.
+        let photos = vec![
+            (p("d.jpg"), vec![p("d.jpg.xmp")]),
+            (p("e.jpg"), vec![p("e.jpg.xmp")]),
+            (p("s.cr2"), Vec::new()),
+            (p("s.nef"), vec![p("s.xmp")]),
+        ];
+        let failed = HashMap::from([
+            (p("d.jpg"), SurelyNot),
+            (p("d.jpg.xmp"), MayHaveBeenDone),
+            (p("e.jpg"), SurelyNot),
+            (p("e.jpg.xmp"), SurelyNot),
+            (p("s.cr2"), SurelyNot),
+            (p("s.xmp"), MayHaveBeenDone),
+        ]);
+        let judged = after_the_trash(photos, &failed);
+        let back = [(p("d.jpg"), p("d.jpg.xmp")), (p("s.cr2"), p("s.xmp"))];
+        assert_eq!(judged.sidecars_back, back);
+        assert!(!judged.keeps_the_log);
     }
 
     /// Risk: an Undo that takes a sidecar still at its name for one in the trash, so that its
