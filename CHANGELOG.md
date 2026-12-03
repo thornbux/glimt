@@ -5,6 +5,8 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.116.0] - 2026-12-03
+
 ### Fixed
 
 - Undo of a Move to Trash of two RAW files of one name stem puts Adobe's sidecar (`IMG_1.xmp`)
@@ -5311,7 +5313,8 @@ The first release. Glimt is not 1.0 yet: it is in daily use, but expect rough ed
 - Remote control from the command line: `glimt --remote` and `--remote-all`.
 - Remembers the folder, window size and position.
 
-[Unreleased]: https://github.com/thornbux/glimt/compare/v0.115.0...HEAD
+[Unreleased]: https://github.com/thornbux/glimt/compare/v0.116.0...HEAD
+[0.116.0]: https://github.com/thornbux/glimt/compare/v0.115.0...v0.116.0
 [0.115.0]: https://github.com/thornbux/glimt/compare/v0.114.0...v0.115.0
 [0.114.0]: https://github.com/thornbux/glimt/compare/v0.113.0...v0.114.0
 [0.113.0]: https://github.com/thornbux/glimt/compare/v0.112.0...v0.113.0
