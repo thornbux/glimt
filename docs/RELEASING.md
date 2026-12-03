@@ -1,9 +1,103 @@
 # Releasing Glimt
 
-The steps of a release, and how the packages are built and checked. The rules a release follows
-(the two tracks, the audit before the tag, the release tests on the tagged commit) are in
-[AGENTS.md](../AGENTS.md), under *Releases*. Only the maintainer decides that a release is made:
-no version, tag or push for a release happens without the maintainer asking for it.
+The steps of a release, and how the packages are built and checked. The rules a release follows (the
+two tracks, the audit before the tag, the release tests on the tagged commit), the bar its findings
+are ranked against and the limits decided are below. Only the maintainer decides that a release is
+made: no version, tag or push for a release happens without the maintainer asking for it.
+
+## The rules a release follows
+
+- **A minor release (X.Y.0)** gathers new features and structural work: one or two features at
+  a time, each on its own branch, never a batch of them.
+- **A dot release (X.Y.Z)** fixes only *must fix* bugs of the release before it, nothing else: no
+  hardening, no refactoring, no feature. What else is found waits: a should fix for the next minor,
+  and hardening until it has a reason (*Hardening waits for a reason*). A must fix still closes its
+  whole class at the root, as docs/CODE_STYLE.md, *Fix the root, once*, says: the should findings of
+  the same class, which that one fix in the shared place also closes, go with it. Findings of other
+  classes wait.
+- **Audited before the tag, not after.** A release is tagged only when an audit of its own
+  changes (everything since the last tag) finds nothing it must or should fix by the bar in
+  *What must be fixed, and when*. What the audit finds is fixed on the release branch, and those
+  fixes are audited again, until a round finds nothing. Hardening findings become issues
+  instead. The audit reads the diff without the author's conclusions (another agent, or another
+  session).
+- **The release tests run on the very commit that gets the tag**
+  (`tools/release-tests/run.sh`). A change after the run means a new run, also for a release on
+  the same day as the last one.
+- **Only the maintainer starts a release.** A branch may be pushed for CI at any time. `main`,
+  a tag, a version bump and the website change only when the maintainer asks, or under the
+  standing authorization below.
+- **A standing authorization.** Since 2026-11-28 the maintainer has authorized each next
+  planned release to be rolled out without asking for the bump, the tag, `main` or the website,
+  once its audit is clean and every check is green, until the maintainer withdraws it. It does
+  not cover 1.0: its work, branch, bump and tag wait for the maintainer's explicit yes.
+  Everything else is asked as before (AGENTS.md, *What an agent decides, and what it asks*),
+  and a red check stops the rollout and is reported.
+
+## What must be fixed, and when
+
+Audits always find more; this is the bar their findings are ranked against, so a release is
+not spent polishing whatever the last one dug up.
+
+- **Must fix** — blocks a release, and is the only reason for a dot release:
+  - a user's file lost, changed or written over wrongly, or its metadata (sidecar, marks and
+    stars, collection entry) lost or put on another file;
+  - a crash, or a window or operation that hangs, in normal use;
+  - a wrong result in normal use: another file shown, saved, moved or deleted than the one
+    meant, a feature that does not do what it says;
+  - a security hole with a realistic way in: a file or folder that came with a download,
+    another user on the computer, a program that can reach Glimt's socket.
+- **Should fix** — goes into the next minor release: slowness at the scale in AGENTS.md's *Goals*
+  (500,000 files), a risky piece of logic without its check, debt that makes the next bug of a known
+  kind likely (see the classes in AGENTS.md's *How to add things*, src/files/AGENTS.md and
+  docs/ARCHITECTURE.md).
+- **Hardening** — never in a dot release: what needs something planted in Glimt's own
+  folders, a deliberate race between two windows at the same moment, scale far past the goals,
+  or a stalled share that only delays. Noted as a GitHub issue labelled `hardening`, where it
+  waits (*Hardening waits for a reason*).
+
+An audit or review ranks each finding against this bar and says why; one it cannot place is
+should fix.
+
+### Hardening waits for a reason
+
+A hardening issue goes into a release only for one of two reasons: a user in ordinary use can meet
+it, and then it is ranked again as must or should fix, or a fix of its class at the root
+(docs/CODE_STYLE.md, *Fix the root, once*) closes it on the way. Otherwise it waits, also when a
+release has room for it. A release is never made of hardening issues alone. Its audit reads only
+hardening code, finds more hardening in it, and those findings become the next release.
+
+### Limits that are decided, not chased
+
+Some questions have no sure answer, such as which card is in the reader after a restart, or
+whether a rename went through when a share lost its answer. A guess for each finding (a path, a
+serial number, a UUID, a boot id) closes that finding and opens the next one, and the edge only
+moves. Such a question gets a limit that the maintainer decides: what Glimt does when it cannot
+tell, chosen so that no file or mark is lost or put on another file. Glimt then keeps both
+names, keeps the log, lets the marks wait for a later start, and tells the user. The limit is
+written in a `shortcut:` comment where the code decides it, and as a line in the list below.
+
+An audit does not report a case that a listed limit covers. A finding that shows the limit itself
+loses a file or a mark, or puts one on another file, is a must fix of the limit. A new limit, or a
+change to one, is the maintainer's to decide (AGENTS.md, *What an agent decides, and what it asks*).
+
+The limits decided, one record each in [docs/adr/](adr/):
+
+- [0001](adr/0001-one-version-at-a-time.md): all windows that run at once are one version.
+- [0002](adr/0002-a-card-after-a-restart.md): after a restart, a card whose volume cannot be
+  read is told apart by its device alone.
+- [0003](adr/0003-a-card-that-cannot-be-told-apart.md): in the same boot, a card that cannot be
+  told from the one a job cut short is not taken for it.
+- [0004](adr/0004-a-rename-made-as-a-link-and-an-unlink.md): a hard link made by another
+  program between the look and the link counts as the rename done.
+- [0005](adr/0005-the-nfs-attribute-cache.md): on NFS, a write may be refused once as changed
+  after its read.
+- [0006](adr/0006-a-kill-before-rename-manys-plan-goes.md): a kill before Rename Many's plan
+  goes gives back the marks the photos had when the job began.
+- [0007](adr/0007-two-windows-reorder-one-collection.md): two windows that reorder one
+  collection at once end in the later one's order.
+- [0008](adr/0008-a-job-log-on-a-share-that-stopped-answering.md): a job log on a share that
+  stopped answering waits, and its files wait with it.
 
 ## The steps
 
@@ -22,7 +116,7 @@ branch made from it and merged back into it; `main` gets the release branch only
    current digest (the command is in `release.yml`), which brings the image's fixes. These two
    steps come first, so the audit covers them.
 3. **The audit.** An audit of everything since the last tag finds nothing it must or should
-   fix (AGENTS.md, *What must be fixed, and when*). Its fixes are audited again, until a round
+   fix (*What must be fixed, and when*). Its fixes are audited again, until a round
    finds nothing.
 4. **The release tests.** `tools/release-tests/run.sh` on the very commit that gets the tag
    (below), a full run, never `QUICK=1`.
@@ -54,7 +148,7 @@ branch made from it and merged back into it; `main` gets the release branch only
    was published, so the version is still free, and the fixed commit gets it. The fix's
    CHANGELOG line goes into that version's section (not under [Unreleased]), the fix is audited,
    and steps 4 to 6 run again on the new commit before it is tagged. This is no dot release: a
-   dot release fixes a published release (AGENTS.md, *Releases*). A tag whose release was
+   dot release fixes a published release (*The rules a release follows*). A tag whose release was
    published is never moved.
 9. **Flathub and the website.** Glimt is not on Flathub yet, so nothing is sent there. Once
    Glimt is on Flathub, a pull request to its repository follows each tag (below). The website
@@ -65,6 +159,20 @@ branch made from it and merged back into it; `main` gets the release branch only
 Run `tools/release-tests/run.sh` on the release branch, on the very commit that gets the tag.
 A change after the run means a new run. A release on the same day as the last one gets the
 whole suite too, never a patch release on trust.
+
+**The limits a release is held to.** The rule is 1.5 times the last release, and 1.5 times a
+fixed reference, Glimt 0.110.0 (`reference` in `tools/release-tests/run.sh`), so that
+slowdowns that each stay within 1.5 times the release before cannot add up past it: the
+release tests fail when, in a folder of 500,000 files, the first image takes more than 1.5
+times the last release's time or the reference's, or RssAnon is more than 1.5 times the last
+release's or the reference's, or when sorting 3,000 JPEGs by EXIF date takes more than 1.5
+times the last release's time or the reference's. Each is the best of two runs of each
+version, with a slack of 100 ms or 20 MB (`within` in `tests.sh`),
+and every version runs on the same machine in the same run. They also fail when the median
+frame takes more than 10 ms of the window thread's processor time with all 500,000 files
+selected. The maintainer sets these numbers, and an agent does not change them. The other
+timings and memory figures in the release tests (`note` lines) are only printed, to compare:
+they stop nothing.
 
 The run builds the branch, the last release and the fixed reference (Glimt 0.110.0, `reference`
 in `run.sh`) with every feature in Docker (`rust:1`), and runs `tools/release-tests/tests.sh`
