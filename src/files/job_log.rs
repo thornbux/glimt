@@ -44,7 +44,7 @@ const OLD_FROM_LOG: &[u8] = b"old-log";
 /// (`Record::FromLog`). Glimt 0.106 and older wrote it "old-log", which is read too
 /// (`OLD_FROM_LOG`).
 #[cfg(test)]
-pub(crate) const RECORD_KINDS: [&str; 17] = [
+pub(crate) const RECORD_KINDS: [&str; 18] = [
     "folder",
     "shown",
     "step",
@@ -62,6 +62,7 @@ pub(crate) const RECORD_KINDS: [&str; 17] = [
     "new-marks",
     "in-file-system",
     "followed",
+    "left",
 ];
 
 /// The name of the folder of the logs in Glimt's state folder, pinned in src/frozen-1.0.txt.
@@ -184,6 +185,11 @@ pub(crate) enum Record {
     /// that follows them again takes them on from the hidden names, and never moves an entry
     /// that is at its new name already, which is the old name of another file.
     Followed(usize),
+    /// A Rename Many's renames ended with the names that the plan's first this many steps give
+    /// the files: 0 when the old names were put back, the steps done when the names were left
+    /// as they are. No step of the plan is left to do or undo, and a start only follows the
+    /// marks and the collections' entries to those names again.
+    Left(usize),
 }
 
 impl Record {
@@ -254,6 +260,7 @@ impl Record {
                 stars,
             } => ("new-marks", vec![text(number), text(bits), text(stars)]),
             Record::Followed(number) => ("followed", vec![text(number)]),
+            Record::Left(count) => ("left", vec![text(count)]),
         }
     }
 
@@ -322,6 +329,7 @@ impl Record {
                 stars: number(stars)?,
             },
             (b"followed", [n]) => Record::Followed(number(n)?),
+            (b"left", [n]) => Record::Left(number(n)?),
             _ => return None,
         };
         Some(record)
@@ -347,7 +355,8 @@ impl Record {
             | Record::InFileSystem { .. }
             | Record::Shown(_)
             | Record::Tree { .. }
-            | Record::FromLog(_) => None,
+            | Record::FromLog(_)
+            | Record::Left(_) => None,
         }
     }
 
@@ -371,7 +380,8 @@ impl Record {
             | Record::InFileSystem { .. }
             | Record::Shown(_)
             | Record::Tree { .. }
-            | Record::FromLog(_) => None,
+            | Record::FromLog(_)
+            | Record::Left(_) => None,
         }
     }
 }
@@ -1171,6 +1181,7 @@ mod tests {
                 in_file_system: p("/srv/photos/2024"),
             },
             Record::Followed(0),
+            Record::Left(1),
             Record::Volume {
                 path: p("/card/DCIM"),
                 volume: "1234-ABCD".into(),

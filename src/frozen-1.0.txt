@@ -572,3 +572,4 @@ search_term |
 search_term (
 search_term )
 job_record record followed
+job_record record left
