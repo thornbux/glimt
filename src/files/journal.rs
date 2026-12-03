@@ -2788,6 +2788,29 @@ fn undo(moves: &[(PathBuf, PathBuf)], done: usize) -> (usize, usize) {
     do_steps(back.map(|(a, b)| (b.as_path(), a.as_path())))
 }
 
+/// Undoes the first `done` steps of the plan's renames `moves`, last first, photo by photo under
+/// each photo's sidecar locks, by the one rule of the window's undo
+/// (`rename_steps::undo_photo_by_photo`), with the photos read back from the renames
+/// (`PhotosOfSteps::of_a_read_plan`). Returns (renamed, left).
+fn undo_photo_by_photo(moves: &[(PathBuf, PathBuf)], done: usize) -> (usize, usize) {
+    use crate::metadata::xmp;
+    let photos = crate::files::rename_plan::PhotosOfSteps::of_a_read_plan(moves);
+    let mut folders = xmp::FolderIds::new();
+    let mut lock_photo = |p| {
+        let (from, to) = photos.names_of_photo(p);
+        xmp::lock_sidecars_among([from, to], &mut folders)
+    };
+    let undo_steps = &mut |steps: std::ops::Range<usize>| undo(&moves[steps.clone()], steps.len());
+    let names = &mut xmp::AdobeNames::default();
+    crate::files::rename_steps::undo_photo_by_photo(
+        (moves, &photos),
+        done,
+        &mut lock_photo,
+        names,
+        undo_steps,
+    )
+}
+
 /// Does the steps of `moves` after the first `done`. Returns (renamed, left). At the first step
 /// that fails, it stops and undoes the steps it did, so the names on disk stay those of the
 /// count that the plan keeps. Gone on, it left files under hidden names that no count
@@ -2941,7 +2964,10 @@ pub fn unplanned_sidecar_follows(
 }
 
 /// Puts the old names back or finishes the renames, by undoing the `done` steps or doing the
-/// rest. For a plan that did not count them, it takes every step, by the names alone. Once
+/// rest. For a plan that did not count them, it takes every step, by the names alone. The old
+/// names go back photo by photo, by the rule of the window's undo (`undo_photo_by_photo`): a
+/// photo whose sidecar, written at its new name by another window, is not surely back stays
+/// there with it, and the plan stays for the next start. Once
 /// nothing is left, a sidecar written at another name of a photo follows it, as in the window's
 /// undo (`unplanned_sidecars_follow_their_photos`). Returns how many files were renamed and how
 /// many were left. When nothing is left, the plan goes once the old names are back, and a plan
@@ -3021,11 +3047,11 @@ pub fn repair_cut_short(
         first = 1;
     }
     let (renamed, left) = match (undo_them, done) {
-        (true, Some(done)) => undo(moves, done),
+        (true, Some(done)) => undo_photo_by_photo(moves, done),
         (false, Some(done)) => finish(moves, done),
         // When the steps were not counted, every step is undone or finished, by the names
         // alone.
-        (true, None) => undo(moves, moves.len()),
+        (true, None) => undo_photo_by_photo(moves, moves.len()),
         (false, None) => finish(moves, 0),
     };
     // Every photo is under the name it was to get, so a sidecar written at another of its names
@@ -4650,6 +4676,40 @@ mod tests {
         super::repaired(&plan, &moves, Some(0), true);
         drop(share);
         assert!(p("b.jpg").exists());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// A start that puts the names back does as the window's undo: a photo whose sidecar,
+    /// written at its new name by another window, cannot go back with it stays at its new name
+    /// with the sidecar, and the plan stays for the next start. Before, the start put the photo
+    /// back and left the sidecar at the new name, parted from it.
+    /// Risk: a start parts a photo from the keywords another window wrote while it was renamed.
+    #[test]
+    fn a_start_keeps_a_photo_whose_sidecar_cannot_go_back() {
+        let dir =
+            std::env::temp_dir().join(format!("glimt-test-plan-xmp-kept-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let p = |n: &str| dir.join(n);
+        let text = |n: &str| std::fs::read_to_string(p(n)).ok();
+        std::fs::write(p("c.jpg"), "a").unwrap();
+        std::fs::write(p("c.jpg.xmp"), "keywords").unwrap();
+        // Another file at the sidecar's old name, where it cannot go.
+        std::fs::write(p("a.jpg.xmp"), "another's").unwrap();
+        let renamed = [(p("a.jpg"), p("c.jpg"))];
+        let mut plan = super::start_journal(&dir.join("plans"), &renamed).unwrap();
+        plan.count_step_done();
+        let path = plan.path().clone();
+        plan.keep_on_disk();
+        assert_eq!(
+            super::repaired(&path, &renamed, Some(1), true),
+            Some((0, 1))
+        );
+        assert_eq!(text("c.jpg").as_deref(), Some("a"));
+        assert_eq!(text("c.jpg.xmp").as_deref(), Some("keywords"));
+        assert_eq!(text("a.jpg.xmp").as_deref(), Some("another's"));
+        assert_eq!(text("a.jpg"), None);
+        assert!(path.exists());
         std::fs::remove_dir_all(dir).unwrap();
     }
 

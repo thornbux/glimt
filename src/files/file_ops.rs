@@ -4427,11 +4427,12 @@ mod tests {
             std::fs::write(crate::metadata::xmp::sidecar(&to[k]), "another window's").unwrap();
         }
         FOLDERS_LISTED.with(|listed| listed.set(0));
-        let left = crate::files::rename_steps::undo_photo_by_photo(
-            (&plan, &journal),
+        let (_, left) = crate::files::rename_steps::undo_photo_by_photo(
+            (plan.moves(), plan.photos()),
             from.len(),
             &mut |_| Vec::new(),
             &mut names,
+            &mut |steps| journal.undo_steps(steps),
         );
         assert_eq!(left, 0);
         assert_eq!(FOLDERS_LISTED.with(|listed| listed.get()), 0);

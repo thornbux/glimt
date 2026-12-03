@@ -11,7 +11,7 @@ use crate::files::file_ops::{
 };
 use crate::files::journal::StepProof;
 use crate::files::rename_plan::{
-    AfterAFailure, PhotoToRename, RenamePlan, StepEnded, StepNeeds, after_a_failure,
+    AfterAFailure, PhotoToRename, PhotosOfSteps, RenamePlan, StepEnded, StepNeeds, after_a_failure,
 };
 use crate::files::transfer_plan::StepFailed;
 use crate::support::format::{ShownText, escaped_file_name, escaped_name};
@@ -141,8 +141,8 @@ pub(super) fn rename_files_planned_in(
     for k in 0..plan.moves().len() {
         // On Stop, the names done so far go back, by the same steps a failure takes.
         let stopped = job.is_stopped();
-        let p = plan.photo_of_step(k);
-        if plan.is_first_step_of_photo(k) {
+        let p = plan.photos().photo_of_step(k);
+        if plan.photos().is_first_step_of_photo(k) {
             // The locks of the photo before go first, as both may hold one lock.
             locks.clear();
             locks = lock_photo(p);
@@ -151,7 +151,8 @@ pub(super) fn rename_files_planned_in(
         // its steps. A swap's second half takes it from its hidden name, which is the plan's own.
         let proof = match plan.step_needs(k) {
             StepNeeds::PhotosLook => {
-                still_as_planned(&photos_from[p], plan.had_sidecar(p), picked).map(StepProof::Photo)
+                still_as_planned(&photos_from[p], plan.photos().had_sidecar(p), picked)
+                    .map(StepProof::Photo)
             }
             StepNeeds::Sidecar(found) => Ok(StepProof::Sidecar(found)),
             StepNeeds::HiddenName => Ok(StepProof::HiddenName),
@@ -168,11 +169,13 @@ pub(super) fn rename_files_planned_in(
             let stuck = match after_a_failure(k, ended) {
                 AfterAFailure::KeepForTheNextStart => 1,
                 AfterAFailure::PutBack(done) => {
-                    undo_photo_by_photo((&plan, &journal), done, &mut lock_photo, &mut names)
+                    let undo_steps = &mut |steps| journal.undo_steps(steps);
+                    let photos = (plan.moves(), plan.photos());
+                    undo_photo_by_photo(photos, done, &mut lock_photo, &mut names, undo_steps).1
                 }
             };
             // Named by the file and its new name, not a temporary one.
-            let (f, t) = plan.names_of_step(k);
+            let (f, t) = plan.photos().names_of_step(k);
             let (f, t) = (escaped_file_name(f), escaped_file_name(t));
             // When not all were put back (a share that stopped answering, say), the plan stays,
             // and the next start offers to put the files right.
@@ -184,7 +187,7 @@ pub(super) fn rename_files_planned_in(
                 names: NamesAfterAFailure::all_put_back(ended == StepEnded::Stopped),
             });
         }
-        if plan.lands_a_photo(k) {
+        if plan.photos().lands_a_photo(k) {
             job.count_done(1);
         }
     }
@@ -289,25 +292,27 @@ fn still_as_planned<'a>(
     }
 }
 
-/// Undoes the first `done` steps of the renames `plan`, last first, those its `journal` did
-/// (`Journal::undo_steps`), with each photo's steps under the sidecar locks that `lock_photo` takes
-/// for it, as they were done (`RenamePlan::photos_to_put_back`). Under the locks, each photo is
-/// checked again, as `still_as_planned` checks it on the way there: a sidecar that another window
-/// wrote at its new name after its locks were let go goes back with it. `names` holds the folders
-/// that the renames read for Adobe's sidecars, so that no folder is read again for each photo.
-/// Returns how many steps could not be undone.
-pub(super) fn undo_photo_by_photo(
-    (plan, journal): (&RenamePlan, &journal::Journal),
+/// Undoes the first `done` steps `moves` of a Rename Many, last first, with `undo_steps`, each
+/// photo's steps under the sidecar locks that `lock_photo` takes for it, as they were done
+/// (`PhotosOfSteps::photos_to_put_back`). Under the locks, each photo is checked again, as
+/// `still_as_planned` checks it on the way there: a sidecar that another window wrote at its new
+/// name after its locks were let go goes back with it. This is the one rule of the window's
+/// undo after a failure (`Journal::undo_steps`) and of a start that puts the names back
+/// (`journal::repair_cut_short`). `names` holds the folders read for Adobe's sidecars, so that
+/// no folder is read again for each photo. Returns (renamed, left), the steps that could not be
+/// undone counted as left.
+pub(crate) fn undo_photo_by_photo(
+    (moves, photos): (&[(PathBuf, PathBuf)], &PhotosOfSteps),
     done: usize,
     lock_photo: &mut dyn FnMut(usize) -> Vec<xmp::SidecarLock>,
     names: &mut xmp::AdobeNames,
-) -> usize {
-    let moves = plan.moves();
-    let mut left = 0;
-    for (p, steps) in plan.photos_to_put_back(done) {
+    undo_steps: &mut dyn FnMut(std::ops::Range<usize>) -> (usize, usize),
+) -> (usize, usize) {
+    let (mut renamed, mut left) = (0, 0);
+    for (p, steps) in photos.photos_to_put_back(done) {
         let _locks = lock_photo(p);
         let photo_steps: Vec<&(PathBuf, PathBuf)> = (steps.clone())
-            .filter(|&k| plan.is_bare_photo_step(k))
+            .filter(|&k| photos.is_bare_photo_step(k))
             .map(|k| &moves[k])
             .collect();
         let sidecar_went_back = match (photo_steps.first(), photo_steps.last()) {
@@ -319,12 +324,13 @@ pub(super) fn undo_photo_by_photo(
         // A sidecar that is not surely back keeps its photo under the new name, and the plan
         // stays for the next start. Its repair moves the sidecar by the same rule, wherever this
         // left it, and tells a move that fails again.
-        left += match sidecar_went_back {
-            true => journal.undo_steps(steps.clone()).1,
-            false => steps.len(),
+        let (here, stuck) = match sidecar_went_back {
+            true => undo_steps(steps),
+            false => (0, steps.len()),
         };
+        (renamed, left) = (renamed + here, left + stuck);
     }
-    left
+    (renamed, left)
 }
 
 /// Keeps the `plan` of a Rename Many whose names were not all put back after the rename of `f`
