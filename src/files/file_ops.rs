@@ -5655,7 +5655,7 @@ mod tests {
         };
         assert_eq!(trash_move.files, std::slice::from_ref(&photo));
         assert_eq!(trash_move.sidecars_left, std::slice::from_ref(&side));
-        assert!(!trash_move.sidecars.contains(&side));
+        assert!(!trash_move.sidecars.iter().any(|(_, s)| *s == side));
         assert_eq!(std::fs::read_to_string(&side).unwrap(), "a");
         app.undo(&ctx);
         let back = |app: &crate::App| !app.working() && photo.exists();
@@ -5665,6 +5665,66 @@ mod tests {
             app.notice.text()
         );
         assert_eq!(std::fs::read_to_string(&side).unwrap(), "a");
+        std::fs::remove_dir_all(&dir).unwrap();
+        empty_trash_of(&dir);
+    }
+
+    /// The Undo of a Move to Trash of two RAW files of one name stem puts Adobe's sidecar back
+    /// with the file the delete counted it with, the second it reached (in the order of the
+    /// sidecar locks, which differs from run to run), also when the first cannot come back, as a
+    /// new file has its name. Before, it went back only with the first, and stayed in the trash
+    /// with it.
+    /// Risk: a RAW file back from the trash without the keywords it went with.
+    #[test]
+    fn adobes_sidecar_comes_back_with_the_file_it_went_with() {
+        let dir =
+            std::env::temp_dir().join(format!("glimt-test-trash-adobe-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let (cr2, nef, side) = (
+            dir.join("IMG_1.CR2"),
+            dir.join("IMG_1.NEF"),
+            dir.join("IMG_1.xmp"),
+        );
+        for (file, text) in [(&cr2, "cr2"), (&nef, "nef"), (&side, "adobe")] {
+            std::fs::write(file, text).unwrap();
+        }
+        let (mut app, ctx) = app_on(&dir);
+        let at = |name: &str| (app.list.files().iter()).position(|n| *n == *name);
+        let targets = Targets::at(
+            [at("IMG_1.CR2"), at("IMG_1.NEF")]
+                .into_iter()
+                .flatten()
+                .collect(),
+        );
+        app.delete_targets(&ctx, super::Removal::Trash, targets, None);
+        let ended = |app: &crate::App| app.file_operations.undo.is_some() && !app.working();
+        assert!(
+            run_background_until(&mut app, &ctx, ended),
+            "{:?}",
+            app.notice.text()
+        );
+        let Some(super::Undo::Trash(trash_move)) = &app.file_operations.undo else {
+            panic!("no Undo of the trash");
+        };
+        // The delete reached the first file and then the second, which took the sidecar.
+        let (first, second) = match trash_move.files.first() == Some(&cr2) {
+            true => (cr2.clone(), nef.clone()),
+            false => (nef.clone(), cr2.clone()),
+        };
+        assert_eq!(trash_move.files, [first.clone(), second.clone()]);
+        assert_eq!(trash_move.sidecars, [(second.clone(), side.clone())]);
+        // A new file at the first one's name keeps it in the trash.
+        std::fs::write(&first, "new").unwrap();
+        app.undo(&ctx);
+        let back = |app: &crate::App| !app.working() && second.exists();
+        assert!(
+            run_background_until(&mut app, &ctx, back),
+            "{:?}",
+            app.notice.text()
+        );
+        assert_eq!(std::fs::read_to_string(&side).unwrap(), "adobe");
+        assert_eq!(std::fs::read_to_string(&first).unwrap(), "new");
         std::fs::remove_dir_all(&dir).unwrap();
         empty_trash_of(&dir);
     }

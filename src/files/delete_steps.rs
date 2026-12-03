@@ -314,7 +314,7 @@ fn note_gone(log: Option<&mut journal::DeleteLog>, path: &Path) {
 /// for the next file of that name. The move to the trash began at `since`. A sidecar that cannot
 /// come back is told in `errors`.
 fn take_back_sidecars(
-    sidecars: Vec<PathBuf>,
+    sidecars: Vec<(PathBuf, PathBuf)>,
     since: std::time::SystemTime,
     errors: &mut Vec<ShownText>,
 ) {
@@ -630,7 +630,9 @@ fn take_back_from_the_trash(
         };
         first_left.push((file.clone(), side.clone()));
         trash_move.files.push(file);
-        trash_move.sidecars.extend(gone);
+        trash_move
+            .sidecars
+            .extend(gone.map(|side| (photo.photo.clone(), side)));
         trash_move.sidecars_left.extend(left);
     }
     if trash_move.files.is_empty() {

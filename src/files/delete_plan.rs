@@ -62,8 +62,8 @@ pub(crate) struct AfterTheTrash {
     pub(crate) went: Vec<WentToTheTrash>,
     /// The sidecars that went of photos whose step surely did nothing, which come back out of the
     /// trash to them. Adobe's sidecar of a stem that went with another RAW file of the stem is
-    /// among them for a RAW file of the stem that stayed.
-    pub(crate) sidecars_back: Vec<PathBuf>,
+    /// among them for a RAW file of the stem that stayed. Each is given after its photo.
+    pub(crate) sidecars_back: Vec<(PathBuf, PathBuf)>,
     /// The photos that did not surely go: those whose step surely did nothing, and those that
     /// may have gone.
     pub(crate) stayed: Vec<PathBuf>,
@@ -122,9 +122,9 @@ pub(crate) fn after_the_trash(
     }
     let sidecars_back = (stayed.iter())
         .filter(|(p, _)| did_surely_nothing(p))
-        .flat_map(|(_, sides)| sides)
-        .filter(|side| !failed.contains_key(*side))
-        .cloned()
+        .flat_map(|(p, sides)| sides.iter().map(move |side| (p, side)))
+        .filter(|(_, side)| !failed.contains_key(*side))
+        .map(|(p, side)| (p.clone(), side.clone()))
         .collect();
     let went = (went_with.into_iter())
         .map(|(photo, sides)| WentToTheTrash {
@@ -159,18 +159,20 @@ pub(crate) fn sidecar_went(failed: Option<StepFailed>) -> SidecarWent {
 /// Undo looks for in the trash and those it leaves beside their photos' names, each by its
 /// step's answer and never by a look afterwards, which a share's cache may answer wrongly. A
 /// sidecar that may have gone is in both: the Undo takes it back when it is in the trash, and
-/// does not count it as a file in the way when it is at its name.
-pub(crate) fn sidecars_for_the_undo(sides: &[TrashedSidecar]) -> (Vec<PathBuf>, Vec<PathBuf>) {
-    let of = |is: &dyn Fn(SidecarWent) -> bool| -> Vec<PathBuf> {
-        (sides.iter())
-            .filter(|s| is(s.went))
-            .map(|s| s.sidecar.clone())
-            .collect()
-    };
-    (
-        of(&|went| went != SidecarWent::Left),
-        of(&|went| went != SidecarWent::Gone),
-    )
+/// does not count it as a file in the way when it is at its name. Each sidecar in the trash is
+/// given with the photo it went with, which its Undo puts it back with.
+pub(crate) fn sidecars_for_the_undo(
+    sides: &[TrashedSidecar],
+) -> (Vec<(PathBuf, PathBuf)>, Vec<PathBuf>) {
+    let in_the_trash = (sides.iter())
+        .filter(|s| s.went != SidecarWent::Left)
+        .map(|s| (s.photo.clone(), s.sidecar.clone()))
+        .collect();
+    let beside = (sides.iter())
+        .filter(|s| s.went != SidecarWent::Gone)
+        .map(|s| s.sidecar.clone())
+        .collect();
+    (in_the_trash, beside)
 }
 
 /// Returns what a delete for good keeps of its log after a sidecar's rename to its hidden name
@@ -335,7 +337,7 @@ mod tests {
                     went("r.nef", &[("r.nef.xmp", SidecarWent::Gone)]),
                     went("b.jpg", &[("b.jpg.xmp", SidecarWent::MayHaveGone)]),
                 ],
-                sidecars_back: vec![p("r.cr2.xmp"), p("r.xmp")],
+                sidecars_back: vec![(p("r.cr2"), p("r.cr2.xmp")), (p("r.cr2"), p("r.xmp"))],
                 stayed: vec![p("r.cr2"), p("c.jpg")],
                 keeps_the_log: true,
             }
@@ -344,7 +346,7 @@ mod tests {
         let only_surely = HashMap::from([(p("a.jpg"), SurelyNot)]);
         let judged = after_the_trash(vec![(p("a.jpg"), vec![p("a.jpg.xmp")])], &only_surely);
         assert!(!judged.keeps_the_log);
-        assert_eq!(judged.sidecars_back, [p("a.jpg.xmp")]);
+        assert_eq!(judged.sidecars_back, [(p("a.jpg"), p("a.jpg.xmp"))]);
     }
 
     /// Risk: an Undo that takes a sidecar still at its name for one in the trash, so that its
@@ -362,7 +364,11 @@ mod tests {
             side("doubt.xmp", SidecarWent::MayHaveGone),
         ];
         let (in_the_trash, beside) = sidecars_for_the_undo(&sides);
-        assert_eq!(in_the_trash, [p("gone.xmp"), p("doubt.xmp")]);
+        let with_the_photo = |name: &str| (p("a.jpg"), p(name));
+        assert_eq!(
+            in_the_trash,
+            [with_the_photo("gone.xmp"), with_the_photo("doubt.xmp")]
+        );
         assert_eq!(beside, [p("left.xmp"), p("doubt.xmp")]);
         assert_eq!(sidecar_went(None), SidecarWent::Gone);
         assert_eq!(sidecar_went(Some(SurelyNot)), SidecarWent::Left);

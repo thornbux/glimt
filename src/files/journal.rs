@@ -1963,14 +1963,15 @@ fn sidecars_back_from_the_trash(stayed: &[PathBuf], since: std::time::SystemTime
     use crate::metadata::xmp;
     let mut names = xmp::AdobeNames::default();
     // Adobe's sidecar has the RAW file's name stem, with the extension in either case.
-    let sidecars: Vec<PathBuf> = (stayed.iter())
+    let sidecars: Vec<(PathBuf, PathBuf)> = (stayed.iter())
         .flat_map(|p| {
             let adobe = (xmp::adobe_stem(p))
                 .filter(|_| !xmp::shares_its_adobe_stem(p, &mut names))
                 .map(|_| ["xmp", "XMP"].map(|e| p.with_extension(e)));
-            std::iter::once(xmp::sidecar(p)).chain(adobe.into_iter().flatten())
+            let sides = std::iter::once(xmp::sidecar(p)).chain(adobe.into_iter().flatten());
+            sides.map(|side| (p.clone(), side)).collect::<Vec<_>>()
         })
-        .filter(|side| is_surely_gone(side))
+        .filter(|(_, side)| is_surely_gone(side))
         .collect();
     if sidecars.is_empty() {
         return;

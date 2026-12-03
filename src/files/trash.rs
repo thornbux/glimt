@@ -53,7 +53,9 @@ pub(crate) enum Restoring<'a> {
 
 pub(crate) struct TrashMove {
     pub(crate) files: Vec<PathBuf>,
-    pub(crate) sidecars: Vec<PathBuf>,
+    /// The sidecars that went to the trash, each after the file it went with, as the delete
+    /// counted it: Adobe's sidecar of two RAW files of one name stem with the one that took it.
+    pub(crate) sidecars: Vec<(PathBuf, PathBuf)>,
     /// The files' sidecars that the move could not take to the trash. They stay beside the
     /// files' names, and Undo puts each file back beside its own.
     pub(crate) sidecars_left: Vec<PathBuf>,
@@ -288,38 +290,24 @@ fn restore_between(
     (back, error)
 }
 
-/// Returns the `sidecars` that a move to the trash took along, each given to one of `files`, and
-/// those that belong to none of them. A file's sidecars are Glimt's own, by its name, and
-/// Adobe's, by the name stem of a RAW file (`xmp::adobe_stem`, so also `IMG_1.XMP`). Each
-/// sidecar goes to one file only: two RAW files of one stem trashed together took one Adobe
-/// sidecar along, which only one of them can put back. Sets are used rather than searches, so a
-/// delete of 50,000 photos with sidecars is undone in one pass.
+/// Returns the `sidecars` that a move to the trash took along, each given to the one of `files`
+/// it went with, and those whose file is not among `files`. So Adobe's sidecar of two RAW files
+/// of one name stem goes back with the file the delete counted it with, and with no other. A
+/// set is used rather than searches, so a delete of 50,000 photos with sidecars is undone in one
+/// pass.
 fn sidecars_by_file<'a>(
     files: &'a [PathBuf],
-    sidecars: &'a [PathBuf],
+    sidecars: &'a [(PathBuf, PathBuf)],
 ) -> (HashMap<&'a PathBuf, Vec<&'a PathBuf>>, Vec<&'a PathBuf>) {
-    use crate::metadata::xmp;
-    let mut unclaimed: HashSet<&PathBuf> = sidecars.iter().collect();
-    let own: HashSet<PathBuf> = files.iter().map(|f| xmp::sidecar(f)).collect();
-    // Glimt's own sidecar (IMG_1.CR2.xmp) has the name of an Adobe one too, of a stem with the
-    // extension in it, so it is left out here.
-    let mut adobe: HashMap<(&Path, String), Vec<&PathBuf>> = HashMap::new();
-    for side in sidecars.iter().filter(|s| !own.contains(*s)) {
-        if let Some(key) = xmp::adobe_stem(side) {
-            adobe.entry(key).or_default().push(side);
+    let files: HashSet<&PathBuf> = files.iter().collect();
+    let mut by_file: HashMap<&PathBuf, Vec<&PathBuf>> = HashMap::new();
+    let mut alone = Vec::new();
+    for (file, side) in sidecars {
+        match files.contains(file) {
+            true => by_file.entry(file).or_default().push(side),
+            false => alone.push(side),
         }
     }
-    let mut by_file = HashMap::new();
-    for file in files {
-        let own = unclaimed.take(&xmp::sidecar(file));
-        let of_stem = xmp::adobe_stem(file).and_then(|key| adobe.get(&key));
-        let of_stem = of_stem
-            .into_iter()
-            .flatten()
-            .filter_map(|s| unclaimed.take(*s));
-        by_file.insert(file, own.into_iter().chain(of_stem).collect());
-    }
-    let alone = sidecars.iter().filter(|s| unclaimed.contains(s)).collect();
     (by_file, alone)
 }
 
@@ -1104,27 +1092,37 @@ mod tests {
     /// folders when it is done, which would take them away under another such test.
     static SHM_TRASH: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
-    /// Each sidecar trashed with its files goes back with one file only: Glimt's own with its
-    /// file, and Adobe's (any case of `.xmp`) with one RAW file of its stem. A sidecar of no
-    /// file there comes back alone.
+    /// Each sidecar trashed with its files goes back with the file the delete counted it with:
+    /// Adobe's sidecar of two RAW files of one stem with the one that took it, here the second.
+    /// A sidecar of no file there comes back alone.
     #[test]
     fn each_sidecar_goes_back_with_one_file() {
         let p = |name: &str| std::path::PathBuf::from(format!("/pics/{name}"));
         let files = [p("r.cr2"), p("r.nef"), p("a.jpg"), p("b.cr2")];
         let sidecars = [
-            p("r.cr2.xmp"),
-            p("r.xmp"),
-            p("a.jpg.xmp"),
-            p("B.XMP"),
-            p("c.xmp"),
-        ];
+            ("r.cr2", "r.cr2.xmp"),
+            ("r.nef", "r.xmp"),
+            ("a.jpg", "a.jpg.xmp"),
+            ("b.cr2", "B.XMP"),
+            ("c.jpg", "c.xmp"),
+        ]
+        .map(|(file, side)| (p(file), p(side)));
         let (by_file, alone) = super::sidecars_by_file(&files, &sidecars);
-        let of = |name: &str| by_file[&p(name)].clone();
-        assert_eq!(of("r.cr2"), [&p("r.cr2.xmp"), &p("r.xmp")]);
-        assert!(of("r.nef").is_empty());
+        let of = |name: &str| by_file.get(&p(name)).cloned().unwrap_or_default();
+        assert_eq!(of("r.cr2"), [&p("r.cr2.xmp")]);
+        assert_eq!(of("r.nef"), [&p("r.xmp")]);
         assert_eq!(of("a.jpg"), [&p("a.jpg.xmp")]);
         assert_eq!(of("b.cr2"), [&p("B.XMP")]);
         assert_eq!(alone, [&p("c.xmp")]);
+    }
+
+    /// Gives each of Glimt's own `sidecars` the file it is named for, as the delete records it.
+    fn owned_by_their_names(
+        sidecars: Vec<std::path::PathBuf>,
+    ) -> Vec<(std::path::PathBuf, std::path::PathBuf)> {
+        (sidecars.into_iter())
+            .map(|side| (side.with_extension(""), side))
+            .collect()
     }
 
     /// A file that is not writable goes into the trash by hand as the trash spec says, a second
@@ -1756,7 +1754,7 @@ mod tests {
         let trash_move = |files: &[&str], sidecars: &[&str]| super::TrashMove {
             out_without_answer: Default::default(),
             files: files.iter().map(|f| photos.join(f)).collect(),
-            sidecars: sidecars.iter().map(|f| photos.join(f)).collect(),
+            sidecars: owned_by_their_names(sidecars.iter().map(|f| photos.join(f)).collect()),
             sidecars_left: Vec::new(),
             since: now - Duration::from_secs(1),
             marks: Default::default(),
@@ -1907,7 +1905,7 @@ mod tests {
         let trash_move = super::TrashMove {
             out_without_answer: Default::default(),
             files: vec![x.join("a.jpg"), y.join("b.jpg")],
-            sidecars: vec![x.join("a.jpg.xmp")],
+            sidecars: owned_by_their_names(vec![x.join("a.jpg.xmp")]),
             sidecars_left: Vec::new(),
             since: now - std::time::Duration::from_secs(1),
             marks: Default::default(),
@@ -1959,7 +1957,7 @@ mod tests {
         let trash_move = super::TrashMove {
             out_without_answer: Default::default(),
             files,
-            sidecars,
+            sidecars: owned_by_their_names(sidecars),
             sidecars_left: Vec::new(),
             since: now - std::time::Duration::from_secs(1),
             marks: Default::default(),
@@ -2004,7 +2002,7 @@ mod tests {
         let trash_move = super::TrashMove {
             out_without_answer: Default::default(),
             files: vec![x.join("a.jpg")],
-            sidecars: vec![x.join("a.jpg.xmp")],
+            sidecars: owned_by_their_names(vec![x.join("a.jpg.xmp")]),
             sidecars_left: Vec::new(),
             since: now - std::time::Duration::from_secs(1),
             marks: Default::default(),
@@ -2053,7 +2051,7 @@ mod tests {
         let trash_move = super::TrashMove {
             out_without_answer: Default::default(),
             files: vec![x.join("a.jpg")],
-            sidecars: vec![x.join("a.jpg.xmp")],
+            sidecars: owned_by_their_names(vec![x.join("a.jpg.xmp")]),
             sidecars_left: Vec::new(),
             since: now - std::time::Duration::from_secs(1),
             marks: Default::default(),
@@ -2125,7 +2123,7 @@ mod tests {
         let trash_move = super::TrashMove {
             out_without_answer: Default::default(),
             files: vec![x.join("a.jpg")],
-            sidecars: vec![x.join("a.jpg.xmp")],
+            sidecars: owned_by_their_names(vec![x.join("a.jpg.xmp")]),
             sidecars_left: Vec::new(),
             since: now - std::time::Duration::from_secs(1),
             marks: Default::default(),
@@ -2178,7 +2176,7 @@ mod tests {
         let trash_move = super::TrashMove {
             out_without_answer: Default::default(),
             files: vec![x.join("b.jpg"), x.join("a.jpg")],
-            sidecars: vec![x.join("b.jpg.xmp"), x.join("a.jpg.xmp")],
+            sidecars: owned_by_their_names(vec![x.join("b.jpg.xmp"), x.join("a.jpg.xmp")]),
             sidecars_left: Vec::new(),
             since: now - std::time::Duration::from_secs(1),
             marks: Default::default(),
@@ -2218,7 +2216,7 @@ mod tests {
         let trash_move = super::TrashMove {
             out_without_answer: Default::default(),
             files: vec![x.join("a.jpg")],
-            sidecars: vec![x.join("a.jpg.xmp")],
+            sidecars: owned_by_their_names(vec![x.join("a.jpg.xmp")]),
             sidecars_left: Vec::new(),
             since: now - std::time::Duration::from_secs(1),
             marks: Default::default(),
@@ -2268,7 +2266,7 @@ mod tests {
         let trash_move = super::TrashMove {
             out_without_answer: Default::default(),
             files: vec![file.clone()],
-            sidecars: vec![dir.join("link/a.jpg.xmp")],
+            sidecars: owned_by_their_names(vec![dir.join("link/a.jpg.xmp")]),
             sidecars_left: Vec::new(),
             since: std::time::SystemTime::now() - std::time::Duration::from_secs(1),
             marks: Default::default(),
