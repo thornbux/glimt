@@ -248,8 +248,8 @@ mod tests {
     fn t() {}
 }
 """
-# Each case: its name, the files it writes (None removes one), its message, and whether the
-# commit needs the line and lacks it.
+# Each case: its name, which is also its commit message, the files it writes (None removes one),
+# and whether the check passes the commit (False: it needs the line and lacks it).
 CASES = [
     ("row added", {"src/support/source_rules.rs":
                    TABLE.replace("];", '    ("c.rs", "three", "a third reason"),\n];')}, False),
