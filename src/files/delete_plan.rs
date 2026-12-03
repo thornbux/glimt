@@ -18,15 +18,41 @@ use crate::tf;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
+/// Where a sidecar of a photo moved to the trash is, by the answer of its own step.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum SidecarWent {
+    /// The trash answered that it went.
+    Gone,
+    /// Its step surely did nothing, so it is still at its name.
+    Left,
+    /// Its step may have been done, or it has no answer, so it may be at its name or in the
+    /// trash.
+    MayHaveGone,
+}
+
+/// A sidecar of a photo that went to the trash, and where its step's answer left it.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct TrashedSidecar {
+    pub(crate) photo: PathBuf,
+    pub(crate) sidecar: PathBuf,
+    pub(crate) went: SidecarWent,
+}
+
 /// A photo that the trash answered went, with its sidecars by the trash's answer for each.
 #[derive(Debug, PartialEq)]
 pub(crate) struct WentToTheTrash {
     pub(crate) photo: PathBuf,
-    /// The sidecars that the trash answered went.
-    pub(crate) sidecars_gone: Vec<PathBuf>,
-    /// The sidecars whose step failed, also one that may have gone all the same, as it may still
-    /// be at its name. The photo is taken back out of the trash to them.
-    pub(crate) sidecars_left: Vec<PathBuf>,
+    pub(crate) sidecars: Vec<(PathBuf, SidecarWent)>,
+}
+
+impl WentToTheTrash {
+    /// Returns whether every sidecar of the photo went with it. A photo one of whose sidecars
+    /// did not surely go is taken back out of the trash to it.
+    pub(crate) fn went_whole(&self) -> bool {
+        self.sidecars
+            .iter()
+            .all(|(_, went)| *went == SidecarWent::Gone)
+    }
 }
 
 /// What a chunk moved to the trash does after the trash's answers (`after_the_trash`).
@@ -101,14 +127,14 @@ pub(crate) fn after_the_trash(
         .cloned()
         .collect();
     let went = (went_with.into_iter())
-        .map(|(photo, sides)| {
-            let (sidecars_left, sidecars_gone) =
-                sides.into_iter().partition(|s| failed.contains_key(s));
-            WentToTheTrash {
-                photo,
-                sidecars_gone,
-                sidecars_left,
-            }
+        .map(|(photo, sides)| WentToTheTrash {
+            photo,
+            sidecars: (sides.into_iter())
+                .map(|side| {
+                    let went = sidecar_went(failed.get(&side).copied());
+                    (side, went)
+                })
+                .collect(),
         })
         .collect();
     AfterTheTrash {
@@ -117,6 +143,34 @@ pub(crate) fn after_the_trash(
         keeps_the_log: stayed.iter().any(|(p, _)| !did_surely_nothing(p)),
         stayed: stayed.into_iter().map(|(p, _)| p).collect(),
     }
+}
+
+/// Returns where a sidecar is after a move to the trash whose answer for it was `failed`: `None`
+/// when the trash told no failure of it.
+pub(crate) fn sidecar_went(failed: Option<StepFailed>) -> SidecarWent {
+    match failed {
+        None => SidecarWent::Gone,
+        Some(StepFailed::SurelyNot) => SidecarWent::Left,
+        Some(StepFailed::MayHaveBeenDone) => SidecarWent::MayHaveGone,
+    }
+}
+
+/// Returns, of the sidecars `sides` of the photos that a move to the trash took, those that its
+/// Undo looks for in the trash and those it leaves beside their photos' names, each by its
+/// step's answer and never by a look afterwards, which a share's cache may answer wrongly. A
+/// sidecar that may have gone is in both: the Undo takes it back when it is in the trash, and
+/// does not count it as a file in the way when it is at its name.
+pub(crate) fn sidecars_for_the_undo(sides: &[TrashedSidecar]) -> (Vec<PathBuf>, Vec<PathBuf>) {
+    let of = |is: &dyn Fn(SidecarWent) -> bool| -> Vec<PathBuf> {
+        (sides.iter())
+            .filter(|s| is(s.went))
+            .map(|s| s.sidecar.clone())
+            .collect()
+    };
+    (
+        of(&|went| went != SidecarWent::Left),
+        of(&|went| went != SidecarWent::Gone),
+    )
 }
 
 /// Returns what a delete for good keeps of its log after a sidecar's rename to its hidden name
@@ -269,18 +323,17 @@ mod tests {
             (p("c.jpg"), MayHaveBeenDone),
         ]);
         let judged = after_the_trash(photos, &failed);
-        let went = |photo: &str, gone: &[&str], left: &[&str]| WentToTheTrash {
+        let went = |photo: &str, sides: &[(&str, SidecarWent)]| WentToTheTrash {
             photo: p(photo),
-            sidecars_gone: gone.iter().map(|n| p(n)).collect(),
-            sidecars_left: left.iter().map(|n| p(n)).collect(),
+            sidecars: sides.iter().map(|(n, went)| (p(n), *went)).collect(),
         };
         assert_eq!(
             judged,
             AfterTheTrash {
                 went: vec![
-                    went("a.jpg", &["a.jpg.xmp"], &[]),
-                    went("r.nef", &["r.nef.xmp"], &[]),
-                    went("b.jpg", &[], &["b.jpg.xmp"]),
+                    went("a.jpg", &[("a.jpg.xmp", SidecarWent::Gone)]),
+                    went("r.nef", &[("r.nef.xmp", SidecarWent::Gone)]),
+                    went("b.jpg", &[("b.jpg.xmp", SidecarWent::MayHaveGone)]),
                 ],
                 sidecars_back: vec![p("r.cr2.xmp"), p("r.xmp")],
                 stayed: vec![p("r.cr2"), p("c.jpg")],
@@ -292,6 +345,31 @@ mod tests {
         let judged = after_the_trash(vec![(p("a.jpg"), vec![p("a.jpg.xmp")])], &only_surely);
         assert!(!judged.keeps_the_log);
         assert_eq!(judged.sidecars_back, [p("a.jpg.xmp")]);
+    }
+
+    /// Risk: an Undo that takes a sidecar still at its name for one in the trash, so that its
+    /// photo cannot come back beside it, or one in the trash for one at its name.
+    #[test]
+    fn the_undo_counts_each_sidecar_by_its_answer() {
+        let side = |name: &str, went| TrashedSidecar {
+            photo: p("a.jpg"),
+            sidecar: p(name),
+            went,
+        };
+        let sides = [
+            side("gone.xmp", SidecarWent::Gone),
+            side("left.xmp", SidecarWent::Left),
+            side("doubt.xmp", SidecarWent::MayHaveGone),
+        ];
+        let (in_the_trash, beside) = sidecars_for_the_undo(&sides);
+        assert_eq!(in_the_trash, [p("gone.xmp"), p("doubt.xmp")]);
+        assert_eq!(beside, [p("left.xmp"), p("doubt.xmp")]);
+        assert_eq!(sidecar_went(None), SidecarWent::Gone);
+        assert_eq!(sidecar_went(Some(SurelyNot)), SidecarWent::Left);
+        assert_eq!(
+            sidecar_went(Some(MayHaveBeenDone)),
+            SidecarWent::MayHaveGone
+        );
     }
 
     /// Risk: a delete for good that removes the hidden sidecars of a photo still there, or of

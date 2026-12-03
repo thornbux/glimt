@@ -1381,14 +1381,13 @@ impl crate::App {
                     told = with_failed_write(told.take(), Some(e));
                     Vec::new()
                 });
-            let (sides_gone, sidecars_left): (Vec<PathBuf>, Vec<PathBuf>) =
-                (sides.into_iter()).partition(|s| is_surely_gone(s));
+            let (sides_gone, sidecars_left) = delete_plan::sidecars_for_the_undo(&sides);
             let undo = (removal == Removal::Trash && !gone.is_empty()).then(|| {
                 Undo::Trash(TrashMove {
                     out_without_answer: Default::default(),
                     files: gone.clone(),
-                    // Only the sidecars that are gone count, because a sidecar gio could not
-                    // move is still there. Those are kept apart, as they are still the files'.
+                    // A sidecar the trash could not take is still there, kept apart as the
+                    // file's, each by its step's answer (`sidecars_for_the_undo`).
                     sidecars: sides_gone,
                     sidecars_left,
                     since,
@@ -5619,6 +5618,57 @@ mod tests {
         std::fs::remove_dir_all(dir).unwrap();
     }
 
+    /// A Move to Trash whose sidecar the trash could not take, of a photo that went and could not
+    /// come back, counts the sidecar as left by its step's answer, also when a share's cache
+    /// then answers that it is gone, so that the Undo puts the photo back beside it. Before, a
+    /// look after the job counted it as gone, and the Undo found it in the way.
+    /// Risk: a sidecar still at its name taken for one in the trash, so the photo stays there.
+    #[test]
+    fn a_sidecar_left_by_the_trash_is_counted_by_its_answer_not_a_look() {
+        let dir = contract_folder("trash-sidecar-cached");
+        let (photo, side) = (
+            dir.join("a.png"),
+            crate::metadata::xmp::sidecar(&dir.join("a.png")),
+        );
+        let (mut app, ctx) = app_on(&dir);
+        let share = crate::support::test_support::SimulatedShare::over(&dir);
+        share.cannot_rename_in_one_step();
+        // The trash cannot take the sidecar, and once the photo went, the look at its name fails,
+        // so it cannot come back, and the share's cache answers that the sidecar is gone.
+        share.unlink_fails(&side, libc::EPERM);
+        share.fails_after_step(&photo, &[&photo], libc::EIO);
+        share.fails_after_step(&photo, &[&side], libc::ENOENT);
+        let at = (app.list.files().iter()).position(|n| *n == *"a.png");
+        let targets = Targets::at(at.into_iter().collect());
+        app.delete_targets(&ctx, super::Removal::Trash, targets, None);
+        let ended = |app: &crate::App| app.file_operations.undo.is_some() && !app.working();
+        assert!(
+            run_background_until(&mut app, &ctx, ended),
+            "{:?}",
+            app.notice.text()
+        );
+        // The cache's answer guards a look that the job no longer makes.
+        assert_eq!(share.take_rules_not_reached(), 1);
+        drop(share);
+        let Some(super::Undo::Trash(trash_move)) = &app.file_operations.undo else {
+            panic!("no Undo of the trash");
+        };
+        assert_eq!(trash_move.files, std::slice::from_ref(&photo));
+        assert_eq!(trash_move.sidecars_left, std::slice::from_ref(&side));
+        assert!(!trash_move.sidecars.contains(&side));
+        assert_eq!(std::fs::read_to_string(&side).unwrap(), "a");
+        app.undo(&ctx);
+        let back = |app: &crate::App| !app.working() && photo.exists();
+        assert!(
+            run_background_until(&mut app, &ctx, back),
+            "{:?}",
+            app.notice.text()
+        );
+        assert_eq!(std::fs::read_to_string(&side).unwrap(), "a");
+        std::fs::remove_dir_all(&dir).unwrap();
+        empty_trash_of(&dir);
+    }
+
     /// A Move to Trash that takes a photo's sidecar but not the photo takes the sidecar back
     /// out of the trash, so that the photo keeps its keywords.
     #[test]
@@ -6892,11 +6942,15 @@ mod tests {
                 match stays {
                     None => {
                         assert!(!side.exists(), "{case}");
-                        assert_eq!(sides.iter().filter(|s| **s == side).count(), 1, "{case}");
+                        assert_eq!(
+                            sides.iter().filter(|s| s.sidecar == side).count(),
+                            1,
+                            "{case}"
+                        );
                     }
                     Some(_) => {
                         assert_eq!(std::fs::read_to_string(&side).unwrap(), "adobe", "{case}");
-                        assert!(!sides.contains(&side), "{case}");
+                        assert!(!sides.iter().any(|s| s.sidecar == side), "{case}");
                     }
                 }
                 empty_trash_of(&d);

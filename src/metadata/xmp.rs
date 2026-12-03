@@ -1470,17 +1470,6 @@ pub(crate) fn sidecar_found(photo: &crate::files::file_io::Checked<'_>) -> Found
     FoundSidecar(sidecar(photo.path()))
 }
 
-/// Returns each sidecar of `paths` that is there, Glimt's own and Adobe's, for a delete. Each
-/// is named once, also when two RAW files of one name stem, both gone, each found Adobe's theirs.
-pub(crate) fn sidecars_of(paths: &[PathBuf]) -> Vec<PathBuf> {
-    let mut names = AdobeNames::default();
-    let sides: std::collections::BTreeSet<PathBuf> = (paths.iter())
-        .flat_map(|path| sidecars_moving_with(path, path, &Default::default(), &mut names))
-        .map(|(side, _)| side.into_path())
-        .collect();
-    sides.into_iter().collect()
-}
-
 /// Copies or moves the sidecars of `from` (`sidecars_moving_with`) with the file that went to
 /// `to`. Every sidecar is tried, also after one that could not follow. Returns those that
 /// followed, among them those that could not be moved and were copied, which stay at their old
@@ -2034,6 +2023,17 @@ mod tests {
         for (code, _, _, po) in crate::support::lang::LANGUAGES {
             assert!(po.contains(&msgid), "{code}");
         }
+    }
+
+    /// Returns each sidecar of `paths` that is there, Glimt's own and Adobe's, each named once,
+    /// as a delete with no RAW file leaving with it finds them.
+    fn sidecars_of(paths: &[PathBuf]) -> Vec<PathBuf> {
+        let mut names = AdobeNames::default();
+        let sides: std::collections::BTreeSet<PathBuf> = (paths.iter())
+            .flat_map(|path| sidecars_moving_with(path, path, &Default::default(), &mut names))
+            .map(|(side, _)| side.into_path())
+            .collect();
+        sides.into_iter().collect()
     }
 
     /// The readers and editors see only the photo's own properties, the top-level ones of its
