@@ -11250,7 +11250,7 @@ mod tests {
                     }
                 }
                 CutShortAnswer::LeaveTheNamesAsTheyAre => {
-                    let left = super::journal::leave_names(&plan);
+                    let left = super::journal::left_as_they_are(&plan);
                     followed.extend(left.unwrap_or_default());
                 }
             }

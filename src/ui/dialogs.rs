@@ -1100,7 +1100,7 @@ impl crate::App {
             CutShortWork::PutRight(undo) => {
                 put_cut_short_right(plans, (undo, &marks_now), &report_tx)
             }
-            CutShortWork::LeaveNames => leave_names_as_they_are(&plans, &report_tx),
+            CutShortWork::LeaveNames => leave_names_as_they_are(&plans, &marks_now, &report_tx),
             CutShortWork::SaveList(list, file) => save_names_left(&list, &file, kept),
         });
     }
@@ -1463,28 +1463,41 @@ fn put_cut_short_right(
     Some(Told::Notice(message))
 }
 
-/// Leaves the files of the renames cut short `plans` under the names they have now, and
-/// removes the plans. Nothing is renamed or deleted. The marks and collections follow the
-/// renames that were done, through `report_tx`. Returns what to tell.
+/// Leaves the files of the renames cut short `plans` under the names they have now. Nothing is
+/// renamed or deleted. The marks and collections follow the renames that were done, through
+/// `report_tx`, from `marks_now`, the marks at the old names as the answer was given, and each
+/// plan goes once they are written (`journal::leave_names`). Returns what to tell.
 fn leave_names_as_they_are(
     plans: &[journal::CutShort],
+    marks_now: &journal::MarksAtOldNames,
     report_tx: &AnswerSender<OperationReport>,
 ) -> Option<Told> {
-    let (mut left, mut failed) = (Vec::new(), None);
+    let (mut left, mut failed, mut renames_done) = (Vec::new(), None, Vec::new());
     let mut marks_at_new_names = journal::MarksAtNewNames::new();
+    let mut answered = false;
     for plan in plans {
         // Read before the plan goes.
-        marks_at_new_names.extend(journal::read_marks_at_new_names(plan.path()));
-        match journal::leave_names(plan) {
-            Ok(followed) => left.push(followed),
-            Err(None) => {}
-            Err(Some(e)) => failed = Some(e),
+        let known = journal::read_marks_at_new_names(plan.path());
+        match journal::leave_names(plan, marks_now) {
+            // Kept until followed, the plan holds the marks at the new names.
+            Ok((_, Some(kept))) => renames_done.push(kept),
+            Ok((followed, None)) => {
+                marks_at_new_names.extend(known);
+                left.extend(followed);
+            }
+            Err(None) => continue,
+            Err(Some(e)) => {
+                failed = Some(e);
+                continue;
+            }
         }
+        answered = true;
     }
     let _ = report_tx.send(OperationReport {
         read_folder_again: true,
-        moved: FilesMoved::FromARecord(left.iter().flatten().cloned().collect()),
+        moved: FilesMoved::FromARecord(left),
         marks_at_new_names,
+        renames_done,
         ..Default::default()
     });
     // A plan that could not be opened or is open in another window stays, and is told.
@@ -1499,7 +1512,7 @@ fn leave_names_as_they_are(
         ));
     }
     // Another window had every plan, so nothing was left as it is here.
-    if left.is_empty() {
+    if !answered {
         return Some(Told::Notice(tr(
             "Another window has put these renames right already. Nothing was changed here.",
         )));
@@ -2630,7 +2643,11 @@ mod tests {
             &moves,
             Some(1),
         )];
-        let told = super::leave_names_as_they_are(&plans, &app.file_operations.report_sender());
+        let told = super::leave_names_as_they_are(
+            &plans,
+            &Default::default(),
+            &app.file_operations.report_sender(),
+        );
         let Some(super::Told::Notice(text)) = told else {
             panic!("{told:?}")
         };
@@ -2662,7 +2679,11 @@ mod tests {
         let held = [journal::CutShort::in_a_test(&plan, &moves, Some(0))];
         let other = std::fs::File::open(&plan).unwrap();
         other.lock().unwrap();
-        let told = super::leave_names_as_they_are(&held, &app.file_operations.report_sender());
+        let told = super::leave_names_as_they_are(
+            &held,
+            &Default::default(),
+            &app.file_operations.report_sender(),
+        );
         drop(other);
         let Some(super::Told::FailedWrite(failure)) = told else {
             panic!("{told:?}")
