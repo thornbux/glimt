@@ -22,9 +22,9 @@ and versions follow [Semantic Versioning](https://semver.org/).
   in a swap on the other photo.
 - Leaving the names of a Rename Many cut short as they are, while the card or share of its files
   is not mounted, leaves nothing: Glimt says that their folder cannot be looked at now, and asks
-  again at the next start. A start without the card keeps a plan whose names were left as they
-  are, holds its files back and says so, until the card is back. Before, every name looked gone,
-  the plan went, and the photos' marks and stars stayed at their old names.
+  again at the next start. Before, every name looked gone, the plan went, and the photos' marks
+  and stars stayed at their old names. A start without the card keeps a plan whose names were
+  left as they are or put back, holds its files back and says so, until the card is back.
 
 ## [0.116.0] - 2026-12-03
 

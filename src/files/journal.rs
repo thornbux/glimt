@@ -4895,11 +4895,9 @@ mod tests {
         std::fs::remove_dir_all(dir).unwrap();
     }
 
-    /// The plan of names left as they are stays until the window has followed them, and a start
-    /// after a kill before then follows them again, with the marks the window began from: of a
-    /// plain rename, and of a swap left in its second half, through its hidden names. Before, the
-    /// plan went first, and the kill left the marks and collection entries at the old names
-    /// (#357).
+    /// Names left as they are while their stick is not mounted are not followed: the window's
+    /// Leave leaves the plan, and a start keeps it, holds its names and tells it, until the stick
+    /// is back.
     /// Risk: names left as they are on a stick not mounted are followed to where nothing is, and
     /// the photos' marks are lost when it comes back.
     #[test]
@@ -4956,6 +4954,11 @@ mod tests {
         std::fs::remove_dir_all(dir).unwrap();
     }
 
+    /// The plan of names left as they are stays until the window has followed them, and a start
+    /// after a kill before then follows them again, with the marks the window began from: of a
+    /// plain rename, and of a swap left in its second half, through its hidden names. Before, the
+    /// plan went first, and the kill left the marks and collection entries at the old names
+    /// (#357).
     /// Risk: a kill right after "Leave the names as they are" loses the photos' marks.
     #[test]
     fn names_left_as_they_are_are_followed_again_after_a_kill() {
