@@ -14,6 +14,10 @@ use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 
+/// The steps of a plan's two halves, as (old name, new name): those that give files their hidden
+/// names, and those that take them on to their new names.
+pub(crate) type Halves = (Vec<(PathBuf, PathBuf)>, Vec<(PathBuf, PathBuf)>);
+
 /// A photo that a Rename Many renames, with its new name and the sidecars that move with it, as
 /// `xmp::sidecars_moving_with` found them beside it when the renames were planned.
 pub(crate) struct PhotoToRename {
@@ -295,6 +299,33 @@ pub(crate) fn middle_of_swap(moves: &[(PathBuf, PathBuf)]) -> Option<usize> {
     is_swap.then(|| half - 1)
 }
 
+/// Returns the steps by which the collections' entries of a plan that swaps or shifts names
+/// follow its files through their hidden names, in its two halves: of the first `left` steps
+/// done, those of the files `followed`, by their first names. Returns `None` for a plan that
+/// renames in one go, and for one whose first half was not all done, whose entries then follow
+/// in one go too. A file that its plan's count moved but that is not at its name now keeps its
+/// entry, as its marks stay.
+pub(crate) fn halves(
+    moves: &[(PathBuf, PathBuf)],
+    left: usize,
+    followed: &[(PathBuf, PathBuf)],
+) -> Option<Halves> {
+    let middle = middle_of_swap(moves).filter(|middle| middle + 1 < left)?;
+    let followed: HashSet<&Path> = followed.iter().map(|(first, _)| first.as_path()).collect();
+    let (mut first, mut second) = (Vec::new(), Vec::new());
+    for (k, step) in moves[..left.min(moves.len())].iter().enumerate() {
+        // A step of the second half takes on the file of the step half a plan before.
+        let (file, half) = match k <= middle {
+            true => (&step.0, &mut first),
+            false => (&moves[k - middle - 1].0, &mut second),
+        };
+        if followed.contains(file.as_path()) {
+            half.push(step.clone());
+        }
+    }
+    Some((first, second))
+}
+
 /// Returns the pairs by which the marks of photos whose renames were undone go back, as (new
 /// name, old name): only those whose new name the window knew the marks of when the job began
 /// (`MarksAtNewNames`), as only there a mark set during the job can be told from an old one.
@@ -518,6 +549,29 @@ mod tests {
         assert_eq!(super::middle_of_swap(&plain), None);
         assert_eq!(super::middle_of_swap(&plain[..1]), None);
         assert_eq!(super::middle_of_swap(&[]), None);
+    }
+
+    /// Risk: a swap left in its second half moves the entry of a file that is not at the name
+    /// its count gives it, apart from its marks.
+    #[test]
+    fn the_halves_move_only_the_files_followed() {
+        let p = |s: &str| std::path::PathBuf::from(s);
+        let swap = [
+            (p("a"), p(".t0")),
+            (p("b"), p(".t1")),
+            (p(".t0"), p("b")),
+            (p(".t1"), p("a")),
+        ];
+        let both = [(p("a"), p("b")), (p("b"), p("a"))];
+        let whole = (swap[..2].to_vec(), swap[2..].to_vec());
+        assert_eq!(super::halves(&swap, 4, &both), Some(whole));
+        // Left after three steps, with a back at a: only b follows, to its hidden name.
+        let b_only = [(p("b"), p(".t1"))];
+        let only_b = (vec![swap[1].clone()], vec![]);
+        assert_eq!(super::halves(&swap, 3, &b_only), Some(only_b));
+        assert_eq!(super::halves(&swap, 2, &both), None);
+        let plain = [(p("a"), p("A"))];
+        assert_eq!(super::halves(&plain, 1, &plain), None);
     }
 
     /// A swap's steps are followed to their ends. a goes to b and b to a, and a plain rename is

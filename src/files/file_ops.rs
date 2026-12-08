@@ -5112,12 +5112,20 @@ mod tests {
         );
         let mut failed = failed.err().unwrap();
         assert_eq!(failed.names, super::NamesAfterAFailure::PutBackByAStop);
+        let mut put_back = failed.put_back.take().unwrap();
+        // Risk: a second Rename Many of the photo while the window follows the plan put back
+        // leaves two plans of it.
+        let busy = std::sync::Arc::default();
+        let held = put_back.hold_names(crate::support::threads::Working::new(&busy));
+        held.with_names(|_, names| assert!(names.contains(&p("a.jpg")), "{names:?}"));
         // Killed before the window followed the marks put back: the plan stays.
-        drop(failed.put_back.take().unwrap());
+        drop(put_back);
         assert!(super::journal::cut_short_plans(&p("plans")).is_empty());
-        let found = super::journal::renames_done_in(&p("plans"));
+        let mut found = super::journal::renames_done_in(&p("plans"));
         assert_eq!(found.len(), 1);
         assert!(found[0].pairs().is_empty());
+        let held = found[0].hold_names(crate::support::threads::Working::new(&busy));
+        held.with_names(|_, names| assert!(names.contains(&p("c.jpg")), "{names:?}"));
         found
             .into_iter()
             .for_each(super::journal::RenamesDone::remove_now);

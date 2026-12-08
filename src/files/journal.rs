@@ -501,37 +501,34 @@ impl Journal {
     /// either the renames done and counted, or a plan cut short that it asks about. When the
     /// count cannot be synced, it is told, the plan goes at once as before, and `None` is
     /// returned: the window then follows the renames without a plan to keep.
-    pub fn into_renames_done(mut self) -> Option<RenamesDone> {
-        tell_when_not_synced(sync_folders(&self.one_name_per_folder));
+    pub fn into_renames_done(self) -> Option<RenamesDone> {
+        let (done, every_file) = (self.moves.len(), pairs(&self.moves));
         // Nothing is added: the sync makes the counts written so far lasting.
-        if let Err(e) = self.log.add_records_synced(&[]) {
-            crate::files::file_io::save_failed(crate::tf!(
-                "Could not save {name}: {e}",
-                name = escaped_name(&**self.log.path()),
-                e
-            ));
-            return None;
-        }
-        self.when_dropped = WhenDropped::Kept;
-        Some(RenamesDone {
-            pairs: pairs(&self.moves),
-            put_back: Vec::new(),
-            plan: self,
-            marks: MarksWhenBegun::default(),
-            entries: EntriesFollowed::NotYet,
-        })
+        self.into_kept(&[], done, every_file)
     }
-}
 
-impl Journal {
     /// Returns the plan, whose renames were all undone, to be kept on disk until the window has
     /// followed the marks set at the new names back to the old ones (`left 0`). The renames'
     /// folders are synced first, and then the record. A start after a kill before then follows
     /// them again (`RenamesDone::found`). When the record cannot be written, it is told, the plan
     /// goes at once as before, and `None` is returned.
-    pub fn into_put_back(mut self) -> Option<RenamesDone> {
+    pub fn into_put_back(self) -> Option<RenamesDone> {
+        self.into_kept(&[Record::Left(0)], 0, Vec::new())
+    }
+
+    /// Returns the plan, of whose renames the first `left` were done, to be kept
+    /// on disk until the window has followed the files `followed` (`RenamesDone::kept`). The
+    /// renames' folders are synced first, and then `records`, which end the plan, so that the
+    /// end never reaches the disk before the names it tells of. When the records cannot be
+    /// written, it is told, the plan is dropped as it is, and `None` is returned.
+    fn into_kept(
+        mut self,
+        records: &[Record],
+        left: usize,
+        followed: Moves,
+    ) -> Option<RenamesDone> {
         tell_when_not_synced(sync_folders(&self.one_name_per_folder));
-        if let Err(e) = self.log.add_records_synced(&[Record::Left(0)]) {
+        if let Err(e) = self.log.add_records_synced(records) {
             crate::files::file_io::save_failed(crate::tf!(
                 "Could not save {name}: {e}",
                 name = escaped_name(&**self.log.path()),
@@ -539,16 +536,8 @@ impl Journal {
             ));
             return None;
         }
-        self.moves.clear();
-        self.middle_of_swap = None;
         self.when_dropped = WhenDropped::Kept;
-        Some(RenamesDone {
-            pairs: Vec::new(),
-            put_back: Vec::new(),
-            plan: self,
-            marks: MarksWhenBegun::default(),
-            entries: EntriesFollowed::NotYet,
-        })
+        Some(RenamesDone::kept(self, left, followed))
     }
 }
 
@@ -596,6 +585,12 @@ pub struct RenamesDone {
     /// The photos whose old names were put back, as (new name, old name), whose marks set at the
     /// new name while the job ran go back with them (`rename_plan::marks_put_back`).
     put_back: Moves,
+    /// The steps by which the entries of `pairs` follow through the hidden names of a plan that
+    /// swaps or shifts names (`rename_plan::halves`).
+    halves: Option<crate::files::rename_plan::Halves>,
+    /// Every old and new name of the plan's renames, done or not, which the window holds back
+    /// until it goes (`hold_names`), as the start holds them (`names_held`).
+    names: Vec<PathBuf>,
 }
 
 impl std::fmt::Debug for RenamesDone {
@@ -607,11 +602,31 @@ impl std::fmt::Debug for RenamesDone {
 }
 
 impl RenamesDone {
+    /// Returns the plan `plan`, kept on disk, of whose renames the first `left` were done, whose
+    /// window follows the files `followed`, as (first name, name now). What it follows and holds
+    /// is set here from the whole plan, for every way a plan is kept: its job's end, its job's
+    /// put back, a start's Finish, Put back and Leave, and a start after a kill. It has no marks
+    /// yet, nothing put back, and no entries followed.
+    fn kept(plan: Journal, left: usize, followed: Moves) -> Self {
+        RenamesDone {
+            halves: crate::files::rename_plan::halves(&plan.moves, left, &followed),
+            names: (plan.moves.iter())
+                .flat_map(|(from, to)| [from.clone(), to.clone()])
+                .collect(),
+            pairs: followed,
+            put_back: Vec::new(),
+            plan,
+            marks: MarksWhenBegun::default(),
+            entries: EntriesFollowed::NotYet,
+        }
+    }
+
     /// Returns the plan `log`, read surely at a start, of the renames `moves` that its
-    /// `records` count as all done, or as ended by a `left` record after the steps it names. Of
-    /// two `marks` records of one step, the later counts: a start's Finish, and the answer that
-    /// left the names, write the marks they began from after those of the job's start.
-    fn found(log: JobLog, mut moves: Moves, records: &[Record]) -> RenamesDone {
+    /// `records` count as all done, or as ended by a `left` record after the steps it names,
+    /// whose window follows the files `followed`. Of two `marks` records of one step, the later
+    /// counts: a start's Finish, and the answer that left the names, write the marks they began
+    /// from after those of the job's start.
+    fn found(log: JobLog, moves: Moves, records: &[Record], followed: Moves) -> RenamesDone {
         let left = left_after(records).unwrap_or(moves.len()).min(moves.len());
         // A swap left in its second half follows the steps done through its hidden names.
         let middle = middle_of_swap(&moves).filter(|middle| middle + 1 < left);
@@ -655,10 +670,9 @@ impl RenamesDone {
             }
             _ => Vec::new(),
         };
-        moves.truncate(left);
         let plan = Journal {
             log,
-            done: moves.len(),
+            done: left,
             stepped: 0,
             one_name_per_folder: one_name_per_folder(&moves),
             middle_of_swap: middle,
@@ -666,13 +680,9 @@ impl RenamesDone {
             when_dropped: WhenDropped::Kept,
             names_held: None,
         };
-        RenamesDone {
-            pairs: pairs(&plan.moves),
-            put_back,
-            plan,
-            marks,
-            entries,
-        }
+        let mut kept = RenamesDone::kept(plan, left, followed);
+        (kept.put_back, kept.marks, kept.entries) = (put_back, marks, entries);
+        kept
     }
 
     /// Returns the files that the plan renamed, as (first name, last name), a swap's hidden
@@ -694,13 +704,11 @@ impl RenamesDone {
         &self.marks
     }
 
-    /// Returns the renames of a plan that swaps or shifts names in its two halves: the steps
-    /// that give every file its hidden name, and those that take it on to its new name. Returns
-    /// `None` for a plan of new names apart from the old ones, whose entries follow in one go.
+    /// Returns the renames of a plan that swaps or shifts names in its two halves, of the files
+    /// it follows: the steps that give each its hidden name, and those that take it on to its
+    /// new name (`rename_plan::halves`). Returns `None` for a plan whose entries follow in one go.
     pub fn halves(&self) -> Option<(Moves, Moves)> {
-        let middle = self.plan.middle_of_swap?;
-        let (first, second) = self.plan.moves.split_at(middle + 1);
-        Some((first.to_vec(), second.to_vec()))
+        self.halves.clone()
     }
 
     /// Holds the names of the plan back from every change, mark and star until it goes, and for
@@ -708,12 +716,9 @@ impl RenamesDone {
     /// window keeps and refuses by (`App::are_free_of_jobs_cut_short`). The busy `pointer` shows
     /// until the plan goes or stays.
     pub fn hold_names(&mut self, pointer: crate::support::threads::Working) -> NamesOfAPlan {
-        let names = (self.plan.moves.iter())
-            .flat_map(|(from, to)| [from.clone(), to.clone()])
-            .collect();
         let held = NamesOfAPlan(std::sync::Arc::new(std::sync::Mutex::new((
             PlanHold::UntilFollowed,
-            names,
+            self.names.clone(),
         ))));
         self.plan.names_held = Some((held.clone(), pointer));
         held
@@ -1655,7 +1660,8 @@ fn renames_done_found(found: crate::files::job_log::FoundLog) -> Option<RenamesD
     }
     unplanned_sidecars_follow_their_photos(&moves, |file| file.last().copied());
     let log = found.log.read_surely(sure);
-    Some(RenamesDone::found(log, moves, &found.records))
+    let every_file = pairs(&moves);
+    Some(RenamesDone::found(log, moves, &found.records, every_file))
 }
 
 /// Returns the plan of Rename Many `found`, of the renames `moves` whose names the user left as
@@ -1676,9 +1682,8 @@ fn left_plan_found(
     if left > 0 && !holds_the_marks_it_follows_from(&found.records) {
         return None;
     }
-    let mut kept = RenamesDone::found(found.log.read_surely(sure), moves, &found.records);
-    kept.pairs = followed;
-    Some(kept)
+    let log = found.log.read_surely(sure);
+    Some(RenamesDone::found(log, moves, &found.records, followed))
 }
 
 /// Returns the count of a `left` record of the `records` of a plan of Rename Many: the steps
@@ -3180,8 +3185,14 @@ pub fn repair_cut_short(
     // Every step was done, or surely had nothing of the plan's to rename.
     let is_put_right = (left == 0).then_some(()).ok_or(CannotTell);
     let finished = match (Sure::of(&is_put_right), undo_them) {
-        (Some(sure), false) => kept_until_followed(plan, (held, sure), moves, None, marks_now),
-        (Some(sure), true) => kept_until_followed(plan, (held, sure), moves, Some(0), marks_now),
+        (Some(sure), false) => {
+            let ended = (None, pairs(moves));
+            kept_until_followed(plan, (held, sure), moves, ended, marks_now)
+        }
+        (Some(sure), true) => {
+            let ended = (Some(0), Vec::new());
+            kept_until_followed(plan, (held, sure), moves, ended, marks_now)
+        }
         (None, _) => None,
     };
     Some(Repaired {
@@ -3194,47 +3205,38 @@ pub fn repair_cut_short(
 /// Returns the plan `plan`, held by `held`, of the renames `moves` that a start has ended, as
 /// `sure` proves, to be kept until the window has followed them (`RenamesDone`): all done by its
 /// Finish, with every step counted, or with the names left as they are after the first `left`
-/// steps (`Some`), as a `left` record says. A start after a kill then follows them again, as it
-/// follows a plan that its job ended, from `marks_now`, the marks at the old names that this
-/// window's follow starts from, written in the plan with the count. Those of the job's start
-/// would undo a mark changed at an old name since, and a plan of Glimt 0.114 has none, so a
-/// second follow would swap a swap's marks back. When the count cannot be written, it is told,
-/// the plan goes as before, and `None` is returned: the window then follows the renames without
-/// a plan to keep.
+/// steps (`Some`), as a `left` record says, the window following the files `followed`. A start
+/// after a kill then follows them again, as it follows a plan that its job ended, from
+/// `marks_now`, the marks at the old names that this window's follow starts from, written in the
+/// plan with the count. Those of the job's start would undo a mark changed at an old name since,
+/// and a plan of Glimt 0.114 has none, so a second follow would swap a swap's marks back. When
+/// the count cannot be written, it is told, the plan goes as before, and `None` is returned: the
+/// window then follows the renames without a plan to keep.
 fn kept_until_followed(
     plan: &JobLogPath,
     (held, sure): (File, Sure),
     moves: &[(PathBuf, PathBuf)],
-    left: Option<usize>,
+    (left, followed): (Option<usize>, Moves),
     marks_now: &MarksAtOldNames,
 ) -> Option<RenamesDone> {
     let done = left.unwrap_or(moves.len()).min(moves.len());
-    let mut journal = Journal {
+    let journal = Journal {
         log: JobLog::found(plan.clone(), held).read_surely(sure),
         done,
         stepped: 0,
         one_name_per_folder: one_name_per_folder(moves),
         middle_of_swap: middle_of_swap(moves).filter(|middle| middle + 1 < done),
-        moves: moves[..done].to_vec(),
+        moves: moves.to_vec(),
+        // Dropped with its proof when the count cannot be written, the plan goes.
         when_dropped: WhenDropped::Removed,
         names_held: None,
     };
-    // The count is synced with the renames' folders before it (`into_renames_done`).
     let mut counted: Vec<Record> = match left {
         Some(left) => vec![Record::Left(left)],
         None => (0..moves.len()).map(Record::Done).collect(),
     };
     counted.extend(marks_records(moves, marks_now));
-    if let Err(e) = journal.log.add_records(&counted) {
-        crate::files::file_io::save_failed(crate::tf!(
-            "Could not save {name}: {e}",
-            name = escaped_name(&**plan),
-            e
-        ));
-        // Dropped with its proof, the plan goes.
-        return None;
-    }
-    let mut finished = journal.into_renames_done()?;
+    let mut finished = journal.into_kept(&counted, done, followed)?;
     // The marks at the new names tell a mark set there while the job ran, which stays with its
     // photo. Those at the old names are left out: this window has not followed the renames
     // yet, so it follows the marks at the old names as they are now, which a mark changed
@@ -3353,10 +3355,8 @@ pub fn leave_names(
         unplanned_sidecars_follow_their_photos(moves, |file| {
             file.first().and_then(|first| name_now.get(first).copied())
         });
-        kept = kept_until_followed(plan, (held, sure), moves, Some(left), marks_now);
-        if let Some(kept) = &mut kept {
-            kept.pairs.clone_from(&followed);
-        }
+        let ended = (Some(left), followed.clone());
+        kept = kept_until_followed(plan, (held, sure), moves, ended, marks_now);
     }
     Ok((followed, kept))
 }
@@ -4854,22 +4854,35 @@ mod tests {
             (hidden(0), p("b.jpg")),
             (hidden(1), p("a.jpg")),
         ];
-        // Each plan, how many steps it did, where its photos are, and what follows them.
+        // Each plan, how many steps it did, where its photos are, and what follows them, the
+        // entries of a swap through its hidden names.
+        let hidden_1 = format!("{}x-1", super::HIDDEN_NAME);
         let cases = [
             (
                 &plain,
                 1,
                 ["c.jpg", "b.jpg"],
                 vec![(p("a.jpg"), p("c.jpg"))],
+                None,
             ),
             (
                 &swap,
                 3,
-                ["b.jpg", &format!("{}x-1", super::HIDDEN_NAME)],
+                ["b.jpg", &hidden_1],
                 vec![(p("a.jpg"), p("b.jpg")), (p("b.jpg"), hidden(1))],
+                Some((swap[..2].to_vec(), swap[2..3].to_vec())),
+            ),
+            // A repair that stopped half way put a back, so neither its marks nor its entry
+            // follow it to b, where nothing is.
+            (
+                &swap,
+                3,
+                ["a.jpg", &hidden_1],
+                vec![(p("b.jpg"), hidden(1))],
+                Some((swap[1..2].to_vec(), Vec::new())),
             ),
         ];
-        for (moves, done, photos, pairs) in cases {
+        for (moves, done, photos, pairs, halves) in cases {
             let _ = std::fs::remove_dir_all(&dir);
             std::fs::create_dir_all(&dir).unwrap();
             for (n, text) in photos.iter().zip(["a", "b"]) {
@@ -4883,14 +4896,16 @@ mod tests {
             let cut_short = super::CutShort::in_a_test(&path, moves, Some(done));
             let (followed, kept) = super::leave_names(&cut_short, &marks_now).unwrap();
             assert_eq!(followed, pairs);
+            let kept = kept.unwrap();
+            assert_eq!(kept.halves(), halves);
             // Killed before the window followed them: the plan stays.
-            drop(kept.unwrap());
+            drop(kept);
             assert!(super::cut_short_plans(&plans).is_empty());
             let mut found = super::renames_done_in(&plans);
             assert_eq!(found.len(), 1);
             let again = found.remove(0);
             assert_eq!(again.pairs(), pairs);
-            assert_eq!(again.halves().is_some(), moves == &swap);
+            assert_eq!(again.halves(), halves);
             #[cfg(feature = "marks")]
             assert_eq!(again.marks_when_begun().at_old_names, marks_now);
             again.remove_now();
