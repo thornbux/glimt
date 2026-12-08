@@ -13,13 +13,18 @@ and versions follow [Semantic Versioning](https://semver.org/).
   photo back and left the sidecar at the new name, parted from its photo.
 - A Rename Many that failed or was stopped, or that a start after a kill put back, keeps its plan
   until the window has given back to each photo the mark or stars set at its new name while the
-  job ran, and a start after a kill before then gives them back again. Before, the plan went
-  first, and such a kill left the mark at the new name, which no file had, and a later file of
-  that name showed it.
+  job ran, and a start after a kill before then gives them back again from each new name that
+  had no mark when the job began. Before, the plan went first, and such a kill left the mark at
+  the new name, which no file had, and a later file of that name showed it.
 - The start after Glimt was killed during a Rename Many, when the user leaves the names as they
   are, keeps the plan until the window has made the marks and collections follow the photos
   renamed. Before, the plan went first, and a second kill then left the marks at the old names,
   in a swap on the other photo.
+- Leaving the names of a Rename Many cut short as they are, while the card or share of its files
+  is not mounted, leaves nothing: Glimt says that their folder cannot be looked at now, and asks
+  again at the next start. A start without the card keeps a plan whose names were left as they
+  are, holds its files back and says so, until the card is back. Before, every name looked gone,
+  the plan went, and the photos' marks and stars stayed at their old names.
 
 ## [0.116.0] - 2026-12-03
 
