@@ -3461,3 +3461,7 @@ msgstr "{file} er ikke lenger filen som ble kopiert ({e}), så kopien {to} ble t
 #: src/files/transfer_plan.rs
 msgid "{file} is not the file copied any more ({e}), and its copy {to} could not be taken back ({error}), so check that the copy's sidecars are its own"
 msgstr "{file} er ikke lenger filen som ble kopiert ({e}), og kopien {to} kunne ikke tas tilbake ({error}), så sjekk at kopiens sidefiler hører til den"
+
+#: src/files/journal.rs
+msgid "their folder cannot be looked at now"
+msgstr "mappen deres kan ikke leses nå"

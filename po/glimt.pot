@@ -3471,3 +3471,7 @@ msgstr ""
 #: src/files/transfer_plan.rs
 msgid "{file} is not the file copied any more ({e}), and its copy {to} could not be taken back ({error}), so check that the copy's sidecars are its own"
 msgstr ""
+
+#: src/files/journal.rs
+msgid "their folder cannot be looked at now"
+msgstr ""

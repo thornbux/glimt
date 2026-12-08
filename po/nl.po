@@ -4307,3 +4307,8 @@ msgstr "{file} is niet meer het gekopieerde bestand ({e}), dus de kopie {to} is 
 #, fuzzy
 msgid "{file} is not the file copied any more ({e}), and its copy {to} could not be taken back ({error}), so check that the copy's sidecars are its own"
 msgstr "{file} is niet meer het gekopieerde bestand ({e}), en de kopie {to} kon niet worden teruggenomen ({error}), dus controleer of de sidecar-bestanden van de kopie bij de kopie horen"
+
+#: src/files/journal.rs
+#, fuzzy
+msgid "their folder cannot be looked at now"
+msgstr "hun map kan nu niet worden gelezen"

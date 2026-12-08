@@ -4319,3 +4319,8 @@ msgstr "{file} nie jest już skopiowanym plikiem ({e}), więc jego kopia {to} zo
 #, fuzzy
 msgid "{file} is not the file copied any more ({e}), and its copy {to} could not be taken back ({error}), so check that the copy's sidecars are its own"
 msgstr "{file} nie jest już skopiowanym plikiem ({e}), a jego kopii {to} nie udało się wycofać ({error}), więc sprawdź, czy pliki poboczne kopii należą do niej"
+
+#: src/files/journal.rs
+#, fuzzy
+msgid "their folder cannot be looked at now"
+msgstr "nie można teraz odczytać ich folderu"

@@ -4307,3 +4307,8 @@ msgstr "{file} er ekki lengur skráin sem var afrituð ({e}), svo afritið {to} 
 #, fuzzy
 msgid "{file} is not the file copied any more ({e}), and its copy {to} could not be taken back ({error}), so check that the copy's sidecars are its own"
 msgstr "{file} er ekki lengur skráin sem var afrituð ({e}), og ekki var hægt að taka afritið {to} til baka ({error}), svo athugaðu að hliðarskrár afritsins tilheyri því"
+
+#: src/files/journal.rs
+#, fuzzy
+msgid "their folder cannot be looked at now"
+msgstr "ekki er hægt að lesa möppuna þeirra núna"

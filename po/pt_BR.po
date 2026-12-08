@@ -4319,3 +4319,8 @@ msgstr "{file} não é mais o arquivo copiado ({e}), então sua cópia {to} foi 
 #, fuzzy
 msgid "{file} is not the file copied any more ({e}), and its copy {to} could not be taken back ({error}), so check that the copy's sidecars are its own"
 msgstr "{file} não é mais o arquivo copiado ({e}), e sua cópia {to} não pôde ser retirada ({error}), então verifique se os arquivos XMP associados da cópia são dela"
+
+#: src/files/journal.rs
+#, fuzzy
+msgid "their folder cannot be looked at now"
+msgstr "a pasta deles não pode ser lida agora"

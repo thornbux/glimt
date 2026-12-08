@@ -4319,3 +4319,8 @@ msgstr "{file} er ikkje lenger fila som vart kopiert ({e}), så kopien {to} vart
 #, fuzzy
 msgid "{file} is not the file copied any more ({e}), and its copy {to} could not be taken back ({error}), so check that the copy's sidecars are its own"
 msgstr "{file} er ikkje lenger fila som vart kopiert ({e}), og kopien {to} kunne ikkje takast tilbake ({error}), så sjekk at sidefilene til kopien høyrer til han"
+
+#: src/files/journal.rs
+#, fuzzy
+msgid "their folder cannot be looked at now"
+msgstr "mappa deira kan ikkje lesast no"

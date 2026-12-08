@@ -4307,3 +4307,8 @@ msgstr "{file} ei ole enää kopioitu tiedosto ({e}), joten sen kopio {to} poist
 #, fuzzy
 msgid "{file} is not the file copied any more ({e}), and its copy {to} could not be taken back ({error}), so check that the copy's sidecars are its own"
 msgstr "{file} ei ole enää kopioitu tiedosto ({e}), eikä sen kopiota {to} voitu poistaa ({error}), joten tarkista, että kopion sivutiedostot kuuluvat sille"
+
+#: src/files/journal.rs
+#, fuzzy
+msgid "their folder cannot be looked at now"
+msgstr "niiden kansiota ei voi nyt lukea"

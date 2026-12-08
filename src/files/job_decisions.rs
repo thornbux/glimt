@@ -181,6 +181,15 @@ pub(crate) enum Why {
 /// A decision, or why it cannot be made yet.
 pub(crate) type Decided<T> = Result<T, Why>;
 
+/// What a start can tell of the folder of a name that a log noted (`folder_told`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum FolderTold {
+    /// It is the folder noted, on the disk noted, or the log noted no folder at all.
+    OnItsDisk,
+    /// It was removed from the disk noted, and every name in it with it.
+    Removed,
+}
+
 /// Whether a folder now is on the disk, or is the folder, that a log noted.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum Disk {
@@ -505,25 +514,8 @@ pub(crate) fn is_gone(obs: &Observations, path: &Path) -> Decided<bool> {
     if let Seen::There(_) = obs.name(path) {
         return Ok(false);
     }
-    if !obs.noted.is_empty() {
-        let folder = path.parent().ok_or(Why::NotNoted)?;
-        let noted = obs.noted.get(folder).ok_or(Why::NotNoted)?;
-        let seen = obs.folder(folder);
-        if seen.is_gone {
-            return removed_from_its_device(obs, folder, noted);
-        }
-        let KeySeen::Key {
-            device,
-            inode,
-            disk,
-        } = &seen.key
-        else {
-            return Err(Why::LookFailed);
-        };
-        let key = (*device, Some(*inode));
-        if !disk_of(folder, noted, key, disk, obs.boot.as_deref()).answer()? {
-            return Err(Why::AnotherDisk);
-        }
+    if let FolderTold::Removed = folder_told(obs, path)? {
+        return Ok(true);
     }
     let has_folder = path
         .parent()
@@ -532,6 +524,37 @@ pub(crate) fn is_gone(obs: &Observations, path: &Path) -> Decided<bool> {
         true => Ok(true),
         false => Err(Why::NotThere),
     }
+}
+
+/// Returns whether a start can tell the folder of `path`, as `is_gone` reads it before the name:
+/// on the disk the log noted (`OnItsDisk`), or removed from that disk with every name in it
+/// (`Removed`). Returns why not when the folder is not there, as on a stick or a share not
+/// mounted at this start, or is not surely on the disk the log noted, or the log noted none of
+/// it, or a look failed. A log that noted no folder at all asks nothing of it.
+fn folder_told(obs: &Observations, path: &Path) -> Decided<FolderTold> {
+    if obs.noted.is_empty() {
+        return Ok(FolderTold::OnItsDisk);
+    }
+    let folder = path.parent().ok_or(Why::NotNoted)?;
+    let noted = obs.noted.get(folder).ok_or(Why::NotNoted)?;
+    let seen = obs.folder(folder);
+    if seen.is_gone {
+        removed_from_its_device(obs, folder, noted)?;
+        return Ok(FolderTold::Removed);
+    }
+    let KeySeen::Key {
+        device,
+        inode,
+        disk,
+    } = &seen.key
+    else {
+        return Err(Why::LookFailed);
+    };
+    let key = (*device, Some(*inode));
+    if !disk_of(folder, noted, key, disk, obs.boot.as_deref()).answer()? {
+        return Err(Why::AnotherDisk);
+    }
+    Ok(FolderTold::OnItsDisk)
 }
 
 /// Tells whether `folder`, which is surely gone, was removed from the disk it was noted on, as
@@ -917,6 +940,18 @@ pub(crate) fn plan_can_be_put_right(
     }
     for name in moves.iter().flat_map(|(a, b)| [a, b]) {
         is_gone(obs, name)?;
+    }
+    Ok(())
+}
+
+/// Returns whether a start can tell the folder of every name of the renames `moves` of a plan of
+/// Rename Many whose names were left as they are (`folder_told`), so that the files followed are
+/// judged by looks at their names. A folder not mounted, or at an empty mount point, where every
+/// name looks gone, keeps the plan for a later start. A name whose own look fails is no reason
+/// here: its file is judged on its own (`journal::followed_when_left`).
+pub(crate) fn folders_can_be_told(moves: &[(PathBuf, PathBuf)], obs: &Observations) -> Decided<()> {
+    for name in moves.iter().flat_map(|(a, b)| [a, b]) {
+        folder_told(obs, name)?;
     }
     Ok(())
 }
@@ -1425,6 +1460,37 @@ mod tests {
         for (risk, done, a, h0, expected) in rows {
             let obs = observed(a, h0);
             assert_eq!(renames_are_done(&moves, done, &obs), expected, "{risk}");
+        }
+    }
+
+    /// Each row: what is seen of /c and of /c/a.png, and whether a start can tell the folders of
+    /// a plan whose names were left as they are, with the risk the row covers.
+    #[test]
+    fn a_start_tells_the_folders_of_names_left_as_they_are() {
+        let p = PathBuf::from;
+        let moves = [(p("/c/a.png"), p("/c/b.png"))];
+        let on_v1 = |volume: Option<&str>, a: Seen| {
+            let names = [("/c/a.png", a), ("/c/b.png", Seen::There(print(4, 2)))];
+            on_card(
+                (0, Some("V1"), None),
+                at(5, 3, card(volume, None, true)),
+                &names,
+            )
+        };
+        let rows: Vec<(&str, Observations, Decided<()>)> = vec![
+            (
+                "a name whose look failed is judged on its own",
+                on_v1(Some("V1"), Seen::CannotTell),
+                Ok(()),
+            ),
+            (
+                "another card at the path, where every name looks gone, keeps the plan",
+                on_v1(Some("V2"), Seen::Gone),
+                Err(Why::AnotherDisk),
+            ),
+        ];
+        for (risk, obs, expected) in rows {
+            assert_eq!(folders_can_be_told(&moves, &obs), expected, "{risk}");
         }
     }
 }

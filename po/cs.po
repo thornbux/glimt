@@ -4331,3 +4331,8 @@ msgstr "{file} už není zkopírovaný soubor ({e}), takže jeho kopie {to} byla
 #, fuzzy
 msgid "{file} is not the file copied any more ({e}), and its copy {to} could not be taken back ({error}), so check that the copy's sidecars are its own"
 msgstr "{file} už není zkopírovaný soubor ({e}) a jeho kopii {to} nebylo možné vzít zpět ({error}), takže zkontrolujte, že doprovodné soubory kopie patří k ní"
+
+#: src/files/journal.rs
+#, fuzzy
+msgid "their folder cannot be looked at now"
+msgstr "jejich složku teď nelze přečíst"

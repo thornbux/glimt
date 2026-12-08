@@ -210,6 +210,19 @@ enum LogAfterTheStart {
     Kept(Vec<PathBuf>),
 }
 
+/// What a start does with a plan of Rename Many that a kill left (`renames_done_found`).
+enum PlanAtStart {
+    /// Its renames are all done, or its names were answered for (a `left` record): the window
+    /// follows it.
+    Followed(Box<RenamesDone>),
+    /// It was cut short, or cannot be read as a plan, and is asked about (`cut_short_plans`).
+    AskedAbout,
+    /// Its names were answered for, but cannot be told now, as on a card not mounted. It stays
+    /// for a later start, held and told, as any log the start cannot decide
+    /// (`LogAfterTheStart::Kept`).
+    Kept,
+}
+
 /// The renames in the order they are done, as (from, to).
 pub type Moves = Vec<(PathBuf, PathBuf)>;
 
@@ -1599,10 +1612,14 @@ pub fn jobs_cut_short_holding_their_names(
                     LogAfterTheStart::Kept(names)
                 }
             }
-            ReadAtStart::Rename => {
-                renamed.extend(renames_done_found(found));
-                LogAfterTheStart::Done
-            }
+            ReadAtStart::Rename => match renames_done_found(found) {
+                PlanAtStart::Followed(plan) => {
+                    renamed.push(*plan);
+                    LogAfterTheStart::Done
+                }
+                PlanAtStart::AskedAbout => LogAfterTheStart::Done,
+                PlanAtStart::Kept => LogAfterTheStart::Kept(names),
+            },
         };
         match left {
             LogAfterTheStart::Done => {}
@@ -1642,26 +1659,35 @@ pub fn renames_done_in(dir: &Path) -> Vec<RenamesDone> {
 /// (`job_decisions::renames_are_done`): ended by its job, or by a start's Finish, and kept until
 /// the window had followed them, which a kill cut short. A sidecar written at another name of a
 /// photo goes to the photo's new name first, as after a Finish
-/// (`unplanned_sidecars_follow_their_photos`). Returns `None` for any other plan, which is let go
-/// of here and asked about (`cut_short_plans`), and for one whose names cannot be told now.
-fn renames_done_found(found: crate::files::job_log::FoundLog) -> Option<RenamesDone> {
-    let (moves, done, known) = rename_records(found.job, &found.records)?;
+/// (`unplanned_sidecars_follow_their_photos`). A plan whose names were answered for is followed
+/// as `left_plan_found` says, and kept when it cannot be. Any other plan, also one whose names
+/// cannot be told now, is let go of here and asked about (`cut_short_plans`).
+fn renames_done_found(found: crate::files::job_log::FoundLog) -> PlanAtStart {
+    let Some((moves, done, known)) = rename_records(found.job, &found.records) else {
+        return PlanAtStart::AskedAbout;
+    };
     if let Some(left) = left_after(&found.records) {
-        return left_plan_found(found, moves, left, &known);
+        return match left_plan_found(found, moves, left, &known) {
+            Some(plan) => PlanAtStart::Followed(Box::new(plan)),
+            None => PlanAtStart::Kept,
+        };
     }
     let names: Vec<&Path> = (moves.iter())
         .flat_map(|(a, b)| [a.as_path(), b.as_path()])
         .collect();
     let obs = observe(folders_noted(&found.records), &names, &[]);
     let decided = job_decisions::renames_are_done(&moves, done, &obs);
-    let sure = Sure::of(&decided)?;
+    let Some(sure) = Sure::of(&decided) else {
+        return PlanAtStart::AskedAbout;
+    };
     if decided != Ok(true) || !holds_the_marks_it_follows_from(&found.records) {
-        return None;
+        return PlanAtStart::AskedAbout;
     }
     unplanned_sidecars_follow_their_photos(&moves, |file| file.last().copied());
     let log = found.log.read_surely(sure);
     let every_file = pairs(&moves);
-    Some(RenamesDone::found(log, moves, &found.records, every_file))
+    let plan = RenamesDone::found(log, moves, &found.records, every_file);
+    PlanAtStart::Followed(Box::new(plan))
 }
 
 /// Returns the plan of Rename Many `found`, of the renames `moves` whose names the user left as
@@ -1669,14 +1695,16 @@ fn renames_done_found(found: crate::files::job_log::FoundLog) -> Option<RenamesD
 /// the answer was given, and a kill came before the window had followed it. The files followed
 /// are those that may be at the names left, as when the names were left (`followed_when_left`),
 /// with `known`, the fingerprints of the steps' photos. Returns `None` for one whose names cannot
-/// be told now, which stays for a later start.
+/// be told now, as on a card not mounted, which stays for a later start.
 fn left_plan_found(
     found: crate::files::job_log::FoundLog,
     moves: Moves,
     left: usize,
     known: &[Option<FileFingerprint>],
 ) -> Option<RenamesDone> {
-    let (followed, told) = followed_when_left(&files_of(&moves, left.min(moves.len()), known));
+    let files = files_of(&moves, left.min(moves.len()), known);
+    let (followed, told) =
+        followed_when_left(&moves, folders_noted(&found.records), &files).ok()?;
     let sure = Sure::of(&told)?;
     // A plan put back follows no marks from its old names, only those back from its new ones.
     if left > 0 && !holds_the_marks_it_follows_from(&found.records) {
@@ -3313,8 +3341,9 @@ pub fn names_left(cut_short: &CutShort, undo_them: bool) -> String {
 /// marks at the old names. The plan is `None` when the names cannot all be told, as it then stays
 /// for a later start, or when its record cannot be written, as it then goes as before. Returns
 /// `Err(None)` when the plan is gone, as another window has put it right already, and
-/// `Err(Some(why))` when it could not be opened or another window has it open now. The plan then
-/// stays.
+/// `Err(Some(why))` when it could not be opened, another window has it open now, or a folder of
+/// it cannot be told now, as on a card not mounted. The plan then stays, to be asked about at the
+/// next start.
 pub fn leave_names(
     cut_short: &CutShort,
     marks_now: &MarksAtOldNames,
@@ -3340,10 +3369,16 @@ pub fn leave_names(
     // The user chose to leave the names, and the plan was read whole, so it may go.
     let read = read_plan_known(plan, moves.len());
     let sure = Sure::of(&read);
-    let (known, _) = read.map_err(Some)?;
+    let (known, folders) = read.map_err(Some)?;
     let left = done_by_names(moves, done.unwrap_or(0)).min(moves.len());
     let files = files_of(moves, left, &known);
-    let (followed, told) = followed_when_left(&files);
+    // Nothing is left as it is while a folder of the plan cannot be told, and the plan stays to
+    // be asked about at the next start.
+    let (followed, told) = followed_when_left(moves, folders, &files).map_err(|CannotTell| {
+        Some(std::io::Error::other(crate::support::lang::tr(
+            "their folder cannot be looked at now",
+        )))
+    })?;
     let mut kept = None;
     if let (Some(sure), Some(_)) = (sure, Sure::of(&told)) {
         // A sidecar written at another name of a photo goes to the name the photo is left at,
@@ -3370,14 +3405,27 @@ pub fn left_as_they_are(cut_short: &CutShort) -> Result<Moves, Option<std::io::E
     Ok(followed)
 }
 
-/// Returns, of the `files` of a plan of Rename Many whose names are left as they are (`files_of`),
-/// those whose marks and collection entries follow them, as (first name, name now): each that a
-/// step moved, where it may be at its name now (`is_followed`). A file whose names cannot be told
-/// follows, as when its first name was not there, and the answer is then `CannotTell`, so that
-/// the plan stays for a later start.
+/// Returns, of the `files` of a plan of Rename Many of the renames `moves` whose names are left
+/// as they are (`files_of`), those whose marks and collection entries follow them, as (first
+/// name, name now): each that a step moved, where it may be at its name now (`is_followed`). A
+/// file whose names cannot be told follows, as when its first name was not there, and the second
+/// answer is then `CannotTell`, so that the plan stays for a later start. Returns `CannotTell`,
+/// with nothing followed, when the folder of a name of `moves` cannot be told by the `folders`
+/// that the plan noted (`job_decisions::folders_can_be_told`), as on a card not mounted or at an
+/// empty mount point, where every name looks gone.
 fn followed_when_left(
+    moves: &[(PathBuf, PathBuf)],
+    folders: HashMap<PathBuf, FolderNoted>,
     files: &[(&Path, &Path, &Path, Option<FileFingerprint>)],
-) -> (Moves, AtStart<()>) {
+) -> AtStart<(Moves, AtStart<()>)> {
+    if !folders.is_empty() {
+        let of_names: Vec<&Path> = (moves.iter())
+            .flat_map(|(a, b)| [a.parent(), b.parent()])
+            .flatten()
+            .collect();
+        let obs = observe(folders, &[], &of_names);
+        job_decisions::folders_can_be_told(moves, &obs).map_err(|_| CannotTell)?;
+    }
     let mut told = Ok(());
     let followed = (files.iter())
         .filter(|&&(first, now, _, known)| {
@@ -3389,7 +3437,7 @@ fn followed_when_left(
         })
         .map(|&(first, now, ..)| (first.to_path_buf(), now.to_path_buf()))
         .collect();
-    (followed, told)
+    Ok((followed, told))
 }
 
 /// Returns whether the marks and collection entries of the file first named `first` follow it to
@@ -4840,6 +4888,62 @@ mod tests {
     /// plain rename, and of a swap left in its second half, through its hidden names. Before, the
     /// plan went first, and the kill left the marks and collection entries at the old names
     /// (#357).
+    /// Risk: names left as they are on a stick not mounted are followed to where nothing is, and
+    /// the photos' marks are lost when it comes back.
+    #[test]
+    fn names_left_as_they_are_wait_for_their_stick() {
+        let dir =
+            std::env::temp_dir().join(format!("glimt-test-left-stick-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let (stick, plans) = (dir.join("stick"), dir.join("plans"));
+        std::fs::create_dir_all(&stick).unwrap();
+        let p = |n: &str| stick.join(n);
+        // Its folder on another device, as an empty mount point is.
+        let take_out = || {
+            super::ON_ANOTHER_DEVICE.with_borrow_mut(|folders| folders.push(stick.clone()));
+        };
+        let moves = vec![(p("a.jpg"), p("c.jpg"))];
+        std::fs::write(p("a.jpg"), "a").unwrap();
+        let mut plan = super::start_journal(&plans, &moves).unwrap();
+        std::fs::rename(p("a.jpg"), p("c.jpg")).unwrap();
+        plan.count_step_done();
+        let path = plan.path().clone();
+        plan.keep_on_disk();
+        let cut_short = super::CutShort::in_a_test(&path, &moves, Some(1));
+        // Left as they are, and killed before the window followed them.
+        let marks_now = super::MarksAtOldNames::from([(p("a.jpg"), (0, 2))]);
+        let (_, kept) = super::leave_names(&cut_short, &marks_now).unwrap();
+        drop(kept.unwrap());
+        // A start without the stick keeps the plan, holds its names and tells it.
+        take_out();
+        let folder = super::JobsFolder::in_a_test(&plans);
+        let (_, found, held) = super::jobs_cut_short_holding_their_names(&folder, |_| {});
+        assert!(found.is_empty());
+        assert!(held.contains(&p("c.jpg")), "{held:?}");
+        assert_eq!(crate::files::file_io::take_saves_failed().len(), 1);
+        assert!(path.exists());
+        // The stick back, the start follows the plan.
+        super::ON_ANOTHER_DEVICE.with_borrow_mut(Vec::clear);
+        let mut found = super::renames_done_in(&plans);
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].pairs(), moves);
+        found.remove(0).remove_now();
+        // The window's Leave without the stick leaves nothing, and the plan is asked about again.
+        std::fs::write(p("a.jpg"), "a").unwrap();
+        let mut plan = super::start_journal(&plans, &moves).unwrap();
+        std::fs::rename(p("a.jpg"), p("c.jpg")).unwrap();
+        plan.count_step_done();
+        let path = plan.path().clone();
+        plan.keep_on_disk();
+        take_out();
+        let cut_short = super::CutShort::in_a_test(&path, &moves, Some(1));
+        let left = super::leave_names(&cut_short, &marks_now);
+        assert!(matches!(left, Err(Some(_))), "{:?}", left.map(|l| l.0));
+        assert_eq!(super::cut_short_plans(&plans).len(), 1);
+        super::ON_ANOTHER_DEVICE.with_borrow_mut(Vec::clear);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
     /// Risk: a kill right after "Leave the names as they are" loses the photos' marks.
     #[test]
     fn names_left_as_they_are_are_followed_again_after_a_kill() {
