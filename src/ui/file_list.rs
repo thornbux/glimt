@@ -1389,9 +1389,8 @@ impl crate::App {
         }
     }
 
-    /// The file types to list, as the file classes of Geeqie's file filter, beside the sort
-    /// menu.
-    /// The Types menu in the status bar. Returns whether a type was ticked or unticked, which
+    /// The Types menu in the status bar, beside the sort menu: the file types to list, as the
+    /// file classes of Geeqie's file filter. Returns whether a type was ticked or unticked, which
     /// the caller acts on once the bar is drawn, as leaving the type out changes the list.
     #[must_use]
     fn types_menu(&mut self, ui: &mut egui::Ui) -> bool {
@@ -3057,6 +3056,7 @@ mod tests {
         app.show_file(&ctx, 2);
         frame(&mut app);
         frame(&mut app);
+        assert_eq!(app.image_in_status_bar().0, 2);
         app.remove_indices(&ctx, &[0]);
         app.status_bar.start_frame();
         let told = app.image_in_status_bar().0;
@@ -3068,11 +3068,12 @@ mod tests {
         );
     }
 
-    /// A type unticked in the status bar's Types menu that empties the list draws the rest of
-    /// the bar from the empty list. Before, the bar went on with the count and the pane of the
+    /// A type unticked in the status bar's Types menu that empties the list leaves the files out
+    /// once the bar is drawn, and the next frame draws the bar from the empty list. Before, the
+    /// files went out in the middle of the bar, which went on with the count and the pane of the
     /// list before, and the window crashed on a place past the end of the list.
     #[test]
-    fn unticking_every_shown_type_draws_the_status_bar_from_the_empty_list() {
+    fn unticking_every_shown_type_leaves_the_files_out_once_the_bar_is_drawn() {
         use eframe::egui;
         let id = std::process::id();
         let dir = std::env::temp_dir().join(format!("glimt-test-types-off-{id}"));
