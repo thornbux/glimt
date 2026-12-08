@@ -1365,7 +1365,10 @@ impl crate::App {
 
     /// The file types to list, as the file classes of Geeqie's file filter, beside the sort
     /// menu.
-    pub(crate) fn types_menu(&mut self, ctx: &egui::Context, ui: &mut egui::Ui) {
+    /// The Types menu in the status bar. Returns whether a type was ticked or unticked, which
+    /// the caller acts on once the bar is drawn, as leaving the type out changes the list.
+    #[must_use]
+    fn types_menu(&mut self, ui: &mut egui::Ui) -> bool {
         let c = &mut self.config;
         let mut all = vec![
             (tr("Images"), &mut c.list_images),
@@ -1386,11 +1389,15 @@ impl crate::App {
                 changed |= checkbox(ui, on, label).changed();
             }
         });
-        if changed {
-            self.config.save();
-            self.leave_out_names_not_shown(ctx);
-            self.start_listing(ctx);
-        }
+        changed
+    }
+
+    /// Saves the types the Types menu shows, and leaves out at once the files of a type no
+    /// longer shown.
+    fn types_changed(&mut self, ctx: &egui::Context) {
+        self.config.save();
+        self.leave_out_names_not_shown(ctx);
+        self.start_listing(ctx);
     }
 
     /// Geeqie's sort menu in the status bar.
@@ -2046,6 +2053,9 @@ impl crate::App {
     /// The status bar, as in Geeqie. The counts and sizes are on the left, and the shown image
     /// (or the pane under the pointer) on the right.
     pub(crate) fn status_bar(&mut self, ctx: &egui::Context, ui: &mut egui::Ui) {
+        // A change of the types shown changes the list, so it waits until the bar is drawn,
+        // which reads the list's length and places as they were when it began.
+        let mut types_changed = false;
         egui::Panel::bottom("status").show(ui, |ui| {
             ui.horizontal(|ui| {
                 let n = self.list.files().len();
@@ -2107,7 +2117,7 @@ impl crate::App {
                     left += &hidden;
                 }
                 self.sort_menu(ctx, ui);
-                self.types_menu(ctx, ui);
+                types_changed = self.types_menu(ui);
                 ui.separator();
                 // The release tests look for the hidden count on its own.
                 let label = ui.show_label(left);
@@ -2137,6 +2147,9 @@ impl crate::App {
                 });
             });
         });
+        if types_changed {
+            self.types_changed(ctx);
+        }
     }
 
     /// The status bar's right side: the size, place and zoom of the shown image, or of the pane
@@ -2997,6 +3010,72 @@ mod tests {
             told.0, 3,
             "the status bar tells about another image than the shown one"
         );
+    }
+
+    /// A type unticked in the status bar's Types menu that empties the list draws the rest of
+    /// the bar from the empty list. Before, the bar went on with the count and the pane of the
+    /// list before, and the window crashed on a place past the end of the list.
+    #[test]
+    fn unticking_every_shown_type_draws_the_status_bar_from_the_empty_list() {
+        use eframe::egui;
+        let id = std::process::id();
+        let dir = std::env::temp_dir().join(format!("glimt-test-types-off-{id}"));
+        std::fs::create_dir_all(&dir).unwrap();
+        for name in ["a.png", "b.png", "c.png", "d.png"] {
+            image::RgbImage::new(4, 4).save(dir.join(name)).unwrap();
+        }
+        let (mut app, ctx) = crate::support::test_support::app_on(&dir);
+        let listed = |a: &crate::App| a.list.files().len() == 4;
+        assert!(crate::support::test_support::run_background_until(
+            &mut app, &ctx, listed
+        ));
+        // Draws a frame with `events`, and returns where each text was drawn.
+        let frame = |app: &mut crate::App, events: Vec<egui::Event>| {
+            let input = egui::RawInput {
+                events,
+                ..Default::default()
+            };
+            let output = ctx.run_ui(input, |ui| app.frame_ui(ui));
+            let mut texts = Vec::new();
+            let mut shapes: Vec<_> = output.shapes.into_iter().map(|c| c.shape).collect();
+            while let Some(shape) = shapes.pop() {
+                match shape {
+                    egui::Shape::Vec(more) => shapes.extend(more),
+                    egui::Shape::Text(t) => {
+                        texts.push((t.galley.text().to_owned(), t.visual_bounding_rect()))
+                    }
+                    _ => {}
+                }
+            }
+            texts
+        };
+        let click = |at: egui::Pos2| {
+            let button = |pressed| egui::Event::PointerButton {
+                pos: at,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: Default::default(),
+            };
+            vec![egui::Event::PointerMoved(at), button(true), button(false)]
+        };
+        let drawn_at = |texts: &[(String, egui::Rect)], start: &str| {
+            let found = texts.iter().find(|(t, _)| t.starts_with(start));
+            found.map(|(_, r)| r.center()).unwrap_or_else(|| {
+                panic!("no {start:?} drawn");
+            })
+        };
+        app.show_file(&ctx, 3);
+        frame(&mut app, Vec::new());
+        let texts = frame(&mut app, Vec::new());
+        assert_eq!(app.image_in_status_bar(4).0, 3);
+        let texts = frame(&mut app, click(drawn_at(&texts, "All types")));
+        // The menu opens in the frame of the click, and is drawn in the next.
+        let texts = [texts, frame(&mut app, Vec::new())].concat();
+        frame(&mut app, click(drawn_at(&texts, "Images")));
+        frame(&mut app, Vec::new());
+        let left = app.list.files().len();
+        std::fs::remove_dir_all(dir).unwrap();
+        assert_eq!(left, 0, "the images were not left out");
     }
 
     /// Without file names a cell of the grid is as wide, and shorter by the name's line, so more
