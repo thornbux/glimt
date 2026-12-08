@@ -246,10 +246,11 @@ pub(crate) struct OperationReport {
     /// about again at once, with the way out of leaving the names as they are.
     pub(crate) cut_short_left: Option<(Vec<journal::CutShort>, String)>,
     /// The marks known at the new names of the plans of Rename Many that `moved` or
-    /// `marks_put_back` come from, as the plans wrote them down (`journal::marks_at_new_names`).
+    /// `marks_put_back` come from, as the plans wrote them down
+    /// (`journal::read_marks_at_new_names`).
     pub(crate) marks_at_new_names: journal::MarksAtNewNames,
     /// The photos whose renames a repair undid, as (new name, old name), by which a mark set at
-    /// a new name during the job goes back with its photo (`journal::marks_put_back`).
+    /// a new name during the job goes back with its photo (`rename_plan::marks_put_back`).
     pub(crate) marks_put_back: Vec<(PathBuf, PathBuf)>,
     /// The plans of Rename Many whose renames are all done, found at the start or finished by a
     /// start's Finish, which the window follows and then removes (`follow_renames_done`).

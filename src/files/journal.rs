@@ -38,7 +38,8 @@ use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 
 /// The start of the hidden name that a swap gives a file between its two steps
-/// (`file_ops::rename_files`). No other file takes such a name, and the plan's own steps fill it.
+/// (`rename_steps::rename_files`). No other file takes such a name, and the plan's own steps fill
+/// it.
 pub const HIDDEN_NAME: &str = ".glimt-rename-";
 
 // The files of the deletes' logs that `DeleteLog::note_aside` synced on this thread, so that a
@@ -466,10 +467,13 @@ impl Journal {
     }
 
     /// Returns whether step `k` takes its file from the hidden name that the plan's own step half
-    /// a plan before gave it, in the second half of a swap.
+    /// a plan before gave it, in the second half of a swap, and that step was done by this plan.
     fn is_hidden_name_of_its_own(&self, k: usize) -> bool {
-        self.middle_of_swap
-            .is_some_and(|middle| k > middle && self.moves[k].0 == self.moves[k - middle - 1].1)
+        self.middle_of_swap.is_some_and(|middle| {
+            k > middle
+                && self.moves[k].0 == self.moves[k - middle - 1].1
+                && k - middle - 1 < self.stepped
+        })
     }
 
     /// Undoes those of the steps `steps` that this plan has done itself, last first, as the next
@@ -3601,8 +3605,8 @@ fn tell_when_not_synced(synced: Result<(), (&Path, std::io::Error)>) {
 
 /// Removes `plan`, as `sure` proves it may go, after syncing the folders of `names`. The plan
 /// goes also when the disk says a folder did not get there, and the user is told. A plan whose
-/// renames were done goes only once the window has followed them (`RenamesDone`), and one put
-/// back or left as it is goes before.
+/// renames were done, put back or left as they are goes only once the window has followed them
+/// (`RenamesDone`).
 fn remove_plan(plan: &JobLogPath, names: &[PathBuf], sure: Sure) {
     let renames_synced = sync_folders(names);
     // A plan left behind would be offered again at the next start, and putting its old names
@@ -4802,6 +4806,14 @@ mod tests {
         assert!(plan.rename_step(0, StepProof::Photo(other)).is_err());
         assert!(plan.rename_step(0, StepProof::HiddenName).is_err());
         assert!(p("a").exists() && !p(".t0").exists());
+        // Risk: a file planted at a hidden name before the plan's own step gave it is renamed as
+        // the plan's file.
+        std::fs::write(p(".t0"), "planted").unwrap();
+        std::fs::rename(p("b"), p("b.kept")).unwrap();
+        assert!(plan.rename_step(2, StepProof::HiddenName).is_err());
+        assert!(!p("b").exists());
+        std::fs::rename(p("b.kept"), p("b")).unwrap();
+        std::fs::remove_file(p(".t0")).unwrap();
         for (k, (from, _)) in swap[..2].iter().enumerate() {
             let own = Checked::in_a_test(from);
             plan.rename_step(k, StepProof::Photo(own))
