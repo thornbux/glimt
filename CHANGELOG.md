@@ -11,6 +11,15 @@ and versions follow [Semantic Versioning](https://semver.org/).
   keeps a photo at its new name when the sidecar that another window wrote there cannot go back
   with it, and asks again at the next start, as the window's own undo does. Before, it put the
   photo back and left the sidecar at the new name, parted from its photo.
+- A Rename Many that failed or was stopped, or that a start after a kill put back, keeps its plan
+  until the window has given back to each photo the mark or stars set at its new name while the
+  job ran, and a start after a kill before then gives them back again. Before, the plan went
+  first, and such a kill left the mark at the new name, which no file had, and a later file of
+  that name showed it.
+- The start after Glimt was killed during a Rename Many, when the user leaves the names as they
+  are, keeps the plan until the window has made the marks and collections follow the photos
+  renamed. Before, the plan went first, and a second kill then left the marks at the old names,
+  in a swap on the other photo.
 
 ## [0.116.0] - 2026-12-03
 

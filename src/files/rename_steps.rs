@@ -52,7 +52,10 @@ pub(super) fn rename_undoable(
     };
     let (result, plan) = match renamed {
         Ok(plan) => (Ok(()), plan),
-        Err(e) => (Err(e), None),
+        Err(mut e) => {
+            let plan = e.put_back.take().map(|plan| *plan);
+            (Err(e), plan)
+        }
     };
     // An Undo that failed put the names back, so what it still has to do is the rename it was
     // asked to undo, from the old name to the name the file has now. A file left under a
@@ -182,9 +185,11 @@ pub(super) fn rename_files_planned_in(
             if stuck > 0 {
                 return Err(names_left_for_the_next_start(journal, (&f, &t), &e));
             }
+            // The plan stays until the window has followed the marks put back.
             return Err(RenameFailed {
                 text: tf!("Could not rename {f} to {t}: {e}; nothing renamed", f, t, e),
                 names: NamesAfterAFailure::all_put_back(ended == StepEnded::Stopped),
+                put_back: journal.into_put_back().map(Box::new),
             });
         }
         if plan.photos().lands_a_photo(k) {
@@ -350,6 +355,7 @@ fn names_left_for_the_next_start(
             e
         ),
         names: NamesAfterAFailure::NotAllPutBack,
+        put_back: None,
     }
 }
 

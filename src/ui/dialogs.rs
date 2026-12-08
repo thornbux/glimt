@@ -1416,13 +1416,13 @@ fn put_cut_short_right(
         };
         let l = repaired.left;
         (renamed, left) = (renamed + repaired.renamed, left + l);
-        // Finished: marks and collections follow the files, as after a Rename Many, and the
-        // plan goes once they are written. Put back: a mark set at a new name while the job ran
-        // goes back with its photo.
+        // Finished: marks and collections follow the files, as after a Rename Many. Put back: a
+        // mark set at a new name while the job ran goes back with its photo. The plan goes once
+        // they are written.
         match (undo, l, repaired.finished) {
-            (false, 0, Some(finished)) => renames_done.push(finished),
+            (_, 0, Some(kept)) => renames_done.push(kept),
             (false, 0, None) => moved.extend(rename_plan::pairs(plan.moves())),
-            (true, 0, _) => marks_put_back.extend(rename_plan::marks_put_back(
+            (true, 0, None) => marks_put_back.extend(rename_plan::marks_put_back(
                 &rename_plan::pairs(plan.moves()),
                 &known,
             )),

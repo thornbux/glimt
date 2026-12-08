@@ -103,7 +103,9 @@ pub(crate) struct RenameOutcome {
     /// and no outcome can leave an Undo without one.
     pub(super) undo: Option<ReportedUndo>,
     /// The plan of the renames done, kept on disk until the window has followed them with the
-    /// marks and collections, and `None` when the rename failed or its plan went already.
+    /// marks and collections, or of those put back after a failure, until the marks set at the
+    /// new names have gone back with their photos. `None` when its plan went already, or stays
+    /// for the next start.
     pub(super) plan: Option<journal::RenamesDone>,
 }
 
@@ -112,6 +114,9 @@ pub(crate) struct RenameOutcome {
 pub(crate) struct RenameFailed {
     pub(super) text: ShownText,
     pub(super) names: NamesAfterAFailure,
+    /// The plan of the renames put back, kept until the window has followed the marks set at
+    /// the new names back to the old ones (`journal::Journal::into_put_back`).
+    pub(super) put_back: Option<Box<journal::RenamesDone>>,
 }
 
 impl From<ShownText> for RenameFailed {
@@ -120,6 +125,7 @@ impl From<ShownText> for RenameFailed {
         RenameFailed {
             text,
             names: NamesAfterAFailure::PutBack,
+            put_back: None,
         }
     }
 }
@@ -1793,6 +1799,10 @@ impl crate::App {
     fn follow_a_plan_done(&mut self, plan: journal::RenamesDone) {
         let pairs = plan.pairs();
         self.follow_names_in_the_window(&pairs, Transfer::Move);
+        // Of a plan put back, the marks set at the new names go back with their photos.
+        let put_back = plan.marks_put_back();
+        #[cfg(not(feature = "marks"))]
+        let _ = put_back;
         #[cfg(feature = "marks")]
         {
             let marks = plan.marks_when_begun();
@@ -1805,7 +1815,8 @@ impl crate::App {
                 (marks.at_old_names.iter()).map(|(name, marks)| (name.clone(), *marks));
             self.marks.restore(at_old_names.collect());
             let at_new_names = marks.at_new_names.clone();
-            (self.marks).follow_renames(pairs.clone(), MovesKnownFrom::ARecord, at_new_names);
+            let followed = pairs.iter().cloned().chain(put_back).collect();
+            (self.marks).follow_renames(followed, MovesKnownFrom::ARecord, at_new_names);
         }
         self.follow_entries_of_a_plan(&pairs, Some(plan));
     }
@@ -4272,12 +4283,16 @@ mod tests {
     ) -> Result<(), super::RenameFailed> {
         let picked = crate::files::file_io::PickedFiles::new(from.clone());
         let (_, picked) = picked.wait_for_fingerprints();
-        let plan =
-            crate::files::rename_steps::rename_files(from, to, job, &picked, &Default::default())?;
-        // The window removes the plan once it has followed the renames.
+        // The window removes the plan once it has followed the renames, or the marks put back.
+        let renamed =
+            crate::files::rename_steps::rename_files(from, to, job, &picked, &Default::default());
+        let (plan, failed) = match renamed {
+            Ok(plan) => (plan, Ok(())),
+            Err(mut failed) => (failed.put_back.take().map(|plan| *plan), Err(failed)),
+        };
         plan.into_iter()
             .for_each(super::journal::RenamesDone::remove_now);
-        Ok(())
+        failed
     }
 
     /// Makes `a.jpg` and `b.jpg` in the test's own folder `dir`, with the sidecar `a.jpg.xmp`
@@ -5068,6 +5083,46 @@ mod tests {
             .into_iter()
             .any(|plan| plan.moves()[0].0 == p("a.jpg"));
         assert!(!kept, "a plan was kept");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// A Rename Many stopped or failed that put every old name back keeps its plan, with a
+    /// `left 0` record, until the window has followed the marks set at the new names back to
+    /// their photos, and a start after a kill before then follows the plan again and removes
+    /// it. Before, the plan went before the window's follow (#356).
+    /// Risk: a kill right after a Rename Many put its names back loses a photo's mark.
+    #[test]
+    fn a_rename_many_put_back_keeps_its_plan_until_the_window_follows() {
+        let dir = std::env::temp_dir().join(format!("glimt-test-put-back-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let p = |n: &str| dir.join(n);
+        std::fs::write(p("a.jpg"), "a").unwrap();
+        let job = super::Job::new("Renaming", 1, super::JobWrites::TheFiles, Vec::new());
+        let picked = crate::files::file_io::PickedFiles::new(vec![p("a.jpg")]);
+        let (_, picked) = picked.wait_for_fingerprints();
+        // Stopped before its step, it puts every old name back.
+        job.stop_requested.store(true, super::Ordering::Relaxed);
+        let failed = crate::files::rename_steps::rename_files_planned_in(
+            Some(p("plans")),
+            (vec![p("a.jpg")], vec![p("c.jpg")]),
+            &job,
+            &picked,
+            &Default::default(),
+        );
+        let mut failed = failed.err().unwrap();
+        assert_eq!(failed.names, super::NamesAfterAFailure::PutBackByAStop);
+        // Killed before the window followed the marks put back: the plan stays.
+        drop(failed.put_back.take().unwrap());
+        assert!(super::journal::cut_short_plans(&p("plans")).is_empty());
+        let found = super::journal::renames_done_in(&p("plans"));
+        assert_eq!(found.len(), 1);
+        assert!(found[0].pairs().is_empty());
+        found
+            .into_iter()
+            .for_each(super::journal::RenamesDone::remove_now);
+        assert_eq!(std::fs::read_dir(p("plans")).unwrap().count(), 0);
+        assert_eq!(std::fs::read_to_string(p("a.jpg")).unwrap(), "a");
         std::fs::remove_dir_all(dir).unwrap();
     }
 
@@ -10019,6 +10074,7 @@ mod tests {
             result: Err(super::RenameFailed {
                 text: "not all names could be put back".into(),
                 names: super::NamesAfterAFailure::NotAllPutBack,
+                put_back: None,
             }),
             left_alone: Vec::new(),
             undo: None,
