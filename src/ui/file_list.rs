@@ -453,7 +453,7 @@ pub(crate) struct StatusBar {
     /// Image and scale in each pane of the last frame, the pane the status bar tells about (the
     /// one under the pointer, else the first) and the panes as [columns, rows]. They are empty
     /// when the last frame did not draw the image area, as with the grid in its place (G).
-    pane_images: Vec<(usize, Option<f32>)>,
+    pane_images: PaneImages,
     pane: usize,
     pane_layout: [usize; 2],
     /// What the image area drew in this frame, which `start_frame` makes the panes above. The
@@ -483,7 +483,27 @@ pub(crate) type SizeAndDate = (OsString, PathBuf, Option<(u64, i64)>);
 
 /// The pane the status bar tells about, the panes as [columns, rows], and each pane's image and
 /// scale, as the image area drew them.
-type PanesDrawn = (usize, [usize; 2], Vec<(usize, Option<f32>)>);
+type PanesDrawn = (usize, [usize; 2], PaneImages);
+
+/// Each pane's image, by its place in the list, and its scale, with the version of the list
+/// whose places they are. A delete, a listing or a type left out after the image area was drawn
+/// gives the list other places, so they are read only through `of`, which gives them only for
+/// that version.
+#[derive(Default)]
+struct PaneImages {
+    list_version: usize,
+    images: Vec<(usize, Option<f32>)>,
+}
+
+impl PaneImages {
+    /// The panes' images and scales when `list` is the list they were drawn from, else none.
+    fn of(&self, list: &crate::model::list::List) -> &[(usize, Option<f32>)] {
+        match self.list_version == list.version() {
+            true => &self.images,
+            false => &[],
+        }
+    }
+}
 
 /// Whether the selection's size is to be worked out now.
 pub(crate) enum SizeDue {
@@ -502,7 +522,7 @@ impl StatusBar {
         StatusBar {
             sizes_and_dates_asked: None,
             sizes_and_dates_found: Receiving::none(),
-            pane_images: Vec::new(),
+            pane_images: PaneImages::default(),
             pane: 0,
             pane_layout: [1, 1],
             panes_drawn: None,
@@ -656,14 +676,19 @@ impl StatusBar {
     }
 
     /// Keeps what the image area showed: the pane the status bar tells about, the panes as
-    /// [columns, rows], and each pane's image and scale.
+    /// [columns, rows], and each pane's image and scale, by its place in `list`.
     pub(crate) fn panes_shown(
         &mut self,
         pane: usize,
         pane_layout: [usize; 2],
         panes: Vec<(usize, Option<f32>)>,
+        list: &crate::model::list::List,
     ) {
-        self.panes_drawn = Some((pane, pane_layout, panes));
+        let images = PaneImages {
+            list_version: list.version(),
+            images: panes,
+        };
+        self.panes_drawn = Some((pane, pane_layout, images));
     }
 
     /// Takes the panes that the image area drew in the frame before, for the status bar to tell
@@ -672,7 +697,8 @@ impl StatusBar {
     /// have shown another image or a file of another folder.
     pub(crate) fn start_frame(&mut self) {
         let drawn = self.panes_drawn.take();
-        (self.pane, self.pane_layout, self.pane_images) = drawn.unwrap_or((0, [1, 1], Vec::new()));
+        (self.pane, self.pane_layout, self.pane_images) =
+            drawn.unwrap_or((0, [1, 1], PaneImages::default()));
     }
 }
 
@@ -1365,7 +1391,10 @@ impl crate::App {
 
     /// The file types to list, as the file classes of Geeqie's file filter, beside the sort
     /// menu.
-    pub(crate) fn types_menu(&mut self, ctx: &egui::Context, ui: &mut egui::Ui) {
+    /// The Types menu in the status bar. Returns whether a type was ticked or unticked, which
+    /// the caller acts on once the bar is drawn, as leaving the type out changes the list.
+    #[must_use]
+    fn types_menu(&mut self, ui: &mut egui::Ui) -> bool {
         let c = &mut self.config;
         let mut all = vec![
             (tr("Images"), &mut c.list_images),
@@ -1386,11 +1415,15 @@ impl crate::App {
                 changed |= checkbox(ui, on, label).changed();
             }
         });
-        if changed {
-            self.config.save();
-            self.leave_out_names_not_shown(ctx);
-            self.start_listing(ctx);
-        }
+        changed
+    }
+
+    /// Saves the types the Types menu shows, and leaves out at once the files of a type no
+    /// longer shown.
+    fn types_changed(&mut self, ctx: &egui::Context) {
+        self.config.save();
+        self.leave_out_names_not_shown(ctx);
+        self.start_listing(ctx);
     }
 
     /// Geeqie's sort menu in the status bar.
@@ -2046,6 +2079,9 @@ impl crate::App {
     /// The status bar, as in Geeqie. The counts and sizes are on the left, and the shown image
     /// (or the pane under the pointer) on the right.
     pub(crate) fn status_bar(&mut self, ctx: &egui::Context, ui: &mut egui::Ui) {
+        // A change of the types shown changes the list, so it waits until the bar is drawn,
+        // which reads the list's length and places as they were when it began.
+        let mut types_changed = false;
         egui::Panel::bottom("status").show(ui, |ui| {
             ui.horizontal(|ui| {
                 let n = self.list.files().len();
@@ -2107,7 +2143,7 @@ impl crate::App {
                     left += &hidden;
                 }
                 self.sort_menu(ctx, ui);
-                self.types_menu(ctx, ui);
+                types_changed = self.types_menu(ui);
                 ui.separator();
                 // The release tests look for the hidden count on its own.
                 let label = ui.show_label(left);
@@ -2137,6 +2173,9 @@ impl crate::App {
                 });
             });
         });
+        if types_changed {
+            self.types_changed(ctx);
+        }
     }
 
     /// The status bar's right side: the size, place and zoom of the shown image, or of the pane
@@ -2147,7 +2186,7 @@ impl crate::App {
         }
         // "4000 × 3000 · 2.3 MB · 3 / 16" comes first, then the zoom. With several panes, it
         // tells about the one under the pointer.
-        let (idx, scale) = self.image_in_status_bar(n);
+        let (idx, scale) = self.image_in_status_bar();
         // The size is looked at in the background, as for the list's rows, and left out until
         // it is known.
         let bytes = self.file_details(idx).map(|(bytes, _)| bytes);
@@ -2197,16 +2236,13 @@ impl crate::App {
         }
     }
 
-    /// Returns the image the status bar tells about, in a list of `n` files, and its scale: the
-    /// one in the pane under the pointer in the frame before, else the shown image.
-    fn image_in_status_bar(&self, n: usize) -> (usize, Option<f32>) {
-        (self
-            .status_bar
-            .pane_images
-            .get(self.status_bar.pane)
-            .copied())
-        .filter(|p| p.0 < n)
-        .unwrap_or((self.list.shown(), Some(self.zoom.scale_shown())))
+    /// Returns the image the status bar tells about, and its scale: the one in the pane under
+    /// the pointer in the frame before, while the list is the one it was drawn from, else the
+    /// shown image.
+    fn image_in_status_bar(&self) -> (usize, Option<f32>) {
+        let panes = self.status_bar.pane_images.of(&self.list);
+        (panes.get(self.status_bar.pane).copied())
+            .unwrap_or((self.list.shown(), Some(self.zoom.scale_shown())))
     }
 }
 
@@ -2982,21 +3018,120 @@ mod tests {
         frame(&mut app);
         frame(&mut app);
         assert!(
-            !app.status_bar.pane_images.is_empty(),
+            !app.status_bar.pane_images.images.is_empty(),
             "the image area drew no panes"
         );
-        assert_eq!(app.image_in_status_bar(4).0, 1);
+        assert_eq!(app.image_in_status_bar().0, 1);
         app.run(&ctx, crate::ui::actions::Action::ImageAreaGrid);
         assert!(app.panel.is_area_grid_shown());
         app.show_file(&ctx, 3);
         frame(&mut app);
         frame(&mut app);
-        let told = app.image_in_status_bar(4);
+        let told = app.image_in_status_bar();
         std::fs::remove_dir_all(dir).unwrap();
         assert_eq!(
             told.0, 3,
             "the status bar tells about another image than the shown one"
         );
+    }
+
+    /// A file taken out of the list after the image area was drawn moves the shown image to
+    /// another place, and the status bar tells about it there. Before, it told about the file
+    /// now at the pane's old place.
+    #[test]
+    fn the_status_bar_tells_about_the_shown_image_after_a_file_left_the_list() {
+        let id = std::process::id();
+        let dir = std::env::temp_dir().join(format!("glimt-test-status-removed-{id}"));
+        std::fs::create_dir_all(&dir).unwrap();
+        for name in ["a.png", "b.png", "c.png", "d.png"] {
+            image::RgbImage::new(4, 4).save(dir.join(name)).unwrap();
+        }
+        let (mut app, ctx) = crate::support::test_support::app_on(&dir);
+        let listed = |a: &crate::App| a.list.files().len() == 4;
+        assert!(crate::support::test_support::run_background_until(
+            &mut app, &ctx, listed
+        ));
+        let frame = |app: &mut crate::App| {
+            drop(ctx.run_ui(Default::default(), |ui| app.frame_ui(ui)));
+        };
+        app.show_file(&ctx, 2);
+        frame(&mut app);
+        frame(&mut app);
+        app.remove_indices(&ctx, &[0]);
+        app.status_bar.start_frame();
+        let told = app.image_in_status_bar().0;
+        std::fs::remove_dir_all(dir).unwrap();
+        assert_eq!(app.list.shown(), 1);
+        assert_eq!(
+            told, 1,
+            "the status bar tells about the file at the old place"
+        );
+    }
+
+    /// A type unticked in the status bar's Types menu that empties the list draws the rest of
+    /// the bar from the empty list. Before, the bar went on with the count and the pane of the
+    /// list before, and the window crashed on a place past the end of the list.
+    #[test]
+    fn unticking_every_shown_type_draws_the_status_bar_from_the_empty_list() {
+        use eframe::egui;
+        let id = std::process::id();
+        let dir = std::env::temp_dir().join(format!("glimt-test-types-off-{id}"));
+        std::fs::create_dir_all(&dir).unwrap();
+        for name in ["a.png", "b.png", "c.png", "d.png"] {
+            image::RgbImage::new(4, 4).save(dir.join(name)).unwrap();
+        }
+        let (mut app, ctx) = crate::support::test_support::app_on(&dir);
+        let listed = |a: &crate::App| a.list.files().len() == 4;
+        assert!(crate::support::test_support::run_background_until(
+            &mut app, &ctx, listed
+        ));
+        // Draws a frame with `events`, and returns where each text was drawn.
+        let frame = |app: &mut crate::App, events: Vec<egui::Event>| {
+            let input = egui::RawInput {
+                events,
+                ..Default::default()
+            };
+            let output = ctx.run_ui(input, |ui| app.frame_ui(ui));
+            let mut texts = Vec::new();
+            let mut shapes: Vec<_> = output.shapes.into_iter().map(|c| c.shape).collect();
+            while let Some(shape) = shapes.pop() {
+                match shape {
+                    egui::Shape::Vec(more) => shapes.extend(more),
+                    egui::Shape::Text(t) => {
+                        texts.push((t.galley.text().to_owned(), t.visual_bounding_rect()))
+                    }
+                    _ => {}
+                }
+            }
+            texts
+        };
+        let click = |at: egui::Pos2| {
+            let button = |pressed| egui::Event::PointerButton {
+                pos: at,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: Default::default(),
+            };
+            vec![egui::Event::PointerMoved(at), button(true), button(false)]
+        };
+        let drawn_at = |texts: &[(String, egui::Rect)], start: &str| {
+            let found = texts.iter().find(|(t, _)| t.starts_with(start));
+            found.map(|(_, r)| r.center()).unwrap_or_else(|| {
+                panic!("no {start:?} drawn");
+            })
+        };
+        app.show_file(&ctx, 3);
+        frame(&mut app, Vec::new());
+        let texts = frame(&mut app, Vec::new());
+        assert_eq!(app.image_in_status_bar().0, 3);
+        let texts = frame(&mut app, click(drawn_at(&texts, "All types")));
+        // The menu opens in the frame of the click, and is drawn in the next.
+        let texts = [texts, frame(&mut app, Vec::new())].concat();
+        frame(&mut app, click(drawn_at(&texts, "Images")));
+        frame(&mut app, Vec::new());
+        let left = app.list.files().len();
+        std::fs::remove_dir_all(dir).unwrap();
+        assert_eq!(left, 0, "the images were not left out");
     }
 
     /// Without file names a cell of the grid is as wide, and shorter by the name's line, so more
