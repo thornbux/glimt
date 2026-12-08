@@ -9,6 +9,7 @@ use crate::files::file_io::{FileFingerprint, PickedFiles, Transfer, fingerprint,
 use crate::files::file_ops::{
     FilesMoved, NOT_ON_FAT, Names, OperationReport, Removal, fat_file_system_type,
 };
+use crate::files::rename_plan;
 use crate::model::list::FileId;
 use crate::model::listing::pattern_name;
 use crate::support::format::{ShownText, count, escaped_file_name, escaped_name};
@@ -995,9 +996,9 @@ impl crate::App {
         if cut_short.is_empty() {
             return;
         }
-        let files: usize = cut_short.iter().map(|c| c.1.len()).sum();
+        let files: usize = cut_short.iter().map(|c| c.moves().len()).sum();
         let folder = (cut_short.iter())
-            .find_map(|c| c.1.first())
+            .find_map(|c| c.moves().first())
             .and_then(|m| m.0.parent())
             .map_or_else(ShownText::default, escaped_name);
         let is_list_kept = self.file_operations.names_left().map(|(_, kept)| kept);
@@ -1072,7 +1073,7 @@ impl crate::App {
     fn work_on_cut_short(&mut self, ctx: &egui::Context, work: CutShortWork) {
         // Asked before the plans are taken: one held back is asked about again.
         let held_back_files: Vec<PathBuf> = (self.file_operations.cut_short().iter())
-            .flat_map(|(_, moves, _)| moves.iter().flat_map(|(a, b)| [a.clone(), b.clone()]))
+            .flat_map(|plan| (plan.moves().iter()).flat_map(|(a, b)| [a.clone(), b.clone()]))
             .collect();
         if !self.are_free_to_change(&held_back_files) {
             return;
@@ -1084,7 +1085,11 @@ impl crate::App {
         // The marks that a Finish's follow starts from, which its plan keeps for a start that
         // follows it again after a kill (`journal::repair_cut_short`).
         let old_names: Vec<PathBuf> = (plans.iter())
-            .flat_map(|(_, moves, _)| journal::pairs(moves).into_iter().map(|(from, _)| from))
+            .flat_map(|plan| {
+                rename_plan::pairs(plan.moves())
+                    .into_iter()
+                    .map(|(from, _)| from)
+            })
             .collect();
         let marks_now = self.marks_at_old_names(&old_names);
         let (report_tx, kept) = (
@@ -1095,7 +1100,7 @@ impl crate::App {
             CutShortWork::PutRight(undo) => {
                 put_cut_short_right(plans, (undo, &marks_now), &report_tx)
             }
-            CutShortWork::LeaveNames => leave_names_as_they_are(&plans, &report_tx),
+            CutShortWork::LeaveNames => leave_names_as_they_are(&plans, &marks_now, &report_tx),
             CutShortWork::SaveList(list, file) => save_names_left(&list, &file, kept),
         });
     }
@@ -1402,30 +1407,31 @@ fn put_cut_short_right(
     let (mut moved, mut left_plans, mut names_left) = (Vec::new(), Vec::new(), String::new());
     let (mut marks_at_new_names, mut marks_put_back) = (Default::default(), Vec::new());
     let mut renames_done = Vec::new();
-    for (plan, moves, done) in plans {
+    for plan in plans {
         // Read before the repair, which removes the plan.
-        let known = journal::read_marks_at_new_names(&plan);
+        let known = journal::read_marks_at_new_names(plan.path());
         // Put right by another window: nothing done here, nothing to tell.
-        let Some(repaired) = journal::repair_cut_short(&plan, &moves, done, undo, marks_now) else {
+        let Some(repaired) = journal::repair_cut_short(&plan, undo, marks_now) else {
             continue;
         };
         let l = repaired.left;
         (renamed, left) = (renamed + repaired.renamed, left + l);
-        // Finished: marks and collections follow the files, as after a Rename Many, and the
-        // plan goes once they are written. Put back: a mark set at a new name while the job ran
-        // goes back with its photo.
+        // Finished: marks and collections follow the files, as after a Rename Many. Put back: a
+        // mark set at a new name while the job ran goes back with its photo. The plan goes once
+        // they are written.
         match (undo, l, repaired.finished) {
-            (false, 0, Some(finished)) => renames_done.push(finished),
-            (false, 0, None) => moved.extend(journal::pairs(&moves)),
-            (true, 0, _) => {
-                marks_put_back.extend(journal::marks_put_back(&journal::pairs(&moves), &known))
-            }
+            (_, 0, Some(kept)) => renames_done.push(kept),
+            (false, 0, None) => moved.extend(rename_plan::pairs(plan.moves())),
+            (true, 0, None) => marks_put_back.extend(rename_plan::marks_put_back(
+                &rename_plan::pairs(plan.moves()),
+                &known,
+            )),
             _ => {}
         }
         Extend::extend(&mut marks_at_new_names, known);
         if l > 0 {
-            names_left += &journal::names_left(&plan, &moves, done, undo);
-            left_plans.push((plan, moves, done));
+            names_left += &journal::names_left(&plan, undo);
+            left_plans.push(plan);
         }
     }
     let header = tr(
@@ -1457,28 +1463,41 @@ fn put_cut_short_right(
     Some(Told::Notice(message))
 }
 
-/// Leaves the files of the renames cut short `plans` under the names they have now, and
-/// removes the plans. Nothing is renamed or deleted. The marks and collections follow the
-/// renames that were done, through `report_tx`. Returns what to tell.
+/// Leaves the files of the renames cut short `plans` under the names they have now. Nothing is
+/// renamed or deleted. The marks and collections follow the renames that were done, through
+/// `report_tx`, from `marks_now`, the marks at the old names as the answer was given, and each
+/// plan goes once they are written (`journal::leave_names`). Returns what to tell.
 fn leave_names_as_they_are(
     plans: &[journal::CutShort],
+    marks_now: &journal::MarksAtOldNames,
     report_tx: &AnswerSender<OperationReport>,
 ) -> Option<Told> {
-    let (mut left, mut failed) = (Vec::new(), None);
+    let (mut left, mut failed, mut renames_done) = (Vec::new(), None, Vec::new());
     let mut marks_at_new_names = journal::MarksAtNewNames::new();
-    for (plan, moves, done) in plans {
+    let mut answered = false;
+    for plan in plans {
         // Read before the plan goes.
-        marks_at_new_names.extend(journal::read_marks_at_new_names(plan));
-        match journal::leave_names(plan, moves, *done) {
-            Ok(followed) => left.push(followed),
-            Err(None) => {}
-            Err(Some(e)) => failed = Some(e),
+        let known = journal::read_marks_at_new_names(plan.path());
+        match journal::leave_names(plan, marks_now) {
+            // Kept until followed, the plan holds the marks at the new names.
+            Ok((_, Some(kept))) => renames_done.push(kept),
+            Ok((followed, None)) => {
+                marks_at_new_names.extend(known);
+                left.extend(followed);
+            }
+            Err(None) => continue,
+            Err(Some(e)) => {
+                failed = Some(e);
+                continue;
+            }
         }
+        answered = true;
     }
     let _ = report_tx.send(OperationReport {
         read_folder_again: true,
-        moved: FilesMoved::FromARecord(left.iter().flatten().cloned().collect()),
+        moved: FilesMoved::FromARecord(left),
         marks_at_new_names,
+        renames_done,
         ..Default::default()
     });
     // A plan that could not be opened or is open in another window stays, and is told.
@@ -1493,7 +1512,7 @@ fn leave_names_as_they_are(
         ));
     }
     // Another window had every plan, so nothing was left as it is here.
-    if left.is_empty() {
+    if !answered {
         return Some(Told::Notice(tr(
             "Another window has put these renames right already. Nothing was changed here.",
         )));
@@ -1892,8 +1911,7 @@ mod tests {
                 at_new_names: known.map(|k| (p("c.png"), k)).into_iter().collect(),
                 ..Default::default()
             };
-            let mut plan =
-                journal::start_journal_with_marks(&plans, moves.clone(), &marks).unwrap();
+            let mut plan = journal::start_journal_marked(&plans, &moves, &marks).unwrap();
             journal::rename_step(
                 crate::files::file_io::Checked::in_a_test(&moves[0].0),
                 &moves[0].1,
@@ -1964,7 +1982,7 @@ mod tests {
             "followed unasked"
         );
         let found = journal::cut_short_plans(&plans);
-        let plan_path = found[0].0.to_path_buf();
+        let plan_path = found[0].path().to_path_buf();
         app.file_operations
             .ask_again_about_cut_short(found, String::new());
         // The writes of the user's folders wait, so that the plan is copied after the window
@@ -2620,8 +2638,16 @@ mod tests {
         // The plan is gone: another window took it.
         let moves = vec![(dir.join("a.jpg"), dir.join("b.jpg"))];
         let plan = crate::files::job_log::JobLogPath::in_a_test(&dir.join("plan-gone"));
-        let plans = [(plan, moves, Some(1))];
-        let told = super::leave_names_as_they_are(&plans, &app.file_operations.report_sender());
+        let plans = [crate::files::journal::CutShort::in_a_test(
+            &plan,
+            &moves,
+            Some(1),
+        )];
+        let told = super::leave_names_as_they_are(
+            &plans,
+            &Default::default(),
+            &app.file_operations.report_sender(),
+        );
         let Some(super::Told::Notice(text)) = told else {
             panic!("{told:?}")
         };
@@ -2650,10 +2676,14 @@ mod tests {
         let started = journal::start_journal(&plans, &moves).unwrap();
         let plan = started.path().clone();
         started.keep_on_disk();
-        let held = [(plan.clone(), moves, Some(0))];
+        let held = [journal::CutShort::in_a_test(&plan, &moves, Some(0))];
         let other = std::fs::File::open(&plan).unwrap();
         other.lock().unwrap();
-        let told = super::leave_names_as_they_are(&held, &app.file_operations.report_sender());
+        let told = super::leave_names_as_they_are(
+            &held,
+            &Default::default(),
+            &app.file_operations.report_sender(),
+        );
         drop(other);
         let Some(super::Told::FailedWrite(failure)) = told else {
             panic!("{told:?}")

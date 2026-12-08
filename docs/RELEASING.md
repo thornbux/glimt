@@ -94,7 +94,8 @@ The limits decided, one record each in [docs/adr/](adr/):
 - [0005](adr/0005-the-nfs-attribute-cache.md): on NFS, a write may be refused once as changed
   after its read.
 - [0006](adr/0006-a-kill-before-rename-manys-plan-goes.md): a kill before Rename Many's plan
-  goes gives back the marks the photos had when the job began.
+  goes gives back the marks the photos had when the job began, and of names put back, takes no
+  mark back from a new name that held one then.
 - [0007](adr/0007-two-windows-reorder-one-collection.md): two windows that reorder one
   collection at once end in the later one's order.
 - [0008](adr/0008-a-job-log-on-a-share-that-stopped-answering.md): a job log on a share that

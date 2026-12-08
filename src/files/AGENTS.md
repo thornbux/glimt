@@ -147,11 +147,11 @@ says.
     folder open the row's name is joined to, which is the window's own and follows a folder that
     a job of the window renamed (`Folder::dir_renamed`; `Folder::new` opens none), file_io
     itself, which builds `Checked`, and the module of each token (xmp, the
-    trash, journal, marks), which makes its own, and Rename
-    Many's plan: `journal::start_journal_with_marks` takes any renames, and
-    `Journal::rename_step`, `journal::undo` and `journal::finish` carry them out with a
-    `PlanStep` that journal makes, whose callers today are the plan's own (closed by Rename
-    Many's plan core, 0.117). A job log, a plan
+    trash, journal, marks), which makes its own. Rename Many's plan gives each step the proof
+    of what it renames (`journal::StepProof`): a photo the `Checked` of its look right before its
+    first step, a sidecar the `xmp::FoundSidecar` of the plan, and a swap's second half the
+    hidden name its own step gave the file; a start puts right only the steps of a plan it read
+    under its lock (`journal::CutShort`). A job log, a plan
     of Rename Many or a folder of the old logs found without one goes only through
     `file_io::remove_job_log`, which takes its path as a `job_log::JobLogPath`, which only
     job_log makes (`JobLog::start`, and the start's readers of the `job_log::JobsFolder` that
