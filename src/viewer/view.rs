@@ -1783,7 +1783,7 @@ impl crate::App {
         } else {
             [cols, rows]
         };
-        self.status_bar.panes_shown(pane, grid, shown);
+        self.status_bar.panes_shown(pane, grid, shown, &self.list);
         if panes.len() > 1 && self.config.layout_names && !self.list.files().is_empty() {
             let shown = std::iter::once(self.list.shown()).chain(self.images_in_other_panes());
             for (rect, i) in panes.iter().zip(shown) {
