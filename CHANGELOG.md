@@ -7,6 +7,11 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- Unticking a type in the status bar's Types menu that left out the image the status bar told
+  about (every type unticked, or Images in a folder of images) no longer closes Glimt. The list
+  now changes once the status bar is drawn. The status bar also tells about the shown image after
+  a delete or a listing gives it another place, and no longer, for a frame, about the file now at
+  its old place in a pane.
 - The start after Glimt was killed during a Rename Many, when the user puts the old names back,
   keeps a photo at its new name when the sidecar that another window wrote there cannot go back
   with it, and asks again at the next start, as the window's own undo does. Before, it put the
