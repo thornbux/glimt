@@ -3414,7 +3414,7 @@ pub(crate) fn path_through(opened: &std::fs::File) -> PathBuf {
 /// `path_through` made, `/proc/self/fd/N/…`, gets the opened folder's own path in place of the
 /// descriptor's link, and any other path is given back as it is. The link is read from /proc,
 /// which reads no disk. Returns `None` when the descriptor's link cannot be read.
-fn named_without_descriptor(path: &Path) -> Option<std::borrow::Cow<'_, Path>> {
+pub(crate) fn named_without_descriptor(path: &Path) -> Option<std::borrow::Cow<'_, Path>> {
     let Ok(rest) = path.strip_prefix(DESCRIPTORS) else {
         return Some(std::borrow::Cow::Borrowed(path));
     };

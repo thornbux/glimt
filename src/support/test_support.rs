@@ -859,6 +859,9 @@ pub(crate) enum CaseJob {
     DeleteForGood,
     /// A Move to Trash of the photos picked, with their sidecars, into the tests' own trash.
     MoveToTrash,
+    /// The Undo of a Move to Trash, which puts the photos picked back out of the tests' own
+    /// trash with their sidecars, where the case puts them when it is made (`Case::make`).
+    UndoFromTheTrash,
 }
 
 /// The disk that the folder of a case plays, through the rules of its simulated share, both in
@@ -962,16 +965,19 @@ impl Case {
         ];
         let disks = match job {
             CaseJob::Move | CaseJob::UndoOfAMove => &disks[..],
-            CaseJob::Copy | CaseJob::RenameMany | CaseJob::DeleteForGood | CaseJob::MoveToTrash => {
-                &disks[..2]
-            }
+            CaseJob::Copy
+            | CaseJob::RenameMany
+            | CaseJob::DeleteForGood
+            | CaseJob::MoveToTrash
+            | CaseJob::UndoFromTheTrash => &disks[..2],
         };
         let disk = disks[random.below(disks.len())];
         let (there, other) = match job {
             CaseJob::UndoOfAMove => (dir.join("to"), dir.join("from")),
-            CaseJob::RenameMany | CaseJob::DeleteForGood | CaseJob::MoveToTrash => {
-                (dir.join("photos"), dir.join("photos"))
-            }
+            CaseJob::RenameMany
+            | CaseJob::DeleteForGood
+            | CaseJob::MoveToTrash
+            | CaseJob::UndoFromTheTrash => (dir.join("photos"), dir.join("photos")),
             CaseJob::Move | CaseJob::Copy => (dir.join("from"), dir.join("to")),
         };
         let mut files = generated_photos(&mut random, &there);
@@ -1017,7 +1023,9 @@ impl Case {
                     .collect(),
             ),
             CaseJob::Move | CaseJob::Copy => CaseTo::Folder(other),
-            CaseJob::DeleteForGood | CaseJob::MoveToTrash => CaseTo::Nowhere,
+            CaseJob::DeleteForGood | CaseJob::MoveToTrash | CaseJob::UndoFromTheTrash => {
+                CaseTo::Nowhere
+            }
         };
         Case {
             dir: dir.to_path_buf(),
@@ -1030,7 +1038,8 @@ impl Case {
     }
 
     /// Makes the folder of the case anew, with its files, the folder they go to and the folder
-    /// of its logs.
+    /// of its logs. For an Undo from the trash, the photos picked and their sidecars are then
+    /// moved into the tests' own trash, as a Move to Trash leaves them.
     fn make(&self) {
         // Not told: a folder is there only when an earlier run left one.
         let _ = std::fs::remove_dir_all(&self.dir);
@@ -1041,6 +1050,23 @@ impl Case {
         for file in &self.files {
             std::fs::create_dir_all(file.path.parent().unwrap()).unwrap();
             std::fs::write(&file.path, file.path.as_os_str().as_encoded_bytes()).unwrap();
+        }
+        if self.job == CaseJob::UndoFromTheTrash {
+            let going: Vec<std::path::PathBuf> = (self.files.iter())
+                .filter(|file| match &file.is {
+                    CaseFileIs::Photo => self.picked.contains(&file.path),
+                    CaseFileIs::Sidecar(photos) => photos.iter().all(|p| self.picked.contains(p)),
+                    CaseFileIs::Other => false,
+                })
+                .map(|file| file.path.clone())
+                .collect();
+            let picked = crate::files::file_io::PickedFiles::new(going.clone());
+            let (_, picked) = picked.wait_for_fingerprints();
+            let checked: Vec<_> = (going.iter())
+                .map(|path| picked.still_the_one_picked(path).unwrap())
+                .collect();
+            let failed = crate::files::trash::trash(&checked);
+            assert!(failed.is_empty(), "not trashed: {:?}", failed.len());
         }
     }
 }
@@ -2004,7 +2030,11 @@ pub(crate) fn assert_put_right(
 /// none of whose photos is among the files `found`, as a sidecar goes with the last of them.
 fn is_taken_by_a_delete(case: &Case, found: &[(std::path::PathBuf, u64, usize)], k: usize) -> bool {
     let file = &case.files[k];
-    let is_a_delete = matches!(case.job, CaseJob::DeleteForGood | CaseJob::MoveToTrash);
+    // A photo that an Undo from the trash did not put back is still in the trash.
+    let is_a_delete = matches!(
+        case.job,
+        CaseJob::DeleteForGood | CaseJob::MoveToTrash | CaseJob::UndoFromTheTrash
+    );
     match &file.is {
         _ if !is_a_delete => false,
         CaseFileIs::Photo => case.picked.contains(&file.path),

@@ -994,7 +994,7 @@ impl UndoTrashLog {
     pub fn note(&mut self, step: crate::files::trash::Restoring) {
         use crate::files::trash::Restoring;
         let path = match step {
-            Restoring::Ahead(coming) => return self.note_ahead(coming),
+            Restoring::Ahead(coming, sidecars) => return self.note_ahead(coming, sidecars),
             // Its fingerprint was written down ahead, with the others' (`Restoring::Ahead`).
             Restoring::Coming(..) => return,
             Restoring::Back(path) => path,
@@ -1023,19 +1023,32 @@ impl UndoTrashLog {
     /// of the trash while it loses the line by which the next start knows the file at its name
     /// as the one put back (`job_decisions::back_from_the_trash`). Before, each line was written
     /// unsynced right before its rename, and such a power cut lost the marks and stars of the
-    /// file.
-    fn note_ahead(&mut self, coming: &[(PathBuf, Option<FileFingerprint>)]) {
+    /// file. Each of the `sidecars` is written down in the same write, by its file in the trash,
+    /// so that a start after a kill between a file and its sidecar takes the sidecar back beside
+    /// the file. Before, it stayed in the trash.
+    fn note_ahead(
+        &mut self,
+        coming: &[(PathBuf, Option<FileFingerprint>)],
+        sidecars: &[crate::files::trash::SidecarComing],
+    ) {
         if self.failure.is_some() {
             return;
         }
-        let records: Vec<Record> = (coming.iter())
-            .filter_map(|(path, fingerprint)| {
-                Some(Record::Written {
-                    number: *self.steps.get(path)?,
-                    fingerprint: (*fingerprint)?,
-                })
+        let written = (coming.iter()).filter_map(|(path, fingerprint)| {
+            Some(Record::Written {
+                number: *self.steps.get(path)?,
+                fingerprint: (*fingerprint)?,
             })
-            .collect();
+        });
+        let trashed = (sidecars.iter()).filter_map(|side| {
+            Some(Record::TrashedSidecar {
+                number: *self.steps.get(&side.file)?,
+                sidecar: side.sidecar.clone(),
+                in_trash: side.in_trash.clone(),
+                fingerprint: side.fingerprint,
+            })
+        });
+        let records: Vec<Record> = written.chain(trashed).collect();
         if !records.is_empty() {
             self.failure = self.log.add_records_synced(&records).err();
         }
@@ -1408,9 +1421,10 @@ pub fn remove_once_written(log: JobLog) {
 
 /// Returns what an Undo from the trash whose log says `records` had put back when Glimt was
 /// killed (`job_decisions::back_from_the_trash`), each file with its marks and stars. The places
-/// of those files in the collection shown are given back there first. Returns `CannotTell` when
-/// a step's path cannot be told, or the places cannot be written to the collection, so that the
-/// log stays for a later start.
+/// of those files in the collection shown are given back there first, and the sidecars that a
+/// kill left in the trash come out beside their files. Returns `CannotTell` when a step's path
+/// cannot be told, or the places cannot be written to the collection, so that the log stays for
+/// a later start.
 fn back_from_the_trash(records: &[Record]) -> AtStart<JobDoneBeforeAKill> {
     let steps: Vec<&Path> = (records.iter())
         .filter_map(|record| match record {
@@ -1425,8 +1439,23 @@ fn back_from_the_trash(records: &[Record]) -> AtStart<JobDoneBeforeAKill> {
             _ => None,
         })
         .collect();
-    let obs = observe(folders_noted(records), &coming, &[]);
+    let trashed = (records.iter()).flat_map(|record| match record {
+        Record::TrashedSidecar {
+            sidecar, in_trash, ..
+        } => vec![sidecar.as_path(), in_trash.as_path()],
+        _ => Vec::new(),
+    });
+    let names: Vec<&Path> = coming.into_iter().chain(trashed).collect();
+    let obs = observe(folders_noted(records), &names, &[]);
     let back = job_decisions::back_from_the_trash(records, &obs).map_err(|_| CannotTell)?;
+    for (file, sidecar, in_trash) in &back.sidecars {
+        let _lock = crate::metadata::xmp::lock_sidecars([file]);
+        // The log goes all the same, as the sidecar stays in the trash, where the user finds it
+        // by what is told.
+        if let Some(error) = crate::files::trash::sidecar_back_from(sidecar, in_trash) {
+            crate::files::file_io::save_failed(error);
+        }
+    }
     if let Some(collection) = back.collection.filter(|_| !back.places.is_empty())
         && !is_surely_gone(&collection)
     {

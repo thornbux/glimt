@@ -44,7 +44,7 @@ const OLD_FROM_LOG: &[u8] = b"old-log";
 /// (`Record::FromLog`). Glimt 0.106 and older wrote it "old-log", which is read too
 /// (`OLD_FROM_LOG`).
 #[cfg(test)]
-pub(crate) const RECORD_KINDS: [&str; 18] = [
+pub(crate) const RECORD_KINDS: [&str; 19] = [
     "folder",
     "shown",
     "step",
@@ -63,6 +63,7 @@ pub(crate) const RECORD_KINDS: [&str; 18] = [
     "in-file-system",
     "followed",
     "left",
+    "trashed-sidecar",
 ];
 
 /// The name of the folder of the logs in Glimt's state folder, pinned in src/frozen-1.0.txt.
@@ -190,6 +191,17 @@ pub(crate) enum Record {
     /// as they are. No step of the plan is left to do or undo, and a start only follows the
     /// marks and the collections' entries to those names again.
     Left(usize),
+    /// The sidecar `sidecar` that an Undo from the trash is about to put back with the step's
+    /// file, from its file in the trash `in_trash`, with the fingerprint it has there (`None`
+    /// when the look failed). A kill between the file and the sidecar leaves the sidecar in the
+    /// trash, and the next start takes it back beside the file
+    /// (`job_decisions::back_from_the_trash`).
+    TrashedSidecar {
+        number: usize,
+        sidecar: PathBuf,
+        in_trash: PathBuf,
+        fingerprint: Option<FileFingerprint>,
+    },
 }
 
 impl Record {
@@ -261,6 +273,17 @@ impl Record {
             } => ("new-marks", vec![text(number), text(bits), text(stars)]),
             Record::Followed(number) => ("followed", vec![text(number)]),
             Record::Left(count) => ("left", vec![text(count)]),
+            Record::TrashedSidecar {
+                number,
+                sidecar,
+                in_trash,
+                fingerprint,
+            } => {
+                let known = crate::files::journal::known_line(*fingerprint);
+                let known = known.trim_end().as_bytes().to_vec();
+                let fields = vec![text(number), path(sidecar), path(in_trash), known];
+                ("trashed-sidecar", fields)
+            }
         }
     }
 
@@ -330,6 +353,15 @@ impl Record {
             },
             (b"followed", [n]) => Record::Followed(number(n)?),
             (b"left", [n]) => Record::Left(number(n)?),
+            (b"trashed-sidecar", [n, sidecar, in_trash, known]) => Record::TrashedSidecar {
+                number: number(n)?,
+                sidecar: absolute(sidecar)?,
+                in_trash: absolute(in_trash)?,
+                fingerprint: match std::str::from_utf8(known).ok()? {
+                    NONE => None,
+                    line => Some(crate::files::journal::parse_known_line(line)?),
+                },
+            },
             _ => return None,
         };
         Some(record)
@@ -348,7 +380,8 @@ impl Record {
             | Record::Found(number)
             | Record::Written { number, .. }
             | Record::NewMarks { number, .. }
-            | Record::Followed(number) => Some(*number),
+            | Record::Followed(number)
+            | Record::TrashedSidecar { number, .. } => Some(*number),
             Record::Folder { .. }
             | Record::Volume { .. }
             | Record::Medium { .. }
@@ -373,7 +406,8 @@ impl Record {
             | Record::Found(number)
             | Record::Written { number, .. }
             | Record::NewMarks { number, .. }
-            | Record::Followed(number) => Some(number),
+            | Record::Followed(number)
+            | Record::TrashedSidecar { number, .. } => Some(number),
             Record::Folder { .. }
             | Record::Volume { .. }
             | Record::Medium { .. }
@@ -1182,6 +1216,12 @@ mod tests {
             },
             Record::Followed(0),
             Record::Left(1),
+            Record::TrashedSidecar {
+                number: 1,
+                sidecar: p("/photos/c d\n.jpg.xmp"),
+                in_trash: p("/home/u/.local/share/Trash/files/c d\n.jpg.2.xmp"),
+                fingerprint: Some((Some((2049, 79)), 512, (1_700_000_002, 7))),
+            },
             Record::Volume {
                 path: p("/card/DCIM"),
                 volume: "1234-ABCD".into(),

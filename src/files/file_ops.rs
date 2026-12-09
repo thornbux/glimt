@@ -7096,6 +7096,114 @@ mod tests {
         killed.at_every_moment(&[0, 1, 2], &stops);
     }
 
+    /// Does the Undo from the trash of the photos of `case` that the case put in the tests'
+    /// trash, with their sidecars, marks and stars, as Ctrl+Z's thread does (`App::undo_trash`),
+    /// with its log in the folder of the case's logs.
+    fn undo_trash_job(case: &crate::support::test_support::Case) {
+        use crate::support::test_support::CaseFileIs;
+        let sidecars = (case.files.iter())
+            .filter_map(|file| match &file.is {
+                CaseFileIs::Sidecar(photos) if case.picked.contains(&photos[0]) => {
+                    Some((photos[0].clone(), file.path.clone()))
+                }
+                _ => None,
+            })
+            .collect();
+        // The case put them in the trash just before, and no older file of their names is there.
+        let since = std::time::SystemTime::now() - std::time::Duration::from_secs(60);
+        let trash_move = crate::files::trash::TrashMove {
+            out_without_answer: Default::default(),
+            files: case.picked.clone(),
+            sidecars,
+            sidecars_left: Vec::new(),
+            since,
+            marks: Default::default(),
+            collection: None,
+        };
+        let marks = case.marks();
+        let all_marks: Vec<(PathBuf, (u8, u8))> = (case.picked.iter())
+            .filter_map(|p| Some((p.clone(), *marks.get(p)?)))
+            .collect();
+        let files = &trash_move.files;
+        let mut log =
+            super::journal::start_undo_trash_log(&case.logs(), files, &all_marks, None).unwrap();
+        let (mut out_without_answer, mut coming) = (trash_move.out_without_answer.clone(), None);
+        let mut note = |step: crate::files::trash::Restoring| {
+            crate::files::trash::note_out_without_answer(
+                &step,
+                &mut coming,
+                &mut out_without_answer,
+            );
+            log.note(step);
+        };
+        // The log of an Undo that ended stays, as no window in this process gives the marks back.
+        let trash_dirs = crate::files::trash::trash_dirs;
+        let _ = crate::files::trash::restore_noting(&trash_move, trash_dirs, &mut note);
+    }
+
+    /// Does what the next start does with the logs of an Undo from the trash that `case` left,
+    /// and what the window then does with them: the marks and stars of the photos back are
+    /// given back, and those of the photos still in the trash stay forgotten. Each log goes once
+    /// they are given back.
+    fn start_after_an_undo_from_the_trash(
+        case: &crate::support::test_support::Case,
+    ) -> crate::support::test_support::Started {
+        let (moves, deletes, others) = super::journal::jobs_cut_short(&case.logs());
+        assert!(moves.is_empty() && deletes.is_empty());
+        let mut given_back = Vec::new();
+        for (log, done) in others {
+            let super::journal::JobDoneBeforeAKill::BackFromTrash(marks) = done else {
+                panic!("a log of another job in {case:?}");
+            };
+            given_back.extend(marks);
+            super::journal::remove_once_written(log);
+        }
+        crate::files::file_io::wait_for_queued_writes();
+        crate::files::file_io::wait_for_queued_writes();
+        let marks = case.marks();
+        for (path, given) in &given_back {
+            assert_eq!(
+                marks.get(path),
+                Some(given),
+                "the marks given back to {path:?}"
+            );
+        }
+        let forgotten = (case.picked.iter())
+            .filter(|p| !given_back.iter().any(|(path, _)| path == *p))
+            .cloned()
+            .collect();
+        crate::support::test_support::Started {
+            forgotten,
+            ..Default::default()
+        }
+    }
+
+    /// The Undo of a Move to Trash of photos with their sidecars, killed, and cut off by a power
+    /// cut that keeps every change of names, at each moment of its job and after its end, and
+    /// the next start. A power cut that undoes a move out of the trash is not played, as the
+    /// trash is the tests' own, outside the case's folder.
+    /// Risk: a kill between a photo's move out of the trash and its sidecar's leaves the photo
+    /// without its keywords, or the marks and stars of a photo back are lost.
+    #[test]
+    fn an_undo_from_the_trash_killed_at_any_moment_is_put_right_at_the_next_start() {
+        use crate::support::test_support::{CaseJob, KeptBytes, KeptNames, KilledJob, Stop};
+        let case =
+            |dir: &std::path::Path, seed| photos_deleted(dir, CaseJob::UndoFromTheTrash, seed);
+        let killed = KilledJob {
+            name: "undo-trash",
+            case: &case,
+            job: &undo_trash_job,
+            start: &|case, _| start_after_an_undo_from_the_trash(case),
+        };
+        let stops = |_, _| {
+            vec![
+                Stop::Kill,
+                Stop::PowerCut(KeptNames::All, KeptBytes::Synced),
+            ]
+        };
+        killed.at_every_moment(&[0, 1], &stops);
+    }
+
     /// Glimt killed during a Delete for good after it put a photo's sidecar aside under a hidden
     /// name, and before it deleted the photo or the sidecar, left the sidecar under that name for
     /// good: beside a photo still there without its keywords, comment and alt text, or beside

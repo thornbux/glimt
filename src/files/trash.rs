@@ -44,8 +44,12 @@ pub(crate) enum Restoring<'a> {
     /// The files and folders at these paths will come back, in this order, each with the
     /// fingerprint it has in the trash, which the rename keeps, or `None` where the look failed.
     /// It comes once, before the first of them comes back, so that an Undo's log writes them
-    /// down in one write made lasting before any of their renames (`UndoTrashLog::note`).
-    Ahead(&'a [(PathBuf, Option<FileFingerprint>)]),
+    /// down in one write made lasting before any of their renames (`UndoTrashLog::note`), with
+    /// the sidecars that come back after them.
+    Ahead(
+        &'a [(PathBuf, Option<FileFingerprint>)],
+        &'a [SidecarComing],
+    ),
     /// The file or folder at this path is about to come back, and has this fingerprint in the
     /// trash, which the rename keeps. `None` when the look failed.
     Coming(&'a Path, Option<FileFingerprint>),
@@ -54,6 +58,18 @@ pub(crate) enum Restoring<'a> {
     /// The rename of the file or folder at the first path, out of the trash to the second or
     /// back into it, failed with this error, and may have been done all the same.
     Failed(&'a Path, &'a Path, &'a std::io::Error),
+}
+
+/// A sidecar that an Undo puts back right after its file, as `Restoring::Ahead` tells it.
+pub(crate) struct SidecarComing {
+    /// The file it comes back with.
+    pub(crate) file: PathBuf,
+    /// Its own name, where it comes back.
+    pub(crate) sidecar: PathBuf,
+    /// Its file in the trash, by the trash folder's own path.
+    pub(crate) in_trash: PathBuf,
+    /// Its fingerprint there, `None` when the look failed.
+    pub(crate) fingerprint: Option<FileFingerprint>,
 }
 
 pub(crate) struct TrashMove {
@@ -365,16 +381,32 @@ fn sidecars_by_file<'a>(
 /// Tells `on_back` the fingerprint in the trash of each file of `steps` before the first rename,
 /// so that the Undo's log makes them lasting in one write, and a power cut that keeps a rename
 /// out of the trash keeps the line by which the next start knows the file at its name as the one
-/// put back. Returns them, in the order of `steps`.
+/// put back. Tells each file's sidecars too, by their files in the trash, so that a start after
+/// a kill between a file and its sidecar takes the sidecar back beside it. Returns the files'
+/// fingerprints, in the order of `steps`.
 fn tell_ahead(
     steps: &[(TrashEntry, bool, Vec<TrashEntry>)],
     on_back: &mut dyn FnMut(Restoring),
 ) -> Vec<(PathBuf, Option<FileFingerprint>)> {
-    let ahead: Vec<(PathBuf, Option<FileFingerprint>)> = (steps.iter())
-        .filter(|(_, is_file, _)| *is_file)
-        .map(|(t, _, _)| (t.from.clone(), crate::files::file_io::fingerprint(&t.file)))
+    use crate::files::file_io::{fingerprint, named_without_descriptor};
+    let files = steps.iter().filter(|(_, is_file, _)| *is_file);
+    let ahead: Vec<(PathBuf, Option<FileFingerprint>)> = (files.clone())
+        .map(|(t, _, _)| (t.from.clone(), fingerprint(&t.file)))
         .collect();
-    on_back(Restoring::Ahead(&ahead));
+    // A sidecar whose folder in the trash cannot be named is left out, and stays in the trash
+    // after such a kill, as before.
+    let sidecars: Vec<SidecarComing> = (files
+        .flat_map(|(t, _, sides)| sides.iter().map(move |s| (t, s))))
+    .filter_map(|(t, side)| {
+        Some(SidecarComing {
+            file: t.from.clone(),
+            sidecar: side.from.clone(),
+            in_trash: named_without_descriptor(&side.file)?.into_owned(),
+            fingerprint: fingerprint(&side.file),
+        })
+    })
+    .collect();
+    on_back(Restoring::Ahead(&ahead, &sidecars));
     ahead
 }
 
@@ -504,6 +536,36 @@ fn put_back(
         }
     }
     back
+}
+
+/// Takes the sidecar `sidecar` back out of the trash from its file there, `in_trash`, as an Undo
+/// from the trash wrote it down before a kill cut it short between the sidecar's file and the
+/// sidecar (`Restoring::Ahead`). Only a file that a trash folder of the sidecar lists for its
+/// name comes back, never over another file, and its .trashinfo goes once it is on disk.
+/// Returns the error to tell, also when the trash no longer lists it.
+pub(crate) fn sidecar_back_from(sidecar: &Path, in_trash: &Path) -> Option<ShownText> {
+    use crate::files::file_io::{named_without_descriptor, path_through};
+    let real = crate::model::listing::real_path(sidecar);
+    let mut error = None;
+    // Each trash folder is read through what `trash_dirs` opened and checked, which stays open
+    // until its file is back.
+    for (dir, top, opened) in trash_dirs(sidecar) {
+        let through = opened.as_ref().map(path_through);
+        let found = (read_trash(through.as_ref().unwrap_or(&dir), &top).into_iter()).find(|t| {
+            (t.from == sidecar || t.from == real)
+                && named_without_descriptor(&t.file).is_some_and(|named| named == in_trash)
+        });
+        if let Some(t) = found {
+            let from = sidecar.to_path_buf();
+            let step = (TrashEntry { from, ..t }, false, Vec::new());
+            put_back(vec![step], &HashSet::new(), &mut error, &mut |_| {});
+            return error;
+        }
+    }
+    Some(tf!(
+        "{name} is not in the trash",
+        name = shown_path(sidecar)
+    ))
 }
 
 /// Returns whether the file of `step` is out of the trash already: an earlier Undo renamed it

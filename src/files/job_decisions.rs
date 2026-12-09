@@ -295,6 +295,9 @@ pub(crate) struct BackFromTrash {
     pub(crate) places: Vec<(usize, PathBuf)>,
     /// The collection shown during the Undo.
     pub(crate) collection: Option<PathBuf>,
+    /// The sidecars to take back out of the trash beside their files, which are back: each as
+    /// (file, sidecar, its file in the trash) (`comes_out_beside`).
+    pub(crate) sidecars: Vec<(PathBuf, PathBuf, PathBuf)>,
 }
 
 /// What a Rename Folder or a Move Folder to Trash had done when Glimt was killed.
@@ -824,11 +827,28 @@ fn sidecar_left_behind(
     // ponytail: only the sidecar of Glimt's own; Adobe's sidecar that the trash refused stays
     // apart from its RAW file, as its name needs its folder read. Add it when a start reads it.
     let sidecar = crate::metadata::xmp::sidecar(name);
-    match (obs.name(&sidecar), written) {
+    let is_its_own = match (obs.name(&sidecar), written) {
         (Seen::CannotTell, _) => Err(Why::LookFailed),
-        (Seen::There((_, _, time)), Some(written)) if time <= written => Ok(Some(sidecar)),
-        _ => Ok(None),
-    }
+        (Seen::There((_, _, time)), Some(written)) => Ok(time <= written),
+        _ => Ok(false),
+    };
+    // The photo's name is free, as it went, and `restore_until` finds the photo in the trash by
+    // the log's time, or tells that it is not there.
+    Ok(comes_out_beside(is_its_own, || Ok(true), || true)?.then_some(sidecar))
+}
+
+/// The rule that a start keeps after a kill in a job with the trash, a Move to Trash or the Undo
+/// of one: a photo and its own sidecar end on the same side of the trash. A kill between their
+/// two renames left one of them at its name and the other in the trash. The one in the trash
+/// comes out beside the other when the one at its name is surely the job's (`is_the_jobs`), its
+/// own name is surely free (`is_free`), so that it never comes back over a file, and the trash
+/// holds it as it went (`is_as_it_went`). Returns why not when a look failed.
+fn comes_out_beside(
+    is_the_jobs: Decided<bool>,
+    is_free: impl FnOnce() -> Decided<bool>,
+    is_as_it_went: impl FnOnce() -> bool,
+) -> Decided<bool> {
+    Ok(is_the_jobs? && is_free()? && is_as_it_went())
 }
 
 /// Returns what an Undo from the trash whose log says `records` had put back when Glimt was
@@ -844,11 +864,17 @@ pub(crate) fn back_from_the_trash(
 ) -> Decided<BackFromTrash> {
     let (mut paths, mut done, mut marks, mut places) =
         (Vec::new(), HashSet::new(), Vec::new(), Vec::new());
-    let mut coming = Vec::new();
+    let (mut coming, mut trashed) = (Vec::new(), Vec::new());
     let mut collection = None;
     for record in records {
         match record {
             Record::Shown(c) => collection = Some(c.clone()),
+            Record::TrashedSidecar {
+                number,
+                sidecar,
+                in_trash,
+                fingerprint,
+            } => trashed.push((*number, sidecar, in_trash, *fingerprint)),
             Record::Step { from, .. } => paths.push(from.clone()),
             Record::Done(number) => {
                 done.insert(paths[*number].clone());
@@ -882,10 +908,22 @@ pub(crate) fn back_from_the_trash(
         .map(|(number, value)| (paths[number].clone(), value))
         .filter(|(path, _)| is_back(path))
         .collect();
+    // A kill between a file's rename out of the trash and its sidecar's left the sidecar there.
+    let mut sidecars = Vec::new();
+    for (number, sidecar, in_trash, known) in trashed {
+        let file = &paths[number];
+        let is_free = || is_gone(obs, sidecar);
+        if comes_out_beside(Ok(is_back(file)), is_free, || {
+            is_as_known(obs, in_trash, known)
+        })? {
+            sidecars.push((file.clone(), sidecar.clone(), in_trash.clone()));
+        }
+    }
     Ok(BackFromTrash {
         marks,
         places,
         collection,
+        sidecars,
     })
 }
 
@@ -1600,6 +1638,93 @@ mod tests {
                 s if !s.not_as_left.is_empty() => "not as left",
                 s if !s.untold.is_empty() => "untold",
                 _ => "nothing",
+            };
+            assert_eq!(got, expected, "{risk}");
+        }
+    }
+
+    /// Each row: the log of an Undo from the trash whose photo /c/a.png is back (`done`) or not,
+    /// with the record of its sidecar /c/a.png.xmp in the trash at /t/files/a.png.xmp, written
+    /// with the fingerprint `known` (none in a log of Glimt 0.117), where the sidecar's name is
+    /// seen as `sidecar` and its file in the trash as `in_trash`, and whether the start takes the
+    /// sidecar back beside the photo, leaves it, or cannot tell, with the risk the row covers.
+    #[test]
+    fn a_start_takes_back_the_sidecar_of_a_photo_an_undo_put_back() {
+        let (a, side, in_trash) = ("/c/a.png", "/c/a.png.xmp", "/t/files/a.png.xmp");
+        let as_left = Some(Some(print(1, 4)));
+        let rows = [
+            (
+                "a sidecar a kill left in the trash comes back beside its photo",
+                (true, as_left),
+                (Seen::Gone, Seen::There(print(1, 4))),
+                "taken back",
+            ),
+            (
+                "a file at the sidecar's name since is never renamed over",
+                (true, as_left),
+                (Seen::There(print(1, 7)), Seen::There(print(1, 4))),
+                "left",
+            ),
+            (
+                "a file in the trash changed since is not the sidecar that went",
+                (true, as_left),
+                (Seen::Gone, Seen::There(print(2, 4))),
+                "left",
+            ),
+            (
+                "a sidecar gone from the trash leaves nothing to take",
+                (true, as_left),
+                (Seen::Gone, Seen::Gone),
+                "left",
+            ),
+            (
+                "a photo still in the trash keeps its sidecar there with it",
+                (false, as_left),
+                (Seen::Gone, Seen::There(print(1, 4))),
+                "left",
+            ),
+            (
+                "a failed look at the sidecar's name keeps the log",
+                (true, as_left),
+                (Seen::CannotTell, Seen::There(print(1, 4))),
+                "cannot tell",
+            ),
+            (
+                "a sidecar whose look in the trash failed then is not known",
+                (true, Some(None)),
+                (Seen::Gone, Seen::There(print(1, 4))),
+                "left",
+            ),
+            (
+                "a log of Glimt 0.117, without the record, leaves the sidecar as before",
+                (true, None),
+                (Seen::Gone, Seen::There(print(1, 4))),
+                "left",
+            ),
+        ];
+        for (risk, (done, known), (sidecar, trashed), expected) in rows {
+            let obs = on_card(
+                (0, None, None),
+                at(5, 3, DiskNow::default()),
+                &[(side, sidecar), (in_trash, trashed)],
+            );
+            let mut records = vec![Record::Step {
+                number: 0,
+                from: PathBuf::from(a),
+                to: None,
+                fingerprint: None,
+            }];
+            records.extend(done.then_some(Record::Done(0)));
+            records.extend(known.map(|fingerprint| Record::TrashedSidecar {
+                number: 0,
+                sidecar: PathBuf::from(side),
+                in_trash: PathBuf::from(in_trash),
+                fingerprint,
+            }));
+            let got = match back_from_the_trash(&records, &obs) {
+                Ok(back) if !back.sidecars.is_empty() => "taken back",
+                Ok(_) => "left",
+                Err(_) => "cannot tell",
             };
             assert_eq!(got, expected, "{risk}");
         }

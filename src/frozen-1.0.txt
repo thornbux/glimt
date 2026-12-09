@@ -576,3 +576,4 @@ job_record record left
 setting check_for_updates
 setting last_update_check
 setting dismissed_update_version
+job_record record trashed-sidecar
