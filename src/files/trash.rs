@@ -41,6 +41,11 @@ pub(crate) type ForgottenMarks = std::sync::Arc<std::sync::Mutex<Vec<(PathBuf, (
 /// left out would take an older file of the same name from the trash.
 /// What `restore_noting` tells an Undo's log about a file or folder it puts back.
 pub(crate) enum Restoring<'a> {
+    /// The files and folders at these paths will come back, in this order, each with the
+    /// fingerprint it has in the trash, which the rename keeps, or `None` where the look failed.
+    /// It comes once, before the first of them comes back, so that an Undo's log writes them
+    /// down in one write made lasting before any of their renames (`UndoTrashLog::note`).
+    Ahead(&'a [(PathBuf, Option<FileFingerprint>)]),
     /// The file or folder at this path is about to come back, and has this fingerprint in the
     /// trash, which the rename keeps. `None` when the look failed.
     Coming(&'a Path, Option<FileFingerprint>),
@@ -357,6 +362,22 @@ fn sidecars_by_file<'a>(
     (by_file, alone)
 }
 
+/// Tells `on_back` the fingerprint in the trash of each file of `steps` before the first rename,
+/// so that the Undo's log makes them lasting in one write, and a power cut that keeps a rename
+/// out of the trash keeps the line by which the next start knows the file at its name as the one
+/// put back. Returns them, in the order of `steps`.
+fn tell_ahead(
+    steps: &[(TrashEntry, bool, Vec<TrashEntry>)],
+    on_back: &mut dyn FnMut(Restoring),
+) -> Vec<(PathBuf, Option<FileFingerprint>)> {
+    let ahead: Vec<(PathBuf, Option<FileFingerprint>)> = (steps.iter())
+        .filter(|(_, is_file, _)| *is_file)
+        .map(|(t, _, _)| (t.from.clone(), crate::files::file_io::fingerprint(&t.file)))
+        .collect();
+    on_back(Restoring::Ahead(&ahead));
+    ahead
+}
+
 /// Puts the files of `steps` back from the trash, each with its sidecars right after it, and
 /// tells the first failure in `error`. A file that cannot come back stays in the trash with its
 /// sidecars, and the next files still come back. So does a file one of whose sidecars cannot
@@ -380,9 +401,11 @@ fn put_back(
     let (mut back, mut renamed) = (Vec::new(), Vec::new());
     // The names put back, whose folders are synced once each below.
     let mut pending = PendingSync::new();
+    let ahead = tell_ahead(&steps, on_back);
+    let mut fingerprints = ahead.iter().map(|(_, fingerprint)| *fingerprint);
     for (t, is_file, sides) in steps {
         if is_file {
-            let fingerprint = crate::files::file_io::fingerprint(&t.file);
+            let fingerprint = fingerprints.next().flatten();
             on_back(Restoring::Coming(&t.from, fingerprint));
         }
         if !is_out_already(&t, came_out)

@@ -989,13 +989,15 @@ pub struct UndoTrashLog {
 }
 
 impl UndoTrashLog {
-    /// Writes down the fingerprint of a file or folder that the Undo is about to put back, or
-    /// that it is back.
+    /// Writes down the fingerprints of the files and folders that the Undo is about to put
+    /// back (`note_ahead`), or that one of them is back.
     pub fn note(&mut self, step: crate::files::trash::Restoring) {
         use crate::files::trash::Restoring;
-        let (path, coming) = match step {
-            Restoring::Coming(path, fingerprint) => (path, Some(fingerprint)),
-            Restoring::Back(path) => (path, None),
+        let path = match step {
+            Restoring::Ahead(coming) => return self.note_ahead(coming),
+            // Its fingerprint was written down ahead, with the others' (`Restoring::Ahead`).
+            Restoring::Coming(..) => return,
+            Restoring::Back(path) => path,
             // The step is judged by the name its record holds, the file's own, whichever way
             // the rename went. A rename stays on one file system, so the trash's name is on a
             // mount of the same type.
@@ -1012,15 +1014,31 @@ impl UndoTrashLog {
         let Some(&number) = self.steps.get(path).filter(|_| self.failure.is_none()) else {
             return;
         };
-        let record = match coming {
-            None => Record::Done(number),
-            Some(None) => return,
-            Some(Some(fingerprint)) => Record::Written {
-                number,
-                fingerprint,
-            },
-        };
-        self.failure = self.log.add_records(&[record]).err();
+        self.failure = self.log.add_records(&[Record::Done(number)]).err();
+    }
+
+    /// Writes down the fingerprint that each file or folder of `coming` has in the trash, before
+    /// the first of them comes back, in one write that is synced before it returns, as a Move
+    /// writes its steps ahead (`MoveLog::note_ahead`). A power cut then never keeps a rename out
+    /// of the trash while it loses the line by which the next start knows the file at its name
+    /// as the one put back (`job_decisions::back_from_the_trash`). Before, each line was written
+    /// unsynced right before its rename, and such a power cut lost the marks and stars of the
+    /// file.
+    fn note_ahead(&mut self, coming: &[(PathBuf, Option<FileFingerprint>)]) {
+        if self.failure.is_some() {
+            return;
+        }
+        let records: Vec<Record> = (coming.iter())
+            .filter_map(|(path, fingerprint)| {
+                Some(Record::Written {
+                    number: *self.steps.get(path)?,
+                    fingerprint: (*fingerprint)?,
+                })
+            })
+            .collect();
+        if !records.is_empty() {
+            self.failure = self.log.add_records_synced(&records).err();
+        }
     }
 
     /// Returns the first write of the log that failed, and `None` when every one worked.
