@@ -2819,21 +2819,17 @@ impl crate::App {
                 Ok(log) => (log, None),
                 Err(e) => (None, Some(e)),
             };
-            // The files whose rename out may have been done, by the fingerprint each had in the
-            // trash, which an Undo again tells them by.
-            let mut out_without_answer = trash_move.out_without_answer.clone();
-            let mut coming = None;
             let mut note = |step: crate::files::trash::Restoring| {
-                crate::files::trash::note_out_without_answer(
-                    &step,
-                    &mut coming,
-                    &mut out_without_answer,
-                );
                 if let Some(log) = undo_log.as_mut() {
                     log.note(step);
                 }
             };
-            let (back, error) = restore_noting(&trash_move, trash_dirs, &mut note);
+            let restored = restore_noting(&trash_move, trash_dirs, &mut note);
+            // The files whose rename out may have been done, by the fingerprint each had in the
+            // trash, which an Undo again tells them by.
+            let mut out_without_answer = trash_move.out_without_answer.clone();
+            out_without_answer.extend(restored.out_without_answer());
+            let crate::files::trash::Restored { back, error, .. } = restored;
             // The log's and the collection's failures are each told as a failed write of its
             // own. Before, each was dropped when a file could not come back either.
             log_failure = log_failure.or_else(|| undo_log.as_mut()?.take_failure());
@@ -5455,6 +5451,51 @@ mod tests {
         empty_trash_of(&dir);
     }
 
+    /// Risk: a Move to Trash whose trash refused a photo's sidecar takes the photo back out of
+    /// the trash on a share that lost the rename's answer, and counts the photo as gone.
+    #[test]
+    fn a_photo_that_may_be_back_from_the_trash_stays_and_keeps_the_log() {
+        let pid = std::process::id();
+        let dir = std::env::temp_dir().join(format!("glimt-test-trash-may-be-back-{pid}"));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let name = format!("trash-may-be-back-{pid}.png");
+        let (a, logs) = (dir.join(&name), dir.join("jobs"));
+        let side = crate::metadata::xmp::sidecar(&a);
+        std::fs::write(&a, "a").unwrap();
+        std::fs::write(&side, "own").unwrap();
+        let picked = crate::files::file_io::PickedFiles::new(vec![a.clone()]);
+        let (_, picked) = picked.wait_for_fingerprints();
+        let home = crate::files::config::host_xdg_dir("XDG_DATA_HOME", ".local/share", "Trash");
+        let in_trash = home.unwrap().join("files").join(&name);
+        crate::files::trash::GIO_REFUSES_IN_A_TEST.set(Some(vec![side.clone()]));
+        // The share over the photo's name in the trash alone, as no other test looks there.
+        let share = crate::support::test_support::SimulatedShare::over(&in_trash);
+        share.loses_answers_from(&in_trash, libc::EIO);
+        share.fails_after_step(&in_trash, &[&in_trash], libc::EIO);
+        let mut log = super::journal::start_delete_log(&logs, "trash", None).unwrap();
+        log.note(std::slice::from_ref(&a));
+        let mut errors = Vec::new();
+        let (gone, _, _) = crate::files::delete_steps::delete_chunk_alone(
+            std::slice::from_ref(&a),
+            &picked,
+            (super::Removal::Trash, Some(&mut log)),
+            &mut errors,
+        );
+        drop(share);
+        assert!(gone.is_empty(), "{errors:?}");
+        assert!(a.exists() && side.exists(), "{errors:?}");
+        // The log stays for the next start, which finds the photo at its name.
+        log.remove_once_forgotten();
+        crate::files::file_io::wait_for_queued_writes();
+        crate::files::file_io::wait_for_queued_writes();
+        let found = super::journal::delete_jobs_cut_short(&logs);
+        assert_eq!(found.len(), 1, "the log was removed");
+        assert!(found[0].1.is_empty(), "marks forgotten: {:?}", found[0].1);
+        std::fs::remove_dir_all(&dir).unwrap();
+        empty_trash_of(&dir);
+    }
+
     /// A Move to Trash that takes a photo's sidecar but not the photo takes the sidecar back
     /// out of the trash, so that the photo keeps its keywords.
     #[test]
@@ -5539,7 +5580,8 @@ mod tests {
                 marks: Default::default(),
                 collection: None,
             };
-            let (back, error) = crate::files::trash::restore(&trash_move, super::trash_dirs);
+            let crate::files::trash::Restored { back, error, .. } =
+                crate::files::trash::restore(&trash_move, super::trash_dirs);
             assert_eq!(back, std::slice::from_ref(goes), "{error:?}");
         }
         std::fs::remove_dir_all(dir).unwrap();
@@ -7127,15 +7169,7 @@ mod tests {
         let files = &trash_move.files;
         let mut log =
             super::journal::start_undo_trash_log(&case.logs(), files, &all_marks, None).unwrap();
-        let (mut out_without_answer, mut coming) = (trash_move.out_without_answer.clone(), None);
-        let mut note = |step: crate::files::trash::Restoring| {
-            crate::files::trash::note_out_without_answer(
-                &step,
-                &mut coming,
-                &mut out_without_answer,
-            );
-            log.note(step);
-        };
+        let mut note = |step: crate::files::trash::Restoring| log.note(step);
         // The log of an Undo that ended stays, as no window in this process gives the marks back.
         let trash_dirs = crate::files::trash::trash_dirs;
         let _ = crate::files::trash::restore_noting(&trash_move, trash_dirs, &mut note);

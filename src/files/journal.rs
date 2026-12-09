@@ -989,11 +989,13 @@ impl MoveLog {
 /// Undo holds them, with the files' places in the collection shown, only in memory until the
 /// files are back. So before the first file comes back, the log holds, synced, a `step` record
 /// for each file or folder put back and for each file in such a folder that had marks or a
-/// place, with its `marks` and `place` records. Just before each file or folder comes back, a
-/// `written` record gives its step the fingerprint it has in the trash, which the rename keeps,
-/// and a `done` record follows once it is back. The next start after a kill gives the marks and
-/// places back to each file whose step, or whose folder's step, is done, or has a file with
-/// that fingerprint at its path (`back_from_the_trash`).
+/// place, with its `marks` and `place` records. Before the first of them comes back, one synced
+/// write adds a `written` record for each file or folder, with the fingerprint it has in the
+/// trash, which the rename keeps, and a `trashed-sidecar` record for each sidecar that comes
+/// back with a file, by its file in the trash (`note_ahead`). A `done` record follows, unsynced,
+/// once each is back. The next start after a kill gives the marks and places back to each file
+/// whose step, or whose folder's step, is done, or has a file with that fingerprint at its path,
+/// and takes each such file's sidecar left in the trash back beside it (`back_from_the_trash`).
 pub struct UndoTrashLog {
     log: JobLog,
     /// The number of the step of each file or folder put back.
@@ -1965,7 +1967,9 @@ fn put_right_a_delete(
         taken_back,
         ..
     } = sorted;
-    gone.extend(photos_back_from_the_trash(&taken_back, time));
+    let (went, may_be_back) = photos_back_from_the_trash(&taken_back, time);
+    gone.extend(went);
+    untold.extend(may_be_back);
     // The files that went stay in the log while the collection cannot be written, so that a
     // later start takes them out of it.
     if forget_in_the_collection_shown(r.collection.as_deref(), &gone).is_err() {
@@ -2269,15 +2273,18 @@ pub(crate) fn may_be_hidden(
 /// the sidecar, which stayed at its name. The Move to Trash takes it back so when no kill comes
 /// between (`delete_steps::take_back_from_the_trash`). Only what went by the log's last write at
 /// `time` comes back. Returns the photos that did not come back, which went: their marks are
-/// forgotten, as the trash could not be read or no longer holds them, which is told.
+/// forgotten, as the trash could not be read or no longer holds them, which is told. Returns
+/// apart from them the photos whose rename out of the trash failed and may have been done
+/// (`trash::Restored::may_be_back`), which may be at either name, so that the log keeps them
+/// for the next start, which looks again.
 fn photos_back_from_the_trash(
     taken_back: &[(PathBuf, PathBuf)],
     time: Option<std::time::SystemTime>,
-) -> Vec<PathBuf> {
+) -> (Vec<PathBuf>, Vec<PathBuf>) {
     let photos: Vec<PathBuf> = taken_back.iter().map(|(photo, _)| photo.clone()).collect();
     // The decision takes back none without the log's time.
     let Some(since) = time.filter(|_| !photos.is_empty()) else {
-        return photos;
+        return (photos, Vec::new());
     };
     let _locks = crate::metadata::xmp::lock_sidecars(&photos);
     let trash_move = crate::files::trash::TrashMove {
@@ -2290,11 +2297,19 @@ fn photos_back_from_the_trash(
         collection: None,
     };
     let trash_dirs = crate::files::trash::trash_dirs;
-    let (back, error) = crate::files::trash::restore_until(&trash_move, trash_dirs, since);
-    if let Some(error) = error {
+    let restored = crate::files::trash::restore_until(&trash_move, trash_dirs, since);
+    if let Some(error) = restored.error {
         crate::files::file_io::save_failed(error);
     }
-    photos.into_iter().filter(|p| !back.contains(p)).collect()
+    let may_be_back: Vec<PathBuf> = (restored.may_be_back.into_iter())
+        .map(|(photo, _)| photo)
+        .collect();
+    let not_gone: HashSet<&PathBuf> = restored.back.iter().chain(&may_be_back).collect();
+    let gone = (photos.iter())
+        .filter(|p| !not_gone.contains(p))
+        .cloned()
+        .collect();
+    (gone, may_be_back)
 }
 
 /// Takes back from the trash the sidecars of the files `stayed`, which a delete's log names and
@@ -2335,7 +2350,7 @@ fn sidecars_back_from_the_trash(stayed: &[PathBuf], since: std::time::SystemTime
         collection: None,
     };
     let restored = crate::files::trash::restore_until(&trash_move, trash_dirs, since);
-    if let (_, Some(error)) = restored {
+    if let Some(error) = restored.error {
         crate::files::file_io::save_failed(error);
     }
 }
@@ -6196,7 +6211,8 @@ mod tests {
                 log.note(step);
             }
         };
-        let (back, _) = crate::files::trash::restore_noting(&trash_move, dirs, &mut note);
+        let crate::files::trash::Restored { back, .. } =
+            crate::files::trash::restore_noting(&trash_move, dirs, &mut note);
         assert_eq!(back, vec![a.clone(), f.clone()]);
         // A log whose file's name holds another file than the one in the trash gives no marks.
         let written = |size| super::Record::Written {
@@ -6302,7 +6318,8 @@ mod tests {
         share.loses_answers_from(&in_trash, libc::EIO);
         share.fails_after_step(&in_trash, &[&b], libc::EIO);
         let mut note = |step: crate::files::trash::Restoring| log.note(step);
-        let (back, error) = crate::files::trash::restore_noting(&trash_move, dirs, &mut note);
+        let crate::files::trash::Restored { back, error, .. } =
+            crate::files::trash::restore_noting(&trash_move, dirs, &mut note);
         drop(share);
         assert!(back == [a.clone()] && error.is_some());
         super::remove_once_written(log.into_log(&back));
@@ -6425,6 +6442,55 @@ mod tests {
         std::fs::remove_dir_all(dir).unwrap();
     }
 
+    /// Risk: a start that takes a photo back out of the trash beside its sidecar, on a share
+    /// that did the rename and lost its answer, forgets the photo's marks and removes the log.
+    #[test]
+    fn a_photo_that_may_be_back_from_the_trash_keeps_its_marks_and_the_log() {
+        let pid = std::process::id();
+        let dir = std::env::temp_dir().join(format!("glimt-test-start-may-be-back-{pid}"));
+        let _ = std::fs::remove_dir_all(&dir);
+        let (x, logs) = (dir.join("x"), dir.join("jobs"));
+        std::fs::create_dir_all(&x).unwrap();
+        let name = format!("may-be-back-{pid}.jpg");
+        let a = x.join(&name);
+        std::fs::write(&a, "a").unwrap();
+        std::fs::write(crate::metadata::xmp::sidecar(&a), "own").unwrap();
+        let mut log = super::start_delete_log(&logs, "trash", None).unwrap();
+        log.note(std::slice::from_ref(&a));
+        drop(log);
+        // The kill came after the photo went to the trash, whose own sidecar it refused.
+        let home = crate::files::config::host_xdg_dir("XDG_DATA_HOME", ".local/share", "Trash");
+        let home = home.unwrap();
+        let (in_trash, info) = (
+            home.join("files").join(&name),
+            home.join("info").join(format!("{name}.trashinfo")),
+        );
+        std::fs::create_dir_all(home.join("files")).unwrap();
+        std::fs::create_dir_all(home.join("info")).unwrap();
+        std::fs::rename(&a, &in_trash).unwrap();
+        let secs = (std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH))
+            .unwrap()
+            .as_secs() as i64;
+        let date = crate::support::format::local_time(secs).replacen(' ', "T", 1);
+        let text = format!("[Trash Info]\nPath={}\nDeletionDate={date}\n", a.display());
+        std::fs::write(&info, text).unwrap();
+        // The share over the photo's name in the trash alone, as no other test looks there.
+        let share = crate::support::test_support::SimulatedShare::over(&in_trash);
+        share.loses_answers_from(&in_trash, libc::EIO);
+        share.fails_after_step(&in_trash, &[&in_trash], libc::EIO);
+        let found = super::delete_jobs_cut_short(&logs);
+        drop(share);
+        assert!(found[0].1.is_empty(), "marks forgotten: {:?}", found[0].1);
+        assert_eq!(let_go(found), 1);
+        // The next start finds the photo back at its name, as the log knows it.
+        let found = super::delete_jobs_cut_short(&logs);
+        assert!(found[0].1.is_empty(), "marks forgotten: {:?}", found[0].1);
+        assert_eq!(let_go(found), 1);
+        assert!(super::delete_jobs_cut_short(&logs).is_empty());
+        let _ = std::fs::remove_file(info);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
     /// An Undo from the trash whose rename a share did and lost the answer of, with the look at
     /// the file's own name failing too, keeps its log, and the next start gives the file its
     /// marks back. Before, the log went with the report, and the marks were held only in the
@@ -6464,7 +6530,8 @@ mod tests {
         share.loses_answers_from(&in_trash, libc::EIO);
         share.fails_after_step(&in_trash, &[&a], libc::EIO);
         let mut note = |step: crate::files::trash::Restoring| log.note(step);
-        let (back, error) = crate::files::trash::restore_noting(&trash_move, dirs, &mut note);
+        let crate::files::trash::Restored { back, error, .. } =
+            crate::files::trash::restore_noting(&trash_move, dirs, &mut note);
         drop(share);
         assert!(back.is_empty() && error.is_some());
         super::remove_once_written(log.into_log(&back));
@@ -6514,7 +6581,8 @@ mod tests {
             collection: None,
         };
         let dirs = |_: &std::path::Path| vec![(trash.clone(), "/".into(), None)];
-        let (back, error) = crate::files::trash::restore_noting(&trash_move, dirs, &mut |_| {});
+        let crate::files::trash::Restored { back, error, .. } =
+            crate::files::trash::restore_noting(&trash_move, dirs, &mut |_| {});
         assert_eq!((back, error), (vec![a], None));
         assert!(crate::files::file_io::is_surely_gone(&info));
         std::fs::remove_dir_all(dir).unwrap();

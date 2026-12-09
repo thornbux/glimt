@@ -244,7 +244,8 @@ fn delete_chunk(
         .map(|(p, e)| (p.clone(), StepFailed::judged(e.may_have_been_done())))
         .collect();
     let judged = delete_plan::after_the_trash(sidecars_of_file, &answers);
-    if let Some(log) = log.filter(|_| judged.keeps_the_log()) {
+    let mut log = log;
+    if let Some(log) = log.as_deref_mut().filter(|_| judged.keeps_the_log()) {
         log.keep_for_the_next_start();
     }
     let (judged_went, sidecars_back, stayed) = judged.into_parts();
@@ -253,7 +254,7 @@ fn delete_chunk(
     let mut back = HashSet::new();
     if let Some(e) = crate::files::trash::told_failure(&failed) {
         take_back_sidecars(sidecars_back, since, errors);
-        back = take_back_from_the_trash(&judged_went, since, errors);
+        back = take_back_from_the_trash(&judged_went, (since, log), errors);
         errors.push(e);
     }
     for p in stayed.iter().chain(&back) {
@@ -327,7 +328,7 @@ fn take_back_sidecars(
         marks: Default::default(),
         collection: None,
     };
-    if let (_, Some(error)) = restore(&trash_move, trash_dirs) {
+    if let Some(error) = restore(&trash_move, trash_dirs).error {
         errors.push(error);
     }
 }
@@ -646,12 +647,15 @@ pub(super) fn trash_folder(
 /// Otherwise the sidecar would wait at the old name for the next file of that name. The move to
 /// the trash began at `since`. A sidecar whose move may have been done is looked for in the trash
 /// and not counted in the way at its name, as for an Undo (`sidecars_for_the_undo`), so that it
-/// comes back to its photo wherever it is. Returns the files taken back, each told in `errors`.
-/// A file that cannot come back stays in the trash, and its Undo puts it back beside the sidecar
-/// left.
+/// comes back to its photo wherever it is. Returns the files taken back, each told in `errors`,
+/// and the files whose rename out of the trash failed and may have been done
+/// (`trash::Restored::may_be_back`), which may be at either name: they stay too, and the
+/// delete's `log` stays for the next start, which looks again, as for a photo that may have
+/// gone. A file that cannot come back stays in the trash, and its Undo puts it back beside the
+/// sidecar left.
 fn take_back_from_the_trash(
     went: &[WentToTheTrash],
-    since: std::time::SystemTime,
+    (since, log): (std::time::SystemTime, Option<&mut journal::DeleteLog>),
     errors: &mut Vec<ShownText>,
 ) -> HashSet<PathBuf> {
     let mut trash_move = TrashMove {
@@ -678,8 +682,8 @@ fn take_back_from_the_trash(
     if trash_move.files.is_empty() {
         return HashSet::new();
     }
-    let (back, error) = restore(&trash_move, trash_dirs);
-    let back: HashSet<PathBuf> = back.into_iter().collect();
+    let restored = restore(&trash_move, trash_dirs);
+    let mut back: HashSet<PathBuf> = restored.back.into_iter().collect();
     for (file, side) in first_left.iter().filter(|(file, _)| back.contains(file)) {
         errors.push(tf!(
             "{side} could not go to the trash, so {file} stays where it was, with its sidecar",
@@ -687,6 +691,10 @@ fn take_back_from_the_trash(
             file = escaped_name(file)
         ));
     }
-    errors.extend(error);
+    errors.extend(restored.error);
+    if let Some(log) = log.filter(|_| !restored.may_be_back.is_empty()) {
+        log.keep_for_the_next_start();
+    }
+    back.extend(restored.may_be_back.into_iter().map(|(photo, _)| photo));
     back
 }

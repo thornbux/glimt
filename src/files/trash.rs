@@ -72,6 +72,31 @@ pub(crate) struct SidecarComing {
     pub(crate) fingerprint: Option<FileFingerprint>,
 }
 
+/// What a put back from the trash did (`restore`).
+#[derive(Debug)]
+pub(crate) struct Restored {
+    /// The files and folders put back, without their sidecars.
+    pub(crate) back: Vec<PathBuf>,
+    /// The files and folders whose rename out of the trash, or back into it, failed in a way
+    /// that may have been done, on a share that lost its answer. Each may be at its own name or
+    /// in the trash, so it is neither back nor surely still in the trash. Each comes with the
+    /// fingerprint it had in the trash, or `None` where that look failed. An Undo again tells
+    /// such a file as out by it (`TrashMove::out_without_answer`).
+    pub(crate) may_be_back: Vec<(PathBuf, Option<FileFingerprint>)>,
+    /// The first failure, to tell.
+    pub(crate) error: Option<ShownText>,
+}
+
+impl Restored {
+    /// Returns the files of `may_be_back` whose fingerprint in the trash is known, each with it,
+    /// for an Undo again to tell them out by (`TrashMove::out_without_answer`). A file whose look
+    /// at its fingerprint failed is left out, so an Undo again finds its name taken.
+    pub(crate) fn out_without_answer(&self) -> impl Iterator<Item = (PathBuf, FileFingerprint)> {
+        (self.may_be_back.iter())
+            .filter_map(|(path, fingerprint)| Some((path.clone(), (*fingerprint)?)))
+    }
+}
+
 pub(crate) struct TrashMove {
     pub(crate) files: Vec<PathBuf>,
     /// The sidecars that went to the trash, each after the file it went with, as the delete
@@ -157,22 +182,24 @@ pub(crate) fn take_forgotten_marks(
 /// trash --restore` needs gvfs, which KDE and containers often lack. Never over a file that has
 /// taken the name since. A file that cannot come back stays in the trash with its sidecar, and
 /// holds none of the others back.
-/// Returns the files put back, and the first error.
+/// Returns the files put back, those that may be back, and the first error.
 pub(crate) fn restore(
     trash_move: &TrashMove,
     dirs_of: impl Fn(&Path) -> Vec<(PathBuf, PathBuf, Option<std::fs::File>)>,
-) -> (Vec<PathBuf>, Option<ShownText>) {
+) -> Restored {
     restore_noting(trash_move, dirs_of, &mut |_: Restoring| {})
 }
 
-/// Puts back what `trash_move` moved to the trash, as `restore` does, and calls `on_back` with
-/// each file or folder just before it comes back, with its fingerprint, and as soon as it is
-/// back with its sidecars, so that an Undo's log can write both down then.
+/// Puts back what `trash_move` moved to the trash, as `restore` does. It calls `on_back` once
+/// with every file's fingerprint and sidecar before the first comes back (`Restoring::Ahead`),
+/// with each file or folder just before it comes back, and as soon as it is back with its
+/// sidecars, so that an Undo's log can write each down then. A rename that failed is told to
+/// `on_back` too, and when it may have been done, its file is among the `may_be_back` returned.
 pub(crate) fn restore_noting(
     trash_move: &TrashMove,
     dirs_of: impl Fn(&Path) -> Vec<(PathBuf, PathBuf, Option<std::fs::File>)>,
     on_back: &mut dyn FnMut(Restoring),
-) -> (Vec<PathBuf>, Option<ShownText>) {
+) -> Restored {
     restore_between(trash_move, dirs_of, std::time::SystemTime::now(), on_back)
 }
 
@@ -184,7 +211,7 @@ pub(crate) fn restore_until(
     trash_move: &TrashMove,
     dirs_of: impl Fn(&Path) -> Vec<(PathBuf, PathBuf, Option<std::fs::File>)>,
     latest: std::time::SystemTime,
-) -> (Vec<PathBuf>, Option<ShownText>) {
+) -> Restored {
     restore_between(trash_move, dirs_of, latest, &mut |_: Restoring| {})
 }
 
@@ -241,7 +268,7 @@ fn restore_between(
     dirs_of: impl Fn(&Path) -> Vec<(PathBuf, PathBuf, Option<std::fs::File>)>,
     latest: std::time::SystemTime,
     on_back: &mut dyn FnMut(Restoring),
-) -> (Vec<PathBuf>, Option<ShownText>) {
+) -> Restored {
     // Each trash folder is read, and its files put back, through the folder that `dirs_of`
     // opened and checked, which stays open until the end.
     type Read = (Option<std::fs::File>, HashMap<PathBuf, TrashEntry>);
@@ -353,8 +380,7 @@ fn restore_between(
     }
     let rest = alone.into_iter().filter_map(|s| find(s));
     steps.extend(rest.map(|s| (s, false, Vec::new())));
-    let back = put_back(steps, &came_out, &mut error, on_back);
-    (back, error)
+    put_back(steps, &came_out, error, on_back)
 }
 
 /// Returns the `sidecars` that a move to the trash took along, each given to the one of `files`
@@ -410,19 +436,28 @@ fn tell_ahead(
     ahead
 }
 
-/// Puts the files of `steps` back from the trash, each with its sidecars right after it, and
-/// tells the first failure in `error`. A file that cannot come back stays in the trash with its
-/// sidecars, and the next files still come back. So does a file one of whose sidecars cannot
-/// come back: it goes back into the trash with the sidecars that came, to be undone again,
-/// because the next file of its name would else pick up the sidecar left in the trash. A sidecar
+/// Puts the files of `steps` back from the trash, each with its sidecars right after it. A file
+/// that cannot come back stays in the trash with its sidecars, and the next files still come
+/// back. So does a file one of whose sidecars cannot come back: it goes back into the trash with
+/// the sidecars that came, to be undone again, because the next file of its name would else pick
+/// up the sidecar left in the trash. A sidecar
 /// whose rename failed but may have been done is settled by its two names
-/// (`sidecar_back_after_all`). Returns the files put back, without the sidecars.
+/// (`sidecar_back_after_all`). Returns the files put back, without the sidecars, the files whose
+/// rename out of the trash or back into it failed and may have been done, and the first error,
+/// which is `error` when that came before.
 fn put_back(
     steps: Vec<(TrashEntry, bool, Vec<TrashEntry>)>,
     came_out: &HashSet<PathBuf>,
-    error: &mut Option<ShownText>,
-    on_back: &mut dyn FnMut(Restoring),
-) -> Vec<PathBuf> {
+    mut error: Option<ShownText>,
+    tell: &mut dyn FnMut(Restoring),
+) -> Restored {
+    let error = &mut error;
+    // Each failed step is judged here, by one rule for every caller, before the caller is told.
+    let (mut coming, mut may_be_back) = (None, Vec::new());
+    let on_back = &mut |step: Restoring| {
+        note_may_be_back(&step, &mut coming, &mut may_be_back);
+        tell(step);
+    };
     let rename = |t: &TrashEntry, on_back: &mut dyn FnMut(Restoring)| {
         rename_never_over(Checked::in_the_trash(InTheTrash(&t.file)), &t.from).map_err(|e| {
             let e = std::io::Error::from(e);
@@ -513,13 +548,27 @@ fn put_back(
         }
         renamed.extend(out);
     }
-    // The names put back are on disk before their .trashinfo files go, with one sync for each
-    // folder. Otherwise a power cut could leave a file in the trash's files folder with no
-    // .trashinfo, where no trash view lists it and Undo cannot find it. A folder the disk did
-    // not take keeps its files' .trashinfo, which is harmless beside a file that came back.
+    remove_trashinfo_once_synced(&renamed, &pending.into_syncs(), error);
+    Restored {
+        back,
+        may_be_back,
+        error: error.take(),
+    }
+}
+
+/// Removes the .trashinfo of each of the names `renamed` put back once its folder is synced, and
+/// tells the first failure in `error`. The names put back are on disk before their .trashinfo
+/// files go, with one sync for each folder of `syncs`. Otherwise a power cut could leave a file
+/// in the trash's files folder with no .trashinfo, where no trash view lists it and Undo cannot
+/// find it. A folder the disk did not take keeps its files' .trashinfo, which is harmless beside
+/// a file that came back.
+fn remove_trashinfo_once_synced(
+    renamed: &[TrashEntry],
+    syncs: &crate::files::file_io::FolderSyncs,
+    error: &mut Option<ShownText>,
+) {
     let mut synced: HashMap<&Path, bool> = HashMap::new();
-    let syncs = pending.into_syncs();
-    for t in &renamed {
+    for t in renamed {
         let folder = t.from.parent().unwrap_or(Path::new("."));
         let is_on_disk = *synced.entry(folder).or_insert_with(|| {
             let result = syncs.sync_folder_of(&t.from);
@@ -535,7 +584,6 @@ fn put_back(
             let _ = crate::files::file_io::remove_checked(trashinfo);
         }
     }
-    back
 }
 
 /// Takes the sidecar `sidecar` back out of the trash from its file there, `in_trash`, as an Undo
@@ -546,7 +594,6 @@ fn put_back(
 pub(crate) fn sidecar_back_from(sidecar: &Path, in_trash: &Path) -> Option<ShownText> {
     use crate::files::file_io::{named_without_descriptor, path_through};
     let real = crate::model::listing::real_path(sidecar);
-    let mut error = None;
     // Each trash folder is read through what `trash_dirs` opened and checked, which stays open
     // until its file is back.
     for (dir, top, opened) in trash_dirs(sidecar) {
@@ -558,8 +605,7 @@ pub(crate) fn sidecar_back_from(sidecar: &Path, in_trash: &Path) -> Option<Shown
         if let Some(t) = found {
             let from = sidecar.to_path_buf();
             let step = (TrashEntry { from, ..t }, false, Vec::new());
-            put_back(vec![step], &HashSet::new(), &mut error, &mut |_| {});
-            return error;
+            return put_back(vec![step], &HashSet::new(), None, &mut |_| {}).error;
         }
     }
     Some(tf!(
@@ -601,15 +647,15 @@ fn sidecar_back_after_all(
     }
 }
 
-/// Notes in `out_without_answer` the file of `step` whose rename out of the trash, or back into
-/// it, failed in a way that may have been done, by the fingerprint it had in the trash, which
+/// Notes in `may_be_back` the file of `step` whose rename out of the trash, or back into it,
+/// failed in a way that may have been done, with the fingerprint it had in the trash, which
 /// `coming` holds from the file's `Restoring::Coming`. Undo again then counts the file as out
 /// when its own name holds that file and the trash's name is gone. Before, only a rename out was
 /// noted, and a file whose rename back in lost its answer failed every later Undo (#281).
-pub(crate) fn note_out_without_answer(
+fn note_may_be_back(
     step: &Restoring,
     coming: &mut Option<(PathBuf, Option<FileFingerprint>)>,
-    out_without_answer: &mut HashMap<PathBuf, FileFingerprint>,
+    may_be_back: &mut Vec<(PathBuf, Option<FileFingerprint>)>,
 ) {
     match step {
         Restoring::Coming(from, fingerprint) => *coming = Some((from.to_path_buf(), *fingerprint)),
@@ -619,8 +665,8 @@ pub(crate) fn note_out_without_answer(
             // The file's own name is the new name of a rename out, and the old name of a
             // rename back in.
             let is_the_file = |at: &PathBuf| at == step_to || at == step_from;
-            if let Some((at, Some(fingerprint))) = coming.take().filter(|(at, _)| is_the_file(at)) {
-                out_without_answer.insert(at, fingerprint);
+            if let Some(file) = coming.take().filter(|(at, _)| is_the_file(at)) {
+                may_be_back.push(file);
             }
         }
         _ => {}
@@ -1350,7 +1396,7 @@ mod tests {
             marks: Default::default(),
             collection: None,
         };
-        let (back, error) = super::restore(&trash_move, super::trash_dirs);
+        let super::Restored { back, error, .. } = super::restore(&trash_move, super::trash_dirs);
         assert_eq!((back, error), (vec![file], None));
         std::fs::remove_dir_all(dir).unwrap();
         // The trash folders stay when another test or program has put something there.
@@ -1407,7 +1453,7 @@ mod tests {
             marks: Default::default(),
             collection: None,
         };
-        let (back, error) = super::restore(&trash_move, super::trash_dirs);
+        let super::Restored { back, error, .. } = super::restore(&trash_move, super::trash_dirs);
         assert_eq!((back, error), (vec![file], None));
         std::fs::remove_file(link).unwrap();
         std::fs::remove_dir_all(real).unwrap();
@@ -1536,7 +1582,7 @@ mod tests {
             marks: Default::default(),
             collection: None,
         };
-        let (back, error) = super::restore(&trash_move, dirs);
+        let super::Restored { back, error, .. } = super::restore(&trash_move, dirs);
         assert_eq!((back, error), (vec![file.clone()], None));
         assert_eq!(std::fs::read_to_string(&file).unwrap(), "own");
         std::fs::remove_file(&trash).unwrap();
@@ -1892,19 +1938,20 @@ mod tests {
             collection: None,
         };
         // IMG_0001.jpg went alone: January's sidecar of its name stays in the trash.
-        let (back, error) = super::restore(&trash_move(&["IMG_0001.jpg"], &[]), dirs);
+        let super::Restored { back, error, .. } =
+            super::restore(&trash_move(&["IMG_0001.jpg"], &[]), dirs);
         assert_eq!((back, error), (vec![photos.join("IMG_0001.jpg")], None));
         assert!(!photos.join("IMG_0001.jpg.xmp").exists());
         // Even when asked for: it is older than the move.
         let old = super::restore(&trash_move(&["IMG_0001.jpg.xmp"], &[]), dirs);
-        assert!(old.0.is_empty() && old.1.is_some());
+        assert!(old.back.is_empty() && old.error.is_some());
         // IMG_0002.jpg went with its sidecar, and both come back; never over a file there.
         std::fs::write(photos.join("IMG_0002.jpg"), "new").unwrap();
         let taken = super::restore(&trash_move(&["IMG_0002.jpg"], &["IMG_0002.jpg.xmp"]), dirs);
-        assert!(taken.0.is_empty() && taken.1.is_some());
+        assert!(taken.back.is_empty() && taken.error.is_some());
         std::fs::remove_file(photos.join("IMG_0002.jpg")).unwrap();
         crate::files::file_io::FOLDERS_SYNCED.take();
-        let (back, error) =
+        let super::Restored { back, error, .. } =
             super::restore(&trash_move(&["IMG_0002.jpg"], &["IMG_0002.jpg.xmp"]), dirs);
         // The names put back are on disk before their .trashinfo files go, with one sync for
         // the folder of both.
@@ -1938,7 +1985,8 @@ mod tests {
                 (stick.clone(), root, None),
             ]
         };
-        let (back, error) = super::restore(&trash_move(&["IMG_0003.jpg"], &[]), both);
+        let super::Restored { back, error, .. } =
+            super::restore(&trash_move(&["IMG_0003.jpg"], &[]), both);
         assert_eq!((back, error), (vec![photos.join("IMG_0003.jpg")], None));
         let got = std::fs::read_to_string(photos.join("IMG_0003.jpg")).unwrap();
         assert_eq!(got, "IMG_0003.jpg");
@@ -1952,7 +2000,8 @@ mod tests {
         let img4 = photos.join("IMG_0004.jpg").display().to_string();
         at("IMG_0004.jpg", &img4, &next_year, "planted");
         at("IMG_0004.2.jpg", &img4, &today, "mine");
-        let (back, error) = super::restore(&trash_move(&["IMG_0004.jpg"], &[]), both);
+        let super::Restored { back, error, .. } =
+            super::restore(&trash_move(&["IMG_0004.jpg"], &[]), both);
         assert_eq!((back, error), (vec![photos.join("IMG_0004.jpg")], None));
         let got = std::fs::read_to_string(photos.join("IMG_0004.jpg")).unwrap();
         assert_eq!(got, "mine");
@@ -1961,7 +2010,8 @@ mod tests {
         let img5 = photos.join("IMG_0005.jpg").display().to_string();
         at("IMG_0005.jpg", &img5, &soon, "planted");
         at("IMG_0005.2.jpg", &img5, &today, "mine");
-        let (back, error) = super::restore(&trash_move(&["IMG_0005.jpg"], &[]), both);
+        let super::Restored { back, error, .. } =
+            super::restore(&trash_move(&["IMG_0005.jpg"], &[]), both);
         assert_eq!((back, error), (vec![photos.join("IMG_0005.jpg")], None));
         let got = std::fs::read_to_string(photos.join("IMG_0005.jpg")).unwrap();
         assert_eq!(got, "mine");
@@ -1976,18 +2026,18 @@ mod tests {
             since: now,
             ..trash_move(&["IMG_0006.jpg"], &[])
         };
-        let (back, error) = super::restore(&thrown6, both);
+        let super::Restored { back, error, .. } = super::restore(&thrown6, both);
         assert_eq!((back, error), (vec![photos.join("IMG_0006.jpg")], None));
         let got = std::fs::read_to_string(photos.join("IMG_0006.jpg")).unwrap();
         assert_eq!(got, "mine");
         std::fs::remove_file(photos.join("IMG_0006.jpg")).unwrap();
         // One file emptied from the trash meanwhile: the others still come back.
         trashed("IMG_0007.jpg", "IMG_0007.jpg", now);
-        let (back, error) =
+        let super::Restored { back, error, .. } =
             super::restore(&trash_move(&["IMG_0099.jpg", "IMG_0007.jpg"], &[]), dirs);
         assert_eq!(back, [photos.join("IMG_0007.jpg")]);
         assert!(error.is_some_and(|e| e.contains("IMG_0099.jpg")));
-        let (back, error) = super::restore(&thrown6, both);
+        let super::Restored { back, error, .. } = super::restore(&thrown6, both);
         assert_eq!((back, error), (vec![photos.join("IMG_0006.jpg")], None));
         let got = std::fs::read_to_string(photos.join("IMG_0006.jpg")).unwrap();
         assert_eq!(got, "other");
@@ -1996,13 +2046,13 @@ mod tests {
         trashed("IMG_0008.jpg", "IMG_0008.jpg", now);
         std::fs::write(photos.join("IMG_0008.jpg.xmp"), "own").unwrap();
         let alone = super::restore(&trash_move(&["IMG_0008.jpg"], &[]), dirs);
-        assert!(alone.0.is_empty() && alone.1.is_some());
+        assert!(alone.back.is_empty() && alone.error.is_some());
         let own = super::TrashMove {
             out_without_answer: Default::default(),
             sidecars_left: vec![photos.join("IMG_0008.jpg.xmp")],
             ..trash_move(&["IMG_0008.jpg"], &[])
         };
-        let (back, error) = super::restore(&own, dirs);
+        let super::Restored { back, error, .. } = super::restore(&own, dirs);
         assert_eq!((back, error), (vec![photos.join("IMG_0008.jpg")], None));
         std::fs::remove_dir_all(dir).unwrap();
     }
@@ -2043,7 +2093,7 @@ mod tests {
             collection: None,
         };
         let dirs = |_: &std::path::Path| vec![(trash.clone(), "/".into(), None)];
-        let (back, error) = super::restore(&trash_move, dirs);
+        let super::Restored { back, error, .. } = super::restore(&trash_move, dirs);
         assert_eq!(back, [x.join("a.jpg")]);
         assert!(error.is_some());
         assert!(x.join("a.jpg.xmp").exists());
@@ -2099,7 +2149,7 @@ mod tests {
             looked_up.set(looked_up.get() + 1);
             vec![(trash.clone(), "/".into(), None)]
         };
-        let (back, error) = super::restore(&trash_move, dirs);
+        let super::Restored { back, error, .. } = super::restore(&trash_move, dirs);
         assert_eq!(back.len(), 3, "{error:?}");
         assert_eq!(std::fs::read_dir(&x).unwrap().count(), 6);
         // Once for the folder as named, and once for its real path when that is another.
@@ -2144,7 +2194,7 @@ mod tests {
         let share = crate::support::test_support::SimulatedShare::over(&dir);
         share.cannot_rename_in_one_step();
         share.unlink_fails(&trash.join("files/a.jpg.xmp"), libc::EPERM);
-        let (back, error) = super::restore(&trash_move, dirs);
+        let super::Restored { back, error, .. } = super::restore(&trash_move, dirs);
         drop(share);
         assert!(back.is_empty(), "{error:?}");
         assert!(error.unwrap().contains("stays in the trash"));
@@ -2194,22 +2244,22 @@ mod tests {
         share.cannot_rename_in_one_step();
         share.unlink_fails(&x.join("a.jpg"), libc::EIO);
         let mut failed = Vec::new();
-        let (mut coming, mut out_without_answer) = (None, Default::default());
         let mut on_back = |step: super::Restoring| {
-            super::note_out_without_answer(&step, &mut coming, &mut out_without_answer);
             if let super::Restoring::Failed(from, _, _) = step {
                 failed.push(from.to_path_buf());
             }
         };
-        let (back, error) = super::restore_noting(&trash_move, dirs, &mut on_back);
+        let restored = super::restore_noting(&trash_move, dirs, &mut on_back);
         drop(share);
-        assert!(back.is_empty(), "{error:?}");
-        assert!(error.is_some());
+        assert!(restored.back.is_empty(), "{:?}", restored.error);
+        assert!(restored.error.is_some());
         assert_eq!(failed, [x.join("a.jpg")]);
         assert!(trash.join("info/a.jpg.trashinfo").exists());
         // The file is remembered as out without an answer, so that a later Undo, once the
         // share shows it out alone, counts it as back (#281). Before, it was not, and every
         // later Undo failed, as its own name was taken by the file.
+        let out_without_answer: std::collections::HashMap<_, _> =
+            restored.out_without_answer().collect();
         assert_eq!(
             out_without_answer.keys().collect::<Vec<_>>(),
             [&x.join("a.jpg")]
@@ -2220,7 +2270,7 @@ mod tests {
             out_without_answer,
             ..trash_move
         };
-        let (back, error) = super::restore_noting(&again, dirs, &mut |_| {});
+        let super::Restored { back, error, .. } = super::restore_noting(&again, dirs, &mut |_| {});
         assert_eq!(back, [x.join("a.jpg")], "{error:?}");
         std::fs::remove_dir_all(dir).unwrap();
     }
@@ -2266,7 +2316,7 @@ mod tests {
         let share = crate::support::test_support::SimulatedShare::over(&dir);
         share.cannot_rename_in_one_step();
         share.unlink_fails(&trash.join("files/a.jpg.xmp"), libc::EIO);
-        let (back, error) = super::restore(&trash_move, dirs);
+        let super::Restored { back, error, .. } = super::restore(&trash_move, dirs);
         drop(share);
         assert_eq!(back, [x.join("a.jpg")], "{error:?}");
         assert!(error.is_none(), "{error:?}");
@@ -2314,7 +2364,7 @@ mod tests {
             collection: None,
         };
         let dirs = |_: &std::path::Path| vec![(trash.clone(), "/".into(), None)];
-        let (back, error) = super::restore(&trash_move, dirs);
+        let super::Restored { back, error, .. } = super::restore(&trash_move, dirs);
         assert_eq!(back, [x.join("a.jpg")]);
         assert!(error.is_some());
         assert!(x.join("a.jpg.xmp").exists() && !x.join("b.jpg.xmp").exists());
@@ -2354,7 +2404,7 @@ mod tests {
             collection: None,
         };
         let dirs = |_: &std::path::Path| vec![(trash.clone(), "/".into(), None)];
-        let (back, error) = super::restore(&trash_move, dirs);
+        let super::Restored { back, error, .. } = super::restore(&trash_move, dirs);
         assert!(back.is_empty() && error.is_some());
         assert!(!x.join("a.jpg").exists());
         assert!(trash.join("files/a.jpg").exists() && trash.join("files/a.jpg.xmp").exists());
@@ -2403,7 +2453,7 @@ mod tests {
             marks: Default::default(),
             collection: None,
         };
-        let (back, error) = super::restore(&trash_move, dirs);
+        let super::Restored { back, error, .. } = super::restore(&trash_move, dirs);
         assert_eq!((back, error), (vec![file], None));
         assert!(disk.join("photos/a.jpg").exists() && disk.join("photos/a.jpg.xmp").exists());
         std::fs::remove_dir_all(dir).unwrap();
