@@ -3466,6 +3466,10 @@ msgstr "{file} er ikke lenger filen som ble kopiert ({e}), og kopien {to} kunne 
 msgid "their folder cannot be looked at now"
 msgstr "mappen deres kan ikke leses nå"
 
+#: src/ui/dialogs.rs
+msgid "Could not leave the names as they are: {e}. They are asked about again."
+msgstr "Kunne ikke la navnene være som de er: {e}. Det spørres om dem igjen."
+
 #: src/ui/actions.rs
 msgid "Check for Updates…"
 msgstr "Se etter oppdateringer …"

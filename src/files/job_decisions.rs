@@ -1035,6 +1035,31 @@ pub(crate) fn folders_can_be_told(moves: &[(PathBuf, PathBuf)], obs: &Observatio
     Ok(())
 }
 
+/// Returns whether the marks and collection entries of the file first named `first` follow it to
+/// `now`, the name that a plan's count gives it, when its names are left as they are, by the
+/// looks in `obs`. They follow where a file is at `now`, and also where the look at `now` failed,
+/// as the file was there before, which is told (`journal::followed_when_left`). They do not
+/// follow where nothing is at `now`, or where the file is back at `first` with the size and time
+/// it had when the plan was made, `known`, as a repair that stopped half way may have put it
+/// back. Returns why not when the look at `first` failed, so that the plan stays for a later
+/// start.
+pub(crate) fn is_followed(
+    obs: &Observations,
+    (first, now): (&Path, &Path),
+    known: Option<FileFingerprint>,
+) -> Decided<bool> {
+    let is_back_at_first = match (obs.name(now), known) {
+        (Seen::There(_), _) => return Ok(true),
+        (_, None) => false,
+        (_, Some(known)) => match obs.name(first) {
+            Seen::There(seen) => (seen.1, seen.2) == (known.1, known.2),
+            Seen::Gone => false,
+            Seen::CannotTell => return Err(Why::LookFailed),
+        },
+    };
+    Ok(!is_back_at_first && obs.name(now) != Seen::Gone)
+}
+
 /// Returns whether every rename of a plan of Rename Many, `moves`, of which its records count
 /// `done`, was done: every step is counted, and each name of the steps holds a file or is
 /// surely gone as the last step leaves it. Such a plan was ended by its job or by a start's
@@ -1727,6 +1752,81 @@ mod tests {
                 Err(_) => "cannot tell",
             };
             assert_eq!(got, expected, "{risk}");
+        }
+    }
+
+    /// Each row: what is seen at the first name /c/a.png and at the name now /c/b.png of a file
+    /// whose names were left as they are, its size and time in the plan, and whether its marks
+    /// follow it, with the risk the row covers.
+    #[test]
+    fn a_file_left_as_it_is_is_followed_by_its_looks() {
+        let (first, now) = (Path::new("/c/a.png"), Path::new("/c/b.png"));
+        let (there, other) = (Seen::There(print(4, 2)), Seen::There(print(5, 2)));
+        let rows = vec![
+            (
+                "a file at its name now is followed",
+                there,
+                there,
+                Some(print(4, 2)),
+                Ok(true),
+            ),
+            (
+                "a file back at its first name stays there",
+                there,
+                Seen::Gone,
+                Some(print(4, 2)),
+                Ok(false),
+            ),
+            (
+                "a failed look at a file back stays there",
+                there,
+                Seen::CannotTell,
+                Some(print(4, 2)),
+                Ok(false),
+            ),
+            (
+                "another file at the first name is no file back",
+                other,
+                Seen::CannotTell,
+                Some(print(4, 2)),
+                Ok(true),
+            ),
+            (
+                "nothing at the name now gets no marks",
+                Seen::Gone,
+                Seen::Gone,
+                Some(print(4, 2)),
+                Ok(false),
+            ),
+            (
+                "a failed look at the name now follows",
+                Seen::Gone,
+                Seen::CannotTell,
+                None,
+                Ok(true),
+            ),
+            (
+                "a failed look at the first name keeps the plan",
+                Seen::CannotTell,
+                Seen::Gone,
+                Some(print(4, 2)),
+                Err(Why::LookFailed),
+            ),
+            (
+                "without a size and time the first name is not asked",
+                Seen::CannotTell,
+                Seen::CannotTell,
+                None,
+                Ok(true),
+            ),
+        ];
+        for (risk, at_first, at_now, known, expected) in rows {
+            let obs = on_card((0, None, None), at(5, 3, card(None, None, true)), &[]);
+            let obs = Observations {
+                names: HashMap::from([(first.into(), at_first), (now.into(), at_now)]),
+                ..obs
+            };
+            assert_eq!(is_followed(&obs, (first, now), known), expected, "{risk}");
         }
     }
 }

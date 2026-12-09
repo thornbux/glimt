@@ -4313,6 +4313,11 @@ msgstr "{file} ei ole enää kopioitu tiedosto ({e}), eikä sen kopiota {to} voi
 msgid "their folder cannot be looked at now"
 msgstr "niiden kansiota ei voi nyt lukea"
 
+#: src/ui/dialogs.rs
+#, fuzzy
+msgid "Could not leave the names as they are: {e}. They are asked about again."
+msgstr "Nimiä ei voitu jättää ennalleen: {e}. Niistä kysytään uudelleen."
+
 #: src/ui/actions.rs
 #, fuzzy
 msgid "Check for Updates…"

@@ -4313,6 +4313,11 @@ msgstr "{file} non è più il file copiato ({e}), e la sua copia {to} non ha pot
 msgid "their folder cannot be looked at now"
 msgstr "la loro cartella non può essere letta ora"
 
+#: src/ui/dialogs.rs
+#, fuzzy
+msgid "Could not leave the names as they are: {e}. They are asked about again."
+msgstr "Impossibile lasciare i nomi come sono: {e}. Viene chiesto di nuovo."
+
 #: src/ui/actions.rs
 #, fuzzy
 msgid "Check for Updates…"

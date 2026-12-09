@@ -4325,6 +4325,11 @@ msgstr "{file} nie jest już skopiowanym plikiem ({e}), a jego kopii {to} nie ud
 msgid "their folder cannot be looked at now"
 msgstr "nie można teraz odczytać ich folderu"
 
+#: src/ui/dialogs.rs
+#, fuzzy
+msgid "Could not leave the names as they are: {e}. They are asked about again."
+msgstr "Nie można pozostawić nazw bez zmian: {e}. Pytanie zostanie zadane ponownie."
+
 #: src/ui/actions.rs
 #, fuzzy
 msgid "Check for Updates…"

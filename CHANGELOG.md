@@ -25,6 +25,16 @@ and versions follow [Semantic Versioning](https://semver.org/).
 - The start after Glimt was killed during an Undo of a Move to Trash takes a photo's sidecar
   back out of the trash beside the photo it had put back. Before, the photo was back without
   its keywords, comment and alt text, and the sidecar stayed in the trash.
+- Leaving the names of a Rename Many cut short as they are, at the window's Leave or at a start
+  after a kill, looks at the names between two looks at their folders, so a card pulled out
+  during the looks keeps the plan, as an unmounted card does. Before, its names looked gone, the
+  plan went, and the photos' marks stayed at their old names.
+- Leaving the names as they are while the card of their files is not mounted, or while the plan
+  cannot be read, asks about the renames again at once, and holds their files until the user
+  answers, as a refused Put back or Finish does. Before, the plan was asked about only at the
+  next start, and nothing held its files in between.
+- A start keeps a Rename Many plan that cannot be read as one, holds its files and names it as
+  damaged, at every start, as it keeps a log it cannot read. Before, it was kept without a word.
 
 ## [0.117.0] - 2026-12-09
 
