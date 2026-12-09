@@ -57,7 +57,7 @@ const CHILD_KILLED_AT: &str = "GLIMT_TEST_KILLED_AT";
 const CHILD_NOTES_MOMENTS: &str = "GLIMT_TEST_KILLED_NOTES_MOMENTS";
 
 /// The folder of a case where its job keeps its log or plan (`Case::logs`).
-const CASE_LOGS: &str = "logs";
+const CASE_LOGS: &str = "jobs";
 
 /// What a child process writes in the file of its mark beside its case's folder
 /// (`run_killed_at`) when its share kills it, when it was not killed after all, and when its
@@ -1581,6 +1581,20 @@ pub(crate) fn simulated_share_after_step(path: &std::path::Path, result: &std::i
     tell_step_done(path, result);
 }
 
+/// Counts a moment of the kill of the simulated share over `to` (`SimulatedShare::kills_at`),
+/// right before a rename from `from` to `to` and right after it, when no share is over `from`.
+/// A file that comes into the share's folder from outside it, as one out of the trash, changes
+/// the names there too. A share over `from` counts the rename's moments itself.
+pub(crate) fn simulated_share_arriving(from: &std::path::Path, to: &std::path::Path) {
+    let mut shares = lock_even_if_poisoned(&SHARES);
+    if shares.iter().any(|share| from.starts_with(&share.dir)) {
+        return;
+    }
+    if let Some(share) = shares.iter_mut().find(|share| to.starts_with(&share.dir)) {
+        share.count_moment(None, to);
+    }
+}
+
 /// Tells the simulated share over `path` the answer `result` of a step from that name, as
 /// `simulated_share_after_step` does, without a moment of its own.
 fn tell_step_done(path: &std::path::Path, result: &std::io::Result<()>) {
@@ -1806,8 +1820,10 @@ fn take_out_of_the_tests_trash(dir: &std::path::Path) {
         };
         if text.contains(&folder) {
             let name = info.file_stem().unwrap();
-            // Not told: the start may have taken the file back out of the trash.
-            let _ = std::fs::remove_file(trash.join("files").join(name));
+            let file = trash.join("files").join(name);
+            // Not told: the start may have taken the file back out of the trash. A folder that
+            // a Move Folder to Trash put there goes with what is in it.
+            let _ = std::fs::remove_file(&file).or_else(|_| std::fs::remove_dir_all(&file));
             std::fs::remove_file(&info).unwrap();
         }
     }

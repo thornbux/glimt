@@ -1836,7 +1836,10 @@ pub(crate) fn rename_never_over(from: Checked<'_>, to: &Path) -> Result<Renamed,
         }
         Err(e) => return Err(StepError::new(e, from, to)),
     };
-    // In a test, the simulated share over `from` answers before the disk and after it.
+    // In a test, the simulated share over `from` answers before the disk and after it, and one
+    // over `to` alone counts the moments of a file that comes into its folder.
+    #[cfg(test)]
+    crate::support::test_support::simulated_share_arriving(from, to);
     #[cfg(test)]
     let one_step = simulated_share_before(RawCall::RenameInOneStep, from)
         .and_then(|()| rename_noreplace(from, to));
@@ -1880,6 +1883,8 @@ pub(crate) fn rename_never_over(from: Checked<'_>, to: &Path) -> Result<Renamed,
     };
     #[cfg(test)]
     crate::support::test_support::simulated_share_after_step(from, &renamed);
+    #[cfg(test)]
+    crate::support::test_support::simulated_share_arriving(from, to);
     let renamed = done_after_all(renamed, from, Some((to, before)));
     #[cfg(test)]
     if renamed.is_ok() {
