@@ -211,6 +211,7 @@ pub const ALL: &[Action] = &[
     Action::AutoRotate,
     Action::Back,
     Action::BackUp,
+    Action::CheckForUpdates,
     Action::CheckImages,
     Action::CloseWindow,
     Action::Compare,
@@ -666,6 +667,7 @@ pub enum Action {
     Help,
     Shortcuts,
     KeyboardMap,
+    CheckForUpdates,
     About,
     CopyForSharing,
     /// Save the list as shown, as a plain list of images (`App::save_list`).
@@ -878,6 +880,7 @@ impl Action {
             Help => "Help Manual",
             Shortcuts => "Keyboard Shortcuts",
             KeyboardMap => "Keyboard Map",
+            CheckForUpdates => "Check for Updates…",
             About => "About Glimt",
             CopyForSharing => "Copy for Sharing…",
         }
@@ -948,7 +951,7 @@ impl Action {
             HiddenFiles => "\u{e224}",                         // eye-slash
             NewCollection => "\u{edf6}",                       // stack-plus
             OpenCollection => "\u{e466}",                      // stack
-            ImportLightroom => "\u{e20c}",                     // download-simple
+            ImportLightroom | CheckForUpdates => "\u{e20c}",   // download-simple
             RemoveFromCollection => "\u{e32c}",                // minus-circle
             MoveFirst => "\u{e066}",                           // arrow-line-up
             MoveLast => "\u{e05c}",                            // arrow-line-down
@@ -1049,9 +1052,8 @@ impl Action {
             | GridNames | InfoPanel | ExifWindow | FocusKeywords | SortManager | PanView
             | FolderTree | Refresh | Slideshow | PauseSlideshow | RandomOrder | SlideshowFaster
             | SlideshowSlower | LeaveFullScreen | NewWindow | WindowTitle | WindowName
-            | Projector | ProjectorPointer | Help | Shortcuts | KeyboardMap | About => {
-                Target::NoFile
-            }
+            | Projector | ProjectorPointer | Help | Shortcuts | KeyboardMap | About
+            | CheckForUpdates => Target::NoFile,
             #[cfg(feature = "marks")]
             SelectMark1 | SelectMark2 | SelectMark3 | SelectMark4 | SelectMark5 | SelectMark6 => {
                 Target::NoFile
@@ -1364,6 +1366,7 @@ impl crate::App {
             Action::Shortcuts => self.help = Some(help::Page::Shortcuts),
             Action::KeyboardMap => self.help = Some(help::Page::Keymap),
             Action::About => self.help = Some(help::Page::About),
+            Action::CheckForUpdates => self.check_for_updates_now(ctx),
             Action::Thumbnails => self.set_thumbnails(!self.config.thumbnails),
             Action::GridNames => self.set_grid_names(!self.config.grid_names),
             Action::ImageAreaGrid => {
@@ -1940,6 +1943,8 @@ mod tests {
             SaveOrientation,
             SetWallpaper,
             TrashCollection,
+            // It starts curl and reaches the network.
+            CheckForUpdates,
             BackUp,
             Undo,
             #[cfg(feature = "marks")]

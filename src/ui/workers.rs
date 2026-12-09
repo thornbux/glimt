@@ -59,6 +59,7 @@ impl crate::App {
             self.relist_changes(ctx);
         }
         self.slideshow_tick(ctx);
+        self.look_for_updates(ctx);
         if let Some(all) = self.folder.take_together() {
             self.open_folders(ctx, all);
         }
@@ -106,6 +107,7 @@ impl crate::App {
         self.receive_renames(ctx);
         self.receive_picked(ctx);
         self.receive_saved_theme(ctx);
+        self.receive_update_check();
         // After the listing and the renames, which may have checked the list or failed.
         self.settle_sidecar_writes_waiting_for_the_list(ctx);
     }

@@ -831,6 +831,7 @@ impl crate::App {
         menu_item(ui, chosen, Action::Shortcuts);
         menu_item(ui, chosen, Action::KeyboardMap);
         ui.separator();
+        menu_item(ui, chosen, Action::CheckForUpdates);
         menu_item(ui, chosen, Action::About);
     }
 

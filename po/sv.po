@@ -4317,3 +4317,43 @@ msgstr "deras mapp kan inte läsas nu"
 #, fuzzy
 msgid "Could not leave the names as they are: {e}. They are asked about again."
 msgstr "Kunde inte låta namnen vara som de är: {e}. Det frågas om dem igen."
+
+#: src/ui/actions.rs
+#, fuzzy
+msgid "Check for Updates…"
+msgstr "Sök efter uppdateringar …"
+
+#: src/features/update_check.rs
+#, fuzzy
+msgid "Glimt {version} is available"
+msgstr "Glimt {version} finns tillgänglig"
+
+#: src/features/update_check.rs
+#, fuzzy
+msgid "Glimt is up to date"
+msgstr "Glimt är uppdaterad"
+
+#: src/features/update_check.rs
+#, fuzzy
+msgid "Could not check for updates: {reason}"
+msgstr "Kunde inte söka efter uppdateringar: {reason}"
+
+#: src/features/update_check.rs
+#, fuzzy
+msgid "the answer could not be read"
+msgstr "svaret kunde inte läsas"
+
+#: src/features/update_check.rs
+#, fuzzy
+msgid "the check stopped unexpectedly"
+msgstr "sökningen avbröts oväntat"
+
+#: src/features/update_check.rs
+#, fuzzy
+msgid "Dismiss"
+msgstr "Avfärda"
+
+#: src/ui/preferences.rs
+#, fuzzy
+msgid "Check for a new version of Glimt once a day (glimt.pario.no sees only your IP address)"
+msgstr "Sök efter en ny version av Glimt en gång om dagen (glimt.pario.no ser bara din IP-adress)"

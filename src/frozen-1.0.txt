@@ -573,3 +573,6 @@ search_term (
 search_term )
 job_record record followed
 job_record record left
+setting check_for_updates
+setting last_update_check
+setting dismissed_update_version

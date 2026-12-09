@@ -4317,3 +4317,43 @@ msgstr "ihr Ordner kann gerade nicht gelesen werden"
 #, fuzzy
 msgid "Could not leave the names as they are: {e}. They are asked about again."
 msgstr "Die Namen konnten nicht so belassen werden: {e}. Es wird erneut danach gefragt."
+
+#: src/ui/actions.rs
+#, fuzzy
+msgid "Check for Updates…"
+msgstr "Nach Updates suchen …"
+
+#: src/features/update_check.rs
+#, fuzzy
+msgid "Glimt {version} is available"
+msgstr "Glimt {version} ist verfügbar"
+
+#: src/features/update_check.rs
+#, fuzzy
+msgid "Glimt is up to date"
+msgstr "Glimt ist auf dem neuesten Stand"
+
+#: src/features/update_check.rs
+#, fuzzy
+msgid "Could not check for updates: {reason}"
+msgstr "Konnte nicht nach Updates suchen: {reason}"
+
+#: src/features/update_check.rs
+#, fuzzy
+msgid "the answer could not be read"
+msgstr "die Antwort konnte nicht gelesen werden"
+
+#: src/features/update_check.rs
+#, fuzzy
+msgid "the check stopped unexpectedly"
+msgstr "die Prüfung wurde unerwartet beendet"
+
+#: src/features/update_check.rs
+#, fuzzy
+msgid "Dismiss"
+msgstr "Ausblenden"
+
+#: src/ui/preferences.rs
+#, fuzzy
+msgid "Check for a new version of Glimt once a day (glimt.pario.no sees only your IP address)"
+msgstr "Einmal am Tag nach einer neuen Version von Glimt suchen (glimt.pario.no sieht nur Ihre IP-Adresse)"

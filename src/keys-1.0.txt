@@ -194,3 +194,4 @@ action IconGrid
 action PauseSlideshow
 action SaveListAs
 action ImageAreaGrid
+action CheckForUpdates

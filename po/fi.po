@@ -4317,3 +4317,43 @@ msgstr "niiden kansiota ei voi nyt lukea"
 #, fuzzy
 msgid "Could not leave the names as they are: {e}. They are asked about again."
 msgstr "Nimiä ei voitu jättää ennalleen: {e}. Niistä kysytään uudelleen."
+
+#: src/ui/actions.rs
+#, fuzzy
+msgid "Check for Updates…"
+msgstr "Tarkista päivitykset…"
+
+#: src/features/update_check.rs
+#, fuzzy
+msgid "Glimt {version} is available"
+msgstr "Glimt {version} on saatavilla"
+
+#: src/features/update_check.rs
+#, fuzzy
+msgid "Glimt is up to date"
+msgstr "Glimt on ajan tasalla"
+
+#: src/features/update_check.rs
+#, fuzzy
+msgid "Could not check for updates: {reason}"
+msgstr "Päivityksiä ei voitu tarkistaa: {reason}"
+
+#: src/features/update_check.rs
+#, fuzzy
+msgid "the answer could not be read"
+msgstr "vastausta ei voitu lukea"
+
+#: src/features/update_check.rs
+#, fuzzy
+msgid "the check stopped unexpectedly"
+msgstr "tarkistus pysähtyi odottamatta"
+
+#: src/features/update_check.rs
+#, fuzzy
+msgid "Dismiss"
+msgstr "Ohita"
+
+#: src/ui/preferences.rs
+#, fuzzy
+msgid "Check for a new version of Glimt once a day (glimt.pario.no sees only your IP address)"
+msgstr "Tarkista kerran päivässä, onko Glimtistä uusi versio (glimt.pario.no näkee vain IP-osoitteesi)"
