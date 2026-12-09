@@ -353,6 +353,17 @@ pub(crate) struct UndoTaken {
     _taken: (),
 }
 
+/// What became of a Rename Folder (`rename_folder_logged`).
+enum FolderRenameEnded {
+    /// The folder has its new name. The log goes once the window has followed it, and a failed
+    /// sync of the new name is told.
+    HasItsNewName(Option<crate::files::job_log::JobLog>, Option<Told>),
+    /// Another folder is at its path now, which keeps its name.
+    NotThePicked(Told),
+    /// The folder kept its name, as its log or its rename failed.
+    KeptItsName(Told),
+}
+
 /// The job that a look at a folder comes before (`App::wait_for_look_up_before_the_job`).
 /// Whether Ctrl+Z waits for the look follows from it, so that no caller can choose wrong (#169).
 #[derive(Clone, Copy)]
@@ -2575,50 +2586,26 @@ impl crate::App {
             if let Some(refused) = refused_on_fat(new_name, file_system_type_or_test) {
                 return Some(Told::Error(not_renamed(refused)));
             }
-            // Another folder put at its path while the dialog was open keeps its name.
             let (_, picked) = picked.wait_for_fingerprints();
-            let checked = match picked.still_the_one_picked(&old) {
-                Ok(checked) => checked,
-                Err(e) => {
+            match rename_folder_logged(&old, &new, &picked) {
+                FolderRenameEnded::HasItsNewName(log, error) => {
+                    let _ = report_tx.send(OperationReport {
+                        folder_renamed: Some((old, new)),
+                        job_log: log,
+                        ..Default::default()
+                    });
+                    error
+                }
+                FolderRenameEnded::NotThePicked(told) => {
                     // The tree and the list show the folder as it was, so they are read again.
                     let _ = report_tx.send(OperationReport {
                         read_folder_again: true,
                         ..Default::default()
                     });
-                    return Some(Told::FailedWrite(
-                        crate::tf!("{name}: {e}", name = escaped_name(&old), e).into(),
-                    ));
+                    Some(told)
                 }
-            };
-            // A log of the folder, so that a kill before the window has followed it leaves
-            // the next start to make the marks follow. The folder keeps its name without it.
-            let mut log = match folder_log(&old, Some(&new), None) {
-                Ok(log) => log,
-                Err(warning) => return Some(Told::FailedWrite(warning)),
-            };
-            // Never over an empty folder of that name, also one made since the look.
-            let renamed = match rename_never_over(checked, &new) {
-                Ok(renamed) => renamed,
-                Err(e) => {
-                    let e = std::io::Error::from(e);
-                    end_the_log_of_a_failed_folder_rename(&e, log.take());
-                    return Some(Told::FailedWrite(
-                        crate::tf!("{name}: {e}", name = escaped_name(&new), e).into(),
-                    ));
-                }
-            };
-            // The marks and collections follow the new name, so it is on disk first. A failed
-            // sync is told, but the window still follows the folder, which has its new name.
-            let synced = renamed.sync_folder_of(&new);
-            let error = synced.err().map(|e| {
-                Told::FailedWrite(crate::tf!("{name}: {e}", name = escaped_name(&new), e).into())
-            });
-            let _ = report_tx.send(OperationReport {
-                folder_renamed: Some((old, new)),
-                job_log: log,
-                ..Default::default()
-            });
-            error
+                FolderRenameEnded::KeptItsName(told) => Some(told),
+            }
         });
     }
 
@@ -3870,6 +3857,46 @@ pub(super) fn folder_log(
         Ok(log) => Ok(Some(log)),
         Err(e) => Err(log_not_saved((dir, e))),
     }
+}
+
+/// Renames the folder `old`, picked as `picked`, to `new`, never over another folder, with a
+/// log of it, as `App::rename_folder`'s thread does.
+fn rename_folder_logged(
+    old: &Path,
+    new: &Path,
+    picked: &crate::files::file_io::PickedFingerprints,
+) -> FolderRenameEnded {
+    // Another folder put at its path while the dialog was open keeps its name.
+    let checked = match picked.still_the_one_picked(old) {
+        Ok(checked) => checked,
+        Err(e) => {
+            let told = crate::tf!("{name}: {e}", name = escaped_name(old), e);
+            return FolderRenameEnded::NotThePicked(Told::FailedWrite(told.into()));
+        }
+    };
+    // A log of the folder, so that a kill before the window has followed it leaves the next
+    // start to make the marks follow. The folder keeps its name without it.
+    let mut log = match folder_log(old, Some(new), None) {
+        Ok(log) => log,
+        Err(warning) => return FolderRenameEnded::KeptItsName(Told::FailedWrite(warning)),
+    };
+    // Never over an empty folder of that name, also one made since the look.
+    let renamed = match rename_never_over(checked, new) {
+        Ok(renamed) => renamed,
+        Err(e) => {
+            let e = std::io::Error::from(e);
+            end_the_log_of_a_failed_folder_rename(&e, log.take());
+            let told = crate::tf!("{name}: {e}", name = escaped_name(new), e);
+            return FolderRenameEnded::KeptItsName(Told::FailedWrite(told.into()));
+        }
+    };
+    // The marks and collections follow the new name, so it is on disk first. A failed sync is
+    // told, but the window still follows the folder, which has its new name.
+    let synced = renamed.sync_folder_of(new);
+    let error = synced
+        .err()
+        .map(|e| Told::FailedWrite(crate::tf!("{name}: {e}", name = escaped_name(new), e).into()));
+    FolderRenameEnded::HasItsNewName(log, error)
 }
 
 /// Ends the `log` of a Rename Folder whose rename failed with `error`. The log goes
