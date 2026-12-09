@@ -22,6 +22,9 @@ and versions follow [Semantic Versioning](https://semver.org/).
 - The start after Glimt was killed during a Move to Trash, when the trash had refused a photo's
   sidecar, takes the photo back out of the trash beside the sidecar. Before, the photo stayed in
   the trash and its sidecar at the old name, parted from it.
+- The start after Glimt was killed during an Undo of a Move to Trash takes a photo's sidecar
+  back out of the trash beside the photo it had put back. Before, the photo was back without
+  its keywords, comment and alt text, and the sidecar stayed in the trash.
 
 ## [0.117.0] - 2026-12-09
 
