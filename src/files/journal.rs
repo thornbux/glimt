@@ -216,11 +216,11 @@ enum PlanAtStart {
     /// Its renames are all done, or its names were answered for (a `left` record): the window
     /// follows it.
     Followed(Box<RenamesDone>),
-    /// It was cut short, or cannot be read as a plan, and is asked about (`cut_short_plans`).
+    /// It was cut short, and is asked about (`cut_short_plans`).
     AskedAbout,
-    /// Its names were answered for, but cannot be told now, as on a card not mounted. It stays
-    /// for a later start, held and told, as any log the start cannot decide
-    /// (`LogAfterTheStart::Kept`).
+    /// Its names were answered for, but cannot be told now, as on a card not mounted, or it
+    /// cannot be read as a plan, which no answer could put right. It stays for a later start,
+    /// held and told, as any log the start cannot decide (`LogAfterTheStart::Kept`).
     Kept,
 }
 
@@ -1678,11 +1678,19 @@ pub fn renames_done_in(dir: &Path) -> Vec<RenamesDone> {
 /// the window had followed them, which a kill cut short. A sidecar written at another name of a
 /// photo goes to the photo's new name first, as after a Finish
 /// (`unplanned_sidecars_follow_their_photos`). A plan whose names were answered for is followed
-/// as `left_plan_found` says, and kept when it cannot be. Any other plan, also one whose names
-/// cannot be told now, is let go of here and asked about (`cut_short_plans`).
+/// as `left_plan_found` says, and kept when it cannot be. A plan that cannot be read as one (a
+/// step with no new name) is kept and told by its file, as `cut_short_plans` cannot ask about
+/// it. Any other plan, also one whose names cannot be told now, is let go of here and asked
+/// about (`cut_short_plans`).
 fn renames_done_found(found: crate::files::job_log::FoundLog) -> PlanAtStart {
+    // Only a plan of Rename Many is read here (`read_at_start`), so `None` is a damaged one.
     let Some((moves, done, known)) = rename_records(found.job, &found.records) else {
-        return PlanAtStart::AskedAbout;
+        crate::files::file_io::save_failed(crate::tf!(
+            "{name}: {e}",
+            name = escaped_name(&**found.log.path()),
+            e = crate::support::lang::tr("the file looks incomplete or damaged")
+        ));
+        return PlanAtStart::Kept;
     };
     if let Some(left) = left_after(&found.records) {
         return match left_plan_found(found, moves, left, &known) {
@@ -4879,6 +4887,39 @@ mod tests {
         super::repaired(&plan, &moves, Some(0), true);
         drop(share);
         assert!(p("b.jpg").exists());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// A plan of Rename Many that cannot be read as one, with a step that has no new name, is
+    /// kept by a start, with its names held, and told by its file, and no question asks about it.
+    /// Risk: a damaged plan is kept without a word, its photos' names free for other renames.
+    #[test]
+    fn a_damaged_plan_is_held_and_told() {
+        let dir =
+            std::env::temp_dir().join(format!("glimt-test-plan-damaged-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let (plans, p) = (dir.join("plans"), |n: &str| dir.join(n));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(p("a.jpg"), "a").unwrap();
+        let moves = vec![(p("a.jpg"), p("c.jpg"))];
+        let plan = super::start_journal(&plans, &moves).unwrap();
+        let path = plan.path().clone();
+        plan.keep_on_disk();
+        let text = std::fs::read(&path).unwrap();
+        let to = p("c.jpg").into_os_string().into_encoded_bytes();
+        let at = text.windows(to.len()).position(|w| w == to).unwrap();
+        let damaged = [&text[..at], b"-", &text[at + to.len()..]].concat();
+        std::fs::write(&path, damaged).unwrap();
+        let _ = crate::files::file_io::take_saves_failed();
+        let folder = super::JobsFolder::in_a_test(&plans);
+        let (_, found, held) = super::jobs_cut_short_holding_their_names(&folder, |_| {});
+        assert!(found.is_empty());
+        assert!(held.contains(&p("a.jpg")), "{held:?}");
+        let told = crate::files::file_io::take_saves_failed();
+        let name = path.file_name().unwrap().to_string_lossy().into_owned();
+        assert!(told.iter().any(|t| t.contains(&name)), "{told:?}");
+        assert!(super::cut_short_plans(&plans).is_empty());
+        assert!(path.exists());
         std::fs::remove_dir_all(dir).unwrap();
     }
 
