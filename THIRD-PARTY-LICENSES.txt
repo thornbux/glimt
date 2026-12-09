@@ -4,10 +4,10 @@ crates it covers. Glimt's own license is in LICENSE.
 Crates that ship no license text, with the license they name:
 
   accesskit 0.25.2: MIT OR Apache-2.0
-  accesskit_atspi_common 0.21.1: MIT OR Apache-2.0
-  accesskit_consumer 0.39.2: MIT OR Apache-2.0
-  accesskit_unix 0.24.1: MIT OR Apache-2.0
-  accesskit_winit 0.34.2: Apache-2.0
+  accesskit_atspi_common 0.21.2: MIT OR Apache-2.0
+  accesskit_consumer 0.39.3: MIT OR Apache-2.0
+  accesskit_unix 0.24.2: MIT OR Apache-2.0
+  accesskit_winit 0.34.3: Apache-2.0
   alloc-stdlib 0.2.4: BSD-3-Clause
   ecolor 0.38.0: MIT OR Apache-2.0
   eframe 0.38.0: MIT OR Apache-2.0
@@ -460,10 +460,10 @@ async-channel 2.5.0 (LICENSE-MIT)
 async-executor 1.14.1 (LICENSE-MIT)
 async-io 2.6.0 (LICENSE-MIT)
 async-lock 3.5.0 (LICENSE-MIT)
-async-process 2.5.0 (LICENSE-MIT)
+async-process 2.6.0 (LICENSE-MIT)
 async-recursion 1.2.0 (LICENSE-MIT)
-async-signal 0.2.14 (LICENSE-MIT)
-async-task 4.7.1 (LICENSE-MIT)
+async-signal 0.2.15 (LICENSE-MIT)
+async-task 4.8.0 (LICENSE-MIT)
 async-trait 0.1.92 (LICENSE-MIT)
 atomic-waker 1.1.2 (LICENSE-MIT)
 blocking 1.7.0 (LICENSE-MIT)
@@ -494,17 +494,17 @@ ordered-stream 0.2.0 (LICENSE-MIT)
 parking 2.2.1 (LICENSE-MIT)
 pin-project-lite 0.2.19 (LICENSE-MIT)
 piper 0.2.5 (LICENSE-MIT)
-polling 3.11.0 (LICENSE-MIT)
+polling 3.12.0 (LICENSE-MIT)
 proc-macro-crate 3.5.0 (LICENSE-MIT)
 proc-macro2 1.0.107 (LICENSE-MIT)
 quote 1.0.47 (LICENSE-MIT)
 rustc-hash 1.1.0 (LICENSE-MIT)
-rustc-hash 2.1.3 (LICENSE-MIT)
+rustc-hash 2.1.4 (LICENSE-MIT)
 rustix 0.38.44 (LICENSE-MIT)
 rustix 1.1.6 (LICENSE-MIT)
-serde 1.0.229 (LICENSE-MIT)
-serde_core 1.0.229 (LICENSE-MIT)
-serde_derive 1.0.229 (LICENSE-MIT)
+serde 1.0.230 (LICENSE-MIT)
+serde_core 1.0.230 (LICENSE-MIT)
+serde_derive 1.0.230 (LICENSE-MIT)
 serde_repr 0.1.21 (LICENSE-MIT)
 smol_str 0.2.2 (LICENSE-MIT)
 syn 2.0.119 (LICENSE-MIT)
@@ -545,22 +545,22 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
 ==============================================================================
-ahash 0.8.15 (LICENSE-APACHE)
+ahash 0.8.16 (LICENSE-APACHE)
 arrayvec 0.7.9 (LICENSE-APACHE)
 async-channel 2.5.0 (LICENSE-APACHE)
 async-executor 1.14.1 (LICENSE-APACHE)
 async-io 2.6.0 (LICENSE-APACHE)
 async-lock 3.5.0 (LICENSE-APACHE)
-async-process 2.5.0 (LICENSE-APACHE)
+async-process 2.6.0 (LICENSE-APACHE)
 async-recursion 1.2.0 (LICENSE-APACHE)
-async-signal 0.2.14 (LICENSE-APACHE)
-async-task 4.7.1 (LICENSE-APACHE)
+async-signal 0.2.15 (LICENSE-APACHE)
+async-task 4.8.0 (LICENSE-APACHE)
 atomic-waker 1.1.2 (LICENSE-APACHE)
 autocfg 1.5.1 (LICENSE-APACHE)
 base64 0.23.1 (LICENSE-APACHE)
 bitflags 2.13.2 (LICENSE-APACHE)
 blocking 1.7.0 (LICENSE-APACHE)
-cc 1.12.0 (LICENSE-APACHE)
+cc 1.13.0 (LICENSE-APACHE)
 cfg-if 1.0.5 (LICENSE-APACHE)
 concurrent-queue 2.5.0 (LICENSE-APACHE)
 crossbeam-utils 0.8.23 (LICENSE-APACHE)
@@ -572,7 +572,7 @@ euclid 0.22.14 (LICENSE-APACHE)
 event-listener-strategy 0.5.4 (LICENSE-APACHE)
 event-listener 5.4.2 (LICENSE-APACHE)
 fastrand 2.5.0 (LICENSE-APACHE)
-find-msvc-tools 0.1.16 (LICENSE-APACHE)
+find-msvc-tools 0.1.17 (LICENSE-APACHE)
 fixedbitset 0.5.9 (LICENSE-APACHE)
 flate2 1.1.11 (LICENSE-APACHE)
 futures-lite 2.7.0 (LICENSE-APACHE)
@@ -600,19 +600,18 @@ petgraph 0.8.3 (LICENSE-APACHE)
 piper 0.2.5 (LICENSE-APACHE)
 pkg-config 0.3.34 (LICENSE-APACHE)
 png 0.18.1 (LICENSE-APACHE)
-polling 3.11.0 (LICENSE-APACHE)
+polling 3.12.0 (LICENSE-APACHE)
 regex-automata 0.4.19 (LICENSE-APACHE)
 regex-syntax 0.8.12 (LICENSE-APACHE)
 regex 1.13.2 (LICENSE-APACHE)
 renderdoc-sys 1.1.0 (LICENSE-APACHE)
-roxmltree 0.20.0 (LICENSE-APACHE)
 roxmltree 0.21.2 (LICENSE-APACHE)
 rustc-hash 1.1.0 (LICENSE-APACHE)
 rustix 0.38.44 (LICENSE-APACHE)
 rustix 1.1.6 (LICENSE-APACHE)
 scoped-tls 1.0.1 (LICENSE-APACHE)
 scopeguard 1.2.0 (LICENSE-APACHE)
-signal-hook-registry 1.4.8 (LICENSE-APACHE)
+signal-hook-registry 1.4.9 (LICENSE-APACHE)
 simplecss 0.2.2 (LICENSE-APACHE)
 smallvec 1.16.6 (LICENSE-APACHE)
 smol_str 0.2.2 (LICENSE-APACHE)
@@ -621,7 +620,7 @@ svgtypes 0.16.2 (LICENSE-APACHE)
 ttf-parser 0.25.1 (LICENSE-APACHE)
 unicode-bidi 0.3.18 (LICENSE-APACHE)
 unicode-properties 0.1.5 (LICENSE-APACHE)
-unicode-segmentation 1.13.3 (LICENSE-APACHE)
+unicode-segmentation 1.14.0 (LICENSE-APACHE)
 unicode-vo 0.1.0 (LICENSE-APACHE)
 unicode-width 0.2.3 (LICENSE-APACHE)
 uuid 1.29.3 (LICENSE-APACHE)
@@ -833,7 +832,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 
 ==============================================================================
-ahash 0.8.15 (LICENSE-MIT)
+ahash 0.8.16 (LICENSE-MIT)
 ------------------------------------------------------------------------------
 
 Copyright (c) 2018 Tom Kaitchuck
@@ -864,7 +863,7 @@ DEALINGS IN THE SOFTWARE.
 
 ==============================================================================
 aho-corasick 1.1.5 (COPYING)
-memchr 2.8.3 (COPYING)
+memchr 2.8.4 (COPYING)
 ------------------------------------------------------------------------------
 
 This project is dual-licensed under the Unlicense and MIT licenses.
@@ -874,7 +873,7 @@ You may use this code under the terms of either license.
 ==============================================================================
 aho-corasick 1.1.5 (LICENSE-MIT)
 byteorder-lite 0.1.0 (LICENSE-MIT)
-memchr 2.8.3 (LICENSE-MIT)
+memchr 2.8.4 (LICENSE-MIT)
 ------------------------------------------------------------------------------
 
 The MIT License (MIT)
@@ -1497,10 +1496,10 @@ libc 0.2.191 (LICENSE-APACHE)
 litrs 1.1.0 (LICENSE-APACHE)
 proc-macro2 1.0.107 (LICENSE-APACHE)
 quote 1.0.47 (LICENSE-APACHE)
-rustc-hash 2.1.3 (LICENSE-APACHE)
-serde 1.0.229 (LICENSE-APACHE)
-serde_core 1.0.229 (LICENSE-APACHE)
-serde_derive 1.0.229 (LICENSE-APACHE)
+rustc-hash 2.1.4 (LICENSE-APACHE)
+serde 1.0.230 (LICENSE-APACHE)
+serde_core 1.0.230 (LICENSE-APACHE)
+serde_derive 1.0.230 (LICENSE-APACHE)
 serde_repr 0.1.21 (LICENSE-APACHE)
 syn 2.0.119 (LICENSE-APACHE)
 syn 3.0.10 (LICENSE-APACHE)
@@ -2227,7 +2226,7 @@ Permission is granted to anyone to use this software for any purpose, including 
 
 ==============================================================================
 calloop-wayland-source 0.3.0 (LICENSE.txt)
-calloop-wayland-source 0.4.1 (LICENSE.txt)
+calloop-wayland-source 0.4.2 (LICENSE.txt)
 ------------------------------------------------------------------------------
 
 Copyright (c) 2023 Kirill Chibisov
@@ -2278,9 +2277,9 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 
 ==============================================================================
-cc 1.12.0 (LICENSE-MIT)
+cc 1.13.0 (LICENSE-MIT)
 cfg-if 1.0.5 (LICENSE-MIT)
-find-msvc-tools 0.1.16 (LICENSE-MIT)
+find-msvc-tools 0.1.17 (LICENSE-MIT)
 jobserver 0.1.35 (LICENSE-MIT)
 pkg-config 0.3.34 (LICENSE-MIT)
 scoped-tls 1.0.1 (LICENSE-MIT)
@@ -4051,7 +4050,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
 ==============================================================================
-fontconfig-parser 0.5.8 (LICENSE)
+fontconfig-parser 0.5.9 (LICENSE)
 ------------------------------------------------------------------------------
 
 MIT License
@@ -4349,7 +4348,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
 ==============================================================================
-getrandom 0.4.3 (LICENSE-APACHE)
+getrandom 0.4.4 (LICENSE-APACHE)
 ------------------------------------------------------------------------------
 
 Apache License
@@ -4555,7 +4554,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 
 ==============================================================================
-getrandom 0.4.3 (LICENSE-MIT)
+getrandom 0.4.4 (LICENSE-MIT)
 ------------------------------------------------------------------------------
 
 Copyright (c) 2018-2026 The rust-random Project Developers
@@ -6338,7 +6337,7 @@ OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION
 WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 ==============================================================================
-os_pipe 1.2.3 (LICENSE)
+os_pipe 1.2.4 (LICENSE)
 ------------------------------------------------------------------------------
 
 The MIT License (MIT)
@@ -6669,7 +6668,6 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ==============================================================================
-roxmltree 0.20.0 (LICENSE-MIT)
 roxmltree 0.21.2 (LICENSE-MIT)
 ------------------------------------------------------------------------------
 
@@ -7140,7 +7138,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 
 ==============================================================================
-signal-hook-registry 1.4.8 (LICENSE-MIT)
+signal-hook-registry 1.4.9 (LICENSE-MIT)
 ------------------------------------------------------------------------------
 
 Copyright (c) 2017 tokio-jsonrpc developers
@@ -8344,7 +8342,7 @@ DEALINGS IN THE SOFTWARE.
 ==============================================================================
 unicode-bidi 0.3.18 (LICENSE-MIT)
 unicode-properties 0.1.5 (LICENSE-MIT)
-unicode-segmentation 1.13.3 (LICENSE-MIT)
+unicode-segmentation 1.14.0 (LICENSE-MIT)
 unicode-width 0.2.3 (LICENSE-MIT)
 ------------------------------------------------------------------------------
 
@@ -9162,7 +9160,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
 ==============================================================================
-xcursor 0.3.11 (LICENSE)
+xcursor 0.3.12 (LICENSE)
 ------------------------------------------------------------------------------
 
 MIT License

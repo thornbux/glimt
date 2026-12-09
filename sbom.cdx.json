@@ -1,7 +1,7 @@
 {
  "bomFormat": "CycloneDX",
  "specVersion": "1.5",
- "serialNumber": "urn:uuid:91e0a9e3-1b72-5b46-bc1f-e3072c7d89d3",
+ "serialNumber": "urn:uuid:6c1e33f2-f97c-50ab-b97b-c89bc78fdab0",
  "version": 1,
  "metadata": {
   "tools": {
@@ -110,20 +110,20 @@
   },
   {
    "type": "library",
-   "bom-ref": "pkg:cargo/accesskit_atspi_common@0.21.1",
+   "bom-ref": "pkg:cargo/accesskit_atspi_common@0.21.2",
    "name": "accesskit_atspi_common",
-   "version": "0.21.1",
+   "version": "0.21.2",
    "description": "AccessKit UI accessibility infrastructure: core AT-SPI translation layer",
    "licenses": [
     {
      "expression": "MIT OR Apache-2.0"
     }
    ],
-   "purl": "pkg:cargo/accesskit_atspi_common@0.21.1",
+   "purl": "pkg:cargo/accesskit_atspi_common@0.21.2",
    "hashes": [
     {
      "alg": "SHA-256",
-     "content": "24f5baf62e34a4a6c30e3d697e4782f821a7337049c44c3b40576a27dfbb580d"
+     "content": "49d8189d4f4ea662799d2ecfc5274643d6c00ae0537f3b117e59cb71674ebb0a"
     }
    ],
    "externalReferences": [
@@ -135,20 +135,20 @@
   },
   {
    "type": "library",
-   "bom-ref": "pkg:cargo/accesskit_consumer@0.39.2",
+   "bom-ref": "pkg:cargo/accesskit_consumer@0.39.3",
    "name": "accesskit_consumer",
-   "version": "0.39.2",
+   "version": "0.39.3",
    "description": "AccessKit consumer library (internal)",
    "licenses": [
     {
      "expression": "MIT OR Apache-2.0"
     }
    ],
-   "purl": "pkg:cargo/accesskit_consumer@0.39.2",
+   "purl": "pkg:cargo/accesskit_consumer@0.39.3",
    "hashes": [
     {
      "alg": "SHA-256",
-     "content": "f3da8f27636015191b2264ee1df681503170a632cafd832fdc1edfdd4e3a2fd3"
+     "content": "d3c24cf7f7bebc256ccf27aa3a1e41a3bac8c3ceb8f6a6a61ec987f9f0fca43d"
     }
    ],
    "externalReferences": [
@@ -160,20 +160,20 @@
   },
   {
    "type": "library",
-   "bom-ref": "pkg:cargo/accesskit_unix@0.24.1",
+   "bom-ref": "pkg:cargo/accesskit_unix@0.24.2",
    "name": "accesskit_unix",
-   "version": "0.24.1",
+   "version": "0.24.2",
    "description": "AccessKit UI accessibility infrastructure: Linux adapter",
    "licenses": [
     {
      "expression": "MIT OR Apache-2.0"
     }
    ],
-   "purl": "pkg:cargo/accesskit_unix@0.24.1",
+   "purl": "pkg:cargo/accesskit_unix@0.24.2",
    "hashes": [
     {
      "alg": "SHA-256",
-     "content": "30d5192871228c54f1b0fb4a85cef000e11a3804f25d2165f14afa0daa67f3f6"
+     "content": "f3306042385f495780540ed0689c8caf3b976b13a6caccda93be9b745417060e"
     }
    ],
    "externalReferences": [
@@ -185,20 +185,20 @@
   },
   {
    "type": "library",
-   "bom-ref": "pkg:cargo/accesskit_winit@0.34.2",
+   "bom-ref": "pkg:cargo/accesskit_winit@0.34.3",
    "name": "accesskit_winit",
-   "version": "0.34.2",
+   "version": "0.34.3",
    "description": "AccessKit UI accessibility infrastructure: winit adapter",
    "licenses": [
     {
      "expression": "Apache-2.0"
     }
    ],
-   "purl": "pkg:cargo/accesskit_winit@0.34.2",
+   "purl": "pkg:cargo/accesskit_winit@0.34.3",
    "hashes": [
     {
      "alg": "SHA-256",
-     "content": "cd4ab4437b520ff03088fbe48676a11e7d44a929535e64b31432c1073e48dbcc"
+     "content": "0f40e0334712f85951a788509caa660b37a55fe92fd497efc5ce246174d74964"
     }
    ],
    "externalReferences": [
@@ -235,20 +235,20 @@
   },
   {
    "type": "library",
-   "bom-ref": "pkg:cargo/ahash@0.8.15",
+   "bom-ref": "pkg:cargo/ahash@0.8.16",
    "name": "ahash",
-   "version": "0.8.15",
+   "version": "0.8.16",
    "description": "A non-cryptographic hash function using AES-NI for high performance",
    "licenses": [
     {
      "expression": "MIT OR Apache-2.0"
     }
    ],
-   "purl": "pkg:cargo/ahash@0.8.15",
+   "purl": "pkg:cargo/ahash@0.8.16",
    "hashes": [
     {
      "alg": "SHA-256",
-     "content": "3019c0b8d883a8a17df3129e417ef463c087807d245e8881a31d583dee1c0519"
+     "content": "df3ca8d1551af9c10613a1d38022524dc2ea76206f87b36e9d273bbe8e3e8d05"
     }
    ],
    "externalReferences": [
@@ -560,20 +560,20 @@
   },
   {
    "type": "library",
-   "bom-ref": "pkg:cargo/async-process@2.5.0",
+   "bom-ref": "pkg:cargo/async-process@2.6.0",
    "name": "async-process",
-   "version": "2.5.0",
+   "version": "2.6.0",
    "description": "Async interface for working with processes",
    "licenses": [
     {
      "expression": "Apache-2.0 OR MIT"
     }
    ],
-   "purl": "pkg:cargo/async-process@2.5.0",
+   "purl": "pkg:cargo/async-process@2.6.0",
    "hashes": [
     {
      "alg": "SHA-256",
-     "content": "fc50921ec0055cdd8a16de48773bfeec5c972598674347252c0399676be7da75"
+     "content": "9d70bec07044e0c42fcd4189783da1f378c3664e63145570fe43599b76a7dfba"
     }
    ],
    "externalReferences": [
@@ -610,20 +610,20 @@
   },
   {
    "type": "library",
-   "bom-ref": "pkg:cargo/async-signal@0.2.14",
+   "bom-ref": "pkg:cargo/async-signal@0.2.15",
    "name": "async-signal",
-   "version": "0.2.14",
+   "version": "0.2.15",
    "description": "Async signal handling",
    "licenses": [
     {
      "expression": "Apache-2.0 OR MIT"
     }
    ],
-   "purl": "pkg:cargo/async-signal@0.2.14",
+   "purl": "pkg:cargo/async-signal@0.2.15",
    "hashes": [
     {
      "alg": "SHA-256",
-     "content": "52b5aaafa020cf5053a01f2a60e8ff5dccf550f0f77ec54a4e47285ac2bab485"
+     "content": "779776577c3b472c39320a898d999b19e3d31f416bfb5818df71c2f50dc5b17b"
     }
    ],
    "externalReferences": [
@@ -635,20 +635,20 @@
   },
   {
    "type": "library",
-   "bom-ref": "pkg:cargo/async-task@4.7.1",
+   "bom-ref": "pkg:cargo/async-task@4.8.0",
    "name": "async-task",
-   "version": "4.7.1",
+   "version": "4.8.0",
    "description": "Task abstraction for building executors",
    "licenses": [
     {
      "expression": "Apache-2.0 OR MIT"
     }
    ],
-   "purl": "pkg:cargo/async-task@4.7.1",
+   "purl": "pkg:cargo/async-task@4.8.0",
    "hashes": [
     {
      "alg": "SHA-256",
-     "content": "8b75356056920673b02621b35afd0f7dda9306d03c79a30f5c56c44cf256e3de"
+     "content": "ba73fde82d895a41b0f864a3657264424d9804474e343edc5ca2a4a804218736"
     }
    ],
    "externalReferences": [
@@ -1060,20 +1060,20 @@
   },
   {
    "type": "library",
-   "bom-ref": "pkg:cargo/calloop-wayland-source@0.4.1",
+   "bom-ref": "pkg:cargo/calloop-wayland-source@0.4.2",
    "name": "calloop-wayland-source",
-   "version": "0.4.1",
+   "version": "0.4.2",
    "description": "A wayland-rs client event source for callloop",
    "licenses": [
     {
      "expression": "MIT"
     }
    ],
-   "purl": "pkg:cargo/calloop-wayland-source@0.4.1",
+   "purl": "pkg:cargo/calloop-wayland-source@0.4.2",
    "hashes": [
     {
      "alg": "SHA-256",
-     "content": "138efcf0940a02ebf0cc8d1eff41a1682a46b431630f4c52450d6265876021fa"
+     "content": "7a880c6498e560cfad23e5a13ef48fcbc3a30839df17a421c5d265c4d9458e26"
     }
    ],
    "externalReferences": [
@@ -1135,20 +1135,20 @@
   },
   {
    "type": "library",
-   "bom-ref": "pkg:cargo/cc@1.12.0",
+   "bom-ref": "pkg:cargo/cc@1.13.0",
    "name": "cc",
-   "version": "1.12.0",
+   "version": "1.13.0",
    "description": "A build-time dependency for Cargo build scripts to assist in invoking the native\nC compiler to compile native C code into a static archive to be linked into Rust\ncode.",
    "licenses": [
     {
      "expression": "MIT OR Apache-2.0"
     }
    ],
-   "purl": "pkg:cargo/cc@1.12.0",
+   "purl": "pkg:cargo/cc@1.13.0",
    "hashes": [
     {
      "alg": "SHA-256",
-     "content": "95e45cf2980b2d467be49a9ed942c9179b701063a7ca3d037de7ee9bd67f8d66"
+     "content": "53b4e5299ae8fd0d9e848f3efafd5b4feed729b8c731df9d62375cb1efdc3f4e"
     }
    ],
    "externalReferences": [
@@ -2110,20 +2110,20 @@
   },
   {
    "type": "library",
-   "bom-ref": "pkg:cargo/find-msvc-tools@0.1.16",
+   "bom-ref": "pkg:cargo/find-msvc-tools@0.1.17",
    "name": "find-msvc-tools",
-   "version": "0.1.16",
+   "version": "0.1.17",
    "description": "Find windows-specific tools, read MSVC versions from the registry and from COM interfaces",
    "licenses": [
     {
      "expression": "MIT OR Apache-2.0"
     }
    ],
-   "purl": "pkg:cargo/find-msvc-tools@0.1.16",
+   "purl": "pkg:cargo/find-msvc-tools@0.1.17",
    "hashes": [
     {
      "alg": "SHA-256",
-     "content": "3e44f110d1777dc6559a51e7d45083945ded4f1bf3305494350f693b6d20b9c8"
+     "content": "f35b0b9b788e7109a8eb0607f5c8a13495edee3ef8e246f60f0664a7cd25b277"
     }
    ],
    "externalReferences": [
@@ -2285,20 +2285,20 @@
   },
   {
    "type": "library",
-   "bom-ref": "pkg:cargo/fontconfig-parser@0.5.8",
+   "bom-ref": "pkg:cargo/fontconfig-parser@0.5.9",
    "name": "fontconfig-parser",
-   "version": "0.5.8",
+   "version": "0.5.9",
    "description": "fontconfig file parser in pure Rust",
    "licenses": [
     {
      "expression": "MIT"
     }
    ],
-   "purl": "pkg:cargo/fontconfig-parser@0.5.8",
+   "purl": "pkg:cargo/fontconfig-parser@0.5.9",
    "hashes": [
     {
      "alg": "SHA-256",
-     "content": "bbc773e24e02d4ddd8395fd30dc147524273a83e54e0f312d986ea30de5f5646"
+     "content": "371ed091fc542446597d799cc6fe2839f763edd49b89208b4cad2973674452dd"
     }
    ],
    "externalReferences": [
@@ -2510,20 +2510,20 @@
   },
   {
    "type": "library",
-   "bom-ref": "pkg:cargo/getrandom@0.4.3",
+   "bom-ref": "pkg:cargo/getrandom@0.4.4",
    "name": "getrandom",
-   "version": "0.4.3",
+   "version": "0.4.4",
    "description": "A small cross-platform library for retrieving random data from system source",
    "licenses": [
     {
      "expression": "MIT OR Apache-2.0"
     }
    ],
-   "purl": "pkg:cargo/getrandom@0.4.3",
+   "purl": "pkg:cargo/getrandom@0.4.4",
    "hashes": [
     {
      "alg": "SHA-256",
-     "content": "300e883d756b2e4ec94e02791f39b04b522276138852cfc41d9fb7e904106099"
+     "content": "5f75376cdd048a779756122d303fbc591883b726d51683b0d6f681990d188f3f"
     }
    ],
    "externalReferences": [
@@ -3660,20 +3660,20 @@
   },
   {
    "type": "library",
-   "bom-ref": "pkg:cargo/memchr@2.8.3",
+   "bom-ref": "pkg:cargo/memchr@2.8.4",
    "name": "memchr",
-   "version": "2.8.3",
+   "version": "2.8.4",
    "description": "Provides extremely fast (uses SIMD on x86_64, aarch64 and wasm32) routines for\n1, 2 or 3 byte search and single substring search.",
    "licenses": [
     {
      "expression": "Unlicense OR MIT"
     }
    ],
-   "purl": "pkg:cargo/memchr@2.8.3",
+   "purl": "pkg:cargo/memchr@2.8.4",
    "hashes": [
     {
      "alg": "SHA-256",
-     "content": "cf8baf1c55e62ffcace7a9f06f4bd9cd3f0c4beb022d3b367256b91b87513d98"
+     "content": "4566d79b1fa17cb1520b5ec00f8d8865b2121b8e2e27a6ebbac504f45d86eb36"
     }
    ],
    "externalReferences": [
@@ -3960,20 +3960,20 @@
   },
   {
    "type": "library",
-   "bom-ref": "pkg:cargo/os_pipe@1.2.3",
+   "bom-ref": "pkg:cargo/os_pipe@1.2.4",
    "name": "os_pipe",
-   "version": "1.2.3",
+   "version": "1.2.4",
    "description": "a cross-platform library for opening OS pipes",
    "licenses": [
     {
      "expression": "MIT"
     }
    ],
-   "purl": "pkg:cargo/os_pipe@1.2.3",
+   "purl": "pkg:cargo/os_pipe@1.2.4",
    "hashes": [
     {
      "alg": "SHA-256",
-     "content": "7d8fae84b431384b68627d0f9b3b1245fcf9f46f6c0e3dc902e9dce64edd1967"
+     "content": "54a351c59c9045dfd196da7bc84279dbe6d891c2fc0bb19b988de169dd60f1c9"
     }
    ],
    "externalReferences": [
@@ -4385,20 +4385,20 @@
   },
   {
    "type": "library",
-   "bom-ref": "pkg:cargo/polling@3.11.0",
+   "bom-ref": "pkg:cargo/polling@3.12.0",
    "name": "polling",
-   "version": "3.11.0",
+   "version": "3.12.0",
    "description": "Portable interface to epoll, kqueue, event ports, and IOCP",
    "licenses": [
     {
      "expression": "Apache-2.0 OR MIT"
     }
    ],
-   "purl": "pkg:cargo/polling@3.11.0",
+   "purl": "pkg:cargo/polling@3.12.0",
    "hashes": [
     {
      "alg": "SHA-256",
-     "content": "5d0e4f59085d47d8241c88ead0f274e8a0cb551f3625263c05eb8dd897c34218"
+     "content": "7ef68681b8567f8908e84dbaf3e0ca8d6200671d9c4b6b791b6ced20341465bb"
     }
    ],
    "externalReferences": [
@@ -4835,31 +4835,6 @@
   },
   {
    "type": "library",
-   "bom-ref": "pkg:cargo/roxmltree@0.20.0",
-   "name": "roxmltree",
-   "version": "0.20.0",
-   "description": "Represent an XML as a read-only tree.",
-   "licenses": [
-    {
-     "expression": "MIT OR Apache-2.0"
-    }
-   ],
-   "purl": "pkg:cargo/roxmltree@0.20.0",
-   "hashes": [
-    {
-     "alg": "SHA-256",
-     "content": "6c20b6793b5c2fa6553b250154b78d6d0db37e72700ae35fad9387a46f487c97"
-    }
-   ],
-   "externalReferences": [
-    {
-     "type": "vcs",
-     "url": "https://github.com/RazrFalcon/roxmltree"
-    }
-   ]
-  },
-  {
-   "type": "library",
    "bom-ref": "pkg:cargo/roxmltree@0.21.2",
    "name": "roxmltree",
    "version": "0.21.2",
@@ -4910,20 +4885,20 @@
   },
   {
    "type": "library",
-   "bom-ref": "pkg:cargo/rustc-hash@2.1.3",
+   "bom-ref": "pkg:cargo/rustc-hash@2.1.4",
    "name": "rustc-hash",
-   "version": "2.1.3",
+   "version": "2.1.4",
    "description": "A speedy, non-cryptographic hashing algorithm used by rustc",
    "licenses": [
     {
      "expression": "Apache-2.0 OR MIT"
     }
    ],
-   "purl": "pkg:cargo/rustc-hash@2.1.3",
+   "purl": "pkg:cargo/rustc-hash@2.1.4",
    "hashes": [
     {
      "alg": "SHA-256",
-     "content": "6b1e7f9a428571be2dc5bc0505c13fb6bf936822b894ec87abf8a08a4e51742d"
+     "content": "ca420ddf5554e546a707e0ecb8bd311d505ee00b40982a7064b8bdc48aa59336"
     }
    ],
    "externalReferences": [
@@ -5085,20 +5060,20 @@
   },
   {
    "type": "library",
-   "bom-ref": "pkg:cargo/serde@1.0.229",
+   "bom-ref": "pkg:cargo/serde@1.0.230",
    "name": "serde",
-   "version": "1.0.229",
+   "version": "1.0.230",
    "description": "A generic serialization/deserialization framework",
    "licenses": [
     {
      "expression": "MIT OR Apache-2.0"
     }
    ],
-   "purl": "pkg:cargo/serde@1.0.229",
+   "purl": "pkg:cargo/serde@1.0.230",
    "hashes": [
     {
      "alg": "SHA-256",
-     "content": "4148590afebada386688f18773da617792bf2ef03ffc1e4cbd2b1d45b023e0ba"
+     "content": "8437a8b4601ee770ce0c773480d21c760ee62f8fd64acfa662c4ab70a984f7a9"
     }
    ],
    "externalReferences": [
@@ -5110,20 +5085,20 @@
   },
   {
    "type": "library",
-   "bom-ref": "pkg:cargo/serde_core@1.0.229",
+   "bom-ref": "pkg:cargo/serde_core@1.0.230",
    "name": "serde_core",
-   "version": "1.0.229",
+   "version": "1.0.230",
    "description": "Serde traits only, with no support for derive -- use the `serde` crate instead",
    "licenses": [
     {
      "expression": "MIT OR Apache-2.0"
     }
    ],
-   "purl": "pkg:cargo/serde_core@1.0.229",
+   "purl": "pkg:cargo/serde_core@1.0.230",
    "hashes": [
     {
      "alg": "SHA-256",
-     "content": "67dca2c9c51e58a4791a4b1ed58308b39c64224d349a935ab5039aa360942a48"
+     "content": "10d1b8f4d9b0d838d1d99669695e4f1624eee663c864b8082bf19e9ee97d9d28"
     }
    ],
    "externalReferences": [
@@ -5135,20 +5110,20 @@
   },
   {
    "type": "library",
-   "bom-ref": "pkg:cargo/serde_derive@1.0.229",
+   "bom-ref": "pkg:cargo/serde_derive@1.0.230",
    "name": "serde_derive",
-   "version": "1.0.229",
+   "version": "1.0.230",
    "description": "Macros 1.1 implementation of #[derive(Serialize, Deserialize)]",
    "licenses": [
     {
      "expression": "MIT OR Apache-2.0"
     }
    ],
-   "purl": "pkg:cargo/serde_derive@1.0.229",
+   "purl": "pkg:cargo/serde_derive@1.0.230",
    "hashes": [
     {
      "alg": "SHA-256",
-     "content": "e7a5d71263a5a7d47b41f6b3f06ba276f10cc18b0931f1799f710578e2309348"
+     "content": "b0ae7ca74a3d1f19b1f0505dd53c9be96d8f4b54175516764124da7422cfb85e"
     }
    ],
    "externalReferences": [
@@ -5210,20 +5185,20 @@
   },
   {
    "type": "library",
-   "bom-ref": "pkg:cargo/signal-hook-registry@1.4.8",
+   "bom-ref": "pkg:cargo/signal-hook-registry@1.4.9",
    "name": "signal-hook-registry",
-   "version": "1.4.8",
+   "version": "1.4.9",
    "description": "Backend crate for signal-hook",
    "licenses": [
     {
      "expression": "MIT OR Apache-2.0"
     }
    ],
-   "purl": "pkg:cargo/signal-hook-registry@1.4.8",
+   "purl": "pkg:cargo/signal-hook-registry@1.4.9",
    "hashes": [
     {
      "alg": "SHA-256",
-     "content": "c4db69cba1110affc0e9f7bcd48bbf87b3f4fc7c61fc9155afd4c469eb3d6c1b"
+     "content": "e8688983a5d291cd2220e0f2823aa7b29a2c221ae7066b5815408ea3a3808a34"
     }
    ],
    "externalReferences": [
@@ -6285,20 +6260,20 @@
   },
   {
    "type": "library",
-   "bom-ref": "pkg:cargo/unicode-segmentation@1.13.3",
+   "bom-ref": "pkg:cargo/unicode-segmentation@1.14.0",
    "name": "unicode-segmentation",
-   "version": "1.13.3",
+   "version": "1.14.0",
    "description": "This crate provides Grapheme Cluster, Word and Sentence boundaries\naccording to Unicode Standard Annex #29 rules.",
    "licenses": [
     {
      "expression": "MIT OR Apache-2.0"
     }
    ],
-   "purl": "pkg:cargo/unicode-segmentation@1.13.3",
+   "purl": "pkg:cargo/unicode-segmentation@1.14.0",
    "hashes": [
     {
      "alg": "SHA-256",
-     "content": "c6f5d3c3b1bf09027a88a6bc961fc00497d651009560b5463668dc81b0fa87a8"
+     "content": "8d309bcbf7a8c8c9b320728bfe9b8c49c0f177e26fd5bff47528db4cb7df8ddc"
     }
    ],
    "externalReferences": [
@@ -7110,20 +7085,20 @@
   },
   {
    "type": "library",
-   "bom-ref": "pkg:cargo/xcursor@0.3.11",
+   "bom-ref": "pkg:cargo/xcursor@0.3.12",
    "name": "xcursor",
-   "version": "0.3.11",
+   "version": "0.3.12",
    "description": "A library for loading XCursor themes",
    "licenses": [
     {
      "expression": "MIT"
     }
    ],
-   "purl": "pkg:cargo/xcursor@0.3.11",
+   "purl": "pkg:cargo/xcursor@0.3.12",
    "hashes": [
     {
      "alg": "SHA-256",
-     "content": "163b33ed8786455e2fa5d72f554057ce3f3182425434f756cd39c99839d88e23"
+     "content": "083a6e8d274c0502e7dc9b37f9bc26fdaf666efc9002c38815ea50d19a179aac"
     }
    ],
    "externalReferences": [
@@ -7728,43 +7703,43 @@
    ]
   },
   {
-   "ref": "pkg:cargo/accesskit_atspi_common@0.21.1",
+   "ref": "pkg:cargo/accesskit_atspi_common@0.21.2",
    "dependsOn": [
     "pkg:cargo/accesskit@0.25.2",
-    "pkg:cargo/accesskit_consumer@0.39.2",
+    "pkg:cargo/accesskit_consumer@0.39.3",
     "pkg:cargo/atspi-common@0.13.0",
     "pkg:cargo/phf@0.14.0",
-    "pkg:cargo/serde@1.0.229",
+    "pkg:cargo/serde@1.0.230",
     "pkg:cargo/zvariant@5.15.1"
    ]
   },
   {
-   "ref": "pkg:cargo/accesskit_consumer@0.39.2",
+   "ref": "pkg:cargo/accesskit_consumer@0.39.3",
    "dependsOn": [
     "pkg:cargo/accesskit@0.25.2",
     "pkg:cargo/hashbrown@0.17.2"
    ]
   },
   {
-   "ref": "pkg:cargo/accesskit_unix@0.24.1",
+   "ref": "pkg:cargo/accesskit_unix@0.24.2",
    "dependsOn": [
     "pkg:cargo/accesskit@0.25.2",
-    "pkg:cargo/accesskit_atspi_common@0.21.1",
+    "pkg:cargo/accesskit_atspi_common@0.21.2",
     "pkg:cargo/async-channel@2.5.0",
     "pkg:cargo/async-executor@1.14.1",
-    "pkg:cargo/async-task@4.7.1",
+    "pkg:cargo/async-task@4.8.0",
     "pkg:cargo/atspi@0.29.0",
     "pkg:cargo/futures-lite@2.7.0",
     "pkg:cargo/futures-util@0.3.34",
-    "pkg:cargo/serde@1.0.229",
+    "pkg:cargo/serde@1.0.230",
     "pkg:cargo/zbus@5.19.0"
    ]
   },
   {
-   "ref": "pkg:cargo/accesskit_winit@0.34.2",
+   "ref": "pkg:cargo/accesskit_winit@0.34.3",
    "dependsOn": [
     "pkg:cargo/accesskit@0.25.2",
-    "pkg:cargo/accesskit_unix@0.24.1",
+    "pkg:cargo/accesskit_unix@0.24.2",
     "pkg:cargo/raw-window-handle@0.6.2",
     "pkg:cargo/winit@0.30.13"
    ]
@@ -7774,12 +7749,12 @@
    "dependsOn": []
   },
   {
-   "ref": "pkg:cargo/ahash@0.8.15",
+   "ref": "pkg:cargo/ahash@0.8.16",
    "dependsOn": [
     "pkg:cargo/cfg-if@1.0.5",
-    "pkg:cargo/getrandom@0.4.3",
+    "pkg:cargo/getrandom@0.4.4",
     "pkg:cargo/once_cell@1.21.4",
-    "pkg:cargo/serde@1.0.229",
+    "pkg:cargo/serde@1.0.230",
     "pkg:cargo/version_check@0.9.5",
     "pkg:cargo/zerocopy@0.8.66"
    ]
@@ -7787,7 +7762,7 @@
   {
    "ref": "pkg:cargo/aho-corasick@1.1.5",
    "dependsOn": [
-    "pkg:cargo/memchr@2.8.3"
+    "pkg:cargo/memchr@2.8.4"
    ]
   },
   {
@@ -7844,7 +7819,7 @@
   {
    "ref": "pkg:cargo/async-executor@1.14.1",
    "dependsOn": [
-    "pkg:cargo/async-task@4.7.1",
+    "pkg:cargo/async-task@4.8.0",
     "pkg:cargo/concurrent-queue@2.5.0",
     "pkg:cargo/fastrand@2.5.0",
     "pkg:cargo/futures-lite@2.7.0",
@@ -7861,7 +7836,7 @@
     "pkg:cargo/futures-io@0.3.34",
     "pkg:cargo/futures-lite@2.7.0",
     "pkg:cargo/parking@2.2.1",
-    "pkg:cargo/polling@3.11.0",
+    "pkg:cargo/polling@3.12.0",
     "pkg:cargo/rustix@1.1.6",
     "pkg:cargo/slab@0.4.12"
    ]
@@ -7875,13 +7850,13 @@
    ]
   },
   {
-   "ref": "pkg:cargo/async-process@2.5.0",
+   "ref": "pkg:cargo/async-process@2.6.0",
    "dependsOn": [
     "pkg:cargo/async-channel@2.5.0",
     "pkg:cargo/async-io@2.6.0",
     "pkg:cargo/async-lock@3.5.0",
-    "pkg:cargo/async-signal@0.2.14",
-    "pkg:cargo/async-task@4.7.1",
+    "pkg:cargo/async-signal@0.2.15",
+    "pkg:cargo/async-task@4.8.0",
     "pkg:cargo/cfg-if@1.0.5",
     "pkg:cargo/event-listener@5.4.2",
     "pkg:cargo/futures-lite@2.7.0",
@@ -7897,18 +7872,18 @@
    ]
   },
   {
-   "ref": "pkg:cargo/async-signal@0.2.14",
+   "ref": "pkg:cargo/async-signal@0.2.15",
    "dependsOn": [
     "pkg:cargo/async-io@2.6.0",
     "pkg:cargo/cfg-if@1.0.5",
     "pkg:cargo/futures-core@0.3.34",
     "pkg:cargo/futures-io@0.3.34",
     "pkg:cargo/rustix@1.1.6",
-    "pkg:cargo/signal-hook-registry@1.4.8"
+    "pkg:cargo/signal-hook-registry@1.4.9"
    ]
   },
   {
-   "ref": "pkg:cargo/async-task@4.7.1",
+   "ref": "pkg:cargo/async-task@4.8.0",
    "dependsOn": []
   },
   {
@@ -7927,7 +7902,7 @@
    "ref": "pkg:cargo/atspi-common@0.13.0",
    "dependsOn": [
     "pkg:cargo/enumflags2@0.7.12",
-    "pkg:cargo/serde@1.0.229",
+    "pkg:cargo/serde@1.0.230",
     "pkg:cargo/static_assertions@1.1.0",
     "pkg:cargo/zbus-lockstep-macros@0.5.2",
     "pkg:cargo/zbus-lockstep@0.5.2",
@@ -7940,7 +7915,7 @@
    "ref": "pkg:cargo/atspi-proxies@0.13.0",
    "dependsOn": [
     "pkg:cargo/atspi-common@0.13.0",
-    "pkg:cargo/serde@1.0.229",
+    "pkg:cargo/serde@1.0.230",
     "pkg:cargo/zbus@5.19.0"
    ]
   },
@@ -7977,7 +7952,7 @@
    "ref": "pkg:cargo/blocking@1.7.0",
    "dependsOn": [
     "pkg:cargo/async-channel@2.5.0",
-    "pkg:cargo/async-task@4.7.1",
+    "pkg:cargo/async-task@4.8.0",
     "pkg:cargo/futures-io@0.3.34",
     "pkg:cargo/futures-lite@2.7.0",
     "pkg:cargo/piper@0.2.5"
@@ -8018,7 +7993,7 @@
    ]
   },
   {
-   "ref": "pkg:cargo/calloop-wayland-source@0.4.1",
+   "ref": "pkg:cargo/calloop-wayland-source@0.4.2",
    "dependsOn": [
     "pkg:cargo/calloop@0.14.5",
     "pkg:cargo/rustix@1.1.6",
@@ -8031,7 +8006,7 @@
    "dependsOn": [
     "pkg:cargo/bitflags@2.13.2",
     "pkg:cargo/log@0.4.35",
-    "pkg:cargo/polling@3.11.0",
+    "pkg:cargo/polling@3.12.0",
     "pkg:cargo/rustix@0.38.44",
     "pkg:cargo/slab@0.4.12",
     "pkg:cargo/thiserror@1.0.69"
@@ -8041,15 +8016,15 @@
    "ref": "pkg:cargo/calloop@0.14.5",
    "dependsOn": [
     "pkg:cargo/bitflags@2.13.2",
-    "pkg:cargo/polling@3.11.0",
+    "pkg:cargo/polling@3.12.0",
     "pkg:cargo/rustix@1.1.6",
     "pkg:cargo/tracing@0.1.44"
    ]
   },
   {
-   "ref": "pkg:cargo/cc@1.12.0",
+   "ref": "pkg:cargo/cc@1.13.0",
    "dependsOn": [
-    "pkg:cargo/find-msvc-tools@0.1.16",
+    "pkg:cargo/find-msvc-tools@0.1.17",
     "pkg:cargo/jobserver@0.1.35",
     "pkg:cargo/libc@0.2.191",
     "pkg:cargo/shlex@2.0.1"
@@ -8133,7 +8108,7 @@
   {
    "ref": "pkg:cargo/eframe@0.38.0",
    "dependsOn": [
-    "pkg:cargo/ahash@0.8.15",
+    "pkg:cargo/ahash@0.8.16",
     "pkg:cargo/document-features@0.2.12",
     "pkg:cargo/egui-wgpu@0.38.0",
     "pkg:cargo/egui-winit@0.38.0",
@@ -8155,7 +8130,7 @@
   {
    "ref": "pkg:cargo/egui-wgpu@0.38.0",
    "dependsOn": [
-    "pkg:cargo/ahash@0.8.15",
+    "pkg:cargo/ahash@0.8.16",
     "pkg:cargo/bytemuck@1.25.2",
     "pkg:cargo/document-features@0.2.12",
     "pkg:cargo/egui@0.38.0",
@@ -8172,7 +8147,7 @@
   {
    "ref": "pkg:cargo/egui-winit@0.38.0",
    "dependsOn": [
-    "pkg:cargo/accesskit_winit@0.34.2",
+    "pkg:cargo/accesskit_winit@0.34.3",
     "pkg:cargo/arboard@3.7.0",
     "pkg:cargo/bytemuck@1.25.2",
     "pkg:cargo/egui@0.38.0",
@@ -8188,7 +8163,7 @@
    "ref": "pkg:cargo/egui@0.38.0",
    "dependsOn": [
     "pkg:cargo/accesskit@0.25.2",
-    "pkg:cargo/ahash@0.8.15",
+    "pkg:cargo/ahash@0.8.16",
     "pkg:cargo/bitflags@2.13.2",
     "pkg:cargo/emath@0.38.0",
     "pkg:cargo/epaint@0.38.0",
@@ -8197,7 +8172,7 @@
     "pkg:cargo/nohash-hasher@0.2.0",
     "pkg:cargo/profiling@1.0.18",
     "pkg:cargo/smallvec@1.16.6",
-    "pkg:cargo/unicode-segmentation@1.13.3"
+    "pkg:cargo/unicode-segmentation@1.14.0"
    ]
   },
   {
@@ -8229,7 +8204,7 @@
    "ref": "pkg:cargo/enumflags2@0.7.12",
    "dependsOn": [
     "pkg:cargo/enumflags2_derive@0.7.12",
-    "pkg:cargo/serde@1.0.229"
+    "pkg:cargo/serde@1.0.230"
    ]
   },
   {
@@ -8243,7 +8218,7 @@
   {
    "ref": "pkg:cargo/epaint@0.38.0",
    "dependsOn": [
-    "pkg:cargo/ahash@0.8.15",
+    "pkg:cargo/ahash@0.8.16",
     "pkg:cargo/bytemuck@1.25.2",
     "pkg:cargo/ecolor@0.38.0",
     "pkg:cargo/emath@0.38.0",
@@ -8259,7 +8234,7 @@
     "pkg:cargo/smallvec@1.16.6",
     "pkg:cargo/unicode-general-category@1.1.0",
     "pkg:cargo/unicode-properties@0.1.5",
-    "pkg:cargo/unicode-segmentation@1.13.3",
+    "pkg:cargo/unicode-segmentation@1.14.0",
     "pkg:cargo/vello_cpu@0.4.0"
    ]
   },
@@ -8335,7 +8310,7 @@
    ]
   },
   {
-   "ref": "pkg:cargo/find-msvc-tools@0.1.16",
+   "ref": "pkg:cargo/find-msvc-tools@0.1.17",
    "dependsOn": []
   },
   {
@@ -8369,15 +8344,15 @@
    ]
   },
   {
-   "ref": "pkg:cargo/fontconfig-parser@0.5.8",
+   "ref": "pkg:cargo/fontconfig-parser@0.5.9",
    "dependsOn": [
-    "pkg:cargo/roxmltree@0.20.0"
+    "pkg:cargo/roxmltree@0.21.2"
    ]
   },
   {
    "ref": "pkg:cargo/fontdb@0.24.0",
    "dependsOn": [
-    "pkg:cargo/fontconfig-parser@0.5.8",
+    "pkg:cargo/fontconfig-parser@0.5.9",
     "pkg:cargo/log@0.4.35",
     "pkg:cargo/memmap2@0.9.12",
     "pkg:cargo/slotmap@1.1.1",
@@ -8431,7 +8406,7 @@
    ]
   },
   {
-   "ref": "pkg:cargo/getrandom@0.4.3",
+   "ref": "pkg:cargo/getrandom@0.4.4",
    "dependsOn": [
     "pkg:cargo/cfg-if@1.0.5",
     "pkg:cargo/libc@0.2.191"
@@ -8482,7 +8457,7 @@
     "pkg:cargo/png@0.18.1",
     "pkg:cargo/regex@1.13.2",
     "pkg:cargo/resvg@0.50.0",
-    "pkg:cargo/serde@1.0.229",
+    "pkg:cargo/serde@1.0.230",
     "pkg:cargo/tiff@0.11.3",
     "pkg:cargo/winit@0.30.13",
     "pkg:cargo/zbus@5.19.0"
@@ -8812,7 +8787,7 @@
    "dependsOn": []
   },
   {
-   "ref": "pkg:cargo/memchr@2.8.3",
+   "ref": "pkg:cargo/memchr@2.8.4",
    "dependsOn": []
   },
   {
@@ -8880,7 +8855,7 @@
   {
    "ref": "pkg:cargo/nom@8.0.0",
    "dependsOn": [
-    "pkg:cargo/memchr@2.8.3"
+    "pkg:cargo/memchr@2.8.4"
    ]
   },
   {
@@ -8902,7 +8877,7 @@
    ]
   },
   {
-   "ref": "pkg:cargo/os_pipe@1.2.3",
+   "ref": "pkg:cargo/os_pipe@1.2.4",
    "dependsOn": [
     "pkg:cargo/libc@0.2.191"
    ]
@@ -8959,7 +8934,7 @@
    "dependsOn": [
     "pkg:cargo/phf_macros@0.14.0",
     "pkg:cargo/phf_shared@0.14.0",
-    "pkg:cargo/serde@1.0.229"
+    "pkg:cargo/serde@1.0.230"
    ]
   },
   {
@@ -9016,7 +8991,7 @@
    ]
   },
   {
-   "ref": "pkg:cargo/polling@3.11.0",
+   "ref": "pkg:cargo/polling@3.12.0",
    "dependsOn": [
     "pkg:cargo/cfg-if@1.0.5",
     "pkg:cargo/rustix@1.1.6"
@@ -9061,7 +9036,7 @@
   {
    "ref": "pkg:cargo/quick-xml@0.41.0",
    "dependsOn": [
-    "pkg:cargo/memchr@2.8.3"
+    "pkg:cargo/memchr@2.8.4"
    ]
   },
   {
@@ -9089,7 +9064,7 @@
    "ref": "pkg:cargo/regex-automata@0.4.19",
    "dependsOn": [
     "pkg:cargo/aho-corasick@1.1.5",
-    "pkg:cargo/memchr@2.8.3",
+    "pkg:cargo/memchr@2.8.4",
     "pkg:cargo/regex-syntax@0.8.12"
    ]
   },
@@ -9101,7 +9076,7 @@
    "ref": "pkg:cargo/regex@1.13.2",
    "dependsOn": [
     "pkg:cargo/aho-corasick@1.1.5",
-    "pkg:cargo/memchr@2.8.3",
+    "pkg:cargo/memchr@2.8.4",
     "pkg:cargo/regex-automata@0.4.19",
     "pkg:cargo/regex-syntax@0.8.12"
    ]
@@ -9132,13 +9107,9 @@
    ]
   },
   {
-   "ref": "pkg:cargo/roxmltree@0.20.0",
-   "dependsOn": []
-  },
-  {
    "ref": "pkg:cargo/roxmltree@0.21.2",
    "dependsOn": [
-    "pkg:cargo/memchr@2.8.3"
+    "pkg:cargo/memchr@2.8.4"
    ]
   },
   {
@@ -9146,7 +9117,7 @@
    "dependsOn": []
   },
   {
-   "ref": "pkg:cargo/rustc-hash@2.1.3",
+   "ref": "pkg:cargo/rustc-hash@2.1.4",
    "dependsOn": []
   },
   {
@@ -9190,18 +9161,18 @@
    "dependsOn": []
   },
   {
-   "ref": "pkg:cargo/serde@1.0.229",
+   "ref": "pkg:cargo/serde@1.0.230",
    "dependsOn": [
-    "pkg:cargo/serde_core@1.0.229",
-    "pkg:cargo/serde_derive@1.0.229"
+    "pkg:cargo/serde_core@1.0.230",
+    "pkg:cargo/serde_derive@1.0.230"
    ]
   },
   {
-   "ref": "pkg:cargo/serde_core@1.0.229",
+   "ref": "pkg:cargo/serde_core@1.0.230",
    "dependsOn": []
   },
   {
-   "ref": "pkg:cargo/serde_derive@1.0.229",
+   "ref": "pkg:cargo/serde_derive@1.0.230",
    "dependsOn": [
     "pkg:cargo/proc-macro2@1.0.107",
     "pkg:cargo/quote@1.0.47",
@@ -9221,7 +9192,7 @@
    "dependsOn": []
   },
   {
-   "ref": "pkg:cargo/signal-hook-registry@1.4.8",
+   "ref": "pkg:cargo/signal-hook-registry@1.4.9",
    "dependsOn": [
     "pkg:cargo/errno@0.3.15",
     "pkg:cargo/libc@0.2.191"
@@ -9291,7 +9262,7 @@
    "ref": "pkg:cargo/smithay-client-toolkit@0.20.0",
    "dependsOn": [
     "pkg:cargo/bitflags@2.13.2",
-    "pkg:cargo/calloop-wayland-source@0.4.1",
+    "pkg:cargo/calloop-wayland-source@0.4.2",
     "pkg:cargo/calloop@0.14.5",
     "pkg:cargo/cursor-icon@1.2.0",
     "pkg:cargo/libc@0.2.191",
@@ -9322,7 +9293,7 @@
   {
    "ref": "pkg:cargo/smol_str@0.2.2",
    "dependsOn": [
-    "pkg:cargo/serde@1.0.229"
+    "pkg:cargo/serde@1.0.230"
    ]
   },
   {
@@ -9455,7 +9426,7 @@
   {
    "ref": "pkg:cargo/toml_datetime@1.1.3+spec-1.1.0",
    "dependsOn": [
-    "pkg:cargo/serde_core@1.0.229"
+    "pkg:cargo/serde_core@1.0.230"
    ]
   },
   {
@@ -9499,7 +9470,7 @@
   {
    "ref": "pkg:cargo/tree_magic_mini@3.2.2",
    "dependsOn": [
-    "pkg:cargo/memchr@2.8.3",
+    "pkg:cargo/memchr@2.8.4",
     "pkg:cargo/nom@8.0.0",
     "pkg:cargo/petgraph@0.8.3"
    ]
@@ -9511,7 +9482,7 @@
   {
    "ref": "pkg:cargo/type-map@0.5.1",
    "dependsOn": [
-    "pkg:cargo/rustc-hash@2.1.3"
+    "pkg:cargo/rustc-hash@2.1.4"
    ]
   },
   {
@@ -9535,7 +9506,7 @@
    "dependsOn": []
   },
   {
-   "ref": "pkg:cargo/unicode-segmentation@1.13.3",
+   "ref": "pkg:cargo/unicode-segmentation@1.14.0",
    "dependsOn": []
   },
   {
@@ -9574,7 +9545,7 @@
   {
    "ref": "pkg:cargo/uuid@1.29.3",
    "dependsOn": [
-    "pkg:cargo/serde_core@1.0.229"
+    "pkg:cargo/serde_core@1.0.230"
    ]
   },
   {
@@ -9608,7 +9579,7 @@
   {
    "ref": "pkg:cargo/wayland-backend@0.3.17",
    "dependsOn": [
-    "pkg:cargo/cc@1.12.0",
+    "pkg:cargo/cc@1.13.0",
     "pkg:cargo/downcast-rs@1.2.1",
     "pkg:cargo/rustix@1.1.6",
     "pkg:cargo/scoped-tls@1.0.1",
@@ -9638,7 +9609,7 @@
    "dependsOn": [
     "pkg:cargo/rustix@1.1.6",
     "pkg:cargo/wayland-client@0.31.15",
-    "pkg:cargo/xcursor@0.3.11"
+    "pkg:cargo/xcursor@0.3.12"
    ]
   },
   {
@@ -9809,7 +9780,7 @@
   {
    "ref": "pkg:cargo/winit@0.30.13",
    "dependsOn": [
-    "pkg:cargo/ahash@0.8.15",
+    "pkg:cargo/ahash@0.8.16",
     "pkg:cargo/bitflags@2.13.2",
     "pkg:cargo/bytemuck@1.25.2",
     "pkg:cargo/calloop@0.13.0",
@@ -9837,7 +9808,7 @@
   {
    "ref": "pkg:cargo/winnow@1.0.5",
    "dependsOn": [
-    "pkg:cargo/memchr@2.8.3"
+    "pkg:cargo/memchr@2.8.4"
    ]
   },
   {
@@ -9845,7 +9816,7 @@
    "dependsOn": [
     "pkg:cargo/libc@0.2.191",
     "pkg:cargo/log@0.4.35",
-    "pkg:cargo/os_pipe@1.2.3",
+    "pkg:cargo/os_pipe@1.2.4",
     "pkg:cargo/rustix@1.1.6",
     "pkg:cargo/thiserror@2.0.21",
     "pkg:cargo/tree_magic_mini@3.2.2",
@@ -9880,7 +9851,7 @@
    ]
   },
   {
-   "ref": "pkg:cargo/xcursor@0.3.11",
+   "ref": "pkg:cargo/xcursor@0.3.12",
    "dependsOn": []
   },
   {
@@ -9947,9 +9918,9 @@
     "pkg:cargo/async-executor@1.14.1",
     "pkg:cargo/async-io@2.6.0",
     "pkg:cargo/async-lock@3.5.0",
-    "pkg:cargo/async-process@2.5.0",
+    "pkg:cargo/async-process@2.6.0",
     "pkg:cargo/async-recursion@1.2.0",
-    "pkg:cargo/async-task@4.7.1",
+    "pkg:cargo/async-task@4.8.0",
     "pkg:cargo/async-trait@0.1.92",
     "pkg:cargo/blocking@1.7.0",
     "pkg:cargo/enumflags2@0.7.12",
@@ -9960,7 +9931,7 @@
     "pkg:cargo/libc@0.2.191",
     "pkg:cargo/ordered-stream@0.2.0",
     "pkg:cargo/rustix@1.1.6",
-    "pkg:cargo/serde@1.0.229",
+    "pkg:cargo/serde@1.0.230",
     "pkg:cargo/serde_repr@0.1.21",
     "pkg:cargo/tracing@0.1.44",
     "pkg:cargo/uuid@1.29.3",
@@ -9985,7 +9956,7 @@
   {
    "ref": "pkg:cargo/zbus_names@4.3.5",
    "dependsOn": [
-    "pkg:cargo/serde@1.0.229",
+    "pkg:cargo/serde@1.0.230",
     "pkg:cargo/winnow@1.0.5",
     "pkg:cargo/zvariant@5.15.1"
    ]
@@ -9993,7 +9964,7 @@
   {
    "ref": "pkg:cargo/zbus_xml@5.2.1",
    "dependsOn": [
-    "pkg:cargo/serde@1.0.229",
+    "pkg:cargo/serde@1.0.230",
     "pkg:cargo/winnow@1.0.5",
     "pkg:cargo/zbus_names@4.3.5",
     "pkg:cargo/zvariant@5.15.1"
@@ -10002,7 +9973,7 @@
   {
    "ref": "pkg:cargo/zcheapstr@1.4.0",
    "dependsOn": [
-    "pkg:cargo/serde@1.0.229"
+    "pkg:cargo/serde@1.0.230"
    ]
   },
   {
@@ -10053,7 +10024,7 @@
    "dependsOn": [
     "pkg:cargo/endi@1.1.1",
     "pkg:cargo/enumflags2@0.7.12",
-    "pkg:cargo/serde@1.0.229",
+    "pkg:cargo/serde@1.0.230",
     "pkg:cargo/winnow@1.0.5",
     "pkg:cargo/zcheapstr@1.4.0",
     "pkg:cargo/zvariant_derive@5.15.1",
@@ -10075,7 +10046,7 @@
    "dependsOn": [
     "pkg:cargo/proc-macro2@1.0.107",
     "pkg:cargo/quote@1.0.47",
-    "pkg:cargo/serde@1.0.229",
+    "pkg:cargo/serde@1.0.230",
     "pkg:cargo/syn@3.0.10",
     "pkg:cargo/winnow@1.0.5"
    ]
