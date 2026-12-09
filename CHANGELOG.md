@@ -5,6 +5,15 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed
+
+- An Undo of a Move to Trash cut off by a power cut no longer loses the marks and stars of the
+  photos it had put back: it writes down which files come back, and makes that lasting, before
+  the first of them leaves the trash.
+- The start after Glimt was killed during a Move to Trash, when the trash had refused a photo's
+  sidecar, takes the photo back out of the trash beside the sidecar. Before, the photo stayed in
+  the trash and its sidecar at the old name, parted from it.
+
 ## [0.117.0] - 2026-12-09
 
 ### Fixed
