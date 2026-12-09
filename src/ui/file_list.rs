@@ -3056,6 +3056,10 @@ mod tests {
         app.show_file(&ctx, 2);
         frame(&mut app);
         frame(&mut app);
+        assert!(
+            !app.status_bar.pane_images.images.is_empty(),
+            "the image area drew no panes"
+        );
         assert_eq!(app.image_in_status_bar().0, 2);
         app.remove_indices(&ctx, &[0]);
         app.status_bar.start_frame();
@@ -3124,6 +3128,10 @@ mod tests {
         app.show_file(&ctx, 3);
         frame(&mut app, Vec::new());
         let texts = frame(&mut app, Vec::new());
+        assert!(
+            !app.status_bar.pane_images.images.is_empty(),
+            "the image area drew no panes"
+        );
         assert_eq!(app.image_in_status_bar().0, 3);
         let texts = frame(&mut app, click(drawn_at(&texts, "All types")));
         // The menu opens in the frame of the click, and is drawn in the next.
