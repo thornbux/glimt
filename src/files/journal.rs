@@ -2446,15 +2446,6 @@ fn key_now(folder: &Path) -> Option<Option<(u64, u64)>> {
     Some(Some((device, inode)))
 }
 
-/// Looks at `path`. Returns `CannotTell` when the look fails: nothing can be told of it,
-/// neither that it is gone nor its fingerprint.
-fn can_be_looked_at(path: &Path) -> AtStart<()> {
-    match crate::files::file_io::fingerprint(path).is_some() || is_surely_gone(path) {
-        true => Ok(()),
-        false => Err(CannotTell),
-    }
-}
-
 /// Moves each sidecar that a Move killed between a photo and its sidecars left at the photo's
 /// old name to the photo, for the files that `went`, as the Move would have. Otherwise the next
 /// file of that old name would pick up the keywords. A sidecar never goes over one at the new
@@ -3411,62 +3402,47 @@ pub fn left_as_they_are(cut_short: &CutShort) -> Result<Moves, Option<std::io::E
 
 /// Returns, of the `files` of a plan of Rename Many of the renames `moves` whose names are left
 /// as they are (`files_of`), those whose marks and collection entries follow them, as (first
-/// name, name now): each that a step moved, where it may be at its name now (`is_followed`). A
-/// file whose names cannot be told follows, as when its first name was not there, and the second
-/// answer is then `CannotTell`, so that the plan stays for a later start. Returns `CannotTell`,
-/// with nothing followed, when the folder of a name of `moves` cannot be told by the `folders`
-/// that the plan noted (`job_decisions::folders_can_be_told`), as on a card not mounted or at an
-/// empty mount point, where every name looks gone.
+/// name, name now): each that a step moved, where it may be at its name now
+/// (`job_decisions::is_followed`). A file whose first name cannot be told follows unless nothing
+/// is at its name now, and the second answer is then `CannotTell`, so that the plan stays for a
+/// later start. Returns `CannotTell`, with nothing followed, when the folder of a name of `moves`
+/// cannot be told by the `folders` that the plan noted (`job_decisions::folders_can_be_told`),
+/// as on a card not mounted or at an empty mount point, where every name looks gone. The names
+/// are judged by the same looks as their folders, which are looked at before and after them, so
+/// that a card pulled out between the two does not count as the folder its names left.
 fn followed_when_left(
     moves: &[(PathBuf, PathBuf)],
     folders: HashMap<PathBuf, FolderNoted>,
     files: &[(&Path, &Path, &Path, Option<FileFingerprint>)],
 ) -> AtStart<(Moves, AtStart<()>)> {
-    if !folders.is_empty() {
-        let of_names: Vec<&Path> = (moves.iter())
-            .flat_map(|(a, b)| [a.parent(), b.parent()])
-            .flatten()
-            .collect();
-        let obs = observe(folders, &[], &of_names);
-        job_decisions::folders_can_be_told(moves, &obs).map_err(|_| CannotTell)?;
-    }
+    let of_names: Vec<&Path> = (moves.iter())
+        .flat_map(|(a, b)| [a.parent(), b.parent()])
+        .flatten()
+        .collect();
+    let names: Vec<&Path> = (files.iter())
+        .filter(|&&(first, now, ..)| first != now)
+        .flat_map(|&(first, now, ..)| [first, now])
+        .collect();
+    let obs = observe(folders, &names, &of_names);
+    job_decisions::folders_can_be_told(moves, &obs).map_err(|_| CannotTell)?;
     let mut told = Ok(());
     let followed = (files.iter())
         .filter(|&&(first, now, _, known)| {
-            first != now
-                && is_followed((first, now), known).unwrap_or_else(|CannotTell| {
+            let is_followed = first != now
+                && job_decisions::is_followed(&obs, (first, now), known).unwrap_or_else(|_| {
                     told = Err(CannotTell);
-                    crate::files::file_io::is_followed_to(now)
-                })
+                    obs.name(now) != Seen::Gone
+                });
+            // A file followed though the look at its name now failed is told, with the error of
+            // a look again (`is_followed_to`). The looks of `obs` alone decide whether it follows.
+            if is_followed && obs.name(now) == Seen::CannotTell {
+                crate::files::file_io::is_followed_to(now);
+            }
+            is_followed
         })
         .map(|&(first, now, ..)| (first.to_path_buf(), now.to_path_buf()))
         .collect();
     Ok((followed, told))
-}
-
-/// Returns whether the marks and collection entries of the file first named `first` follow it to
-/// `now`, the name the plan's count gives it, when the names are left as they are. They do where
-/// a file is at `now`. Where the look at `now` fails, they follow too (`is_followed_to`), unless
-/// the file is back at `first`: there with the size and time it had when the plan was made,
-/// `known`. A repair that stopped half way may have put it back, and a failed look at a name
-/// where nothing is would else give that name its marks. Returns `CannotTell` when the look at
-/// `first` fails, so that the plan stays for a later start.
-fn is_followed((first, now): (&Path, &Path), known: Option<FileFingerprint>) -> AtStart<bool> {
-    use crate::files::file_io::{KnownAs, is_followed_to, is_still_the_file};
-    if is_surely_there(now) {
-        return Ok(true);
-    }
-    let is_back_at_first = match known {
-        Some(known) => match is_still_the_file(first, KnownAs::size_and_time(known)) {
-            Ok(_) => true,
-            Err(_) => {
-                can_be_looked_at(first)?;
-                false
-            }
-        },
-        None => false,
-    };
-    Ok(!is_back_at_first && is_followed_to(now))
 }
 
 /// Each file of the renames `moves` of which the first `done` were done, as (its first name,
@@ -4951,6 +4927,65 @@ mod tests {
         assert!(matches!(left, Err(Some(_))), "{:?}", left.map(|l| l.0));
         assert_eq!(super::cut_short_plans(&plans).len(), 1);
         super::ON_ANOTHER_DEVICE.with_borrow_mut(Vec::clear);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// A stick pulled out while the names of a plan left as they are are looked at, after its
+    /// folder was, keeps the plan, at the window's Leave and at a start: the folder, looked at
+    /// again after the names, is then an empty mount point on another device.
+    /// Risk: a card pulled out during the looks takes its names for gone, and the plan goes with
+    /// the photos' marks left at their old names.
+    #[test]
+    fn a_stick_pulled_out_while_names_left_are_looked_at_keeps_the_plan() {
+        let dir =
+            std::env::temp_dir().join(format!("glimt-test-left-pulled-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let (stick, plans) = (dir.join("stick"), dir.join("plans"));
+        std::fs::create_dir_all(&stick).unwrap();
+        let p = |n: &str| stick.join(n);
+        let pull_out_during_the_looks = || {
+            let pulled = stick.clone();
+            super::BEFORE_THE_NAMES.set(Some(Box::new(move || {
+                std::fs::rename(pulled.join("c.jpg"), pulled.join("c.jpg.away")).unwrap();
+                super::ON_ANOTHER_DEVICE.with_borrow_mut(|folders| folders.push(pulled));
+            })));
+        };
+        let put_back = || {
+            assert!(
+                super::BEFORE_THE_NAMES.take().is_none(),
+                "the names were not looked at"
+            );
+            super::ON_ANOTHER_DEVICE.with_borrow_mut(Vec::clear);
+            std::fs::rename(p("c.jpg.away"), p("c.jpg")).unwrap();
+        };
+        let moves = vec![(p("a.jpg"), p("c.jpg"))];
+        std::fs::write(p("a.jpg"), "a").unwrap();
+        let mut plan = super::start_journal(&plans, &moves).unwrap();
+        std::fs::rename(p("a.jpg"), p("c.jpg")).unwrap();
+        plan.count_step_done();
+        let path = plan.path().clone();
+        plan.keep_on_disk();
+        let cut_short = super::CutShort::in_a_test(&path, &moves, Some(1));
+        let marks_now = super::MarksAtOldNames::from([(p("a.jpg"), (0, 2))]);
+        // The window's Leave.
+        pull_out_during_the_looks();
+        let left = super::leave_names(&cut_short, &marks_now);
+        put_back();
+        assert!(left.is_err(), "{:?}", left.map(|l| l.0));
+        assert_eq!(super::cut_short_plans(&plans).len(), 1);
+        // Left as they are, and killed before the window followed them: a start.
+        let (_, kept) = super::leave_names(&cut_short, &marks_now).unwrap();
+        drop(kept.unwrap());
+        pull_out_during_the_looks();
+        let folder = super::JobsFolder::in_a_test(&plans);
+        let (_, found, held) = super::jobs_cut_short_holding_their_names(&folder, |_| {});
+        put_back();
+        assert!(found.is_empty(), "followed while pulled out");
+        assert!(held.contains(&p("c.jpg")), "{held:?}");
+        assert_eq!(crate::files::file_io::take_saves_failed().len(), 1);
+        let mut found = super::renames_done_in(&plans);
+        assert_eq!(found[0].pairs(), moves);
+        found.remove(0).remove_now();
         std::fs::remove_dir_all(dir).unwrap();
     }
 
@@ -7396,22 +7431,6 @@ mod tests {
         drop(share);
         assert!(first.is_ok() && middle.is_err(), "{first:?} {middle:?}");
         plan.keep_on_disk();
-        std::fs::remove_dir_all(dir).unwrap();
-    }
-
-    /// A name that is there, or surely gone, can be looked at; one whose look fails cannot, so
-    /// that leaving the names keeps the plan for a later start.
-    #[test]
-    fn a_name_can_be_looked_at_unless_its_look_fails() {
-        let dir = mutants_dir("looked-at");
-        let (there, gone, failing) = (dir.join("a"), dir.join("b"), dir.join("c"));
-        std::fs::write(&there, "x").unwrap();
-        std::fs::write(&failing, "x").unwrap();
-        let share = crate::support::test_support::SimulatedShare::over(&dir);
-        share.fails(&failing, libc::EIO);
-        let looked = [&there, &gone, &failing].map(|p| super::can_be_looked_at(p).is_ok());
-        drop(share);
-        assert_eq!(looked, [true, true, false]);
         std::fs::remove_dir_all(dir).unwrap();
     }
 

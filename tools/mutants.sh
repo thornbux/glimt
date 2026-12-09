@@ -50,12 +50,12 @@ file_io_steps='(replace|in) (rename_never_over|rename_noreplace|same_file_by_ope
 # the user's files, the part of its 400 mutants that decides; the writers of records, the tellers
 # and the stand-ins that a test gives for the volumes, the medium and the boot are left out.
 journal_deciders='(replace|in) (repair_cut_short|finished_plan|repaired|names_left|leave_names|'\
-'is_followed|files_of|done_by_names|renames_done_in|renames_done_found|read_at_start|'\
+'followed_when_left|files_of|done_by_names|renames_done_in|renames_done_found|read_at_start|'\
 'move_job_cut_short|folder_job_done|back_from_the_trash|records_without_steps|'\
 'put_right_a_delete|steps_left|is_named_anew|sidecars_back_from_hiding|give_back_from_hiding|'\
 'may_be_hidden|rename_records|another_file_at|'\
 'unplanned_sidecars_follow_their_photos|unplanned_sidecar_follows|repair_step|finish_step|undo|'\
-'finish|do_steps|rename_step|names_held|jobs_cut_short_holding_their_names|can_be_looked_at|'\
+'finish|do_steps|rename_step|names_held|jobs_cut_short_holding_their_names|'\
 'name_seen|look_at_folder|key_now|halves|marks_when_begun|entries_followed|parse_known_line|'\
 'DeleteLog::keep_[a-z_]+|DeleteLog::remove_once_forgotten|MoveLog::remove_[a-z_]+|'\
 'Journal::count_[a-z_]+|Journal::into_renames_done)( |$)'
