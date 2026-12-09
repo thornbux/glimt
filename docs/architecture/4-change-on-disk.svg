@@ -91,7 +91,7 @@
       <text x="272" y="529">values what a failure leaves</text>
 
       <rect x="490" y="328" width="220" height="212" rx="6" fill="#ffffff" stroke="#7a7a2a" stroke-width="1.5"/>
-      <text x="502" y="349" font-size="13" font-weight="700" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace">rename_files</text>
+      <text x="502" y="349" font-size="13" font-weight="700" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace">rename_files_planned_in</text>
       <text x="502" y="369">journal::start_journal: the</text>
       <text x="502" y="385">plan on disk, locked, first;</text>
       <text x="502" y="401">journal::rename_step each one;</text>

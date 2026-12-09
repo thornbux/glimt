@@ -109,7 +109,7 @@ pub(crate) struct RenameOutcome {
     pub(super) plan: Option<journal::RenamesDone>,
 }
 
-/// Why `rename_files` failed, and where the names of its files are now.
+/// Why `rename_files_planned_in` failed, and where the names of its files are now.
 #[derive(Debug)]
 pub(crate) struct RenameFailed {
     pub(super) text: ShownText,
@@ -2244,7 +2244,9 @@ impl crate::App {
             from.iter()
                 .for_each(|p| crate::support::threads::panic_in_a_test_at(p));
             let (_, picked) = picked.wait_for_fingerprints();
+            let plans = crate::files::job_log::jobs_dir().map(|jobs| jobs.to_path_buf());
             let renamed = crate::files::rename_steps::rename_undoable(
+                plans,
                 (listed, to),
                 (&picked, undoing, undo_on_the_way),
                 &steps,
@@ -4303,7 +4305,8 @@ mod tests {
         std::fs::remove_dir_all(dir).unwrap();
     }
 
-    /// `rename_files` of files picked as they are now.
+    /// `rename_files_planned_in` of files picked as they are now, with the plan in the folder of
+    /// the job logs.
     fn rename_files(
         from: Vec<PathBuf>,
         to: Vec<PathBuf>,
@@ -4312,8 +4315,14 @@ mod tests {
         let picked = crate::files::file_io::PickedFiles::new(from.clone());
         let (_, picked) = picked.wait_for_fingerprints();
         // The window removes the plan once it has followed the renames, or the marks put back.
-        let renamed =
-            crate::files::rename_steps::rename_files(from, to, job, &picked, &Default::default());
+        let plans = crate::files::job_log::jobs_dir().map(|jobs| jobs.to_path_buf());
+        let renamed = crate::files::rename_steps::rename_files_planned_in(
+            plans,
+            (from, to),
+            job,
+            &picked,
+            &Default::default(),
+        );
         let (plan, failed) = match renamed {
             Ok(plan) => (plan, Ok(())),
             Err(mut failed) => (failed.put_back.take().map(|plan| *plan), Err(failed)),
@@ -11450,5 +11459,256 @@ mod tests {
             Some((at, stops[random.below(stops.len())]))
         };
         killed.at_random_moments(128, &pick);
+    }
+
+    /// The case of the Undo of the Rename Many of `photos_renamed`: its photos with their
+    /// sidecars at the names that Rename Many gave them, to be given their old names back.
+    fn photos_renamed_back(
+        dir: &std::path::Path,
+        swap: bool,
+    ) -> crate::support::test_support::Case {
+        use crate::support::test_support::{CaseDisk, CaseFileIs, CaseTo};
+        let renamed = photos_renamed(dir, swap, CaseDisk::Local);
+        let CaseTo::Names(to) = &renamed.to else {
+            panic!("no new names in {renamed:?}");
+        };
+        let new_name = |photo: &PathBuf| {
+            let at = renamed.picked.iter().position(|picked| picked == photo);
+            at.map_or(photo.clone(), |at| to[at].clone())
+        };
+        let mut back = renamed.clone();
+        for file in &mut back.files {
+            let own = |photos: &[PathBuf]| crate::metadata::xmp::sidecar(&photos[0]) == file.path;
+            file.path = match &file.is {
+                CaseFileIs::Sidecar(photos) if own(photos) => {
+                    crate::metadata::xmp::sidecar(&new_name(&photos[0]))
+                }
+                // Adobe's sidecar takes the name stem of its RAW file.
+                CaseFileIs::Sidecar(photos) => new_name(&photos[0]).with_extension("XMP"),
+                _ => new_name(&file.path),
+            };
+            if let CaseFileIs::Sidecar(photos) = &mut file.is {
+                *photos = photos.iter().map(new_name).collect();
+            }
+        }
+        back.picked = to.clone();
+        back.to = CaseTo::Names(renamed.picked.clone());
+        back
+    }
+
+    /// Does the Undo of a Rename Many of `case`, from the names its photos have to their old
+    /// ones, as Ctrl+Z's thread does (`App::undo`), with its plan in the folder of the case's
+    /// logs: the files given by their paths alone, picked by the fingerprints recorded.
+    fn rename_undo_job(case: &crate::support::test_support::Case) {
+        use crate::support::test_support::CaseTo;
+        let CaseTo::Names(to) = &case.to else {
+            panic!("no old names in {case:?}");
+        };
+        let job = super::Job::new("Renaming", to.len(), super::JobWrites::TheFiles, Vec::new());
+        let recorded = (case.picked.iter())
+            .map(|p| (p.clone(), crate::files::file_io::fingerprint(p).unwrap()))
+            .collect();
+        let picked = crate::files::file_io::PickedFiles::recorded(recorded);
+        let (_, picked) = picked.wait_for_fingerprints();
+        use crate::files::file_io::{ListedFile, Unlisted};
+        let listed = (case.picked.iter())
+            .map(|p| ListedFile::not_from_the_list(p.clone(), Unlisted::Undo))
+            .collect();
+        let at_old_names = (case.files.iter())
+            .filter(|file| case.picked.contains(&file.path))
+            .map(|file| (file.path.clone(), file.marks))
+            .collect();
+        let marks = super::journal::MarksWhenBegun {
+            at_old_names,
+            ..Default::default()
+        };
+        let undo_taken = super::UndoTaken { _taken: () };
+        let on_the_way = super::UndoOnTheWay {
+            _held: std::sync::Arc::new(()),
+        };
+        // The plan of the renames done stays, as no window in this process follows them.
+        let _outcome = crate::files::rename_steps::rename_undoable(
+            Some(case.logs()),
+            (listed, to.clone()),
+            (&picked, Some(undo_taken), on_the_way),
+            &job,
+            &marks,
+        );
+    }
+
+    /// The Undo of a Rename Many of photos with their sidecars, of new names and of a swap,
+    /// killed, and cut off by a power cut, at each moment of its job, and the next start, with
+    /// each answer the user can give there.
+    /// Risk: a kill between two steps of the Undo, which takes the files by fingerprints
+    /// recorded rather than by a look, loses a photo or a sidecar, parts them, or leaves marks
+    /// at another photo's name once the start has put the names right.
+    #[test]
+    fn an_undo_of_rename_many_killed_at_any_moment_is_put_right_at_the_next_start() {
+        use crate::support::test_support::KilledJob;
+        let answers = [
+            CutShortAnswer::PutTheOldNamesBack,
+            CutShortAnswer::Finish,
+            CutShortAnswer::LeaveTheNamesAsTheyAre,
+        ];
+        // The seed's last bit tells a swap, and the rest the answer.
+        let case = |dir: &std::path::Path, seed: u64| photos_renamed_back(dir, seed % 2 == 1);
+        let start = |case: &crate::support::test_support::Case, seed: u64| {
+            start_after_rename_many(case, answers[seed as usize / 2])
+        };
+        let killed = KilledJob {
+            name: "rename-undo",
+            case: &case,
+            job: &rename_undo_job,
+            start: &start,
+        };
+        if killed.is_done_in_a_child() {
+            return;
+        }
+        for swap in [0, 1] {
+            for at in 1..=killed.moments_of(swap) + 1 {
+                let stops = crate::support::test_support::EVERY_STOP
+                    .into_iter()
+                    .enumerate();
+                for (k, stop) in stops {
+                    let answer = ((at + k) % answers.len()) as u64;
+                    killed.killed_at(swap + 2 * answer, at, stop);
+                }
+            }
+        }
+    }
+
+    /// The case of a Rename Folder or a Move Folder to Trash (`job`) of the folder photos/sub of
+    /// `dir`: a JPEG with its sidecar and a second one in it, and a JPEG beside it that stays.
+    /// A Rename Folder moves the photos into the folder's new name, photos/new.
+    fn folder_of_photos(
+        dir: &std::path::Path,
+        job: crate::support::test_support::CaseJob,
+    ) -> crate::support::test_support::Case {
+        use crate::support::test_support::{Case, CaseDisk, CaseFile, CaseFileIs, CaseJob, CaseTo};
+        let (photos, sub) = (dir.join("photos"), dir.join("photos/sub"));
+        let (a, b) = (sub.join("a.jpg"), sub.join("b.jpg"));
+        let file = |path: PathBuf, is, marks| CaseFile { path, is, marks };
+        let files = vec![
+            file(a.clone(), CaseFileIs::Photo, (1, 1)),
+            file(
+                sub.join("a.jpg.xmp"),
+                CaseFileIs::Sidecar(vec![a.clone()]),
+                (0, 0),
+            ),
+            file(b.clone(), CaseFileIs::Photo, (2, 2)),
+            file(photos.join("c.jpg"), CaseFileIs::Photo, (4, 3)),
+        ];
+        let to = match job {
+            CaseJob::MoveToTrash => CaseTo::Nowhere,
+            _ => CaseTo::Names(vec![photos.join("new")]),
+        };
+        Case {
+            dir: dir.to_path_buf(),
+            files,
+            picked: vec![a, b],
+            to,
+            job,
+            disk: CaseDisk::Local,
+        }
+    }
+
+    /// Does the Rename Folder or the Move Folder to Trash of the folder of the photos picked in
+    /// `case`, as the window's thread does, with its log in the folder of the case's logs, on a
+    /// file system that keeps a folder's inode, as the log notes it.
+    fn folder_job(case: &crate::support::test_support::Case) {
+        use crate::support::test_support::CaseTo;
+        super::keep_job_logs_in_a_test(&case.dir);
+        super::test_mount(&case.dir, Some("ext4"));
+        let folder = case.picked[0].parent().unwrap().to_path_buf();
+        let picked = crate::files::file_io::PickedFiles::new(vec![folder.clone()]);
+        let (_, picked) = picked.wait_for_fingerprints();
+        // The log of a job that ended stays, as no window in this process follows it.
+        match &case.to {
+            CaseTo::Names(to) => drop(super::rename_folder_logged(&folder, &to[0], &picked)),
+            _ => drop(crate::files::delete_steps::trash_folder(
+                &folder, &picked, None,
+            )),
+        }
+    }
+
+    /// Does what the next start does with the logs of folder jobs that `case` left, and what the
+    /// window then does with them: the marks of the files of a folder renamed follow it, and
+    /// those of a folder trashed are forgotten. Each log goes once followed.
+    fn start_after_a_folder_job(
+        case: &crate::support::test_support::Case,
+    ) -> crate::support::test_support::Started {
+        use super::journal::JobDoneBeforeAKill;
+        super::test_mount(&case.dir, Some("ext4"));
+        let (moves, deletes, others) = super::journal::jobs_cut_short(&case.logs());
+        assert!(moves.is_empty() && deletes.is_empty());
+        let mut started = crate::support::test_support::Started::default();
+        let below = |folder: &std::path::Path| -> Vec<PathBuf> {
+            (case.files.iter())
+                .filter(|file| file.path.starts_with(folder))
+                .map(|file| file.path.clone())
+                .collect()
+        };
+        for (log, done) in others {
+            match done {
+                JobDoneBeforeAKill::FolderRenamed(old, new) => {
+                    let moved = below(&old).into_iter().map(|path| {
+                        let at = new.join(path.strip_prefix(&old).unwrap());
+                        (path, at)
+                    });
+                    started.followed.extend(moved);
+                }
+                JobDoneBeforeAKill::FolderTrashed(folder) => {
+                    started.forgotten.extend(below(&folder));
+                }
+                JobDoneBeforeAKill::NothingToFollow => {}
+                JobDoneBeforeAKill::BackFromTrash(_) => panic!("an Undo's log in {case:?}"),
+            }
+            super::journal::remove_once_written(log);
+        }
+        crate::files::file_io::wait_for_queued_writes();
+        crate::files::file_io::wait_for_queued_writes();
+        started
+    }
+
+    /// A Rename Folder of a folder of photos with a sidecar, killed, and cut off by a power cut,
+    /// at each moment of its job and after its end, and the next start.
+    /// Risk: a kill or a power cut around the folder's rename leaves the marks of its photos at
+    /// the old path, where a later folder of that name shows them.
+    #[test]
+    fn a_rename_folder_killed_at_any_moment_is_put_right_at_the_next_start() {
+        use crate::support::test_support::{CaseJob, EVERY_STOP, KilledJob};
+        let case = |dir: &std::path::Path, _| folder_of_photos(dir, CaseJob::Move);
+        let killed = KilledJob {
+            name: "rename-folder",
+            case: &case,
+            job: &folder_job,
+            start: &|case, _| start_after_a_folder_job(case),
+        };
+        killed.at_every_moment(&[0], &|_, _| EVERY_STOP.to_vec());
+    }
+
+    /// A Move Folder to Trash of a folder of photos with a sidecar, killed, and cut off by a
+    /// power cut that keeps every change of names, at each moment of its job and after its end,
+    /// and the next start. A power cut that undoes the move into the trash is not played, as the
+    /// trash is the tests' own, outside the case's folder.
+    /// Risk: a kill around the folder's move into the trash leaves the marks of its photos at
+    /// their old paths, or forgets those of a folder that stayed.
+    #[test]
+    fn a_move_folder_to_trash_killed_at_any_moment_is_put_right_at_the_next_start() {
+        use crate::support::test_support::{CaseJob, KeptBytes, KeptNames, KilledJob, Stop};
+        let case = |dir: &std::path::Path, _| folder_of_photos(dir, CaseJob::MoveToTrash);
+        let killed = KilledJob {
+            name: "trash-folder",
+            case: &case,
+            job: &folder_job,
+            start: &|case, _| start_after_a_folder_job(case),
+        };
+        let stops = |_, _| {
+            vec![
+                Stop::Kill,
+                Stop::PowerCut(KeptNames::All, KeptBytes::Synced),
+            ]
+        };
+        killed.at_every_moment(&[0], &stops);
     }
 }

@@ -21,14 +21,15 @@ use std::collections::{HashMap, HashSet};
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
-/// Renames `from` to `to` as `rename_files` does, for a rename's thread. Each file at `from` that
-/// is no longer the one `picked` is left out, so a file that another program put at the name
-/// since keeps it. Returns how it went, with the places left out and the Undo it leaves: of a
-/// rename that went through, or of an Undo (`undoing`) that failed, what it still has to put
-/// back. `undoing` is the token of Ctrl+Z's take when this rename is an Undo. A new Undo carries
-/// `undo_on_the_way` and a remainder carries `undoing`, and a token goes here when no Undo is
-/// left.
+/// Renames `from` to `to` as `rename_files_planned_in` does, for a rename's thread. Each file at
+/// `from` that is no longer the one `picked` is left out, so a file that another program put at
+/// the name since keeps it. Returns how it went, with the places left out and the Undo it
+/// leaves: of a rename that went through, or of an Undo (`undoing`) that failed, what it still
+/// has to put back. `undoing` is the token of Ctrl+Z's take when this rename is an Undo. A new
+/// Undo carries `undo_on_the_way` and a remainder carries `undoing`, and a token goes here when
+/// no Undo is left. The plan is kept in the folder `plans` (`rename_files_planned_in`).
 pub(super) fn rename_undoable(
+    plans: Option<PathBuf>,
     (listed, to): (Vec<ListedFile>, Vec<PathBuf>),
     (picked, undoing, undo_on_the_way): (&PickedFingerprints, Option<UndoTaken>, UndoOnTheWay),
     job: &Job,
@@ -36,8 +37,8 @@ pub(super) fn rename_undoable(
 ) -> RenameOutcome {
     let from: Vec<PathBuf> = listed.iter().map(|f| f.path().to_path_buf()).collect();
     // This first look leaves out the files changed already. Each file is looked at again under
-    // its sidecar's lock, right before it is renamed (`rename_files`), because another window's
-    // Rename Many may swap its name meanwhile.
+    // its sidecar's lock, right before it is renamed (`rename_files_planned_in`), because another
+    // window's Rename Many may swap its name meanwhile.
     let left_alone: Vec<usize> = (0..from.len())
         .filter(|&k| picked.still_the_one_picked(&from[k]).is_err())
         .collect();
@@ -48,7 +49,7 @@ pub(super) fn rename_undoable(
     let (kept_from, kept_to) = pairs.iter().cloned().unzip();
     let renamed = match pairs.is_empty() {
         true => Ok(None),
-        false => rename_files(kept_from, kept_to, job, picked, marks),
+        false => rename_files_planned_in(plans, (kept_from, kept_to), job, picked, marks),
     };
     let (result, plan) = match renamed {
         Ok(plan) => (Ok(()), plan),
@@ -82,30 +83,11 @@ pub(super) fn rename_undoable(
 }
 
 /// Renames `from` to `to` with their sidecars, all or none. It is refused when a new name is
-/// another file's. When names swap, it goes through temporary names. The plan is on disk while
-/// it runs, and a failure is undone. It never replaces a file, also not one that another
-/// program makes meanwhile. Each photo is checked to be still the one `picked` right before it
-/// is renamed, under its sidecar's lock (`rename_files_planned_in`). Returns the plan of the
-/// renames done, to be removed once the window has followed them, and `None` when it went
-/// already.
-pub(super) fn rename_files(
-    from: Vec<PathBuf>,
-    to: Vec<PathBuf>,
-    job: &Job,
-    picked: &PickedFingerprints,
-    marks: &journal::MarksWhenBegun,
-) -> Result<Option<journal::RenamesDone>, RenameFailed> {
-    rename_files_planned_in(
-        crate::files::job_log::jobs_dir().map(|jobs| jobs.to_path_buf()),
-        (from, to),
-        job,
-        picked,
-        marks,
-    )
-}
-
-/// Renames `from` to `to` as `rename_files` does, with the plan in the folder `plans`. Nothing
-/// is renamed when the plan cannot be written there.
+/// another file's. When names swap, it goes through temporary names. The plan is on disk in the
+/// folder `plans` while it runs, and nothing is renamed when it cannot be written there. A
+/// failure is undone. It never replaces a file, also not one that another program makes
+/// meanwhile. Returns the plan of the renames done, to be removed once the window has followed
+/// them, and `None` when it went already.
 ///
 /// Each photo's steps and those of its sidecars come one after the other, and they are done
 /// under the sidecar locks of the photo's old and new name, as a sidecar write holds them. So

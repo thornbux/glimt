@@ -38,8 +38,8 @@ use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 
 /// The start of the hidden name that a swap gives a file between its two steps
-/// (`rename_steps::rename_files`). No other file takes such a name, and the plan's own steps fill
-/// it.
+/// (`rename_steps::rename_files_planned_in`). No other file takes such a name, and the plan's
+/// own steps fill it.
 pub const HIDDEN_NAME: &str = ".glimt-rename-";
 
 // The files of the deletes' logs that `DeleteLog::note_aside` synced on this thread, so that a
@@ -3553,8 +3553,8 @@ fn done_by_names(moves: &[(PathBuf, PathBuf)], done: usize) -> usize {
         }
     }
     // A swap ends under the names it started with. Its count passes half only after its
-    // middle is on disk (`rename_files`), so with a count below half those names say that it
-    // was not begun.
+    // middle is on disk (`rename_files_planned_in`), so with a count below half those names say
+    // that it was not begun.
     match (wrong == 0 && steps.len() >= done, earlier) {
         (true, Some(k)) if done < steps.len() / 2 => k,
         (true, _) => steps.len(),
@@ -5358,11 +5358,12 @@ mod tests {
             panic!("one plan");
         };
         // A swap not begun has the names of one done. Its count is below half then, because the
-        // middle of a swap is on disk, names first, before its count (`rename_files`). A count
-        // of half or more with no step on disk cannot happen, and which of the two it was
-        // cannot be told. The repair then takes the swap as done, and an undo is refused when
-        // a photo's check by its size and time finds the other photo's name holding it, which
-        // leaves every name as it is. It passed only when both files had the same time.
+        // middle of a swap is on disk, names first, before its count
+        // (`rename_files_planned_in`). A count of half or more with no step on disk cannot
+        // happen, and which of the two it was cannot be told. The repair then takes the swap as
+        // done, and an undo is refused when a photo's check by its size and time finds the other
+        // photo's name holding it, which leaves every name as it is. It passed only when both
+        // files had the same time.
         let cannot_be_told =
             cut == 0 && counted >= moves.len() / 2 && to.iter().all(|t| from.contains(t));
         let (_, left) = super::repaired(path, read, *done, undo).unwrap();
