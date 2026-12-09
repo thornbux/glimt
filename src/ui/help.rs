@@ -555,6 +555,15 @@ pub(crate) const MANUAL: &[(&str, &str)] = &[
          backup of the photo folders.",
     ),
     (
+        "Updates",
+        "Help → Check for Updates… asks glimt.pario.no whether a newer Glimt is out, and says \
+         what it found. Preferences → Start and system can check once a day, a few seconds after \
+         the start; that is off until you turn it on. The site sees only your IP address, and \
+         Glimt downloads nothing.\n\n\
+         A newer version shows in the status bar: a click opens the download page, and Dismiss \
+         hides it until a still newer version is out.",
+    ),
+    (
         "Checking images",
         "File → Check Images… opens each image of the list in the background, as the viewer would, \
          and lists those that cannot be:\n\n\

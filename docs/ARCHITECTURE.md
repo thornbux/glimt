@@ -52,6 +52,7 @@ holds only its `mod` lines, and a new module goes into the folder of what it doe
 | `src/features/tools.rs` | Tools (Geeqie's plugins): desktop files whose command runs on the selected files |
 | `src/features/print.rs` | Printing: a PDF of the images, sent to `lp` or saved |
 | `src/features/remote.rs` | `--remote`, `--remote-all` and `--name`: the socket, `COMMANDS`, the sender and the listener |
+| `src/features/update_check.rs` | The update check: the website's `release.json` read with curl, daily or from Help, and the status bar's offer |
 | `src/images.rs` | **The images/ folder:** from a file to pixels and back |
 | `src/images/decode.rs` | A file to pixels at the size shown, the shared decode budget, and `read_limited`, the one way a file is read whole |
 | `src/images/svg.rs` | SVG and SVGZ (feature `svg`), drawn in a child process with limits |

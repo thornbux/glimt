@@ -551,6 +551,13 @@ config! {
     print_footer: String = String::new(),
     /// On both sides of the paper, turned on the long edge, where the printer can.
     print_two_sided: bool = false,
+    /// Check once a day whether glimt.pario.no names a newer version (Help → Check for
+    /// Updates… works also with this off).
+    check_for_updates: bool = false,
+    /// The day of the last daily update check, as YYYY-MM-DD in UTC.
+    last_update_check: String = String::new(),
+    /// The newer version whose offer the user dismissed in the status bar, as X.Y.Z.
+    dismissed_update_version: String = String::new(),
 }
 
 impl Config {

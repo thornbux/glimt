@@ -4312,3 +4312,43 @@ msgstr "{file} is niet meer het gekopieerde bestand ({e}), en de kopie {to} kon 
 #, fuzzy
 msgid "their folder cannot be looked at now"
 msgstr "hun map kan nu niet worden gelezen"
+
+#: src/ui/actions.rs
+#, fuzzy
+msgid "Check for Updates…"
+msgstr "Controleren op updates…"
+
+#: src/features/update_check.rs
+#, fuzzy
+msgid "Glimt {version} is available"
+msgstr "Glimt {version} is beschikbaar"
+
+#: src/features/update_check.rs
+#, fuzzy
+msgid "Glimt is up to date"
+msgstr "Glimt is up-to-date"
+
+#: src/features/update_check.rs
+#, fuzzy
+msgid "Could not check for updates: {reason}"
+msgstr "Kon niet controleren op updates: {reason}"
+
+#: src/features/update_check.rs
+#, fuzzy
+msgid "the answer could not be read"
+msgstr "het antwoord kon niet worden gelezen"
+
+#: src/features/update_check.rs
+#, fuzzy
+msgid "the check stopped unexpectedly"
+msgstr "de controle stopte onverwacht"
+
+#: src/features/update_check.rs
+#, fuzzy
+msgid "Dismiss"
+msgstr "Negeren"
+
+#: src/ui/preferences.rs
+#, fuzzy
+msgid "Check for a new version of Glimt once a day (glimt.pario.no sees only your IP address)"
+msgstr "Eén keer per dag controleren op een nieuwe versie van Glimt (glimt.pario.no ziet alleen uw IP-adres)"

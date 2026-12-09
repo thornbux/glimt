@@ -153,6 +153,8 @@ struct App {
     check_images: Option<Option<ImageCheck>>,
     /// Commands from --remote, and the selects that wait until the list is read.
     remote: crate::features::remote::Listener,
+    /// The update check, and the newer version it found.
+    update_check: crate::features::update_check::UpdateCheck,
 }
 
 /// What Glimt reads of its own files before the window opens, in `main`, and hands to `App`: a
@@ -295,6 +297,7 @@ impl App {
             find_duplicates: None,
             check_images: None,
             remote: crate::features::remote::Listener::new(ctx, &busy, listens_without_name),
+            update_check: Default::default(),
             config,
         };
         app.open_at_start(ctx, path, &start.more_paths, opens_last_folder);

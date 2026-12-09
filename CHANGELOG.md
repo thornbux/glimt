@@ -5,6 +5,15 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- Help → Check for Updates… asks glimt.pario.no whether a newer Glimt is out, and says that one
+  is available, that Glimt is up to date, or why it could not check. Preferences → Start and
+  system can check once a day, a few seconds after the start; that is off until turned on, and
+  is silent when it cannot check. A newer version shows in the status bar, where a click opens
+  the download page and Dismiss hides it until a still newer version is out. The site sees only
+  the IP address, and nothing is downloaded.
+
 ### Fixed
 
 - An Undo of a Move to Trash cut off by a power cut no longer loses the marks and stars of the

@@ -4324,3 +4324,43 @@ msgstr "{file} nie jest już skopiowanym plikiem ({e}), a jego kopii {to} nie ud
 #, fuzzy
 msgid "their folder cannot be looked at now"
 msgstr "nie można teraz odczytać ich folderu"
+
+#: src/ui/actions.rs
+#, fuzzy
+msgid "Check for Updates…"
+msgstr "Sprawdź aktualizacje…"
+
+#: src/features/update_check.rs
+#, fuzzy
+msgid "Glimt {version} is available"
+msgstr "Glimt {version} jest dostępny"
+
+#: src/features/update_check.rs
+#, fuzzy
+msgid "Glimt is up to date"
+msgstr "Glimt jest aktualny"
+
+#: src/features/update_check.rs
+#, fuzzy
+msgid "Could not check for updates: {reason}"
+msgstr "Nie udało się sprawdzić aktualizacji: {reason}"
+
+#: src/features/update_check.rs
+#, fuzzy
+msgid "the answer could not be read"
+msgstr "nie udało się odczytać odpowiedzi"
+
+#: src/features/update_check.rs
+#, fuzzy
+msgid "the check stopped unexpectedly"
+msgstr "sprawdzanie nieoczekiwanie się zatrzymało"
+
+#: src/features/update_check.rs
+#, fuzzy
+msgid "Dismiss"
+msgstr "Odrzuć"
+
+#: src/ui/preferences.rs
+#, fuzzy
+msgid "Check for a new version of Glimt once a day (glimt.pario.no sees only your IP address)"
+msgstr "Sprawdzaj raz dziennie, czy jest nowa wersja Glimt (glimt.pario.no widzi tylko Twój adres IP)"

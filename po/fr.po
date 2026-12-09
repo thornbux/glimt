@@ -4312,3 +4312,43 @@ msgstr "{file} n'est plus le fichier copié ({e}), et sa copie {to} n'a pas pu �
 #, fuzzy
 msgid "their folder cannot be looked at now"
 msgstr "leur dossier ne peut pas être lu pour l'instant"
+
+#: src/ui/actions.rs
+#, fuzzy
+msgid "Check for Updates…"
+msgstr "Rechercher des mises à jour…"
+
+#: src/features/update_check.rs
+#, fuzzy
+msgid "Glimt {version} is available"
+msgstr "Glimt {version} est disponible"
+
+#: src/features/update_check.rs
+#, fuzzy
+msgid "Glimt is up to date"
+msgstr "Glimt est à jour"
+
+#: src/features/update_check.rs
+#, fuzzy
+msgid "Could not check for updates: {reason}"
+msgstr "Impossible de rechercher des mises à jour : {reason}"
+
+#: src/features/update_check.rs
+#, fuzzy
+msgid "the answer could not be read"
+msgstr "la réponse n'a pas pu être lue"
+
+#: src/features/update_check.rs
+#, fuzzy
+msgid "the check stopped unexpectedly"
+msgstr "la vérification s'est arrêtée de façon inattendue"
+
+#: src/features/update_check.rs
+#, fuzzy
+msgid "Dismiss"
+msgstr "Ignorer"
+
+#: src/ui/preferences.rs
+#, fuzzy
+msgid "Check for a new version of Glimt once a day (glimt.pario.no sees only your IP address)"
+msgstr "Rechercher une nouvelle version de Glimt une fois par jour (glimt.pario.no ne voit que votre adresse IP)"
