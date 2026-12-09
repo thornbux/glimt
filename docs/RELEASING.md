@@ -156,7 +156,9 @@ branch made from it and merged back into it; `main` gets the release branch only
    published is never moved.
 9. **Flathub and the website.** Glimt is not on Flathub yet, so nothing is sent there. Once
    Glimt is on Flathub, a pull request to its repository follows each tag (below). The website
-   (glimt-web) is updated when the maintainer asks.
+   (glimt-web) is updated when the maintainer asks. Its `release.json`, which the update check
+   of every Glimt since 0.118.0 reads, is updated by glimt-web's `tools/manual.py` at each
+   release, so a website deploy after the tag is what offers the new version.
 
 ## The release tests
 

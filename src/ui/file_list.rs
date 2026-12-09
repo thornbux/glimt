@@ -2167,6 +2167,7 @@ impl crate::App {
                         self.file_operations.stop_jobs();
                     }
                 }
+                self.update_offer(ui);
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     self.status_of_shown_image(ui, n);
                 });

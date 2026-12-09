@@ -170,6 +170,7 @@ const VIDEO: &[&str] = &[
 
 const START: &[&str] = &[
     "Start and system",
+    "Check for a new version of Glimt once a day (glimt.pario.no sees only your IP address)",
     "Custom window title (empty: \"image name - Glimt\"):",
     "Fields: %name%, %path%, %folder%, %app% and %id%. A | starts a part, left out when its fields are empty.",
     "Keep a list of recent folders (File → Open Recent)",
@@ -964,6 +965,10 @@ impl crate::App {
         changed |= checkbox(ui, &mut c.remote_control, remote).changed();
         let inhibit = tr("Keep the screen saver off in full screen");
         changed |= checkbox(ui, &mut c.inhibit_screensaver, inhibit).changed();
+        let updates = tr(
+            "Check for a new version of Glimt once a day (glimt.pario.no sees only your IP address)",
+        );
+        changed |= checkbox(ui, &mut c.check_for_updates, updates).changed();
         ui.show_label(tr("Custom window title (empty: \"image name - Glimt\"):"));
         let field = egui::TextEdit::singleline(&mut self.config.window_title)
             .desired_width(f32::INFINITY)

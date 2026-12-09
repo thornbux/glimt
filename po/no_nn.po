@@ -4324,3 +4324,43 @@ msgstr "{file} er ikkje lenger fila som vart kopiert ({e}), og kopien {to} kunne
 #, fuzzy
 msgid "their folder cannot be looked at now"
 msgstr "mappa deira kan ikkje lesast no"
+
+#: src/ui/actions.rs
+#, fuzzy
+msgid "Check for Updates…"
+msgstr "Sjå etter oppdateringar …"
+
+#: src/features/update_check.rs
+#, fuzzy
+msgid "Glimt {version} is available"
+msgstr "Glimt {version} er tilgjengeleg"
+
+#: src/features/update_check.rs
+#, fuzzy
+msgid "Glimt is up to date"
+msgstr "Glimt er oppdatert"
+
+#: src/features/update_check.rs
+#, fuzzy
+msgid "Could not check for updates: {reason}"
+msgstr "Kunne ikkje sjå etter oppdateringar: {reason}"
+
+#: src/features/update_check.rs
+#, fuzzy
+msgid "the answer could not be read"
+msgstr "svaret kunne ikkje lesast"
+
+#: src/features/update_check.rs
+#, fuzzy
+msgid "the check stopped unexpectedly"
+msgstr "sjekken stoppa uventa"
+
+#: src/features/update_check.rs
+#, fuzzy
+msgid "Dismiss"
+msgstr "Avvis"
+
+#: src/ui/preferences.rs
+#, fuzzy
+msgid "Check for a new version of Glimt once a day (glimt.pario.no sees only your IP address)"
+msgstr "Sjå etter ein ny versjon av Glimt éin gong om dagen (glimt.pario.no ser berre IP-adressa di)"

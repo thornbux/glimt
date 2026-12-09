@@ -3465,3 +3465,35 @@ msgstr "{file} er ikke lenger filen som ble kopiert ({e}), og kopien {to} kunne 
 #: src/files/journal.rs
 msgid "their folder cannot be looked at now"
 msgstr "mappen deres kan ikke leses nå"
+
+#: src/ui/actions.rs
+msgid "Check for Updates…"
+msgstr "Se etter oppdateringer …"
+
+#: src/features/update_check.rs
+msgid "Glimt {version} is available"
+msgstr "Glimt {version} er tilgjengelig"
+
+#: src/features/update_check.rs
+msgid "Glimt is up to date"
+msgstr "Glimt er oppdatert"
+
+#: src/features/update_check.rs
+msgid "Could not check for updates: {reason}"
+msgstr "Kunne ikke se etter oppdateringer: {reason}"
+
+#: src/features/update_check.rs
+msgid "the answer could not be read"
+msgstr "svaret kunne ikke leses"
+
+#: src/features/update_check.rs
+msgid "the check stopped unexpectedly"
+msgstr "sjekken stoppet uventet"
+
+#: src/features/update_check.rs
+msgid "Dismiss"
+msgstr "Avvis"
+
+#: src/ui/preferences.rs
+msgid "Check for a new version of Glimt once a day (glimt.pario.no sees only your IP address)"
+msgstr "Se etter en ny versjon av Glimt én gang om dagen (glimt.pario.no ser bare IP-adressen din)"

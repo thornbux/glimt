@@ -114,7 +114,11 @@ No test pins the following, so they are kept by hand:
 
 - what the commands print;
 - the formats inside the files Glimt owns: `key=value` read by name, the marks file's
-  `bits\tstars\tpath`, the keyword tree's `A|B|C`, a path to a line;
+  `bits\tstars\tpath`, the keyword tree's `A|B|C`, a path to a line, and the update check's
+  `last_update_check` (YYYY-MM-DD, UTC) and `dismissed_update_version` (X.Y.Z);
+- the website's `https://glimt.pario.no/release.json`, `{"version": "X.Y.Z"}`, which the
+  update check of every released Glimt since 0.118.0 reads, so the website keeps its place and
+  its field;
 - the reserved `%` codes of `Exec`, which the manual names.
 
 Glimt 0.96.0 dropped every old name that 0.74.0 to 0.80.0 had renamed (the settings' and

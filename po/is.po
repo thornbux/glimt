@@ -4312,3 +4312,43 @@ msgstr "{file} er ekki lengur skráin sem var afrituð ({e}), og ekki var hægt 
 #, fuzzy
 msgid "their folder cannot be looked at now"
 msgstr "ekki er hægt að lesa möppuna þeirra núna"
+
+#: src/ui/actions.rs
+#, fuzzy
+msgid "Check for Updates…"
+msgstr "Leita að uppfærslum…"
+
+#: src/features/update_check.rs
+#, fuzzy
+msgid "Glimt {version} is available"
+msgstr "Glimt {version} er fáanlegt"
+
+#: src/features/update_check.rs
+#, fuzzy
+msgid "Glimt is up to date"
+msgstr "Glimt er uppfært"
+
+#: src/features/update_check.rs
+#, fuzzy
+msgid "Could not check for updates: {reason}"
+msgstr "Ekki tókst að leita að uppfærslum: {reason}"
+
+#: src/features/update_check.rs
+#, fuzzy
+msgid "the answer could not be read"
+msgstr "ekki tókst að lesa svarið"
+
+#: src/features/update_check.rs
+#, fuzzy
+msgid "the check stopped unexpectedly"
+msgstr "athugunin stöðvaðist óvænt"
+
+#: src/features/update_check.rs
+#, fuzzy
+msgid "Dismiss"
+msgstr "Hunsa"
+
+#: src/ui/preferences.rs
+#, fuzzy
+msgid "Check for a new version of Glimt once a day (glimt.pario.no sees only your IP address)"
+msgstr "Leita að nýrri útgáfu af Glimt einu sinni á dag (glimt.pario.no sér aðeins IP-töluna þína)"
