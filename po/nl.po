@@ -4312,3 +4312,8 @@ msgstr "{file} is niet meer het gekopieerde bestand ({e}), en de kopie {to} kon 
 #, fuzzy
 msgid "their folder cannot be looked at now"
 msgstr "hun map kan nu niet worden gelezen"
+
+#: src/ui/dialogs.rs
+#, fuzzy
+msgid "Could not leave the names as they are: {e}. They are asked about again."
+msgstr "Kon de namen niet laten zoals ze zijn: {e}. Er wordt opnieuw naar gevraagd."

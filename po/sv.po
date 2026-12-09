@@ -4312,3 +4312,8 @@ msgstr "{file} är inte längre filen som kopierades ({e}), och kopian {to} kund
 #, fuzzy
 msgid "their folder cannot be looked at now"
 msgstr "deras mapp kan inte läsas nu"
+
+#: src/ui/dialogs.rs
+#, fuzzy
+msgid "Could not leave the names as they are: {e}. They are asked about again."
+msgstr "Kunde inte låta namnen vara som de är: {e}. Det frågas om dem igen."

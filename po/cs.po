@@ -4336,3 +4336,8 @@ msgstr "{file} už není zkopírovaný soubor ({e}) a jeho kopii {to} nebylo mo�
 #, fuzzy
 msgid "their folder cannot be looked at now"
 msgstr "jejich složku teď nelze přečíst"
+
+#: src/ui/dialogs.rs
+#, fuzzy
+msgid "Could not leave the names as they are: {e}. They are asked about again."
+msgstr "Jména nelze ponechat tak, jak jsou: {e}. Zeptáme se na ně znovu."

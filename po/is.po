@@ -4312,3 +4312,8 @@ msgstr "{file} er ekki lengur skráin sem var afrituð ({e}), og ekki var hægt 
 #, fuzzy
 msgid "their folder cannot be looked at now"
 msgstr "ekki er hægt að lesa möppuna þeirra núna"
+
+#: src/ui/dialogs.rs
+#, fuzzy
+msgid "Could not leave the names as they are: {e}. They are asked about again."
+msgstr "Gat ekki látið heitin vera eins og þau eru: {e}. Spurt er um þau aftur."

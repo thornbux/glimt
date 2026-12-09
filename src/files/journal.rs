@@ -306,6 +306,20 @@ impl CutShort {
     }
 }
 
+/// Why the names of a plan of Rename Many cut short were not left as they are (`leave_names`).
+#[derive(Debug)]
+pub enum NotLeft {
+    /// The plan is gone, as another window has put it right already.
+    PutRightElsewhere,
+    /// The plan could not be opened, or another window has it open. It stays, to be asked about
+    /// at the next start.
+    Untouched(std::io::Error),
+    /// A folder of the plan cannot be told now, as on a card not mounted, or the plan cannot be
+    /// read. It stays, and is asked about again at once, as a refused repair is
+    /// (`repair_cut_short`), so that its files stay held until the user answers.
+    AskedAgain(std::io::Error),
+}
+
 /// How a caller of `Journal::rename_step` proves that the step may change the file at its old
 /// name. Each step takes the proof of what it renames: a photo the look at it right before its
 /// first step (`PickedFingerprints::still_the_one_picked`), a sidecar the sidecar that xmp found
@@ -3335,27 +3349,24 @@ pub fn names_left(cut_short: &CutShort, undo_them: bool) -> String {
 /// kill before then follows them again. Before, the plan went first, and such a kill left the
 /// marks at the old names. The plan is `None` when the names cannot all be told, as it then stays
 /// for a later start, or when its record cannot be written, as it then goes as before. Returns
-/// `Err(None)` when the plan is gone, as another window has put it right already, and
-/// `Err(Some(why))` when it could not be opened, another window has it open now, or a folder of
-/// it cannot be told now, as on a card not mounted. The plan then stays, to be asked about at the
-/// next start.
+/// why nothing was left as it is otherwise (`NotLeft`).
 pub fn leave_names(
     cut_short: &CutShort,
     marks_now: &MarksAtOldNames,
-) -> Result<(Moves, Option<RenamesDone>), Option<std::io::Error>> {
+) -> Result<(Moves, Option<RenamesDone>), NotLeft> {
     let (plan, moves, done) = (&cut_short.plan, &cut_short.moves[..], cut_short.done);
     // Only one window at a time, and only while the plan is there, as `repair_cut_short`.
     let held =
         crate::files::file_io::open_if_unlocked(plan, crate::files::file_io::Opening::Existing)
             .map_err(|e| match e.kind() {
-                std::io::ErrorKind::NotFound => None,
-                std::io::ErrorKind::WouldBlock => Some(std::io::Error::other(
+                std::io::ErrorKind::NotFound => NotLeft::PutRightElsewhere,
+                std::io::ErrorKind::WouldBlock => NotLeft::Untouched(std::io::Error::other(
                     crate::support::lang::tr("another window has them open"),
                 )),
-                _ => Some(e),
+                _ => NotLeft::Untouched(e),
             })?;
-    if !is_linked(&held).map_err(Some)? {
-        return Err(None);
+    if !is_linked(&held).map_err(NotLeft::Untouched)? {
+        return Err(NotLeft::PutRightElsewhere);
     }
     // Each file is followed to the name the count says it has now, and a pair is given only
     // where the file may be there (`is_followed`). Taken from the count alone, a repair that
@@ -3364,13 +3375,13 @@ pub fn leave_names(
     // The user chose to leave the names, and the plan was read whole, so it may go.
     let read = read_plan_known(plan, moves.len());
     let sure = Sure::of(&read);
-    let (known, folders) = read.map_err(Some)?;
+    let (known, folders) = read.map_err(NotLeft::AskedAgain)?;
     let left = done_by_names(moves, done.unwrap_or(0)).min(moves.len());
     let files = files_of(moves, left, &known);
-    // Nothing is left as it is while a folder of the plan cannot be told, and the plan stays to
-    // be asked about at the next start.
+    // Nothing is left as it is while a folder of the plan cannot be told, and the plan is asked
+    // about again.
     let (followed, told) = followed_when_left(moves, folders, &files).map_err(|CannotTell| {
-        Some(std::io::Error::other(crate::support::lang::tr(
+        NotLeft::AskedAgain(std::io::Error::other(crate::support::lang::tr(
             "their folder cannot be looked at now",
         )))
     })?;
@@ -3394,7 +3405,7 @@ pub fn leave_names(
 /// Leaves the names of the plan `cut_short` as they are, as `leave_names` does, and removes the
 /// plan kept, as the window does once it has followed it. Returns the renames done.
 #[cfg(test)]
-pub fn left_as_they_are(cut_short: &CutShort) -> Result<Moves, Option<std::io::Error>> {
+pub fn left_as_they_are(cut_short: &CutShort) -> Result<Moves, NotLeft> {
     let (followed, kept) = leave_names(cut_short, &MarksAtOldNames::new())?;
     kept.into_iter().for_each(RenamesDone::remove_now);
     Ok(followed)
@@ -4354,7 +4365,7 @@ mod tests {
         );
         assert!(matches!(
             super::left_as_they_are(&super::CutShort::in_a_test(&plan, &moves, done)),
-            Err(Some(_))
+            Err(super::NotLeft::AskedAgain(_))
         ));
         assert!(plan.exists());
         std::fs::remove_dir_all(dir).unwrap();
@@ -4924,7 +4935,11 @@ mod tests {
         take_out();
         let cut_short = super::CutShort::in_a_test(&path, &moves, Some(1));
         let left = super::leave_names(&cut_short, &marks_now);
-        assert!(matches!(left, Err(Some(_))), "{:?}", left.map(|l| l.0));
+        assert!(
+            matches!(left, Err(super::NotLeft::AskedAgain(_))),
+            "{:?}",
+            left.map(|l| l.0)
+        );
         assert_eq!(super::cut_short_plans(&plans).len(), 1);
         super::ON_ANOTHER_DEVICE.with_borrow_mut(Vec::clear);
         std::fs::remove_dir_all(dir).unwrap();

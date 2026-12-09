@@ -1078,6 +1078,10 @@ impl crate::App {
         if !self.are_free_to_change(&held_back_files) {
             return;
         }
+        // Taken before the plans are, which lets go of it: a plan that is asked about again gets
+        // it back.
+        let list = (self.file_operations.names_left())
+            .map_or_else(String::new, |(list, _)| list.to_owned());
         let plans = match work {
             CutShortWork::SaveList(..) => Vec::new(),
             _ => self.file_operations.take_cut_short(),
@@ -1100,7 +1104,9 @@ impl crate::App {
             CutShortWork::PutRight(undo) => {
                 put_cut_short_right(plans, (undo, &marks_now), &report_tx)
             }
-            CutShortWork::LeaveNames => leave_names_as_they_are(&plans, &marks_now, &report_tx),
+            CutShortWork::LeaveNames => {
+                leave_names_as_they_are((plans, list), &marks_now, &report_tx)
+            }
             CutShortWork::SaveList(list, file) => save_names_left(&list, &file, kept),
         });
     }
@@ -1466,29 +1472,37 @@ fn put_cut_short_right(
 /// Leaves the files of the renames cut short `plans` under the names they have now. Nothing is
 /// renamed or deleted. The marks and collections follow the renames that were done, through
 /// `report_tx`, from `marks_now`, the marks at the old names as the answer was given, and each
-/// plan goes once they are written (`journal::leave_names`). Returns what to tell.
+/// plan goes once they are written (`journal::leave_names`). A plan whose folder cannot be told
+/// now, or that cannot be read, is asked about again at once with `list`, the files not under the
+/// names they were to get, as a refused repair is. Returns what to tell.
 fn leave_names_as_they_are(
-    plans: &[journal::CutShort],
+    (plans, list): (Vec<journal::CutShort>, String),
     marks_now: &journal::MarksAtOldNames,
     report_tx: &AnswerSender<OperationReport>,
 ) -> Option<Told> {
+    use journal::NotLeft;
     let (mut left, mut failed, mut renames_done) = (Vec::new(), None, Vec::new());
+    let (mut asked_again, mut failed_again) = (Vec::new(), None);
     let mut marks_at_new_names = journal::MarksAtNewNames::new();
     let mut answered = false;
     for plan in plans {
         // Read before the plan goes.
         let known = journal::read_marks_at_new_names(plan.path());
-        match journal::leave_names(plan, marks_now) {
+        match journal::leave_names(&plan, marks_now) {
             // Kept until followed, the plan holds the marks at the new names.
             Ok((_, Some(kept))) => renames_done.push(kept),
             Ok((followed, None)) => {
                 marks_at_new_names.extend(known);
                 left.extend(followed);
             }
-            Err(None) => continue,
-            Err(Some(e)) => {
+            Err(NotLeft::PutRightElsewhere) => continue,
+            Err(NotLeft::Untouched(e)) => {
                 failed = Some(e);
                 continue;
+            }
+            Err(NotLeft::AskedAgain(e)) => {
+                failed_again = Some(e);
+                asked_again.push(plan);
             }
         }
         answered = true;
@@ -1498,8 +1512,18 @@ fn leave_names_as_they_are(
         moved: FilesMoved::FromARecord(left),
         marks_at_new_names,
         renames_done,
+        cut_short_left: (!asked_again.is_empty()).then_some((asked_again, list)),
         ..Default::default()
     });
+    if let Some(e) = failed_again {
+        return Some(Told::FailedWrite(
+            tf!(
+                "Could not leave the names as they are: {e}. They are asked about again.",
+                e
+            )
+            .into(),
+        ));
+    }
     // A plan that could not be opened or is open in another window stays, and is told.
     if let Some(e) = failed {
         return Some(Told::FailedWrite(
@@ -2638,13 +2662,13 @@ mod tests {
         // The plan is gone: another window took it.
         let moves = vec![(dir.join("a.jpg"), dir.join("b.jpg"))];
         let plan = crate::files::job_log::JobLogPath::in_a_test(&dir.join("plan-gone"));
-        let plans = [crate::files::journal::CutShort::in_a_test(
+        let plans = vec![crate::files::journal::CutShort::in_a_test(
             &plan,
             &moves,
             Some(1),
         )];
         let told = super::leave_names_as_they_are(
-            &plans,
+            (plans, String::new()),
             &Default::default(),
             &app.file_operations.report_sender(),
         );
@@ -2676,11 +2700,11 @@ mod tests {
         let started = journal::start_journal(&plans, &moves).unwrap();
         let plan = started.path().clone();
         started.keep_on_disk();
-        let held = [journal::CutShort::in_a_test(&plan, &moves, Some(0))];
+        let held = vec![journal::CutShort::in_a_test(&plan, &moves, Some(0))];
         let other = std::fs::File::open(&plan).unwrap();
         other.lock().unwrap();
         let told = super::leave_names_as_they_are(
-            &held,
+            (held, String::new()),
             &Default::default(),
             &app.file_operations.report_sender(),
         );
@@ -2698,6 +2722,60 @@ mod tests {
             .filter(|record| matches!(record, Record::Step { .. }))
             .count();
         assert_eq!((job, steps), ("rename", 1));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// Leaving the names while their stick is not mounted asks about the plan again at once,
+    /// with the list of the files left, and says so.
+    /// Risk: a Leave on a card not mounted leaves the plan neither asked about nor held for the
+    /// rest of the session, and another rename takes its photos' names.
+    #[test]
+    fn leaving_names_whose_stick_is_not_mounted_asks_again() {
+        use crate::files::journal;
+        use crate::support::test_support::run_background_until;
+        let dir =
+            std::env::temp_dir().join(format!("glimt-test-leave-stick-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let (stick, plans) = (dir.join("stick"), dir.join("plans"));
+        std::fs::create_dir_all(&stick).unwrap();
+        let (mut app, ctx) = crate::support::test_support::app_on(&dir);
+        std::fs::write(stick.join("a.jpg"), "a").unwrap();
+        let moves = vec![(stick.join("a.jpg"), stick.join("c.jpg"))];
+        let mut plan = journal::start_journal(&plans, &moves).unwrap();
+        journal::rename_step(
+            crate::files::file_io::Checked::in_a_test(&moves[0].0),
+            &moves[0].1,
+        )
+        .unwrap()
+        .in_a_test();
+        plan.count_rename_done().unwrap();
+        let path = plan.path().clone();
+        plan.keep_on_disk();
+        // Its folder on another device, as an empty mount point is.
+        journal::ON_ANOTHER_DEVICE.with_borrow_mut(|folders| folders.push(stick.clone()));
+        let told = super::leave_names_as_they_are(
+            (
+                vec![journal::CutShort::in_a_test(&path, &moves, Some(1))],
+                "the list".into(),
+            ),
+            &Default::default(),
+            &app.file_operations.report_sender(),
+        );
+        journal::ON_ANOTHER_DEVICE.with_borrow_mut(Vec::clear);
+        let Some(super::Told::FailedWrite(failure)) = told else {
+            panic!("{told:?}")
+        };
+        assert!(
+            failure.text().contains("asked about again."),
+            "{}",
+            failure.text()
+        );
+        let asked = |app: &crate::App| !app.file_operations.cut_short().is_empty();
+        assert!(run_background_until(&mut app, &ctx, asked));
+        assert_eq!(app.file_operations.cut_short()[0].path(), &path);
+        let list = app.file_operations.names_left().map(|(list, _)| list);
+        assert_eq!(list, Some("the list"));
+        assert_eq!(journal::cut_short_plans(&plans).len(), 1);
         std::fs::remove_dir_all(dir).unwrap();
     }
 }
