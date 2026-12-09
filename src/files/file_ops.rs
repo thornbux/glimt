@@ -6931,6 +6931,8 @@ mod tests {
     /// log at the `aside` record of a sidecar, and the delete takes its files in the order of
     /// their sidecar locks. Seed 1 takes a JPEG without a sidecar, one with its sidecar, and a
     /// RAW file with its own sidecar and Adobe's beside a JPEG of its name stem, which stays.
+    /// Seed 2 takes a JPEG without a sidecar and one whose sidecar the trash refuses
+    /// (`delete_job`), so that a Move to Trash takes the photo back out of the trash.
     fn photos_deleted(
         dir: &std::path::Path,
         job: crate::support::test_support::CaseJob,
@@ -6954,6 +6956,17 @@ mod tests {
                 ],
                 vec![b, a],
             ),
+            2 => {
+                let refused = photos.join("refused.jpg");
+                (
+                    vec![
+                        file(b.clone(), CaseFileIs::Photo, (1, 1)),
+                        file(refused.clone(), CaseFileIs::Photo, (2, 2)),
+                        sidecar(photos.join("refused.jpg.xmp"), &refused),
+                    ],
+                    vec![b, refused],
+                )
+            }
             _ => (
                 vec![
                     file(b.clone(), CaseFileIs::Photo, (1, 1)),
@@ -6978,8 +6991,19 @@ mod tests {
     }
 
     /// Does the delete of `case`, for good or to the trash as its job says, as the window's job
-    /// does, with its log in the folder of the case's logs.
+    /// does, with its log in the folder of the case's logs. The trash refuses a sidecar whose
+    /// name starts with "refused.jpg.", as gio does one it may not move.
     fn delete_job(case: &crate::support::test_support::Case) {
+        let refused: Vec<PathBuf> = (case.files.iter())
+            .map(|file| file.path.clone())
+            .filter(|path| {
+                let name = path.file_name().unwrap().to_string_lossy();
+                name.starts_with("refused.jpg.")
+            })
+            .collect();
+        if !refused.is_empty() {
+            crate::files::trash::GIO_REFUSES_IN_A_TEST.set(Some(refused));
+        }
         let (removal, kind) = match case.job {
             crate::support::test_support::CaseJob::MoveToTrash => (super::Removal::Trash, "trash"),
             _ => (super::Removal::ForGood, "delete"),
@@ -7051,7 +7075,8 @@ mod tests {
     /// only the names in the case's folder, and the trash is the tests' own, outside it.
     /// Risk: a power cut keeps the move of a file into the trash and loses the line of the log
     /// about it, so that its marks and stars stay at its name, where the next file of that name
-    /// shows them; or a kill leaves a photo that stays without its sidecar.
+    /// shows them; or a kill leaves a photo that stays without its sidecar, also one that the
+    /// Move to Trash takes back out of the trash, as the trash refused its sidecar.
     #[test]
     fn a_move_to_trash_killed_at_any_moment_is_put_right_at_the_next_start() {
         use crate::support::test_support::{CaseJob, KeptBytes, KeptNames, KilledJob, Stop};
@@ -7068,7 +7093,7 @@ mod tests {
                 Stop::PowerCut(KeptNames::All, KeptBytes::Synced),
             ]
         };
-        killed.at_every_moment(&[0, 1], &stops);
+        killed.at_every_moment(&[0, 1, 2], &stops);
     }
 
     /// Glimt killed during a Delete for good after it put a photo's sidecar aside under a hidden

@@ -279,6 +279,9 @@ pub(crate) struct DeleteSorted {
     pub(crate) untold: HashSet<PathBuf>,
     /// The photos of a delete for good found gone for the first time at this start.
     pub(crate) found_now: HashSet<PathBuf>,
+    /// The photos of a Move to Trash that went while the trash refused their sidecar, which
+    /// stayed at its name, each with that sidecar: they are taken back out of the trash.
+    pub(crate) taken_back: Vec<(PathBuf, PathBuf)>,
     /// What is told, in the log's order.
     pub(crate) tells: Vec<Tell>,
 }
@@ -753,7 +756,15 @@ pub(crate) fn delete_records(job: &'static str, records: &[Record]) -> DeleteRec
 /// went or after. When its photo is surely gone, the start that first finds it keeps it untold,
 /// and it is found now (`found`), told once. A later start finishes the step: when the photo is
 /// still surely gone, it went, and when it is there, it stayed. Each is told once.
-pub(crate) fn sort_deleted(r: &DeleteRecords, obs: &Observations) -> DeleteSorted {
+///
+/// A photo of a Move to Trash that went while its sidecar of Glimt's own stayed at its name is
+/// taken back (`sidecar_left_behind`), as the Move to Trash takes it back when no kill comes
+/// between (`delete_steps::take_back_from_the_trash`). The log's last write was at `written`.
+pub(crate) fn sort_deleted(
+    r: &DeleteRecords,
+    obs: &Observations,
+    written: Option<(i64, i64)>,
+) -> DeleteSorted {
     let mut sorted = DeleteSorted::default();
     let is_unfinished = |name: &PathBuf| r.job == "delete" && !r.done.contains(name);
     for (name, known) in r.names.iter().zip(&r.known) {
@@ -769,12 +780,18 @@ pub(crate) fn sort_deleted(r: &DeleteRecords, obs: &Observations) -> DeleteSorte
                 sorted.untold.insert(name.clone());
                 sorted.found_now.insert(name.clone());
             }
-            Ok(true) => {
-                if is_unfinished(name) {
-                    sorted.tells.push(Tell::StillGone(name.clone()));
+            Ok(true) => match sidecar_left_behind(r, obs, name, written) {
+                Ok(Some(sidecar)) => sorted.taken_back.push((name.clone(), sidecar)),
+                Ok(None) => {
+                    if is_unfinished(name) {
+                        sorted.tells.push(Tell::StillGone(name.clone()));
+                    }
+                    sorted.gone.push(name.clone());
                 }
-                sorted.gone.push(name.clone());
-            }
+                Err(_) => {
+                    sorted.untold.insert(name.clone());
+                }
+            },
             Ok(false) if is_as_known(obs, name, *known) => {
                 if is_unfinished(name) && was_found {
                     sorted.tells.push(Tell::ThereAgain(name.clone()));
@@ -788,6 +805,30 @@ pub(crate) fn sort_deleted(r: &DeleteRecords, obs: &Observations) -> DeleteSorte
         }
     }
     sorted
+}
+
+/// Returns the sidecar of Glimt's own that the photo `name` of a Move to Trash, which went, left
+/// at its name when the trash refused it: one there that was written no later than the log's
+/// last write at `written`. A sidecar written later, or a log whose time is not known, is no
+/// proof that it is the photo's own, so the photo stays in the trash. Returns `None` for a delete
+/// for good, and why not when the look at the sidecar failed.
+fn sidecar_left_behind(
+    r: &DeleteRecords,
+    obs: &Observations,
+    name: &Path,
+    written: Option<(i64, i64)>,
+) -> Decided<Option<PathBuf>> {
+    if r.job != "trash" {
+        return Ok(None);
+    }
+    // ponytail: only the sidecar of Glimt's own; Adobe's sidecar that the trash refused stays
+    // apart from its RAW file, as its name needs its folder read. Add it when a start reads it.
+    let sidecar = crate::metadata::xmp::sidecar(name);
+    match (obs.name(&sidecar), written) {
+        (Seen::CannotTell, _) => Err(Why::LookFailed),
+        (Seen::There((_, _, time)), Some(written)) if time <= written => Ok(Some(sidecar)),
+        _ => Ok(None),
+    }
 }
 
 /// Returns what an Undo from the trash whose log says `records` had put back when Glimt was
@@ -1491,6 +1532,76 @@ mod tests {
         ];
         for (risk, obs, expected) in rows {
             assert_eq!(folders_can_be_told(&moves, &obs), expected, "{risk}");
+        }
+    }
+
+    /// Each row: a log of `job` whose photo /c/a.png is seen as `photo` and its sidecar
+    /// /c/a.png.xmp as `sidecar`, the log last written at time 5, and whether the start takes the
+    /// photo back out of the trash, forgets it, leaves it as not left, or cannot tell, with the
+    /// risk the row covers.
+    #[test]
+    fn a_start_takes_back_a_trashed_photo_whose_sidecar_stayed() {
+        let (a, side) = ("/c/a.png", "/c/a.png.xmp");
+        let rows = [
+            (
+                "a photo trashed without its refused sidecar comes back beside it",
+                "trash",
+                (Seen::Gone, Seen::There(print(1, 4))),
+                "taken back",
+            ),
+            (
+                "a sidecar written after the log is no proof that it is the photo's own",
+                "trash",
+                (Seen::Gone, Seen::There(print(1, 6))),
+                "gone",
+            ),
+            (
+                "a sidecar that went with its photo leaves it in the trash",
+                "trash",
+                (Seen::Gone, Seen::Gone),
+                "gone",
+            ),
+            (
+                "a failed look at the sidecar keeps the log and the marks",
+                "trash",
+                (Seen::Gone, Seen::CannotTell),
+                "untold",
+            ),
+            (
+                "another photo at the name since keeps its own sidecar and the marks",
+                "trash",
+                (Seen::There(print(9, 4)), Seen::There(print(1, 4))),
+                "not as left",
+            ),
+            (
+                "a delete for good takes nothing out of the trash",
+                "delete",
+                (Seen::Gone, Seen::There(print(1, 4))),
+                "gone",
+            ),
+        ];
+        for (risk, job, (photo, sidecar), expected) in rows {
+            let obs = on_card(
+                (0, None, None),
+                at(5, 3, DiskNow::default()),
+                &[(a, photo), (side, sidecar)],
+            );
+            let r = DeleteRecords {
+                job,
+                names: vec![PathBuf::from(a)],
+                known: vec![Some(print(2, 1))],
+                done: HashSet::from([PathBuf::from(a)]),
+                ..Default::default()
+            };
+            let sorted = sort_deleted(&r, &obs, Some((5, 0)));
+            let got = match sorted {
+                s if !s.taken_back.is_empty() => "taken back",
+                s if !s.gone.is_empty() => "gone",
+                s if !s.not_as_left.is_empty() => "not as left",
+                s if !s.untold.is_empty() => "untold",
+                _ => "nothing",
+            };
+            assert_eq!(got, expected, "{risk}");
         }
     }
 }

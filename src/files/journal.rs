@@ -1889,18 +1889,32 @@ fn put_right_a_delete(
     jobs: PathBuf,
 ) -> (DeleteLog, Vec<PathBuf>, LogAfterTheStart) {
     let r = &records;
-    let names: Vec<&Path> = r.names.iter().map(PathBuf::as_path).collect();
+    // A Move to Trash's photo is looked at with its sidecar of Glimt's own, which the trash may
+    // have refused (`job_decisions::sort_deleted`).
+    let sidecars: Vec<PathBuf> = match r.job {
+        "trash" => (r.names.iter())
+            .map(|name| crate::metadata::xmp::sidecar(name))
+            .collect(),
+        _ => Vec::new(),
+    };
+    let names: Vec<&Path> = (r.names.iter().chain(&sidecars))
+        .map(PathBuf::as_path)
+        .collect();
     let obs = observe(r.folders.clone(), &names, &[]);
-    let sorted = job_decisions::sort_deleted(r, &obs);
+    let written = (time.and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()))
+        .map(|d| (d.as_secs() as i64, i64::from(d.subsec_nanos())));
+    let sorted = job_decisions::sort_deleted(r, &obs, written);
     tell(&sorted.tells);
     let DeleteSorted {
-        gone,
+        mut gone,
         stayed,
         not_as_left,
         mut untold,
         found_now,
+        taken_back,
         ..
     } = sorted;
+    gone.extend(photos_back_from_the_trash(&taken_back, time));
     // The files that went stay in the log while the collection cannot be written, so that a
     // later start takes them out of it.
     if forget_in_the_collection_shown(r.collection.as_deref(), &gone).is_err() {
@@ -2197,6 +2211,39 @@ pub(crate) fn may_be_hidden(
         photo = escaped_name(photo),
         e
     ))
+}
+
+/// Takes each photo of `taken_back`, given as (photo, sidecar), back out of the trash beside its
+/// sidecar: a Move to Trash cut short by a kill moved the photo there while the trash refused
+/// the sidecar, which stayed at its name. The Move to Trash takes it back so when no kill comes
+/// between (`delete_steps::take_back_from_the_trash`). Only what went by the log's last write at
+/// `time` comes back. Returns the photos that did not come back, which went: their marks are
+/// forgotten, as the trash could not be read or no longer holds them, which is told.
+fn photos_back_from_the_trash(
+    taken_back: &[(PathBuf, PathBuf)],
+    time: Option<std::time::SystemTime>,
+) -> Vec<PathBuf> {
+    let photos: Vec<PathBuf> = taken_back.iter().map(|(photo, _)| photo.clone()).collect();
+    // The decision takes back none without the log's time.
+    let Some(since) = time.filter(|_| !photos.is_empty()) else {
+        return photos;
+    };
+    let _locks = crate::metadata::xmp::lock_sidecars(&photos);
+    let trash_move = crate::files::trash::TrashMove {
+        out_without_answer: Default::default(),
+        files: photos.clone(),
+        sidecars: Vec::new(),
+        sidecars_left: taken_back.iter().map(|(_, side)| side.clone()).collect(),
+        since,
+        marks: Default::default(),
+        collection: None,
+    };
+    let trash_dirs = crate::files::trash::trash_dirs;
+    let (back, error) = crate::files::trash::restore_until(&trash_move, trash_dirs, since);
+    if let Some(error) = error {
+        crate::files::file_io::save_failed(error);
+    }
+    photos.into_iter().filter(|p| !back.contains(p)).collect()
 }
 
 /// Takes back from the trash the sidecars of the files `stayed`, which a delete's log names and
