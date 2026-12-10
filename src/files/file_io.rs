@@ -2066,11 +2066,9 @@ fn rename_facts(from: &Path, device: u64) -> Option<RenameFacts> {
 /// Finds what the file system of `folder` can do when it renames, with names of Glimt's own
 /// there (`PROBE_PREFIX`): a hidden file made new, renamed with RENAME_NOREPLACE onto a free
 /// name, as FUSE looks for a name in the way itself before its daemon sees the flag; where
-/// that cannot be done, linked to another name; and looked for under its name in capitals. The
-/// error of a link never tells what the file system can do (since Linux 6.15 FUSE answers EPERM
-/// where the daemon has no links, and before that rclone answered EIO), so any failed link
-/// counts as none. The names are removed afterwards, and those that an earlier probe left
-/// (`remove_old_probes`). Returns the error of a step that failed otherwise.
+/// that cannot be done, linked to another name (`has_no_links` judges a failed link); and
+/// looked for under its name in capitals. The names are removed afterwards, and those that an
+/// earlier probe left (`remove_old_probes`). Returns the error of a step that failed otherwise.
 /// ponytail: the case alone is probed; a file system that keeps case but ignores Unicode
 /// normalization is taken for one that keeps both, which refuses a rename between such names
 /// as a name taken. Probe a decomposed name too if such a share is met.
@@ -2087,7 +2085,8 @@ fn probe_renames(folder: &Path) -> std::io::Result<RenameFacts> {
             Ok(()) => (ProbedWay::NoReplace, &renamed),
             Err(e) if is_no_one_step(&e) => match link(&made, &linked) {
                 Ok(()) => (ProbedWay::Links, &made),
-                Err(_) => (ProbedWay::Neither, &made),
+                Err(e) if has_no_links(&e, &made) => (ProbedWay::Neither, &made),
+                Err(e) => return Err(e),
             },
             Err(e) => return Err(e),
         };
@@ -2105,6 +2104,31 @@ fn probe_renames(folder: &Path) -> std::io::Result<RenameFacts> {
         let _ = remove_own_path(name, OwnName::File);
     }
     probed
+}
+
+/// Returns whether the probe's link of its new file `made` failed with the error `e` in a way
+/// that says that the file system has no links, so that the probe finds `ProbedWay::Neither`
+/// and the rename that it decides is plain. Any other error is a probe that failed, and says
+/// nothing of the file system: no room (ENOSPC, EDQUOT), not allowed (EACCES, EROFS), `made`
+/// gone (ENOENT, as another Glimt's sweep may take it), or no answer (EINTR, ETIMEDOUT).
+/// What a link answered, as measured (2026-12-10):
+///
+/// | File system | link |
+/// |---|---|
+/// | rclone on Linux 6.8 | EIO |
+/// | FUSE without links since Linux 6.15 | EPERM |
+/// | vfat | EPERM |
+/// | sshfs | done |
+///
+/// EIO is also what sshfs or NFS answers when the server does not, so it counts as no links
+/// only while a sure look still finds `made` there.
+fn has_no_links(e: &std::io::Error, made: &Path) -> bool {
+    use libc::{EIO, ENOSYS, ENOTSUP, EPERM};
+    match e.raw_os_error() {
+        Some(EPERM | ENOSYS | ENOTSUP) => true,
+        Some(EIO) => is_surely_there(made),
+        _ => false,
+    }
 }
 
 /// Removes the names of earlier probes in `folder` (`probe_renames`) that a kill left there:
@@ -6267,6 +6291,38 @@ mod tests {
             "{kept}"
         );
         assert!(super::took_the_new_spelling(&a, &a).is_ok());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// A link that the file system lacks makes the probe find no links, and any other failed
+    /// link is a failed probe. Risk: a link that failed for want of room, or a moment without
+    /// an answer, fixed plain renames on sshfs or NFS for the whole run.
+    #[test]
+    fn only_a_link_the_disk_lacks_is_no_links() {
+        let dir = std::env::temp_dir().join(format!("glimt-test-no-links-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let (made, gone) = (dir.join("made"), dir.join("gone"));
+        std::fs::write(&made, "").unwrap();
+        let error = std::io::Error::from_raw_os_error;
+        for e in [libc::EPERM, libc::ENOSYS, libc::ENOTSUP] {
+            assert!(super::has_no_links(&error(e), &gone), "{e}");
+        }
+        assert!(super::has_no_links(&error(libc::EIO), &made));
+        assert!(!super::has_no_links(&error(libc::EIO), &gone));
+        let failed = [
+            libc::ENOSPC,
+            libc::EDQUOT,
+            libc::EROFS,
+            libc::EACCES,
+            libc::ENOENT,
+            libc::EINTR,
+            libc::ETIMEDOUT,
+            libc::EEXIST,
+        ];
+        for e in failed {
+            assert!(!super::has_no_links(&error(e), &made), "{e}");
+        }
         std::fs::remove_dir_all(dir).unwrap();
     }
 
