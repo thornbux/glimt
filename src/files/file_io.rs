@@ -2080,12 +2080,17 @@ pub(crate) fn rename_never_over(from: Checked<'_>, to: &Path) -> Result<Renamed,
 }
 
 /// Returns whether nothing is at `to`, the new name of a plain rename (`Way::PlainRename`). A
-/// name whose look failed counts as there, as does a link that points nowhere. On a file system
-/// that ignores case (`facts`), a name that a look finds is there only when its folder lists a
-/// name that folds together with it, as rclone with --vfs-case-insensitive leaves the kernel a
-/// name that a look finds for a moment after its entry was renamed away. A folder that cannot be
-/// read then holds it. Only a name that a look finds is listed, so a rename onto a free name
-/// reads no folder.
+/// name that a look finds is there, as is a link that points nowhere, and on a file system that
+/// keeps case so is a name whose look failed. On a file system that ignores case (`facts`), a
+/// name that a look finds, or whose look failed, is there unless its folder's listing proves it
+/// free, as rclone with --vfs-case-insensitive leaves the kernel a name that a look finds for a
+/// moment after its entry was renamed away. The listing proves it only where the fold is exact:
+/// the name and every name listed are ASCII, and none is the name or folds together with it
+/// (`save::names_fold_together`). Rust's lowercase is not the disk's whole fold for other names:
+/// rclone also folds Unicode normalization (Café spelt with a combining accent) and by Go's
+/// `EqualFold` (the Kelvin sign with k), so a name that a look found there is refused as taken,
+/// which is told, rather than renamed over. A folder that cannot be read holds it too. Only a
+/// name that a look does not find gone is listed, so a rename onto a free name reads no folder.
 fn is_free_for_a_plain_rename(to: &Path, facts: Option<RenameFacts>) -> bool {
     if is_surely_gone(to) {
         return true;
@@ -2096,11 +2101,14 @@ fn is_free_for_a_plain_rename(to: &Path, facts: Option<RenameFacts>) -> bool {
     let (Some(folder), Some(name)) = (to.parent(), to.file_name()) else {
         return false;
     };
+    if !name.is_ascii() {
+        return false;
+    }
     let Some(names) = names_in_folder(folder) else {
         return false;
     };
     let folds_to = |n: &std::ffi::OsString| {
-        n == name || crate::images::save::names_fold_together(to, &folder.join(n))
+        n == name || !n.is_ascii() || crate::images::save::names_fold_together(to, &folder.join(n))
     };
     !names.iter().any(folds_to)
 }
@@ -6485,6 +6493,38 @@ mod tests {
         assert_eq!(case(Err(error(libc::ENOENT))).unwrap(), Case::Kept);
         assert_eq!(case(Err(error(libc::EIO))).unwrap(), Case::Folds);
         assert!(case(Err(error(libc::EACCES))).is_err());
+    }
+
+    /// On rclone with --vfs-case-insensitive, a look at Café.jpg spelt in NFC finds Café.jpg
+    /// spelt with a combining accent (NFD), which the listing holds, as rclone folds Unicode
+    /// normalization too. Here a stale name stands for that look.
+    /// Risk: the plain rename takes the name for free, as no listed name folds with it by Rust's
+    /// lowercase, and on a remote that takes both spellings for one name replaces the photo.
+    #[test]
+    fn a_plain_rename_onto_a_name_a_look_finds_beside_its_nfd_spelling_is_refused() {
+        let dir = std::env::temp_dir().join(format!("glimt-test-nfd-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let (nfd, nfc, b) = (
+            dir.join("Cafe\u{301}.jpg"),
+            dir.join("Caf\u{e9}.jpg"),
+            dir.join("b.jpg"),
+        );
+        std::fs::write(&nfd, "nfd").unwrap();
+        std::fs::write(&b, "b").unwrap();
+        let share = crate::support::test_support::SimulatedShare::over(&dir);
+        share.folds_case();
+        share.cannot_rename_in_one_step();
+        share.cannot_link();
+        share.keeps_a_stale_name(&nfc);
+        let renamed = super::rename_never_over(super::Checked::in_a_test(&b), &nfc);
+        drop(share);
+        let e = renamed.unwrap_err().into_io_error();
+        assert_eq!(e.kind(), std::io::ErrorKind::AlreadyExists, "{e}");
+        assert_eq!(std::fs::read_to_string(&b).unwrap(), "b");
+        assert_eq!(std::fs::read_to_string(&nfd).unwrap(), "nfd");
+        assert!(super::is_surely_gone(&nfc));
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// On a file system that ignores case and gives each spelling an inode of its own (rclone
