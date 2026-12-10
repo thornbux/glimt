@@ -1275,33 +1275,29 @@ fn case_folded(a: &Path, b: &Path) -> bool {
     if !names_fold_together(a, b) {
         return false;
     }
-    let Ok(entries) = std::fs::read_dir(folder) else {
+    // A listing that cannot be read says nothing, so the names stay two files.
+    let Some(listed) = crate::files::file_io::names_in_folder(folder) else {
         return false;
     };
-    let mut listed = [false; 2];
-    for entry in entries {
-        // A listing cut short says nothing, so the names stay two files.
-        let Ok(entry) = entry else {
-            return false;
-        };
-        let found = entry.file_name();
-        listed[0] |= found == x;
-        listed[1] |= found == y;
-    }
-    listed != [true, true]
+    !(listed.contains(x) && listed.contains(y))
 }
 
 /// Returns whether `a` and `b` are two spellings of one name in one folder that a file system
-/// ignoring case takes for one: names that differ, and are the same in small letters.
+/// ignoring case takes for one: names that differ, and are the same in small letters
+/// (`fold_key`).
 pub(crate) fn names_fold_together(a: &Path, b: &Path) -> bool {
-    let name = |p: &Path| {
-        p.file_name()
-            .and_then(std::ffi::OsStr::to_str)
-            .map(str::to_lowercase)
-    };
-    a.parent() == b.parent()
-        && a.file_name() != b.file_name()
-        && name(a).is_some_and(|x| Some(x) == name(b))
+    a.file_name() != b.file_name() && fold_key(a).is_some_and(|key| Some(key) == fold_key(b))
+}
+
+/// Returns what the name `path` folds to: its folder and its name in small letters. Names with
+/// the same key fold together (`names_fold_together`), and this is the one rule Glimt folds
+/// names by. A name that is not UTF-8 gives `None` and folds with no other. This is only Rust's
+/// lowercase: a disk may fold more (rclone also folds Unicode normalization and by Go's
+/// `EqualFold`), so a fold decides only which names go to their folder's listing, and the plain
+/// rename trusts it only for ASCII names (`file_io::is_free_for_a_plain_rename`).
+pub(crate) fn fold_key(path: &Path) -> Option<(Option<&Path>, String)> {
+    let name = path.file_name()?.to_str()?;
+    Some((path.parent(), name.to_lowercase()))
 }
 
 /// Returns what tells the file or folder at `path` from every other (`DiskIdentity`). Every

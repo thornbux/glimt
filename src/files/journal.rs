@@ -3753,19 +3753,16 @@ fn done_by_names(moves: &[(PathBuf, PathBuf)], done: usize) -> usize {
     }
 }
 
-/// Returns those of `names` that fold together with another of them
-/// (`save::names_fold_together`). A plan with no case-only rename has none, and no folder is
-/// read for it.
+/// Returns those of `names` that fold together with another of them (`save::fold_key`). A
+/// plan with no case-only rename has none, and no folder is read for it.
 fn names_that_fold_together<'a>(
     names: impl Iterator<Item = &'a Path>,
 ) -> std::collections::HashSet<&'a Path> {
     let mut by_folded: std::collections::HashMap<_, Vec<&Path>> = Default::default();
     for name in names {
-        let folded = (name.file_name()).map(|n| n.to_string_lossy().to_lowercase());
-        by_folded
-            .entry((name.parent(), folded))
-            .or_default()
-            .push(name);
+        if let Some(key) = crate::images::save::fold_key(name) {
+            by_folded.entry(key).or_default().push(name);
+        }
     }
     (by_folded.into_values())
         .filter(|names| names.len() > 1)

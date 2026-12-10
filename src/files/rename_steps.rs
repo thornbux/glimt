@@ -238,12 +238,12 @@ pub(super) fn plan_the_renames(
 /// names.
 fn is_a_swap(from: &[PathBuf], to: &[PathBuf], staying: &[PathBuf]) -> Result<bool, RenameFailed> {
     let sources: HashSet<&PathBuf> = from.iter().chain(staying).collect();
-    let folded = |p: &Path| p.to_string_lossy().to_lowercase();
-    let folded_ours: HashSet<String> = sources.iter().map(|p| folded(p)).collect();
+    let folded = crate::images::save::fold_key;
+    let folded_ours: HashSet<_> = sources.iter().filter_map(|p| folded(p)).collect();
     let mut names = xmp::AdobeNames::arriving(to.iter().cloned());
     // Each folder is read once, and only for a name that folds together with one of ours.
     let mut folders: HashMap<PathBuf, Option<HashSet<OsString>>> = HashMap::new();
-    let mut there = |p: &Path| match folded_ours.contains(&folded(p)) {
+    let mut there = |p: &Path| match folded(p).is_some_and(|key| folded_ours.contains(&key)) {
         true => {
             let dir = p.parent().unwrap_or(Path::new("")).to_owned();
             let listed = (folders.entry(dir))
@@ -263,7 +263,7 @@ fn is_a_swap(from: &[PathBuf], to: &[PathBuf], staying: &[PathBuf]) -> Result<bo
             crate::files::file_io::names_in_folder,
         )?;
     }
-    Ok(case_only || to.iter().any(|t| folded_ours.contains(&folded(t))))
+    Ok(case_only || (to.iter()).any(|t| folded(t).is_some_and(|key| folded_ours.contains(&key))))
 }
 
 /// Returns the photos `from` to be renamed to `to`, each with the sidecars that move with it
@@ -378,17 +378,18 @@ pub(super) fn ours_but_case(
     in_the_way: impl Iterator<Item = PathBuf>,
     listed: impl Fn(&Path) -> Option<HashSet<OsString>>,
 ) -> Result<(), ShownText> {
-    let folded = |p: &Path| p.to_string_lossy().to_lowercase();
+    let folded = crate::images::save::fold_key;
     // It is built once, so a rename of 20,000 files on a card does not compare every pair.
-    let ours: HashMap<String, FileFingerprint> = from
+    let ours: HashMap<_, FileFingerprint> = from
         .iter()
-        .filter_map(|f| Some((folded(f), fingerprint(f)?)))
+        .filter_map(|f| Some((folded(f)?, fingerprint(f)?)))
         .collect();
     // The name in the way finds one of ours: the same file, or, on a file system that ignores
     // case, an entry of the same size and time, as rclone gives each spelling an inode of its
     // own. Only one entry can answer to a folded name there.
     let is_ours = |at: &Path| {
-        let (Some(now), Some(&known)) = (fingerprint(at), ours.get(&folded(at))) else {
+        let known = folded(at).and_then(|key| ours.get(&key).copied());
+        let (Some(now), Some(known)) = (fingerprint(at), known) else {
             return false;
         };
         now == known
