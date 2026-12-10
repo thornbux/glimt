@@ -24,7 +24,7 @@ if [ "$(id -u)" = 0 ]; then
     apt-get update -qq >/dev/null
     apt-get install -y -qq xvfb xdotool x11-utils xclip imagemagick libimage-exiftool-perl ffmpeg \
         poppler-utils libglib2.0-bin colord-data python3 procps libgl1-mesa-dri libegl1 libgl1 \
-        libxkbcommon-x11-0 libxcursor1 libxrandr2 libxi6 libx11-xcb1 sqlite3 shared-mime-info python3-nibabel python3-h5py python3-openslide python3-mrcfile python3-astropy python3-pydicom python3-gdcm libgdcm-tools default-jre-headless unzip dosfstools rclone fuse3 gvfs gvfs-fuse gvfs-backends openssh-server dbus python3-fusepy >/dev/null || { echo "FAIL installing the tools"; exit 1; }
+        libxkbcommon-x11-0 libxcursor1 libxrandr2 libxi6 libx11-xcb1 sqlite3 shared-mime-info python3-nibabel python3-h5py python3-openslide python3-mrcfile python3-astropy python3-pydicom python3-gdcm libgdcm-tools default-jre-headless unzip dosfstools rclone fuse3 sshfs gvfs gvfs-fuse gvfs-backends openssh-server dbus python3-fusepy >/dev/null || { echo "FAIL installing the tools"; exit 1; }
     # Bio-Formats for its format is no Debian package: its release, checked against the hash
     # it had when added.
     curl -sfL -o /tmp/bftools.zip \
@@ -696,6 +696,78 @@ leave_free() {
 }
 # Pictures without the colours of a notice, which a gradient of blues with noise lacks.
 blue_photo() { convert -size $1 gradient:navy-blue -attenuate 0.5 +noise Gaussian -quality 95 $2; }
+# What the photo $1 and its sidecar $1.xmp hold, to follow them to their names.
+odd_mount_pair() { echo "$(md5sum <$1 | cut -c1-32) $(cat $1.xmp)"; }
+# The names in the folder $1, without the note planted beside a stale probe.
+odd_mount_names() { ls -A $1 | grep -vxF .glimt-probe-notes.txt | tr '\n' ' '; }
+# odd_mount_steps NAME MNT BACK: on a FUSE mount at MNT of the folder BACK, a Rename that
+# changes only case, a Move with the sidecar and its Undo, and a Rename Many that changes case
+# and swaps names, each photo with a sidecar (#326). All is read from BACK, which holds the true
+# names. NEW must show every new name with each photo and sidecar whole under it, no hidden
+# name left, and the stale probe of a killed Glimt removed by its own probe, never a file of
+# another pattern beside it. OLD is noted. These hold the probe and the way of renaming chosen
+# from it (0.119) on real mounts; 0.118 renamed through hidden names and passes most of them.
+odd_mount_steps() {
+    local name=$1 m=$2 b=$3 want got told p old_pairs
+    odd_mount_check() { if [ $V = new ]; then expect "$name: $1" "$2" "$3"; else note "old: $name: $1: $2"; fi; }
+    mkdir -p $m/sub $m/many
+    blue_photo 64x64 $m/a.jpg; echo "sidecar a" >$m/a.jpg.xmp
+    for n in 1 2 3; do blue_photo 64x64 $m/many/IMG_$n.JPG; echo "sidecar $n" >$m/many/IMG_$n.JPG.xmp; done
+    # A probe left by a Glimt killed in it (a pid that does not run), and a file of another
+    # pattern beside it, which no probe may touch. Made through the mount, as rclone keeps its
+    # listing of a folder for minutes and would not see them on the server yet.
+    echo stale >$m/.glimt-probe-999999-x
+    echo mine >$m/.glimt-probe-notes.txt
+    want=$(odd_mount_pair $b/a.jpg)
+    config confirm_trash=false confirm_delete=false
+    start $m
+    until_current $m/a.jpg 30
+    key ctrl+r; until_drawn "OK (Enter)"; key ctrl+a; xdotool type --delay 30 A.jpg; key Return
+    told=no
+    until_ok "[ \"\$(odd_mount_names $b)\" = 'A.jpg A.jpg.xmp many sub ' ]" 20 \
+        || { until_error_notice $name-$V-case 10 && told=yes; }
+    shot $name-$V-case
+    got="$(odd_mount_names $b)told: $told"
+    [ -e $b/A.jpg.xmp ] && got="$got $(odd_mount_pair $b/A.jpg)"
+    odd_mount_check "a case-only Rename shows the new case, the photo and sidecar whole" \
+        "$got" "A.jpg A.jpg.xmp many sub told: no $want"
+    odd_mount_check "the stale probe removed, the file beside it kept" \
+        "$(ls -A $b | grep -c '^\.glimt-probe-999999-x$') $(cat $b/.glimt-probe-notes.txt 2>/dev/null)" "0 mine"
+    p=$(ls $b | grep -ix a.jpg)
+    answer $m/sub; key ctrl+m
+    until_ok "[ \"\$(odd_mount_names $b/sub)\" = '$p $p.xmp ' ]" 20
+    odd_mount_check "a Move within the mount, with its sidecar, whole" \
+        "$(odd_mount_names $b)/ $(odd_mount_names $b/sub)$(odd_mount_pair $b/sub/$p 2>/dev/null)" \
+        "many sub / $p $p.xmp $want"
+    key ctrl+z
+    until_ok "[ \"\$(odd_mount_names $b)\" = '$p $p.xmp many sub ' ]" 20
+    odd_mount_check "the Move undone, whole" \
+        "$(odd_mount_names $b)/ $(odd_mount_names $b/sub)$(odd_mount_pair $b/$p 2>/dev/null)" \
+        "$p $p.xmp many sub / $want"
+    quit
+    # Sorted by name, descending: IMG_3 becomes img_1, IMG_2 img_2 (its case only) and IMG_1
+    # img_3, which takes the name IMG_3 had where case folds.
+    want=$(for n in 3 2 1; do odd_mount_pair $b/many/IMG_$n.JPG; done)
+    old_pairs=$(for n in 1 2 3; do odd_mount_pair $b/many/IMG_$n.JPG; done)
+    config sort_ascending=false
+    start $m/many
+    until_current $m/many/IMG_3.JPG 30
+    key ctrl+a; key ctrl+r; until_drawn "OK (Enter)"; key ctrl+a
+    xdotool type --delay 30 'img_#'; sleep 0.4
+    key Return
+    told=no
+    until_ok "[ \"\$(odd_mount_names $b/many)\" = 'img_1.JPG img_1.JPG.xmp img_2.JPG img_2.JPG.xmp img_3.JPG img_3.JPG.xmp ' ]" 30 \
+        || { until_error_notice $name-$V-many 10 && told=yes; }
+    shot $name-$V-many
+    quit
+    got="$(odd_mount_names $b/many)told: $told"
+    [ $told = yes ] && got="$got $(for n in 1 2 3; do odd_mount_pair $b/many/IMG_$n.JPG 2>/dev/null; done | md5sum | cut -c1-8) (old pairs $(echo "$old_pairs" | md5sum | cut -c1-8))"
+    [ $told = no ] && got="$got $(for n in 1 2 3; do odd_mount_pair $b/many/img_$n.JPG 2>/dev/null; done)"
+    odd_mount_check "Rename Many with a case change and a swap: each photo and sidecar whole under its new name" \
+        "$got" "img_1.JPG img_1.JPG.xmp img_2.JPG img_2.JPG.xmp img_3.JPG img_3.JPG.xmp told: no $want"
+    odd_mount_check "no hidden name left" \
+        "$(ls -A $b $b/many $b/sub | grep '^\.glimt' | grep -vxF .glimt-probe-notes.txt | tr '\n' ' ')" ""
+}
 
 cd /tmp
 
@@ -2289,6 +2361,61 @@ gio mount -u "sftp://localhost/" 2>/dev/null
 fusermount3 -uz $XDG_RUNTIME_DIR/gvfs 2>/dev/null
 kill $(echo "$bus" | tail -1) 2>/dev/null
 unset DBUS_SESSION_BUS_ADDRESS
+
+section "rclone with files of another user: a case-only Rename, a Move with its sidecar and its Undo, a Rename Many swap, all whole"
+# rclone shows the files as another uid's (--uid/--gid), as a mount made for another user or
+# by root does. rclone has neither RENAME_NOREPLACE nor hard links, so a rename there is a plain
+# one (#326). See odd_mount_steps: guards that 0.118 passes too.
+fuse=yes
+for v in new old; do
+    as_version $v
+    b=/tmp/rclone-uid-back-$v m=/tmp/rclone-uid-$v
+    mkdir -p $b $m
+    rclone mount --daemon --uid $(($(id -u) + 1)) --gid $(($(id -g) + 1)) $b $m 2>/dev/null
+    if ! grep -q " $m fuse.rclone " /proc/mounts; then
+        fail "no rclone mount: run.sh's containers need --privileged for /dev/fuse"
+        continue
+    fi
+    odd_mount_steps rclone-uid $m $b
+    fusermount3 -uz $m
+done
+
+section "rclone that ignores case: a case-only Rename, a Move with its sidecar and its Undo, a Rename Many swap, all whole"
+# --vfs-case-insensitive, as rclone mounts OneDrive or Dropbox: A.jpg is found as a.jpg, and a
+# plain rename of a.jpg to A.jpg answers ok and keeps the name a.jpg. A rename that changes only
+# case must not be a copy or a link and an unlink, which would delete the photo (#326). See
+# odd_mount_steps: guards that 0.118 passes too.
+fuse=yes
+for v in new old; do
+    as_version $v
+    b=/tmp/rclone-fold-back-$v m=/tmp/rclone-fold-$v
+    mkdir -p $b $m
+    rclone mount --daemon --vfs-case-insensitive $b $m 2>/dev/null
+    if ! grep -q " $m fuse.rclone " /proc/mounts; then
+        fail "no rclone mount: run.sh's containers need --privileged for /dev/fuse"
+        continue
+    fi
+    odd_mount_steps rclone-fold $m $b
+    fusermount3 -uz $m
+done
+
+section "sshfs over ssh to localhost: a case-only Rename, a Move with its sidecar and its Undo, a Rename Many swap, all whole"
+# sshfs has hard links but answers RENAME_NOREPLACE onto a free name with EINVAL (#326). The
+# sshd and the tester's key come with fuse=yes. See odd_mount_steps: guards that 0.118 passes
+# too.
+fuse=yes
+for v in new old; do
+    as_version $v
+    b=/tmp/sshfs-back-$v m=/tmp/sshfs-$v
+    mkdir -p $b $m
+    timeout 30 sshfs -o BatchMode=yes localhost:$b $m 2>/dev/null
+    if ! grep -q " $m fuse.sshfs " /proc/mounts; then
+        fail "no sshfs mount: run.sh's containers need --privileged for /dev/fuse, and the sshd"
+        continue
+    fi
+    odd_mount_steps sshfs $m $b
+    fusermount3 -uz $m
+done
 
 section "Rename Many with Include Subfolders: the view stays on the folder and its subfolders"
 for v in new old; do
