@@ -1665,11 +1665,12 @@ pub(crate) fn simulated_share_rename_facts(path: &std::path::Path) -> Option<(bo
 }
 
 /// Returns the name at which a look at `path` finds its entry on the simulated share over it.
-/// A name the share keeps stale (`SimulatedShare::keeps_a_stale_name`) finds the share's folder.
-/// Where the share ignores case (`SimulatedShare::folds_case`), each part of the name below the
-/// share's folder that its folder does not list as it is spelt finds the one entry there spelt
-/// another way, as a look on FAT or rclone with --vfs-case-insensitive does. Elsewhere, and
-/// where no entry folds to the part, it is `path` itself.
+/// A name the share keeps stale (`SimulatedShare::keeps_a_stale_name`) finds the share's folder
+/// where no entry spelt another way answers first. Where the share ignores case
+/// (`SimulatedShare::folds_case`), each part of the name below the share's folder that its
+/// folder does not list as it is spelt finds the one entry there spelt another way, as a look on
+/// FAT or rclone with --vfs-case-insensitive does. Elsewhere, and where no entry folds to the
+/// part, it is `path` itself.
 pub(crate) fn simulated_share_spelling(path: &std::path::Path) -> std::path::PathBuf {
     let mut shares = lock_even_if_poisoned(&SHARES);
     // A stale name answers only until an entry of that spelling is there.
@@ -1689,20 +1690,19 @@ pub(crate) fn simulated_share_spelling(path: &std::path::Path) -> std::path::Pat
             Some(dir)
         })
         .filter(|_| !is_listed());
-    if let Some(dir) = stale {
-        return dir;
-    }
     let folds = |share: &ShareRules| {
         (share.rules.iter())
             .any(|rule| rule.holds_for(path) && matches!(rule.answer, Answer::FoldsCase))
     };
-    let Some(dir) = (shares.iter())
+    let folding = (shares.iter())
         .find(|share| path.starts_with(&share.dir) && folds(share))
-        .map(|share| share.dir.clone())
-    else {
-        return path.to_path_buf();
-    };
+        .map(|share| share.dir.clone());
     drop(shares);
+    // The fold answers first, so that a look at a stale name while an entry spelt another way
+    // is there counts as a folded look (`SimulatedShare::folded_looks_made`).
+    let Some(dir) = folding else {
+        return stale.unwrap_or_else(|| path.to_path_buf());
+    };
     let mut at = dir.clone();
     for part in path.strip_prefix(&dir).unwrap().components() {
         let part = part.as_os_str();
@@ -1716,11 +1716,12 @@ pub(crate) fn simulated_share_spelling(path: &std::path::Path) -> std::path::Pat
         };
         at.push(spelt.map_or(part, |name| name.as_os_str()));
     }
-    if at != path {
-        let mut shares = lock_even_if_poisoned(&SHARES);
-        if let Some(share) = shares.iter_mut().find(|share| share.dir == dir) {
-            share.folded_looks += 1;
-        }
+    if at == path {
+        return stale.unwrap_or(at);
+    }
+    let mut shares = lock_even_if_poisoned(&SHARES);
+    if let Some(share) = shares.iter_mut().find(|share| share.dir == dir) {
+        share.folded_looks += 1;
     }
     at
 }
