@@ -22,8 +22,9 @@ thread_local! {
     /// `trash_by_hand`, as another user who swaps the folder's name meanwhile would.
     static MEANWHILE: std::cell::RefCell<Option<Box<dyn FnOnce()>>> =
         const { std::cell::RefCell::new(None) };
-    /// The files that the next `trash` of a test refuses as gio would, which goes on with the
-    /// others and fails at the end. `None` trashes by hand, as tests do without gio.
+    /// The files that the next `trash` of a test that is given one of them refuses as gio
+    /// would, which goes on with the others and fails at the end. A job in chunks reaches them
+    /// in any of its calls. `None` trashes by hand, as tests do without gio.
     pub(crate) static GIO_REFUSES_IN_A_TEST: std::cell::RefCell<Option<Vec<PathBuf>>> =
         const { std::cell::RefCell::new(None) };
 }
@@ -709,7 +710,7 @@ pub(crate) fn trash(checked: &[Checked<'_>]) -> Vec<(PathBuf, StepError)> {
     // files into the user's own trash.
     let has_gio = !cfg!(test) && has_program("gio");
     #[cfg(test)]
-    if let Some(refused) = GIO_REFUSES_IN_A_TEST.take() {
+    if let Some(refused) = refused_in_a_test(paths) {
         return match gio_in_a_test(paths, &refused) {
             Ok(()) => Vec::new(),
             Err(e) => left_by_a_program(paths, &e),
@@ -744,6 +745,18 @@ pub(crate) fn trash(checked: &[Checked<'_>]) -> Vec<(PathBuf, StepError)> {
         })
         .filter(|(_, step)| !step.found_nothing())
         .collect()
+}
+
+/// Returns the files that a test's trash refuses (`GIO_REFUSES_IN_A_TEST`), taken by the first
+/// call that is given one of them, and `None` for any other call.
+#[cfg(test)]
+fn refused_in_a_test(paths: &[PathBuf]) -> Option<Vec<PathBuf>> {
+    let is_given = |r: &Option<Vec<PathBuf>>| {
+        (r.as_ref()).is_some_and(|r| paths.iter().any(|p| r.contains(p)))
+    };
+    GIO_REFUSES_IN_A_TEST
+        .with_borrow(is_given)
+        .then(|| GIO_REFUSES_IN_A_TEST.take())?
 }
 
 /// Trashes `paths` by hand as gio does, all but those of `refused`, and fails at the end when

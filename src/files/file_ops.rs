@@ -6974,7 +6974,11 @@ mod tests {
     /// their sidecar locks. Seed 1 takes a JPEG without a sidecar, one with its sidecar, and a
     /// RAW file with its own sidecar and Adobe's beside a JPEG of its name stem, which stays.
     /// Seed 2 takes a JPEG without a sidecar and one whose sidecar the trash refuses
-    /// (`delete_job`), so that a Move to Trash takes the photo back out of the trash.
+    /// (`delete_job`), so that a Move to Trash takes the photo back out of the trash. Seed 3
+    /// takes eight JPEGs, whose sidecar locks make two chunks or more, one with its sidecar, and
+    /// one whose sidecar the trash refuses and whose rename out of the trash loses its answer
+    /// (`lost_answer_out_of_the_trash`). That photo is named after the case's folder, so that
+    /// its name in the tests' trash is its own.
     fn photos_deleted(
         dir: &std::path::Path,
         job: crate::support::test_support::CaseJob,
@@ -7009,6 +7013,26 @@ mod tests {
                     vec![b, refused],
                 )
             }
+            3 => {
+                let name = dir.file_name().unwrap().to_string_lossy();
+                let refused = photos.join(format!("refused-{name}.jpg"));
+                let mut files: Vec<CaseFile> = (0..8u8)
+                    .map(|k| {
+                        file(
+                            photos.join(format!("p{k}.jpg")),
+                            CaseFileIs::Photo,
+                            (k + 1, k % 6),
+                        )
+                    })
+                    .collect();
+                let picked: Vec<PathBuf> = files.iter().map(|f| f.path.clone()).collect();
+                files.push(sidecar(photos.join("p0.jpg.xmp"), &picked[0]));
+                files.push(file(refused.clone(), CaseFileIs::Photo, (20, 5)));
+                files.push(sidecar(crate::metadata::xmp::sidecar(&refused), &refused));
+                let picked = [picked, vec![refused]].concat();
+                assert!(crate::metadata::xmp::chunks_by_sidecar_lock(&picked, 100).len() >= 2);
+                (files, picked)
+            }
             _ => (
                 vec![
                     file(b.clone(), CaseFileIs::Photo, (1, 1)),
@@ -7032,20 +7056,56 @@ mod tests {
         }
     }
 
-    /// Does the delete of `case`, for good or to the trash as its job says, as the window's job
-    /// does, with its log in the folder of the case's logs. The trash refuses a sidecar whose
-    /// name starts with "refused.jpg.", as gio does one it may not move.
-    fn delete_job(case: &crate::support::test_support::Case) {
-        let refused: Vec<PathBuf> = (case.files.iter())
+    /// Returns the sidecars of `case` that the trash refuses: those of a photo whose name starts
+    /// with "refused", as gio refuses one it may not move.
+    fn sidecars_the_trash_refuses(case: &crate::support::test_support::Case) -> Vec<PathBuf> {
+        (case.files.iter())
             .map(|file| file.path.clone())
             .filter(|path| {
                 let name = path.file_name().unwrap().to_string_lossy();
-                name.starts_with("refused.jpg.")
+                name.starts_with("refused") && name.ends_with(".xmp")
             })
-            .collect();
+            .collect()
+    }
+
+    /// Puts a share over the name in the tests' trash of each photo of `case` named
+    /// "refused-…", on which a rename out of the trash is done and loses its answer, and after
+    /// which the looks there fail, so that it may have been done. Returns the shares, whose
+    /// rules hold while they live.
+    fn lost_answer_out_of_the_trash(
+        case: &crate::support::test_support::Case,
+    ) -> Vec<crate::support::test_support::SimulatedShare> {
+        let home = crate::files::config::host_xdg_dir("XDG_DATA_HOME", ".local/share", "Trash");
+        let lost = (case.picked.iter()).filter(|p| {
+            p.file_name()
+                .unwrap()
+                .to_string_lossy()
+                .starts_with("refused-")
+        });
+        lost.map(|photo| {
+            let in_trash = home
+                .clone()
+                .unwrap()
+                .join("files")
+                .join(photo.file_name().unwrap());
+            let share = crate::support::test_support::SimulatedShare::over(&in_trash);
+            share.loses_answers_from(&in_trash, libc::EIO);
+            share.fails_after_step(&in_trash, &[&in_trash], libc::EIO);
+            share
+        })
+        .collect()
+    }
+
+    /// Does the delete of `case`, for good or to the trash as its job says, as the window's job
+    /// does, with its log in the folder of the case's logs. The trash refuses the sidecars of
+    /// `sidecars_the_trash_refuses`, and the rename back out of the trash of a photo of
+    /// `lost_answer_out_of_the_trash` loses its answer.
+    fn delete_job(case: &crate::support::test_support::Case) {
+        let refused = sidecars_the_trash_refuses(case);
         if !refused.is_empty() {
             crate::files::trash::GIO_REFUSES_IN_A_TEST.set(Some(refused));
         }
+        let _shares = lost_answer_out_of_the_trash(case);
         let (removal, kind) = match case.job {
             crate::support::test_support::CaseJob::MoveToTrash => (super::Removal::Trash, "trash"),
             _ => (super::Removal::ForGood, "delete"),
@@ -7063,6 +7123,8 @@ mod tests {
             &job,
             &mut errors,
         );
+        // A delete for good calls no trash, which leaves the refusal to the thread's next test.
+        crate::files::trash::GIO_REFUSES_IN_A_TEST.set(None);
     }
 
     /// Does what the next starts do with the logs of deletes that `case` left: the marks and
@@ -7123,11 +7185,26 @@ mod tests {
     fn a_move_to_trash_killed_at_any_moment_is_put_right_at_the_next_start() {
         use crate::support::test_support::{CaseJob, KeptBytes, KeptNames, KilledJob, Stop};
         let case = |dir: &std::path::Path, seed| photos_deleted(dir, CaseJob::MoveToTrash, seed);
+        // The start comes after the job's log was last written ten seconds after the photos
+        // went, as a large job's later chunks write to it minutes later. This stands for time
+        // that passed, not a wait: a test cannot let seconds pass at every moment.
+        let start = |case: &crate::support::test_support::Case, _| {
+            for log in std::fs::read_dir(case.logs()).unwrap().flatten() {
+                let log = log.path();
+                if log.is_file() {
+                    let file = std::fs::File::options().write(true).open(&log).unwrap();
+                    let written = file.metadata().unwrap().modified().unwrap();
+                    file.set_modified(written + std::time::Duration::from_secs(10))
+                        .unwrap();
+                }
+            }
+            start_after_a_delete(case)
+        };
         let killed = KilledJob {
             name: "trash",
             case: &case,
             job: &delete_job,
-            start: &|case, _| start_after_a_delete(case),
+            start: &start,
         };
         let stops = |_, _| {
             vec![
@@ -7135,12 +7212,13 @@ mod tests {
                 Stop::PowerCut(KeptNames::All, KeptBytes::Synced),
             ]
         };
-        killed.at_every_moment(&[0, 1, 2], &stops);
+        killed.at_every_moment(&[0, 1, 2, 3], &stops);
     }
 
     /// Does the Undo from the trash of the photos of `case` that the case put in the tests'
     /// trash, with their sidecars, marks and stars, as Ctrl+Z's thread does (`App::undo_trash`),
-    /// with its log in the folder of the case's logs.
+    /// with its log in the folder of the case's logs. The rename out of the trash of a photo of
+    /// `lost_answer_out_of_the_trash` loses its answer.
     fn undo_trash_job(case: &crate::support::test_support::Case) {
         use crate::support::test_support::CaseFileIs;
         let sidecars = (case.files.iter())
@@ -7151,6 +7229,7 @@ mod tests {
                 _ => None,
             })
             .collect();
+        let _shares = lost_answer_out_of_the_trash(case);
         // The case put them in the trash just before, and no older file of their names is there.
         let since = std::time::SystemTime::now() - std::time::Duration::from_secs(60);
         let trash_move = crate::files::trash::TrashMove {
@@ -7235,7 +7314,7 @@ mod tests {
                 Stop::PowerCut(KeptNames::All, KeptBytes::Synced),
             ]
         };
-        killed.at_every_moment(&[0, 1], &stops);
+        killed.at_every_moment(&[0, 1, 3], &stops);
     }
 
     /// Glimt killed during a Delete for good after it put a photo's sidecar aside under a hidden

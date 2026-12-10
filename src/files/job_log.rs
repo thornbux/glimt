@@ -551,7 +551,17 @@ impl JobLog {
     /// on NFS, where it is a lock of the whole file. Every reader of `dir` passes over folders,
     /// so another window's start never sees a log that is not locked yet. Before, a start could
     /// open and lock a log made a moment ago, and its job then could not lock it.
-    pub(crate) fn start(dir: &Path, job: &str, first: &[Record]) -> std::io::Result<JobLog> {
+    ///
+    /// Its header holds the time its job `began`: `Began::now()` for a new job, or the time
+    /// that a log written anew in the place of another keeps (`LogRead::Log`). A start that
+    /// looks in the trash for what the job sent there looks from that time on
+    /// (`LogTimes::began`), so a log written anew never moves it later.
+    pub(crate) fn start(
+        dir: &Path,
+        job: &str,
+        first: &[Record],
+        began: Began,
+    ) -> std::io::Result<JobLog> {
         use crate::files::file_io::sync_folder_of;
         let job = (JOB_KINDS.iter().find(|kind| **kind == job))
             .ok_or_else(|| std::io::Error::other(format!("no job of kind {job}")))?;
@@ -564,10 +574,7 @@ impl JobLog {
         let hidden = JobLogPath(crate::files::file_io::tmp_path(&path));
         std::fs::create_dir(&hidden)?;
         let made = hidden.join(&name);
-        let nanos = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_or(0, |d| d.as_nanos());
-        let mut bytes = header_bytes(job, nanos, crate::features::remote::instance_id());
+        let mut bytes = header_bytes(job, began.0, crate::features::remote::instance_id());
         bytes.extend(records_bytes(first));
         let new = crate::files::file_io::Opening::New;
         let renamed = crate::files::file_io::open_if_unlocked(&made, new).and_then(|mut file| {
@@ -726,12 +733,76 @@ impl JobLog {
 }
 
 /// A job log that no running window holds locked, which a kill cut short: the log, held locked,
-/// the kind of its job, how the start reads it, and its records.
+/// the kind of its job, how the start reads it, when its job began, and its records.
 pub(crate) struct FoundLog {
     pub(crate) log: JobLog,
     pub(crate) job: &'static str,
     pub(crate) read_as: crate::files::journal::ReadAtStart,
+    pub(crate) began: Began,
     pub(crate) records: Vec<Record>,
+}
+
+impl FoundLog {
+    /// Returns when the log's job began and when the log was last written, by a look at the
+    /// open log. The last write is `None` when that look fails.
+    pub(crate) fn times(&self) -> LogTimes {
+        let opened = crate::files::file_io::look_at_open(self.log.file());
+        LogTimes {
+            began: self.began,
+            last_written: opened.metadata().and_then(|m| m.modified()).ok(),
+        }
+    }
+}
+
+/// The time a log's job began, as the log's header holds it, in nanoseconds since 1970. Only a
+/// new log and a read of a log make one, so a log written anew keeps the time its job began
+/// (`JobLog::start`), never the time it was written anew.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Began(u128);
+
+impl Began {
+    /// Returns the time now, for a new job.
+    pub(crate) fn now() -> Began {
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
+        Began(now.map_or(0, |d| d.as_nanos()))
+    }
+
+    /// Returns the time as a `SystemTime`.
+    pub(crate) fn time(self) -> std::time::SystemTime {
+        let (secs, nanos) = (self.0 / 1_000_000_000, self.0 % 1_000_000_000);
+        let secs = u64::try_from(secs).unwrap_or(u64::MAX);
+        std::time::UNIX_EPOCH + std::time::Duration::new(secs, nanos as u32)
+    }
+}
+
+/// When the job of a log found at the start began, and when the log was last written. A start
+/// looks in the trash for what the job sent there between the two. The job may write to its
+/// log long after a file went, at its later chunks, so the last write is no lower bound.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct LogTimes {
+    began: Began,
+    last_written: Option<std::time::SystemTime>,
+}
+
+impl LogTimes {
+    /// Returns when the job began: the time in the log's header, or the log's last write when
+    /// that is earlier. Glimt 0.117 wrote a log anew at a start with that start's time in its
+    /// header and the job's last write as its time on disk, so such a log is read as 0.117 read
+    /// it.
+    pub(crate) fn began(&self) -> Began {
+        let written = (self.last_written)
+            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+            .map(|d| d.as_nanos());
+        match written {
+            Some(written) if written < self.began.0 => Began(written),
+            _ => self.began,
+        }
+    }
+
+    /// Returns when the log was last written, and `None` when the look at it failed.
+    pub(crate) fn last_written(&self) -> Option<std::time::SystemTime> {
+        self.last_written
+    }
 }
 
 /// What reading a job log found.
@@ -741,7 +812,7 @@ pub(crate) enum LogRead {
     /// in nanoseconds since 1970, the instance of the window that wrote it, and its records.
     Log {
         job: &'static str,
-        started: u128,
+        started: Began,
         instance: String,
         records: Vec<Record>,
     },
@@ -839,11 +910,17 @@ pub(crate) fn logs_left_by_a_kill(dir: &JobsFolder) -> Vec<FoundLog> {
             continue;
         };
         match read {
-            LogRead::Log { job, records, .. } => match crate::files::journal::read_at_start(job) {
+            LogRead::Log {
+                job,
+                started,
+                records,
+                ..
+            } => match crate::files::journal::read_at_start(job) {
                 Some(read_as) => found.push(FoundLog {
                     log: JobLog::found(path, file),
                     job,
                     read_as,
+                    began: started,
                     records,
                 }),
                 None => left_alone += 1,
@@ -920,7 +997,7 @@ fn parse_job_log(reader: &mut impl std::io::BufRead) -> std::io::Result<LogRead>
     }
     Ok(LogRead::Log {
         job,
-        started,
+        started: Began(started),
         instance: String::from_utf8_lossy(instance).into_owned(),
         records,
     })
@@ -1261,7 +1338,9 @@ mod tests {
             assert!(kinds.contains(&kind), "no {kind} record in the test");
         }
         let (first, rest) = records.split_at(2);
-        let mut log = super::JobLog::start(&dir, "trash", first).unwrap();
+        let mut log =
+            super::JobLog::start(&dir, "trash", first, crate::files::job_log::Began::now())
+                .unwrap();
         let (steps, synced) = rest.split_at(3);
         log.add_records(steps).unwrap();
         log.add_records_synced(synced).unwrap();
@@ -1283,11 +1362,14 @@ mod tests {
         assert_eq!(instance, crate::features::remote::instance_id());
         assert_eq!(read_back, records);
         drop(held);
-        let log = super::JobLog::start(&dir, "move", &[]).unwrap();
+        let log =
+            super::JobLog::start(&dir, "move", &[], crate::files::job_log::Began::now()).unwrap();
         let path = log.path.clone();
         assert!(log.remove_log());
         assert!(crate::files::file_io::is_surely_gone(&path));
-        assert!(super::JobLog::start(&dir, "copy", &[]).is_err());
+        assert!(
+            super::JobLog::start(&dir, "copy", &[], crate::files::job_log::Began::now()).is_err()
+        );
         std::fs::remove_dir_all(dir).unwrap();
     }
 
@@ -1439,8 +1521,10 @@ mod tests {
     fn a_start_leaves_the_logs_it_cannot_read_and_tells_once() {
         let dir = std::env::temp_dir().join(format!("glimt-test-job-left-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
-        let held = super::JobLog::start(&dir, "move", &[]).unwrap();
-        let left = super::JobLog::start(&dir, "trash", &[]).unwrap();
+        let held =
+            super::JobLog::start(&dir, "move", &[], crate::files::job_log::Began::now()).unwrap();
+        let left =
+            super::JobLog::start(&dir, "trash", &[], crate::files::job_log::Began::now()).unwrap();
         drop(left);
         let (newer, unknown, empty) = (dir.join("newer"), dir.join("unknown"), dir.join("empty"));
         std::fs::write(&newer, log_bytes("2", &every_record())).unwrap();
@@ -1490,7 +1574,7 @@ mod tests {
             assert!(super::logs_left_by_a_kill(&super::JobsFolder::in_a_test(&dir)).is_empty());
             *lock_even_if_poisoned(&held) = Some(files);
         });
-        let log = super::JobLog::start(&dir, "rename", &[]);
+        let log = super::JobLog::start(&dir, "rename", &[], crate::files::job_log::Began::now());
         drop(share);
         let held = lock_even_if_poisoned(&held).take().expect("the hook ran");
         let log = log.unwrap();
@@ -1519,7 +1603,7 @@ mod tests {
         let share = crate::support::test_support::SimulatedShare::over(&dir);
         share.cannot_rename_in_one_step();
         share.unlinks_of_every_name_fail(libc::EBUSY);
-        let log = super::JobLog::start(&dir, "rename", &[]);
+        let log = super::JobLog::start(&dir, "rename", &[], crate::files::job_log::Began::now());
         // The start renames its log in one plain rename, so it reaches neither rule.
         assert_eq!(share.take_rules_not_reached(), 2, "the log was linked");
         drop(share);
