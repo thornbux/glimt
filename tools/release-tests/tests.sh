@@ -2396,6 +2396,27 @@ for v in new old; do
         continue
     fi
     odd_mount_steps rclone-fold $m $b
+    # Rename Folder of album to Album, a case change of the one entry: renamed, or told that the
+    # disk kept its name; never the photo in it lost. 0.118 refused it as a name taken.
+    mkdir -p $m/album; blue_photo 64x64 $m/album/p.jpg
+    want=$(md5sum <$m/album/p.jpg | cut -c1-8)
+    start $m
+    rclick album; until_drawn "Rename Folder…"
+    menu "Rename Folder…"; until_drawn "OK (Enter)"; key ctrl+a
+    xdotool type --delay 30 Album; sleep 0.4; xdotool key Return
+    told=no
+    until_ok "[ -d $b/Album ] && [ ! -d $b/album ]" 20 \
+        || { until_error_notice rclone-fold-$V-folder 10 && told=yes; }
+    shot rclone-fold-$V-folder
+    quit
+    p=$(ls $b | grep -ix album)
+    got="$p told: $told $(md5sum <$b/$p/p.jpg 2>/dev/null | cut -c1-8)"
+    if [ $V = new ]; then
+        expect "rclone-fold: a folder's case-only rename: renamed, or told that the disk kept its name; the photo whole" \
+            "$(echo "$got" | sed -E 's/^(Album told: no|album told: yes) /ok /')" "ok $want"
+    else
+        note "old: rclone-fold: a folder's case-only rename: $got"
+    fi
     fusermount3 -uz $m
 done
 
