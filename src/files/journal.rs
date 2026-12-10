@@ -3605,7 +3605,8 @@ pub fn left_as_they_are(cut_short: &CutShort) -> Result<Moves, NotLeft> {
 /// name, name now): each that a step moved, where it may be at its name now
 /// (`job_decisions::is_followed`). A file whose first name cannot be told follows unless nothing
 /// is at its name now, and the second answer is then `CannotTell`, so that the plan stays for a
-/// later start. Returns `CannotTell`, with nothing followed, when the folder of a name of `moves`
+/// later start. One whose names fold together and whose folder cannot be listed does not follow.
+/// Returns `CannotTell`, with nothing followed, when the folder of a name of `moves`
 /// cannot be told by the `folders` that the plan noted (`job_decisions::folders_can_be_told`),
 /// as on a card not mounted or at an empty mount point, where every name looks gone. The names
 /// are judged by the same looks as their folders, which are looked at before and after them, so
@@ -3637,7 +3638,10 @@ fn followed_when_left(
             let is_followed = first != now
                 && job_decisions::is_followed(&obs, (first, now), known).unwrap_or_else(|_| {
                     told = Err(CannotTell);
-                    obs.name(now) != Seen::Gone
+                    // A name that folds with the first is told by its listing alone, never by a
+                    // look, which finds the file still at its first name.
+                    !crate::images::save::names_fold_together(first, now)
+                        && obs.name(now) != Seen::Gone
                 });
             // A file followed though the look at its name now failed is told, with the error of
             // a look again (`is_followed_to`). The looks of `obs` alone decide whether it follows.
