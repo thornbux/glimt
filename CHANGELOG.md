@@ -7,10 +7,12 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
-- A folder renamed to another case of its name (photos to Photos) on a disk that ignores case,
-  such as a FAT or exFAT card, is renamed. Before, its new name counted as taken. Where the disk
-  answers the rename and keeps the old spelling (rclone with --vfs-case-insensitive), Glimt
-  says so, and nothing is followed as renamed.
+- A folder or photo renamed to another case of its name (photos to Photos, a.jpg to A.jpg) by
+  Rename Folder, Rename or Rename Many, on a disk that ignores case, such as a FAT or exFAT card
+  or rclone with --vfs-case-insensitive, is renamed, through a hidden name in two renames.
+  Before, a folder's new name counted as taken, and on rclone a photo's sidecar's did too. A
+  start after a kill between a folder's two renames renames it on; a Glimt older than 0.119
+  started then leaves the folder at its hidden name (.glimt-rename-…-folder), with nothing lost.
 - A photo with another hard link (such as a hard-link backup), renamed to another case of its
   name (a.jpg to A.jpg) on a disk that ignores case and has hard links (an NFS share of a Mac's
   disk, NTFS with ignore_case), alone or by Rename Many, is renamed. Before, its one name in
