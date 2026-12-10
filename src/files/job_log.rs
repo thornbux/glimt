@@ -541,6 +541,24 @@ pub(crate) struct JobLog {
 }
 
 impl JobLog {
+    /// Makes a new log of a job of kind `job`, as `start` does, with the time now as the time its
+    /// job began.
+    pub(crate) fn start_new(dir: &Path, job: &str, first: &[Record]) -> std::io::Result<JobLog> {
+        JobLog::start(dir, job, first, Began::now())
+    }
+
+    /// Makes a log written anew in the place of another, as `start` does, with the time its job
+    /// `began`, which only a read of the other log gives (`LogRead::Log`, `LogTimes::began`). So
+    /// a log written anew never moves the time a start looks in the trash from later.
+    pub(crate) fn start_anew(
+        dir: &Path,
+        job: &str,
+        first: &[Record],
+        began: Began,
+    ) -> std::io::Result<JobLog> {
+        JobLog::start(dir, job, first, began)
+    }
+
     /// Makes a new log of a job of kind `job` (one of `JOB_KINDS`) in `dir`, locked, with its
     /// header and the `first` records (the `folder` and `shown` ones). They are on disk, with the
     /// log's name and its folder's, before this returns, so that the job's first step never
@@ -552,16 +570,10 @@ impl JobLog {
     /// so another window's start never sees a log that is not locked yet. Before, a start could
     /// open and lock a log made a moment ago, and its job then could not lock it.
     ///
-    /// Its header holds the time its job `began`: `Began::now()` for a new job, or the time
-    /// that a log written anew in the place of another keeps (`LogRead::Log`). A start that
-    /// looks in the trash for what the job sent there looks from that time on
-    /// (`LogTimes::began`), so a log written anew never moves it later.
-    pub(crate) fn start(
-        dir: &Path,
-        job: &str,
-        first: &[Record],
-        began: Began,
-    ) -> std::io::Result<JobLog> {
+    /// Its header holds the time its job `began`. A start that looks in the trash for what the
+    /// job sent there looks from that time on (`LogTimes::began`). Only `start_new` and
+    /// `start_anew` call it, so the time is now for a new job, or one read from a log.
+    fn start(dir: &Path, job: &str, first: &[Record], began: Began) -> std::io::Result<JobLog> {
         use crate::files::file_io::sync_folder_of;
         let job = (JOB_KINDS.iter().find(|kind| **kind == job))
             .ok_or_else(|| std::io::Error::other(format!("no job of kind {job}")))?;
@@ -738,7 +750,9 @@ pub(crate) struct FoundLog {
     pub(crate) log: JobLog,
     pub(crate) job: &'static str,
     pub(crate) read_as: crate::files::journal::ReadAtStart,
-    pub(crate) began: Began,
+    /// When its job began, by its header alone. It is read only through `times`, which takes
+    /// the log's last write when that is earlier.
+    began: Began,
     pub(crate) records: Vec<Record>,
 }
 
@@ -755,14 +769,14 @@ impl FoundLog {
 }
 
 /// The time a log's job began, as the log's header holds it, in nanoseconds since 1970. Only a
-/// new log and a read of a log make one, so a log written anew keeps the time its job began
-/// (`JobLog::start`), never the time it was written anew.
+/// new log (`JobLog::start`) and a read of a log make one, so a log written anew keeps the time
+/// its job began (`JobLog::start_anew`), never the time it was written anew.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Began(u128);
 
 impl Began {
     /// Returns the time now, for a new job.
-    pub(crate) fn now() -> Began {
+    fn now() -> Began {
         let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
         Began(now.map_or(0, |d| d.as_nanos()))
     }
@@ -1338,9 +1352,7 @@ mod tests {
             assert!(kinds.contains(&kind), "no {kind} record in the test");
         }
         let (first, rest) = records.split_at(2);
-        let mut log =
-            super::JobLog::start(&dir, "trash", first, crate::files::job_log::Began::now())
-                .unwrap();
+        let mut log = super::JobLog::start_new(&dir, "trash", first).unwrap();
         let (steps, synced) = rest.split_at(3);
         log.add_records(steps).unwrap();
         log.add_records_synced(synced).unwrap();
@@ -1362,14 +1374,11 @@ mod tests {
         assert_eq!(instance, crate::features::remote::instance_id());
         assert_eq!(read_back, records);
         drop(held);
-        let log =
-            super::JobLog::start(&dir, "move", &[], crate::files::job_log::Began::now()).unwrap();
+        let log = super::JobLog::start_new(&dir, "move", &[]).unwrap();
         let path = log.path.clone();
         assert!(log.remove_log());
         assert!(crate::files::file_io::is_surely_gone(&path));
-        assert!(
-            super::JobLog::start(&dir, "copy", &[], crate::files::job_log::Began::now()).is_err()
-        );
+        assert!(super::JobLog::start_new(&dir, "copy", &[]).is_err());
         std::fs::remove_dir_all(dir).unwrap();
     }
 
@@ -1521,10 +1530,8 @@ mod tests {
     fn a_start_leaves_the_logs_it_cannot_read_and_tells_once() {
         let dir = std::env::temp_dir().join(format!("glimt-test-job-left-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
-        let held =
-            super::JobLog::start(&dir, "move", &[], crate::files::job_log::Began::now()).unwrap();
-        let left =
-            super::JobLog::start(&dir, "trash", &[], crate::files::job_log::Began::now()).unwrap();
+        let held = super::JobLog::start_new(&dir, "move", &[]).unwrap();
+        let left = super::JobLog::start_new(&dir, "trash", &[]).unwrap();
         drop(left);
         let (newer, unknown, empty) = (dir.join("newer"), dir.join("unknown"), dir.join("empty"));
         std::fs::write(&newer, log_bytes("2", &every_record())).unwrap();
@@ -1574,7 +1581,7 @@ mod tests {
             assert!(super::logs_left_by_a_kill(&super::JobsFolder::in_a_test(&dir)).is_empty());
             *lock_even_if_poisoned(&held) = Some(files);
         });
-        let log = super::JobLog::start(&dir, "rename", &[], crate::files::job_log::Began::now());
+        let log = super::JobLog::start_new(&dir, "rename", &[]);
         drop(share);
         let held = lock_even_if_poisoned(&held).take().expect("the hook ran");
         let log = log.unwrap();
@@ -1603,7 +1610,7 @@ mod tests {
         let share = crate::support::test_support::SimulatedShare::over(&dir);
         share.cannot_rename_in_one_step();
         share.unlinks_of_every_name_fail(libc::EBUSY);
-        let log = super::JobLog::start(&dir, "rename", &[], crate::files::job_log::Began::now());
+        let log = super::JobLog::start_new(&dir, "rename", &[]);
         // The start renames its log in one plain rename, so it reaches neither rule.
         assert_eq!(share.take_rules_not_reached(), 2, "the log was linked");
         drop(share);

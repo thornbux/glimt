@@ -1279,7 +1279,7 @@ impl DeleteLog {
 /// way, locked and with its header on disk.
 pub fn start_move_log(dir: &Path) -> std::io::Result<MoveLog> {
     Ok(MoveLog {
-        log: JobLog::start(dir, "move", &[], crate::files::job_log::Began::now())?,
+        log: JobLog::start_new(dir, "move", &[])?,
         steps: 0,
         is_found_at_start: false,
         folders: HashSet::new(),
@@ -1302,7 +1302,7 @@ pub fn start_delete_log(
         .into_iter()
         .collect();
     Ok(DeleteLog {
-        log: JobLog::start(dir, job, &shown, crate::files::job_log::Began::now())?,
+        log: JobLog::start_new(dir, job, &shown)?,
         job,
         steps: HashMap::new(),
         folders: HashSet::new(),
@@ -1364,12 +1364,7 @@ pub fn start_undo_trash_log(
     let put_back: HashSet<&PathBuf> = files.iter().collect();
     steps.retain(|path, _| put_back.contains(path));
     Ok(UndoTrashLog {
-        log: JobLog::start(
-            dir,
-            "undo-trash",
-            &records,
-            crate::files::job_log::Began::now(),
-        )?,
+        log: JobLog::start_new(dir, "undo-trash", &records)?,
         steps,
         failure: None,
     })
@@ -1406,7 +1401,7 @@ pub fn start_folder_log(
     } else {
         "trash-folder"
     };
-    JobLog::start(dir, job, &records, crate::files::job_log::Began::now())
+    JobLog::start_new(dir, job, &records)
 }
 
 /// Returns what a Rename Folder or a Move Folder to Trash whose log says `records` had done when
@@ -1549,7 +1544,7 @@ fn written_anew_without(path: &JobLogPath, applied: &[PathBuf]) -> std::io::Resu
     // The `from-log` record comes last, so that a new log cut off by a kill while it is written
     // never names the old log, which then stays and is read again.
     left.push(Record::FromLog(path.to_path_buf()));
-    let started = JobLog::start(dir, job, &left, started);
+    let started = JobLog::start_anew(dir, job, &left, started);
     if let Some(sure) = Sure::of(&started) {
         remove_job_log(path, sure);
     }
@@ -2107,7 +2102,7 @@ fn write_anew(
     records: &[Record],
     old: &JobLogPath,
 ) -> std::io::Result<()> {
-    let new = JobLog::start(dir, job, records, times.began())?;
+    let new = JobLog::start_anew(dir, job, records, times.began())?;
     let (_path, file) = new.into_path_and_file();
     // The old log goes only once the new one is whole on disk, with its time.
     let written = (times.last_written()).unwrap_or_else(std::time::SystemTime::now);
@@ -2700,7 +2695,7 @@ fn start_journal_of(
     }
     records.extend(marks_records(&moves, &marks.at_old_names));
     Ok(Journal {
-        log: JobLog::start(dir, "rename", &records, crate::files::job_log::Began::now())?,
+        log: JobLog::start_new(dir, "rename", &records)?,
         done: 0,
         stepped: 0,
         one_name_per_folder: names,
@@ -5780,6 +5775,35 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
+    /// Risk: a start reads a log that Glimt 0.117 wrote anew at a start, with that start's time
+    /// in its header and the job's last write as its time on disk, from its header, after the
+    /// photos went to the trash, and does not find them there.
+    #[test]
+    fn a_log_whose_header_is_later_than_its_last_write_is_read_from_that_write() {
+        use crate::files::job_log::{JobsFolder, LogRead, logs_left_by_a_kill};
+        let dir = crate::support::test_support::contract_folder("start-header-later");
+        let logs = dir.join("logs");
+        drop(super::start_delete_log(&logs, "trash", None).unwrap());
+        let old = the_log_in(&logs);
+        let written = std::time::SystemTime::now() - std::time::Duration::from_secs(10);
+        let file = std::fs::File::options().write(true).open(&old).unwrap();
+        file.set_modified(written).unwrap();
+        drop(file);
+        let found = logs_left_by_a_kill(&JobsFolder::in_a_test(&logs));
+        let times = found[0].times();
+        assert_eq!(times.began().time(), written);
+        super::write_anew(&logs, "trash", times, &[], found[0].log.path()).unwrap();
+        drop(found);
+        let new = the_log_in(&logs);
+        assert_ne!(new, old);
+        let read = crate::files::job_log::read_job_log_without_lock(&new).unwrap();
+        let LogRead::Log { started, .. } = read else {
+            panic!("not a log: {read:?}");
+        };
+        assert_eq!(started.time(), written);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
     /// A log let go for a later start is written anew in the folder of the job logs with only
     /// the steps that the start could not tell about, each with its fingerprint, and keeps its
     /// time. Before, every later start looked again at every name of the log, three looks for
@@ -6086,18 +6110,14 @@ mod tests {
         std::fs::create_dir_all(deletes.join("sub")).unwrap();
         std::fs::write(&old, b"/p/a.jpg\0").unwrap();
         let through_parent = deletes.join("..").join("a.jpg");
-        let (written_from, _) =
-            super::JobLog::start(&jobs, "move", &[], crate::files::job_log::Began::now())
-                .unwrap()
-                .into_path_and_file();
+        let (written_from, _) = super::JobLog::start_new(&jobs, "move", &[])
+            .unwrap()
+            .into_path_and_file();
         let written_from = written_from.to_path_buf();
         for job in ["rename", "delete", "move"] {
             for named in [&photo, &through_parent, &old, &written_from] {
                 let planted = [super::Record::FromLog(named.clone())];
-                drop(
-                    super::JobLog::start(&jobs, job, &planted, crate::files::job_log::Began::now())
-                        .unwrap(),
-                );
+                drop(super::JobLog::start_new(&jobs, job, &planted).unwrap());
             }
         }
         drop(super::jobs_cut_short(&jobs));
@@ -6127,15 +6147,7 @@ mod tests {
         std::fs::write(&old, b"/p/a.jpg\0").unwrap();
         std::fs::write(deletes.join("files").join("w-1"), "-\n").unwrap();
         let planted = [super::Record::FromLog(old.clone())];
-        drop(
-            super::JobLog::start(
-                &jobs,
-                "delete",
-                &planted,
-                crate::files::job_log::Began::now(),
-            )
-            .unwrap(),
-        );
+        drop(super::JobLog::start_new(&jobs, "delete", &planted).unwrap());
         crate::files::file_io::take_saves_failed();
         drop(super::jobs_cut_short(&jobs));
         assert!(!old.exists() && !deletes.join("files").join("w-1").exists());
@@ -6409,9 +6421,7 @@ mod tests {
                 },
                 super::Record::FromLog(dir.join("older")),
             ];
-            let mut log =
-                super::JobLog::start(&jobs, job, &records, crate::files::job_log::Began::now())
-                    .unwrap();
+            let mut log = super::JobLog::start_new(&jobs, job, &records).unwrap();
             let read = crate::files::job_log::read_job_log_without_lock(log.path());
             let Ok(crate::files::job_log::LogRead::Log { started: began, .. }) = read else {
                 panic!("{job}: no log");
@@ -6903,13 +6913,7 @@ mod tests {
     #[test]
     fn a_found_log_not_read_surely_stays() {
         let dir = crate::support::test_support::contract_folder("start-not-read-surely");
-        let log = super::JobLog::start(
-            &dir.join("jobs"),
-            "move",
-            &[],
-            crate::files::job_log::Began::now(),
-        )
-        .unwrap();
+        let log = super::JobLog::start_new(&dir.join("jobs"), "move", &[]).unwrap();
         let (path, file) = log.into_path_and_file();
         super::remove_once_written(super::JobLog::found(path.clone(), file));
         crate::files::file_io::wait_for_queued_writes();
@@ -7801,13 +7805,7 @@ mod tests {
             to: Some(b.clone()),
             fingerprint: None,
         }];
-        let plan = super::JobLog::start(
-            &jobs,
-            "rename",
-            &records,
-            crate::files::job_log::Began::now(),
-        )
-        .unwrap();
+        let plan = super::JobLog::start_new(&jobs, "rename", &records).unwrap();
         let path = plan.path().clone();
         drop(plan);
         let moves = [(a.clone(), b.clone())];
