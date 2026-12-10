@@ -716,7 +716,8 @@ odd_mount_steps() {
     # A probe left by a Glimt killed in it (a pid that does not run), and a file of another
     # pattern beside it, which no probe may touch. Made through the mount, as rclone keeps its
     # listing of a folder for minutes and would not see them on the server yet.
-    echo stale >$m/.glimt-probe-999999-x
+    # The sweep takes only names of the probe's own pattern that are over a minute old.
+    echo stale >$m/.glimt-probe-999999-0a1b2c3d-0-a; touch -d '5 minutes ago' $m/.glimt-probe-999999-0a1b2c3d-0-a
     echo mine >$m/.glimt-probe-notes.txt
     want=$(odd_mount_pair $b/a.jpg)
     config confirm_trash=false confirm_delete=false
@@ -732,7 +733,7 @@ odd_mount_steps() {
     odd_mount_check "a case-only Rename shows the new case, the photo and sidecar whole" \
         "$got" "A.jpg A.jpg.xmp many sub told: no $want"
     odd_mount_check "the stale probe removed, the file beside it kept" \
-        "$(ls -A $b | grep -c '^\.glimt-probe-999999-x$') $(cat $b/.glimt-probe-notes.txt 2>/dev/null)" "0 mine"
+        "$(ls -A $b | grep -c '^\.glimt-probe-999999-0a1b2c3d-0-a$') $(cat $b/.glimt-probe-notes.txt 2>/dev/null)" "0 mine"
     p=$(ls $b | grep -ix a.jpg)
     answer $m/sub; key ctrl+m
     until_ok "[ \"\$(odd_mount_names $b/sub)\" = '$p $p.xmp ' ]" 20
