@@ -2421,6 +2421,55 @@ for v in new old; do
     fusermount3 -uz $m
 done
 
+section "rclone that ignores case: Rename Folder to another case killed after both renames, before its marks followed: the next start puts the stars at the new name"
+# r2 B1: the folder is at Album when the kill comes, but a look at album still finds it on a disk
+# that ignores case. The start must decide by the folder's exact listing, so the stars follow to
+# Album; a start that looks with stat leaves them at album, where no photo is listed. The marks
+# lock is held from outside, so the kill comes after both renames and before the marks moved.
+fuse=yes
+for v in new old; do
+    as_version $v
+    b=/tmp/fold-kill-back-$v m=/tmp/fold-kill-$v
+    mkdir -p $b $m
+    rclone mount --daemon --vfs-case-insensitive $b $m 2>/dev/null
+    if ! grep -q " $m fuse.rclone " /proc/mounts; then
+        fail "no rclone mount: run.sh's containers need --privileged for /dev/fuse"
+        continue
+    fi
+    mkdir -p $m/album; blue_photo 64x64 $m/album/p.jpg
+    mkdir -p $(dirname $MARKS); printf '0\t3\t%s\n' $m/album/p.jpg >$MARKS
+    rm -rf $XDG_STATE_HOME/glimt/jobs
+    start $m
+    rm -f /tmp/fold-lock-held
+    python3 -c "
+import fcntl, os, sys, time
+held = open(sys.argv[1], 'w')
+fcntl.flock(held, fcntl.LOCK_EX)
+open('/tmp/fold-lock-held', 'w').close()
+time.sleep(120)" "$(dirname $MARKS)/.marks.lock" &
+    fold_locker=$!
+    until_file /tmp/fold-lock-held
+    rclick album; until_drawn "Rename Folder…"
+    menu "Rename Folder…"; until_drawn "OK (Enter)"; key ctrl+a
+    xdotool type --delay 30 Album; sleep 0.4; xdotool key Return
+    if until_ok "[ -d $b/Album ] && [ ! -d $b/album ] && [ -z \"\$(ls -A $b | grep '^\.glimt-rename')\" ]" 20; then
+        renamed=yes
+    else
+        renamed=no
+    fi
+    kill -9 $GPID 2>/dev/null; wait $GPID 2>/dev/null
+    kill $fold_locker 2>/dev/null; wait $fold_locker 2>/dev/null
+    start $m; until_at_rest; quit
+    got="renamed: $renamed $(ls $b | grep -ix album) $(awk -F'\t' -v p=$m/Album/p.jpg '$3 == p {print $2}' $MARKS)/$(awk -F'\t' -v p=$m/album/p.jpg '$3 == p' $MARKS | wc -l | tr -d ' ')"
+    if [ $V = new ]; then
+        expect "Rename Folder album to Album killed after both renames: the next start puts the stars at Album, none left at album" \
+            "$got" "renamed: yes Album 3/0"
+    else
+        note "old: Rename Folder album to Album killed: $got"
+    fi
+    fusermount3 -uz $m
+done
+
 section "sshfs over ssh to localhost: a case-only Rename, a Move with its sidecar and its Undo, a Rename Many swap, all whole"
 # sshfs has hard links but answers RENAME_NOREPLACE onto a free name with EINVAL (#326). The
 # sshd and the tester's key come with fuse=yes. See odd_mount_steps: guards that 0.118 passes
