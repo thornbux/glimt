@@ -112,10 +112,13 @@ if [ "$(id -u)" = 0 ]; then
     # is there. A look at a path, an open, a read or a statfs that starts with a line of
     # /tmp/lossy-stall (such as /stall-view) waits while that line is there, as on a share that
     # stopped answering. A folder whose path starts with a line of /tmp/lossy-slow is read in
-    # half a second, and each read of a file there takes 0.3 s, as on a share far away. It
-    # writes each EIO it gives, each call it holds (STALL and the path) and each slow read of a
-    # folder or a file (READDIR or READ, the path and the time) to /tmp/lossyfs.log, so that a
-    # check knows that the fault did happen. A second one over /opt/lossy, at /mnt/share, is
+    # half a second, and each read of a file there takes 0.3 s, as on a share far away. A link
+    # or rename to a path that starts with a line of /tmp/lossy-slow-renames is done at once and
+    # answered 0.3 s later, so that a process killed while it waits for the answer has made the
+    # step and nothing after it. It writes each EIO it gives, each call it holds (STALL and the
+    # path) and each slow read of a folder or a file or slow answer of a step (READDIR, READ or
+    # RENAME, the path and the time) to /tmp/lossyfs.log, so that a check knows that the fault
+    # did happen. A second one over /opt/lossy, at /mnt/share, is
     # mounted with the subtype sshfs, which Glimt takes for a share (file_io::is_network), and
     # logs to /tmp/sharefs.log. A third one over /opt/lossy, at /mnt/gvfs, is mounted with the
     # subtype gvfsd-fuse, as GNOME Files mounts an smb:// share, and serves its calls one at a
@@ -208,6 +211,7 @@ class Lossy(Operations):
 
     def link(self, target, source):
         os.link(self.r(source), self.r(target))
+        self.answer_late(target)
 
     def symlink(self, target, source):
         os.symlink(source, self.r(target))
@@ -215,6 +219,20 @@ class Lossy(Operations):
 
     def rename(self, old, new):
         os.rename(self.r(old), self.r(new))
+        self.answer_late(new)
+
+    def answer_late(self, path):
+        # A step to a path that a line of /tmp/lossy-slow-renames starts is answered 0.3 s after
+        # it was done. The delay is the share's answer, as from a share far away, and no test
+        # waits for a time with it.
+        try:
+            with open("/tmp/lossy-slow-renames") as f:
+                slowed = [line.strip() for line in f if line.strip()]
+        except OSError:
+            return
+        if any(path.startswith(line) for line in slowed):
+            print("RENAME", path, "%.3f" % time.time(), flush=True)
+            time.sleep(0.3)
 
     def create(self, path, mode, fi=None):
         fd = os.open(self.r(path), os.O_WRONLY | os.O_CREAT | os.O_EXCL, mode)
@@ -5681,6 +5699,134 @@ PY
             "$([ "$slow_reads" -gt 0 ] && echo yes)" yes
         note "new: $back back when killed, $slow_reads slow reads"
     else note "old: named, sidecar beside, starred, left: $got, logs $logged $logs_left ($back back when killed)"; fi
+done
+
+section "Glimt killed (kill -9) during an Undo from the trash: every photo at one name with its sidecar beside it, the stars on the photos back"
+# 0.118: a kill between a photo's way out of the trash and its sidecar's left the sidecar in the
+# trash, apart from the photo, as the next start took no sidecar back. The Undo puts 20 photos
+# on the FUSE share at /mnt/lossy back from the trash at the share's top, where a stand-in gio
+# put them. While /tmp/lossy-slow-renames names their folder, the share answers each link or
+# rename into it 0.3 s after it is done, and a watcher of the share's own folder kills Glimt as
+# soon as the third photo is there: the kill lands after that photo's step and before its
+# sidecar's. The last release writes down no sidecar of a photo on its way back, so its start
+# leaves that sidecar in the trash.
+faults=yes
+for v in new old; do
+    if ! grep -q ' /mnt/lossy fuse' /proc/mounts; then
+        fail "no FUSE share at /mnt/lossy: run.sh's containers need --privileged for /dev/fuse"
+        break
+    fi
+    as_version $v
+    mkdir -p $XDG_STATE_HOME/glimt
+    name=undo-trash-killed-$v
+    d=/mnt/lossy/$name trash=/mnt/lossy/.Trash-$(id -u)
+    rm -f /tmp/lossy-slow-renames
+    rm -rf $d $trash $XDG_STATE_HOME/glimt/jobs
+    mkdir -p $d && mkdir -m 700 $trash && mkdir $trash/files $trash/info
+    # A stand-in gio that trashes as gio does on a share: into the trash at its top, each with
+    # a .trashinfo that names it from there, written before it moves.
+    cat >/tmp/stub/gio <<STUB
+#!/bin/sh
+[ "\$1" = trash ] || exit 1
+shift 2
+for f; do
+    n=\$(basename "\$f")
+    printf '[Trash Info]\nPath=%s\nDeletionDate=%s\n' "\${f#/mnt/lossy/}" "\$(date +%Y-%m-%dT%H:%M:%S)" \
+        >$trash/info/\$n.trashinfo || exit 1
+    mv "\$f" $trash/files/\$n || exit 1
+done
+STUB
+    chmod +x /tmp/stub/gio
+    # 20 photos, each with a sidecar and three stars.
+    convert -size 32x32 xc:blue $d/01.jpg
+    for i in $(seq -w 2 20); do cp $d/01.jpg $d/$i.jpg; done
+    for i in $(seq -w 1 20); do echo "sidecar $i" >$d/$i.jpg.xmp; done
+    for i in $(seq -w 1 20); do printf '0\t3\t%s/%s.jpg\n' $d $i; done >$MARKS
+    config confirm_trash=false
+    start $d
+    until_listed $d/20.jpg
+    key ctrl+a
+    key Delete
+    until_ok "[ -z \"\$(ls $d)\" ] && [ \$(ls $trash/files | wc -l) = 40 ]" 60
+    # The window has taken the Move to Trash's report, so its Undo is in place.
+    until_at_rest
+    # Kills Glimt once three photos are in the share's own folder. Each step there is answered
+    # 0.3 s after it is done, so the kill comes while the third photo's step waits for its
+    # answer. The watcher gives up after 60 s without them, and then kills nothing.
+    rm -f /tmp/undo-trash-watched
+    python3 -c "
+import ctypes, os, select, signal, struct, sys, time
+d, pid = sys.argv[1].encode(), int(sys.argv[2])
+libc = ctypes.CDLL(None, use_errno=True)
+fd = libc.inotify_init()
+libc.inotify_add_watch(fd, d, 0x80 | 0x100)  # IN_MOVED_TO | IN_CREATE
+open('/tmp/undo-trash-watched', 'w').close()
+back, end = 0, time.time() + 60
+while back < 3:
+    if not select.select([fd], [], [], max(0, end - time.time()))[0]:
+        sys.exit(1)
+    buf = os.read(fd, 65536)
+    at = 0
+    while at < len(buf):
+        _, _, _, size = struct.unpack_from('iIII', buf, at)
+        back += buf[at + 16:at + 16 + size].rstrip(b'\\0').endswith(b'.jpg')
+        at += 16 + size
+os.kill(pid, signal.SIGKILL)" /opt/lossy/$name $GPID &
+    watcher=$!
+    until_file /tmp/undo-trash-watched
+    echo /$name >/tmp/lossy-slow-renames
+    key ctrl+z
+    wait $watcher
+    killed=$?
+    kill -9 $GPID 2>/dev/null; wait $GPID 2>/dev/null
+    rm -f /tmp/lossy-slow-renames
+    back=$(ls $d | grep -c 'jpg$')
+    bare=0
+    for p in $d/*.jpg; do [ -f "$p" ] && [ ! -f "$p.xmp" ] && bare=$((bare + 1)); done
+    logged=$(find $XDG_STATE_HOME/glimt/jobs -maxdepth 1 -type f 2>/dev/null | wc -l | tr -d ' ')
+    slowed=$(grep -c "^RENAME /$name/" /tmp/lossyfs.log)
+    start $d; until_at_rest; quit   # a new start, which puts the Undo right
+    # Named: photos in the folder or in the trash. Without the sidecar and without the stars:
+    # photos back without either. Apart: photos in the trash whose sidecar is not with them.
+    # Left: stars at a name that holds no photo.
+    got=$(python3 - $d $trash $MARKS <<'PY'
+import os, sys
+d, trash, marks = sys.argv[1:]
+stars = {}
+for line in open(marks):
+    fields = line.rstrip("\n").split("\t")
+    if len(fields) == 3:
+        stars[fields[2]] = fields[1]
+in_trash = set(os.listdir(f"{trash}/files"))
+named = bare = unstarred = apart = 0
+for i in range(1, 21):
+    n = "%02d.jpg" % i
+    here = os.path.isfile(f"{d}/{n}")
+    named += here or n in in_trash
+    if here:
+        bare += not os.path.isfile(f"{d}/{n}.xmp")
+        unstarred += stars.get(f"{d}/{n}") != "3"
+    else:
+        apart += os.path.isfile(f"{d}/{n}.xmp") or n + ".xmp" not in in_trash
+left = sum(1 for p in stars if not os.path.isfile(p))
+print(named, bare, unstarred, apart, left)
+PY
+)
+    logs_left=$(find $XDG_STATE_HOME/glimt/jobs -maxdepth 1 -type f 2>/dev/null | wc -l | tr -d ' ')
+    rm -rf $d $trash
+    if [ $v = new ]; then
+        expect "killed during an Undo from the trash: its log there at the kill" "$logged" 1
+        # The kill came after a photo's step and before its sidecar's, so the start had a
+        # sidecar to take back.
+        expect "killed during an Undo from the trash: killed with a photo back before its sidecar" \
+            "$([ $killed = 0 ] && [ $back -gt 0 ] && [ $back -lt 20 ] && [ $bare -gt 0 ] && echo yes)" yes
+        expect "killed during an Undo from the trash: the share answered its steps late" \
+            "$([ "$slowed" -gt 0 ] && echo yes)" yes
+        expect "killed during an Undo from the trash: every photo at a name, each one back with its sidecar and its stars, each in the trash with its sidecar, no stars at an empty name" \
+            "$got" "20 0 0 0 0"
+        expect "killed during an Undo from the trash: the next start leaves no log behind" "$logs_left" 0
+        note "new: $back back and $bare without a sidecar when killed"
+    else note "old: named, back without a sidecar, without stars, apart, left: $got ($back back, $bare bare when killed, logs $logged $logs_left)"; fi
 done
 
 section "Glimt killed (kill -9) during a Move to Trash and a Delete: no sidecar at the name of a photo that went, and stars only on a later photo there"
