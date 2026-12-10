@@ -769,8 +769,8 @@ impl FoundLog {
 }
 
 /// The time a log's job began, as the log's header holds it, in nanoseconds since 1970. Only a
-/// new log (`JobLog::start`) and a read of a log make one, so a log written anew keeps the time
-/// its job began (`JobLog::start_anew`), never the time it was written anew.
+/// new log (`JobLog::start_new`) and a read of a log make one, so a log written anew keeps the
+/// time its job began (`JobLog::start_anew`), never the time it was written anew.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Began(u128);
 
