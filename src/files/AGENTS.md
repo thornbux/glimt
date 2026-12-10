@@ -80,9 +80,10 @@ says.
     copy with `copy_never_over` (never `std::fs::copy`). A rename takes the one way that a
     probe with names of Glimt's own found the disk to allow, once per mount and run
     (`rename_facts`; a failed probe again a minute later), never the way that one call's
-    error suggests: in one step (RENAME_NOREPLACE), a link and an unlink, a plain rename of the same file to another
-    spelling on a disk that ignores case, or a plain rename after a look where the disk has no
-    other way (the limit decided in docs/adr/0010). A copy leaves its source, so it takes no
+    error suggests: in one step (RENAME_NOREPLACE), a link and an unlink, or a plain rename
+    after a look where the disk has no other way (the limit decided in docs/adr/0010). A rename
+    to another case of the name on a disk that ignores case goes through a hidden name, in two
+    renames that the plan notes. A copy leaves its source, so it takes no
     proof of the name it copies and renames nothing that a later step counts on. A rename and a
     move return a `#[must_use] file_io::Renamed`, which is handed to its folder's sync. A rename that a later step counts on (an unlink, a
     plan removed) is first made lasting with `renamed.sync_folder_of`, which syncs its folder,

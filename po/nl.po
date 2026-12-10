@@ -4360,10 +4360,5 @@ msgstr "Eén keer per dag controleren op een nieuwe versie van Glimt (glimt.pari
 
 #: src/files/file_io.rs
 #, fuzzy
-msgid "{name} kept its name, as the disk ignores a change of case, so it could not be renamed to {to}"
-msgstr "{name} heeft zijn naam gehouden, omdat de schijf geen onderscheid maakt tussen hoofdletters en kleine letters, dus het kon niet worden hernoemd naar {to}"
-
-#: src/files/file_io.rs
-#, fuzzy
 msgid "{e}; the copy may be left at {name}"
 msgstr "{e}; de kopie staat mogelijk nog op {name}"

@@ -911,9 +911,6 @@ enum Way {
     NoReplace,
     /// A hard link, which never replaces a file, and then the old name unlinked.
     LinkUnlink,
-    /// A plain rename of the file to another spelling of its own name, on a file system that
-    /// ignores case, which then reads the folder to tell whether the name changed.
-    SameEntry,
     /// A plain rename after a look that found nothing at the new name: the limit decided in
     /// docs/adr/0010.
     PlainRename,
@@ -924,20 +921,11 @@ enum Way {
 
 impl Way {
     /// Returns the way to rename a folder (`is_folder`) or file on a file system of which the
-    /// probe found `facts`, or `None` when it could not be made. `is_the_same_entry` says
-    /// whether the new name is the old one spelt another way, and is asked only on a file
-    /// system that ignores case.
-    fn chosen(
-        facts: Option<RenameFacts>,
-        is_folder: bool,
-        is_the_same_entry: impl FnOnce() -> bool,
-    ) -> Way {
+    /// probe found `facts`, or `None` when it could not be made.
+    fn chosen(facts: Option<RenameFacts>, is_folder: bool) -> Way {
         let Some(facts) = facts else {
             return Way::Untold;
         };
-        if facts.case == Case::Folds && is_the_same_entry() {
-            return Way::SameEntry;
-        }
         match (facts.way, is_folder) {
             (ProbedWay::NoReplace, _) => Way::NoReplace,
             (ProbedWay::Links, false) => Way::LinkUnlink,
@@ -1950,9 +1938,9 @@ fn look(path: &Path, follow: bool) -> std::io::Result<std::fs::Metadata> {
 /// sshfs, NFSv3), a link, which never replaces a file, and then the old name unlinked; where
 /// neither can be made (rclone, s3fs, MTP), and for a folder where only a link can, a rename
 /// after looking first (`Way::PlainRename`). On a file system that ignores case, a new name that
-/// is the old one spelt another way is a plain rename of the same file, never a link and an
-/// unlink, whose unlink of the "old" name would remove the file; one the file system did not
-/// change is told (`Way::SameEntry`). Where the probe could not be made, the ways are tried in
+/// is the old one spelt another way is taken, as the entry answers to it: such a rename goes
+/// through a hidden name, in two renames (`rename_steps::ours_but_case`,
+/// `file_ops::rename_folder_logged`). Where the probe could not be made, the ways are tried in
 /// turn, and the rename after looking is not one of them. The one way Glimt renames: a file
 /// moved, a copy or a new file given its name, a folder, a collection, a file back from the
 /// trash. A rename that failed but was done all the same counts as done (`done_after_all`), when
@@ -1983,9 +1971,7 @@ pub(crate) fn rename_never_over(from: Checked<'_>, to: &Path) -> Result<Renamed,
         Err(e) => return Err(StepError::new(e, from, to)),
     };
     let facts = rename_facts(from, mount);
-    let way = Way::chosen(facts, before.is_folder, || {
-        is_the_same_entry(from, to, &before)
-    });
+    let way = Way::chosen(facts, before.is_folder);
     // In a test, the simulated share over `from` answers before the disk and after it, and one
     // over `to` alone counts the moments of a file that comes into its folder.
     #[cfg(test)]
@@ -2033,16 +2019,11 @@ pub(crate) fn rename_never_over(from: Checked<'_>, to: &Path) -> Result<Renamed,
         // shortcut: a file that another program puts at `to` between the look and the rename
         // is written over. That is a limit decided in docs/adr/0010: these file systems offer
         // no rename that never replaces a file, and a copy in its place lost photos twice.
-        // The same entry under another spelling has no other file to write over.
-        Way::PlainRename | Way::SameEntry => {
+        Way::PlainRename => {
             #[allow(clippy::disallowed_methods)]
             // a plain rename, the limit decided in docs/adr/0010
             let renamed = std::fs::rename(from, to);
-            let renamed = renamed.map_err(|e| explain_rename_error(e, to));
-            match (way, renamed) {
-                (Way::SameEntry, Ok(())) => took_the_new_spelling(from, to),
-                (_, renamed) => renamed,
-            }
+            renamed.map_err(|e| explain_rename_error(e, to))
         }
     };
     #[cfg(test)]
@@ -2177,11 +2158,7 @@ fn probe_renames(folder: &Path, sweep: bool) -> std::io::Result<RenameFacts> {
         };
         let in_capitals =
             at.with_file_name(at.file_name().unwrap_or_default().to_ascii_uppercase());
-        let case = match look_at(&in_capitals) {
-            Look::There(..) => Case::Folds,
-            Look::Gone(_) => Case::Kept,
-            Look::CannotTell(e, _) => return Err(e),
-        };
+        let case = case_by_a_look_in_capitals(look(&in_capitals, false))?;
         Ok(RenameFacts { way, case })
     })();
     for name in [&made, &renamed, &linked] {
@@ -2189,6 +2166,20 @@ fn probe_renames(folder: &Path, sweep: bool) -> std::io::Result<RenameFacts> {
         let _ = remove_own_path(name, OwnName::File);
     }
     probed
+}
+
+/// Returns what the probe's look at its new file's name in capitals, `looked`, says of case: a
+/// file there means a file system that ignores case, and nothing there one that keeps it. EIO
+/// means one that ignores case too: rclone with --vfs-case-insensitive answers it for a name
+/// that only another case of finds (measured on Linux 6.8, 2026-12-10), where one that keeps
+/// case answers ENOENT. Returns the error of any other failed look, a failed probe.
+fn case_by_a_look_in_capitals(looked: std::io::Result<std::fs::Metadata>) -> std::io::Result<Case> {
+    match Look::of(looked) {
+        Look::There(..) => Ok(Case::Folds),
+        Look::Gone(_) => Ok(Case::Kept),
+        Look::CannotTell(e, _) if e.raw_os_error() == Some(libc::EIO) => Ok(Case::Folds),
+        Look::CannotTell(e, _) => Err(e),
+    }
 }
 
 /// Returns whether the probe's link of its new file `made` failed with the error `e` in a way
@@ -2263,48 +2254,6 @@ fn is_a_probes_name(name: &[u8]) -> bool {
         && (middle.iter()).all(|&c| c.is_ascii_alphanumeric() || c == b'-' || c == b'_')
 }
 
-/// Returns whether `to` is the very entry of `from`, which `before` looked at, spelt another
-/// way, as on a file system that ignores case: in the same folder, the same device and inode
-/// with the same size and time, and either a name that folds to the old one
-/// (`names_fold_together`), whatever links the file has elsewhere, or the one name of its file,
-/// as a folder always is. A second link under a name of its own is not the same entry.
-fn is_the_same_entry(from: &Path, to: &Path, before: &BeforeRename) -> bool {
-    use std::os::unix::fs::MetadataExt;
-    if from.parent() != to.parent() || before.fingerprint.0.is_none() {
-        return false;
-    }
-    let Ok(meta) = look(to, false) else {
-        return false;
-    };
-    let now = fingerprint_from(to, &meta);
-    (meta.is_dir() || meta.nlink() == 1 || crate::images::save::names_fold_together(from, to))
-        && now.0 == before.fingerprint.0
-        && same_fingerprint(before.fingerprint, now)
-}
-
-/// Returns whether the folder of `to`, which a plain rename of the same file has just given that
-/// name (`Way::SameEntry`), lists it so. rclone with --vfs-case-insensitive answers such a
-/// rename as done and keeps the old spelling. Returns the error to tell then. A folder that
-/// cannot be read leaves the rename as done, as its answer said.
-fn took_the_new_spelling(from: &Path, to: &Path) -> std::io::Result<()> {
-    let (Some(folder), Some(name)) = (to.parent(), to.file_name()) else {
-        return Ok(());
-    };
-    let folder = Some(folder).filter(|f| !f.as_os_str().is_empty());
-    let Ok(entries) = std::fs::read_dir(folder.unwrap_or(Path::new("."))) else {
-        return Ok(());
-    };
-    if entries.flatten().any(|entry| entry.file_name() == name) {
-        return Ok(());
-    }
-    let (name, to) = (shown_path(from), shown_path(to));
-    Err(std::io::Error::other(crate::tf!(
-        "{name} kept its name, as the disk ignores a change of case, so it could not be renamed to {to}",
-        name,
-        to
-    )))
-}
-
 /// Links `to` to the file at `from`, which never replaces a file: a step of `rename_never_over`
 /// and of its probe (`probe_renames`).
 fn link(from: &Path, to: &Path) -> std::io::Result<()> {
@@ -2332,9 +2281,21 @@ pub(crate) fn same_file_by_opening<'a>(kept: &Path, second: &'a Path) -> Option<
 /// (`rename_facts`). A file system whose probe failed, or a path that cannot be looked at,
 /// counts as one that folds it.
 fn keeps_case(path: &Path) -> bool {
-    look(path, false).is_ok_and(|meta| {
-        rename_facts(path, MountKey::of(path, &meta)).is_some_and(|facts| facts.case == Case::Kept)
-    })
+    probed_case(path) == Some(Case::Kept)
+}
+
+/// Returns whether the probe found that the file system of `path` ignores case
+/// (`rename_facts`), as FAT and rclone with --vfs-case-insensitive do. A file system whose probe
+/// failed, or a path that cannot be looked at, counts as one that does not.
+pub(crate) fn folds_case(path: &Path) -> bool {
+    probed_case(path) == Some(Case::Folds)
+}
+
+/// Returns what the probe found of case on the file system of the name `path`, or `None` when
+/// the name cannot be looked at or the probe failed.
+fn probed_case(path: &Path) -> Option<Case> {
+    let meta = look(path, false).ok()?;
+    rename_facts(path, MountKey::of(path, &meta)).map(|facts| facts.case)
 }
 
 /// Puts the sidecar at the name `sidecar` aside at `hidden`, a hidden name beside it
@@ -6273,8 +6234,7 @@ mod tests {
         std::fs::remove_dir_all(dir).unwrap();
     }
 
-    /// Each way to rename comes from what the probe found, and the same entry spelt another
-    /// way only on a file system that ignores case, never a link and an unlink there.
+    /// Each way to rename comes from what the probe found.
     #[test]
     fn the_way_to_rename_comes_from_the_probe() {
         use super::{Case, ProbedWay, RenameFacts, Way};
@@ -6282,20 +6242,16 @@ mod tests {
         let (no_replace, links, neither) =
             (ProbedWay::NoReplace, ProbedWay::Links, ProbedWay::Neither);
         let ways = [
-            (facts(no_replace, Case::Kept), false, true, Way::NoReplace),
-            (facts(no_replace, Case::Kept), true, true, Way::NoReplace),
-            (facts(links, Case::Kept), false, true, Way::LinkUnlink),
-            (facts(links, Case::Kept), true, false, Way::PlainRename),
-            (facts(neither, Case::Kept), false, true, Way::PlainRename),
-            (facts(no_replace, Case::Folds), false, true, Way::SameEntry),
-            (facts(links, Case::Folds), false, true, Way::SameEntry),
-            (facts(links, Case::Folds), false, false, Way::LinkUnlink),
-            (facts(neither, Case::Folds), true, true, Way::SameEntry),
-            (None, false, true, Way::Untold),
+            (facts(no_replace, Case::Kept), false, Way::NoReplace),
+            (facts(no_replace, Case::Folds), true, Way::NoReplace),
+            (facts(links, Case::Kept), false, Way::LinkUnlink),
+            (facts(links, Case::Folds), false, Way::LinkUnlink),
+            (facts(links, Case::Kept), true, Way::PlainRename),
+            (facts(neither, Case::Folds), false, Way::PlainRename),
+            (None, false, Way::Untold),
         ];
-        for (facts, is_folder, same_entry, way) in ways {
-            let chosen = Way::chosen(facts, is_folder, || same_entry);
-            assert_eq!(chosen, way, "{facts:?} {is_folder} {same_entry}");
+        for (facts, is_folder, way) in ways {
+            assert_eq!(Way::chosen(facts, is_folder), way, "{facts:?} {is_folder}");
         }
     }
 
@@ -6397,38 +6353,58 @@ mod tests {
         std::fs::remove_dir_all(dir).unwrap();
     }
 
-    /// On a file system that ignores case, a rename to another spelling of the same name is a
-    /// rename of the one entry: before, a link and an unlink found "both names" one file and
-    /// unlinked the only one. One the file system did not change is told, and a second link at
-    /// the new name is a name of its own, which is not renamed over.
+    /// The probe's look at its name in capitals tells a file system that ignores case also by
+    /// EIO, as rclone with --vfs-case-insensitive answers. Risk: the probe failed there every
+    /// minute, and a case-only rename was refused as a name taken.
     #[test]
-    fn a_case_change_on_a_disk_that_ignores_case_renames_the_one_entry() {
-        let dir = std::env::temp_dir().join(format!("glimt-test-folds-{}", std::process::id()));
+    fn a_look_in_capitals_that_answers_eio_is_a_disk_that_ignores_case() {
+        use super::{Case, case_by_a_look_in_capitals as case};
+        let error = std::io::Error::from_raw_os_error;
+        let there = std::fs::symlink_metadata(std::env::temp_dir());
+        assert_eq!(case(there).unwrap(), Case::Folds);
+        assert_eq!(case(Err(error(libc::ENOENT))).unwrap(), Case::Kept);
+        assert_eq!(case(Err(error(libc::EIO))).unwrap(), Case::Folds);
+        assert!(case(Err(error(libc::EACCES))).is_err());
+    }
+
+    /// On a file system that ignores case and gives each spelling an inode of its own (rclone
+    /// with --vfs-case-insensitive), a new name that differs from a file's only in case, which
+    /// the folder does not list, is the file itself when it has its size and time, so Rename
+    /// goes through a hidden name. Risk: before, such a rename was refused as a name taken.
+    #[test]
+    fn a_name_that_only_another_case_finds_is_ours_by_its_size_and_time() {
+        use crate::files::rename_steps::ours_but_case;
+        let dir = std::env::temp_dir().join(format!("glimt-test-fold-ino-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
-        let (a, linked) = (dir.join("a.jpg"), dir.join("b.jpg"));
-        std::fs::write(&a, "a").unwrap();
+        let (a, capitals, other) = (dir.join("a.jpg"), dir.join("A.jpg"), dir.join("B.jpg"));
+        let time = std::time::SystemTime::now() - std::time::Duration::from_secs(60);
+        for (path, text) in [(&a, "a"), (&capitals, "a"), (&other, "bb")] {
+            let file = std::fs::File::create(path).unwrap();
+            std::io::Write::write_all(&mut &file, text.as_bytes()).unwrap();
+            file.set_modified(time).unwrap();
+        }
+        // The folder lists a.jpg alone, as such a disk does; A.jpg stands for its spelling in
+        // capitals, here a file with an inode of its own.
+        let listed = |_: &std::path::Path| {
+            Some(std::collections::HashSet::from([std::ffi::OsString::from(
+                "a.jpg",
+            )]))
+        };
+        let ours = |to: &std::path::Path| {
+            ours_but_case(
+                std::slice::from_ref(&a),
+                [to.to_owned()].into_iter(),
+                listed,
+            )
+        };
         let share = crate::support::test_support::SimulatedShare::over(&dir);
-        share.cannot_rename_in_one_step();
         share.folds_case();
-        // Here `a.jpg` stands for its spelling in capitals, which this disk does not fold.
-        let renamed = super::rename_never_over(super::Checked::in_a_test(&a), &a);
+        let on_a_folding_disk = (ours(&capitals), ours(&other));
         drop(share);
-        renamed.unwrap().in_a_test();
-        std::fs::hard_link(&a, &linked).unwrap();
-        let share = crate::support::test_support::SimulatedShare::over(&dir);
-        share.folds_case();
-        let over_a_link = super::rename_never_over(super::Checked::in_a_test(&a), &linked);
-        drop(share);
-        assert_eq!(std::fs::read_to_string(&a).unwrap(), "a");
-        assert!(over_a_link.unwrap_err().is_name_taken());
-        assert!(super::is_surely_there(&a) && super::is_surely_there(&linked));
-        let kept = super::took_the_new_spelling(&a, &dir.join("A.jpg")).unwrap_err();
-        assert!(
-            kept.to_string().contains("ignores a change of case"),
-            "{kept}"
-        );
-        assert!(super::took_the_new_spelling(&a, &a).is_ok());
+        assert!(on_a_folding_disk.0.is_ok());
+        assert!(on_a_folding_disk.1.is_err());
+        assert!(ours(&capitals).is_err());
         std::fs::remove_dir_all(dir).unwrap();
     }
 
@@ -6464,13 +6440,14 @@ mod tests {
         std::fs::remove_dir_all(dir).unwrap();
     }
 
-    /// On a disk that ignores case, a.jpg renamed to A.jpg is the one entry also when the photo
-    /// has another link elsewhere (a hard-link backup), in rename_never_over and in Rename Many's
-    /// step. Here a link at A.jpg stands for the name a.jpg in capitals, which this disk does
+    /// On a disk that ignores case, a.jpg renamed to A.jpg in one rename, by rename_never_over
+    /// or by Rename Many's step, is refused as a name taken and loses nothing, also when the
+    /// photo has another link elsewhere (a hard-link backup); Rename goes through a hidden name
+    /// instead. Here a link at A.jpg stands for the name a.jpg in capitals, which this disk does
     /// not fold. Risk: before, both found "a second name" and unlinked the photo's only name in
     /// its folder.
     #[test]
-    fn a_case_change_of_a_photo_with_another_link_renames_the_one_entry() {
+    fn a_case_change_in_one_rename_is_refused_and_loses_nothing() {
         let dir = std::env::temp_dir().join(format!("glimt-test-folds-2-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(dir.join("backup")).unwrap();
@@ -6484,8 +6461,8 @@ mod tests {
         let renamed = super::rename_never_over(super::Checked::in_a_test(&a), &capitals);
         let step = crate::files::journal::rename_step(super::Checked::in_a_test(&a), &capitals);
         drop(share);
-        renamed.unwrap().in_a_test();
-        step.unwrap().in_a_test();
+        assert!(renamed.unwrap_err().is_name_taken());
+        assert!(step.unwrap_err().is_name_taken());
         assert_eq!(std::fs::read_to_string(&a).unwrap(), "a");
         std::fs::remove_dir_all(dir).unwrap();
     }

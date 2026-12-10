@@ -23,6 +23,8 @@ must findings in a row (#326): it refused renames where a link's error was taken
 user's file, and on a disk that ignores case its unlink of the "old" name removed the photo.
 The plain rename is one step on the server, so the file is never lost on Glimt's side.
 
-A rename to another spelling of the same name on a disk that ignores case is a plain rename of
-that one file too, never a link and an unlink. When the disk keeps the old spelling, Glimt says
-so and counts nothing as renamed.
+A rename to another spelling of the same name on a disk that the probe found to ignore case goes
+through a hidden name, in two renames, each to a free name in the way the disk allows: never a
+plain rename onto the name itself, which FAT and rclone answer as done and keep the old
+spelling, and never a link and an unlink. Rename and Rename Many note the hidden name in their
+plan, so a start after a kill between the two renames finishes or undoes them.

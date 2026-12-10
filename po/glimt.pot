@@ -3513,9 +3513,5 @@ msgid "Check for a new version of Glimt once a day (glimt.pario.no sees only you
 msgstr ""
 
 #: src/files/file_io.rs
-msgid "{name} kept its name, as the disk ignores a change of case, so it could not be renamed to {to}"
-msgstr ""
-
-#: src/files/file_io.rs
 msgid "{e}; the copy may be left at {name}"
 msgstr ""

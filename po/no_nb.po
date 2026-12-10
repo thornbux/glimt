@@ -3503,9 +3503,5 @@ msgid "Check for a new version of Glimt once a day (glimt.pario.no sees only you
 msgstr "Se etter en ny versjon av Glimt én gang om dagen (glimt.pario.no ser bare IP-adressen din)"
 
 #: src/files/file_io.rs
-msgid "{name} kept its name, as the disk ignores a change of case, so it could not be renamed to {to}"
-msgstr "{name} beholdt navnet sitt, siden disken ser bort fra store og små bokstaver, så det kunne ikke gis navnet {to}"
-
-#: src/files/file_io.rs
 msgid "{e}; the copy may be left at {name}"
 msgstr "{e}; kopien kan være igjen på {name}"

@@ -347,7 +347,9 @@ fn names_left_for_the_next_start(
 /// names. A hard link under another name is the same file too, but a name of its own, which a
 /// rename must not take away. On a disk that keeps case, img.jpg and IMG.JPG can be two links of
 /// one file, so a name counts as ours only when `listed` (the names in its folder) does not hold
-/// it as it is written. Returns the error to tell for the first other name. `from` holds the
+/// it as it is written. On a disk that the probe found to ignore case, the name is ours when
+/// its file has our file's size and time, as rclone gives each spelling an inode of its own.
+/// Returns the error to tell for the first other name. `from` holds the
 /// sidecars being renamed too, so their names count as ours.
 pub(super) fn ours_but_case(
     from: &[PathBuf],
@@ -356,10 +358,20 @@ pub(super) fn ours_but_case(
 ) -> Result<(), ShownText> {
     let folded = |p: &Path| p.to_string_lossy().to_lowercase();
     // It is built once, so a rename of 20,000 files on a card does not compare every pair.
-    let ours: HashSet<(String, FileFingerprint)> = from
+    let ours: HashMap<String, FileFingerprint> = from
         .iter()
         .filter_map(|f| Some((folded(f), fingerprint(f)?)))
         .collect();
+    // The name in the way finds one of ours: the same file, or, on a file system that ignores
+    // case, an entry of the same size and time, as rclone gives each spelling an inode of its
+    // own. Only one entry can answer to a folded name there.
+    let is_ours = |at: &Path| {
+        let (Some(now), Some(&known)) = (fingerprint(at), ours.get(&folded(at))) else {
+            return false;
+        };
+        now == known
+            || ((now.1, now.2) == (known.1, known.2) && crate::files::file_io::folds_case(at))
+    };
     // Each folder is read once, and only on this rare path. One that cannot be read counts as
     // listing every name, so nothing is taken for ours that might not be.
     let mut folders: HashMap<PathBuf, Option<HashSet<OsString>>> = HashMap::new();
@@ -369,7 +381,7 @@ pub(super) fn ours_but_case(
         let own_name = names
             .as_ref()
             .is_none_or(|n| at.file_name().is_none_or(|f| n.contains(f)));
-        if own_name || !fingerprint(&at).is_some_and(|i| ours.contains(&(folded(&at), i))) {
+        if own_name || !is_ours(&at) {
             return Err(tf!(
                 "{name} exists already; nothing renamed",
                 name = escaped_name(at)

@@ -4384,10 +4384,5 @@ msgstr "Jednou denně kontrolovat novou verzi Glimtu (glimt.pario.no vidí jen v
 
 #: src/files/file_io.rs
 #, fuzzy
-msgid "{name} kept its name, as the disk ignores a change of case, so it could not be renamed to {to}"
-msgstr "{name} si ponechal svůj název, protože disk nerozlišuje velká a malá písmena, takže jej nebylo možné přejmenovat na {to}"
-
-#: src/files/file_io.rs
-#, fuzzy
 msgid "{e}; the copy may be left at {name}"
 msgstr "{e}; kopie možná zůstala v {name}"
