@@ -293,8 +293,9 @@ impl SimulatedShare {
     }
 
     /// Makes the share's file system ignore case, as FAT and rclone with
-    /// --vfs-case-insensitive do, as far as the probe of its renames tells
-    /// (`file_io::rename_facts`).
+    /// --vfs-case-insensitive do: the probe of its renames tells so (`file_io::rename_facts`),
+    /// and a look at a name finds the entry spelt another way, while its folder's listing shows
+    /// the one spelling (`simulated_share_spelling`).
     pub(crate) fn folds_case(&self) {
         self.add(Names::Everywhere, None, Answer::FoldsCase);
     }
@@ -817,7 +818,8 @@ enum Answer {
     NoLinks,
     /// A hard link fails with this error number.
     LinkFails(i32),
-    /// The file system ignores case, which only the probe of its renames asks.
+    /// The file system ignores case: the probe of its renames finds so, and a look at a name
+    /// finds the entry spelt another way (`simulated_share_spelling`).
     FoldsCase,
     /// A move crosses to another file system.
     MovesCrossDevices,
@@ -902,6 +904,8 @@ pub(crate) enum CaseDisk {
     NoRenameInOneStep,
     /// Another disk than the one the photos come from, so that a move is a copy and an unlink.
     AnotherDisk,
+    /// A file system that ignores case, as FAT and rclone with --vfs-case-insensitive do.
+    FoldsCase,
 }
 
 impl CaseDisk {
@@ -911,6 +915,7 @@ impl CaseDisk {
             CaseDisk::Local => {}
             CaseDisk::NoRenameInOneStep => share.cannot_rename_in_one_step(),
             CaseDisk::AnotherDisk => share.moves_cross_devices(),
+            CaseDisk::FoldsCase => share.folds_case(),
         }
     }
 }
@@ -1634,6 +1639,40 @@ pub(crate) fn simulated_share_rename_facts(path: &std::path::Path) -> Option<(bo
     let links = one_step || !has(|a| matches!(a, Answer::NoLinks));
     let folds = has(|a| matches!(a, Answer::FoldsCase));
     Some((one_step, links, folds))
+}
+
+/// Returns the name at which a look at `path` finds its entry on the simulated share over it.
+/// Where the share ignores case (`SimulatedShare::folds_case`), each part of the name below the
+/// share's folder that its folder does not list as it is spelt finds the one entry there spelt
+/// another way, as a look on FAT or rclone with --vfs-case-insensitive does. Elsewhere, and
+/// where no entry folds to the part, it is `path` itself.
+pub(crate) fn simulated_share_spelling(path: &std::path::Path) -> std::path::PathBuf {
+    let shares = lock_even_if_poisoned(&SHARES);
+    let folds = |share: &ShareRules| {
+        (share.rules.iter())
+            .any(|rule| rule.holds_for(path) && matches!(rule.answer, Answer::FoldsCase))
+    };
+    let Some(dir) = (shares.iter())
+        .find(|share| path.starts_with(&share.dir) && folds(share))
+        .map(|share| share.dir.clone())
+    else {
+        return path.to_path_buf();
+    };
+    drop(shares);
+    let mut at = dir.clone();
+    for part in path.strip_prefix(&dir).unwrap().components() {
+        let part = part.as_os_str();
+        let folded = part.to_string_lossy().to_lowercase();
+        let listed: Vec<std::ffi::OsString> = std::fs::read_dir(&at)
+            .map(|entries| entries.flatten().map(|e| e.file_name()).collect())
+            .unwrap_or_default();
+        let spelt = match listed.iter().any(|name| name == part) {
+            true => None,
+            false => (listed.iter()).find(|name| name.to_string_lossy().to_lowercase() == folded),
+        };
+        at.push(spelt.map_or(part, |name| name.as_os_str()));
+    }
+    at
 }
 
 /// Returns the type of the mount that the simulated share over `path` gives its folder, where a

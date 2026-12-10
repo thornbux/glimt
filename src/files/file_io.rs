@@ -1047,6 +1047,34 @@ impl DiskFacts {
     }
 }
 
+/// Whether the listing of a name's folder holds the name as it is spelt. On a file system that
+/// ignores case, a look at sub finds the folder Sub, so only the listing tells which spelling is
+/// on disk.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum Spelt {
+    /// The folder lists the name as it is spelt.
+    Exactly,
+    /// The folder was read, and does not list it so.
+    NotListed,
+    /// The folder could not be read.
+    CannotTell,
+}
+
+impl Spelt {
+    /// Returns how the names `listed` of the folder of `path` (`names_in_folder`, `None` when
+    /// it could not be read) hold the name of `path`.
+    pub(crate) fn among(
+        listed: Option<&std::collections::HashSet<std::ffi::OsString>>,
+        path: &Path,
+    ) -> Spelt {
+        match (listed, path.file_name()) {
+            (None, _) | (_, None) => Spelt::CannotTell,
+            (Some(names), Some(name)) if names.contains(name) => Spelt::Exactly,
+            (Some(_), Some(_)) => Spelt::NotListed,
+        }
+    }
+}
+
 /// Whether a file system keeps a file's inode (`has_lasting_inodes`), or whether that cannot be
 /// told because its type could not be read.
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -1934,6 +1962,8 @@ pub(crate) fn look_at_open(file: &std::fs::File) -> Look {
 fn look(path: &Path, follow: bool) -> std::io::Result<std::fs::Metadata> {
     #[cfg(test)]
     simulated_share_before(RawCall::Look, path)?;
+    #[cfg(test)]
+    let path = &crate::support::test_support::simulated_share_spelling(path);
     #[allow(clippy::disallowed_methods)] // the one raw look, which look_at and look_through wrap
     match follow {
         true => std::fs::metadata(path),
@@ -2308,6 +2338,25 @@ fn probed_case(path: &Path) -> Option<Case> {
     rename_facts(path, MountKey::of(path, &meta)).map(|facts| facts.case)
 }
 
+/// Returns the names in the folder `dir`, or `None` when it or an entry of it cannot be read.
+/// This is the one way a decision asks which spelling of names that fold together is on disk
+/// (`Spelt`), as a look cannot tell them apart on a file system that ignores case.
+pub(crate) fn names_in_folder(dir: &Path) -> Option<std::collections::HashSet<std::ffi::OsString>> {
+    #[cfg(test)]
+    simulated_share_before(RawCall::ReadFolder, dir).ok()?;
+    let entries = std::fs::read_dir(dir).ok()?;
+    entries
+        .map(|entry| entry.map(|e| e.file_name()))
+        .collect::<std::io::Result<_>>()
+        .ok()
+}
+
+/// Returns how the listing of the folder of `path` holds its name (`Spelt`).
+pub(crate) fn spelt_in_folder(path: &Path) -> Spelt {
+    let listed = path.parent().and_then(names_in_folder);
+    Spelt::among(listed.as_ref(), path)
+}
+
 /// Puts the sidecar at the name `sidecar` aside at `hidden`, a hidden name beside it
 /// (`tmp_path`), never over a file there, as `rename_never_over` does, so that a file can take
 /// its photo's name without it. Returns the rename, which its caller hands to its folder's sync,
@@ -2336,6 +2385,11 @@ pub(crate) fn rename_through(checked: Checked<'_>, hidden: &Path, new: &Path) ->
         Ok(renamed) => return Through::Done(Ok(renamed)),
         Err(e) => e,
     };
+    // A second rename whose answer was lost may have been done. Only the listing tells, as on a
+    // file system that ignores case a look at `old` finds the folder at `new` too.
+    if spelt_in_folder(hidden) == Spelt::NotListed && spelt_in_folder(new) == Spelt::Exactly {
+        return Through::Done(Ok(Renamed(())));
+    }
     // The log goes once the failure is told, so the old name is on disk first.
     let back = rename_never_over(Checked::put_aside(&put_aside), &old);
     let back = back.map_err(std::io::Error::from);

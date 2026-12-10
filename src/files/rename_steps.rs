@@ -3,7 +3,7 @@
 //! done put back after a failure or a Stop, each step through file_io and the plan (`journal`).
 
 use crate::files::file_io::{
-    Checked, FileFingerprint, ListedFile, PickedFingerprints, StandsAlone, fingerprint,
+    Checked, FileFingerprint, ListedFile, PickedFingerprints, Spelt, StandsAlone, fingerprint,
 };
 use crate::files::file_ops::{
     Job, Moved, NamesAfterAFailure, RenameFailed, RenameOutcome, ReportedUndo, Undo, UndoOnTheWay,
@@ -239,7 +239,7 @@ fn is_a_swap(from: &[PathBuf], to: &[PathBuf], staying: &[PathBuf]) -> Result<bo
         .peekable();
     let case_only = in_the_way.peek().is_some();
     if case_only {
-        ours_but_case(from, in_the_way, names_in)?;
+        ours_but_case(from, in_the_way, crate::files::file_io::names_in_folder)?;
     }
     Ok(case_only || to.iter().any(|t| sources.contains(t)))
 }
@@ -378,9 +378,7 @@ pub(super) fn ours_but_case(
     for at in in_the_way {
         let dir = at.parent().unwrap_or(Path::new("")).to_owned();
         let names = folders.entry(dir).or_insert_with_key(|d| listed(d));
-        let own_name = names
-            .as_ref()
-            .is_none_or(|n| at.file_name().is_none_or(|f| n.contains(f)));
+        let own_name = Spelt::among(names.as_ref(), &at) != Spelt::NotListed;
         if own_name || !is_ours(&at) {
             return Err(tf!(
                 "{name} exists already; nothing renamed",
@@ -389,10 +387,4 @@ pub(super) fn ours_but_case(
         }
     }
     Ok(())
-}
-
-/// Returns the names in the folder `dir`, or `None` when it cannot be read.
-fn names_in(dir: &Path) -> Option<HashSet<OsString>> {
-    let entries = std::fs::read_dir(dir).ok()?;
-    Some(entries.flatten().map(|e| e.file_name()).collect())
 }

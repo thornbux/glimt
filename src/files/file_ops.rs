@@ -11883,9 +11883,14 @@ mod tests {
     /// `case`, as the window's thread does, with its log in the folder of the case's logs, on a
     /// file system that keeps a folder's inode, as the log notes it.
     fn folder_job(case: &crate::support::test_support::Case) {
+        folder_job_on(case, "ext4");
+    }
+
+    /// Does the job of `folder_job` on a file system of the type `kind`.
+    fn folder_job_on(case: &crate::support::test_support::Case, kind: &str) {
         use crate::support::test_support::CaseTo;
         super::keep_job_logs_in_a_test(&case.dir);
-        super::test_mount(&case.dir, Some("ext4"));
+        super::test_mount(&case.dir, Some(kind));
         let folder = case.picked[0].parent().unwrap().to_path_buf();
         let picked = crate::files::file_io::PickedFiles::new(vec![folder.clone()]);
         let (_, picked) = picked.wait_for_fingerprints();
@@ -11904,8 +11909,16 @@ mod tests {
     fn start_after_a_folder_job(
         case: &crate::support::test_support::Case,
     ) -> crate::support::test_support::Started {
+        start_after_a_folder_job_on(case, "ext4")
+    }
+
+    /// Does what `start_after_a_folder_job` does, on a file system of the type `kind`.
+    fn start_after_a_folder_job_on(
+        case: &crate::support::test_support::Case,
+        kind: &str,
+    ) -> crate::support::test_support::Started {
         use super::journal::JobDoneBeforeAKill;
-        super::test_mount(&case.dir, Some("ext4"));
+        super::test_mount(&case.dir, Some(kind));
         let (moves, deletes, others) = super::journal::jobs_cut_short(&case.logs());
         assert!(moves.is_empty() && deletes.is_empty());
         let mut started = crate::support::test_support::Started::default();
@@ -11973,6 +11986,68 @@ mod tests {
             start: &|case, _| start_after_a_folder_job(case),
         };
         killed.at_every_moment(&[0], &|_, _| EVERY_STOP.to_vec());
+    }
+
+    /// Kills a Rename Folder photos/sub to photos/Sub on a disk that ignores case, whose looks
+    /// find the folder at both spellings, of the type `kind`, as `name`, and cuts it off by a
+    /// power cut, at each moment, and plays the next start.
+    fn rename_folder_to_another_case_killed_on_a_folding_disk(name: &str, kind: &str) {
+        use crate::support::test_support::{CaseDisk, CaseJob, CaseTo, EVERY_STOP, KilledJob};
+        let case = |dir: &std::path::Path, _| {
+            let mut case = folder_of_photos(dir, CaseJob::Move);
+            case.to = CaseTo::Names(vec![dir.join("photos/Sub")]);
+            case.disk = CaseDisk::FoldsCase;
+            case
+        };
+        let killed = KilledJob {
+            name,
+            case: &case,
+            job: &|case| folder_job_on(case, kind),
+            start: &|case, _| start_after_a_folder_job_on(case, kind),
+        };
+        killed.at_every_moment(&[0], &|_, _| EVERY_STOP.to_vec());
+    }
+
+    /// Risk: a kill after both renames of photos/sub to photos/Sub on a disk that ignores case
+    /// and keeps its inodes (ext4 with casefold) leaves the marks under sub, as a look finds Sub.
+    #[test]
+    fn a_rename_folder_to_another_case_killed_on_a_folding_disk_is_put_right() {
+        rename_folder_to_another_case_killed_on_a_folding_disk("rename-folder-fold", "ext4");
+    }
+
+    /// Risk: the same on FAT, whose inodes do not last, so the log notes none.
+    #[test]
+    fn a_rename_folder_to_another_case_killed_on_fat_is_put_right() {
+        rename_folder_to_another_case_killed_on_a_folding_disk("rename-folder-fat", "vfat");
+    }
+
+    /// A Rename Folder of sub to Sub on a disk that ignores case, whose second rename is done
+    /// and then answers an error that is not taken for a lost answer, ends with the folder at
+    /// its new name, which the window follows.
+    /// Risk: the folder at Sub is told to be at the hidden name, and its marks stay under sub.
+    #[test]
+    fn a_rename_folder_to_another_case_whose_second_answer_is_lost_has_its_new_name() {
+        let dir = std::env::temp_dir().join(format!("glimt-test-fold-lost-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let (sub, new) = (dir.join("sub"), dir.join("Sub"));
+        std::fs::create_dir_all(&sub).unwrap();
+        std::fs::write(sub.join("a.jpg"), "a").unwrap();
+        let tag = crate::files::file_io::instance_tag();
+        let hidden = dir.join(format!("{}{tag}-folder", super::journal::HIDDEN_NAME));
+        let share = crate::support::test_support::SimulatedShare::over(&dir);
+        share.folds_case();
+        share.loses_answers_from(&hidden, libc::EPERM);
+        let picked = crate::files::file_io::PickedFiles::new(vec![sub.clone()]);
+        let (_, picked) = picked.wait_for_fingerprints();
+        let ended = super::rename_folder_logged(&sub, &new, &picked);
+        drop(share);
+        assert!(matches!(ended, super::FolderRenameEnded::HasItsNewName(..)));
+        let names: Vec<_> = std::fs::read_dir(&dir)
+            .unwrap()
+            .map(|e| e.unwrap().file_name())
+            .collect();
+        assert_eq!(names, ["Sub"]);
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// A Rename Folder to another case of its name where a folder of that name is there, on a

@@ -17,7 +17,7 @@
 //! name.
 
 use crate::files::file_io::{
-    Checked, FileFingerprint, StandsAlone, is_surely_dir, is_surely_gone, is_surely_there,
+    Checked, FileFingerprint, Spelt, StandsAlone, is_surely_dir, is_surely_gone, is_surely_there,
     may_have_been_done,
 };
 use crate::files::file_io::{remove_job_log, same_file_by_opening};
@@ -1433,7 +1433,14 @@ fn folder_job_done(records: &[Record]) -> AtStart<JobDoneBeforeAKill> {
     let paths: Vec<&Path> = (tree.into_iter())
         .flat_map(|(from, to)| std::iter::once(from).chain(to))
         .collect();
-    let obs = observe(folders_noted(records), &paths, &paths);
+    // After a rename to another case of the name through `hidden`, which is gone now, the
+    // listing tells which spelling the folder has (`job_decisions::folder_done`).
+    let spelt = via
+        .and(tree)
+        .into_iter()
+        .flat_map(|(from, to)| std::iter::once(from).chain(to));
+    let obs = observe(folders_noted(records), &paths, &paths)
+        .with_spellings(spelt, crate::files::file_io::names_in_folder);
     let done = job_decisions::folder_done(records, &obs).map_err(|_| CannotTell)?;
     Ok(match done {
         FolderDone::NothingToFollow => JobDoneBeforeAKill::NothingToFollow,
@@ -3612,7 +3619,13 @@ fn followed_when_left(
         .filter(|&&(first, now, ..)| first != now)
         .flat_map(|&(first, now, ..)| [first, now])
         .collect();
-    let obs = observe(folders, &names, &of_names);
+    // A file whose first name and name now fold together is told by the listing of its folder
+    // (`job_decisions::is_followed`).
+    let folding = (files.iter())
+        .filter(|&&(first, now, ..)| crate::images::save::names_fold_together(first, now))
+        .map(|&(_, now, ..)| now);
+    let obs = observe(folders, &names, &of_names)
+        .with_spellings(folding, crate::files::file_io::names_in_folder);
     job_decisions::folders_can_be_told(moves, &obs).map_err(|_| CannotTell)?;
     let mut told = Ok(());
     let followed = (files.iter())
@@ -3686,8 +3699,21 @@ fn done_by_names(moves: &[(PathBuf, PathBuf)], done: usize) -> usize {
         })
         .collect();
     let mut on_disk = vec![false; number.len()];
+    // On a file system that ignores case, a look at a.jpg finds A.jpg, so where the plan has
+    // both, the listing of their folder tells which one is on disk. A folder that cannot be read
+    // counts its names as there, as a failed look does.
+    let folding = names_that_fold_together(number.keys().copied());
+    let mut listings = std::collections::HashMap::new();
     for (p, &n) in &number {
-        on_disk[n] = !is_surely_gone(p);
+        on_disk[n] = match folding.contains(p) {
+            false => !is_surely_gone(p),
+            true => {
+                let folder = p.parent().unwrap_or(Path::new(""));
+                let listed = (listings.entry(folder))
+                    .or_insert_with(|| crate::files::file_io::names_in_folder(folder));
+                Spelt::among(listed.as_ref(), p) != Spelt::NotListed
+            }
+        };
     }
     // Before the first step, each step's old name that no earlier step made is there.
     let (mut there, mut made) = (vec![false; number.len()], vec![false; number.len()]);
@@ -3725,6 +3751,26 @@ fn done_by_names(moves: &[(PathBuf, PathBuf)], done: usize) -> usize {
         (true, _) => steps.len(),
         (false, _) => earlier.unwrap_or(done),
     }
+}
+
+/// Returns those of `names` that fold together with another of them
+/// (`save::names_fold_together`). A plan with no case-only rename has none, and no folder is
+/// read for it.
+fn names_that_fold_together<'a>(
+    names: impl Iterator<Item = &'a Path>,
+) -> std::collections::HashSet<&'a Path> {
+    let mut by_folded: std::collections::HashMap<_, Vec<&Path>> = Default::default();
+    for name in names {
+        let folded = (name.file_name()).map(|n| n.to_string_lossy().to_lowercase());
+        by_folded
+            .entry((name.parent(), folded))
+            .or_default()
+            .push(name);
+    }
+    (by_folded.into_values())
+        .filter(|names| names.len() > 1)
+        .flatten()
+        .collect()
 }
 
 /// Returns one name in each folder that `moves` rename in, for `sync_folders`. A Rename Many in
@@ -7883,6 +7929,58 @@ mod tests {
         let mut names = crate::metadata::xmp::AdobeNames::default();
         let followed = super::unplanned_sidecar_follows(&a, &b, &mut names);
         assert!(followed.is_err(), "{followed:?}");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// Makes the folder `dir` with A.jpg (`there`, else a.jpg), under a share that ignores
+    /// case, and returns it with the plan of a Rename Many of a.jpg to A.jpg through a hidden
+    /// name, and the share.
+    fn case_only_plan_on_a_folding_disk(
+        dir: std::path::PathBuf,
+        there: bool,
+    ) -> (
+        std::path::PathBuf,
+        Vec<(std::path::PathBuf, std::path::PathBuf)>,
+        crate::support::test_support::SimulatedShare,
+    ) {
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let p = |name: &str| dir.join(name);
+        let hidden = p(&format!("{}0", super::HIDDEN_NAME));
+        let moves = vec![(p("a.jpg"), hidden.clone()), (hidden, p("A.jpg"))];
+        std::fs::write(p(if there { "A.jpg" } else { "a.jpg" }), "a").unwrap();
+        let share = crate::support::test_support::SimulatedShare::over(&dir);
+        share.folds_case();
+        (dir, moves, share)
+    }
+
+    /// Risk: on a disk that ignores case, a look at a.jpg finds A.jpg, so a start whose count
+    /// was lost after a.jpg went to A.jpg through a hidden name finds no count that fits.
+    #[test]
+    fn a_case_only_plan_on_a_folding_disk_is_counted_by_the_listing() {
+        let (dir, moves, share) = case_only_plan_on_a_folding_disk(
+            std::env::temp_dir().join(format!("glimt-test-plan-fold-count-{}", std::process::id())),
+            true,
+        );
+        assert_eq!(super::done_by_names(&moves, 0), 2);
+        share.take_rules_not_reached();
+        drop(share);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// Risk: on a disk that ignores case, a look at A.jpg finds a.jpg, so the marks of a file
+    /// still at a.jpg follow it to A.jpg when the names are left as they are.
+    #[test]
+    fn a_case_only_plan_on_a_folding_disk_left_as_it_is_follows_by_the_listing() {
+        let (dir, moves, share) = case_only_plan_on_a_folding_disk(
+            std::env::temp_dir().join(format!("glimt-test-plan-fold-left-{}", std::process::id())),
+            false,
+        );
+        let files = super::files_of(&moves, 2, &[None, None]);
+        let (followed, _) = super::followed_when_left(&moves, Default::default(), &files).unwrap();
+        assert!(followed.is_empty(), "{followed:?}");
+        share.take_rules_not_reached();
+        drop(share);
         std::fs::remove_dir_all(dir).unwrap();
     }
 }

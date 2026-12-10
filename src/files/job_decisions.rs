@@ -7,7 +7,7 @@
 //! Every answer that cannot be sure is a `Why`, by which the log stays for a later start, never
 //! a guess that would forget or move the marks of a file.
 
-use crate::files::file_io::FileFingerprint;
+use crate::files::file_io::{FileFingerprint, Spelt};
 use crate::files::job_log::Record;
 use std::collections::{HashMap, HashSet};
 use std::ffi::OsString;
@@ -96,6 +96,10 @@ pub(crate) struct Observations {
     folders: HashMap<PathBuf, FolderSeen>,
     /// The names looked at.
     names: HashMap<PathBuf, Seen>,
+    /// The names whose spelling their folder's listing was asked for (`with_spellings`): names
+    /// of the log that fold together with another of its names, which a look cannot tell apart
+    /// on a file system that ignores case.
+    spelt: HashMap<PathBuf, Spelt>,
     /// The id of this boot, where it is known.
     boot: Option<String>,
 }
@@ -138,8 +142,32 @@ impl Observations {
             noted,
             folders: seen,
             names,
+            spelt: HashMap::new(),
             boot,
         }
+    }
+
+    /// Adds how the listings of their folders hold each of `names` (`spelt`), with the
+    /// listing of each folder read once by `listed`.
+    pub(crate) fn with_spellings<'a>(
+        mut self,
+        names: impl Iterator<Item = &'a Path>,
+        mut listed: impl FnMut(&Path) -> Option<HashSet<OsString>>,
+    ) -> Self {
+        let mut folders: HashMap<PathBuf, Option<HashSet<OsString>>> = HashMap::new();
+        for name in names {
+            let folder = name.parent().unwrap_or(Path::new(""));
+            let names = (folders.entry(folder.to_path_buf())).or_insert_with(|| listed(folder));
+            self.spelt
+                .insert(name.to_path_buf(), Spelt::among(names.as_ref(), name));
+        }
+        self
+    }
+
+    /// Returns how the listing of its folder holds the name `path`. A name whose spelling was not
+    /// asked for counts as one whose folder could not be read.
+    fn spelt(&self, path: &Path) -> Spelt {
+        self.spelt.get(path).copied().unwrap_or(Spelt::CannotTell)
     }
 
     /// Returns what the look at the name `path` saw. A name that was not looked at counts as one
@@ -946,6 +974,28 @@ pub(crate) fn folder_done(records: &[Record], obs: &Observations) -> Decided<Fol
         return Ok(FolderDone::NothingToFollow);
     };
     let noted = obs.noted.get(&from);
+    // A rename to another case of the name went through a hidden name (`via`), which is gone
+    // now. On a file system that ignores case, a look at either spelling finds the folder, so
+    // the listing tells which one it has. Where both or neither are listed, they are two
+    // entries, or the folder has neither name, and the looks tell as for any rename.
+    if let Some(to) = &to
+        && records.iter().any(|r| matches!(r, Record::Via { .. }))
+    {
+        match (obs.spelt(&from), obs.spelt(to)) {
+            (Spelt::CannotTell, _) | (_, Spelt::CannotTell) => return Err(Why::LookFailed),
+            (Spelt::NotListed, Spelt::Exactly) => {
+                return Ok(match holds_the_folder(obs, noted, to)? {
+                    true => FolderDone::Renamed(from.clone(), to.clone()),
+                    false => FolderDone::NothingToFollow,
+                });
+            }
+            (Spelt::Exactly, Spelt::NotListed) => {
+                holds_the_folder(obs, noted, &from)?;
+                return Ok(FolderDone::NothingToFollow);
+            }
+            (Spelt::Exactly, Spelt::Exactly) | (Spelt::NotListed, Spelt::NotListed) => {}
+        }
+    }
     if holds_the_folder(obs, noted, &from)? {
         return Ok(FolderDone::NothingToFollow);
     }
@@ -1048,6 +1098,15 @@ pub(crate) fn is_followed(
     (first, now): (&Path, &Path),
     known: Option<FileFingerprint>,
 ) -> Decided<bool> {
+    // On a file system that ignores case, a look at `now` finds a file still at `first` when
+    // the two fold together, so the listing tells which spelling the file has.
+    if crate::images::save::names_fold_together(first, now) {
+        return match obs.spelt(now) {
+            Spelt::Exactly => Ok(true),
+            Spelt::NotListed => Ok(false),
+            Spelt::CannotTell => Err(Why::LookFailed),
+        };
+    }
     let is_back_at_first = match (obs.name(now), known) {
         (Seen::There(_), _) => return Ok(true),
         (_, None) => false,
@@ -1139,6 +1198,7 @@ mod tests {
             names: (names.iter())
                 .map(|(n, s)| (PathBuf::from(n), *s))
                 .collect(),
+            spelt: HashMap::new(),
             boot: Some("b007".into()),
         }
     }
@@ -1464,6 +1524,7 @@ mod tests {
                 (to.clone(), at_to.1),
             ]),
             names: HashMap::from([(from.clone(), Seen::Gone), (to.clone(), at_to.0)]),
+            spelt: HashMap::new(),
             boot: Some("b007".into()),
         };
         let link_to_nowhere = FolderSeen {
@@ -1499,6 +1560,50 @@ mod tests {
         ];
         for (risk, obs, expected) in rows {
             assert_eq!(folder_done(&records, &obs), expected, "{risk}");
+        }
+        // A rename to another case of the name through a hidden name, gone now, on a disk that
+        // ignores case and keeps no lasting inode, where a look at either spelling finds the
+        // folder: the listing tells.
+        let via = [
+            Record::Tree {
+                from: from.clone(),
+                to: Some(to.clone()),
+            },
+            Record::Via {
+                hidden: PathBuf::from("/c/.h"),
+            },
+        ];
+        let folding = |spelt: [Spelt; 2]| {
+            let mut obs = observed(there(true), (Seen::There(print(1, 1)), there(true)));
+            obs.names.insert(from.clone(), Seen::There(print(1, 1)));
+            obs.folders.insert(from.clone(), there(true));
+            obs.spelt = HashMap::from([(from.clone(), spelt[0]), (to.clone(), spelt[1])]);
+            obs
+        };
+        let rows = [
+            (
+                "a folder listed at its new spelling alone is renamed, though both look there",
+                folding([Spelt::NotListed, Spelt::Exactly]),
+                Ok(FolderDone::Renamed(from.clone(), to.clone())),
+            ),
+            (
+                "a folder listed at its old spelling alone kept its name",
+                folding([Spelt::Exactly, Spelt::NotListed]),
+                Ok(FolderDone::NothingToFollow),
+            ),
+            (
+                "a listing that cannot be read keeps the log",
+                folding([Spelt::CannotTell, Spelt::Exactly]),
+                Err(Why::LookFailed),
+            ),
+            (
+                "both spellings listed are two folders, told by the looks",
+                folding([Spelt::Exactly, Spelt::Exactly]),
+                Ok(FolderDone::NothingToFollow),
+            ),
+        ];
+        for (risk, obs, expected) in rows {
+            assert_eq!(folder_done(&via, &obs), expected, "{risk}");
         }
     }
 
