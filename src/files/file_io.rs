@@ -948,7 +948,7 @@ impl Way {
 }
 
 /// What a probe with names of Glimt's own found that a file system can do when it renames
-/// (`probe_renames`), once per device and run (`rename_facts`).
+/// (`probe_renames`), once per mount and run (`rename_facts`).
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct RenameFacts {
     way: ProbedWay,
@@ -973,6 +973,34 @@ enum ProbedWay {
 enum Case {
     Folds,
     Kept,
+}
+
+/// A mount, as the probes of renames are kept by (`rename_facts`): its device and the id of
+/// the mount (`mount_id`). A device's number alone is given to the next FUSE, NFS or cifs
+/// mount once one is unmounted, which then took the facts of the one before.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct MountKey {
+    dev: u64,
+    mount: Option<u64>,
+}
+
+impl MountKey {
+    /// Returns the mount of the name `path`, which `meta` is a look at.
+    fn of(path: &Path, meta: &std::fs::Metadata) -> MountKey {
+        use std::os::unix::fs::MetadataExt;
+        MountKey {
+            dev: meta.dev(),
+            mount: mount_id(path),
+        }
+    }
+}
+
+/// What the probe of a mount found (`known_or_probed`).
+#[derive(Clone, Copy, Debug)]
+enum Probed {
+    Found(RenameFacts),
+    /// The probe failed at this time, and is made again no sooner than a minute later.
+    FailedAt(std::time::Instant),
 }
 
 /// What a name of Glimt's own that `remove_own_path` removes may hold.
@@ -1939,13 +1967,12 @@ fn look(path: &Path, follow: bool) -> std::io::Result<std::fs::Metadata> {
 /// changed (`Checked`).
 pub(crate) fn rename_never_over(from: Checked<'_>, to: &Path) -> Result<Renamed, StepError> {
     use std::io::ErrorKind::AlreadyExists;
-    use std::os::unix::fs::MetadataExt;
     let from = from.path;
     // What `from` holds is looked at once, right before the rename, so that after a lost answer
     // it can be told from a file or folder that another program put at `to` meanwhile (#176).
     // A rename after a failed look could be done without Glimt knowing it (#275).
-    let (before, device) = match look(from, false) {
-        Ok(meta) => (BeforeRename::of(from, &meta), meta.dev()),
+    let (before, mount) = match look(from, false) {
+        Ok(meta) => (BeforeRename::of(from, &meta), MountKey::of(from, &meta)),
         // A look whose answer may have been lost loses its number, so that the caller takes
         // the rename for not done. Any other error is the look's own, with its number, which a
         // caller may judge by (a name too long for a sidecar).
@@ -1955,7 +1982,7 @@ pub(crate) fn rename_never_over(from: Checked<'_>, to: &Path) -> Result<Renamed,
         }
         Err(e) => return Err(StepError::new(e, from, to)),
     };
-    let facts = rename_facts(from, device);
+    let facts = rename_facts(from, mount);
     let way = Way::chosen(facts, before.is_folder, || {
         is_the_same_entry(from, to, &before)
     });
@@ -2032,13 +2059,13 @@ pub(crate) fn rename_never_over(from: Checked<'_>, to: &Path) -> Result<Renamed,
         .map_err(|e| StepError::new(e, from, to))
 }
 
-/// Returns what the file system of the folder of `from`, on the device `device`, can do when it
-/// renames: probed once for each device in a run, in the folder of the first rename there,
-/// which runs on a thread of the work and never on the window's. Returns `None` when the probe
-/// could not be made, and the next rename on the device probes again. In a test, the simulated
-/// share over `from` gives the facts from its rules, with no probe and nothing kept.
-fn rename_facts(from: &Path, device: u64) -> Option<RenameFacts> {
-    static PROBED: std::sync::Mutex<Vec<(u64, RenameFacts)>> = std::sync::Mutex::new(Vec::new());
+/// Returns what the file system of the folder of `from`, on the mount `mount`, can do when it
+/// renames: probed once for each mount in a run, in the folder of the first rename there,
+/// which runs on a thread of the work and never on the window's (`known_or_probed`). Returns
+/// `None` when the probe could not be made. In a test, the simulated share over `from` gives
+/// the facts from its rules, with no probe and nothing kept.
+fn rename_facts(from: &Path, mount: MountKey) -> Option<RenameFacts> {
+    static PROBED: std::sync::Mutex<Vec<(MountKey, Probed)>> = std::sync::Mutex::new(Vec::new());
     #[cfg(test)]
     if let Some((one_step, links, folds)) =
         crate::support::test_support::simulated_share_rename_facts(from)
@@ -2051,17 +2078,71 @@ fn rename_facts(from: &Path, device: u64) -> Option<RenameFacts> {
         let case = if folds { Case::Folds } else { Case::Kept };
         return Some(RenameFacts { way, case });
     }
-    let known = lock_even_if_poisoned(&PROBED)
-        .iter()
-        .find_map(|&(probed, facts)| (probed == device).then_some(facts));
-    if known.is_some() {
-        return known;
-    }
     let folder = from.parent().filter(|f| !f.as_os_str().is_empty());
-    // A probe that failed tells nothing of the file system, so it is not kept.
-    let facts = probe_renames(folder.unwrap_or(Path::new("."))).ok()?;
-    lock_even_if_poisoned(&PROBED).push((device, facts));
-    Some(facts)
+    let folder = folder.unwrap_or(Path::new("."));
+    known_or_probed(&PROBED, mount, std::time::Instant::now(), |sweep| {
+        probe_renames(folder, sweep)
+    })
+}
+
+/// Returns the facts that `probed` holds for `mount`, or what `probe` finds there at the time
+/// `now`, which is kept. A probe that failed tells nothing of the file system, so `None` is
+/// returned, and the mount is probed again only once a minute has gone, as every rename on a
+/// full disk would otherwise probe it. `probe` is told whether to sweep the names that earlier
+/// probes left (`remove_old_probes`), which lists the folder whole: only at the first probe of
+/// the mount in a run. No lock is held while it probes.
+fn known_or_probed(
+    probed: &std::sync::Mutex<Vec<(MountKey, Probed)>>,
+    mount: MountKey,
+    now: std::time::Instant,
+    probe: impl FnOnce(bool) -> std::io::Result<RenameFacts>,
+) -> Option<RenameFacts> {
+    let known = (lock_even_if_poisoned(probed).iter())
+        .find_map(|&(key, probed)| (key == mount).then_some(probed));
+    match known {
+        Some(Probed::Found(facts)) => return Some(facts),
+        Some(Probed::FailedAt(at)) if now.saturating_duration_since(at).as_secs() < 60 => {
+            return None;
+        }
+        Some(Probed::FailedAt(_)) | None => {}
+    }
+    let found = probe(known.is_none());
+    let kept = match found {
+        Ok(facts) => Probed::Found(facts),
+        Err(_) => Probed::FailedAt(now),
+    };
+    let mut probed = lock_even_if_poisoned(probed);
+    probed.retain(|&(key, _)| key != mount);
+    probed.push((mount, kept));
+    found.ok()
+}
+
+/// Returns the id of the mount that the name `path` is on, from statx: the one never given
+/// again (STATX_MNT_ID_UNIQUE, Linux 6.8), or on an older kernel the one given again after an
+/// unmount (STATX_MNT_ID, Linux 5.8). Returns `None` when statx cannot tell.
+/// ponytail: gvfsd-fuse serves every gvfs backend (MTP, SMB, SFTP) under one mount, so they share
+/// the facts of the first probe. They all probe Neither, and a case-only rename on one that
+/// folds after a probe on one that keeps case is refused as a name taken. Key by the backend's
+/// folder there if that is met.
+fn mount_id(path: &Path) -> Option<u64> {
+    use std::os::unix::ffi::OsStrExt;
+    let path = std::ffi::CString::new(path.as_os_str().as_bytes()).ok()?;
+    let mask = libc::STATX_MNT_ID_UNIQUE | libc::STATX_MNT_ID;
+    #[allow(unsafe_code)]
+    // SAFETY: a valid C string for the call's duration, and a statx of zeros, a valid value of
+    // the plain struct, which statx fills; it touches nothing else of ours.
+    let (r, stat) = unsafe {
+        let mut stat: libc::statx = std::mem::zeroed();
+        let r = libc::statx(
+            libc::AT_FDCWD,
+            path.as_ptr(),
+            libc::AT_SYMLINK_NOFOLLOW,
+            mask,
+            &mut stat,
+        );
+        (r, stat)
+    };
+    (r == 0 && stat.stx_mask & mask != 0).then_some(stat.stx_mnt_id)
 }
 
 /// Finds what the file system of `folder` can do when it renames, with names of Glimt's own
@@ -2069,14 +2150,17 @@ fn rename_facts(from: &Path, device: u64) -> Option<RenameFacts> {
 /// name, as FUSE looks for a name in the way itself before its daemon sees the flag; where
 /// that cannot be done, linked to another name (`has_no_links` judges a failed link); and
 /// looked for under its name in capitals. The names are removed afterwards, and those that an
-/// earlier probe left (`remove_old_probes`). Returns the error of a step that failed otherwise.
+/// earlier probe left (`remove_old_probes`) when `sweep` says so. Returns the error of a step
+/// that failed otherwise.
 /// ponytail: the case alone is probed; a file system that keeps case but ignores Unicode
 /// normalization is taken for one that keeps both, which refuses a rename between such names
 /// as a name taken. Probe a decomposed name too if such a share is met.
-fn probe_renames(folder: &Path) -> std::io::Result<RenameFacts> {
+fn probe_renames(folder: &Path, sweep: bool) -> std::io::Result<RenameFacts> {
     use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
     static MADE: AtomicUsize = AtomicUsize::new(0);
-    remove_old_probes(folder);
+    if sweep {
+        remove_old_probes(folder);
+    }
     let k = MADE.fetch_add(1, Relaxed);
     let name = |end: &str| folder.join(format!("{PROBE_PREFIX}{}-{k}-{end}", instance_tag()));
     let (made, renamed, linked) = (name("a"), name("b"), name("c"));
@@ -2249,8 +2333,7 @@ pub(crate) fn same_file_by_opening<'a>(kept: &Path, second: &'a Path) -> Option<
 /// counts as one that folds it.
 fn keeps_case(path: &Path) -> bool {
     look(path, false).is_ok_and(|meta| {
-        rename_facts(path, std::os::unix::fs::MetadataExt::dev(&meta))
-            .is_some_and(|facts| facts.case == Case::Kept)
+        rename_facts(path, MountKey::of(path, &meta)).is_some_and(|facts| facts.case == Case::Kept)
     })
 }
 
@@ -6216,6 +6299,55 @@ mod tests {
         }
     }
 
+    /// A probe is kept by its mount, so another mount on the same device number probes again;
+    /// a failed probe is made again only after a minute; only a mount's first probe sweeps.
+    /// Risk: a mount after an unmount took the facts of the one before, and every rename on a
+    /// full disk listed its whole folder.
+    #[test]
+    fn a_probe_is_kept_by_its_mount_and_a_failed_one_waits_a_minute() {
+        use super::{Case, MountKey, ProbedWay, RenameFacts, known_or_probed};
+        let probed = std::sync::Mutex::new(Vec::new());
+        let facts = |way| RenameFacts {
+            way,
+            case: Case::Kept,
+        };
+        let (rclone, sshfs) = (
+            MountKey {
+                dev: 50,
+                mount: Some(1),
+            },
+            MountKey {
+                dev: 50,
+                mount: Some(2),
+            },
+        );
+        let t0 = std::time::Instant::now();
+        let probes = std::cell::RefCell::new(Vec::new());
+        let at = |mount, secs, found: std::io::Result<RenameFacts>| {
+            let now = t0 + std::time::Duration::from_secs(secs);
+            known_or_probed(&probed, mount, now, |sweep| {
+                probes.borrow_mut().push((mount, sweep));
+                found
+            })
+        };
+        let neither = facts(ProbedWay::Neither);
+        assert_eq!(at(rclone, 0, Ok(neither)), Some(neither));
+        assert_eq!(
+            at(rclone, 1, Err(std::io::ErrorKind::Other.into())),
+            Some(neither)
+        );
+        let full = || Err(std::io::Error::from_raw_os_error(libc::ENOSPC));
+        assert_eq!(at(sshfs, 2, full()), None);
+        assert_eq!(at(sshfs, 30, full()), None);
+        let links = facts(ProbedWay::Links);
+        assert_eq!(at(sshfs, 63, Ok(links)), Some(links));
+        assert_eq!(at(sshfs, 64, full()), Some(links));
+        assert_eq!(
+            *probes.borrow(),
+            [(rclone, true), (sshfs, true), (sshfs, false)]
+        );
+    }
+
     /// The probe finds what a local disk can do, and leaves none of its names. A name an
     /// earlier probe left more than a minute ago goes; this Glimt's own, a young one, a folder
     /// with what is in it, also an old one, and a name of another pattern stay.
@@ -6247,7 +6379,8 @@ mod tests {
             .set_modified(old)
             .unwrap();
         let own = made(&format!(".glimt-probe-{}-99-a", super::instance_tag()), old);
-        let facts = super::probe_renames(&dir).unwrap();
+        assert!(super::mount_id(&dir).is_some());
+        let facts = super::probe_renames(&dir, true).unwrap();
         assert_eq!(facts.way, super::ProbedWay::NoReplace);
         assert_eq!(facts.case, super::Case::Kept);
         assert!(super::is_surely_gone(&left));

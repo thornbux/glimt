@@ -8,8 +8,9 @@ maintainer's to decide.
 ## The limit
 
 Glimt renames in the one way that a probe with hidden names of its own (`.glimt-probe-*`)
-found the disk to allow, once per device and run (`file_io::rename_never_over`). Where the
-disk has neither RENAME_NOREPLACE nor hard links (rclone, s3fs, MTP), and for a folder where
+found the disk to allow, once per mount and run, a failed probe again a minute later
+(`file_io::rename_never_over`). Where the disk has neither RENAME_NOREPLACE nor hard links
+(rclone, s3fs, MTP), and for a folder where
 only a link can be made (sshfs, NFSv3), a rename is a plain rename after a look that found
 nothing at the new name. A file that another program puts at the new name in the moment
 between that look and the rename is written over. The same holds for every disk when a file of
