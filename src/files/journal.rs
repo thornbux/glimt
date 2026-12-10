@@ -2285,8 +2285,9 @@ pub(crate) fn may_be_hidden(
 /// the log's last write, as `times` gives them, comes back. Returns the photos that did not come
 /// back, which went: their marks are forgotten, as the trash could not be read or no longer holds
 /// them, which is told. Returns apart from them the photos whose rename out of the trash failed and
-/// may have been done (`trash::Restored::may_be_back`), which may be at either name, so that the
-/// log keeps them for the next start, which looks again.
+/// may have been done (`trash::Restored::may_be_back`), which may be at either name, and those
+/// left in the trash because the look at them there failed (`trash::Restored::unread`), so that
+/// the log keeps them for the next start, which looks again.
 fn photos_back_from_the_trash(
     taken_back: &[(PathBuf, PathBuf)],
     times: LogTimes,
@@ -2311,15 +2312,17 @@ fn photos_back_from_the_trash(
     if let Some(error) = restored.error {
         crate::files::file_io::save_failed(error);
     }
-    let may_be_back: Vec<PathBuf> = (restored.may_be_back.into_iter())
+    // A photo left unread in the trash, whose look there failed, may come back at a later start.
+    let kept: Vec<PathBuf> = (restored.may_be_back.into_iter())
         .map(|(photo, _)| photo)
+        .chain(restored.unread)
         .collect();
-    let not_gone: HashSet<&PathBuf> = restored.back.iter().chain(&may_be_back).collect();
+    let not_gone: HashSet<&PathBuf> = restored.back.iter().chain(&kept).collect();
     let gone = (photos.iter())
         .filter(|p| !not_gone.contains(p))
         .cloned()
         .collect();
-    (gone, may_be_back)
+    (gone, kept)
 }
 
 /// Takes back from the trash the sidecars of the files `stayed`, which a delete's log names and
