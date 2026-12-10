@@ -2156,8 +2156,9 @@ fn is_a_probes_name(name: &[u8]) -> bool {
 
 /// Returns whether `to` is the very entry of `from`, which `before` looked at, spelt another
 /// way, as on a file system that ignores case: in the same folder, the same device and inode
-/// with the same size and time, and the one name of its file, as a folder always is. A second
-/// link of the file is a name of its own.
+/// with the same size and time, and either a name that folds to the old one
+/// (`names_fold_together`), whatever links the file has elsewhere, or the one name of its file,
+/// as a folder always is. A second link under a name of its own is not the same entry.
 fn is_the_same_entry(from: &Path, to: &Path, before: &BeforeRename) -> bool {
     use std::os::unix::fs::MetadataExt;
     if from.parent() != to.parent() || before.fingerprint.0.is_none() {
@@ -2167,7 +2168,7 @@ fn is_the_same_entry(from: &Path, to: &Path, before: &BeforeRename) -> bool {
         return false;
     };
     let now = fingerprint_from(to, &meta);
-    (meta.is_dir() || meta.nlink() == 1)
+    (meta.is_dir() || meta.nlink() == 1 || crate::images::save::names_fold_together(from, to))
         && now.0 == before.fingerprint.0
         && same_fingerprint(before.fingerprint, now)
 }
@@ -2208,8 +2209,24 @@ fn link(from: &Path, to: &Path) -> std::io::Result<()> {
 /// (`save::are_one_file_by_opening`). Returns `None` when they are not one file or either
 /// cannot be opened. A name is removed as a second name of a file only after this, never after
 /// a look, which a share may answer from its cache.
+/// Two names in one folder that fold together are one entry on a file system that ignores case
+/// (or where the probe could not tell), never a second name of it, whatever links the file has
+/// elsewhere: removing one there removes the file from its folder.
 pub(crate) fn same_file_by_opening<'a>(kept: &Path, second: &'a Path) -> Option<SameFile<'a>> {
+    if crate::images::save::names_fold_together(kept, second) && !keeps_case(kept) {
+        return None;
+    }
     crate::images::save::are_one_file_by_opening(kept, second).then_some(SameFile { second })
+}
+
+/// Returns whether the probe found that the file system of `path` keeps case
+/// (`rename_facts`). A file system whose probe failed, or a path that cannot be looked at,
+/// counts as one that folds it.
+fn keeps_case(path: &Path) -> bool {
+    look(path, false).is_ok_and(|meta| {
+        rename_facts(path, std::os::unix::fs::MetadataExt::dev(&meta))
+            .is_some_and(|facts| facts.case == Case::Kept)
+    })
 }
 
 /// Puts the sidecar at the name `sidecar` aside at `hidden`, a hidden name beside it
@@ -6250,6 +6267,32 @@ mod tests {
             "{kept}"
         );
         assert!(super::took_the_new_spelling(&a, &a).is_ok());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// On a disk that ignores case, a.jpg renamed to A.jpg is the one entry also when the photo
+    /// has another link elsewhere (a hard-link backup), in rename_never_over and in Rename Many's
+    /// step. Here a link at A.jpg stands for the name a.jpg in capitals, which this disk does
+    /// not fold. Risk: before, both found "a second name" and unlinked the photo's only name in
+    /// its folder.
+    #[test]
+    fn a_case_change_of_a_photo_with_another_link_renames_the_one_entry() {
+        let dir = std::env::temp_dir().join(format!("glimt-test-folds-2-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("backup")).unwrap();
+        let (a, capitals) = (dir.join("a.jpg"), dir.join("A.jpg"));
+        std::fs::write(&a, "a").unwrap();
+        std::fs::hard_link(&a, dir.join("backup/a.jpg")).unwrap();
+        std::fs::hard_link(&a, &capitals).unwrap();
+        let share = crate::support::test_support::SimulatedShare::over(&dir);
+        share.cannot_rename_in_one_step();
+        share.folds_case();
+        let renamed = super::rename_never_over(super::Checked::in_a_test(&a), &capitals);
+        let step = crate::files::journal::rename_step(super::Checked::in_a_test(&a), &capitals);
+        drop(share);
+        renamed.unwrap().in_a_test();
+        step.unwrap().in_a_test();
+        assert_eq!(std::fs::read_to_string(&a).unwrap(), "a");
         std::fs::remove_dir_all(dir).unwrap();
     }
 

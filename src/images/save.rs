@@ -1269,18 +1269,10 @@ fn same_named((id_a, at_a): Named, (id_b, at_b): Named) -> bool {
 /// differ only in case. Names that differ in Unicode normalization (which APFS ignores) are still
 /// taken for two files; fold that too if such a share is met.
 fn case_folded(a: &Path, b: &Path) -> bool {
-    let name = |p: &Path| {
-        p.file_name()
-            .and_then(std::ffi::OsStr::to_str)
-            .map(str::to_owned)
-    };
-    let (Some(x), Some(y)) = (name(a), name(b)) else {
+    let (Some(folder), Some(x), Some(y)) = (a.parent(), a.file_name(), b.file_name()) else {
         return false;
     };
-    let Some(folder) = a.parent().filter(|&f| Some(f) == b.parent()) else {
-        return false;
-    };
-    if x == y || x.to_lowercase() != y.to_lowercase() {
+    if !names_fold_together(a, b) {
         return false;
     }
     let Ok(entries) = std::fs::read_dir(folder) else {
@@ -1293,10 +1285,23 @@ fn case_folded(a: &Path, b: &Path) -> bool {
             return false;
         };
         let found = entry.file_name();
-        listed[0] |= found.to_str() == Some(x.as_str());
-        listed[1] |= found.to_str() == Some(y.as_str());
+        listed[0] |= found == x;
+        listed[1] |= found == y;
     }
     listed != [true, true]
+}
+
+/// Returns whether `a` and `b` are two spellings of one name in one folder that a file system
+/// ignoring case takes for one: names that differ, and are the same in small letters.
+pub(crate) fn names_fold_together(a: &Path, b: &Path) -> bool {
+    let name = |p: &Path| {
+        p.file_name()
+            .and_then(std::ffi::OsStr::to_str)
+            .map(str::to_lowercase)
+    };
+    a.parent() == b.parent()
+        && a.file_name() != b.file_name()
+        && name(a).is_some_and(|x| Some(x) == name(b))
 }
 
 /// Returns what tells the file or folder at `path` from every other (`DiskIdentity`). Every
