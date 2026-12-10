@@ -83,7 +83,7 @@ says.
     error suggests: in one step (RENAME_NOREPLACE), a link and an unlink, or a plain rename
     after a look where the disk has no other way (the limit decided in docs/adr/0010). A rename
     to another case of the name on a disk that ignores case goes through a hidden name, in two
-    renames that the plan notes. A copy leaves its source, so it takes no
+    renames that the plan or the folder's log (`via`) notes. A copy leaves its source, so it takes no
     proof of the name it copies and renames nothing that a later step counts on. A rename and a
     move return a `#[must_use] file_io::Renamed`, which is handed to its folder's sync. A rename that a later step counts on (an unlink, a
     plan removed) is first made lasting with `renamed.sync_folder_of`, which syncs its folder,

@@ -844,8 +844,10 @@ impl<'a> PlanStep<'a> {
 
 /// The proof that a name is the hidden name that a delete for good, or Save As, put a sidecar
 /// aside at, as its log notes it (an `aside` record), for the start that puts it right
-/// (`give_back_from_hiding`, `sidecars_back_from_hiding`). Only this module makes one, so no
-/// other module can give a user's file as a sidecar put aside (`Checked::noted_aside`).
+/// (`give_back_from_hiding`, `sidecars_back_from_hiding`), or that a Rename Folder to another
+/// case of the name put its folder at (a `via` record, `finished_through`). Only this module
+/// makes one, so no other module can give a user's file as a sidecar put aside
+/// (`Checked::noted_aside`).
 pub(crate) struct NotedAside<'a>(&'a Path);
 
 impl<'a> NotedAside<'a> {
@@ -1372,14 +1374,16 @@ pub fn start_undo_trash_log(
 
 /// Makes a new job log in `dir` of a Rename Folder of `folder` to `to` ("rename-folder"), or of
 /// a Move Folder to Trash of it ("trash-folder", `to` is `None`), with the folder's device and
-/// inode and the `collection` shown. Every record is on disk before this returns, so that the
-/// next start after a kill can make the marks and collection entries of the files in the folder
-/// follow it, or forget them (`folder_job_done`).
+/// inode and the `collection` shown, and the hidden name `via` that a rename to another case of
+/// the name goes through. Every record is on disk before this returns, so that the next start
+/// after a kill can make the marks and collection entries of the files in the folder follow it,
+/// or forget them (`folder_job_done`).
 pub fn start_folder_log(
     dir: &Path,
     folder: &Path,
     to: Option<&Path>,
     collection: Option<&Path>,
+    via: Option<&Path>,
 ) -> std::io::Result<JobLog> {
     let mut records: Vec<Record> = collection
         .map(|c| Record::Shown(c.to_path_buf()))
@@ -1396,6 +1400,9 @@ pub fn start_folder_log(
         from: folder.to_path_buf(),
         to: to.map(Path::to_path_buf),
     });
+    records.extend(via.map(|hidden| Record::Via {
+        hidden: hidden.to_path_buf(),
+    }));
     let job = if to.is_some() {
         "rename-folder"
     } else {
@@ -1405,14 +1412,24 @@ pub fn start_folder_log(
 }
 
 /// Returns what a Rename Folder or a Move Folder to Trash whose log says `records` had done when
-/// Glimt was killed (`job_decisions::folder_done`). The files of a folder trashed leave the
-/// collection shown here. Returns `CannotTell` when a look cannot tell or the write to the
-/// collection shown failed, so that the log stays for a later start.
+/// Glimt was killed (`job_decisions::folder_done`). A folder that a kill left at the hidden name
+/// of a `via` record is renamed on to its new name first (`finished_through`). The files of a
+/// folder trashed leave the collection shown here. Returns `CannotTell` when a look cannot tell
+/// or the write to the collection shown failed, so that the log stays for a later start.
 fn folder_job_done(records: &[Record]) -> AtStart<JobDoneBeforeAKill> {
     let tree = records.iter().rev().find_map(|record| match record {
         Record::Tree { from, to } => Some((from.as_path(), to.as_deref())),
         _ => None,
     });
+    let via = records.iter().rev().find_map(|record| match record {
+        Record::Via { hidden } => Some(hidden.as_path()),
+        _ => None,
+    });
+    if let (Some(hidden), Some((from, Some(to)))) = (via, tree)
+        && is_left_at(hidden)?
+    {
+        return finished_through(hidden, from, to);
+    }
     let paths: Vec<&Path> = (tree.into_iter())
         .flat_map(|(from, to)| std::iter::once(from).chain(to))
         .collect();
@@ -1426,6 +1443,41 @@ fn folder_job_done(records: &[Record]) -> AtStart<JobDoneBeforeAKill> {
             JobDoneBeforeAKill::FolderTrashed(folder)
         }
     })
+}
+
+/// Returns whether something is at `hidden`, the name of a `via` record, where a kill between
+/// the two renames of a Rename Folder to another case of its name left the folder.
+fn is_left_at(hidden: &Path) -> AtStart<bool> {
+    use crate::files::file_io::{Look, look_at};
+    match look_at(hidden) {
+        Look::There(..) => Ok(true),
+        Look::Gone(_) => Ok(false),
+        Look::CannotTell(..) => Err(CannotTell),
+    }
+}
+
+/// Renames the folder at `hidden`, where a kill between the two renames of a Rename Folder to
+/// another case of its name left it (`is_left_at`), on to `to`, or back to `from` when `to` is
+/// taken. Returns what was done then, and `CannotTell` when both renames failed, so that the
+/// log stays for a later start.
+fn finished_through(hidden: &Path, from: &Path, to: &Path) -> AtStart<JobDoneBeforeAKill> {
+    use crate::files::file_io::rename_never_over;
+    let noted = || Checked::noted_aside(NotedAside(hidden));
+    let (renamed, at, done) = match rename_never_over(noted(), to) {
+        Ok(renamed) => (
+            renamed,
+            to,
+            JobDoneBeforeAKill::FolderRenamed(from.into(), to.into()),
+        ),
+        Err(e) if e.is_name_taken() => {
+            let back = rename_never_over(noted(), from).map_err(|_| CannotTell)?;
+            (back, from, JobDoneBeforeAKill::NothingToFollow)
+        }
+        Err(_) => return Err(CannotTell),
+    };
+    // The log goes once the marks have followed, so the name is on disk first.
+    renamed.sync_folder_of(at).map_err(|_| CannotTell)?;
+    Ok(done)
 }
 
 /// Removes the job log `log` once what the window sent before to the thread of the user's
@@ -1818,6 +1870,7 @@ fn names_held(records: &[Record]) -> Vec<PathBuf> {
     (records.iter())
         .flat_map(|record| match record {
             Record::Step { from, to, .. } | Record::Tree { from, to } => [Some(from), to.as_ref()],
+            Record::Via { hidden } => [Some(hidden), None],
             _ => [None, None],
         })
         .flatten()
@@ -6677,10 +6730,10 @@ mod tests {
             done
         };
         // Killed before the rename: nothing follows.
-        let log = super::start_folder_log(&jobs, &old, Some(&new), None).unwrap();
+        let log = super::start_folder_log(&jobs, &old, Some(&new), None, None).unwrap();
         assert!(matches!(found_after_a_kill(log), NothingToFollow));
         // Killed after it.
-        let log = super::start_folder_log(&jobs, &old, Some(&new), None).unwrap();
+        let log = super::start_folder_log(&jobs, &old, Some(&new), None, None).unwrap();
         std::fs::rename(&old, &new).unwrap();
         let done = found_after_a_kill(log);
         assert!(matches!(&done, FolderRenamed(from, to) if *from == old && *to == new));
@@ -6689,7 +6742,7 @@ mod tests {
         let (inside, kept) = (new.join("a.jpg"), dir.join("kept.jpg"));
         let text = format!("\"{}\"\n\"{}\"\n", inside.display(), kept.display());
         std::fs::write(&collection, text).unwrap();
-        let log = super::start_folder_log(&jobs, &new, None, Some(&collection)).unwrap();
+        let log = super::start_folder_log(&jobs, &new, None, Some(&collection), None).unwrap();
         std::fs::rename(&new, dir.join("in-the-trash")).unwrap();
         std::fs::create_dir(&new).unwrap();
         let done = found_after_a_kill(log);
@@ -6701,7 +6754,7 @@ mod tests {
         // mounted: the start cannot tell, and leaves the log for a later one.
         let unmounted = dir.join("stick/photos");
         std::fs::create_dir_all(&unmounted).unwrap();
-        let log = super::start_folder_log(&jobs, &unmounted, None, None).unwrap();
+        let log = super::start_folder_log(&jobs, &unmounted, None, None, None).unwrap();
         std::fs::remove_dir_all(dir.join("stick")).unwrap();
         std::fs::create_dir(dir.join("stick")).unwrap();
         super::ON_ANOTHER_DEVICE.with_borrow_mut(|folders| folders.push(dir.join("stick")));
@@ -6713,7 +6766,7 @@ mod tests {
         // free, and its new one cannot be told, so the log stays too.
         let (moved, on_stick) = (dir.join("moved"), dir.join("stick2/moved"));
         std::fs::create_dir_all(&moved).unwrap();
-        let log = super::start_folder_log(&jobs, &moved, Some(&on_stick), None).unwrap();
+        let log = super::start_folder_log(&jobs, &moved, Some(&on_stick), None, None).unwrap();
         std::fs::remove_dir(&moved).unwrap();
         drop(log);
         let (_, _, found) = super::jobs_cut_short(&jobs);
@@ -6739,7 +6792,7 @@ mod tests {
         std::fs::create_dir(&away).unwrap();
         std::fs::write(&a, "a").unwrap();
         // Move Folder to Trash of nas/Album, and a Move of a.jpg into nas, both done and killed.
-        drop(super::start_folder_log(&jobs, &album, None, None).unwrap());
+        drop(super::start_folder_log(&jobs, &album, None, None, None).unwrap());
         std::fs::rename(&album, dir.join("in-the-trash")).unwrap();
         let mut log = super::start_move_log(&jobs).unwrap();
         log.note_in_a_test(&a, &moved);
@@ -6866,7 +6919,7 @@ mod tests {
         // A folder at the collection's name, which no edit can write.
         std::fs::create_dir(&collection).unwrap();
         std::fs::create_dir(&album).unwrap();
-        drop(super::start_folder_log(&jobs, &album, None, Some(&collection)).unwrap());
+        drop(super::start_folder_log(&jobs, &album, None, Some(&collection), None).unwrap());
         std::fs::remove_dir(&album).unwrap();
         let (_, _, others) = super::jobs_cut_short(&jobs);
         let _ = crate::files::file_io::take_saves_failed();
@@ -7025,7 +7078,7 @@ mod tests {
         let album = card.join("album");
         std::fs::create_dir(&album).unwrap();
         card_volume(&card, Some("1111-AAAA"));
-        drop(super::start_folder_log(&logs, &album, None, None).unwrap());
+        drop(super::start_folder_log(&logs, &album, None, None, None).unwrap());
         let pulled = album.clone();
         super::BEFORE_THE_NAMES.set(Some(Box::new(move || {
             super::ON_ANOTHER_DEVICE.with_borrow_mut(|moved| moved.push(pulled));
@@ -7199,7 +7252,7 @@ mod tests {
         let album = card.join("album");
         std::fs::create_dir(&album).unwrap();
         card_volume(&card, Some("1111-AAAA"));
-        drop(super::start_folder_log(&logs, &album, None, None).unwrap());
+        drop(super::start_folder_log(&logs, &album, None, None, None).unwrap());
         std::fs::remove_dir(&album).unwrap();
         card_volume(&card, Some("2222-BBBB"));
         std::fs::create_dir(&album).unwrap();
@@ -7348,7 +7401,7 @@ mod tests {
         let mut log = super::start_delete_log(&logs, "trash", None).unwrap();
         log.note(&[b.clone(), c.clone()]);
         drop(log);
-        drop(super::start_folder_log(&logs, &album, None, None).unwrap());
+        drop(super::start_folder_log(&logs, &album, None, None, None).unwrap());
         std::fs::remove_dir(&sub).unwrap();
         std::fs::remove_dir(&album).unwrap();
         super::ON_A_BLOCK_DEVICE.with_borrow_mut(|on| on.push(card.clone()));

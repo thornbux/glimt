@@ -624,7 +624,7 @@ pub(super) fn trash_folder(
 ) {
     // Another folder put at its path while the question was open stays.
     let (log, failed, error) = match picked.still_the_one_picked(dir) {
-        Ok(checked) => match folder_log(dir, None, collection) {
+        Ok(checked) => match folder_log(dir, None, collection, None) {
             Ok(log) => {
                 let failed = crate::files::trash::trash(&[checked]);
                 let error = crate::files::trash::told_failure(&failed).map(Failure::from);

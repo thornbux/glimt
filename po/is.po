@@ -4362,3 +4362,8 @@ msgstr "Leita að nýrri útgáfu af Glimt einu sinni á dag (glimt.pario.no sé
 #, fuzzy
 msgid "{e}; the copy may be left at {name}"
 msgstr "{e}; afritið gæti hafa orðið eftir á {name}"
+
+#: src/files/file_io.rs
+#, fuzzy
+msgid "{old} could not be renamed to {new} ({e}) and is at the hidden name {hidden}, which the next start puts right"
+msgstr "Ekki tókst að endurnefna {old} í {new} ({e}) og það er undir falda nafninu {hidden}, sem næsta ræsing lagar"

@@ -7,7 +7,7 @@ use crate::files::delete_plan;
 use crate::files::delete_steps::{delete_in_chunks, left_by_trash_as_picked};
 use crate::files::external;
 use crate::files::file_io::{
-    FileFingerprint, ListedFile, PickedFiles, Transfer, fingerprint, is_surely_gone,
+    FileFingerprint, ListedFile, PickedFiles, Through, Transfer, fingerprint, is_surely_gone,
     rename_never_over, same_fingerprint,
 };
 use crate::files::job_log::Direction;
@@ -3839,19 +3839,21 @@ pub(crate) fn keep_job_logs_in_a_test(folder: &Path) {
     lock_even_if_poisoned(&JOB_LOGS_KEPT_FOR).push(folder.to_path_buf());
 }
 
-/// Makes the log of a Rename Folder of `folder` to `to`, or of a Move Folder to Trash of it, with
-/// the `collection` shown (`journal::start_folder_log`). Returns `None` where no log is kept (in
-/// the tests), and the words of the failure when the log cannot be made, as the job then does
-/// not start: unlike a Move, it frees no room, and it waits for nothing but this one write.
+/// Makes the log of a Rename Folder of `folder` to `to`, through the hidden name `via` when only
+/// the case changes, or of a Move Folder to Trash of it, with the `collection` shown
+/// (`journal::start_folder_log`). Returns `None` where no log is kept (in the tests), and the
+/// words of the failure when the log cannot be made, as the job then does not start: unlike a
+/// Move, it frees no room, and it waits for nothing but this one write.
 pub(super) fn folder_log(
     folder: &Path,
     to: Option<&Path>,
     collection: Option<&Path>,
+    via: Option<&Path>,
 ) -> Result<Option<crate::files::job_log::JobLog>, Failure> {
     let Some(dir) = job_log_dir(folder) else {
         return Ok(None);
     };
-    match journal::start_folder_log(&dir, folder, to, collection) {
+    match journal::start_folder_log(&dir, folder, to, collection, via) {
         Ok(log) => Ok(Some(log)),
         Err(e) => Err(log_not_saved((dir, e))),
     }
@@ -3874,12 +3876,31 @@ fn rename_folder_logged(
     };
     // A log of the folder, so that a kill before the window has followed it leaves the next
     // start to make the marks follow. The folder keeps its name without it.
-    let mut log = match folder_log(old, Some(new), None) {
+    // A new name that differs only in case is the folder itself on a disk that ignores case,
+    // which keeps the old spelling after a rename onto it (FAT, rclone), so the folder goes
+    // through a hidden name, in two renames each to a free name.
+    let via = crate::images::save::names_fold_together(old, new).then(|| {
+        let tag = crate::files::file_io::instance_tag();
+        old.with_file_name(format!("{}{tag}-folder", journal::HIDDEN_NAME))
+    });
+    let mut log = match folder_log(old, Some(new), None, via.as_deref()) {
         Ok(log) => log,
         Err(warning) => return FolderRenameEnded::KeptItsName(Told::FailedWrite(warning)),
     };
     // Never over an empty folder of that name, also one made since the look.
-    let renamed = match rename_never_over(checked, new) {
+    let renamed = match via {
+        None => rename_never_over(checked, new),
+        Some(hidden) => match crate::files::file_io::rename_through(checked, &hidden, new) {
+            Through::Done(renamed) => renamed,
+            Through::PutBack(e) => Err(e),
+            Through::LeftHidden(told) => {
+                // The log stays, and the next start puts the folder right.
+                drop(log);
+                return FolderRenameEnded::KeptItsName(Told::FailedWrite(told.into()));
+            }
+        },
+    };
+    let renamed = match renamed {
         Ok(renamed) => renamed,
         Err(e) => {
             let e = std::io::Error::from(e);
@@ -7975,7 +7996,7 @@ mod tests {
         let dir = contract_folder("folder-rename-cannot-tell");
         let (old, new, jobs) = (dir.join("old"), dir.join("new"), dir.join("jobs"));
         std::fs::create_dir(&old).unwrap();
-        let log = super::journal::start_folder_log(&jobs, &old, Some(&new), None).unwrap();
+        let log = super::journal::start_folder_log(&jobs, &old, Some(&new), None, None).unwrap();
         let share = crate::support::test_support::SimulatedShare::over(&dir);
         share.loses_answers_from(&old, libc::EIO);
         share.fails(&new, libc::EIO);
@@ -11931,6 +11952,47 @@ mod tests {
             start: &|case, _| start_after_a_folder_job(case),
         };
         killed.at_every_moment(&[0], &|_, _| EVERY_STOP.to_vec());
+    }
+
+    /// A Rename Folder to another case of its name, photos/sub to photos/Sub, goes through a
+    /// hidden name in two renames; killed, and cut off by a power cut, at each moment, the next
+    /// start renames a folder left at the hidden name on to its new name.
+    /// Risk: a kill between the two renames leaves the folder and its photos at a hidden name.
+    #[test]
+    fn a_rename_folder_to_another_case_killed_at_any_moment_is_put_right_at_the_next_start() {
+        use crate::support::test_support::{CaseJob, CaseTo, EVERY_STOP, KilledJob};
+        let case = |dir: &std::path::Path, _| {
+            let mut case = folder_of_photos(dir, CaseJob::Move);
+            case.to = CaseTo::Names(vec![dir.join("photos/Sub")]);
+            case
+        };
+        let killed = KilledJob {
+            name: "rename-folder-case",
+            case: &case,
+            job: &folder_job,
+            start: &|case, _| start_after_a_folder_job(case),
+        };
+        killed.at_every_moment(&[0], &|_, _| EVERY_STOP.to_vec());
+    }
+
+    /// A Rename Folder to another case of its name where a folder of that name is there, on a
+    /// disk that keeps case, puts the folder back at its old name, and leaves no hidden name.
+    /// Risk: the folder stays at the hidden name after the second rename is refused.
+    #[test]
+    fn a_rename_folder_to_another_case_that_is_taken_puts_the_folder_back() {
+        let dir = std::env::temp_dir().join(format!("glimt-test-fold-back-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let (sub, other) = (dir.join("sub"), dir.join("Sub"));
+        std::fs::create_dir_all(&sub).unwrap();
+        std::fs::create_dir_all(&other).unwrap();
+        std::fs::write(sub.join("a.jpg"), "a").unwrap();
+        let picked = crate::files::file_io::PickedFiles::new(vec![sub.clone()]);
+        let (_, picked) = picked.wait_for_fingerprints();
+        let ended = super::rename_folder_logged(&sub, &other, &picked);
+        assert!(matches!(ended, super::FolderRenameEnded::KeptItsName(_)));
+        assert_eq!(std::fs::read_to_string(sub.join("a.jpg")).unwrap(), "a");
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 2);
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// A Move Folder to Trash of a folder of photos with a sidecar, killed, and cut off by a

@@ -991,6 +991,16 @@ enum Probed {
     FailedAt(std::time::Instant),
 }
 
+/// How the two renames of a folder through a hidden name ended (`rename_through`).
+pub(crate) enum Through {
+    /// At its new name, or the error of its first rename, which left it at its old one.
+    Done(Result<Renamed, StepError>),
+    /// Back at its old name, after the second rename failed with this error.
+    PutBack(StepError),
+    /// At the hidden name, with the words that tell it.
+    LeftHidden(crate::support::format::ShownText),
+}
+
 /// What a name of Glimt's own that `remove_own_path` removes may hold.
 #[derive(Clone, Copy)]
 enum OwnName {
@@ -2302,6 +2312,7 @@ fn probed_case(path: &Path) -> Option<Case> {
 /// (`tmp_path`), never over a file there, as `rename_never_over` does, so that a file can take
 /// its photo's name without it. Returns the rename, which its caller hands to its folder's sync,
 /// and the proof by which the act gives the sidecar back or removes it (`Checked::put_aside`).
+/// A folder renamed to another case of its name goes aside the same way (`rename_through`).
 pub(crate) fn put_aside(
     sidecar: Checked<'_>,
     hidden: &Path,
@@ -2309,6 +2320,36 @@ pub(crate) fn put_aside(
     let renamed = rename_never_over(sidecar, hidden)?;
     let hidden = hidden.to_path_buf();
     Ok((renamed, PutAside { hidden }))
+}
+
+/// Renames the folder at the name `checked` to `new` through the name `hidden`, each rename to a
+/// free name never over another folder. When the second rename fails, the folder is put back.
+pub(crate) fn rename_through(checked: Checked<'_>, hidden: &Path, new: &Path) -> Through {
+    let old = checked.path.to_path_buf();
+    let (aside, put_aside) = match put_aside(checked, hidden) {
+        Ok(put) => put,
+        Err(e) => return Through::Done(Err(e)),
+    };
+    // The folder of `new` is `hidden`'s, which the caller syncs after the second rename.
+    aside.stands_alone(StandsAlone::SyncedByItsCaller);
+    let e = match rename_never_over(Checked::put_aside(&put_aside), new) {
+        Ok(renamed) => return Through::Done(Ok(renamed)),
+        Err(e) => e,
+    };
+    // The log goes once the failure is told, so the old name is on disk first.
+    let back = rename_never_over(Checked::put_aside(&put_aside), &old);
+    let back = back.map_err(std::io::Error::from);
+    match back.and_then(|back| back.sync_folder_of(&old)) {
+        Ok(()) => Through::PutBack(e),
+        // The name may not be on disk yet, so the log stays for the next start.
+        Err(_) => Through::LeftHidden(crate::tf!(
+            "{old} could not be renamed to {new} ({e}) and is at the hidden name {hidden}, which the next start puts right",
+            old = shown_path(&old),
+            new = shown_path(new),
+            e = std::io::Error::from(e),
+            hidden = shown_path(hidden)
+        )),
+    }
 }
 
 /// Unlinks `from`, which is now also at `to`. A move is all or nothing, so a file that surely

@@ -4362,3 +4362,8 @@ msgstr "Rechercher une nouvelle version de Glimt une fois par jour (glimt.pario.
 #, fuzzy
 msgid "{e}; the copy may be left at {name}"
 msgstr "{e} ; la copie est peut-être restée à {name}"
+
+#: src/files/file_io.rs
+#, fuzzy
+msgid "{old} could not be renamed to {new} ({e}) and is at the hidden name {hidden}, which the next start puts right"
+msgstr "{old} n'a pas pu être renommé en {new} ({e}) et se trouve sous le nom caché {hidden}, que le prochain démarrage corrige"

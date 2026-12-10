@@ -4362,3 +4362,8 @@ msgstr "Eén keer per dag controleren op een nieuwe versie van Glimt (glimt.pari
 #, fuzzy
 msgid "{e}; the copy may be left at {name}"
 msgstr "{e}; de kopie staat mogelijk nog op {name}"
+
+#: src/files/file_io.rs
+#, fuzzy
+msgid "{old} could not be renamed to {new} ({e}) and is at the hidden name {hidden}, which the next start puts right"
+msgstr "{old} kon niet worden hernoemd naar {new} ({e}) en staat onder de verborgen naam {hidden}, die de volgende start rechtzet"

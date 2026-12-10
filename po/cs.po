@@ -4386,3 +4386,8 @@ msgstr "Jednou denně kontrolovat novou verzi Glimtu (glimt.pario.no vidí jen v
 #, fuzzy
 msgid "{e}; the copy may be left at {name}"
 msgstr "{e}; kopie možná zůstala v {name}"
+
+#: src/files/file_io.rs
+#, fuzzy
+msgid "{old} could not be renamed to {new} ({e}) and is at the hidden name {hidden}, which the next start puts right"
+msgstr "{old} nešlo přejmenovat na {new} ({e}) a je pod skrytým názvem {hidden}, který příští spuštění napraví"

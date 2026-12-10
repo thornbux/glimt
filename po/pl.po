@@ -4374,3 +4374,8 @@ msgstr "Sprawdzaj raz dziennie, czy jest nowa wersja Glimt (glimt.pario.no widzi
 #, fuzzy
 msgid "{e}; the copy may be left at {name}"
 msgstr "{e}; kopia mogła pozostać w {name}"
+
+#: src/files/file_io.rs
+#, fuzzy
+msgid "{old} could not be renamed to {new} ({e}) and is at the hidden name {hidden}, which the next start puts right"
+msgstr "Nie można było zmienić nazwy {old} na {new} ({e}); jest pod ukrytą nazwą {hidden}, którą następne uruchomienie naprawi"

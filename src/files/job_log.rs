@@ -44,7 +44,7 @@ const OLD_FROM_LOG: &[u8] = b"old-log";
 /// (`Record::FromLog`). Glimt 0.106 and older wrote it "old-log", which is read too
 /// (`OLD_FROM_LOG`).
 #[cfg(test)]
-pub(crate) const RECORD_KINDS: [&str; 19] = [
+pub(crate) const RECORD_KINDS: [&str; 20] = [
     "folder",
     "shown",
     "step",
@@ -64,6 +64,7 @@ pub(crate) const RECORD_KINDS: [&str; 19] = [
     "followed",
     "left",
     "trashed-sidecar",
+    "via",
 ];
 
 /// The name of the folder of the logs in Glimt's state folder, pinned in src/frozen-1.0.txt.
@@ -146,6 +147,11 @@ pub(crate) enum Record {
     Done(usize),
     /// A folder about to be renamed (`to`) or trashed (`None`), with every file in it.
     Tree { from: PathBuf, to: Option<PathBuf> },
+    /// The hidden name that the folder of the `Tree` record goes through on its way to its new
+    /// name, which differs from the old one only in case, in two renames
+    /// (`file_ops::rename_folder_logged`). A start finds it there after a kill between them.
+    /// Glimt 0.118 and older pass over it and leave the folder at that name.
+    Via { hidden: PathBuf },
     /// The marks and stars of the step's file, written before the marks file forgets them.
     Marks { number: usize, bits: u8, stars: u8 },
     /// The step's file's place in the collection shown.
@@ -244,6 +250,7 @@ impl Record {
             }
             Record::Done(number) => ("done", vec![text(number)]),
             Record::Tree { from, to } => ("tree", vec![path(from), maybe_path(to)]),
+            Record::Via { hidden } => ("via", vec![path(hidden)]),
             Record::Marks {
                 number,
                 bits,
@@ -323,6 +330,9 @@ impl Record {
                 from: absolute(from)?,
                 to: maybe_absolute(to)?,
             },
+            (b"via", [hidden]) => Record::Via {
+                hidden: absolute(hidden)?,
+            },
             (b"marks", [n, bits, stars]) => Record::Marks {
                 number: number(n)?,
                 bits: number(bits)?,
@@ -388,6 +398,7 @@ impl Record {
             | Record::InFileSystem { .. }
             | Record::Shown(_)
             | Record::Tree { .. }
+            | Record::Via { .. }
             | Record::FromLog(_)
             | Record::Left(_) => None,
         }
@@ -414,6 +425,7 @@ impl Record {
             | Record::InFileSystem { .. }
             | Record::Shown(_)
             | Record::Tree { .. }
+            | Record::Via { .. }
             | Record::FromLog(_)
             | Record::Left(_) => None,
         }
@@ -1312,6 +1324,9 @@ mod tests {
                 sidecar: p("/photos/c d\n.jpg.xmp"),
                 in_trash: p("/home/u/.local/share/Trash/files/c d\n.jpg.2.xmp"),
                 fingerprint: Some((Some((2049, 79)), 512, (1_700_000_002, 7))),
+            },
+            Record::Via {
+                hidden: p("/photos/.glimt-rename-x-folder"),
             },
             Record::Volume {
                 path: p("/card/DCIM"),

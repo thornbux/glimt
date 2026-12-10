@@ -4362,3 +4362,8 @@ msgstr "Søg efter en ny version af Glimt én gang om dagen (glimt.pario.no ser 
 #, fuzzy
 msgid "{e}; the copy may be left at {name}"
 msgstr "{e}; kopien kan være efterladt på {name}"
+
+#: src/files/file_io.rs
+#, fuzzy
+msgid "{old} could not be renamed to {new} ({e}) and is at the hidden name {hidden}, which the next start puts right"
+msgstr "{old} kunne ikke omdøbes til {new} ({e}) og ligger under det skjulte navn {hidden}, som næste start retter op"

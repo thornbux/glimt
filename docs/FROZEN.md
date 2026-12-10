@@ -60,7 +60,9 @@ release that drops its format, so that no user's file or mark is lost in the upg
   exclude nothing. The folders of the logs of Glimt 0.92 and older (`renames/`, `moves/` and
   `deletes/`, with their lists beside them) were taken out in 0.95, which no longer reads them;
 - the words of a job log (`job_record` lines, from `job_log::HEADER`, `VERSION`, `JOB_KINDS`
-  and `RECORD_KINDS`), and the kind of its lock (`lock_kind job log`, of `JobLog::start`);
+  and `RECORD_KINDS`), and the kind of its lock (`lock_kind job log`, of `JobLog::start`). A
+  new kind is one that older releases pass over: `via` (0.119), the hidden name of a Rename
+  Folder to another case, which a start of 0.118 or older leaves the folder at;
 - the words of the groups in the sharing file (`sharing` lines, `Group::key`), and the names
   of the single tags and parts it holds (`sharing_tag` lines, from
   `shared_copy::names_of_single_tags`): each EXIF tag's name, one of each form a tag or part
