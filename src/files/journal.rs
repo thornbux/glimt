@@ -1813,7 +1813,11 @@ fn renames_done_found(found: crate::files::job_log::FoundLog) -> PlanAtStart {
     let names: Vec<&Path> = (moves.iter())
         .flat_map(|(a, b)| [a.as_path(), b.as_path()])
         .collect();
-    let obs = observe(folders_noted(&found.records), &names, &[]);
+    // A hidden name is in two steps, and is not a pair of names that fold together.
+    let unique: std::collections::HashSet<&Path> = names.iter().copied().collect();
+    let folding = names_that_fold_together(unique.into_iter());
+    let obs = observe(folders_noted(&found.records), &names, &[])
+        .with_spellings(folding.into_iter(), crate::files::file_io::names_in_folder);
     let decided = job_decisions::renames_are_done(&moves, done, &obs);
     let Some(sure) = Sure::of(&decided) else {
         return PlanAtStart::AskedAbout;

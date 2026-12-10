@@ -11767,6 +11767,62 @@ mod tests {
         }
     }
 
+    /// Risk: a case-only Rename of a.jpg to A.jpg on a disk that ignores case, killed after both
+    /// renames but before the window followed them, is asked about as cut short at the next
+    /// start, as a look at a.jpg finds A.jpg.
+    #[test]
+    fn a_case_only_rename_killed_after_its_renames_on_a_folding_disk_follows_quietly() {
+        use crate::support::test_support::{
+            Case, CaseDisk, CaseFile, CaseFileIs, CaseJob, CaseTo, KilledJob, Stop,
+        };
+        let case = |dir: &std::path::Path, _| {
+            let a = dir.join("photos/a.jpg");
+            let files = vec![
+                CaseFile {
+                    path: a.clone(),
+                    is: CaseFileIs::Photo,
+                    marks: (1, 1),
+                },
+                CaseFile {
+                    path: dir.join("photos/a.jpg.xmp"),
+                    is: CaseFileIs::Sidecar(vec![a.clone()]),
+                    marks: (0, 0),
+                },
+            ];
+            Case {
+                dir: dir.to_path_buf(),
+                files,
+                picked: vec![a],
+                to: CaseTo::Names(vec![dir.join("photos/A.jpg")]),
+                job: CaseJob::RenameMany,
+                disk: CaseDisk::FoldsCase,
+            }
+        };
+        // The plan is followed as one whose renames are done, and none is left to ask about.
+        let start = |case: &Case, _| {
+            let mut followed = Vec::new();
+            for plan in super::journal::renames_done_in(&case.logs()) {
+                followed.extend(plan.pairs());
+                plan.remove_now();
+            }
+            assert!(super::journal::cut_short_plans(&case.logs()).is_empty());
+            crate::support::test_support::Started {
+                followed,
+                ..Default::default()
+            }
+        };
+        let killed = KilledJob {
+            name: "rename-case-fold",
+            case: &case,
+            job: &rename_job,
+            start: &start,
+        };
+        if killed.is_done_in_a_child() {
+            return;
+        }
+        killed.killed_at(0, killed.moments_of(0) + 1, Stop::Kill);
+    }
+
     /// Property: folders of photos made from a seed (`Case::generated`), with and without their
     /// own sidecars, RAW files of one name stem or two with JPEGs beside them and Adobe's
     /// sidecars, renamed by Rename Many to names of their own, to each other's names in a ring,

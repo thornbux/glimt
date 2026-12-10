@@ -1124,7 +1124,9 @@ pub(crate) fn is_followed(
 /// surely gone as the last step leaves it. Such a plan was ended by its job or by a start's
 /// Finish, and kept until the window had followed it with the marks and collections, so a start
 /// follows it again without a question. A plan whose names are not as its last step leaves them
-/// is no such plan, and is asked about as one cut short. Returns why not when a name cannot be
+/// is no such plan, and is asked about as one cut short. A name whose spelling `obs` holds (the
+/// plan's names that fold together, `Observations::with_spellings`) is judged by its folder's
+/// listing instead of a look. Returns why not when a name cannot be
 /// told, and the plan is then asked about too. A swap ends under the names it started with,
 /// and its count, synced at its middle and at its end, tells the two apart.
 pub(crate) fn renames_are_done(
@@ -1141,9 +1143,13 @@ pub(crate) fn renames_are_done(
         is_there.insert(to, true);
     }
     for (name, should_be_there) in is_there {
-        let is_as_left = match should_be_there {
-            true => matches!(obs.name(name), Seen::There(_)),
-            false => is_gone(obs, name)?,
+        // A name of a pair that folds together, whose spelling was asked for, is told by the
+        // listing, as a look at a.jpg finds A.jpg on a file system that ignores case.
+        let is_as_left = match (obs.spelt.get(name), should_be_there) {
+            (Some(Spelt::CannotTell), _) => return Err(Why::LookFailed),
+            (Some(&spelt), _) => (spelt == Spelt::Exactly) == should_be_there,
+            (None, true) => matches!(obs.name(name), Seen::There(_)),
+            (None, false) => is_gone(obs, name)?,
         };
         if !is_as_left {
             return Ok(false);
