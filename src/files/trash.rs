@@ -84,9 +84,6 @@ pub(crate) struct Restored {
     /// fingerprint it had in the trash, or `None` where that look failed. An Undo again tells
     /// such a file as out by it (`TrashMove::out_without_answer`).
     pub(crate) may_be_back: Vec<(PathBuf, Option<FileFingerprint>)>,
-    /// The files and folders left in the trash, untouched, because the look at their fingerprint
-    /// there failed, as on a share that dropped for a moment. A later try may bring them back.
-    pub(crate) unread: Vec<PathBuf>,
     /// The first failure, to tell.
     pub(crate) error: Option<ShownText>,
 }
@@ -99,6 +96,17 @@ impl Restored {
         (self.may_be_back.iter())
             .filter_map(|(path, fingerprint)| Some((path.clone(), (*fingerprint)?)))
     }
+}
+
+/// Who a put back from the trash tells of each file it puts back, which decides what becomes of a
+/// file whose look in the trash fails. Only `restore_noting` makes `Ahead`.
+enum Telling<'a> {
+    /// No one. The caller knows each file by its own log (a Move to Trash's take-back, a
+    /// start's), so a file whose look failed comes back all the same.
+    NoOne,
+    /// An Undo's log, which knows a file at its name after a kill or a lost answer only by the
+    /// fingerprint noted ahead (`Restoring::Ahead`). A file whose look failed stays in the trash.
+    Ahead(&'a mut dyn FnMut(Restoring)),
 }
 
 pub(crate) struct TrashMove {
@@ -191,7 +199,8 @@ pub(crate) fn restore(
     trash_move: &TrashMove,
     dirs_of: impl Fn(&Path) -> Vec<(PathBuf, PathBuf, Option<std::fs::File>)>,
 ) -> Restored {
-    restore_noting(trash_move, dirs_of, &mut |_: Restoring| {})
+    let now = std::time::SystemTime::now();
+    restore_between(trash_move, dirs_of, now, Telling::NoOne)
 }
 
 /// Puts back what `trash_move` moved to the trash, as `restore` does. It calls `on_back` once
@@ -204,7 +213,8 @@ pub(crate) fn restore_noting(
     dirs_of: impl Fn(&Path) -> Vec<(PathBuf, PathBuf, Option<std::fs::File>)>,
     on_back: &mut dyn FnMut(Restoring),
 ) -> Restored {
-    restore_between(trash_move, dirs_of, std::time::SystemTime::now(), on_back)
+    let now = std::time::SystemTime::now();
+    restore_between(trash_move, dirs_of, now, Telling::Ahead(on_back))
 }
 
 /// Puts back what `trash_move` moved to the trash, as `restore` does, but only what went to the
@@ -216,7 +226,7 @@ pub(crate) fn restore_until(
     dirs_of: impl Fn(&Path) -> Vec<(PathBuf, PathBuf, Option<std::fs::File>)>,
     latest: std::time::SystemTime,
 ) -> Restored {
-    restore_between(trash_move, dirs_of, latest, &mut |_: Restoring| {})
+    restore_between(trash_move, dirs_of, latest, Telling::NoOne)
 }
 
 /// Returns Adobe's sidecars of the RAW files `raws` that the trash folders of `dirs_of` hold,
@@ -266,12 +276,12 @@ pub(crate) fn adobe_sidecars_in_the_trash(
 }
 
 /// Puts back what `trash_move` moved to the trash by the time `latest`, as `restore_until` says,
-/// and calls `on_back` with each file or folder before it comes back and once it is back.
+/// and tells `telling` of each file or folder before it comes back and once it is back.
 fn restore_between(
     trash_move: &TrashMove,
     dirs_of: impl Fn(&Path) -> Vec<(PathBuf, PathBuf, Option<std::fs::File>)>,
     latest: std::time::SystemTime,
-    on_back: &mut dyn FnMut(Restoring),
+    telling: Telling,
 ) -> Restored {
     // Each trash folder is read, and its files put back, through the folder that `dirs_of`
     // opened and checked, which stays open until the end.
@@ -384,7 +394,7 @@ fn restore_between(
     }
     let rest = alone.into_iter().filter_map(|s| find(s));
     steps.extend(rest.map(|s| (s, false, Vec::new())));
-    put_back(steps, &came_out, error, on_back)
+    put_back(steps, &came_out, error, telling)
 }
 
 /// Returns the `sidecars` that a move to the trash took along, each given to the one of `files`
@@ -447,24 +457,27 @@ fn tell_ahead(
 /// that cannot come back stays in the trash with its sidecars, and the next files still come
 /// back. So does a file one of whose sidecars cannot come back: it goes back into the trash with
 /// the sidecars that came, to be undone again, because the next file of its name would else pick
-/// up the sidecar left in the trash. A file whose fingerprint in the trash cannot be read stays
-/// there with its sidecars, and is told. A sidecar
+/// up the sidecar left in the trash. For an Undo's log (`Telling::Ahead`), a file whose
+/// fingerprint in the trash cannot be read stays there with its sidecars, and is told. A sidecar
 /// whose rename failed but may have been done is settled by its two names
 /// (`sidecar_back_after_all`). Returns the files put back, without the sidecars, the files whose
-/// rename out of the trash or back into it failed and may have been done, the files left
-/// unread, and the first error, which is `error` when that came before.
+/// rename out of the trash or back into it failed and may have been done, and the first error,
+/// which is `error` when that came before.
 fn put_back(
     steps: Vec<(TrashEntry, bool, Vec<TrashEntry>)>,
     came_out: &HashSet<PathBuf>,
     mut error: Option<ShownText>,
-    tell: &mut dyn FnMut(Restoring),
+    mut telling: Telling,
 ) -> Restored {
     let error = &mut error;
+    let notes_ahead = matches!(telling, Telling::Ahead(_));
     // Each failed step is judged here, by one rule for every caller, before the caller is told.
     let (mut coming, mut may_be_back) = (None, Vec::new());
     let on_back = &mut |step: Restoring| {
         note_may_be_back(&step, &mut coming, &mut may_be_back);
-        tell(step);
+        if let Telling::Ahead(tell) = &mut telling {
+            tell(step);
+        }
     };
     let rename = |t: &TrashEntry, on_back: &mut dyn FnMut(Restoring)| {
         rename_never_over(Checked::in_the_trash(InTheTrash(&t.file)), &t.from).map_err(|e| {
@@ -477,12 +490,11 @@ fn put_back(
     // The names put back, whose folders are synced once each below.
     let mut pending = PendingSync::new();
     let mut looks = tell_ahead(&steps, on_back).into_iter();
-    let mut unread = Vec::new();
     for (t, is_file, sides) in steps {
         let is_out = is_out_already(&t, came_out);
-        if is_file && let Err(told) = tell_coming(&t, looks.next(), is_out, on_back) {
+        let needs_look = notes_ahead && !is_out;
+        if is_file && let Err(told) = tell_coming((&t, &sides), looks.next(), needs_look, on_back) {
             error.get_or_insert(told);
-            unread.push(t.from.clone());
             continue;
         }
         if !is_out && let Err(e) = rename(&t, on_back).map(|put_back| pending.add(put_back)) {
@@ -560,7 +572,6 @@ fn put_back(
     Restored {
         back,
         may_be_back,
-        unread,
         error: error.take(),
     }
 }
@@ -614,7 +625,7 @@ pub(crate) fn sidecar_back_from(sidecar: &Path, in_trash: &Path) -> Option<Shown
         if let Some(t) = found {
             let from = sidecar.to_path_buf();
             let step = (TrashEntry { from, ..t }, false, Vec::new());
-            return put_back(vec![step], &HashSet::new(), None, &mut |_| {}).error;
+            return put_back(vec![step], &HashSet::new(), None, Telling::NoOne).error;
         }
     }
     Some(tf!(
@@ -624,23 +635,26 @@ pub(crate) fn sidecar_back_from(sidecar: &Path, in_trash: &Path) -> Option<Shown
 }
 
 /// Tells `on_back` that the file of `step` comes back, with `look`, its fingerprint in the trash.
-/// A file whose look there failed stays in the trash, as no record of an Undo's log would know it
-/// at its name after a kill or a lost answer, unless it is `out` already. Returns then the text
-/// that tells it.
+/// When it `needs_look`, a file whose look there failed stays in the trash with its `sidecars`, as
+/// no record of an Undo's log would know it at its name after a kill or a lost answer. Returns
+/// then the text that tells it.
 fn tell_coming(
-    step: &TrashEntry,
+    (step, sidecars): (&TrashEntry, &[TrashEntry]),
     look: Option<std::io::Result<FileFingerprint>>,
-    out: bool,
+    needs_look: bool,
     on_back: &mut dyn FnMut(Restoring),
 ) -> Result<(), ShownText> {
-    if let (false, Some(Err(e))) = (out, &look) {
+    if let (true, Some(Err(e))) = (needs_look, &look) {
         let name = shown_path(&step.from);
         let e = tf!("could not look at {name}: {e}", name = name.clone(), e);
-        return Err(tf!(
-            "{e}, so {file} stays in the trash, with its sidecar",
-            e,
-            file = name
-        ));
+        return Err(match sidecars.is_empty() {
+            true => e,
+            false => tf!(
+                "{e}, so {file} stays in the trash, with its sidecar",
+                e,
+                file = name
+            ),
+        });
     }
     on_back(Restoring::Coming(&step.from, look.and_then(Result::ok)));
     Ok(())
@@ -2183,9 +2197,47 @@ mod tests {
         let dirs = |_: &std::path::Path| vec![(trash.clone(), "/".into(), None)];
         let restored = super::restore_noting(&trash_move, dirs, &mut back_again);
         assert!(restored.back.is_empty(), "{restored:?}");
-        assert_eq!(restored.unread, std::slice::from_ref(&a));
         assert!(restored.error.is_some());
         assert!(in_trash.exists() && !a.exists());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// Risk: a Move to Trash's take-back, or a start's, leaves a photo in the trash, apart from
+    /// the sidecar the trash refused, when the look at it there fails, though its own log knows it.
+    #[test]
+    fn a_take_back_puts_back_a_file_whose_look_in_the_trash_fails() {
+        let pid = std::process::id();
+        let dir = std::env::temp_dir().join(format!("glimt-test-take-back-unread-{pid}"));
+        let _ = std::fs::remove_dir_all(&dir);
+        let (trash, x) = (dir.join("trash"), dir.join("x"));
+        for d in [trash.join("files"), trash.join("info"), x.clone()] {
+            std::fs::create_dir_all(d).unwrap();
+        }
+        let now = std::time::SystemTime::now();
+        let secs = now.duration_since(std::time::UNIX_EPOCH).unwrap().as_secs() as i64;
+        let date = crate::support::format::local_time(secs).replacen(' ', "T", 1);
+        let (a, in_trash) = (x.join("a.jpg"), trash.join("files").join("a.jpg"));
+        crate::files::file_io::create_file(&in_trash, "a").unwrap();
+        let text = format!("[Trash Info]\nPath={}\nDeletionDate={date}\n", a.display());
+        let info = trash.join("info").join("a.jpg.trashinfo");
+        crate::files::file_io::create_file(&info, text).unwrap();
+        let trash_move = super::TrashMove {
+            out_without_answer: Default::default(),
+            files: vec![a.clone()],
+            sidecars: Vec::new(),
+            sidecars_left: vec![x.join("a.jpg.xmp")],
+            since: now - std::time::Duration::from_secs(1),
+            marks: Default::default(),
+            collection: None,
+        };
+        // The share drops for the look at the fingerprint, and answers again for the rename.
+        let share = crate::support::test_support::SimulatedShare::over(&in_trash);
+        share.fails_one_look(&in_trash, libc::EIO);
+        let dirs = |_: &std::path::Path| vec![(trash.clone(), "/".into(), None)];
+        let restored = super::restore(&trash_move, dirs);
+        drop(share);
+        assert_eq!(restored.back, std::slice::from_ref(&a), "{restored:?}");
+        assert_eq!(std::fs::read_to_string(&a).unwrap(), "a");
         std::fs::remove_dir_all(dir).unwrap();
     }
 

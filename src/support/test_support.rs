@@ -203,6 +203,12 @@ impl SimulatedShare {
         self.add(Names::these(&[name]), None, Answer::LooksFail(errno));
     }
 
+    /// Makes the next look at the name `name` fail with the error number `errno`, and the looks
+    /// after it answer, as a share that drops for a moment.
+    pub(crate) fn fails_one_look(&self, name: &std::path::Path, errno: i32) {
+        self.add(Names::these(&[name]), None, Answer::OneLookFails(errno));
+    }
+
     /// Makes the look at the name `name` by which two names are told one file or two
     /// (`save::same_file`) fail with the error number `errno`, while every other look at it
     /// answers, as a share that drops for a moment at that look.
@@ -775,6 +781,8 @@ impl Names {
 enum Answer {
     /// The looks fail with this error number, and the folders of the names cannot be read.
     LooksFail(i32),
+    /// The next look fails with this error number, and the rule is spent.
+    OneLookFails(i32),
     /// The look by which two names are told one file or two fails with this error number.
     SameFileLookFails(i32),
     /// The opens to read the file fail with this error number.
@@ -815,6 +823,7 @@ impl Answer {
         matches!(
             (self, call),
             (Answer::LooksFail(_), RawCall::Look | RawCall::ReadFolder)
+                | (Answer::OneLookFails(_), RawCall::Look)
                 | (Answer::SameFileLookFails(_), RawCall::LookToTellOneFile)
                 | (Answer::OpensFail(_), RawCall::Open)
                 | (Answer::UnlinkFails(_), RawCall::Unlink)
@@ -1492,6 +1501,12 @@ pub(crate) fn simulated_share_before(call: RawCall, path: &std::path::Path) -> s
         Answer::NoRenameInOneStep | Answer::NoLinks => Err(std::io::ErrorKind::Unsupported.into()),
         Answer::MovesCrossDevices => Err(std::io::ErrorKind::CrossesDevices.into()),
         Answer::StallsThePick => Err(std::io::ErrorKind::WouldBlock.into()),
+        // Spent: a `Runs` without work answers no call.
+        Answer::OneLookFails(errno) => {
+            let errno = *errno;
+            rule.answer = Answer::Runs(RawCall::Look, None);
+            failed(errno)
+        }
         // The work runs without the lock, as it may call on the share's names itself.
         Answer::Runs(_, work) => {
             let work = work.take();

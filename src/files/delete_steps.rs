@@ -12,7 +12,7 @@ use crate::files::file_io::{
 };
 use crate::files::file_ops::{Job, PickedAs, Removal, broke_here, folder_log};
 use crate::files::transfer_plan::{Leaving, StepFailed};
-use crate::files::trash::{TrashMove, restore, trash_dirs};
+use crate::files::trash::{Restored, TrashMove, restore, trash_dirs};
 use crate::support::format::{ShownText, escaped_name};
 use crate::support::threads::catch_panic;
 use crate::viewer::view::Failure;
@@ -328,9 +328,16 @@ fn take_back_sidecars(
         marks: Default::default(),
         collection: None,
     };
-    if let Some(error) = restore(&trash_move, trash_dirs).error {
-        errors.push(error);
-    }
+    let restored = restore(&trash_move, trash_dirs);
+    let Restored {
+        back,
+        may_be_back,
+        error,
+    } = restored;
+    // Both list files and folders, never a sidecar put back alone: a sidecar whose rename failed
+    // is told in `error`, also one that may have been done.
+    let _ = (back, may_be_back);
+    errors.extend(error);
 }
 
 /// Deletes each of `chunk` that is still the one `picked` for good, with its sidecars, as
@@ -683,7 +690,12 @@ fn take_back_from_the_trash(
         return HashSet::new();
     }
     let restored = restore(&trash_move, trash_dirs);
-    let mut back: HashSet<PathBuf> = restored.back.into_iter().collect();
+    let Restored {
+        back,
+        may_be_back,
+        error,
+    } = restored;
+    let mut back: HashSet<PathBuf> = back.into_iter().collect();
     for (file, side) in first_left.iter().filter(|(file, _)| back.contains(file)) {
         errors.push(tf!(
             "{side} could not go to the trash, so {file} stays where it was, with its sidecar",
@@ -691,10 +703,10 @@ fn take_back_from_the_trash(
             file = escaped_name(file)
         ));
     }
-    errors.extend(restored.error);
-    if let Some(log) = log.filter(|_| !restored.may_be_back.is_empty()) {
+    errors.extend(error);
+    if let Some(log) = log.filter(|_| !may_be_back.is_empty()) {
         log.keep_for_the_next_start();
     }
-    back.extend(restored.may_be_back.into_iter().map(|(photo, _)| photo));
+    back.extend(may_be_back.into_iter().map(|(photo, _)| photo));
     back
 }
