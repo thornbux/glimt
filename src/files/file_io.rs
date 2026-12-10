@@ -6165,6 +6165,22 @@ mod tests {
         std::fs::remove_dir_all(dir).unwrap();
     }
 
+    /// A file of one link has no second name, so no name of it is removed as one: on a disk
+    /// that ignores case, its name spelt two ways opens as one file, and here the same name
+    /// twice stands for that. A second link is a second name.
+    #[test]
+    fn a_file_of_one_link_has_no_second_name() {
+        let dir = std::env::temp_dir().join(format!("glimt-test-one-link-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let (a, b) = (dir.join("a.jpg"), dir.join("b.jpg"));
+        std::fs::write(&a, "a").unwrap();
+        assert!(super::same_file_by_opening(&a, &a).is_none());
+        std::fs::hard_link(&a, &b).unwrap();
+        assert!(super::same_file_by_opening(&a, &b).is_some());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
     /// A move to another disk unlinks the old name only once a look at the new one, after the
     /// copy's writer is closed, finds a file of the size written. A look that fails there, as on
     /// a mount whose upload at the close failed, keeps both names, and the failure may have been

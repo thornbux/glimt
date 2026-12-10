@@ -229,6 +229,10 @@ type Metadata = (Option<Vec<u8>>, Option<Vec<u8>>, bool);
 /// inode, or its real path where the file system gives every file inode 0.
 pub(crate) type DiskIdentity = Result<(u64, u64), std::path::PathBuf>;
 
+/// A file opened by a name: its key and its (size, modification time in seconds and
+/// nanoseconds), by which `same_named` tells two names one file.
+type Named = (DiskIdentity, (u64, i64, i64));
+
 /// How a file Glimt writes came from the image it was made from, which decides what it keeps of
 /// that image's metadata. Every writer of such a file goes through `derived_metadata`,
 /// `derived_xmp` and `png_with_chunks`, the one place that says it. The keywords, comment, alt
@@ -1219,24 +1223,26 @@ fn look_in_same_file(p: &Path) -> std::io::Result<std::fs::Metadata> {
 /// Returns whether `a` and `b` are names of one file, as `same_file` says, but by opening each
 /// name rather than looking it up. On a share, a look may be answered from the cache, which
 /// still shows a name that the server removed when its answer was lost. An open asks the server
-/// (NFS's close-to-open, SMB, SFTP). A name that cannot be opened counts as not there. Only
-/// `file_io::same_file_by_opening` asks it, which makes the proof that removes a second name.
+/// (NFS's close-to-open, SMB, SFTP). A name that cannot be opened counts as not there. The file
+/// must have more than one link too: a file of one link has no second name, and on a file
+/// system that ignores case, `a` and `b` may be its one name spelt two ways, whose removal as a
+/// second name would remove the file. Only `file_io::same_file_by_opening` asks it, which makes
+/// the proof that removes a second name.
 pub(crate) fn are_one_file_by_opening(a: &Path, b: &Path) -> bool {
-    let (Some(x), Some(y)) = (opened(a), opened(b)) else {
+    let (Some((x, links)), Some((y, _))) = (opened(a), opened(b)) else {
         return false;
     };
-    same_named(x, y)
+    links > 1 && same_named(x, y)
 }
 
 /// Opens the file at `p` and returns its key and its (size, modification time in seconds and
-/// nanoseconds), for `same_named`. Returns `None` when it cannot be opened.
-fn opened(p: &Path) -> Option<(DiskIdentity, (u64, i64, i64))> {
+/// nanoseconds), for `same_named`, with its number of links. Returns `None` when it cannot be
+/// opened.
+fn opened(p: &Path) -> Option<(Named, u64)> {
     use std::os::unix::fs::MetadataExt;
     let (_file, m) = crate::images::decode::open_regular_with_metadata(p).ok()?;
-    Some((
-        disk_identity_from_metadata(p, &m),
-        (m.len(), m.mtime(), m.mtime_nsec()),
-    ))
+    let at = (m.len(), m.mtime(), m.mtime_nsec());
+    Some(((disk_identity_from_metadata(p, &m), at), m.nlink()))
 }
 
 /// Whether two names, each by its key and its (size, modification time in seconds and
@@ -1245,10 +1251,7 @@ fn opened(p: &Path) -> Option<(DiskIdentity, (u64, i64, i64))> {
 /// two files the same device and inode, and Rename Many's repair removes a name that it takes
 /// for a second name of the same file. Where the file system gives no inode, two names that
 /// differ only in case are one file when the file system ignores case (`case_folded`).
-fn same_named(
-    (id_a, at_a): (DiskIdentity, (u64, i64, i64)),
-    (id_b, at_b): (DiskIdentity, (u64, i64, i64)),
-) -> bool {
+fn same_named((id_a, at_a): Named, (id_b, at_b): Named) -> bool {
     at_a == at_b
         && match (id_a, id_b) {
             (Err(a), Err(b)) => a == b || case_folded(&a, &b),
