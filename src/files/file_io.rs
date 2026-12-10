@@ -2010,7 +2010,8 @@ pub(crate) fn rename_never_over(from: Checked<'_>, to: &Path) -> Result<Renamed,
         Way::PlainRename | Way::SameEntry => {
             #[allow(clippy::disallowed_methods)]
             // a plain rename, the limit decided in docs/adr/0010
-            let renamed = std::fs::rename(from, to).map_err(|e| explain_rename_error(e, to));
+            let renamed = std::fs::rename(from, to);
+            let renamed = renamed.map_err(|e| explain_rename_error(e, to));
             match (way, renamed) {
                 (Way::SameEntry, Ok(())) => took_the_new_spelling(from, to),
                 (_, renamed) => renamed,
@@ -3421,16 +3422,20 @@ pub fn remove_own(path: &crate::files::config::OwnPath) -> std::io::Result<()> {
 /// A name that is gone already counts as removed. A name that is `OwnName::File` is unlinked
 /// as a file, which a folder put at the name refuses (EISDIR).
 fn remove_own_path(path: &Path, kind: OwnName) -> std::io::Result<()> {
-    #[allow(clippy::disallowed_methods)] // the one way Glimt's own files are removed
+    #[allow(clippy::disallowed_methods)] // the one way Glimt's own files are removed, below
+    let (remove_file, remove_dir_all) = (
+        std::fs::remove_file::<&Path>,
+        std::fs::remove_dir_all::<&Path>,
+    );
     let removed = match kind {
         // Glimt's own: a probe's name, never a folder.
-        OwnName::File => std::fs::remove_file(path),
+        OwnName::File => remove_file(path),
         OwnName::FileOrFolder => match look_at(path).metadata() {
             // Glimt's own: a folder: the saved lists' folder, a log's hidden folder, or a folder
             // of the old logs.
-            Ok(meta) if meta.is_dir() => std::fs::remove_dir_all(path),
+            Ok(meta) if meta.is_dir() => remove_dir_all(path),
             // Glimt's own: a plan, a log or a state file.
-            Ok(_) => std::fs::remove_file(path),
+            Ok(_) => remove_file(path),
             // A failed look says nothing of what is there, so nothing is removed.
             Err(e) => Err(e),
         },
