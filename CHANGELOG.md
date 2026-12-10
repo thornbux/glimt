@@ -32,12 +32,12 @@ and versions follow [Semantic Versioning](https://semver.org/).
   it looked only from the job's last write to its log, which a large job makes long after its
   first photos went. A photo taken back out of the trash beside the sidecar the trash refused
   then stayed in the trash, apart from its sidecar, and lost its marks and stars, and the
-  sidecar of a photo that stayed stayed in the trash.
+  sidecar of a photo that stayed stayed in the trash. A log that Glimt 0.117 wrote anew at a
+  start is still read from its last write.
 - An Undo of a Move to Trash leaves a file in the trash, and says so, when the look at it there
   fails, as on a share that drops for a moment; an Undo again puts it back. Before, it put the
   file back without the note by which the start after a kill knows it, so a kill or a lost answer
-  could cost it its marks and stars and leave its sidecar in the trash. A start that takes a
-  photo back out of the trash keeps the log for a later start in that case.
+  could cost it its marks and stars and leave its sidecar in the trash.
 - The start after Glimt was killed during an Undo of a Move to Trash takes a photo's sidecar
   back out of the trash beside the photo it had put back. Before, the photo was back without
   its keywords, comment and alt text, and the sidecar stayed in the trash.
