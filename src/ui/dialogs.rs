@@ -1515,25 +1515,33 @@ fn leave_names_as_they_are(
         cut_short_left: (!asked_again.is_empty()).then_some((asked_again, list)),
         ..Default::default()
     });
-    if let Some(e) = failed_again {
-        return Some(Told::FailedWrite(
+    let asked_again = failed_again.map(|e| {
+        Told::FailedWrite(
             tf!(
                 "Could not leave the names as they are: {e}. They are asked about again.",
                 e
             )
             .into(),
-        ));
-    }
-    // A plan that could not be opened or is open in another window stays, and is told.
-    if let Some(e) = failed {
-        return Some(Told::FailedWrite(
+        )
+    });
+    // A plan that could not be opened or is open in another window stays, and is told, also
+    // beside a plan asked about again.
+    let untouched = failed.map(|e| {
+        Told::FailedWrite(
             tf!(
                 "Could not leave the names as they are: {e}. Rename Many asks about them again at \
              the next start.",
                 e
             )
             .into(),
-        ));
+        )
+    });
+    match (asked_again, untouched) {
+        (Some(asked_again), Some(untouched)) => {
+            return Some(Told::Several(vec![asked_again, untouched]));
+        }
+        (Some(told), None) | (None, Some(told)) => return Some(told),
+        (None, None) => {}
     }
     // Another window had every plan, so nothing was left as it is here.
     if !answered {
@@ -2776,6 +2784,69 @@ mod tests {
         let list = app.file_operations.names_left().map(|(list, _)| list);
         assert_eq!(list, Some("the list"));
         assert_eq!(journal::cut_short_plans(&plans).len(), 1);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// Risk: a Leave that asks one plan again drops the failure of another plan it could not
+    /// open, which then waits for the next start untold.
+    #[test]
+    fn leaving_names_tells_a_plan_held_elsewhere_beside_one_asked_again() {
+        use crate::files::journal;
+        let dir =
+            std::env::temp_dir().join(format!("glimt-test-leave-both-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let (stick, plans) = (dir.join("stick"), dir.join("plans"));
+        std::fs::create_dir_all(&stick).unwrap();
+        let (app, _ctx) = crate::support::test_support::app_on(&dir);
+        // A plan that another window has open.
+        std::fs::write(dir.join("a.jpg"), "a").unwrap();
+        let held_moves = vec![(dir.join("a.jpg"), dir.join("b.jpg"))];
+        let started = journal::start_journal(&plans, &held_moves).unwrap();
+        let held = started.path().clone();
+        started.keep_on_disk();
+        // A plan whose stick is not mounted.
+        std::fs::write(stick.join("c.jpg"), "c").unwrap();
+        let moves = vec![(stick.join("c.jpg"), stick.join("d.jpg"))];
+        let mut plan = journal::start_journal(&plans, &moves).unwrap();
+        journal::rename_step(
+            crate::files::file_io::Checked::in_a_test(&moves[0].0),
+            &moves[0].1,
+        )
+        .unwrap()
+        .in_a_test();
+        plan.count_rename_done().unwrap();
+        let path = plan.path().clone();
+        plan.keep_on_disk();
+        let other = std::fs::File::open(&held).unwrap();
+        other.lock().unwrap();
+        journal::ON_ANOTHER_DEVICE.with_borrow_mut(|folders| folders.push(stick.clone()));
+        let told = super::leave_names_as_they_are(
+            (
+                vec![
+                    journal::CutShort::in_a_test(&path, &moves, Some(1)),
+                    journal::CutShort::in_a_test(&held, &held_moves, Some(0)),
+                ],
+                "the list".into(),
+            ),
+            &Default::default(),
+            &app.file_operations.report_sender(),
+        );
+        journal::ON_ANOTHER_DEVICE.with_borrow_mut(Vec::clear);
+        drop(other);
+        let Some(super::Told::Several(all)) = told else {
+            panic!("{told:?}")
+        };
+        let texts: Vec<String> = (all.iter())
+            .map(|told| match told {
+                super::Told::FailedWrite(failure) => failure.text().to_string(),
+                other => panic!("{other:?}"),
+            })
+            .collect();
+        assert!(texts[0].contains("asked about again."), "{texts:?}");
+        assert!(
+            texts[1].contains("another window has them open"),
+            "{texts:?}"
+        );
         std::fs::remove_dir_all(dir).unwrap();
     }
 }
