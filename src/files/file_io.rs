@@ -975,6 +975,16 @@ enum Case {
     Kept,
 }
 
+/// What a name of Glimt's own that `remove_own_path` removes may hold.
+#[derive(Clone, Copy)]
+enum OwnName {
+    /// A file or a folder, which goes with all in it.
+    FileOrFolder,
+    /// Only a file, such as a probe's name (`probe_renames`), which other programs may also give
+    /// a folder of theirs.
+    File,
+}
+
 /// A write queued for a `start_ordered_worker` thread.
 pub type QueuedWrite = Box<dyn FnOnce() + Send>;
 
@@ -2092,7 +2102,7 @@ fn probe_renames(folder: &Path) -> std::io::Result<RenameFacts> {
     })();
     for name in [&made, &renamed, &linked] {
         // Not told: a name the probe left is removed by the next probe in this folder.
-        let _ = remove_own_path(name);
+        let _ = remove_own_path(name, OwnName::File);
     }
     probed
 }
@@ -2125,7 +2135,7 @@ fn remove_old_probes(folder: &Path) {
         };
         if is_old {
             // Not told: a name left is tried again by the next probe.
-            let _ = remove_own_path(&path);
+            let _ = remove_own_path(&path, OwnName::File);
         }
     }
 }
@@ -3361,23 +3371,28 @@ pub fn remove_shared(path: &crate::files::config::OwnPath) {
 /// already counts as removed. Its result is never dropped
 /// (`source_rules::write_results_are_not_dropped`).
 pub fn remove_own(path: &crate::files::config::OwnPath) -> std::io::Result<()> {
-    remove_own_path(path)
+    remove_own_path(path, OwnName::FileOrFolder)
 }
 
 /// Removes `path`, a file or folder of Glimt's own: one that config.rs names (`remove_own`), a
 /// job log with its proof (`remove_job_log`), or a file that file_io has just made itself
 /// (`open_if_unlocked`). It is private, so that no other module removes a path it names itself.
-/// A name that is gone already counts as removed.
-fn remove_own_path(path: &Path) -> std::io::Result<()> {
+/// A name that is gone already counts as removed. A name that is `OwnName::File` is unlinked
+/// as a file, which a folder put at the name refuses (EISDIR).
+fn remove_own_path(path: &Path, kind: OwnName) -> std::io::Result<()> {
     #[allow(clippy::disallowed_methods)] // the one way Glimt's own files are removed
-    let removed = match look_at(path).metadata() {
-        // Glimt's own: a folder: the saved lists' folder, a log's hidden folder, or a folder of
-        // the old logs.
-        Ok(meta) if meta.is_dir() => std::fs::remove_dir_all(path),
-        // Glimt's own: a plan, a log or a state file.
-        Ok(_) => std::fs::remove_file(path),
-        // A failed look says nothing of what is there, so nothing is removed.
-        Err(e) => Err(e),
+    let removed = match kind {
+        // Glimt's own: a probe's name, never a folder.
+        OwnName::File => std::fs::remove_file(path),
+        OwnName::FileOrFolder => match look_at(path).metadata() {
+            // Glimt's own: a folder: the saved lists' folder, a log's hidden folder, or a folder
+            // of the old logs.
+            Ok(meta) if meta.is_dir() => std::fs::remove_dir_all(path),
+            // Glimt's own: a plan, a log or a state file.
+            Ok(_) => std::fs::remove_file(path),
+            // A failed look says nothing of what is there, so nothing is removed.
+            Err(e) => Err(e),
+        },
     };
     match removed {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
@@ -3401,7 +3416,7 @@ pub(crate) fn remove_job_log(
     log: &crate::files::job_log::JobLogPath,
     _: crate::files::job_log::Sure,
 ) -> bool {
-    told_unless_removed(log, remove_own_path(log))
+    told_unless_removed(log, remove_own_path(log, OwnName::FileOrFolder))
 }
 
 /// Tells the failure of the removal of `path`, Glimt's own, through `save_failed`, when
@@ -3693,7 +3708,7 @@ pub fn open_if_unlocked(path: &Path, opening: Opening) -> std::io::Result<std::f
             Err(std::fs::TryLockError::WouldBlock) if tries < 10 => tries += 1,
             Err(e) => {
                 let e = std::io::Error::from(e);
-                if is_new && let Err(left) = remove_own_path(path) {
+                if is_new && let Err(left) = remove_own_path(path, OwnName::FileOrFolder) {
                     return Err(std::io::Error::other(format!("{e}, and {left}")));
                 }
                 return Err(e);
@@ -6157,7 +6172,7 @@ mod tests {
 
     /// The probe finds what a local disk can do, and leaves none of its names. A name an
     /// earlier probe left more than a minute ago goes; this Glimt's own, a young one, a folder
-    /// and a name of another pattern stay.
+    /// with what is in it, also an old one, and a name of another pattern stay.
     #[test]
     fn the_probe_finds_what_the_disk_can_do_and_removes_only_old_probes() {
         let dir = std::env::temp_dir().join(format!("glimt-test-probe-{}", std::process::id()));
@@ -6180,6 +6195,11 @@ mod tests {
         let other = made(".glimt-probe-123-x-0-d", old);
         let folder = dir.join(".glimt-probe-123-0a1b2c3d-2-c");
         std::fs::create_dir(&folder).unwrap();
+        std::fs::write(folder.join("photo.jpg"), "p").unwrap();
+        std::fs::File::open(&folder)
+            .unwrap()
+            .set_modified(old)
+            .unwrap();
         let own = made(&format!(".glimt-probe-{}-99-a", super::instance_tag()), old);
         let facts = super::probe_renames(&dir).unwrap();
         assert_eq!(facts.way, super::ProbedWay::NoReplace);
@@ -6191,6 +6211,10 @@ mod tests {
                 .all(|p| super::is_surely_there(p))
         );
         assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 4);
+        // A folder swapped in at a probe's name after the sweep's look is still refused.
+        let removed = super::remove_own_path(&folder, super::OwnName::File);
+        assert_eq!(removed.unwrap_err().raw_os_error(), Some(libc::EISDIR));
+        assert!(super::is_surely_there(&folder.join("photo.jpg")));
         std::fs::remove_dir_all(dir).unwrap();
     }
 
