@@ -20,8 +20,13 @@ and versions follow [Semantic Versioning](https://semver.org/).
   photos it had put back: it writes down which files come back, and makes that lasting, before
   the first of them leaves the trash.
 - The start after Glimt was killed during a Move to Trash, when the trash had refused a photo's
-  sidecar, takes the photo back out of the trash beside the sidecar. Before, the photo stayed in
-  the trash and its sidecar at the old name, parted from it.
+  own sidecar (photo.jpg.xmp), takes the photo back out of the trash beside the sidecar. Before,
+  the photo stayed in the trash and its sidecar at the old name, parted from it. Adobe's
+  sidecar (photo.xmp) is not looked for yet.
+- A Move to Trash that takes a photo back out of the trash beside the sidecar the trash refused,
+  at once or at the start after a kill, on a share that did the rename and lost its answer, keeps
+  the photo's marks and stars and its log for the next start, which looks again. Before, the
+  photo counted as gone, and its marks and stars were lost.
 - The start after Glimt was killed during an Undo of a Move to Trash takes a photo's sidecar
   back out of the trash beside the photo it had put back. Before, the photo was back without
   its keywords, comment and alt text, and the sidecar stayed in the trash.
@@ -33,6 +38,9 @@ and versions follow [Semantic Versioning](https://semver.org/).
   cannot be read, asks about the renames again at once, and holds their files until the user
   answers, as a refused Put back or Finish does. Before, the plan was asked about only at the
   next start, and nothing held its files in between.
+- Leaving the names as they are tells a plan that could not be opened, or that another window
+  has open, also when another plan is asked about again in the same Leave. Before, only the plan
+  asked about again was told.
 - A start keeps a Rename Many plan that cannot be read as one, holds its files and names it as
   damaged, at every start, as it keeps a log it cannot read. Before, it was kept without a word.
 
