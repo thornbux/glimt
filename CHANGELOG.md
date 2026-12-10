@@ -11,8 +11,15 @@ and versions follow [Semantic Versioning](https://semver.org/).
   such as a FAT or exFAT card, is renamed. Before, its new name counted as taken. Where the disk
   answers the rename and keeps the old spelling (rclone with --vfs-case-insensitive), Glimt
   says so, and nothing is followed as renamed.
-- Glimt asks each disk once per run, with hidden names of its own (.glimt-probe-…) that it
+- A photo with another hard link (such as a hard-link backup), renamed to another case of its
+  name (a.jpg to A.jpg) on a disk that ignores case and has hard links (an NFS share of a Mac's
+  disk, NTFS with ignore_case), alone or by Rename Many, is renamed. Before, its one name in
+  its folder was removed, so the photo was left only at its other link.
+- Glimt asks each mount once per run, with hidden names of its own (.glimt-probe-…) that it
   removes again, how it can rename without writing over a file, and renames only in that way.
+  A mount made after another was unmounted is asked anew. An answer that tells nothing of the
+  disk, such as a full disk or a share that did not answer, is asked again a minute later,
+  and is never taken for a disk without hard links.
   On a disk with hard links but no such rename in one step (sshfs, NFSv3, NTFS through
   FUSE), a rename, a move on that disk or a move to the trash whose link fails for a moment is
   told as failed. Before, Glimt then renamed after a look at the new name, which writes over a
