@@ -5,6 +5,8 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.118.0] - 2026-12-10
+
 ### Added
 
 - Help → Check for Updates… asks glimt.pario.no whether a newer Glimt is out, and says that one
@@ -5392,7 +5394,8 @@ The first release. Glimt is not 1.0 yet: it is in daily use, but expect rough ed
 - Remote control from the command line: `glimt --remote` and `--remote-all`.
 - Remembers the folder, window size and position.
 
-[Unreleased]: https://github.com/thornbux/glimt/compare/v0.117.0...HEAD
+[Unreleased]: https://github.com/thornbux/glimt/compare/v0.118.0...HEAD
+[0.118.0]: https://github.com/thornbux/glimt/compare/v0.117.0...v0.118.0
 [0.117.0]: https://github.com/thornbux/glimt/compare/v0.116.0...v0.117.0
 [0.116.0]: https://github.com/thornbux/glimt/compare/v0.115.0...v0.116.0
 [0.115.0]: https://github.com/thornbux/glimt/compare/v0.114.0...v0.115.0
