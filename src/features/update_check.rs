@@ -208,7 +208,10 @@ fn answer_to(json: &str, own: &str) -> Answer {
     match version_in(json) {
         None => Answer::Failed(tr("the answer could not be read")),
         Some(newest) => match Version::parse(newest) {
-            Some(newest) if Some(newest) > Version::parse(own) => Answer::Newer(newest),
+            // A Glimt whose own version cannot be read is offered nothing.
+            Some(newest) if Version::parse(own).is_some_and(|own| newest > own) => {
+                Answer::Newer(newest)
+            }
             _ => Answer::UpToDate,
         },
     }
@@ -249,6 +252,7 @@ mod tests {
         assert!(newer("{\"version\":\"1.0.0\"}", "0.200.9"));
         assert!(!newer(SAMPLE, "0.118.0"));
         assert!(!newer(SAMPLE, "0.119.0"));
+        assert!(!newer(SAMPLE, "0.100.0-dev"));
         for junk in [
             "1.0.0-rc1",
             "1.0",
