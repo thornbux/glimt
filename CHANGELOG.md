@@ -5,6 +5,25 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed
+
+- A folder renamed to another case of its name (photos to Photos) on a disk that ignores case,
+  such as a FAT or exFAT card, is renamed. Before, its new name counted as taken. Where the disk
+  answers the rename and keeps the old spelling (rclone with --vfs-case-insensitive), Glimt
+  says so, and nothing is followed as renamed.
+- Glimt asks each disk once per run, with hidden names of its own (.glimt-probe-…) that it
+  removes again, how it can rename without writing over a file, and renames only in that way.
+  On a disk with hard links but no such rename in one step (sshfs, NFSv3, NTFS through
+  FUSE), a rename, a move on that disk or a move to the trash whose link fails for a moment is
+  told as failed. Before, Glimt then renamed after a look at the new name, which writes over a
+  file that another program puts there in that moment. On rclone, s3fs and MTP, which can do
+  neither, the rename after a look stays, a limit decided in docs/adr/0010.
+- A copy or move to another disk whose new name cannot be looked at once the copy has it, or
+  whose copy cut short there cannot be removed, names the copy that may be left at the new
+  name. A file of another program's that got the copy's freed inode is no longer removed as the
+  copy cut short. Where the disk cannot tell a file's birth time, a copy cut short is kept and
+  told.
+
 ## [0.118.0] - 2026-12-10
 
 ### Added
