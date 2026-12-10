@@ -3726,10 +3726,20 @@ pub(crate) fn name_in_the_way(
     ours: &HashSet<&PathBuf>,
     names: &mut xmp::AdobeNames,
 ) -> Option<PathBuf> {
-    use std::os::unix::ffi::OsStrExt;
     // A name counts as taken also when it is a link that points nowhere, because nothing may be
     // made in its place, and when the look at it failed.
-    let there = |p: &PathBuf| !is_surely_gone(p);
+    name_in_the_way_told(to, ours, names, &mut |p| !is_surely_gone(p))
+}
+
+/// Returns the name in the way of a file going to `to`, as `name_in_the_way` does, with each
+/// name told there or not by `there`.
+pub(crate) fn name_in_the_way_told(
+    to: &Path,
+    ours: &HashSet<&PathBuf>,
+    names: &mut xmp::AdobeNames,
+    there: &mut dyn FnMut(&Path) -> bool,
+) -> Option<PathBuf> {
+    use std::os::unix::ffi::OsStrExt;
     let sidecar_owner = (to.as_os_str().as_bytes().strip_suffix(b".xmp"))
         .map(|owner| PathBuf::from(std::ffi::OsStr::from_bytes(owner)));
     let adobe = xmp::adobe_sidecars_of(to, ours, names);
@@ -3737,7 +3747,7 @@ pub(crate) fn name_in_the_way(
         .into_iter()
         .chain(adobe)
         .chain(sidecar_owner)
-        .find(|p| there(p) && !ours.contains(p))
+        .find(|p| !ours.contains(p) && there(p))
 }
 
 /// Sends to the window, through `report_tx`, the Moves and deletes that Glimt was killed during,
@@ -5641,6 +5651,83 @@ mod tests {
         for n in ["a.jpg", "b.jpg", "a.jpg.xmp"] {
             assert_eq!(std::fs::read_to_string(p(n)).unwrap(), n);
         }
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// Makes the folder `dir` with `files`, each holding its name, under a share like rclone with
+    /// --vfs-case-insensitive: it ignores case, and has neither RENAME_NOREPLACE nor links, so
+    /// each rename is a plain one after a look.
+    fn folder_on_rclone_that_ignores_case(
+        dir: &std::path::Path,
+        files: &[&str],
+    ) -> crate::support::test_support::SimulatedShare {
+        let _ = std::fs::remove_dir_all(dir);
+        std::fs::create_dir_all(dir).unwrap();
+        for name in files {
+            std::fs::write(dir.join(name), name).unwrap();
+        }
+        let share = crate::support::test_support::SimulatedShare::over(dir);
+        share.folds_case();
+        share.cannot_rename_in_one_step();
+        share.cannot_link();
+        share
+    }
+
+    /// A Rename of a.jpg with its sidecar to A.jpg on rclone that ignores case, where a look at
+    /// A.jpg still finds an entry after a.jpg went to its hidden name, as the kernel keeps the
+    /// name it looked up, is done, and no name of ours is looked at under another spelling.
+    /// Risk: the rename is refused as "A.jpg exists already", or a look at A.jpg before the
+    /// rename leaves such a name.
+    #[test]
+    fn a_case_only_rename_on_rclone_that_ignores_case_is_done() {
+        let dir =
+            std::env::temp_dir().join(format!("glimt-test-rclone-fold-{}", std::process::id()));
+        let p = |n: &str| dir.join(n);
+        let share = folder_on_rclone_that_ignores_case(&dir, &["a.jpg", "a.jpg.xmp"]);
+        share.keeps_a_stale_name(&p("A.jpg"));
+        let job = super::Job::new("Renaming", 1, super::JobWrites::TheFiles, Vec::new());
+        let renamed = rename_files(vec![p("a.jpg")], vec![p("A.jpg")], &job);
+        assert_eq!(share.folded_looks_made(), 0);
+        share.take_rules_not_reached();
+        drop(share);
+        assert!(renamed.is_ok(), "{renamed:?}");
+        let mut names: Vec<_> = (std::fs::read_dir(&dir).unwrap())
+            .map(|e| e.unwrap().file_name().into_string().unwrap())
+            .collect();
+        names.sort();
+        assert_eq!(names, ["A.jpg", "A.jpg.xmp"]);
+        assert_eq!(std::fs::read_to_string(p("A.jpg")).unwrap(), "a.jpg");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// A Rename Many IMG_3 to img_1, IMG_2 to img_2 and IMG_1 to img_3 on rclone that ignores
+    /// case is done through hidden names, and no name of ours is looked at under another
+    /// spelling.
+    /// Risk: a look at img_1 finds IMG_1, which is refused or leaves a name that answers after
+    /// IMG_1 was renamed away.
+    #[test]
+    fn a_case_swap_on_rclone_that_ignores_case_is_done() {
+        let dir =
+            std::env::temp_dir().join(format!("glimt-test-rclone-swap-{}", std::process::id()));
+        let p = |n: &str| dir.join(n);
+        let share =
+            folder_on_rclone_that_ignores_case(&dir, &["IMG_1.jpg", "IMG_2.jpg", "IMG_3.jpg"]);
+        let job = super::Job::new("Renaming", 3, super::JobWrites::TheFiles, Vec::new());
+        let renamed = rename_files(
+            vec![p("IMG_3.jpg"), p("IMG_2.jpg"), p("IMG_1.jpg")],
+            vec![p("img_1.jpg"), p("img_2.jpg"), p("img_3.jpg")],
+            &job,
+        );
+        assert_eq!(share.folded_looks_made(), 0);
+        share.take_rules_not_reached();
+        drop(share);
+        assert!(renamed.is_ok(), "{renamed:?}");
+        let read = |n: &str| std::fs::read_to_string(p(n)).unwrap();
+        assert_eq!(
+            (read("img_1.jpg"), read("img_2.jpg"), read("img_3.jpg")),
+            ("IMG_3.jpg".into(), "IMG_2.jpg".into(), "IMG_1.jpg".into())
+        );
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 3);
         std::fs::remove_dir_all(dir).unwrap();
     }
 

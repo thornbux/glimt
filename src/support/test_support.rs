@@ -193,6 +193,7 @@ impl SimulatedShare {
             dir: dir.into(),
             rules: Vec::new(),
             looks: 0,
+            folded_looks: 0,
             kill: None,
         });
         SimulatedShare { dir: dir.into() }
@@ -300,6 +301,14 @@ impl SimulatedShare {
         self.add(Names::Everywhere, None, Answer::FoldsCase);
     }
 
+    /// Makes a look at the name `name` find an entry (the share's folder) while its folder lists
+    /// none of that spelling, as a FUSE mount that ignores case does for a spelling the kernel
+    /// looked up a moment before the entry was renamed away (rclone with
+    /// --vfs-case-insensitive).
+    pub(crate) fn keeps_a_stale_name(&self, name: &std::path::Path) {
+        self.add(Names::these(&[name]), None, Answer::StaleName);
+    }
+
     /// Makes the unlink of every name in the share's folder, the old name of a file linked or
     /// copied at its new one, fail with the error number `errno` while the name stays, as NFS
     /// and sshfs do for a file unlinked while it is open (EBUSY).
@@ -397,6 +406,14 @@ impl SimulatedShare {
         let before = share.rules.len();
         share.rules.retain(|rule| rule.hits > 0);
         before - share.rules.len()
+    }
+
+    /// Returns how many looks at names in the share's folder found an entry spelt another way
+    /// since it was put there (`folds_case`). On rclone with --vfs-case-insensitive such a look
+    /// leaves the kernel a name that answers for the entry after it was renamed away.
+    pub(crate) fn folded_looks_made(&self) -> usize {
+        let shares = lock_even_if_poisoned(&SHARES);
+        (shares.iter().find(|share| share.dir == self.dir)).map_or(0, |share| share.folded_looks)
     }
 
     /// Returns how many looks at the names in the share's folder were made since it was put
@@ -504,6 +521,8 @@ struct ShareRules {
     dir: std::path::PathBuf,
     rules: Vec<Rule>,
     looks: usize,
+    /// The looks that found an entry spelt another way (`simulated_share_spelling`).
+    folded_looks: usize,
     kill: Option<KillAt>,
 }
 
@@ -818,6 +837,9 @@ enum Answer {
     NoLinks,
     /// A hard link fails with this error number.
     LinkFails(i32),
+    /// A look at the name finds an entry though the folder lists none, as a stale name in the
+    /// kernel's cache does.
+    StaleName,
     /// The file system ignores case: the probe of its renames finds so, and a look at a name
     /// finds the entry spelt another way (`simulated_share_spelling`).
     FoldsCase,
@@ -1550,6 +1572,7 @@ pub(crate) fn simulated_share_before(call: RawCall, path: &std::path::Path) -> s
         Answer::ReplaceCopiesThenFails(_)
         | Answer::LinkAnswersExists
         | Answer::MountedAsNfs
+        | Answer::StaleName
         | Answer::FoldsCase => Ok(()),
     }
 }
@@ -1642,12 +1665,33 @@ pub(crate) fn simulated_share_rename_facts(path: &std::path::Path) -> Option<(bo
 }
 
 /// Returns the name at which a look at `path` finds its entry on the simulated share over it.
+/// A name the share keeps stale (`SimulatedShare::keeps_a_stale_name`) finds the share's folder.
 /// Where the share ignores case (`SimulatedShare::folds_case`), each part of the name below the
 /// share's folder that its folder does not list as it is spelt finds the one entry there spelt
 /// another way, as a look on FAT or rclone with --vfs-case-insensitive does. Elsewhere, and
 /// where no entry folds to the part, it is `path` itself.
 pub(crate) fn simulated_share_spelling(path: &std::path::Path) -> std::path::PathBuf {
-    let shares = lock_even_if_poisoned(&SHARES);
+    let mut shares = lock_even_if_poisoned(&SHARES);
+    // A stale name answers only until an entry of that spelling is there.
+    let is_listed = || {
+        let entries = path.parent().and_then(|d| std::fs::read_dir(d).ok());
+        entries.is_some_and(|mut entries| {
+            entries.any(|e| e.is_ok_and(|e| Some(e.file_name().as_os_str()) == path.file_name()))
+        })
+    };
+    let stale = (shares.iter_mut())
+        .filter(|share| path.starts_with(&share.dir))
+        .find_map(|share| {
+            let dir = share.dir.clone();
+            let rule = (share.rules.iter_mut())
+                .find(|rule| rule.holds_for(path) && matches!(rule.answer, Answer::StaleName))?;
+            rule.hits += 1;
+            Some(dir)
+        })
+        .filter(|_| !is_listed());
+    if let Some(dir) = stale {
+        return dir;
+    }
     let folds = |share: &ShareRules| {
         (share.rules.iter())
             .any(|rule| rule.holds_for(path) && matches!(rule.answer, Answer::FoldsCase))
@@ -1671,6 +1715,12 @@ pub(crate) fn simulated_share_spelling(path: &std::path::Path) -> std::path::Pat
             false => (listed.iter()).find(|name| name.to_string_lossy().to_lowercase() == folded),
         };
         at.push(spelt.map_or(part, |name| name.as_os_str()));
+    }
+    if at != path {
+        let mut shares = lock_even_if_poisoned(&SHARES);
+        if let Some(share) = shares.iter_mut().find(|share| share.dir == dir) {
+            share.folded_looks += 1;
+        }
     }
     at
 }

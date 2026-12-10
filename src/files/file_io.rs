@@ -2054,8 +2054,7 @@ pub(crate) fn rename_never_over(from: Checked<'_>, to: &Path) -> Result<Renamed,
             Err(e) if is_no_one_step(&e) => link_and_unlink(),
             done => done,
         },
-        // A name whose look failed counts as there, as does a link that points nowhere.
-        Way::PlainRename if !is_surely_gone(to) => Err(AlreadyExists.into()),
+        Way::PlainRename if !is_free_for_a_plain_rename(to, facts) => Err(AlreadyExists.into()),
         // shortcut: a file that another program puts at `to` between the look and the rename
         // is written over. That is a limit decided in docs/adr/0010: these file systems offer
         // no rename that never replaces a file, and a copy in its place lost photos twice.
@@ -2078,6 +2077,32 @@ pub(crate) fn rename_never_over(from: Checked<'_>, to: &Path) -> Result<Renamed,
     renamed
         .map(|()| Renamed(()))
         .map_err(|e| StepError::new(e, from, to))
+}
+
+/// Returns whether nothing is at `to`, the new name of a plain rename (`Way::PlainRename`). A
+/// name whose look failed counts as there, as does a link that points nowhere. On a file system
+/// that ignores case (`facts`), a name that a look finds is there only when its folder lists a
+/// name that folds together with it, as rclone with --vfs-case-insensitive leaves the kernel a
+/// name that a look finds for a moment after its entry was renamed away. A folder that cannot be
+/// read then holds it. Only a name that a look finds is listed, so a rename onto a free name
+/// reads no folder.
+fn is_free_for_a_plain_rename(to: &Path, facts: Option<RenameFacts>) -> bool {
+    if is_surely_gone(to) {
+        return true;
+    }
+    if facts.is_none_or(|facts| facts.case != Case::Folds) {
+        return false;
+    }
+    let (Some(folder), Some(name)) = (to.parent(), to.file_name()) else {
+        return false;
+    };
+    let Some(names) = names_in_folder(folder) else {
+        return false;
+    };
+    let folds_to = |n: &std::ffi::OsString| {
+        n == name || crate::images::save::names_fold_together(to, &folder.join(n))
+    };
+    !names.iter().any(folds_to)
 }
 
 /// Returns what the file system of the folder of `from`, on the mount `mount`, can do when it

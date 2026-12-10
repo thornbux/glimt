@@ -7,7 +7,7 @@ use crate::files::file_io::{
 };
 use crate::files::file_ops::{
     Job, Moved, NamesAfterAFailure, RenameFailed, RenameOutcome, ReportedUndo, Undo, UndoOnTheWay,
-    UndoTaken, name_in_the_way, with_fingerprint,
+    UndoTaken, name_in_the_way_told, with_fingerprint,
 };
 use crate::files::journal::StepProof;
 use crate::files::rename_plan::{
@@ -230,18 +230,40 @@ pub(super) fn plan_the_renames(
 /// through temporary names, first all to those names and then from them. `staying` are the
 /// sidecars that keep their names, which are still the renames' own. Returns the failure when a
 /// new name is another file's.
+/// A new name that folds together with one of the renames' own names (a.jpg to A.jpg, or
+/// IMG_3 to img_1 beside IMG_1) is never looked at: on a file system that ignores case such a
+/// look finds our own file, and on rclone with --vfs-case-insensitive it leaves the kernel a
+/// name that still answers once the file was renamed away. Its folder's listing tells instead
+/// whether another entry has that very spelling (`Spelt`), and such renames go through hidden
+/// names.
 fn is_a_swap(from: &[PathBuf], to: &[PathBuf], staying: &[PathBuf]) -> Result<bool, RenameFailed> {
     let sources: HashSet<&PathBuf> = from.iter().chain(staying).collect();
+    let folded = |p: &Path| p.to_string_lossy().to_lowercase();
+    let folded_ours: HashSet<String> = sources.iter().map(|p| folded(p)).collect();
     let mut names = xmp::AdobeNames::arriving(to.iter().cloned());
-    let mut in_the_way = to
-        .iter()
-        .filter_map(|t| name_in_the_way(t, &sources, &mut names))
-        .peekable();
-    let case_only = in_the_way.peek().is_some();
+    // Each folder is read once, and only for a name that folds together with one of ours.
+    let mut folders: HashMap<PathBuf, Option<HashSet<OsString>>> = HashMap::new();
+    let mut there = |p: &Path| match folded_ours.contains(&folded(p)) {
+        true => {
+            let dir = p.parent().unwrap_or(Path::new("")).to_owned();
+            let listed = (folders.entry(dir))
+                .or_insert_with_key(|d| crate::files::file_io::names_in_folder(d));
+            Spelt::among(listed.as_ref(), p) != Spelt::NotListed
+        }
+        false => !crate::files::file_io::is_surely_gone(p),
+    };
+    let in_the_way: Vec<PathBuf> = (to.iter())
+        .filter_map(|t| name_in_the_way_told(t, &sources, &mut names, &mut there))
+        .collect();
+    let case_only = !in_the_way.is_empty();
     if case_only {
-        ours_but_case(from, in_the_way, crate::files::file_io::names_in_folder)?;
+        ours_but_case(
+            from,
+            in_the_way.into_iter(),
+            crate::files::file_io::names_in_folder,
+        )?;
     }
-    Ok(case_only || to.iter().any(|t| sources.contains(t)))
+    Ok(case_only || to.iter().any(|t| folded_ours.contains(&folded(t))))
 }
 
 /// Returns the photos `from` to be renamed to `to`, each with the sidecars that move with it
