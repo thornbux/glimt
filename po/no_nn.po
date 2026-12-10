@@ -4374,3 +4374,8 @@ msgstr "Sjå etter ein ny versjon av Glimt éin gong om dagen (glimt.pario.no se
 #, fuzzy
 msgid "{name} kept its name, as the disk ignores a change of case, so it could not be renamed to {to}"
 msgstr "{name} heldt på namnet sitt, sidan disken ser bort frå store og små bokstavar, så det kunne ikkje få namnet {to}"
+
+#: src/files/file_io.rs
+#, fuzzy
+msgid "{e}; the copy may be left at {name}"
+msgstr "{e}; kopien kan vere att på {name}"

@@ -4362,3 +4362,8 @@ msgstr "Controlla una volta al giorno se c'è una nuova versione di Glimt (glimt
 #, fuzzy
 msgid "{name} kept its name, as the disk ignores a change of case, so it could not be renamed to {to}"
 msgstr "{name} ha mantenuto il suo nome, perché il disco non distingue maiuscole e minuscole, quindi non è stato possibile rinominarlo in {to}"
+
+#: src/files/file_io.rs
+#, fuzzy
+msgid "{e}; the copy may be left at {name}"
+msgstr "{e}; la copia potrebbe essere rimasta in {name}"

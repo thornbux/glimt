@@ -4362,3 +4362,8 @@ msgstr "Leita að nýrri útgáfu af Glimt einu sinni á dag (glimt.pario.no sé
 #, fuzzy
 msgid "{name} kept its name, as the disk ignores a change of case, so it could not be renamed to {to}"
 msgstr "{name} hélt nafni sínu, þar sem diskurinn gerir ekki greinarmun á há- og lágstöfum, svo ekki var hægt að endurnefna það í {to}"
+
+#: src/files/file_io.rs
+#, fuzzy
+msgid "{e}; the copy may be left at {name}"
+msgstr "{e}; afritið gæti hafa orðið eftir á {name}"

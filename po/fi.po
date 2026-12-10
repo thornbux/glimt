@@ -4362,3 +4362,8 @@ msgstr "Tarkista kerran päivässä, onko Glimtistä uusi versio (glimt.pario.no
 #, fuzzy
 msgid "{name} kept its name, as the disk ignores a change of case, so it could not be renamed to {to}"
 msgstr "{name} säilytti nimensä, koska levy ei erota isoja ja pieniä kirjaimia, joten sitä ei voitu nimetä uudelleen nimellä {to}"
+
+#: src/files/file_io.rs
+#, fuzzy
+msgid "{e}; the copy may be left at {name}"
+msgstr "{e}; kopio voi olla jäänyt nimelle {name}"

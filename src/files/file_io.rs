@@ -1659,9 +1659,35 @@ struct CopyWritten {
 impl CopyWritten {
     /// Looks whether the name `name`, which the copy made new or took never over another file,
     /// holds all of it (`holds_all_written`). Returns the fingerprint of the file copied as it
-    /// was when it was opened, and else the look's error. The source is not touched either way.
-    fn whole_at(self, name: &Path) -> std::io::Result<FileFingerprint> {
+    /// was when it was opened, and else what the look found. The source is not touched either
+    /// way.
+    fn whole_at(self, name: &Path) -> Result<FileFingerprint, NotWhole> {
         holds_all_written(name, self.written, &self.writer).map(|()| self.at_open)
+    }
+}
+
+/// A file by its device and inode, and its birth time, either of which may not be known, as
+/// `is_the_file_written` compares a file found with the one Glimt wrote.
+type FileWritten = (Option<(u64, u64)>, Option<std::time::SystemTime>);
+
+/// What a look found at a name that does not hold all of a file that Glimt wrote there
+/// (`holds_all_written`), each with the error to tell.
+#[derive(Debug)]
+enum NotWhole {
+    /// Nothing that Glimt wrote is left at the name: it is gone, holds another file, or held the
+    /// file written cut short, which was removed.
+    NothingLeft(std::io::Error),
+    /// What Glimt wrote may be left at the name: the look failed, the file cut short could not
+    /// be removed, or it could not be told from another file that took its inode.
+    MayBeLeft(std::io::Error),
+}
+
+impl NotWhole {
+    /// Returns the error to tell, for a name whose file its caller removes itself.
+    fn into_error(self) -> std::io::Error {
+        match self {
+            NotWhole::NothingLeft(e) | NotWhole::MayBeLeft(e) => e,
+        }
     }
 }
 
@@ -3061,8 +3087,16 @@ fn name_the_copy(part: &Path, to: &Path, copied: CopyWritten) -> std::io::Result
     let renamed = rename_never_over(checked, to).map_err(StepError::into_io_error)?;
     renamed.stands_alone(StandsAlone::Copy);
     // The size is that written from `from`, so a part that its own close did not send whole is
-    // found here too.
-    copied.whole_at(to)
+    // found here too. A copy that may still be at its name is told by that name, and counts as
+    // a step that may have been done, as the file may be under both names (#344).
+    copied.whole_at(to).map_err(|not_whole| match not_whole {
+        NotWhole::NothingLeft(e) => e,
+        NotWhole::MayBeLeft(e) => {
+            let name = shown_path(to);
+            let text = crate::tf!("{e}; the copy may be left at {name}", e, name);
+            std::io::Error::new(e.kind(), MayBeUnderBothNames(text))
+        }
+    })
 }
 
 /// Makes the hidden name `name` of a copy's part new (create_new), private while it is written,
@@ -3137,26 +3171,54 @@ fn copy_into(
 /// --vfs-cache-mode off, MTP), where a sync does nothing, an upload that failed shows only at
 /// this look. Returns EIO, as a sync that failed does, when the name is gone, holds no regular
 /// file or a file of another size, and the look's own error when the look failed. A file of
-/// another size there is removed (`remove_copy_made`) only when it has the device and inode of
-/// the file written, as it is then that file cut short. Another file, such as one that another
-/// program renamed onto the name meanwhile, or one on a file system that gives every file inode
-/// 0, is left as it is.
-fn holds_all_written(name: &Path, written: u64, writer: &std::fs::Metadata) -> std::io::Result<()> {
+/// another size there is removed (`remove_copy_made`) only when it is the file written
+/// (`is_the_file_written`), as it is then that file cut short. Another file, such as one that
+/// another program renamed onto the name meanwhile, or one on a file system that gives every
+/// file inode 0, is left as it is. Says whether what Glimt wrote may be left at the name.
+fn holds_all_written(
+    name: &Path,
+    written: u64,
+    writer: &std::fs::Metadata,
+) -> Result<(), NotWhole> {
     use crate::images::save::disk_identity_from_metadata;
+    let eio = || std::io::Error::from_raw_os_error(libc::EIO);
     let found = match look_at(name) {
         Look::There(meta, _) if meta.is_file() && meta.len() == written => return Ok(()),
         Look::There(meta, _) => meta,
-        Look::Gone(_) => return Err(std::io::Error::from_raw_os_error(libc::EIO)),
-        Look::CannotTell(e, _) => return Err(e),
+        Look::Gone(_) => return Err(NotWhole::NothingLeft(eio())),
+        Look::CannotTell(e, _) => return Err(NotWhole::MayBeLeft(e)),
     };
-    let written_id = disk_identity_from_metadata(name, writer).ok();
-    if found.is_file()
-        && written_id.is_some()
-        && written_id == disk_identity_from_metadata(name, &found).ok()
-    {
-        remove_copy_made(name);
+    let of = |meta: &std::fs::Metadata| {
+        let id = disk_identity_from_metadata(name, meta).ok();
+        (id, meta.created().ok())
+    };
+    match (found.is_file(), is_the_file_written(of(writer), of(&found))) {
+        (false, _) | (true, Some(false)) => Err(NotWhole::NothingLeft(eio())),
+        (true, None) => Err(NotWhole::MayBeLeft(eio())),
+        (true, Some(true)) => {
+            remove_copy_made(name);
+            match is_surely_gone(name) {
+                true => Err(NotWhole::NothingLeft(eio())),
+                false => Err(NotWhole::MayBeLeft(eio())),
+            }
+        }
     }
-    Err(std::io::Error::from_raw_os_error(libc::EIO))
+}
+
+/// Returns whether the file `found` at a name is the file `written` that Glimt wrote there,
+/// each by its identity (device and inode) and its birth time: `None` when they have one
+/// identity and either birth time cannot be read. A file system may give the inode of Glimt's
+/// file, unlinked by another program, at once to a new file, which that program then renames
+/// onto the name, so the identity alone does not tell them apart (#344). A file without an
+/// identity is never the one written.
+fn is_the_file_written(
+    (written_id, written_birth): FileWritten,
+    (found_id, found_birth): FileWritten,
+) -> Option<bool> {
+    if written_id.is_none() || written_id != found_id {
+        return Some(false);
+    }
+    Some(written_birth? == found_birth?)
 }
 
 /// Removes the file at `name` that Glimt wrote a moment before: a copy's hidden part that
@@ -4558,7 +4620,9 @@ fn write_beside_without_sync_for(
     // --attr-timeout), and gvfsd-fuse sends a file only after the close has returned; if a file
     // cut short is ever seen to take its name on such a mount, a statx with AT_STATX_FORCE_SYNC
     // gets past the cache, and gvfsd-fuse needs a wait for its release, which no call gives.
-    let written = written.and_then(|writer| holds_all_written(tmp, writer.len(), &writer));
+    let written = written.and_then(|writer| {
+        holds_all_written(tmp, writer.len(), &writer).map_err(NotWhole::into_error)
+    });
     // The file at `tmp` was made new here (`create_temp_beside`), so it may be given its name.
     let result = written.and_then(|()| give_name(Checked { path: tmp }));
     // A rename that may have been done is no reason to remove `tmp`. On cifs, a rename over a
@@ -6206,7 +6270,10 @@ mod tests {
         share.moves_cross_devices();
         let moved = super::move_never_over(super::Checked::in_a_test(&c), &d);
         assert_eq!((text(&c), text(&d)), ("c".into(), "c".into()));
-        assert!(moved.unwrap_err().may_have_been_done());
+        let moved = moved.unwrap_err();
+        assert!(moved.may_have_been_done());
+        let told = std::io::Error::from(moved).to_string();
+        assert!(told.contains("the copy may be left at"), "{told}");
         drop(share);
         // Copies of `c` as a move makes them, each at a name of its own.
         let copied = |to: &std::path::Path| {
@@ -6234,6 +6301,32 @@ mod tests {
         assert!(replaced.whole_at(&h).is_err());
         assert_eq!(text(&h), "another");
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// A file cut short at a copy's name is taken for the copy only with its inode and its
+    /// birth time, as another program's file may get the inode freed a moment before, and one
+    /// whose birth time cannot be read is left and told.
+    #[test]
+    fn a_file_with_the_copys_inode_is_the_copy_only_with_its_birth_time() {
+        let t = |s| Some(std::time::UNIX_EPOCH + std::time::Duration::from_secs(s));
+        let ours = Some((1, 7));
+        assert_eq!(
+            super::is_the_file_written((ours, t(5)), (ours, t(5))),
+            Some(true)
+        );
+        assert_eq!(
+            super::is_the_file_written((ours, t(5)), (ours, t(6))),
+            Some(false)
+        );
+        assert_eq!(super::is_the_file_written((ours, t(5)), (ours, None)), None);
+        assert_eq!(
+            super::is_the_file_written((ours, t(5)), (Some((1, 8)), t(5))),
+            Some(false)
+        );
+        assert_eq!(
+            super::is_the_file_written((None, t(5)), (None, t(5))),
+            Some(false)
+        );
     }
 
     /// A new file and a file replaced are on disk with their names when the call returns: the

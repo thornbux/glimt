@@ -4362,3 +4362,8 @@ msgstr "Buscar una nueva versión de Glimt una vez al día (glimt.pario.no solo 
 #, fuzzy
 msgid "{name} kept its name, as the disk ignores a change of case, so it could not be renamed to {to}"
 msgstr "{name} conservó su nombre, porque el disco no distingue mayúsculas de minúsculas, así que no se pudo cambiar el nombre a {to}"
+
+#: src/files/file_io.rs
+#, fuzzy
+msgid "{e}; the copy may be left at {name}"
+msgstr "{e}; puede que la copia haya quedado en {name}"
