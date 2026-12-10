@@ -1979,7 +1979,7 @@ fn look(path: &Path, follow: bool) -> std::io::Result<std::fs::Metadata> {
 /// neither can be made (rclone, s3fs, MTP), and for a folder where only a link can, a rename
 /// after looking first (`Way::PlainRename`). On a file system that ignores case, a new name that
 /// is the old one spelt another way is taken, as the entry answers to it: such a rename goes
-/// through a hidden name, in two renames (`rename_steps::ours_but_case`,
+/// through a hidden name, in two renames (`rename_steps::is_a_swap`,
 /// `file_ops::rename_folder_logged`). Where the probe could not be made, the ways are tried in
 /// turn, and the rename after looking is not one of them. The one way Glimt renames: a file
 /// moved, a copy or a new file given its name, a folder, a collection, a file back from the
@@ -2355,13 +2355,6 @@ pub(crate) fn same_file_by_opening<'a>(kept: &Path, second: &'a Path) -> Option<
 /// counts as one that folds it.
 fn keeps_case(path: &Path) -> bool {
     probed_case(path) == Some(Case::Kept)
-}
-
-/// Returns whether the probe found that the file system of `path` ignores case
-/// (`rename_facts`), as FAT and rclone with --vfs-case-insensitive do. A file system whose probe
-/// failed, or a path that cannot be looked at, counts as one that does not.
-pub(crate) fn folds_case(path: &Path) -> bool {
-    probed_case(path) == Some(Case::Folds)
 }
 
 /// Returns what the probe found of case on the file system of the name `path`, or `None` when
@@ -6524,47 +6517,6 @@ mod tests {
         assert_eq!(std::fs::read_to_string(&b).unwrap(), "b");
         assert_eq!(std::fs::read_to_string(&nfd).unwrap(), "nfd");
         assert!(super::is_surely_gone(&nfc));
-        std::fs::remove_dir_all(dir).unwrap();
-    }
-
-    /// On a file system that ignores case and gives each spelling an inode of its own (rclone
-    /// with --vfs-case-insensitive), a new name that differs from a file's only in case, which
-    /// the folder does not list, is the file itself when it has its size and time, so Rename
-    /// goes through a hidden name. Risk: before, such a rename was refused as a name taken.
-    #[test]
-    fn a_name_that_only_another_case_finds_is_ours_by_its_size_and_time() {
-        use crate::files::rename_steps::ours_but_case;
-        let dir = std::env::temp_dir().join(format!("glimt-test-fold-ino-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        let (a, capitals, other) = (dir.join("a.jpg"), dir.join("A.jpg"), dir.join("B.jpg"));
-        let time = std::time::SystemTime::now() - std::time::Duration::from_secs(60);
-        for (path, text) in [(&a, "a"), (&capitals, "a"), (&other, "bb")] {
-            let file = std::fs::File::create(path).unwrap();
-            std::io::Write::write_all(&mut &file, text.as_bytes()).unwrap();
-            file.set_modified(time).unwrap();
-        }
-        // The folder lists a.jpg alone, as such a disk does; A.jpg stands for its spelling in
-        // capitals, here a file with an inode of its own.
-        let listed = |_: &std::path::Path| {
-            Some(std::collections::HashSet::from([std::ffi::OsString::from(
-                "a.jpg",
-            )]))
-        };
-        let ours = |to: &std::path::Path| {
-            ours_but_case(
-                std::slice::from_ref(&a),
-                [to.to_owned()].into_iter(),
-                listed,
-            )
-        };
-        let share = crate::support::test_support::SimulatedShare::over(&dir);
-        share.folds_case();
-        let on_a_folding_disk = (ours(&capitals), ours(&other));
-        drop(share);
-        assert!(on_a_folding_disk.0.is_ok());
-        assert!(on_a_folding_disk.1.is_err());
-        assert!(ours(&capitals).is_err());
         std::fs::remove_dir_all(dir).unwrap();
     }
 

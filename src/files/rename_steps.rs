@@ -2,9 +2,7 @@
 //! sidecars, each photo under its sidecar locks, the plan on disk while they run, and the steps
 //! done put back after a failure or a Stop, each step through file_io and the plan (`journal`).
 
-use crate::files::file_io::{
-    Checked, FileFingerprint, ListedFile, PickedFingerprints, Spelt, StandsAlone, fingerprint,
-};
+use crate::files::file_io::{Checked, ListedFile, PickedFingerprints, Spelt, StandsAlone};
 use crate::files::file_ops::{
     Job, Moved, NamesAfterAFailure, RenameFailed, RenameOutcome, ReportedUndo, Undo, UndoOnTheWay,
     UndoTaken, name_in_the_way_told, with_fingerprint,
@@ -252,18 +250,16 @@ fn is_a_swap(from: &[PathBuf], to: &[PathBuf], staying: &[PathBuf]) -> Result<bo
         }
         false => !crate::files::file_io::is_surely_gone(p),
     };
-    let in_the_way: Vec<PathBuf> = (to.iter())
-        .filter_map(|t| name_in_the_way_told(t, &sources, &mut names, &mut there))
-        .collect();
-    let case_only = !in_the_way.is_empty();
-    if case_only {
-        ours_but_case(
-            from,
-            in_the_way.into_iter(),
-            crate::files::file_io::names_in_folder,
-        )?;
+    let in_the_way =
+        (to.iter()).find_map(|t| name_in_the_way_told(t, &sources, &mut names, &mut there));
+    if let Some(at) = in_the_way {
+        let refused = tf!(
+            "{name} exists already; nothing renamed",
+            name = escaped_name(at)
+        );
+        return Err(refused.into());
     }
-    Ok(case_only || (to.iter()).any(|t| folded(t).is_some_and(|key| folded_ours.contains(&key))))
+    Ok((to.iter()).any(|t| folded(t).is_some_and(|key| folded_ours.contains(&key))))
 }
 
 /// Returns the photos `from` to be renamed to `to`, each with the sidecars that move with it
@@ -361,53 +357,4 @@ fn names_left_for_the_next_start(
         names: NamesAfterAFailure::NotAllPutBack,
         put_back: None,
     }
-}
-
-/// Checks that every name in the way of a rename is one of the files being renamed, under a
-/// name that differs only in case. On a file system that ignores case (FAT and exFAT on a camera
-/// card), IMG.JPG is also found as img.jpg. Such a name is freed by the step through hidden
-/// names. A hard link under another name is the same file too, but a name of its own, which a
-/// rename must not take away. On a disk that keeps case, img.jpg and IMG.JPG can be two links of
-/// one file, so a name counts as ours only when `listed` (the names in its folder) does not hold
-/// it as it is written. On a disk that the probe found to ignore case, the name is ours when
-/// its file has our file's size and time, as rclone gives each spelling an inode of its own.
-/// Returns the error to tell for the first other name. `from` holds the
-/// sidecars being renamed too, so their names count as ours.
-pub(super) fn ours_but_case(
-    from: &[PathBuf],
-    in_the_way: impl Iterator<Item = PathBuf>,
-    listed: impl Fn(&Path) -> Option<HashSet<OsString>>,
-) -> Result<(), ShownText> {
-    let folded = crate::images::save::fold_key;
-    // It is built once, so a rename of 20,000 files on a card does not compare every pair.
-    let ours: HashMap<_, FileFingerprint> = from
-        .iter()
-        .filter_map(|f| Some((folded(f)?, fingerprint(f)?)))
-        .collect();
-    // The name in the way finds one of ours: the same file, or, on a file system that ignores
-    // case, an entry of the same size and time, as rclone gives each spelling an inode of its
-    // own. Only one entry can answer to a folded name there.
-    let is_ours = |at: &Path| {
-        let known = folded(at).and_then(|key| ours.get(&key).copied());
-        let (Some(now), Some(known)) = (fingerprint(at), known) else {
-            return false;
-        };
-        now == known
-            || ((now.1, now.2) == (known.1, known.2) && crate::files::file_io::folds_case(at))
-    };
-    // Each folder is read once, and only on this rare path. One that cannot be read counts as
-    // listing every name, so nothing is taken for ours that might not be.
-    let mut folders: HashMap<PathBuf, Option<HashSet<OsString>>> = HashMap::new();
-    for at in in_the_way {
-        let dir = at.parent().unwrap_or(Path::new("")).to_owned();
-        let names = folders.entry(dir).or_insert_with_key(|d| listed(d));
-        let own_name = Spelt::among(names.as_ref(), &at) != Spelt::NotListed;
-        if own_name || !is_ours(&at) {
-            return Err(tf!(
-                "{name} exists already; nothing renamed",
-                name = escaped_name(at)
-            ));
-        }
-    }
-    Ok(())
 }

@@ -5767,25 +5767,9 @@ mod tests {
         rename_files(vec![p("f.jpg")], vec![p("g.jpg")], &job).unwrap();
         assert!(std::fs::symlink_metadata(p("f.jpg.xmp")).is_err());
         assert!(crate::files::file_io::is_link(&p("g.jpg.xmp")).unwrap());
-        // A new name that is the file itself, as G.JPG is g.jpg on a camera card, is not taken,
-        // because the card's folder lists only g.jpg. A hard link of that name stands in for
-        // the card here, with the listing a card gives.
+        // On a disk that keeps case, the folder lists both a hard link G.JPG and g.jpg, so G.JPG
+        // is a name of its own: the rename is refused, and both names stay.
         std::fs::hard_link(p("g.jpg"), p("G.JPG")).unwrap();
-        let card = |_: &std::path::Path| {
-            Some(std::collections::HashSet::from([std::ffi::OsString::from(
-                "g.jpg",
-            )]))
-        };
-        assert!(
-            crate::files::rename_steps::ours_but_case(
-                &[p("g.jpg")],
-                [p("G.JPG")].into_iter(),
-                card
-            )
-            .is_ok()
-        );
-        // On a disk that keeps case, the folder lists both, so G.JPG is a name of its own: the
-        // rename is refused, and both names stay.
         assert!(rename_files(vec![p("g.jpg")], vec![p("G.JPG")], &job).is_err());
         assert!(read("g.jpg") == "f" && read("G.JPG") == "f");
         std::fs::remove_file(p("G.JPG")).unwrap();
