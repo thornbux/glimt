@@ -4357,3 +4357,8 @@ msgstr "Negeren"
 #, fuzzy
 msgid "Check for a new version of Glimt once a day (glimt.pario.no sees only your IP address)"
 msgstr "Eén keer per dag controleren op een nieuwe versie van Glimt (glimt.pario.no ziet alleen uw IP-adres)"
+
+#: src/files/file_io.rs
+#, fuzzy
+msgid "{name} kept its name, as the disk ignores a change of case, so it could not be renamed to {to}"
+msgstr "{name} heeft zijn naam gehouden, omdat de schijf geen onderscheid maakt tussen hoofdletters en kleine letters, dus het kon niet worden hernoemd naar {to}"

@@ -1383,12 +1383,12 @@ const ALLOWED_RAW_CALLS: &[(&str, &str, &str)] = &[
     (
         "files/file_io.rs",
         "rename_never_over",
-        "a link, which never replaces a file",
+        "a plain rename, the limit decided in docs/adr/0010",
     ),
     (
         "files/file_io.rs",
-        "rename_never_over",
-        "its last fallback, a rename after looking",
+        "link",
+        "a link, which never replaces a file",
     ),
     (
         "files/file_io.rs",
@@ -7006,6 +7006,7 @@ fn renames_that_later_steps_count_on_are_synced() {
         ("files/file_io.rs", "rename_never_over"), // the rename itself, synced by its callers
         ("files/file_io.rs", "move_never_over"),   // its move on one disk, synced by its callers
         ("files/file_io.rs", "put_aside"),         // a sidecar hidden, handed to its caller
+        ("files/file_io.rs", "probe_renames"),     // a probe's own names, removed right after
         ("files/journal.rs", "rename_step"),       // a step, synced by `sync_folders` after
         ("images/thumbs.rs", "write_thumbnail"),   // a thumbnail, made again when it is lost
     ];
@@ -7040,7 +7041,8 @@ fn renames_that_later_steps_count_on_are_synced() {
 /// left. So a file is linked under a second name only by `rename_never_over`, whose
 /// `unlink_linked` takes the new name back only when the unlink surely removed nothing
 /// (`unlink_was_refused`). Clippy refuses `std::fs::hard_link`, and its allows in
-/// `rename_never_over` and in `link_socket`, which links Glimt's own socket, are rows of
+/// file_io's `link`, the link of `rename_never_over` and of its probe of a file system's
+/// renames, and in `link_socket`, which links Glimt's own socket, are rows of
 /// `ALLOWED_RAW_CALLS`. And a second name of a file is removed only after
 /// `same_file_by_opening`, never after `same_file`, a look. `file_io::SameFile`, which only
 /// `same_file_by_opening` makes, removes it (`remove_second_name`). This check stays for a raw

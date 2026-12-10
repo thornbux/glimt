@@ -102,6 +102,9 @@ The limits decided, one record each in [docs/adr/](adr/):
   stopped answering waits, and its files wait with it.
 - [0009](adr/0009-a-mark-at-a-name-a-cut-short-swap-reuses.md): after a swap cut short and its
   names left, a mark set during the job at a reused name follows the pair the plan has there.
+- [0010](adr/0010-a-plain-rename-where-the-disk-has-no-other-way.md): where the disk has
+  neither RENAME_NOREPLACE nor links, and when a file is written again, a file another program
+  puts at the name between the look and the rename is written over.
 
 ## The steps
 

@@ -77,7 +77,12 @@ says.
     `ListedAs::UncheckedEntry`) passes no check. What the list knows of an edit's entries is
     asked when the edit is saved (`write_sidecars`), never a judgement made when it was read;
   - rename with `file_io::rename_never_over` (never over a file), move with `move_never_over` and
-    copy with `copy_never_over` (never `std::fs::copy`). A copy leaves its source, so it takes no
+    copy with `copy_never_over` (never `std::fs::copy`). A rename takes the one way that a
+    probe with names of Glimt's own found the disk to allow, once per device and run
+    (`rename_facts`), never the way that one call's error suggests: in one step
+    (RENAME_NOREPLACE), a link and an unlink, a plain rename of the same file to another
+    spelling on a disk that ignores case, or a plain rename after a look where the disk has no
+    other way (the limit decided in docs/adr/0010). A copy leaves its source, so it takes no
     proof of the name it copies and renames nothing that a later step counts on. A rename and a
     move return a `#[must_use] file_io::Renamed`, which is handed to its folder's sync. A rename that a later step counts on (an unlink, a
     plan removed) is first made lasting with `renamed.sync_folder_of`, which syncs its folder,

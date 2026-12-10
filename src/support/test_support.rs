@@ -286,6 +286,19 @@ impl SimulatedShare {
         self.add(Names::Everywhere, None, Answer::NoLinks);
     }
 
+    /// Makes a hard link of the name `name` fail with the error number `errno`, on a file system
+    /// that has links, as a share does that drops for a moment.
+    pub(crate) fn link_fails(&self, name: &std::path::Path, errno: i32) {
+        self.add(Names::these(&[name]), None, Answer::LinkFails(errno));
+    }
+
+    /// Makes the share's file system ignore case, as FAT and rclone with
+    /// --vfs-case-insensitive do, as far as the probe of its renames tells
+    /// (`file_io::rename_facts`).
+    pub(crate) fn folds_case(&self) {
+        self.add(Names::Everywhere, None, Answer::FoldsCase);
+    }
+
     /// Makes the unlink of every name in the share's folder, the old name of a file linked or
     /// copied at its new one, fail with the error number `errno` while the name stays, as NFS
     /// and sshfs do for a file unlinked while it is open (EBUSY).
@@ -802,6 +815,10 @@ enum Answer {
     NoRenameInOneStep,
     /// A hard link is not supported.
     NoLinks,
+    /// A hard link fails with this error number.
+    LinkFails(i32),
+    /// The file system ignores case, which only the probe of its renames asks.
+    FoldsCase,
     /// A move crosses to another file system.
     MovesCrossDevices,
     /// The sync of a folder fails with this error number.
@@ -830,6 +847,7 @@ impl Answer {
                 | (Answer::ReplaceFails(_), RawCall::Replace)
                 | (Answer::NoRenameInOneStep, RawCall::RenameInOneStep)
                 | (Answer::NoLinks, RawCall::Link)
+                | (Answer::LinkFails(_), RawCall::Link)
                 | (Answer::MovesCrossDevices, RawCall::Move)
                 | (Answer::SyncFails(_), RawCall::SyncFolder)
                 | (Answer::StallsThePick, RawCall::LookAtPicked)
@@ -1522,10 +1540,12 @@ pub(crate) fn simulated_share_before(call: RawCall, path: &std::path::Path) -> s
         | Answer::LosesAnswers(errno)
         | Answer::UnlinkFails(errno)
         | Answer::ReplaceFails(errno)
+        | Answer::LinkFails(errno)
         | Answer::SyncFails(errno) => failed(*errno),
-        Answer::ReplaceCopiesThenFails(_) | Answer::LinkAnswersExists | Answer::MountedAsNfs => {
-            Ok(())
-        }
+        Answer::ReplaceCopiesThenFails(_)
+        | Answer::LinkAnswersExists
+        | Answer::MountedAsNfs
+        | Answer::FoldsCase => Ok(()),
     }
 }
 
@@ -1594,6 +1614,26 @@ pub(crate) fn simulated_share_after(
         Answer::LosesAnswers(errno) => Err(std::io::Error::from_raw_os_error(errno)),
         _ => Err(std::io::ErrorKind::AlreadyExists.into()),
     }
+}
+
+/// Returns what the probe of renames finds on the file system that the simulated share over
+/// `path` plays (`file_io::rename_facts`): whether it renames in one step never over a file,
+/// whether it links, and whether it ignores case, from its rules, each of which counts as
+/// reached. Links are asked only without the rename in one step, as the probe asks them.
+/// Returns `None` when no share is over `path`.
+pub(crate) fn simulated_share_rename_facts(path: &std::path::Path) -> Option<(bool, bool, bool)> {
+    let mut shares = lock_even_if_poisoned(&SHARES);
+    let share = shares
+        .iter_mut()
+        .find(|share| path.starts_with(&share.dir))?;
+    let mut has = |is: fn(&Answer) -> bool| {
+        let rule = (share.rules.iter_mut()).find(|rule| rule.holds_for(path) && is(&rule.answer));
+        rule.map(|rule| rule.hits += 1).is_some()
+    };
+    let one_step = !has(|a| matches!(a, Answer::NoRenameInOneStep));
+    let links = one_step || !has(|a| matches!(a, Answer::NoLinks));
+    let folds = has(|a| matches!(a, Answer::FoldsCase));
+    Some((one_step, links, folds))
 }
 
 /// Returns the type of the mount that the simulated share over `path` gives its folder, where a

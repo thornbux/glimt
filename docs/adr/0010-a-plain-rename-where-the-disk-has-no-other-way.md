@@ -1,0 +1,27 @@
+# 10. A plain rename where the disk has no other way
+
+Status: decided by the maintainer (2026-12-10). This is a limit of the kind that
+[RELEASING.md](../RELEASING.md), *Limits that are decided, not chased*, describes: an
+audit does not report a case it covers, and a new limit or a change to this one is the
+maintainer's to decide.
+
+## The limit
+
+Glimt renames in the one way that a probe with hidden names of its own (`.glimt-probe-*`)
+found the disk to allow, once per device and run (`file_io::rename_never_over`). Where the
+disk has neither RENAME_NOREPLACE nor hard links (rclone, s3fs, MTP), and for a folder where
+only a link can be made (sshfs, NFSv3), a rename is a plain rename after a look that found
+nothing at the new name. A file that another program puts at the new name in the moment
+between that look and the rename is written over. The same holds for every disk when a file of
+the user's is written again (`file_io::replace`, `replace_name_with`): a version that another
+program saves at the name in the moment between the look that the file is still the one read
+and the rename of the new version is written over.
+
+A copy and an unlink in place of the plain rename was tried in 0.112 and taken out after two
+must findings in a row (#326): it refused renames where a link's error was taken for another
+user's file, and on a disk that ignores case its unlink of the "old" name removed the photo.
+The plain rename is one step on the server, so the file is never lost on Glimt's side.
+
+A rename to another spelling of the same name on a disk that ignores case is a plain rename of
+that one file too, never a link and an unlink. When the disk keeps the old spelling, Glimt says
+so and counts nothing as renamed.

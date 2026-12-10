@@ -4369,3 +4369,8 @@ msgstr "Dispensar"
 #, fuzzy
 msgid "Check for a new version of Glimt once a day (glimt.pario.no sees only your IP address)"
 msgstr "Verificar uma nova versão do Glimt uma vez por dia (glimt.pario.no vê apenas seu endereço IP)"
+
+#: src/files/file_io.rs
+#, fuzzy
+msgid "{name} kept its name, as the disk ignores a change of case, so it could not be renamed to {to}"
+msgstr "{name} manteve o nome, pois o disco não diferencia maiúsculas de minúsculas, então não foi possível renomeá-lo para {to}"

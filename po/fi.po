@@ -4357,3 +4357,8 @@ msgstr "Ohita"
 #, fuzzy
 msgid "Check for a new version of Glimt once a day (glimt.pario.no sees only your IP address)"
 msgstr "Tarkista kerran päivässä, onko Glimtistä uusi versio (glimt.pario.no näkee vain IP-osoitteesi)"
+
+#: src/files/file_io.rs
+#, fuzzy
+msgid "{name} kept its name, as the disk ignores a change of case, so it could not be renamed to {to}"
+msgstr "{name} säilytti nimensä, koska levy ei erota isoja ja pieniä kirjaimia, joten sitä ei voitu nimetä uudelleen nimellä {to}"

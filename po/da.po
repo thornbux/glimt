@@ -4357,3 +4357,8 @@ msgstr "Afvis"
 #, fuzzy
 msgid "Check for a new version of Glimt once a day (glimt.pario.no sees only your IP address)"
 msgstr "Søg efter en ny version af Glimt én gang om dagen (glimt.pario.no ser kun din IP-adresse)"
+
+#: src/files/file_io.rs
+#, fuzzy
+msgid "{name} kept its name, as the disk ignores a change of case, so it could not be renamed to {to}"
+msgstr "{name} beholdt sit navn, da disken ser bort fra store og små bogstaver, så det kunne ikke omdøbes til {to}"

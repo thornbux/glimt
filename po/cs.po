@@ -4381,3 +4381,8 @@ msgstr "Zavřít"
 #, fuzzy
 msgid "Check for a new version of Glimt once a day (glimt.pario.no sees only your IP address)"
 msgstr "Jednou denně kontrolovat novou verzi Glimtu (glimt.pario.no vidí jen vaši IP adresu)"
+
+#: src/files/file_io.rs
+#, fuzzy
+msgid "{name} kept its name, as the disk ignores a change of case, so it could not be renamed to {to}"
+msgstr "{name} si ponechal svůj název, protože disk nerozlišuje velká a malá písmena, takže jej nebylo možné přejmenovat na {to}"

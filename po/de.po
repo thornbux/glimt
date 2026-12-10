@@ -4357,3 +4357,8 @@ msgstr "Ausblenden"
 #, fuzzy
 msgid "Check for a new version of Glimt once a day (glimt.pario.no sees only your IP address)"
 msgstr "Einmal am Tag nach einer neuen Version von Glimt suchen (glimt.pario.no sieht nur Ihre IP-Adresse)"
+
+#: src/files/file_io.rs
+#, fuzzy
+msgid "{name} kept its name, as the disk ignores a change of case, so it could not be renamed to {to}"
+msgstr "{name} hat seinen Namen behalten, da der Datenträger Groß- und Kleinschreibung nicht unterscheidet, daher konnte es nicht in {to} umbenannt werden"
