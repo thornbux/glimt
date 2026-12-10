@@ -767,7 +767,7 @@ odd_mount_steps() {
     odd_mount_check "Rename Many with a case change and a swap: each photo and sidecar whole under its new name" \
         "$got" "img_1.JPG img_1.JPG.xmp img_2.JPG img_2.JPG.xmp img_3.JPG img_3.JPG.xmp told: no $want"
     odd_mount_check "no hidden name left" \
-        "$(ls -A $b $b/many $b/sub | grep '^\.glimt' | grep -vxF .glimt-probe-notes.txt | tr '\n' ' ')" ""
+        "$(ls -A $b $b/many $b/sub | grep '^\.glimt' | grep -vxF .glimt-probe-notes.txt | tr '\n' ' ')none" "none"
 }
 
 cd /tmp
