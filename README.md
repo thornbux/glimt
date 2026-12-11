@@ -140,7 +140,7 @@ install -Dm644 docs/glimt.1 ~/.local/share/man/man1/glimt.1
 | Move to trash, network shares, Open With | `gio` (glib) and GVfs; in the Flatpak the desktop portals | `xdg-open` for Open With; Glimt moves files to the trash itself (`.Trash/UID` or `.Trash-UID` on another disk), but not on a network share |
 | Import Lightroom Catalog | `sqlite3`, 3.37 or newer | none |
 | HEIC, AVIF, video previews | `ffmpeg` and `ffprobe` (8.0 or newer for HEIC) | none |
-| Full detail when zoomed into a JPEG too large for one texture or decode (a side longer than the graphics' largest texture, often 16384 pixels, or over about 180 megapixels) | `djpeg` (libjpeg-turbo-progs) | the JPEG decoded whole at 1/2, 1/4 or 1/8 of its size |
+| Full detail when zoomed into a JPEG too large for one texture or decode (a side longer than the graphics' largest texture, often 16384 pixels, or over about 180 megapixels) | `djpeg` (libjpeg-turbo-progs) | the JPEG decoded whole, at the largest texture or at 1/2, 1/4 or 1/8 of its size |
 | Printing | `lp` (CUPS); in the Flatpak the print portal | Save as PDF |
 | No screen saver in full screen | `gnome-session-inhibit` or `systemd-inhibit`; in the Flatpak the inhibit portal | none |
 | An added format | the program its `Exec` line names | none |

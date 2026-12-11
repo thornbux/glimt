@@ -12,20 +12,25 @@ and versions follow [Semantic Versioning](https://semver.org/).
   (libjpeg-turbo-progs, now recommended by the .deb and .rpm) at the zoom shown and drawn over
   the image, and again when the view leaves it. Before, the view kept the image at the window's
   size, a blur at any zoom, without a word. Without djpeg, when djpeg fails, and for a JPEG
-  turned by EXIF, the JPEG is decoded whole at the largest of 1/2, 1/4 and 1/8 that fits (one
-  whose file is too small for the pixels its header claims still is not), and "Not shown at
-  full resolution" tells the size shown or why. A progressive JPEG too large for one decode
+  turned by EXIF while Auto-rotate is on, the JPEG is decoded whole: at the largest texture when
+  it fits one decode, else at the largest of 1/2, 1/4 and 1/8 that fits (one whose file is too
+  small for the pixels its header claims still is not), and "Not shown at full resolution"
+  tells the size shown or why. djpeg may use no more memory than the part it gives, so a
+  baseline JPEG stored in separate scans for each colour, which djpeg would hold whole, is
+  always decoded whole this way. A progressive JPEG too large for one decode
   stays at the window's size, and is told the same way, as is any other image whose full
   resolution fails or comes smaller than the image.
-- With Include Subfolders on, a folder of the tree that cannot be read is left out and told
-  once, and is no longer watched by its time, nor is one of several folders shown together
-  that cannot be read. A change in it is seen through its parent (a rename or a removal) or with
-  F5. A subfolder that a change had read again, and that can no longer be read, keeps its images
-  in the list and is told once; the rest of the tree is not read again. A folder opened that
-  cannot be read is told and no longer watched either: F5, or opening it again, lists it once it
-  can be read. Before, on a cifs share, where a folder without access answers a new time at each
-  look, the tree was read again from the start over and over, and might never finish, and a
-  folder opened that could not be read was told again every few seconds (#382).
+- A folder of the tree that cannot be read (Include Subfolders on), or one of several folders
+  shown together that cannot be read (also with Include Subfolders off), is left out, told once,
+  and its images stay in the list; it is no longer watched, and is listed again only by F5 or by
+  opening the folder again. A subfolder that a change had read again, and that can no longer be
+  read, keeps its images in the list and is told once, and is no longer watched either; the rest
+  of the tree is not read again. One that is gone by then (renamed or removed) has the tree read
+  again, without a notice. A folder opened that cannot be read, also when its share drops for a
+  moment, is told and no longer watched: F5, or opening it again, lists it once it can be read.
+  Before, on a cifs share, where a folder without access answers a new time at each look, the
+  tree was read again from the start over and over, and might never finish, and a folder opened
+  that could not be read was told again every few seconds (#382).
 
 ## [0.119.0] - 2026-12-11
 
