@@ -3519,3 +3519,7 @@ msgstr ""
 #: src/files/file_io.rs
 msgid "{old} could not be renamed to {new} ({e}) and is at the hidden name {hidden}, which the next start puts right"
 msgstr ""
+
+#: src/viewer/view.rs
+msgid "Not shown at full resolution: {cause}"
+msgstr ""

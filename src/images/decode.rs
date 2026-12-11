@@ -1630,17 +1630,11 @@ pub fn scaled(
         (w, h)
     };
     let scale = (max[0] as f64 / uw).min(max[1] as f64 / uh);
-    if scale > 0.5 {
-        return None;
-    }
+    let size = [info.width, info.height].map(u32::from);
+    let d = jpeg_fraction(size, bytes, scale, data.len() as u64)?;
     // jpeg-decoder takes the smallest of 1/8, 1/4, 1/2 and 1/1 at least this large.
-    let (want_w, want_h) = ((w * scale).ceil() as u16, (h * scale).ceil() as u16);
-    let (sw, sh) = dec.scale(want_w, want_h).ok()?;
-    // A baseline JPEG is decoded at the scaled size, into a plane for each channel and then the
-    // pixels, so twice the pixels' bytes. 40000×40000 shown at 1/2 would take 2.4 GB.
-    if !fits_decode_limit(sw.into(), sh.into(), 2 * bytes) {
-        return None;
-    }
+    let side = |s: u16| u32::from(s).div_ceil(d) as u16;
+    let (sw, sh) = dec.scale(side(info.width), side(info.height)).ok()?;
     // A progressive JPEG's coefficients at full size are held beside the scaled planes.
     let full = u64::from(info.width) * u64::from(info.height) * 2 * bytes;
     let scaled_planes = u64::from(sw) * u64::from(sh) * 2 * bytes;
@@ -1658,6 +1652,48 @@ pub fn scaled(
         exif::is_adobe_rgb(exif).then(|| ADOBE_RGB.clone())
     });
     Some((img, icc, [uw as usize, uh as usize]))
+}
+
+/// The fraction (1/2, 1/4 or 1/8, given as 2, 4 or 8) at which `scaled` decodes a baseline JPEG
+/// of `size` with `bytes` a pixel for `scale`, from a file of `file_bytes`. It is the smallest
+/// fraction at least `scale`, or when that does not fit the decode limit, the largest one that
+/// does, for a file that holds the pixels it claims (`holds_its_pixels`). A baseline JPEG is
+/// decoded into a plane for each channel and then the pixels, so twice the pixels' bytes.
+/// Returns `None` when no fraction fits, and when it is shown larger than half its size and
+/// fits whole, as image's decoder then decodes it. Before, a JPEG of 44100×13201 zoomed in failed
+/// at 1/2 (873 MB) and stayed at the window's size.
+fn jpeg_fraction(size: [u32; 2], bytes: u64, scale: f64, file_bytes: u64) -> Option<u32> {
+    let [w, h] = size;
+    if scale > 0.5 && fits_decode_limit(w, h, bytes) {
+        return None;
+    }
+    let fits_at = |d: u32| fits_decode_limit(w.div_ceil(d), h.div_ceil(d), 2 * bytes);
+    let sharp_enough = [8, 4, 2].into_iter().find(|&d| scale <= 1.0 / f64::from(d));
+    if let Some(d) = sharp_enough.filter(|&d| fits_at(d)) {
+        return Some(d);
+    }
+    // A header of a few bytes could otherwise claim 40000×40000 and be decoded at 1/8, as a
+    // 150 MB image of nothing.
+    if !holds_its_pixels(size, file_bytes) {
+        return None;
+    }
+    [2, 4, 8]
+        .into_iter()
+        .filter(|&d| d >= sharp_enough.unwrap_or(2))
+        .find(|&d| fits_at(d))
+}
+
+/// Returns whether a baseline JPEG of `size` in `file_bytes` can hold the pixels its header
+/// claims. Each 8×8 block of each channel takes at least two bits of Huffman codes, one for its
+/// DC difference and one for its end of block, even with tables made for the image, so a file
+/// holds at least a quarter of a byte for each block of its luma alone. The floor is a sixteenth
+/// of a byte, four times below that. A JPEG of one colour from image's encoder takes 1.8 bytes
+/// for each block of its luma, a header that claims 40000×40000 in a few hundred bytes is far
+/// below the floor (1.6 MB), and the scan of 44100×13201 in 59 MB of #369 is a hundred times
+/// above it.
+fn holds_its_pixels(size: [u32; 2], file_bytes: u64) -> bool {
+    let blocks = size.map(|side| u64::from(side.div_ceil(8)));
+    file_bytes >= blocks[0] * blocks[1] / 16
 }
 
 /// Makes `mb` megabytes the most an animation's decoded frames may take, from the setting
@@ -3234,6 +3270,41 @@ mod tests {
         let most = super::MAX_ANIMATION_CANVAS_BYTES / canvas;
         assert_eq!(frames.len() as u64, most);
         assert_eq!(given as u64, most);
+    }
+
+    /// A JPEG too large for the fraction its zoom asks for (#369) is decoded at a smaller one that
+    /// fits, not left at the window's size, but only when the file holds the pixels it claims.
+    #[test]
+    fn a_huge_jpeg_steps_down_to_a_fraction_that_fits() {
+        use super::jpeg_fraction;
+        let (huge, file) = ([44100, 13201], 59 << 20);
+        assert_eq!(jpeg_fraction(huge, 3, 16384.0 / 44100.0, file), Some(4));
+        assert_eq!(jpeg_fraction(huge, 3, 1.0, file), Some(4));
+        assert_eq!(jpeg_fraction([4000, 3000], 3, 0.3, 0), Some(2));
+        assert_eq!(jpeg_fraction([4000, 3000], 3, 0.1, 0), Some(8));
+        assert_eq!(jpeg_fraction([4000, 3000], 3, 0.8, 0), None);
+        // A header of 16×16 that claims 40000×40000 is not stepped down.
+        assert_eq!(jpeg_fraction([40000, 40000], 3, 0.4, 700), None);
+    }
+
+    /// The floor of `holds_its_pixels` stays far below what a JPEG of one colour takes, the
+    /// least a JPEG can take, so that no real large JPEG is refused the step down.
+    #[test]
+    fn a_solid_jpeg_holds_its_pixels_by_a_wide_margin() {
+        for grey in [0, 255] {
+            let mut jpeg = Vec::new();
+            image::RgbImage::from_pixel(2048, 2048, image::Rgb([grey; 3]))
+                .write_to(
+                    &mut std::io::Cursor::new(&mut jpeg),
+                    image::ImageFormat::Jpeg,
+                )
+                .unwrap();
+            let bytes = jpeg.len() as u64;
+            assert!(
+                super::holds_its_pixels([2048, 2048], bytes / 16),
+                "{bytes} bytes"
+            );
+        }
     }
 
     /// A JPEG far larger than the window is decoded scaled, turned upright by its EXIF, with

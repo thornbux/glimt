@@ -4367,3 +4367,8 @@ msgstr "{e}; de kopie staat mogelijk nog op {name}"
 #, fuzzy
 msgid "{old} could not be renamed to {new} ({e}) and is at the hidden name {hidden}, which the next start puts right"
 msgstr "{old} kon niet worden hernoemd naar {new} ({e}) en staat onder de verborgen naam {hidden}, die de volgende start rechtzet"
+
+#: src/viewer/view.rs
+#, fuzzy
+msgid "Not shown at full resolution: {cause}"
+msgstr "Niet op volledige resolutie getoond: {cause}"

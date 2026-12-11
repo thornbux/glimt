@@ -798,6 +798,14 @@ impl crate::App {
         }
     }
 
+    /// Tells the user that the shown image is not shown at full resolution, and `cause`: the
+    /// size it is shown at, or why its full resolution could not be decoded. It is told once
+    /// for each decode at full resolution, which is asked for once while the image is shown.
+    fn tell_not_full_resolution(&mut self, cause: ShownText) {
+        self.notice
+            .give(crate::tf!("Not shown at full resolution: {cause}", cause));
+    }
+
     /// Drops textures outside the preload window, and the full-resolution versions of images
     /// other than the shown one, and asks for the missing ones.
     pub(crate) fn refill_preload(&mut self) {
@@ -947,6 +955,10 @@ impl crate::App {
                     if anim.len() == 1 {
                         anim.clear();
                     }
+                    let [w, h] = tex.resolution();
+                    if full && idx == self.list.shown() && (w < orig[0] || h < orig[1]) {
+                        self.tell_not_full_resolution(crate::untranslated!("{w}×{h}", w, h));
+                    }
                     self.list.keep_loaded_image(
                         idx,
                         LoadedImage {
@@ -980,7 +992,12 @@ impl crate::App {
                         eprintln!("first image: {} ms", t.elapsed().as_millis());
                     }
                 }
-                Some(Err(e)) if wanted && full => self.list.full_resolution_failed(idx, e),
+                Some(Err(e)) if wanted && full => {
+                    if idx == self.list.shown() {
+                        self.tell_not_full_resolution(e.clone());
+                    }
+                    self.list.full_resolution_failed(idx, e);
+                }
                 Some(Err(e)) if wanted => self.list.decode_failed(idx, e),
                 // A worker skipped the image, because it was not among the images kept when the
                 // worker took the job. The user went away from it and came back before the job

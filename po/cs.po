@@ -4391,3 +4391,8 @@ msgstr "{e}; kopie možná zůstala v {name}"
 #, fuzzy
 msgid "{old} could not be renamed to {new} ({e}) and is at the hidden name {hidden}, which the next start puts right"
 msgstr "{old} nešlo přejmenovat na {new} ({e}) a je pod skrytým názvem {hidden}, který příští spuštění napraví"
+
+#: src/viewer/view.rs
+#, fuzzy
+msgid "Not shown at full resolution: {cause}"
+msgstr "Nezobrazeno v plném rozlišení: {cause}"

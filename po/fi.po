@@ -4367,3 +4367,8 @@ msgstr "{e}; kopio voi olla jäänyt nimelle {name}"
 #, fuzzy
 msgid "{old} could not be renamed to {new} ({e}) and is at the hidden name {hidden}, which the next start puts right"
 msgstr "Kohdetta {old} ei voitu nimetä uudelleen nimelle {new} ({e}), ja se on piilotetulla nimellä {hidden}, jonka seuraava käynnistys korjaa"
+
+#: src/viewer/view.rs
+#, fuzzy
+msgid "Not shown at full resolution: {cause}"
+msgstr "Ei näytetä täydellä tarkkuudella: {cause}"

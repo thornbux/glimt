@@ -4367,3 +4367,8 @@ msgstr "{e} ; la copie est peut-être restée à {name}"
 #, fuzzy
 msgid "{old} could not be renamed to {new} ({e}) and is at the hidden name {hidden}, which the next start puts right"
 msgstr "{old} n'a pas pu être renommé en {new} ({e}) et se trouve sous le nom caché {hidden}, que le prochain démarrage corrige"
+
+#: src/viewer/view.rs
+#, fuzzy
+msgid "Not shown at full resolution: {cause}"
+msgstr "Non affichée en pleine résolution : {cause}"

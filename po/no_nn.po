@@ -4379,3 +4379,8 @@ msgstr "{e}; kopien kan vere att på {name}"
 #, fuzzy
 msgid "{old} could not be renamed to {new} ({e}) and is at the hidden name {hidden}, which the next start puts right"
 msgstr "{old} kunne ikkje få namnet {new} ({e}) og ligg under det skjulte namnet {hidden}, som neste oppstart rettar opp"
+
+#: src/viewer/view.rs
+#, fuzzy
+msgid "Not shown at full resolution: {cause}"
+msgstr "Ikkje vist i full oppløysing: {cause}"

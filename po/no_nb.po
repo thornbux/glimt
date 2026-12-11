@@ -3509,3 +3509,7 @@ msgstr "{e}; kopien kan være igjen på {name}"
 #: src/files/file_io.rs
 msgid "{old} could not be renamed to {new} ({e}) and is at the hidden name {hidden}, which the next start puts right"
 msgstr "{old} kunne ikke gis navnet {new} ({e}) og ligger under det skjulte navnet {hidden}, som neste oppstart retter opp"
+
+#: src/viewer/view.rs
+msgid "Not shown at full resolution: {cause}"
+msgstr "Ikke vist i full oppløsning: {cause}"
