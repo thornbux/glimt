@@ -5,6 +5,19 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed
+
+- A JPEG too large for one texture or one decode, such as a scan of 44100×13201 (#369), shows
+  full detail when zoomed in: the part on screen, with a margin, is decoded by djpeg
+  (libjpeg-turbo-progs, now recommended by the .deb and .rpm) at the zoom shown and drawn over
+  the image, and again when the view leaves it. Before, the view kept the image at the window's
+  size, a blur at any zoom, without a word. Without djpeg, when djpeg fails, and for a JPEG
+  turned by EXIF, the JPEG is decoded whole at the largest of 1/2, 1/4 and 1/8 that fits (one
+  whose file is too small for the pixels its header claims still is not), and "Not shown at
+  full resolution" tells the size shown or why. A progressive JPEG too large for one decode
+  stays at the window's size, and is told the same way, as is any other image whose full
+  resolution fails or comes smaller than the image.
+
 ## [0.119.0] - 2026-12-11
 
 ### Fixed
