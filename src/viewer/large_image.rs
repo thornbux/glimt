@@ -17,8 +17,9 @@ pub(crate) struct ZoomedPart {
     /// The request on its way, by its number, and the part it asks for. Only one is on its way
     /// at a time, so panning never queues several runs of djpeg.
     pub(crate) asked: Option<(u64, ImagePart)>,
-    /// The part decoded: its texture, what it covers in image pixels, and its eighths.
-    pub(crate) decoded: Option<(egui::TextureHandle, egui::Rect, u32)>,
+    /// The part decoded: its texture, what it covers in image pixels, and the part asked for,
+    /// which `decode::jpeg_part` covers whole.
+    pub(crate) decoded: Option<(egui::TextureHandle, egui::Rect, ImagePart)>,
 }
 
 impl ZoomedPart {
@@ -34,9 +35,7 @@ impl ZoomedPart {
 
     /// Returns whether the part decoded serves a view that shows `seen` at `eighths`.
     pub(crate) fn serves(&self, seen: egui::Rect, eighths: u32) -> bool {
-        self.decoded
-            .as_ref()
-            .is_some_and(|(_, covers, e)| *e == eighths && covers.contains_rect(seen))
+        (self.decoded.as_ref()).is_some_and(|(_, _, asked)| holds(asked, seen, eighths))
     }
 }
 
@@ -98,6 +97,17 @@ pub(crate) fn part_around(
         rect: [x, y, w, h],
         eighths,
     }
+}
+
+/// Returns whether the part `asked` serves a view that shows `seen` at `eighths`. It compares
+/// whole pixels, which f32 holds exactly, so a view that reaches the image's far edge, where
+/// `seen` ends at the image's side, is held by a part that ends there too. Before, what djpeg
+/// covered was compared, rounded in f32 to just short of the side, and the part was asked for
+/// again at every frame for as long as the view stayed at the edge.
+pub(crate) fn holds(asked: &ImagePart, seen: egui::Rect, eighths: u32) -> bool {
+    let [x, y, w, h] = asked.rect.map(|v| v as f32);
+    let part = egui::Rect::from_min_size(egui::pos2(x, y), egui::vec2(w, h));
+    asked.eighths == eighths && part.contains_rect(seen)
 }
 
 /// Where the part `covers` (in image pixels) of an image of `size` drawn in `rect` (its place

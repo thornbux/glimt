@@ -1745,19 +1745,12 @@ pub fn jpeg_part(
     });
     drop(head);
     let size = [u32::from(info.width), u32::from(info.height)];
-    let e = part.eighths.clamp(1, 8);
-    // djpeg crops the image scaled to e/8, whose sides it rounds up.
-    let scaled = size.map(|side| (side * e).div_ceil(8));
-    let [x, y, w, h] = part.rect;
-    let (sx, sy) = (x * e / 8, y * e / 8);
-    if sx >= scaled[0] || sy >= scaled[1] {
+    let Some((scaled, [sx, sy, sw, sh])) = part_crop(size, part) else {
         return Err(refused("the part is outside the image"));
-    }
-    let sw = (w * e).div_ceil(8).clamp(1, scaled[0] - sx);
-    let sh = (h * e).div_ceil(8).clamp(1, scaled[1] - sy);
+    };
     let args = [
         "-scale".to_string(),
-        format!("{e}/8"),
+        format!("{}/8", part.eighths.clamp(1, 8)),
         "-crop".to_string(),
         format!("{sw}x{sh}+{sx}+{sy}"),
     ];
@@ -1765,16 +1758,47 @@ pub fn jpeg_part(
     let most = u64::from(sw + 32) * u64::from(sh) * 3 + 64;
     let img = crate::files::external::djpeg_part(path, &args, most)?;
     let widened = img.width().saturating_sub(sw).min(sx);
-    if img.height() != sh || img.width() > sw + 32 {
+    if img.height() != sh || img.width() < sw || img.width() > sw + 32 {
         return Err(refused("djpeg gave another part than asked for"));
     }
-    let k = [0, 1].map(|i| size[i] as f32 / scaled[i] as f32);
-    let covers = egui::Rect::from_min_size(
-        egui::pos2((sx - widened) as f32 * k[0], sy as f32 * k[1]),
-        egui::vec2(img.width() as f32 * k[0], sh as f32 * k[1]),
-    );
+    let covers = part_covers(size, scaled, [sx - widened, sy, img.width(), sh]);
     let img = color_image(to_display(img, icc.as_deref()));
     Ok((img, [size[0] as usize, size[1] as usize], covers))
+}
+
+/// The crop that djpeg is asked for to decode `part` of a JPEG of `size`, in the pixels of the
+/// image scaled to the part's eighths, as x, y, width and height, with the scaled image's size.
+/// djpeg rounds the scaled sides up, and the view draws the scaled image over the whole image,
+/// so a scaled pixel is `size / scaled` image pixels. The crop is rounded outward in that
+/// measure, in integers, so that it covers the whole part also at the image's far edges, whose
+/// sides need not be multiples of 8. Returns `None` when the part starts outside the image.
+fn part_crop(size: [u32; 2], part: ImagePart) -> Option<([u32; 2], [u32; 4])> {
+    let e = part.eighths.clamp(1, 8);
+    let scaled = size.map(|side| (side * e).div_ceil(8));
+    let [x, y, w, h] = part.rect.map(u64::from);
+    let side = |i: usize, start: u64, length: u64| {
+        let (scaled, side) = (u64::from(scaled[i]), u64::from(size[i]));
+        let first = start * scaled / side;
+        let end = ((start + length) * scaled).div_ceil(side).min(scaled);
+        (first < scaled).then(|| (first as u32, (end.max(first + 1) - first) as u32))
+    };
+    let ((sx, sw), (sy, sh)) = (side(0, x, w)?, side(1, y, h)?);
+    Some((scaled, [sx, sy, sw, sh]))
+}
+
+/// What the pixels `[x, y, width, height]` of an image of `size` scaled to `scaled` cover, in
+/// the image's pixels. It is worked out in f64, where a crop that reaches the scaled image's
+/// end gives the image's side exactly, and rounding to f32 never takes a side below a whole pixel
+/// it reaches.
+fn part_covers(size: [u32; 2], scaled: [u32; 2], [x, y, w, h]: [u32; 4]) -> egui::Rect {
+    let at = |i: usize, v: u32| {
+        let v = v.min(scaled[i]);
+        (f64::from(v) * f64::from(size[i]) / f64::from(scaled[i])) as f32
+    };
+    egui::Rect::from_min_max(
+        egui::pos2(at(0, x), at(1, y)),
+        egui::pos2(at(0, x + w), at(1, y + h)),
+    )
 }
 
 /// Makes `mb` megabytes the most an animation's decoded frames may take, from the setting
@@ -3385,6 +3409,47 @@ mod tests {
                 super::holds_its_pixels([2048, 2048], bytes / 16),
                 "{bytes} bytes"
             );
+        }
+    }
+
+    /// Risk: at the far edge of an image whose sides are not multiples of 8 (#369's 44100×13201),
+    /// the part decoded falls short of the view, which asks for it again at every frame.
+    #[test]
+    fn a_part_at_the_far_edge_covers_the_view() {
+        use crate::viewer::large_image::{holds, part_around};
+        use eframe::egui;
+        let size = [44100, 13201];
+        let view = |x: f32, y: f32, w: f32, h: f32| {
+            let seen = egui::Rect::from_min_size(egui::pos2(x, y), egui::vec2(w, h));
+            seen.intersect(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(44100.0, 13201.0),
+            ))
+        };
+        for eighths in 1..=8 {
+            for (w, h) in [
+                (600.0, 400.0),
+                (1000.0, 800.0),
+                (2200.0, 1300.0),
+                (1.5, 1.5),
+            ] {
+                for seen in [
+                    view(44100.0 - w, 13201.0 - h, w, h),
+                    view(44100.0 - w, 6000.0, w, h),
+                    view(20000.0, 13201.0 - h, w, h),
+                    view(0.0, 0.0, w, h),
+                    view(20000.3, 6000.7, w, h),
+                ] {
+                    let part = part_around(seen, [44100, 13201], eighths, 16384);
+                    assert!(holds(&part, seen, eighths), "{seen:?} {part:?}");
+                    let (scaled, [x, y, w, h]) = super::part_crop(size, part).unwrap();
+                    assert!(x + w <= scaled[0] && y + h <= scaled[1], "{part:?}");
+                    let covers = super::part_covers(size, scaled, [x, y, w, h]);
+                    let [ax, ay, aw, ah] = part.rect.map(|v| v as f32);
+                    let wanted = egui::Rect::from_min_size(egui::pos2(ax, ay), egui::vec2(aw, ah));
+                    assert!(covers.contains_rect(wanted), "{covers:?} {part:?}");
+                }
+            }
         }
     }
 

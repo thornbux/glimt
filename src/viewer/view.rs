@@ -849,7 +849,7 @@ impl crate::App {
             (Some(Ok((frames, ..))), Some(covers)) => {
                 let image = frames.into_iter().next()?.0;
                 let texture = ctx.load_texture("zoomed part", image, egui::TextureOptions::LINEAR);
-                part.decoded = Some((texture, covers, asked.eighths));
+                part.decoded = Some((texture, covers, asked));
             }
             // The image is decoded whole at a fraction of its size instead (`follow_part`).
             (Some(Err(why)), _) => {
