@@ -2413,8 +2413,14 @@ impl crate::App {
     /// longer watched. Before, the whole tree was read again, and the subfolder stayed watched,
     /// so on cifs, where a folder without access answers a new time at each look, the tree was
     /// read from the start for ever (#382). A removal or rename of the subfolder changes its
-    /// parent, which is still watched.
+    /// parent, which is still watched. A subfolder that is gone (renamed or removed after the
+    /// watcher looked) has the tree read again instead, which no longer finds it, with no
+    /// notice, as before #382.
     fn subfolder_listing_failed(&mut self, ctx: &egui::Context, unread: Unread) {
+        if unread.1.kind() == std::io::ErrorKind::NotFound {
+            self.folder.listing_from = PathBuf::new();
+            return self.folder.relist_later();
+        }
         let (_, watched) = self.folders_with_subfolder_read_again(Vec::new());
         self.folder.listing_from = PathBuf::new();
         self.watch_folders_read(ctx, watched, false);
@@ -3823,7 +3829,7 @@ mod tests {
 
     /// Risk: a subfolder that cannot be read again has the whole tree read again, and stays
     /// watched, so on cifs, whose locked folder answers a new time at each look, the tree is
-    /// read from the start for ever (#382).
+    /// read from the start for ever (#382), or one that is gone is told as an error.
     #[test]
     fn a_subfolder_that_cannot_be_read_again_keeps_the_tree_as_listed() {
         let dir =
@@ -3848,6 +3854,40 @@ mod tests {
                 .iter()
                 .any(|(p, _)| p == &dir.join("sub"))
         );
+        // The watcher saw sub change, but sub was renamed before its listing, which finds it
+        // gone: the tree is read again, with no notice, and the gone name is no longer watched.
+        std::fs::rename(dir.join("sub"), dir.join("sub2")).unwrap();
+        app.folder.listing_from = "sub".into();
+        let (tx, rx) = std::sync::mpsc::channel();
+        app.folder.hold_listing(rx);
+        let gone = (dir.join("sub"), std::io::ErrorKind::NotFound.into());
+        tx.send(super::Listed {
+            dirs: Vec::new(),
+            files: Err(gone),
+            left_out: Vec::new(),
+            read: Vec::new(),
+            read_in: std::time::Duration::ZERO,
+        })
+        .unwrap();
+        app.receive_listing(&ctx, std::time::Duration::ZERO);
+        assert!(
+            app.folder.wants_relist(),
+            "the gone subfolder is not read again"
+        );
+        assert_eq!(app.notice.text(), None);
+        app.start_listing(&ctx);
+        assert!(run_background_until(&mut app, &ctx, |a| !a
+            .folder
+            .is_listing()));
+        assert_eq!(app.list.files(), ["a.png", "sub2/b.png"]);
+        let watched: Vec<_> = app.folder.watched.iter().map(|(p, _)| p.clone()).collect();
+        assert!(!watched.contains(&dir.join("sub")) && watched.contains(&dir.join("sub2")));
+        std::fs::rename(dir.join("sub2"), dir.join("sub")).unwrap();
+        app.start_listing(&ctx);
+        assert!(run_background_until(&mut app, &ctx, |a| !a
+            .folder
+            .is_listing()));
+        assert_eq!(app.list.files(), ["a.png", "sub/b.png"]);
         let (whole_listings, listed_as) =
             (app.folder.whole_listings(), app.folder.listed_as.clone());
         // The watcher saw sub change, and its listing fails.
