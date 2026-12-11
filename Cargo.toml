@@ -119,7 +119,7 @@ its thumbnails with the file manager."""
 # a bare Ubuntu 20.04 and starts it.
 depends = "libc6 (>= 2.28), libegl1, libgl1, libxkbcommon0, libxkbcommon-x11-0, libx11-6, libx11-xcb1, libxcursor1, libxrandr2, libxi6, libwayland-client0, libwayland-cursor0, libwayland-egl1"
 license-file = ["LICENSE", "0"]
-recommends = "ffmpeg, zenity, libglib2.0-bin, sqlite3"
+recommends = "ffmpeg, zenity, libglib2.0-bin, sqlite3, libjpeg-turbo-progs"
 assets = [
     ["target/release/glimt", "usr/bin/", "755"],
     ["assets/glimt.desktop", "usr/share/applications/", "644"],
@@ -173,3 +173,5 @@ assets = [
 zenity = "*"
 # For Import Lightroom Catalog; Fedora's package is sqlite.
 "/usr/bin/sqlite3" = "*"
+# For the full detail of a JPEG too large for one texture; Fedora's package is libjpeg-turbo-utils.
+"/usr/bin/djpeg" = "*"

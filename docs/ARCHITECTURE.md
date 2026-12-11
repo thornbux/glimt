@@ -31,6 +31,7 @@ holds only its `mod` lines, and a new module goes into the folder of what it doe
 | `src/viewer/slideshow.rs` | The slideshow |
 | `src/viewer/view.rs` | The image area: decoding, zoom, panes (`LAYOUTS`), Compare, painting, the notice (`Notice`) |
 | `src/viewer/crop.rs` | Edit → Crop |
+| `src/viewer/large_image.rs` | A JPEG too large for one texture or decode: the part on screen, decoded by djpeg at the zoom shown |
 | `src/viewer/save_as.rs` | File → Save As, and `App::shown_copy`, the copy of the image as shown |
 | `src/viewer/pan.rs` | Pan view: the list by day, the timeline and the calendar |
 | `src/ui.rs` | **The ui/ folder:** the window around the image |

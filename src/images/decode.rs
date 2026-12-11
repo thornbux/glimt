@@ -109,6 +109,14 @@ thread_local! {
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct PageNumber(pub usize);
 
+/// A part of an image to decode (`jpeg_part`): its rectangle in the image's pixels, as x, y,
+/// width and height, and the eighths of its size it is decoded at.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ImagePart {
+    pub rect: [u32; 4],
+    pub eighths: u32,
+}
+
 pub struct Decoded {
     /// The file the job was for. It rejects results from a folder that has since been replaced.
     pub path: PathBuf,
@@ -121,6 +129,9 @@ pub struct Decoded {
     pub request_number: u64,
     /// `None` = skipped because the user has already moved past it.
     pub result: Option<Result<DecodedImage, ShownText>>,
+    /// For a job of a part of the image (`jpeg_part`), the part its pixels cover, in the
+    /// image's pixels.
+    pub part: Option<egui::Rect>,
     /// The fingerprint of the file, taken before it was read, so the window can tell whether
     /// the file under its name is still the one decoded.
     pub read: Option<crate::files::file_io::FileFingerprint>,
@@ -1694,6 +1705,76 @@ fn jpeg_fraction(size: [u32; 2], bytes: u64, scale: f64, file_bytes: u64) -> Opt
 fn holds_its_pixels(size: [u32; 2], file_bytes: u64) -> bool {
     let blocks = size.map(|side| u64::from(side.div_ceil(8)));
     file_bytes >= blocks[0] * blocks[1] / 16
+}
+
+/// The part `part` of the JPEG `path`, decoded by djpeg at `part.eighths` eighths of its size, in
+/// the display's colours, with the image's size. Returns, last, the part of the image its pixels
+/// cover, in image pixels, as djpeg widens a part on the left to its blocks. Only a baseline JPEG
+/// in RGB or grey, and one that EXIF does not turn when `rotate`, is decoded in parts. djpeg
+/// keeps a progressive JPEG's coefficients whole (3.5 GB for 44100×13201), and it crops the
+/// image as stored, not as turned.
+pub fn jpeg_part(
+    path: &Path,
+    part: ImagePart,
+    rotate: bool,
+) -> Result<(egui::ColorImage, [usize; 2], egui::Rect), DecodeError> {
+    use jpeg_decoder::{CodingProcess, PixelFormat};
+    let _job = start_decode_job();
+    let refused = |cause: &'static str| {
+        DecodeError::new(DecodeFailure::OfTheFile, ShownText::untranslated(cause))
+    };
+    // The header, after the EXIF and the colour profile, is in the first megabyte.
+    let head = DecodeInput::read_head(path, 1 << 20)?;
+    let mut dec = jpeg_decoder::Decoder::new(std::io::Cursor::new(&head[..]));
+    let info = (dec.read_info().ok())
+        .and_then(|()| dec.info())
+        .ok_or_else(|| refused("no JPEG header in its first megabyte"))?;
+    let baseline = info.coding_process == CodingProcess::DctSequential
+        && matches!(info.pixel_format, PixelFormat::RGB24 | PixelFormat::L8);
+    if !baseline {
+        return Err(refused("not a baseline JPEG in RGB or grey"));
+    }
+    let turned = (dec.exif_data().and_then(exif::orientation))
+        .is_some_and(|o| o != Orientation::NoTransforms);
+    if rotate && turned {
+        return Err(refused("turned by its EXIF"));
+    }
+    let icc = dec.icc_profile().or_else(|| {
+        let exif = dec.exif_data()?;
+        exif::is_adobe_rgb(exif).then(|| ADOBE_RGB.clone())
+    });
+    drop(head);
+    let size = [u32::from(info.width), u32::from(info.height)];
+    let e = part.eighths.clamp(1, 8);
+    // djpeg crops the image scaled to e/8, whose sides it rounds up.
+    let scaled = size.map(|side| (side * e).div_ceil(8));
+    let [x, y, w, h] = part.rect;
+    let (sx, sy) = (x * e / 8, y * e / 8);
+    if sx >= scaled[0] || sy >= scaled[1] {
+        return Err(refused("the part is outside the image"));
+    }
+    let sw = (w * e).div_ceil(8).clamp(1, scaled[0] - sx);
+    let sh = (h * e).div_ceil(8).clamp(1, scaled[1] - sy);
+    let args = [
+        "-scale".to_string(),
+        format!("{e}/8"),
+        "-crop".to_string(),
+        format!("{sw}x{sh}+{sx}+{sy}"),
+    ];
+    // A block is at most 32 pixels wide at any scale (4 samples of 8 pixels).
+    let most = u64::from(sw + 32) * u64::from(sh) * 3 + 64;
+    let img = crate::files::external::djpeg_part(path, &args, most)?;
+    let widened = img.width().saturating_sub(sw).min(sx);
+    if img.height() != sh || img.width() > sw + 32 {
+        return Err(refused("djpeg gave another part than asked for"));
+    }
+    let k = [0, 1].map(|i| size[i] as f32 / scaled[i] as f32);
+    let covers = egui::Rect::from_min_size(
+        egui::pos2((sx - widened) as f32 * k[0], sy as f32 * k[1]),
+        egui::vec2(img.width() as f32 * k[0], sh as f32 * k[1]),
+    );
+    let img = color_image(to_display(img, icc.as_deref()));
+    Ok((img, [size[0] as usize, size[1] as usize], covers))
 }
 
 /// Makes `mb` megabytes the most an animation's decoded frames may take, from the setting
@@ -3305,6 +3386,46 @@ mod tests {
                 "{bytes} bytes"
             );
         }
+    }
+
+    /// djpeg decodes the part of a JPEG asked for, at the eighths asked for, and the part its
+    /// pixels cover is told in the image's pixels, so the view draws it where it belongs (#369).
+    /// It is skipped where djpeg is not installed.
+    #[test]
+    fn a_part_of_a_jpeg_is_decoded_by_djpeg() {
+        if !crate::files::external::has_program("djpeg") {
+            eprintln!("skipped: no djpeg");
+            return;
+        }
+        let file = std::env::temp_dir().join(format!("glimt-test-part-{}.jpg", std::process::id()));
+        // Red on the left half, blue on the right.
+        image::RgbImage::from_fn(512, 256, |x, _| match x < 256 {
+            true => image::Rgb([255, 0, 0]),
+            false => image::Rgb([0, 0, 255]),
+        })
+        .save(&file)
+        .unwrap();
+        for eighths in [8, 4] {
+            let part = super::ImagePart {
+                rect: [250, 100, 20, 30],
+                eighths,
+            };
+            let (img, size, covers) = super::jpeg_part(&file, part, true).unwrap();
+            assert_eq!(size, [512, 256]);
+            // djpeg widens the part on the left to its blocks, at most 16 pixels here.
+            assert!((234.0..=250.0).contains(&covers.min.x), "{covers:?}");
+            assert_eq!(
+                (covers.min.y, covers.max.x, covers.max.y),
+                (100.0, 270.0, 130.0)
+            );
+            let k = 8 / eighths as usize;
+            assert_eq!(img.resolution(), [covers.width() as usize / k, 30 / k]);
+            // Image pixel 252 is red and 260 blue, where the part has them.
+            let colour = |x: f32| img.pixels()[(x - covers.min.x) as usize / k];
+            assert!(colour(252.0).r() > 200 && colour(252.0).b() < 60);
+            assert!(colour(260.0).b() > 200 && colour(260.0).r() < 60);
+        }
+        std::fs::remove_file(&file).unwrap();
     }
 
     /// A JPEG far larger than the window is decoded scaled, turned upright by its EXIF, with

@@ -583,6 +583,43 @@ pub fn ffmpeg_ppm(
     crate::images::decode::from_memory(&input.holding(frame)?)
 }
 
+/// A part of the JPEG `path` decoded by djpeg with the options `args` (`-scale`, `-crop`), from a
+/// PPM or PGM of at most `max` bytes, which the decodes' budget holds before djpeg starts. The
+/// file is opened here and given on djpeg's input, so no name is read as an option. A djpeg
+/// that is not there, fails, gives more or takes longer than `PROGRAM_TIME_LIMIT` is an error,
+/// and the view then decodes the JPEG whole at a fraction of its size.
+pub fn djpeg_part(
+    path: &Path,
+    args: &[String],
+    max: u64,
+) -> Result<image::DynamicImage, crate::images::decode::DecodeError> {
+    use crate::images::decode::{DecodeError, DecodeInput, told_by_program};
+    let input = DecodeInput::reserve(max)?;
+    let file = crate::images::decode::open_regular(path)?;
+    let mut child = stoppable_command("djpeg")
+        .args(args)
+        .arg("-pnm")
+        .stdin(file)
+        .spawn()
+        .map_err(|e| DecodeError::with_reason_of(&e, crate::untranslated!("djpeg: {e}", e)))?;
+    let (out, err, ended) = counted_output_of(&mut child, max, PROGRAM_TIME_LIMIT, |_| true);
+    let failed = |cause| DecodeError::new(told_by_program(&err), cause);
+    match (out, ended) {
+        (Some(out), Ended::Well) if !out.is_empty() => {
+            crate::images::decode::from_memory(&input.holding(out)?)
+        }
+        (None, _) => Err(failed(ShownText::untranslated("djpeg: too much output"))),
+        (_, Ended::TimedOut) => {
+            let e = ShownText::untranslated(TIMED_OUT);
+            Err(failed(crate::untranslated!("djpeg: {e}", e)))
+        }
+        _ => Err(failed(last_line(
+            &err,
+            ShownText::untranslated("djpeg failed"),
+        ))),
+    }
+}
+
 #[cfg(feature = "video")]
 pub fn is_video(path: &Path) -> bool {
     has_ext(path, crate::images::video::EXTS)

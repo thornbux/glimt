@@ -5,7 +5,8 @@
 use crate::files::config::Config;
 use crate::files::external::is_video;
 use crate::files::file_io::Identity;
-use crate::images::decode::{Decoded, catch_panic_as_error, decode, histogram};
+use crate::images::decode::jpeg_part;
+use crate::images::decode::{Decoded, ImagePart, catch_panic_as_error, decode, histogram};
 use crate::model::list::LoadedImage;
 use crate::support::format::{ShownText, escaped_name, fill_template};
 use crate::support::lang::tr;
@@ -15,6 +16,8 @@ use crate::ui::actions::{Action, KIOSK_ACTIONS};
 use crate::ui::menus::{DrawShown, PaintShown, ShownLayout, ShownTip};
 use crate::ui::menus::{checkbox, menu_item, scroll_menu, with_icon};
 use crate::viewer::crop::Crop;
+use crate::viewer::large_image::{ZoomedPart, eighths_for, is_too_large_for_one_texture};
+use crate::viewer::large_image::{part_around, part_rect, visible_part};
 use crate::{app_id, ui::theme};
 use eframe::egui;
 use std::path::{Path, PathBuf};
@@ -73,10 +76,21 @@ pub(crate) struct ImageArea {
     pointer: Option<egui::Vec2>,
 }
 
+/// How much of an image a decode job decodes.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum DecodeSize {
+    /// The whole image at the view's size.
+    Shown,
+    /// The whole image at full resolution, for a view zoomed in.
+    Full,
+    /// The part of a JPEG on screen at the zoom shown, for one too large to decode whole
+    /// (`large_image`).
+    Part(ImagePart),
+}
+
 /// An image for the decode workers.
 pub(crate) struct DecodeJob {
-    /// Whether it is decoded at full resolution (zoomed in), not at the view's size.
-    pub(crate) full_resolution: bool,
+    pub(crate) size: DecodeSize,
     pub(crate) path: PathBuf,
     pub(crate) page: crate::images::decode::PageNumber,
     /// The request's number, as `pending` knows it.
@@ -137,6 +151,11 @@ pub(crate) struct Decoding {
     frame_ms: [u32; 256],
     /// The colour profiles chosen, read and set in the background, as decoding goes by them.
     profile_changes: crate::images::colour::ProfileChanges,
+    /// The part on screen of a JPEG too large to decode whole, decoded at the zoom shown.
+    zoomed_part: Option<ZoomedPart>,
+    /// The file whose part djpeg could not decode, and why. It is decoded whole at a fraction
+    /// of its size instead, and the user is told why.
+    part_failed: Option<(PathBuf, ShownText)>,
 }
 
 impl Decoding {
@@ -172,6 +191,8 @@ impl Decoding {
             started: Some(Instant::now()),
             frame_ms: [0; 256],
             profile_changes: Default::default(),
+            zoomed_part: None,
+            part_failed: None,
         }
     }
 
@@ -789,7 +810,10 @@ impl crate::App {
                 0
             };
             let _ = (self.decoding.decode_requests).send(DecodeJob {
-                full_resolution: full,
+                size: match full {
+                    true => DecodeSize::Full,
+                    false => DecodeSize::Shown,
+                },
                 path,
                 page: crate::images::decode::PageNumber(page),
                 request_number: self.decoding.last_request_number,
@@ -802,8 +826,85 @@ impl crate::App {
     /// size it is shown at, or why its full resolution could not be decoded. It is told once
     /// for each decode at full resolution, which is asked for once while the image is shown.
     fn tell_not_full_resolution(&mut self, cause: ShownText) {
+        // Why djpeg could not decode its part says more than the size.
+        let path = self.path(self.list.shown());
+        let cause = match &self.decoding.part_failed {
+            Some((failed, why)) if *failed == path => why.clone(),
+            _ => cause,
+        };
         self.notice
             .give(crate::tf!("Not shown at full resolution: {cause}", cause));
+    }
+
+    /// Takes the decoded part of a large JPEG (`ZoomedPart`) when `d` is the one asked for.
+    /// Returns `d` when it is not, for the other results.
+    fn receive_part(&mut self, d: Decoded, ctx: &egui::Context) -> Option<Decoded> {
+        let Some(part) = (self.decoding.zoomed_part.as_mut())
+            .filter(|p| p.asked.is_some_and(|(n, _)| n == d.request_number))
+        else {
+            return Some(d);
+        };
+        let (_, asked) = part.asked.take()?;
+        match (d.result, d.part) {
+            (Some(Ok((frames, ..))), Some(covers)) => {
+                let image = frames.into_iter().next()?.0;
+                let texture = ctx.load_texture("zoomed part", image, egui::TextureOptions::LINEAR);
+                part.decoded = Some((texture, covers, asked.eighths));
+            }
+            // The image is decoded whole at a fraction of its size instead (`follow_part`).
+            (Some(Err(why)), _) => {
+                self.decoding.part_failed = Some((part.path.clone(), why));
+                self.decoding.zoomed_part = None;
+            }
+            // Skipped, as the image was left. When it is shown again, it is asked for again.
+            _ => {}
+        }
+        None
+    }
+
+    /// Keeps the part on screen of a large JPEG decoded (`ZoomedPart`), while the shown image
+    /// is zoomed in past the texture at the window's size. Only one part is asked for at a time,
+    /// and a new one when the view leaves the part decoded or needs other eighths. Returns false
+    /// when the image is not such a JPEG, or djpeg failed on it, so that its full resolution is
+    /// decoded instead.
+    fn follow_part(&mut self, area: egui::Rect, ppp: f32, scale: f32) -> bool {
+        let shown = self.list.shown();
+        let path = self.path(shown);
+        if (self.decoding.part_failed.as_ref()).is_some_and(|(failed, _)| *failed != path) {
+            self.decoding.part_failed = None;
+        }
+        let Some(s) = self.list.loaded_images().get(&shown) else {
+            return false;
+        };
+        let large = !s.is_full_resolution
+            && crate::model::listing::is_jpeg(&path)
+            && is_too_large_for_one_texture(s.original_size, self.decoding.max_side)
+            && self.decoding.part_failed.is_none();
+        if !large {
+            return false;
+        }
+        let (under, size) = (s.texture.id(), s.original_size);
+        let centre = area.center() + self.zoom.offset;
+        let Some(seen) = visible_part(area, centre, (ppp, scale), size, self.viewing.turn) else {
+            return true;
+        };
+        let eighths = eighths_for(scale);
+        let part =
+            (self.decoding.zoomed_part).get_or_insert_with(|| ZoomedPart::new(path.clone(), under));
+        if part.asked.is_some() || part.serves(seen, eighths) {
+            return true;
+        }
+        let ask = part_around(seen, size, eighths, self.decoding.max_side);
+        self.decoding.last_request_number += 1;
+        part.asked = Some((self.decoding.last_request_number, ask));
+        let _ = (self.decoding.decode_requests).send(DecodeJob {
+            size: DecodeSize::Part(ask),
+            path,
+            page: crate::images::decode::PageNumber(0),
+            request_number: self.decoding.last_request_number,
+            max_box: [self.decoding.max_side; 2],
+        });
+        true
     }
 
     /// Drops textures outside the preload window, and the full-resolution versions of images
@@ -907,6 +1008,9 @@ impl crate::App {
     /// could not be decoded.
     pub(crate) fn receive_decoded(&mut self, ctx: &egui::Context) {
         while let Ok(d) = self.decoding.decoded.try_recv() {
+            let Some(d) = self.receive_part(d, ctx) else {
+                continue;
+            };
             // A result whose job is no longer pending was asked for again, in another page or
             // look, or its file left the list, and it is skipped. Its place in the list is the
             // job's now, because the list may have been read again since.
@@ -1677,7 +1781,8 @@ impl crate::App {
     /// made for, and the previous texture is shown meanwhile. The box decides, not the
     /// texture's size, because the decoders round. The same box gives the same texture, so the
     /// image is not decoded again and again. When it is zoomed, it gets full resolution, also
-    /// where the size shown is larger than a texture may be (`long`).
+    /// where the size shown is larger than a texture may be (`long`), and a JPEG too large for
+    /// one texture or decode gets the part on screen instead (`follow_part`).
     fn decode_again_if_needed(&mut self, area: egui::Rect, ppp: f32, scale: f32, long: u32) {
         let loaded = self.list.loaded_images().get(&self.list.shown());
         let decode_box = self.decode_box(self.list.shown());
@@ -1704,10 +1809,15 @@ impl crate::App {
         // be.
         let fits = loaded.is_some_and(|s| fits_texture(s.original_size, scale, long));
         let fitted = self.zoom.level.is_none() && fits;
+        // A part of a large JPEG goes with the texture under it, and when the image is fitted.
+        let under = loaded.map(|s| s.texture.id());
+        if fitted || (self.decoding.zoomed_part.as_ref()).is_some_and(|p| Some(p.under) != under) {
+            self.decoding.zoomed_part = None;
+        }
         if fitted && grown {
             self.list.forget_loaded_image(self.list.shown());
             self.request_decode(self.list.shown(), false);
-        } else if !fitted && too_small {
+        } else if !fitted && too_small && !self.follow_part(area, ppp, scale) {
             self.request_decode(self.list.shown(), true);
         }
     }
@@ -1906,6 +2016,14 @@ impl crate::App {
                 paint_checker(ui.painter(), rect, self.viewing.turn.0, alpha(shown));
             }
             paint_turned(ui, tex, rect, self.viewing.turn, alpha(shown));
+            // The part of a large JPEG decoded at the zoom shown, over the image, turned with it.
+            if let Some((part, covers, _)) = (self.decoding.zoomed_part.as_ref())
+                .filter(|p| p.under == loaded.texture.id())
+                .and_then(|p| p.decoded.as_ref())
+            {
+                let at = part_rect(rect, loaded.original_size, *covers, self.viewing.turn.1);
+                paint_turned_about(ui, part, at, self.viewing.turn, alpha(shown), rect.center());
+            }
             ui.set_clip_rect(clip);
             let file = (
                 self.list.files()[self.list.shown()].clone(),
@@ -2238,8 +2356,21 @@ pub(crate) fn paint_turned(
     ui: &egui::Ui,
     tex: &egui::TextureHandle,
     rect: egui::Rect,
+    turn: (u8, bool),
+    tint: egui::Color32,
+) {
+    paint_turned_about(ui, tex, rect, turn, tint, rect.center());
+}
+
+/// `tex` drawn as `paint_turned` draws it, turned about `pivot`, such as a part of an image
+/// turned about the image's centre.
+pub(crate) fn paint_turned_about(
+    ui: &egui::Ui,
+    tex: &egui::TextureHandle,
+    rect: egui::Rect,
     (turns, mirrored): (u8, bool),
     tint: egui::Color32,
+    pivot: egui::Pos2,
 ) {
     let uv = match mirrored {
         true => egui::Rect::from_min_max(egui::pos2(1.0, 0.0), egui::pos2(0.0, 1.0)),
@@ -2248,7 +2379,7 @@ pub(crate) fn paint_turned(
     let angle = turns as f32 * std::f32::consts::FRAC_PI_2;
     egui::Image::new(tex)
         .uv(uv)
-        .rotate(angle, egui::Vec2::splat(0.5))
+        .rotate(angle, (pivot - rect.min) / rect.size())
         .tint(tint)
         .paint_at(ui, rect);
 }
@@ -2420,7 +2551,7 @@ pub(crate) fn spawn_decoders(
         |_| None,
         move |job: DecodeJob| {
             let DecodeJob {
-                full_resolution,
+                size,
                 path,
                 page,
                 request_number,
@@ -2430,7 +2561,7 @@ pub(crate) fn spawn_decoders(
             let judge = || {
                 let kept = lock_even_if_poisoned(&kept_images);
                 let n = full_resolution_count.load(Ordering::Relaxed);
-                is_wanted(&kept, n, &path, full_resolution)
+                is_wanted(&kept, n, &path, size != DecodeSize::Shown)
             };
             // An image read ahead lets the images awaited go first. It is judged before the
             // wait, during it and after it, as the user may move past it meanwhile. The last
@@ -2455,6 +2586,7 @@ pub(crate) fn spawn_decoders(
                     page,
                     request_number,
                     result: None,
+                    part: None,
                     read: None,
                 });
                 return;
@@ -2462,20 +2594,33 @@ pub(crate) fn spawn_decoders(
             let rotated = auto_rotate.load(Ordering::Relaxed);
             let read = crate::files::file_io::fingerprint(&path);
             // The histogram here too, so the UI thread never walks the pixels.
-            let result = Some(
-                catch_panic_as_error(|| Ok(decode(&path, max_box, rotated, page.0)?)).map(
-                    |(frames, orig, pages)| {
+            let (result, part) = match size {
+                DecodeSize::Part(part) => {
+                    let decoded = catch_panic_as_error(|| Ok(jpeg_part(&path, part, rotated)?));
+                    let covers = decoded.as_ref().ok().map(|d| d.2);
+                    let decoded = decoded.map(|(img, orig, _)| {
+                        let hist = histogram(&img);
+                        (vec![(img, 0)], orig, hist, 1)
+                    });
+                    (decoded, covers)
+                }
+                DecodeSize::Shown | DecodeSize::Full => {
+                    let decoded =
+                        catch_panic_as_error(|| Ok(decode(&path, max_box, rotated, page.0)?));
+                    let decoded = decoded.map(|(frames, orig, pages)| {
                         let hist = histogram(&frames[0].0);
                         (frames, orig, hist, pages)
-                    },
-                ),
-            );
+                    });
+                    (decoded, None)
+                }
+            };
             let _ = done_tx.send(Decoded {
                 rotated,
                 path,
                 page,
                 request_number,
-                result,
+                result: Some(result),
+                part,
                 read,
             });
             #[allow(unsafe_code)]
@@ -3164,7 +3309,7 @@ mod tests {
             &Arc::new(AtomicBool::new(true)),
         );
         let job = |name: &str| super::DecodeJob {
-            full_resolution: false,
+            size: super::DecodeSize::Shown,
             path: dir.join(name),
             page: crate::images::decode::PageNumber(0),
             request_number: 1,
@@ -3225,7 +3370,7 @@ mod tests {
             &Arc::new(AtomicBool::new(true)),
         );
         let job = |name: &str| super::DecodeJob {
-            full_resolution: false,
+            size: super::DecodeSize::Shown,
             path: dir.join(name),
             page: crate::images::decode::PageNumber(0),
             request_number: 1,

@@ -24,7 +24,7 @@ if [ "$(id -u)" = 0 ]; then
     apt-get update -qq >/dev/null
     apt-get install -y -qq xvfb xdotool x11-utils xclip imagemagick libimage-exiftool-perl ffmpeg \
         poppler-utils libglib2.0-bin colord-data python3 procps libgl1-mesa-dri libegl1 libgl1 \
-        libxkbcommon-x11-0 libxcursor1 libxrandr2 libxi6 libx11-xcb1 sqlite3 shared-mime-info python3-nibabel python3-h5py python3-openslide python3-mrcfile python3-astropy python3-pydicom python3-gdcm libgdcm-tools default-jre-headless unzip dosfstools rclone fuse3 sshfs gvfs gvfs-fuse gvfs-backends openssh-server dbus python3-fusepy >/dev/null || { echo "FAIL installing the tools"; exit 1; }
+        libxkbcommon-x11-0 libxcursor1 libxrandr2 libxi6 libx11-xcb1 sqlite3 libjpeg-turbo-progs shared-mime-info python3-nibabel python3-h5py python3-openslide python3-mrcfile python3-astropy python3-pydicom python3-gdcm libgdcm-tools default-jre-headless unzip dosfstools rclone fuse3 sshfs gvfs gvfs-fuse gvfs-backends openssh-server dbus python3-fusepy >/dev/null || { echo "FAIL installing the tools"; exit 1; }
     # Bio-Formats for its format is no Debian package: its release, checked against the hash
     # it had when added.
     curl -sfL -o /tmp/bftools.zip \
@@ -1214,6 +1214,44 @@ for v in new old; do
     got=$(colour refresh-zoom-$v 400 410)
     if [ $v = new ]; then expect "still zoomed in" "$got" red
     else note "old: $got"; fi
+done
+
+section "a JPEG too large for one decode at 1:1: sharp through djpeg, and told when djpeg fails (#369)"
+d=/tmp/huge-jpeg
+mkdir -p $d
+# 20000×9600 in stripes of 16 pixels, red then blue, written a row at a time: 576 MB at full
+# resolution, more than one decode may take (512 MB). So 0.119 shows it at the window's size,
+# the stripes a blur, whatever the largest texture side of Xvfb's GL is.
+python3 -c 'import sys
+o = sys.stdout.buffer
+o.write(b"P6\n20000 9600\n255\n")
+row = (b"\xff\0\0" * 16 + b"\0\0\xff" * 16) * 625
+for _ in range(9600): o.write(row)' | cjpeg -quality 90 -outfile $d/huge.jpg
+# At 1:1 the image's middle column 10000 is at x 760: 9992 is red, 10008 blue.
+huge_jpeg_stripes() { shot $1; echo "$(colour $1 752 410) $(colour $1 768 410)"; }
+for v in new old; do
+    as_version $v
+    # djpeg itself, noting that it ran.
+    printf '#!/bin/sh\necho ran >>/tmp/huge-jpeg-djpeg\nexec /usr/bin/djpeg "$@"\n' >/tmp/stub/djpeg
+    chmod +x /tmp/stub/djpeg; rm -f /tmp/huge-jpeg-djpeg
+    config
+    start $d/huge.jpg
+    key z
+    until_ok '[ "$(huge_jpeg_stripes huge-jpeg-$v)" = "red blue" ]' 20
+    got=$(huge_jpeg_stripes huge-jpeg-$v)
+    ran=$([ -s /tmp/huge-jpeg-djpeg ] && echo ran)
+    quit
+    # A djpeg that fails: the image is decoded whole at a fraction, and the user is told.
+    printf '#!/bin/sh\necho "djpeg refused" >&2\nexit 1\n' >/tmp/stub/djpeg
+    start $d/huge.jpg
+    key z
+    told=$(until_notice huge-jpeg-told-$v 20 && echo told)
+    quit
+    if [ $v = new ]; then
+        expect "the stripes sharp at 1:1" "$got" "red blue"
+        expect "djpeg decoded the part on screen" "$ran" ran
+        expect "djpeg failing: told" "$told" told
+    else note "old: $got, djpeg ${ran:-not run}, ${told:-not told}"; fi
 done
 
 section "a refresh keeps the selection: a delete after it takes what was selected"

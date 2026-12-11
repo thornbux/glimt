@@ -6161,6 +6161,8 @@ fn view_colours_stay_in_the_view() {
         ("images/colour.rs", ""),
         ("images/decode.rs", "decode"),
         ("images/decode.rs", "animation"),
+        // The part of a large JPEG on screen, drawn over the decoded image in its colours.
+        ("images/decode.rs", "jpeg_part"),
         ("ui/workers.rs", "spawn_thumbnailers"),
     ];
     let homes = [
