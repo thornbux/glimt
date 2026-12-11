@@ -2448,13 +2448,21 @@ for v in new old; do
     key ctrl+r; until_drawn "OK (Enter)"; key ctrl+a; xdotool type --delay 30 "$(printf 'Caf\xc3\xa9.jpg')"; key Return
     until_ok "[ ! -e $b/nfd/b.jpg ]" 10 || until_error_notice rclone-fold-$V-nfd 10
     shot rclone-fold-$V-nfd
+    # #386: each photo on the server is in the list once the window has followed the rename.
+    # 0.119.0's shot, taken right after the rename, showed one row, the NFD photo. The cause was
+    # not found in the code; the window's own steps keep both rows on ext4 and through rclone.
+    nfd_listed=
+    for f in $b/nfd/*; do
+        until_listed "$m/nfd/${f##*/}" 10 && nfd_listed="$nfd_listed yes" || nfd_listed="$nfd_listed no"
+    done
     quit
     got="$(for f in $b/nfd/*; do md5sum <"$f" | cut -c1-8; done | sort | tr '\n' ' ')"
     if [ $V = new ]; then
         expect "rclone-fold: a rename to the NFC spelling of an NFD photo there keeps both photos whole" \
             "$got" "$nfd_want"
+        expect "rclone-fold: both photos in the list after that rename (#386)" "$nfd_listed" " yes yes"
     else
-        note "old: rclone-fold: a rename to the NFC spelling of an NFD photo: $got (want $nfd_want)"
+        note "old: rclone-fold: a rename to the NFC spelling of an NFD photo: $got (want $nfd_want), listed:$nfd_listed"
     fi
     fusermount3 -uz $m
 done

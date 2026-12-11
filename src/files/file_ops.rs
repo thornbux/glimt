@@ -4952,6 +4952,39 @@ mod tests {
         std::fs::remove_dir_all(d).unwrap();
     }
 
+    /// Risk: a rename to the NFC spelling of a name held in NFD beside it leaves one row (#386).
+    #[test]
+    fn a_rename_to_another_normalization_of_a_name_beside_it_keeps_both_rows() {
+        let d = std::env::temp_dir().join(format!("glimt-test-rename-nfc-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        let (nfd, nfc) = ("Cafe\u{301}.png", "Caf\u{e9}.png");
+        for name in [nfd, "b.png"] {
+            image::RgbImage::new(2, 2).save(d.join(name)).unwrap();
+        }
+        let (mut app, ctx) = app_on(&d);
+        assert!(run_background_until(&mut app, &ctx, |a| a
+            .list
+            .files()
+            .len()
+            == 2));
+        let b = (app.list.files().iter())
+            .position(|f| f == "b.png")
+            .unwrap();
+        app.list.select([b].into());
+        app.list.set_shown(b);
+        let targets = app.targets().unwrap();
+        app.start_rename(&ctx, targets);
+        app.act_on_prompt_answer(&ctx, crate::ui::dialogs::Prompt::Rename, nfc);
+        assert!(run_background_until(&mut app, &ctx, |a| !a.working()));
+        assert_eq!(app.list.files().len(), 2, "{:?}", app.list.files());
+        assert!(run_background_until(&mut app, &ctx, |a| !a
+            .folder
+            .is_listing()));
+        assert!(d.join(nfc).exists() && d.join(nfd).exists());
+        assert_eq!(app.list.files().len(), 2, "{:?}", app.list.files());
+        std::fs::remove_dir_all(d).unwrap();
+    }
+
     /// Entries taken out of a collection go back to their places, also when some are there again.
     #[test]
     fn puts_collection_entries_back_in_place() {
