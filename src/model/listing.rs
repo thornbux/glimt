@@ -1872,13 +1872,11 @@ pub fn walk_tree(
             // The walk stops after an error for `dir`, so that one is the only error that
             // comes before `dir` itself was read.
             Err(unread) if read.is_empty() => return Err(unread),
-            // The folder stays watched, so a change in it lists the tree again. Its time is
-            // taken as it is now, as a time unknown would be a change every second.
+            // The folder is not watched, because its time alone tells nothing that can be read.
+            // On cifs a folder without access answers a new time at each look, and the tree
+            // was read again from the start for ever (#382). A change of its name or a removal
+            // changes its parent, which is watched.
             Err(unread) => {
-                let modified = crate::files::file_io::look_through(&unread.0)
-                    .metadata()
-                    .and_then(|m| m.modified());
-                read.push((unread.0.clone(), modified.ok()));
                 left_out.push(unread);
                 continue;
             }
@@ -2716,6 +2714,39 @@ mod tests {
             super::list_tree(&dir, types, &stop, &Default::default(), |_| {}, |_| {}).unwrap();
         assert_eq!(files[0].0, "real/x.jpg");
         assert_eq!(files.len(), 1);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// Risk: a folder of the tree that cannot be read is watched by its time, which a cifs share
+    /// gives anew at each look, so the tree is read again and again (#382).
+    #[test]
+    fn a_folder_of_the_tree_that_cannot_be_read_is_left_out_and_not_watched() {
+        let dir =
+            std::env::temp_dir().join(format!("glimt-test-tree-unread-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("locked")).unwrap();
+        std::fs::write(dir.join("1.jpg"), "x").unwrap();
+        let types = super::Types {
+            images: true,
+            raw: true,
+            videos: true,
+            hidden: false,
+        };
+        let stop = std::sync::atomic::AtomicBool::new(false);
+        // Once the top folder is read, "locked" becomes a file, which no one, also root, can
+        // read as a folder, so the walk fails to read it.
+        let locked = dir.join("locked");
+        let lock = |_: &[std::path::PathBuf]| {
+            std::fs::remove_dir(&locked).unwrap();
+            std::fs::write(&locked, "").unwrap();
+        };
+        let (_, files, read, left_out) =
+            super::list_tree(&dir, types, &stop, &Default::default(), lock, |_| {}).unwrap();
+        assert_eq!(files.len(), 1);
+        assert_eq!(left_out.len(), 1);
+        assert_eq!(left_out[0].0, locked);
+        let watched: Vec<_> = read.iter().map(|(p, _)| p).collect();
+        assert_eq!(watched, [&dir]);
         std::fs::remove_dir_all(dir).unwrap();
     }
 

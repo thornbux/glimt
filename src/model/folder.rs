@@ -500,6 +500,12 @@ impl Folder {
         None
     }
 
+    /// Ends the folder watcher, which then watches nothing until the next listing.
+    fn stop_watching(&mut self) {
+        self.watcher_generation.fetch_add(1, Ordering::Relaxed);
+        self.watched = Vec::new();
+    }
+
     /// Whether the folder is to be read again.
     pub(crate) fn wants_relist(&self) -> bool {
         self.relist_when_done
@@ -903,11 +909,9 @@ impl Listing {
                         (names.into_iter()).map(|(n, id)| (at.join(n).into_os_string(), id)),
                     );
                 }
-                // It stays watched, so a change in it lists the folders again.
-                Err(unread) => {
-                    read.push((d.clone(), modified(d)));
-                    left_out.push(unread);
-                }
+                // It is not watched, as a folder of a tree that cannot be read is not
+                // (`walk_tree`).
+                Err(unread) => left_out.push(unread),
             }
         }
         let mut known = Vec::new();
@@ -945,15 +949,14 @@ impl Listing {
         }
     }
 
-    /// Sends that the listing failed on `unread`, with the folders `read` for the folder
-    /// watcher, the one that failed among them. The window keeps the list it shows, and a
-    /// change that the watcher sees lists the folder again.
-    fn send_unread(self, unread: Unread, read: FoldersRead) {
+    /// Sends that the listing failed on `unread`. The window keeps the list it shows, and
+    /// watches no folder until it is listed again (`listing_failed`).
+    fn send_unread(self, unread: Unread) {
         let failed = Listed {
             dirs: Vec::new(),
             files: Err(unread),
             left_out: Vec::new(),
-            read,
+            read: Vec::new(),
             read_in: self.started.elapsed(),
         };
         if self.tx.send(failed).is_ok() {
@@ -1174,10 +1177,7 @@ impl Listing {
         }
         let (dirs, files, read, left_out) = match listed {
             Ok(listed) => listed,
-            Err(unread) => {
-                let read = vec![(self.dir.clone(), modified(&self.dir))];
-                return self.send_unread(unread, read);
-            }
+            Err(unread) => return self.send_unread(unread),
         };
         if !self.from.as_os_str().is_empty() {
             return self.send_subfolder_read_again(files, (read, left_out), sent, &part_tx);
@@ -2291,12 +2291,10 @@ impl crate::App {
                 (dirs, read) = self.folders_with_subfolder_read_again(read);
                 self.rows_with_subfolder_read_again(names)
             }
-            // A subfolder that could not be read again has the whole tree read.
-            Err(_) if !self.folder.listing_from.as_os_str().is_empty() => {
-                self.folder.listing_from = PathBuf::new();
-                return self.folder.relist_later();
+            Err(unread) if !self.folder.listing_from.as_os_str().is_empty() => {
+                return self.subfolder_listing_failed(ctx, unread);
             }
-            Err(unread) => return self.listing_failed(ctx, unread, read),
+            Err(unread) => return self.listing_failed(unread),
         };
         self.folder.listing_from = PathBuf::new();
         self.folder.whole_listings += 1;
@@ -2396,16 +2394,31 @@ impl crate::App {
         (self.folder.subdirs.clone(), watched)
     }
 
-    /// Tells that the folder could not be read, `unread`, and keeps the list shown, with the
-    /// folders `read` watched, so that a change lists it again.
-    fn listing_failed(&mut self, ctx: &egui::Context, unread: Unread, read: FoldersRead) {
+    /// Tells that the folder could not be read, `unread`, and keeps the list shown. No folder
+    /// is watched until F5 or opening it again lists it, because the time of a folder that
+    /// cannot be read tells nothing that can be read. Before, it stayed watched, and on cifs,
+    /// where a folder without access answers a new time at each look, it was read and told
+    /// again every few seconds (#382).
+    fn listing_failed(&mut self, unread: Unread) {
         let (path, e) = unread;
         let heading = tf!("Could not open {name}", name = escaped_name(path));
         self.notice
             .give_error(Failure::because(heading, ShownText::of(&e)));
-        if !read.is_empty() {
-            self.watch_folders_read(ctx, read, false);
-        }
+        self.folder.stop_watching();
+    }
+
+    /// Ends a listing of the subfolder `listing_from` that could not read it, `unread`, as a
+    /// part left out of a whole listing ends. The list keeps its rows of the subfolder, the
+    /// failure is told once (`tell_left_out`), and the subfolder and the folders below it are no
+    /// longer watched. Before, the whole tree was read again, and the subfolder stayed watched,
+    /// so on cifs, where a folder without access answers a new time at each look, the tree was
+    /// read from the start for ever (#382). A removal or rename of the subfolder changes its
+    /// parent, which is still watched.
+    fn subfolder_listing_failed(&mut self, ctx: &egui::Context, unread: Unread) {
+        let (_, watched) = self.folders_with_subfolder_read_again(Vec::new());
+        self.folder.listing_from = PathBuf::new();
+        self.watch_folders_read(ctx, watched, false);
+        self.tell_left_out(vec![unread]);
     }
 
     /// Adds to a listing's `files` the files of the list shown that lie in a part `left_out`
@@ -3673,9 +3686,9 @@ mod tests {
     }
 
     /// A folder that cannot be read is told, and a listing that fails leaves the list shown and
-    /// its selection as they were. Before, the folder was listed as empty without a word, and
-    /// a refresh on a share that failed for a moment emptied the list, so the files came back
-    /// unselected with the next listing.
+    /// its selection as they were, and watches the folder no more. Before, the folder was listed
+    /// as empty without a word, and a refresh on a share that failed for a moment emptied the
+    /// list, so the files came back unselected with the next listing.
     #[test]
     fn a_folder_that_cannot_be_read_is_told_and_the_list_stays() {
         let dir =
@@ -3702,6 +3715,9 @@ mod tests {
             .folder
             .is_listing()));
         app.set_selection(&ctx, [0, 1].into());
+        assert!(!app.folder.watched.is_empty());
+        let generation = app.folder.watcher_generation.clone();
+        let watcher = generation.load(std::sync::atomic::Ordering::Relaxed);
         let (tx, rx) = std::sync::mpsc::channel();
         app.folder.hold_listing(rx);
         let failed = Err((dir.clone(), std::io::Error::other("the share failed")));
@@ -3719,6 +3735,9 @@ mod tests {
         assert_eq!(app.list.selected(), &[0, 1].into());
         let told = app.notice.text().unwrap_or_default();
         assert!(told.ends_with("the share failed"), "{told}");
+        // The folder is watched no more, as on cifs its time changes at each look (#382).
+        assert!(app.folder.watched.is_empty(), "{:?}", app.folder.watched);
+        assert!(generation.load(std::sync::atomic::Ordering::Relaxed) > watcher);
         std::fs::remove_dir_all(dir).unwrap();
     }
 
@@ -3799,6 +3818,61 @@ mod tests {
         assert_eq!(app.list.files(), [in_root("a/1.png")]);
         assert!(!app.list.has_unchecked_entries());
         assert_eq!(app.notice.text(), None);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// Risk: a subfolder that cannot be read again has the whole tree read again, and stays
+    /// watched, so on cifs, whose locked folder answers a new time at each look, the tree is
+    /// read from the start for ever (#382).
+    #[test]
+    fn a_subfolder_that_cannot_be_read_again_keeps_the_tree_as_listed() {
+        let dir =
+            std::env::temp_dir().join(format!("glimt-test-sub-unread-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("sub")).unwrap();
+        image::RgbImage::new(2, 2).save(dir.join("a.png")).unwrap();
+        image::RgbImage::new(2, 2)
+            .save(dir.join("sub/b.png"))
+            .unwrap();
+        let (mut app, ctx) = app_on(&dir);
+        let dir = crate::model::listing::real_dir(&dir);
+        app.config.include_subfolders = true;
+        crate::support::test_support::open_now(&mut app, &ctx, dir.clone());
+        assert!(run_background_until(&mut app, &ctx, |a| !a
+            .folder
+            .is_listing()));
+        assert_eq!(app.list.files(), ["a.png", "sub/b.png"]);
+        assert!(
+            app.folder
+                .watched
+                .iter()
+                .any(|(p, _)| p == &dir.join("sub"))
+        );
+        let (whole_listings, listed_as) =
+            (app.folder.whole_listings(), app.folder.listed_as.clone());
+        // The watcher saw sub change, and its listing fails.
+        app.folder.listing_from = "sub".into();
+        let (tx, rx) = std::sync::mpsc::channel();
+        app.folder.hold_listing(rx);
+        let unread = (dir.join("sub"), std::io::Error::other("Permission denied"));
+        let failed = super::Listed {
+            dirs: Vec::new(),
+            files: Err(unread),
+            left_out: Vec::new(),
+            read: vec![(dir.clone(), None)],
+            read_in: std::time::Duration::ZERO,
+        };
+        tx.send(failed).unwrap();
+        app.receive_listing(&ctx, std::time::Duration::ZERO);
+        assert!(!app.folder.wants_relist(), "the whole tree is read again");
+        assert_eq!(app.list.files(), ["a.png", "sub/b.png"]);
+        assert_eq!(app.folder.whole_listings(), whole_listings);
+        assert_eq!(app.folder.listed_as, listed_as);
+        assert!(app.folder.listing_from.as_os_str().is_empty());
+        let told = app.notice.text().unwrap_or_default();
+        assert!(told.ends_with("Permission denied"), "{told}");
+        let watched: Vec<_> = app.folder.watched.iter().map(|(p, _)| p.clone()).collect();
+        assert_eq!(watched, std::slice::from_ref(&dir));
         std::fs::remove_dir_all(dir).unwrap();
     }
 

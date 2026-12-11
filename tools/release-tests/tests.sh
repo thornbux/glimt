@@ -118,7 +118,9 @@ if [ "$(id -u)" = 0 ]; then
     # step and nothing after it. It writes each EIO it gives, each call it holds (STALL and the
     # path) and each slow read of a folder or a file or slow answer of a step (READDIR, READ or
     # RENAME, the path and the time) to /tmp/lossyfs.log, so that a check knows that the fault
-    # did happen. A second one over /opt/lossy, at /mnt/share, is
+    # did happen. A look at a path that is a line of /tmp/lossy-looked is logged (LOOK and the
+    # path), and one at a path that is a line of /tmp/lossy-tick answers a new modification time
+    # each time and is logged (TICK and the path). A second one over /opt/lossy, at /mnt/share, is
     # mounted with the subtype sshfs, which Glimt takes for a share (file_io::is_network), and
     # logs to /tmp/sharefs.log. A third one over /opt/lossy, at /mnt/gvfs, is mounted with the
     # subtype gvfsd-fuse, as GNOME Files mounts an smb:// share, and serves its calls one at a
@@ -198,7 +200,24 @@ class Lossy(Operations):
         if ghost and ghost[1] > time.time():
             return ghost[0]
         st = os.lstat(self.r(path))
-        return {k: getattr(st, k) for k in STAT}
+        attrs = {k: getattr(st, k) for k in STAT}
+        # A look at a path that is a line of /tmp/lossy-looked is logged, and one at a path that
+        # is a line of /tmp/lossy-tick answers a new modification time each time, as cifs does
+        # for a folder that cannot be read (#382).
+        if self.named(path, "/tmp/lossy-looked"):
+            print("LOOK", path, flush=True)
+        if self.named(path, "/tmp/lossy-tick"):
+            attrs["st_mtime"] = time.time()
+            print("TICK", path, flush=True)
+        return attrs
+
+    def named(self, path, listing):
+        # Whether a line of the file `listing` is the path.
+        try:
+            with open(listing) as f:
+                return path in (line.strip() for line in f)
+        except OSError:
+            return False
 
     def unlink(self, path):
         if os.path.basename(path).startswith("lost-"):
@@ -2467,13 +2486,21 @@ for v in new old; do
     key ctrl+r; until_drawn "OK (Enter)"; key ctrl+a; xdotool type --delay 30 "$(printf 'Caf\xc3\xa9.jpg')"; key Return
     until_ok "[ ! -e $b/nfd/b.jpg ]" 10 || until_error_notice rclone-fold-$V-nfd 10
     shot rclone-fold-$V-nfd
+    # #386: each photo on the server is in the list once the window has followed the rename.
+    # 0.119.0's shot, taken right after the rename, showed one row, the NFD photo. The cause was
+    # not found in the code; the window's own steps keep both rows on ext4 and through rclone.
+    nfd_listed=
+    for f in $b/nfd/*; do
+        until_listed "$m/nfd/${f##*/}" 10 && nfd_listed="$nfd_listed yes" || nfd_listed="$nfd_listed no"
+    done
     quit
     got="$(for f in $b/nfd/*; do md5sum <"$f" | cut -c1-8; done | sort | tr '\n' ' ')"
     if [ $V = new ]; then
         expect "rclone-fold: a rename to the NFC spelling of an NFD photo there keeps both photos whole" \
             "$got" "$nfd_want"
+        expect "rclone-fold: both photos in the list after that rename (#386)" "$nfd_listed" " yes yes"
     else
-        note "old: rclone-fold: a rename to the NFC spelling of an NFD photo: $got (want $nfd_want)"
+        note "old: rclone-fold: a rename to the NFC spelling of an NFD photo: $got (want $nfd_want), listed:$nfd_listed"
     fi
     fusermount3 -uz $m
 done
@@ -7206,6 +7233,45 @@ else
             expect "the counts while b/w and then d/w were held" "$got" "first second"
         else note "old: '$got', held $held"; fi
         rm -rf $back
+    done
+fi
+
+section "Include Subfolders on a share with a folder that cannot be read, whose time changes at each look: the tree is read once"
+# #382. On cifs a folder without access answered a new modification time at each look. 0.119
+# watched it, and each look read it again, which failed and had the whole tree read again, from
+# the start, for ever. $share's lossyfs answers a new time at each look at locked (chmod 000, so
+# the tester cannot read it) and logs it (TICK), logs each look at the open folder (LOOK), which
+# the watcher makes every second, and logs each read of c (READDIR, as /tmp/lossy-slow names
+# it), which only a walk of the whole tree makes. Ten looks of the watcher are ten seconds in
+# which 0.119 read the tree again several times. On a share the sizes are not summed, so a walk
+# for them reads no folder.
+faults=yes
+if ! grep -q " $share fuse.sshfs" /proc/mounts; then
+    fail "no FUSE share at $share: run.sh's containers need --privileged for /dev/fuse"
+else
+    for v in new old; do
+        as_version $v
+        back=/opt/lossy/ticking-$v d=$share/ticking-$v log=/tmp/sharefs.log
+        rm -rf $back; mkdir -p $back/a $back/c $back/locked
+        convert -size 64x64 xc:red $back/a/1.png; convert -size 64x64 xc:lime $back/c/2.png
+        chown -R tester: $back 2>/dev/null; chmod 000 $back/locked
+        echo /ticking-$v/locked >/tmp/lossy-tick
+        echo /ticking-$v >/tmp/lossy-looked
+        echo /ticking-$v/c >/tmp/lossy-slow
+        config show_subfolders=true thumbnails=false
+        looks_before=$(grep -c "^LOOK /ticking-$v\$" $log)
+        start $d
+        until_listed $d/c/2.png 30
+        until_ok "[ \$(grep -c '^LOOK /ticking-$v\$' $log) -ge $((looks_before + 10)) ]" 60
+        ticks=$(grep -c "^TICK /ticking-$v/locked\$" $log)
+        reads=$(grep -c "^READDIR /ticking-$v/c " $log)
+        quit
+        rm -f /tmp/lossy-tick /tmp/lossy-looked /tmp/lossy-slow
+        chmod 755 $back/locked; rm -rf $back
+        if [ $v = new ]; then
+            expect "the share answered a new time for the locked folder" "$([ $ticks -ge 1 ] && echo yes)" yes
+            expect "the tree read once in ten seconds of the watcher" "$reads" 1
+        else note "old: the tree read $reads times, $ticks new times of the locked folder"; fi
     done
 fi
 

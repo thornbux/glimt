@@ -17,6 +17,15 @@ and versions follow [Semantic Versioning](https://semver.org/).
   full resolution" tells the size shown or why. A progressive JPEG too large for one decode
   stays at the window's size, and is told the same way, as is any other image whose full
   resolution fails or comes smaller than the image.
+- With Include Subfolders on, a folder of the tree that cannot be read is left out and told
+  once, and is no longer watched by its time, nor is one of several folders shown together
+  that cannot be read. A change in it is seen through its parent (a rename or a removal) or with
+  F5. A subfolder that a change had read again, and that can no longer be read, keeps its images
+  in the list and is told once; the rest of the tree is not read again. A folder opened that
+  cannot be read is told and no longer watched either: F5, or opening it again, lists it once it
+  can be read. Before, on a cifs share, where a folder without access answers a new time at each
+  look, the tree was read again from the start over and over, and might never finish, and a
+  folder opened that could not be read was told again every few seconds (#382).
 
 ## [0.119.0] - 2026-12-11
 

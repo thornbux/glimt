@@ -215,6 +215,11 @@ Each of these is how a part of the code is added to, or what a change there must
   so reads: a widget, a `tf!`, a notice, a failure, a screen reader, the title, a print, an
   error returned, and every function of the crate that tells the user what it is given, found
   in the code by what it takes and where it passes it on.
+  egui's own text calls are in `clippy.toml`, except what clippy cannot name, which review
+  holds as a class: every pub field and enum variant of egui that holds text (the window title,
+  `ViewportBuilder::title`, first), and every `From` into `WidgetText`, `RichText`, `Atom` or
+  `AtomKind`. When egui is updated, its text-taking API is listed again from its source, as the
+  comment above those entries says, and each new call is refused there.
 - **A notice** (the message over the image) is given with `self.notice.give(text)` and taken
   away with `self.notice.clear()`, never assigned. That way each notice gets a new number, by
   which a screen reader knows that the same text was given again
