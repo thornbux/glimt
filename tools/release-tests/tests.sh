@@ -2418,6 +2418,25 @@ for v in new old; do
     else
         note "old: rclone-fold: a folder's case-only rename: $got"
     fi
+    # r3 C1: rclone also folds Unicode forms. A photo named Café.jpg in NFD is there, and another
+    # photo is renamed to Café.jpg typed in NFC: the rename must be refused and both photos kept,
+    # never the NFD photo written over.
+    mkdir -p $m/nfd; blue_photo 64x64 "$m/nfd/$(printf 'Cafe\xcc\x81.jpg')"; blue_photo 32x32 $m/nfd/b.jpg
+    nfd_want="$(md5sum <"$b/nfd/$(printf 'Cafe\xcc\x81.jpg')" | cut -c1-8) $(md5sum <$b/nfd/b.jpg | cut -c1-8)"
+    start $m/nfd
+    until_current $m/nfd/b.jpg 30
+    key ctrl+r; until_drawn "OK (Enter)"; key ctrl+a; xdotool type --delay 30 "$(printf 'Caf\xc3\xa9.jpg')"; key Return
+    told=no
+    until_error_notice rclone-fold-$V-nfd 10 && told=yes
+    shot rclone-fold-$V-nfd
+    quit
+    got="told: $told $(md5sum <"$b/nfd/$(printf 'Cafe\xcc\x81.jpg')" 2>/dev/null | cut -c1-8) $(md5sum <$b/nfd/b.jpg 2>/dev/null | cut -c1-8)"
+    if [ $V = new ]; then
+        expect "rclone-fold: a rename to the NFC spelling of an NFD photo there is refused, both photos kept" \
+            "$got" "told: yes $nfd_want"
+    else
+        note "old: rclone-fold: a rename to the NFC spelling of an NFD photo: $got (want told: yes $nfd_want)"
+    fi
     fusermount3 -uz $m
 done
 
