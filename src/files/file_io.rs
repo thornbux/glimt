@@ -2219,7 +2219,10 @@ fn probe_renames(folder: &Path, sweep: bool) -> std::io::Result<RenameFacts> {
     let name = |end: &str| folder.join(format!("{PROBE_PREFIX}{}-{k}-{end}", instance_tag()));
     let (made, renamed, linked) = (name("a"), name("b"), name("c"));
     let probed = (|| {
-        drop(create_copy_at(&made)?);
+        // A byte is written, so that rclone uploads the file before its close returns. One never
+        // written to is uploaded only once the kernel lets go of it, after the close, which can
+        // come after the removal below and leave the file on the server.
+        std::io::Write::write_all(&mut create_copy_at(&made)?, b"g")?;
         let (way, at) = match rename_noreplace(&made, &renamed) {
             Ok(()) => (ProbedWay::NoReplace, &renamed),
             Err(e) if is_no_one_step(&e) => match link(&made, &linked) {
@@ -3592,6 +3595,9 @@ fn remove_own_path(path: &Path, kind: OwnName) -> std::io::Result<()> {
         std::fs::remove_file::<&Path>,
         std::fs::remove_dir_all::<&Path>,
     );
+    // In a test, a share may upload an empty file after its removal, as rclone does.
+    #[cfg(test)]
+    let uploaded_late = crate::support::test_support::simulated_share_uploads_late(path);
     let removed = match kind {
         // Glimt's own: a probe's name, never a folder.
         OwnName::File => remove_file(path),
@@ -3605,6 +3611,10 @@ fn remove_own_path(path: &Path, kind: OwnName) -> std::io::Result<()> {
             Err(e) => Err(e),
         },
     };
+    #[cfg(test)]
+    if let (Ok(()), Some(upload)) = (&removed, uploaded_late) {
+        upload();
+    }
     match removed {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
         removed => removed,
@@ -6517,6 +6527,26 @@ mod tests {
         assert_eq!(std::fs::read_to_string(&b).unwrap(), "b");
         assert_eq!(std::fs::read_to_string(&nfd).unwrap(), "nfd");
         assert!(super::is_surely_gone(&nfc));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// Risk: on rclone, which uploads a file never written to only after its close has returned,
+    /// the probe's file is uploaded after its removal and stays in the user's folder.
+    #[test]
+    fn a_probe_leaves_nothing_where_an_empty_file_is_uploaded_late() {
+        let dir =
+            std::env::temp_dir().join(format!("glimt-test-probe-late-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let share = crate::support::test_support::SimulatedShare::over(&dir);
+        share.uploads_unwritten_files_late();
+        let probed = super::probe_renames(&dir, false);
+        drop(share);
+        assert!(probed.is_ok(), "{probed:?}");
+        let left: Vec<_> = (std::fs::read_dir(&dir).unwrap())
+            .map(|e| e.unwrap().file_name())
+            .collect();
+        assert!(left.is_empty(), "{left:?}");
         std::fs::remove_dir_all(dir).unwrap();
     }
 

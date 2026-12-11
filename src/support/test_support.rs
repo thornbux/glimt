@@ -316,6 +316,14 @@ impl SimulatedShare {
         self.add(Names::Everywhere, None, Answer::UnlinkFails(errno));
     }
 
+    /// Makes an empty file of Glimt's own in the share's folder come back after its removal, as
+    /// rclone uploads a file never written to only once the kernel lets go of it, after its
+    /// close has returned, so that the upload can come after the removal
+    /// (`simulated_share_uploads_late`).
+    pub(crate) fn uploads_unwritten_files_late(&self) {
+        self.add(Names::Everywhere, None, Answer::UploadsUnwrittenLate);
+    }
+
     /// Makes a move from a name in the share's folder cross to another file system, so that it
     /// is a copy and an unlink, as a move to another disk is, and a test needs no second disk.
     pub(crate) fn moves_cross_devices(&self) {
@@ -849,6 +857,8 @@ enum Answer {
     SyncFails(i32),
     /// The names are on an NFS mount.
     MountedAsNfs,
+    /// An empty file removed comes back (`simulated_share_uploads_late`).
+    UploadsUnwrittenLate,
     /// The work is done once at the moment of the call, as another program would act then.
     Runs(RawCall, Option<Work>),
     /// The look at a file picked gives no answer while the rule stands.
@@ -1572,6 +1582,7 @@ pub(crate) fn simulated_share_before(call: RawCall, path: &std::path::Path) -> s
         Answer::ReplaceCopiesThenFails(_)
         | Answer::LinkAnswersExists
         | Answer::MountedAsNfs
+        | Answer::UploadsUnwrittenLate
         | Answer::StaleName
         | Answer::FoldsCase => Ok(()),
     }
@@ -1738,6 +1749,23 @@ pub(crate) fn simulated_share_mounted_as(path: &std::path::Path) -> Option<&'sta
         .find(|rule| rule.holds_for(path) && matches!(rule.answer, Answer::MountedAsNfs))?;
     rule.hits += 1;
     Some("nfs")
+}
+
+/// Returns the upload that the simulated share over `path` makes after the removal of `path`,
+/// Glimt's own, about to be removed: the empty file again, where the share uploads files never
+/// written to late (`SimulatedShare::uploads_unwritten_files_late`) and `path` is empty. Returns
+/// `None` elsewhere.
+pub(crate) fn simulated_share_uploads_late(path: &std::path::Path) -> Option<impl FnOnce()> {
+    let mut shares = lock_even_if_poisoned(&SHARES);
+    let share = shares
+        .iter_mut()
+        .find(|share| path.starts_with(&share.dir))?;
+    let rule = (share.rules.iter_mut())
+        .find(|rule| rule.holds_for(path) && matches!(rule.answer, Answer::UploadsUnwrittenLate))?;
+    rule.hits += 1;
+    let is_empty = std::fs::metadata(path).is_ok_and(|meta| meta.is_file() && meta.len() == 0);
+    let path = path.to_path_buf();
+    is_empty.then_some(move || std::fs::write(path, "").unwrap())
 }
 
 /// Tells the simulated share over `path` the answer `result` of a step from that name, which
