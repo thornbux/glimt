@@ -12,6 +12,7 @@ The rules live in these files, and each is read before the work it covers:
 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | The code layout (a row for each file), and what holds across the parts: threads, state, the file list, text for the user, notices, XMP | adding a module, a part's state, a thread, a view of the list, a text or a notice |
 | [docs/FROZEN.md](docs/FROZEN.md) | What is frozen in 1.x and the tests that hold it, the `--remote` answers, renames through tables of old names | changing a setting, an option, a command, a file Glimt owns or a name in `src/frozen-1.0.txt` |
 | [docs/RELEASING.md](docs/RELEASING.md) | The release rules, what must be fixed and when, hardening, the limits decided ([docs/adr/](docs/adr/)), and the steps of a release | an audit, a ranking of findings, or a release |
+| [po/AGENTS.md](po/AGENTS.md) | How a text is translated, and what the tests of `lang` hold | adding or changing a text for the user |
 
 ## The rules that are never broken
 
@@ -40,14 +41,16 @@ The rules live in these files, and each is read before the work it covers:
 
 ## Goals that decide every change
 
-- **Fast and snappy, always.** Nothing heavy on the UI thread: decoding, folder listing, file
-  operations, mounting and external programs run in background threads and report back over
-  `mpsc` channels, with a repaint request. Show the busy pointer while they run (the `busy`
-  count, or a `threads::Working` held for the work) when the user started the work and waits
-  for it. A look-up that nobody waits for, such as the folder's size in the status bar or the
-  list of printers, shows no busy pointer, so the pointer is not busy while the user can go
-  on. How each thread says which, and what keeps the window's thread off the disk, is
-  in docs/ARCHITECTURE.md, *Threads and the window*.
+- **Fast and snappy, always.**
+  - Nothing heavy on the UI thread. Decoding, folder listing, file operations, mounting and
+    external programs run in background threads and report back over `mpsc` channels, with a
+    repaint request.
+  - Show the busy pointer while they run (the `busy` count, or a `threads::Working` held for
+    the work) when the user started the work and waits for it.
+  - A look-up that nobody waits for, such as the folder's size in the status bar or the list
+    of printers, shows no busy pointer, so the pointer is not busy while the user can go on.
+  - How each thread says which, and what keeps the window's thread off the disk, is in
+    docs/ARCHITECTURE.md, *Threads and the window*.
 - **As fast with 500,000 files in a folder as with 10.** No O(n) work per frame, no system call
   per file in the list (use `DirEntry::file_type`), draw lists with `show_rows`, compare file
   names as bytes, and sort by a key that looks at the disk with `sort_by_cached_key`, once for
@@ -101,11 +104,15 @@ every language but `no_nb.po`. How, and what the tests of `lang` hold, is in
 
 ## How to add things
 
-- **An action:** add a variant to `Action`, `action Name` at the end of `src/keys-1.0.txt`,
-  its menu label in `Action::label`, and a key in `SHORTCUTS` if Geeqie has one. Put Shift and
-  Ctrl+Shift combinations before the plain key, because egui ignores an extra Shift when it
-  matches a key. Handle the action in `App::run`, and add it to a menu with `menu_item` or
-  `menu_toggle`.
+- **An action.**
+  1. Register it: a variant of `Action`, `action Name` at the end of `src/keys-1.0.txt`, its
+     menu label in `Action::label`, and a key in `SHORTCUTS` if Geeqie has one.
+  2. Put Shift and Ctrl+Shift combinations before the plain key, because egui ignores an extra
+     Shift when it matches a key.
+  3. Handle it in `App::run`, and add it to a menu with `menu_item` or `menu_toggle`.
+  4. Name what it acts on in `Action::target` (below).
+
+  The trap: the shown image must never stand in for the files the user picked.
   - Name what it acts on in `Action::target`: the selection (`App::targets`), the shown image,
     or no file. A menu about the selection, such as the file list's right-click menu
     (`file_menu`), offers only actions on the selection.
@@ -118,13 +125,15 @@ every language but `no_nb.po`. How, and what the tests of `lang` hold, is in
   - A feature or dialog that selects the files it acts on (Find Duplicates, Check Images,
     Rename Many) does so with `select_for_action`, which refuses while the search hides any of
     them.
-- **A setting** (asked for first, as it is frozen once released): one line
-  `name: Type = default` in `config!`; values are read with `FromStr`
-  and written with `Display`. Add a checkbox in Preferences, and clamp ranges in
-  `Config::parse`. Settings stay in `Config` even when their feature is not built in, so saving
-  never drops them. A setting that has a setter (`set_…`, or `toggle_setting` for a View
-  toggle) is changed only through that setter, also from Preferences, so that whatever else the
-  menu does happens there too (`source_rules::settings_change_through_their_setters`).
+- **A setting** (asked for first, as it is frozen once released).
+  - Where it is registered: one line `name: Type = default` in `config!`; values are read with
+    `FromStr` and written with `Display`. A checkbox in Preferences, and ranges clamped in
+    `Config::parse`.
+  - The traps: settings stay in `Config` even when their feature is not built in, so saving
+    never drops them. A setting that has a setter (`set_…`, or `toggle_setting` for a View
+    toggle) is changed only through that setter, also from Preferences, so that whatever else
+    the menu does happens there too (`source_rules::settings_change_through_their_setters`).
+  - The rules: docs/FROZEN.md.
 - **A format:** built in when the `image` crate reads it with no new dependency (its feature in
   `Cargo.toml`, the extension in `listing::EXTS`, a test in `decode.rs`). Otherwise it is an
   added format in `examples/formats` (read by `src/images/added_formats.rs`) with a check in
@@ -149,19 +158,16 @@ every language but `no_nb.po`. How, and what the tests of `lang` hold, is in
 - **A user-visible change** gets a line under `[Unreleased]` in `CHANGELOG.md`, in its own
   commit. A line about behaviour is written from the paths the change was checked against,
   each case as the code does it, no more and no less.
-- **A UI text:** in `tr("…")` or `tf!("…", name)`, with its translation in every `po/*.po`
-  (see Language). Text for the user is a `format::ShownText`: `tr` and `tf!` return one, and
-  every place text reaches the user takes one (the `menus` helpers, `DrawShown`, `ShownTip`,
-  `ShownChoice`, `ShownHint`, `ShownSlider`, `ShownUnit`, `ShownLayout`,
-  `PaintShown`, `window`, `collapsing`, `rich`, `single_line`, `titled` and `spoken`,
-  `Notice::give`, `Failure`, `Told::Notice`, `NoticeSender::send`, the title). egui's own
-  text calls are in `clippy.toml`, except what clippy cannot name, which review holds as a
-  class: every pub field and enum variant of egui that holds text (the window title,
-  `ViewportBuilder::title`, first), and every `From` into `WidgetText`, `RichText`, `Atom` or
-  `AtomKind`. When egui is updated, its
-  text-taking API is listed again from its source, as the comment above those entries says,
-  and each new call is refused there. How a text for the user is made, and a cause or a
-  path in it, is in docs/ARCHITECTURE.md, *Text for the user*.
+- **A UI text.**
+  - Where it goes: `tr("…")` or `tf!("…", name)`, with its translation in every `po/*.po` (see
+    Language).
+  - The trap: text for the user is a `format::ShownText`. `tr` and `tf!` return one, and every
+    place text reaches the user takes one (the `menus` helpers, `DrawShown`, `ShownTip`,
+    `ShownChoice`, `ShownHint`, `ShownSlider`, `ShownUnit`, `ShownLayout`, `PaintShown`,
+    `window`, `collapsing`, `rich`, `single_line`, `titled` and `spoken`, `Notice::give`,
+    `Failure`, `Told::Notice`, `NoticeSender::send`, the title).
+  - The rules: docs/ARCHITECTURE.md, *Text for the user*, which also says how egui's own text
+    calls are refused in `clippy.toml` and what review holds when egui is updated.
 - **A test** of non-trivial logic, and a `survives_broken_*` test of a parser of file contents:
   docs/CODE_STYLE.md, *Tests*.
 - **Touching the disk or starting a program** goes through one function each, and `clippy.toml`
@@ -192,16 +198,26 @@ is in docs/CODE_STYLE.md, *Fix the root, once, and right the first time*.
 
 ## Before every commit
 
+Every commit:
+
 ```sh
 cargo fmt
 cargo clippy --profile quick --all-targets -- -D warnings
 cargo test --profile quick
 cargo clippy --profile quick --all-targets --all-features -- -D warnings
 cargo test --profile quick --all-features
+```
+
+When `Cargo.lock` or a text for the user changed:
+
+```sh
 python3 tools/sbom.py             # sbom.cdx.json and THIRD-PARTY-LICENSES.txt, from Cargo.lock
 python3 tools/flatpak-sources.py  # flatpak/cargo-sources.json, the Flatpak's crates
 python3 tools/pot.py              # po/glimt.pot, after a text is added or changed
 ```
+
+CI and the full check run the rest: `cargo fmt --check`, builds with `--locked`, a `cargo
+check` with the Rust of `rust-version`, and `tools/check.sh` for all of it in Docker (below).
 
 - **A branch per feature or fix**, named after it (`flatpak`, `slideshow-transitions`), made
   from the release branch `release-X.Y.Z` and merged into it, so that a release gathers several
@@ -258,17 +274,21 @@ It asks the maintainer before it:
   time;
 - decides or changes a limit (docs/RELEASING.md, *Limits that are decided, not chased*,
   and docs/adr/);
-- weakens a check: removes or loosens an assertion, takes a line out of `src/frozen-1.0.txt`
-  or `src/keys-1.0.txt`, raises a limit of the tests, changes `clippy.toml`, or adds an entry to
-  a check's list of exceptions (`OUTSIDE`, a `source_rules` list, `#[allow(…)]`, a row of
-  `ALLOWED_RAW_CALLS`, which every new `#[allow(clippy::disallowed_methods)]` needs). A new
-  exception that the rules allow carries its reason, said again in the commit message, and
-  after the maintainer's yes the line `Approved-by: maintainer`. CI (`tools/approved-check.sh`)
-  asks for that line only on a commit that changes `clippy.toml` or `src/frozen-1.0.txt`, takes
-  a line out of `src/keys-1.0.txt`, or adds a row to `ALLOWED_RAW_CALLS`. The other cases (an
-  `#[allow(…)]` or `#[expect(…)]` of another lint, `OUTSIDE`, the other `source_rules` lists, a
-  test limit raised, an assertion removed or loosened) are asked for all the same, but CI does
-  not check them;
+- weakens a check:
+  - removes or loosens an assertion, or raises a limit of the tests;
+  - takes a line out of `src/frozen-1.0.txt` or `src/keys-1.0.txt`, or changes `clippy.toml`;
+  - adds an entry to a check's list of exceptions: `OUTSIDE`, a `source_rules` list,
+    `#[allow(…)]`, or a row of `ALLOWED_RAW_CALLS` (which every new
+    `#[allow(clippy::disallowed_methods)]` needs).
+
+  A new exception that the rules allow carries its reason, said again in the commit message,
+  and after the maintainer's yes the line `Approved-by: maintainer`.
+  - CI checks that line (`tools/approved-check.sh`) only on a commit that changes `clippy.toml`
+    or `src/frozen-1.0.txt`, takes a line out of `src/keys-1.0.txt`, or adds a row to
+    `ALLOWED_RAW_CALLS`.
+  - The other cases are asked for all the same, but CI does not check them: an `#[allow(…)]`
+    or `#[expect(…)]` of another lint, `OUTSIDE`, the other `source_rules` lists, a test limit
+    raised, an assertion removed or loosened;
 - adds a new `source_rules` check or widens one to a new rule (*Fix the root*: a type, a lint
   or module privacy comes first);
 - force-pushes, rewrites pushed history, or resets work it did not make;
