@@ -14,9 +14,12 @@ and versions follow [Semantic Versioning](https://semver.org/).
   start after a kill between a folder's two renames renames it on, and one after both makes the
   marks and collection entries follow the new spelling, told by the folder's listing; a Glimt
   older than 0.119 started then leaves the folder at its hidden name (.glimt-rename-…-folder),
-  with nothing lost. On rclone, in a folder that also holds a name with letters outside ASCII
-  (such as Ærø.jpg), such a rename can be refused and told: rclone folds those letters in ways
-  Glimt cannot tell from the folder's names, so it never takes the new name for free there.
+  with nothing lost. If a folder's second rename fails and putting it back fails too, it stays
+  at its hidden name, which is told, and the next start puts it right. On rclone, in a folder
+  that holds a name with letters outside ASCII (such as Ærø.jpg), such a rename can be refused
+  and told, and the folder or photo keeps its old name: rclone folds those letters in ways
+  Glimt cannot tell from the folder's names, so there Glimt does not trust the folder's listing
+  over a look that still finds the old spelling at the new name for a moment.
 - A photo with another hard link (such as a hard-link backup), renamed to another case of its
   name (a.jpg to A.jpg) on a disk that ignores case and has hard links (an NFS share of a Mac's
   disk, NTFS with ignore_case), alone or by Rename Many, is renamed. Before, its one name in
