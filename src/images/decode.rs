@@ -3493,6 +3493,51 @@ mod tests {
         std::fs::remove_file(&file).unwrap();
     }
 
+    /// Risk: djpeg holds the whole image of a baseline JPEG stored in a scan for each colour,
+    /// gigabytes for a large or crafted one, beyond the decodes' budget. It is skipped where
+    /// djpeg is not installed.
+    #[test]
+    fn djpeg_holds_no_more_than_the_part_it_gives() {
+        if !crate::files::external::has_program("djpeg") {
+            eprintln!("skipped: no djpeg");
+            return;
+        }
+        // 2048×2048 in RGB, one scan for each colour, each block a DC of 0 and an end of
+        // block, which tables of one code of one bit each make two bits: 25 MB in djpeg.
+        let segment = |marker: u8, body: &[u8]| {
+            let length = u16::try_from(body.len() + 2).unwrap().to_be_bytes();
+            [&[0xff, marker], &length[..], body].concat()
+        };
+        let mut jpeg = vec![0xff, 0xd8];
+        jpeg.extend(segment(0xdb, &[[0].as_slice(), &[1; 64]].concat()));
+        let frame = [8, 8, 0, 8, 0, 3, 1, 0x11, 0, 2, 0x11, 0, 3, 0x11, 0];
+        jpeg.extend(segment(0xc0, &frame));
+        for class in [0x00, 0x10] {
+            let mut table = vec![class, 1];
+            table.extend([0; 16]);
+            jpeg.extend(segment(0xc4, &table));
+        }
+        for component in 1..=3 {
+            jpeg.extend(segment(0xda, &[1, component, 0, 0, 63, 0]));
+            jpeg.extend(vec![0; 256 * 256 * 2 / 8]);
+        }
+        jpeg.extend([0xff, 0xd9]);
+        let file =
+            std::env::temp_dir().join(format!("glimt-test-scans-{}.jpg", std::process::id()));
+        std::fs::write(&file, &jpeg).unwrap();
+        let part = super::ImagePart {
+            rect: [100, 100, 64, 64],
+            eighths: 8,
+        };
+        let decoded = super::jpeg_part(&file, part, true);
+        std::fs::remove_file(&file).unwrap();
+        let why = match decoded {
+            Err(e) => e.cause,
+            Ok(_) => panic!("djpeg held the whole image"),
+        };
+        assert!(why.as_str().contains("Backing store"), "{why}");
+    }
+
     /// A JPEG far larger than the window is decoded scaled, turned upright by its EXIF, with
     /// its full upright size. One that needs more than half its pixels is left to image.
     #[test]

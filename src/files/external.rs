@@ -596,7 +596,14 @@ pub fn djpeg_part(
     use crate::images::decode::{DecodeError, DecodeInput, told_by_program};
     let input = DecodeInput::reserve(max)?;
     let file = crate::images::decode::open_regular(path)?;
+    // djpeg holds a JPEG's whole image in memory only for a JPEG it cannot decode row by row,
+    // such as a baseline JPEG stored in separate scans for each colour, where #369's scan would
+    // take 1.75 GB and a crafted header 25 GB. It may hold no more than the part it gives,
+    // which the budget holds, and refuses such a JPEG with "Backing store not supported". A
+    // JPEG decoded row by row holds no whole image, and the bound does not reach it.
     let mut child = stoppable_command("djpeg")
+        .arg("-maxmemory")
+        .arg(max.div_ceil(1024).to_string())
         .args(args)
         .arg("-pnm")
         .stdin(file)
