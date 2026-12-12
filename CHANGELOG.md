@@ -5,6 +5,12 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed
+
+- Check for Updates no longer reads the user's ~/.curlrc (#374), whose options could make every
+  check fail (an `-o`) or follow a redirect (`-L`). A proxy set only in ~/.curlrc is no longer
+  used for the check; one set in the environment (`https_proxy`) still is.
+
 ## [0.120.0] - 2026-12-12
 
 ### Fixed
