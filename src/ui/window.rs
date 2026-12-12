@@ -918,23 +918,17 @@ mod tests {
                 app.track_window(ui.ctx());
             });
         };
-        // The save waits until the close has seen it running, as on a slow disk. Before, a save
+        // The save is held until the close has seen it started, as on a slow disk. Before, a save
         // that failed at once let the close go on, and the test failed now and then.
         let a = dir.join("a.png");
-        let hold = |held: bool| {
-            use crate::support::threads::{HELD_FILES, lock_even_if_poisoned};
-            let mut files = lock_even_if_poisoned(&HELD_FILES);
-            files.retain(|p| *p != a);
-            files.extend(held.then(|| a.clone()));
-        };
-        hold(true);
+        let held = crate::support::threads::HeldStarts::on_this_thread();
         close(&mut app);
         assert!(app.file_operations.is_saving(&a));
         // A warning kept until drawn, such as an edit without its lock, gives the close's
         // message a new notice. Before, the close's notice was known by its number, so the
         // notice under the new number kept the close's text above the failure.
         (app.notice).keep_until_drawn(crate::viewer::view::Failure::from("a lock warning"));
-        hold(false);
+        drop(held);
         // Passes of `logic` alone, as while the window is minimized, take the failure before any
         // `poll_background`. The close's notice goes with the close that the failure forgot.
         // Before, it stayed above the failure, though the window stays open, and the test failed
@@ -966,10 +960,10 @@ mod tests {
         assert!(!app.file_operations.is_saving(&a));
         // A turn made after that, while the window waits for other work, is saved.
         app.viewing.set_turn((2, false), a.clone());
-        hold(true);
+        let held = crate::support::threads::HeldStarts::on_this_thread();
         close(&mut app);
         assert!(app.file_operations.is_saving(&a));
-        hold(false);
+        drop(held);
         assert!(run_background_until(&mut app, &ctx, over));
         std::fs::remove_dir_all(dir).unwrap();
     }

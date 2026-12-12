@@ -2441,8 +2441,6 @@ impl crate::App {
         let saved = self.file_operations.saved_tx.clone();
         self.file_operations.saving.insert(path.clone());
         self.run_in_background(ctx, Vec::new(), Names::Kept, move || {
-            #[cfg(test)]
-            crate::support::threads::wait_in_a_test_while_held(&path);
             // When another program removed or renamed the file meanwhile, there is nothing to
             // save the turn into, and the user is told that it was not saved. It is looked at
             // here, not in the window's thread, because it waits for the disk.

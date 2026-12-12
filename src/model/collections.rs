@@ -478,8 +478,6 @@ impl crate::App {
                 },
             };
             let name = escaped_name(file.file_stem().unwrap_or_default());
-            #[cfg(test)]
-            crate::support::threads::wait_in_a_test_while_held(&file);
             let (told, failed) = match append(&file, &paths, if_missing) {
                 Ok(n) => (
                     tf!("{n} added to the collection \"{name}\"", n, name),
@@ -1439,12 +1437,11 @@ mod tests {
         ));
         let file = dir.join("trip.gqv");
         std::fs::write(&file, b"").unwrap();
-        let held = &crate::support::threads::HELD_FILES;
-        crate::support::threads::lock_even_if_poisoned(held).push(file.clone());
+        let held = crate::support::threads::HeldStarts::on_this_thread();
         let targets = app.targets().unwrap();
         app.add_to_collection(&ctx, targets, super::CollectionAddedTo::Saved(file.clone()));
         let is_free = app.are_free_to_change(std::slice::from_ref(&a));
-        crate::support::threads::lock_even_if_poisoned(held).retain(|p| *p != file);
+        drop(held);
         assert!(!is_free, "a.png was free to change while its add ran");
         assert!(crate::support::test_support::run_background_until(
             &mut app,
@@ -1464,7 +1461,6 @@ mod tests {
     fn an_add_waits_only_for_what_moves_its_files() {
         use crate::files::file_ops::JobWrites;
         use crate::support::test_support::run_background_until;
-        use crate::support::threads::{HELD_FILES, lock_even_if_poisoned};
         let dir =
             std::env::temp_dir().join(format!("glimt-test-gqv-narrow-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
@@ -1483,19 +1479,21 @@ mod tests {
         assert!(copying.is_some() && keywords.is_some());
         app.list.set_unchecked_entries(true);
         // Another add of a.png, held until the test lets it go.
-        lock_even_if_poisoned(&HELD_FILES).push(other.clone());
+        let held = crate::support::threads::HeldStarts::on_this_thread();
         let targets = app.targets().unwrap();
         app.add_to_collection(
             &ctx,
             targets,
             super::CollectionAddedTo::Saved(other.clone()),
         );
+        let other_add = held.next();
+        drop(held);
         let targets = app.targets().unwrap();
         app.add_to_collection(&ctx, targets, super::CollectionAddedTo::Saved(file.clone()));
         let added = run_background_until(&mut app, &ctx, |_| {
             super::load(&file).is_ok_and(|entries| entries == std::slice::from_ref(&a))
         });
-        lock_even_if_poisoned(&HELD_FILES).retain(|p| *p != other);
+        other_add.run();
         assert!(added, "refused: {:?}", app.notice.text());
         drop((copying, keywords));
         app.list.set_unchecked_entries(false);

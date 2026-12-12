@@ -34,15 +34,18 @@ const MOST_STUCK: usize = 32;
 #[cfg(test)]
 pub(crate) static BREAKING_FILES: Mutex<Vec<std::path::PathBuf>> = Mutex::new(Vec::new());
 
-/// In a test, the files whose work waits where it calls `wait_in_a_test_while_held`, until the
-/// test takes them out, as a write to a slow share would. Each test names files of its own.
-#[cfg(test)]
-pub(crate) static HELD_FILES: Mutex<Vec<std::path::PathBuf>> = Mutex::new(Vec::new());
-
 thread_local! {
     /// Whether this thread waits for room in the decode budget (`WaitingForRoom`). The
     /// `Progress` of its job, which another thread reads, holds it too.
     static WAITING_FOR_ROOM: Arc<AtomicBool> = Arc::new(AtomicBool::new(false));
+}
+
+#[cfg(test)]
+thread_local! {
+    /// In a test, the starts of `spawn_answering` and `spawn_told` that this thread made while
+    /// it holds them (`HeldStarts`), in order, or `None` while it holds none.
+    static HELD_STARTS: std::cell::RefCell<Option<std::collections::VecDeque<HeldStart>>> =
+        const { std::cell::RefCell::new(None) };
 }
 
 #[cfg(test)]
@@ -712,6 +715,56 @@ impl NoticeSender {
     }
 }
 
+/// While it is held, the starts of `spawn_answering` and `spawn_told` that the test's thread
+/// makes wait in a queue until the test runs them (`next`, `HeldStart::run`), as work on a slow
+/// disk would. Each runs on a thread of its own, never on the test's, so a race with the window
+/// is not hidden. Starts that other threads make are not held. Dropping it runs what is left,
+/// in order.
+#[cfg(test)]
+pub(crate) struct HeldStarts(());
+
+#[cfg(test)]
+impl HeldStarts {
+    pub(crate) fn on_this_thread() -> HeldStarts {
+        HELD_STARTS.set(Some(Default::default()));
+        HeldStarts(())
+    }
+
+    /// Takes the first start held out of the queue, still not running.
+    pub(crate) fn next(&self) -> HeldStart {
+        let next = HELD_STARTS.with_borrow_mut(|held| held.as_mut().and_then(|h| h.pop_front()));
+        next.expect("no start was held")
+    }
+}
+
+#[cfg(test)]
+impl Drop for HeldStarts {
+    fn drop(&mut self) {
+        // Each start left runs as it is dropped, in order.
+        drop(HELD_STARTS.take());
+    }
+}
+
+/// A start that `HeldStarts` held, which runs on a thread of its own when the test runs it or
+/// drops it.
+#[cfg(test)]
+pub(crate) struct HeldStart(Option<(Busy, Box<dyn FnOnce() + Send>)>);
+
+#[cfg(test)]
+impl HeldStart {
+    /// Starts its thread (`Drop`).
+    pub(crate) fn run(self) {}
+}
+
+#[cfg(test)]
+impl Drop for HeldStart {
+    fn drop(&mut self) {
+        if let Some((busy, work)) = self.0.take() {
+            spawn(busy, work);
+        }
+    }
+}
+
 /// Returns a channel whose answers carry a busy pointer counted in `busy` (`AnswerSender`), and
 /// the half the window reads. The window drops the pointer after it has handled the answer.
 pub(crate) fn answer_channel<T>(
@@ -1067,11 +1120,27 @@ pub(crate) fn spawn_answering<T: Send + 'static>(
     work: impl FnOnce() -> T + Send + 'static,
 ) {
     let (pointer, ctx) = (answers.pointer(), ctx.clone());
-    spawn(Busy::ShownBy(ShownBy::TheAnswer), move || {
+    start_or_hold(Busy::ShownBy(ShownBy::TheAnswer), move || {
         // A window that is gone has no use for the answer.
         let _ = answers.send_with_pointer(work(), pointer);
         ctx.request_repaint();
     });
+}
+
+/// Starts a thread that does `work`, as `spawn` does. In a test that holds the starts of this
+/// thread (`HeldStarts`), the start waits instead until the test runs it.
+fn start_or_hold(busy: Busy, work: impl FnOnce() + Send + 'static) {
+    #[cfg(test)]
+    let Some((busy, work)) = HELD_STARTS.with_borrow_mut(|held| match held {
+        Some(held) => {
+            held.push_back(HeldStart(Some((busy, Box::new(work)))));
+            None
+        }
+        None => Some((busy, work)),
+    }) else {
+        return;
+    };
+    spawn(busy, work);
 }
 
 /// Starts a thread that does `work`, which writes, through `told_work`: what it returns and a
@@ -1082,9 +1151,9 @@ pub(crate) fn spawn_told(
     ctx: &eframe::egui::Context,
     held: impl Send + 'static,
     work: impl FnOnce() -> Option<Told> + Send + 'static,
-) -> std::thread::JoinHandle<()> {
+) {
     let work = told_work(notices, ctx, held, work);
-    spawn(Busy::ShownBy(ShownBy::WhatItHolds), work)
+    start_or_hold(Busy::ShownBy(ShownBy::WhatItHolds), work);
 }
 
 /// Returns the processor time that the calling thread has used, for a test of what work costs.
@@ -1129,15 +1198,6 @@ pub(crate) fn panic_in_a_test_at(path: &std::path::Path) {
         .any(|p| p == path)
     {
         panic!("a file that breaks the work");
-    }
-}
-
-/// Waits while `path` is one of `HELD_FILES`, for a test of what the window does while the work
-/// on that file still runs.
-#[cfg(test)]
-pub(crate) fn wait_in_a_test_while_held(path: &std::path::Path) {
-    while lock_even_if_poisoned(&HELD_FILES).iter().any(|p| p == path) {
-        std::thread::sleep(std::time::Duration::from_millis(5));
     }
 }
 
@@ -1593,6 +1653,26 @@ mod tests {
         );
         drop(pointer);
         assert_eq!(count.load(Ordering::SeqCst), 0);
+    }
+
+    /// Risk: a test that holds work (`HeldStarts`) seeing it run before it lets it go, or
+    /// run on the test's own thread, where a race with the window would not show.
+    #[test]
+    fn a_held_start_runs_on_its_own_thread_only_when_the_test_runs_it() {
+        use std::sync::{Arc, atomic::AtomicUsize, atomic::Ordering};
+        let ctx = eframe::egui::Context::default();
+        let count = Arc::new(AtomicUsize::new(0));
+        let (answers, rx) = super::answer_channel(&count);
+        let held = super::HeldStarts::on_this_thread();
+        super::spawn_answering(answers, &ctx, std::thread::current);
+        let start = held.next();
+        drop(held);
+        assert_eq!(count.load(Ordering::SeqCst), 1, "held without its pointer");
+        let waited = std::time::Duration::from_millis(100);
+        assert!(rx.recv_timeout(waited).is_err(), "ran before it was let go");
+        start.run();
+        let (ran_on, _pointer) = rx.recv().unwrap();
+        assert_ne!(ran_on.id(), std::thread::current().id(), "ran inline");
     }
 
     /// The busy pointer goes when its work ends, also by a panic.
