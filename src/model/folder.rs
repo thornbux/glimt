@@ -3587,7 +3587,9 @@ mod tests {
         let (mut app, ctx) = app_on(&x);
         app.open_folders(&ctx, vec![x.clone(), y.clone()]);
         app.receive_looked_up(&ctx, std::time::Duration::from_secs(5));
-        let count = |n| move |app: &crate::App| app.list.files().len() == n;
+        // A part shows the files before its listing ends, which is counted only then.
+        let count =
+            |n| move |app: &crate::App| app.list.files().len() == n && !app.folder.is_listing();
         assert!(run_background_until(&mut app, &ctx, count(2)));
         // The watcher reads the folders' times when it starts, which is to be before the change.
         std::thread::sleep(std::time::Duration::from_millis(100));
@@ -4160,7 +4162,9 @@ mod tests {
         let (mut app, ctx) = app_on(&top);
         app.folder.include_subfolders(true);
         app.start_listing(&ctx);
-        let count = |n| move |app: &crate::App| app.list.files().len() == n;
+        // A part shows the files before its listing ends, which is counted only then.
+        let count =
+            |n| move |app: &crate::App| app.list.files().len() == n && !app.folder.is_listing();
         assert!(run_background_until(&mut app, &ctx, count(1)));
         // The folders' times are read with the listing, which is to be before the change.
         std::thread::sleep(std::time::Duration::from_millis(100));

@@ -1513,21 +1513,50 @@ pub(crate) fn open_now(
 /// Runs the window's background work until `done` holds, for at most five seconds. Returns
 /// whether it held. Once it holds, what the work told is taken once more, as work tells before
 /// it stops counting as work, and the window takes what was told after it looks whether work
-/// runs (`answer_awaited_outcomes`).
+/// runs (`answer_awaited_outcomes`). Between its looks it waits for a thread to ask for a
+/// frame, as each does once it has sent its answer, or 20 ms at most, for what `done` reads
+/// that no frame is asked for, such as a file.
 pub(crate) fn run_background_until(
     app: &mut crate::App,
     ctx: &eframe::egui::Context,
     done: impl Fn(&crate::App) -> bool,
 ) -> bool {
-    (0..250).any(|_| {
+    run_background_until_woken(app, ctx, done, std::time::Duration::from_millis(20))
+}
+
+/// `run_background_until`, waiting `at_most` between its looks when no thread asks for a frame.
+fn run_background_until_woken(
+    app: &mut crate::App,
+    ctx: &eframe::egui::Context,
+    done: impl Fn(&crate::App) -> bool,
+    at_most: std::time::Duration,
+) -> bool {
+    use std::sync::{Arc, Condvar, Mutex};
+    let asked = Arc::new((Mutex::new(0u64), Condvar::new()));
+    let seen = asked.clone();
+    ctx.set_repaint_observer(move |_| {
+        *lock_even_if_poisoned(&seen.0) += 1;
+        seen.1.notify_all();
+    });
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    loop {
         app.poll_background(ctx);
-        let now = done(app);
-        match now {
-            true => app.poll_background(ctx),
-            false => std::thread::sleep(std::time::Duration::from_millis(20)),
+        // Read after the look, whose own frames do not count, and before `done`, so a thread
+        // that changes what `done` reads and then asks for a frame is never missed.
+        let before = *lock_even_if_poisoned(&asked.0);
+        if done(app) {
+            app.poll_background(ctx);
+            return true;
         }
-        now
-    })
+        let left = end.saturating_duration_since(std::time::Instant::now());
+        let count = lock_even_if_poisoned(&asked.0);
+        // A poisoned lock only means a panic elsewhere: the count is read again either way.
+        drop((asked.1).wait_timeout_while(count, left.min(at_most), |n| *n == before));
+        // The last wait ends it, as the last of the 250 sleeps did before.
+        if std::time::Instant::now() >= end {
+            return false;
+        }
+    }
 }
 
 /// Answers the raw call `call` on the name `path` as the simulated share over its folder does,
@@ -2829,6 +2858,35 @@ mod tests {
         });
         assert!(ended);
         assert_eq!(app.notice.text(), Some("told at the end"));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// Risk: `run_background_until` sleeping past an answer that asked for a frame, so every
+    /// test that waits for work takes longer than the work.
+    #[test]
+    fn a_frame_asked_for_wakes_the_wait_for_work() {
+        use std::sync::{Arc, atomic::AtomicBool, atomic::Ordering};
+        let id = std::process::id();
+        let dir = std::env::temp_dir().join(format!("glimt-test-woken-{id}"));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (mut app, ctx) = super::app_on(&dir);
+        let answered = Arc::new(AtomicBool::new(false));
+        let (set, asks) = (answered.clone(), ctx.clone());
+        let answering = crate::support::threads::spawn_in_a_test(move || {
+            std::thread::sleep(std::time::Duration::from_millis(50));
+            set.store(true, Ordering::SeqCst);
+            asks.request_repaint();
+        });
+        // With no wait between looks but for the frame, only the frame ends it within 5 s.
+        let an_hour = std::time::Duration::from_secs(3600);
+        let woken = super::run_background_until_woken(
+            &mut app,
+            &ctx,
+            |_| answered.load(Ordering::SeqCst),
+            an_hour,
+        );
+        answering.join().unwrap();
+        assert!(woken);
         std::fs::remove_dir_all(dir).unwrap();
     }
 }
