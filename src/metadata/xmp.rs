@@ -14,7 +14,7 @@ use crate::images::save::DiskIdentity;
 use crate::metadata::xmp_packet::Packet;
 use crate::support::format::ShownText;
 use crate::support::format::escaped_name;
-use crate::support::threads::lock_even_if_poisoned;
+use crate::support::threads::{OneJob, lock_even_if_poisoned};
 use std::path::{Path, PathBuf};
 
 const ALT: &str = "Iptc4xmpCore:AltTextAccessibility";
@@ -239,18 +239,19 @@ type FoldersLocked = std::collections::HashMap<PathBuf, (DiskIdentity, Option<Di
 /// been mounted anew with another file system at the same device and inode, or a link to it
 /// pointed elsewhere. Before, the sidecar writer's thread, which lasts the whole session, kept
 /// the lock it first found for a folder (#171). It is not `Send`, so it is dropped on the
-/// thread whose folders it keeps.
-pub(crate) struct FoldersOfOneJob(std::marker::PhantomData<*const ()>);
+/// thread whose folders it keeps, and it borrows the `threads::OneJob` that only `told_work`
+/// makes, so it cannot outlive that job (#346).
+pub(crate) struct FoldersOfOneJob<'job>(std::marker::PhantomData<(*const (), &'job OneJob)>);
 
-impl FoldersOfOneJob {
-    /// Starts keeping the folders that this thread's sidecar locks look up, for one job.
-    pub(crate) fn for_this_job() -> Self {
+impl<'job> FoldersOfOneJob<'job> {
+    /// Starts keeping the folders that this thread's sidecar locks look up, for `job`.
+    pub(crate) fn for_this_job(_job: &'job OneJob) -> Self {
         FOLDERS_OF_THE_JOB.set(Some(FoldersLocked::new()));
         FoldersOfOneJob(std::marker::PhantomData)
     }
 }
 
-impl Drop for FoldersOfOneJob {
+impl Drop for FoldersOfOneJob<'_> {
     fn drop(&mut self) {
         FOLDERS_OF_THE_JOB.set(None);
     }
@@ -2394,7 +2395,8 @@ mod tests {
         let photos = dir.join("photos");
         std::fs::create_dir_all(&photos).unwrap();
         // The job that `threads::told_work` runs each write in.
-        let _job = super::FoldersOfOneJob::for_this_job();
+        let job = crate::support::threads::OneJob::in_a_test();
+        let _folders = super::FoldersOfOneJob::for_this_job(&job);
         MOUNT_TABLES_PARSED.set(0);
         for i in 0..20 {
             let file = photos.join(format!("{i}.jpg"));

@@ -442,6 +442,21 @@ pub(crate) enum Unwaited {
     AClient,
 }
 
+/// One job of `told_work`, made on its stack while the job runs. Only `told_work` makes one, and
+/// `xmp::FoldersOfOneJob` borrows it, so the folders that the job's sidecar locks look up are
+/// kept for that job alone. No other module can make one, or keep the folders past the job: a
+/// writer's thread that kept them would lock a folder mounted anew since by its old identity
+/// (#171, #346).
+pub(crate) struct OneJob(());
+
+impl OneJob {
+    /// Returns a job for a test that writes sidecars as one job does.
+    #[cfg(test)]
+    pub(crate) fn in_a_test() -> OneJob {
+        OneJob(())
+    }
+}
+
 /// The progress of the job that the worker in each place of a pool does, with the folder its
 /// job is set aside by (`spawn_worker_pool`), `None` while it waits for a job. A worker given up
 /// leaves its place to a new worker with a new `JobStart`, and ends once its job returns, when
@@ -978,7 +993,8 @@ pub(crate) fn told_work(
     move || {
         // The folders of the sidecars that the work locks are looked up once for the work, and
         // again by the next work on this thread (#171).
-        let _folders = crate::metadata::xmp::FoldersOfOneJob::for_this_job();
+        let job = OneJob(());
+        let _folders = crate::metadata::xmp::FoldersOfOneJob::for_this_job(&job);
         let broke = || {
             Some(Told::FailedWrite(Failure::from(crate::support::lang::tr(
                 "A change could not be saved, because Glimt met an error while writing it",
