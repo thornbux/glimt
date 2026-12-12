@@ -491,7 +491,7 @@ impl Folder {
         if !self.change_waits || self.listing_rx.is_some() {
             return None;
         }
-        let left = self.rest_until.saturating_duration_since(Instant::now());
+        let left = self.rest_until.saturating_duration_since(threads::now());
         if !left.is_zero() {
             return Some(left);
         }
@@ -940,7 +940,7 @@ impl Listing {
             files: Ok(ListedRows::Rows(rows)),
             left_out,
             read,
-            read_in: self.started.elapsed(),
+            read_in: threads::now().saturating_duration_since(self.started),
         };
         if self.tx.send(listed).is_ok() {
             self.ctx.request_repaint();
@@ -957,7 +957,7 @@ impl Listing {
             files: Err(unread),
             left_out: Vec::new(),
             read: Vec::new(),
-            read_in: self.started.elapsed(),
+            read_in: threads::now().saturating_duration_since(self.started),
         };
         if self.tx.send(failed).is_ok() {
             self.ctx.request_repaint();
@@ -1050,7 +1050,7 @@ impl Listing {
             files: Ok(ListedRows::Rows(rows)),
             left_out,
             read: Vec::new(),
-            read_in: self.started.elapsed(),
+            read_in: threads::now().saturating_duration_since(self.started),
         };
         if self.tx.send(listed).is_ok() {
             self.ctx.request_repaint();
@@ -1119,7 +1119,7 @@ impl Listing {
             files: Ok(ListedRows::InParts(files)),
             left_out,
             read,
-            read_in: self.started.elapsed(),
+            read_in: threads::now().saturating_duration_since(self.started),
         };
         if self.tx.send(listed).is_ok() {
             self.ctx.request_repaint();
@@ -1210,7 +1210,7 @@ impl Listing {
             files: Ok(rows),
             left_out,
             read,
-            read_in: self.started.elapsed(),
+            read_in: threads::now().saturating_duration_since(self.started),
         };
         if self.tx.send(listed).is_err() {
             return;
@@ -1975,7 +1975,7 @@ impl crate::App {
             saved: saved_list_use,
             saved_tx,
             ctx: ctx2,
-            started: Instant::now(),
+            started: threads::now(),
         };
         // Its busy pointer is `is_listing`, while `listing_rx` waits for this answer.
         threads::spawn(
@@ -2301,14 +2301,15 @@ impl crate::App {
         if !read.is_empty() {
             self.watch_folders_read(ctx, read, false);
         }
-        let listed_from = Instant::now();
+        let listed_from = threads::now();
         match rows {
             Some(rows) => self.take_listing(ctx, rows, true, (&ReadWhole::default(), None)),
             None => self.folder.relist_later(),
         }
         // The time taken counts the list made from it in this thread too.
-        let took = read_in + listed_from.elapsed();
-        self.folder.rest_until = Instant::now() + took * REST_AFTER_LISTING;
+        let listed = threads::now();
+        let took = read_in + listed.saturating_duration_since(listed_from);
+        self.folder.rest_until = listed + took * REST_AFTER_LISTING;
         self.note_list_checked(ctx);
         self.settle_sidecar_writes_waiting_for_the_list(ctx);
         self.note_listed_as();
@@ -4360,7 +4361,8 @@ mod tests {
     /// A window that is not drawn (minimized, or on another workspace) takes the list late.
     /// That wait is no listing, so the rest after it is measured from the time the thread took,
     /// not from the start to the frame that took the list. Before, a relist that a window on
-    /// another workspace took an hour later rested four hours.
+    /// another workspace took an hour later rested four hours. The clock stands still but for
+    /// that wait, so the time the work itself takes on a loaded machine is no part of it (#387).
     #[test]
     fn the_rest_after_a_listing_does_not_count_the_time_the_window_was_not_drawn() {
         let dir = std::env::temp_dir().join(format!("glimt-test-late-rest-{}", std::process::id()));
@@ -4368,19 +4370,22 @@ mod tests {
         image::RgbImage::new(2, 2).save(dir.join("a.png")).unwrap();
         let (mut app, ctx) = app_on(&dir);
         let before = app.folder.whole_listings();
+        use crate::support::threads::{Receiving, TestClock, Took};
+        use std::time::Duration;
+        let clock = TestClock::on_this_thread();
         app.start_listing(&ctx);
-        // The thread is done in a few milliseconds, and the window takes it half a second later.
-        std::thread::sleep(std::time::Duration::from_millis(500));
+        // The thread is done, and the window takes its answer half a second later.
+        let Took::Answer(listed) = app.folder.listing_rx.wait(Duration::from_secs(5)) else {
+            panic!("no listing");
+        };
+        clock.advance(Duration::from_millis(500));
+        let (tx, rx) = std::sync::mpsc::channel();
+        tx.send(listed).unwrap();
+        app.folder.listing_rx = Receiving::of(rx);
         let listed = |app: &crate::App| app.folder.whole_listings() > before;
         assert!(run_background_until(&mut app, &ctx, listed));
-        let rest = app
-            .folder
-            .rest_until
-            .saturating_duration_since(std::time::Instant::now());
-        assert!(
-            rest < std::time::Duration::from_millis(400),
-            "rests {rest:?}"
-        );
+        let rest = app.folder.rest_until.saturating_duration_since(clock.now());
+        assert_eq!(rest, Duration::ZERO);
         std::fs::remove_dir_all(dir).unwrap();
     }
 

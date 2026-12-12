@@ -46,6 +46,10 @@ thread_local! {
     /// it holds them (`HeldStarts`), in order, or `None` while it holds none.
     static HELD_STARTS: std::cell::RefCell<Option<std::collections::VecDeque<HeldStart>>> =
         const { std::cell::RefCell::new(None) };
+    /// In a test, the clock that `now` reads on this thread (`TestClock`), which the threads it
+    /// starts read too.
+    static TEST_CLOCK: std::cell::RefCell<Option<Arc<Mutex<std::time::Instant>>>> =
+        const { std::cell::RefCell::new(None) };
 }
 
 #[cfg(test)]
@@ -715,6 +719,36 @@ impl NoticeSender {
     }
 }
 
+/// A clock that stands still until the test moves it. `now` reads it on the thread that
+/// installed it and on the threads that thread starts (`spawn`), until it is dropped. So a test
+/// of what Glimt does with the time some work took reads no wall time, which load stretches.
+#[cfg(test)]
+pub(crate) struct TestClock(Arc<Mutex<std::time::Instant>>);
+
+#[cfg(test)]
+impl TestClock {
+    pub(crate) fn on_this_thread() -> TestClock {
+        let clock = Arc::new(Mutex::new(std::time::Instant::now()));
+        TEST_CLOCK.set(Some(clock.clone()));
+        TestClock(clock)
+    }
+
+    pub(crate) fn advance(&self, by: std::time::Duration) {
+        *lock_even_if_poisoned(&self.0) += by;
+    }
+
+    pub(crate) fn now(&self) -> std::time::Instant {
+        *lock_even_if_poisoned(&self.0)
+    }
+}
+
+#[cfg(test)]
+impl Drop for TestClock {
+    fn drop(&mut self) {
+        TEST_CLOCK.set(None);
+    }
+}
+
 /// While it is held, the starts of `spawn_answering` and `spawn_told` that the test's thread
 /// makes wait in a queue until the test runs them (`next`, `HeldStart::run`), as work on a slow
 /// disk would. Each runs on a thread of its own, never on the test's, so a race with the window
@@ -1093,9 +1127,13 @@ pub(crate) fn spawn<R: Send + 'static>(
     work: impl FnOnce() -> R + Send + 'static,
 ) -> std::thread::JoinHandle<R> {
     let name = busy.thread_name().to_owned();
+    #[cfg(test)]
+    let clock = TEST_CLOCK.with_borrow(Clone::clone);
     // Its busy pointer: the one that `busy` holds or names, or none for the reason it gives.
     #[allow(clippy::disallowed_methods)] // the one place that starts a thread, given its Busy
     let started = std::thread::Builder::new().name(name).spawn(move || {
+        #[cfg(test)]
+        TEST_CLOCK.set(clock);
         let answer = work();
         if let Busy::Pointer(pointer, ctx) = busy {
             drop(pointer);
@@ -1154,6 +1192,16 @@ pub(crate) fn spawn_told(
 ) {
     let work = told_work(notices, ctx, held, work);
     start_or_hold(Busy::ShownBy(ShownBy::WhatItHolds), work);
+}
+
+/// Returns the time now, which in a test is that of the `TestClock` installed on this thread or
+/// on the thread that started it, when there is one.
+pub(crate) fn now() -> std::time::Instant {
+    #[cfg(test)]
+    if let Some(clock) = TEST_CLOCK.with_borrow(Clone::clone) {
+        return *lock_even_if_poisoned(&clock);
+    }
+    std::time::Instant::now()
 }
 
 /// Returns the processor time that the calling thread has used, for a test of what work costs.
