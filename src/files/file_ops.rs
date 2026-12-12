@@ -3068,11 +3068,21 @@ impl crate::App {
             if let Some(first) = refused {
                 crate::files::file_io::save_failed(first);
             }
-            let told = report(failed, &job).or(first_failure);
-            told.map(|text| match failed > 0 {
-                true => Told::FailedWrite(text.into()),
-                false => Told::Notice(text),
-            })
+            // The count that `report` gives is told with the first failure's own words beside
+            // it, and a Stop beside the failures. Before, the words and the Stop were dropped.
+            let mut told = Tellings::default();
+            match report(failed, &job) {
+                Some(text) if failed > 0 => {
+                    told.add(Told::FailedWrite(text.into()));
+                    told.add(first_failure.map(|e| Told::FailedWrite(e.into())));
+                }
+                Some(text) => told.add(Told::Notice(text)),
+                None => told.add(first_failure.map(|e| Told::FailedWrite(e.into()))),
+            }
+            if failed > 0 && job.is_stopped() {
+                told.add(Told::Notice(job.stopped_text()));
+            }
+            told.told()
         });
     }
 
@@ -11444,7 +11454,11 @@ mod tests {
             write,
             report,
         );
-        assert_eq!(told_to(&app), Some(Told::FailedWrite("1 failed".into())));
+        let failed = vec![
+            Told::FailedWrite("1 failed".into()),
+            Told::FailedWrite(super::broke_here().into()),
+        ];
+        assert_eq!(told_to(&app), Some(Told::Several(failed)));
         assert_eq!(*lock_even_if_poisoned(&written), [b]);
         std::fs::remove_dir_all(dir).unwrap();
     }
@@ -11469,6 +11483,27 @@ mod tests {
                 "Could not save the keywords: full".into()
             ))
         );
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// Risk: a sidecar write whose report counts the failures drops the first failure's own
+    /// words, so the user learns that a write failed but not why.
+    #[test]
+    fn a_sidecar_write_that_fails_is_told_by_its_words_beside_the_count() {
+        let dir = folder_with("sidecar-fails-counted", &["a.png"]);
+        let (mut app, ctx) = app_on(&dir);
+        app.write_sidecars(
+            &ctx,
+            "Writing",
+            crate::support::test_support::unlisted_with(vec![(dir.join("a.png"), ())]),
+            |_, _| Err("Could not save the keywords: full".into()),
+            |failed, _| (failed > 0).then(|| crate::untranslated!("{failed} failed", failed)),
+        );
+        let failed = vec![
+            Told::FailedWrite("1 failed".into()),
+            Told::FailedWrite("Could not save the keywords: full".into()),
+        ];
+        assert_eq!(told_to(&app), Some(Told::Several(failed)));
         std::fs::remove_dir_all(dir).unwrap();
     }
 
