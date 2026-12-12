@@ -11132,12 +11132,21 @@ fn answers_without_pointer(text: &str, keeping: &HashSet<String>) -> Vec<(String
             (bound, sends, statement) = (Vec::new(), Vec::new(), None);
             continue;
         }
-        has_pointer |= ["Working::new(&self.busy)", "Working::new(&app.busy)"]
-            .iter()
-            .any(|p| line.contains(p));
+        has_pointer |= [
+            "Working::new(&self.busy)",
+            "Working::new(&app.busy)",
+            ".pointer()",
+        ]
+        .iter()
+        .any(|p| line.contains(p));
         let send_calls = [".send(", ".send_error("];
         for (at, _) in send_calls.iter().flat_map(|call| line.match_indices(call)) {
-            let before = line[..at].trim_end_matches("()");
+            // A send that rustfmt put on a line of its own has its sender on the line before.
+            let before = match line[..at].trim() {
+                "" if i > 0 => lines[i - 1].trim_end(),
+                _ => &line[..at],
+            };
+            let before = before.trim_end_matches("()");
             let sender = before
                 .rsplit(|c: char| !c.is_alphanumeric() && c != '_')
                 .next()
@@ -11220,7 +11229,10 @@ fn let_bindings(text: &str) -> Vec<(String, String)> {
 }
 
 /// The check above finds an answer sent on a plain channel by a thread with the busy pointer,
-/// also through a tuple's binding, and in a helper that its caller passed the pointer to. It
+/// also through a tuple's binding, in a helper that its caller passed the pointer to, and with a
+/// pointer that an `AnswerSender` made (`AnswerSender::pointer`). A send that rustfmt put on the
+/// line after its sender is read with that sender: a notice so passes, and a plain channel is
+/// found. It
 /// passes an `AnswerSender` and a notice, however they are bound, and a function without the
 /// busy pointer.
 #[test]
@@ -11239,11 +11251,27 @@ fn finds_an_answer_sent_without_its_pointer() {
         struct T {\n    notice_sender: crate::support::threads::NoticeSender,\n}\n\
         fn e(&self) {\n    let p = Working::new(&self.busy);\n    spawn_reader(p, tx);\n}\n\
         fn spawn_reader(\n    p: crate::support::threads::Working,\n    \
-        tx: mpsc::Sender<u8>,\n) {\n    spawn(move || drop((tx.send(1), p)));\n}\n";
+        tx: mpsc::Sender<u8>,\n) {\n    spawn(move || drop((tx.send(1), p)));\n}\n\
+        fn f(&self) {\n    let (found, r) = mpsc::channel();\n    \
+        let p = self.report_tx.pointer();\n    spawn(move || drop((found.send(1), p)));\n}\n\
+        fn g(&self) {\n    let notices = self.notice_sender.clone();\n    \
+        let p = self.report_tx.pointer();\n    let _ = notices\n        .send_error(e);\n}\n\
+        fn h(&self) {\n    let (found, r) = mpsc::channel();\n    \
+        let p = self.report_tx.pointer();\n    spawn(move || {\n        let _ = found\n            \
+        .send(1);\n        drop(p);\n    });\n}\n";
     let keeping = senders_that_keep_the_pointer(&[("x.rs".into(), text.into())]);
     let found = answers_without_pointer(text, &keeping);
     let found: Vec<(&str, usize)> = found.iter().map(|(f, l)| (f.as_str(), *l)).collect();
-    assert_eq!(found, [("a", 7), ("b", 14), ("spawn_reader", 42)]);
+    assert_eq!(
+        found,
+        [
+            ("a", 7),
+            ("b", 14),
+            ("spawn_reader", 42),
+            ("f", 47),
+            ("h", 60)
+        ]
+    );
 }
 
 /// Each name in backticks in the rules' files (AGENTS.md, src/files/AGENTS.md and the Markdown

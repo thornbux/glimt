@@ -335,19 +335,31 @@ impl<T> AnswerSender<T> {
         self.tx.send((answer, Working::new(&self.busy)))
     }
 
-    /// Sends `answer` with `pointer`, the busy pointer that its thread made on this sender's
-    /// count for the work it answers. The pointer passes to the answer as it is, so no moment
-    /// lies between the thread's pointer and the answer's, and it goes when the window has
+    /// Returns a busy pointer on this sender's count, for work whose answer it will carry
+    /// (`send_with_pointer`). The work holds it from before its thread starts, so no moment
+    /// lies between the work's pointer and the answer's.
+    pub(crate) fn pointer(&self) -> AnswerPointer {
+        AnswerPointer(Working::new(&self.busy))
+    }
+
+    /// Sends `answer` with `pointer`, which this sender made for the work it answers
+    /// (`pointer`). The pointer passes to the answer as it is, and it goes when the window has
     /// handled the answer. Returns an error only when the window no longer waits for it, and
     /// the pointer then goes at once.
     pub(crate) fn send_with_pointer(
         &self,
         answer: T,
-        pointer: Working,
+        pointer: AnswerPointer,
     ) -> Result<(), mpsc::SendError<(T, Working)>> {
-        self.tx.send((answer, pointer))
+        self.tx.send((answer, pointer.0))
     }
 }
+
+/// A busy pointer that an `AnswerSender` made on its own count (`AnswerSender::pointer`), which
+/// only `AnswerSender::send_with_pointer` takes. So an answer carries a pointer on the count the
+/// window lets go of when it has handled it, never one of another count, such as that of the
+/// writing (#340).
+pub(crate) struct AnswerPointer(Working);
 
 /// What a background thread does for the busy pointer, which every thread says when it is
 /// started (`spawn`). `--remote … --wait` and the tests answer when the busy count is down, so

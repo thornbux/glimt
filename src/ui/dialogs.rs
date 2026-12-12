@@ -446,7 +446,6 @@ impl crate::App {
             return;
         }
         let (tx, rx) = answer_channel(&self.busy);
-        let busy = self.busy.clone();
         let start = self.dialog_start(&purpose);
         let save = matches!(
             purpose,
@@ -497,7 +496,7 @@ impl crate::App {
             // look at a name picked to save at, and then the answer, which carries this
             // pointer on. Before, the look's own pointer went one statement before the
             // answer made one, and `--remote … --wait` could answer in between.
-            let pointer = Working::new(&busy);
+            let pointer = tx.pointer();
             let picked = match output {
                 Err(e) => {
                     let _ = notices

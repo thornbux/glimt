@@ -698,7 +698,7 @@ impl FileOperations {
         let (plans_tx, cut_short_rx) = answer_channel(busy);
         let (real_folder_tx, real_folder_found) = answer_channel(busy);
         let moves_tx = report_tx.clone();
-        let (pointer, ctx) = (Working::new(busy), ctx.clone());
+        let (pointer, ctx) = (plans_tx.pointer(), ctx.clone());
         // "/" holds back every file until the look has read the logs and named what they hold.
         let looked_at = Arc::new(Mutex::new(vec![PathBuf::from("/")]));
         let held = HeldBackFiles {
