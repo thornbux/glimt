@@ -5,6 +5,8 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.120.0] - 2026-12-12
+
 ### Fixed
 
 - A JPEG too large for one texture or one decode, such as a scan of 44100×13201 (#369), shows
@@ -5462,7 +5464,8 @@ The first release. Glimt is not 1.0 yet: it is in daily use, but expect rough ed
 - Remote control from the command line: `glimt --remote` and `--remote-all`.
 - Remembers the folder, window size and position.
 
-[Unreleased]: https://github.com/thornbux/glimt/compare/v0.119.0...HEAD
+[Unreleased]: https://github.com/thornbux/glimt/compare/v0.120.0...HEAD
+[0.120.0]: https://github.com/thornbux/glimt/compare/v0.119.0...v0.120.0
 [0.119.0]: https://github.com/thornbux/glimt/compare/v0.118.0...v0.119.0
 [0.118.0]: https://github.com/thornbux/glimt/compare/v0.117.0...v0.118.0
 [0.117.0]: https://github.com/thornbux/glimt/compare/v0.116.0...v0.117.0
