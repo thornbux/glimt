@@ -1469,8 +1469,8 @@ fn leave_names_as_they_are(
     report_tx: &AnswerSender<OperationReport>,
 ) -> Option<Told> {
     use journal::NotLeft;
-    let (mut left, mut failed, mut renames_done) = (Vec::new(), None, Vec::new());
-    let (mut asked_again, mut failed_again) = (Vec::new(), None);
+    let (mut left, mut failed, mut renames_done) = (Vec::new(), Vec::new(), Vec::new());
+    let (mut asked_again, mut failed_again) = (Vec::new(), Vec::new());
     let mut marks_at_new_names = journal::MarksAtNewNames::new();
     let mut answered = false;
     for plan in plans {
@@ -1485,11 +1485,11 @@ fn leave_names_as_they_are(
             }
             Err(NotLeft::PutRightElsewhere) => continue,
             Err(NotLeft::Untouched(e)) => {
-                failed = Some(e);
+                failed.push(e);
                 continue;
             }
             Err(NotLeft::AskedAgain(e)) => {
-                failed_again = Some(e);
+                failed_again.push(e);
                 asked_again.push(plan);
             }
         }
@@ -1503,30 +1503,30 @@ fn leave_names_as_they_are(
         cut_short_left: (!asked_again.is_empty()).then_some((asked_again, list)),
         ..Default::default()
     });
-    let asked_again = failed_again.map(|e| {
-        Told::FailedWrite(
+    // Each plan's failure is told, those asked about again first. Before, only the last of each
+    // kind was.
+    let mut failures = crate::support::threads::Tellings::default();
+    for e in failed_again {
+        failures.add(Told::FailedWrite(
             tf!(
                 "Could not leave the names as they are: {e}. They are asked about again.",
                 e
             )
             .into(),
-        )
-    });
+        ));
+    }
     // A plan that could not be opened or is open in another window stays, and is told, also
     // beside a plan asked about again.
-    let untouched = failed.map(|e| {
-        Told::FailedWrite(
+    for e in failed {
+        failures.add(Told::FailedWrite(
             tf!(
                 "Could not leave the names as they are: {e}. Rename Many asks about them again at \
              the next start.",
                 e
             )
             .into(),
-        )
-    });
-    let mut failures = crate::support::threads::Tellings::default();
-    failures.add(asked_again);
-    failures.add(untouched);
+        ));
+    }
     if let Some(told) = failures.told() {
         return Some(told);
     }
@@ -2775,7 +2775,8 @@ mod tests {
     }
 
     /// Risk: a Leave that asks one plan again drops the failure of another plan it could not
-    /// open, which then waits for the next start untold.
+    /// open, or of all but the last of two such plans, which then wait for the next start
+    /// untold.
     #[test]
     fn leaving_names_tells_a_plan_held_elsewhere_beside_one_asked_again() {
         use crate::files::journal;
@@ -2790,6 +2791,12 @@ mod tests {
         let held_moves = vec![(dir.join("a.jpg"), dir.join("b.jpg"))];
         let started = journal::start_journal(&plans, &held_moves).unwrap();
         let held = started.path().clone();
+        started.keep_on_disk();
+        // A second one, of another photo.
+        std::fs::write(dir.join("e.jpg"), "e").unwrap();
+        let held_moves_2 = vec![(dir.join("e.jpg"), dir.join("f.jpg"))];
+        let started = journal::start_journal(&plans, &held_moves_2).unwrap();
+        let held_2 = started.path().clone();
         started.keep_on_disk();
         // A plan whose stick is not mounted.
         std::fs::write(stick.join("c.jpg"), "c").unwrap();
@@ -2806,12 +2813,15 @@ mod tests {
         plan.keep_on_disk();
         let other = std::fs::File::open(&held).unwrap();
         other.lock().unwrap();
+        let other_2 = std::fs::File::open(&held_2).unwrap();
+        other_2.lock().unwrap();
         journal::ON_ANOTHER_DEVICE.with_borrow_mut(|folders| folders.push(stick.clone()));
         let told = super::leave_names_as_they_are(
             (
                 vec![
                     journal::CutShort::in_a_test(&path, &moves, Some(1)),
                     journal::CutShort::in_a_test(&held, &held_moves, Some(0)),
+                    journal::CutShort::in_a_test(&held_2, &held_moves_2, Some(0)),
                 ],
                 "the list".into(),
             ),
@@ -2819,7 +2829,7 @@ mod tests {
             &app.file_operations.report_sender(),
         );
         journal::ON_ANOTHER_DEVICE.with_borrow_mut(Vec::clear);
-        drop(other);
+        drop((other, other_2));
         let Some(super::Told::Several(all)) = told else {
             panic!("{told:?}")
         };
@@ -2830,8 +2840,9 @@ mod tests {
             })
             .collect();
         assert!(texts[0].contains("asked about again."), "{texts:?}");
+        assert_eq!(texts.len(), 3, "{texts:?}");
         assert!(
-            texts[1].contains("another window has them open"),
+            (texts[1..].iter()).all(|t| t.contains("another window has them open")),
             "{texts:?}"
         );
         std::fs::remove_dir_all(dir).unwrap();
