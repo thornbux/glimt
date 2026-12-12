@@ -630,6 +630,28 @@ impl Told {
     }
 }
 
+/// The tellings of one piece of work, gathered as it runs, so that a second failure or a Stop is
+/// told beside the first instead of in its place. It ends only through `told`, which gives them
+/// all as one `Told`.
+#[must_use]
+#[derive(Default)]
+pub(crate) struct Tellings(Vec<Told>);
+
+impl Tellings {
+    /// Adds `told`, when there is one, after those added before.
+    pub(crate) fn add(&mut self, told: impl Into<Option<Told>>) {
+        self.0.extend(told.into());
+    }
+
+    /// Returns what was added: nothing, the one telling, or `Told::Several` in the order added.
+    pub(crate) fn told(mut self) -> Option<Told> {
+        match self.0.len() {
+            0 | 1 => self.0.pop(),
+            _ => Some(Told::Several(self.0)),
+        }
+    }
+}
+
 /// The way a background thread tells the user something: the text becomes the notice over the
 /// image. Sending also asks for a frame, because egui draws only when asked, and a notice sent
 /// without one waited in the channel until the mouse moved.

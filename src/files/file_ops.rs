@@ -24,7 +24,7 @@ use crate::support::format::{ShownText, count, escaped_name, thousands};
 use crate::support::lang::tr;
 use crate::support::threads::{self, Busy, Unwaited};
 use crate::support::threads::{
-    AnswerSender, Receiving, Told, Took, Working, answer_channel, catch_panic,
+    AnswerSender, Receiving, Tellings, Told, Took, Working, answer_channel, catch_panic,
     lock_even_if_poisoned, told_work,
 };
 use crate::ui::actions::Action;
@@ -1385,15 +1385,15 @@ impl crate::App {
             let mut errors = Vec::new();
             let how = (removal, delete_log.as_mut());
             let (gone, sides, changed) = delete_in_chunks(&paths, &picked, how, &job, &mut errors);
-            let told = delete_plan::told(removal, paths.len(), &errors, &job);
+            let mut told = delete_plan::told(removal, paths.len(), &errors, &job);
             // The log's failure is told as a failed write of its own, beside the delete's text.
             let log_failure = start_failure.or_else(|| delete_log.as_mut()?.take_failure());
             let warning = delete_log_dir.zip(log_failure).map(log_not_saved);
-            let mut told = with_failed_write(told, warning);
+            told.add(warning.map(Told::FailedWrite));
             let forgotten = catch_panic(|| forget_in_collection(collection.as_deref(), &gone));
             let removed =
                 (forgotten.unwrap_or_else(|| Err(broke_here().into()))).unwrap_or_else(|e| {
-                    told = with_failed_write(told.take(), Some(e));
+                    told.add(Told::FailedWrite(e));
                     Vec::new()
                 });
             let (sides_gone, sidecars_left) = delete_plan::sidecars_for_the_undo(&sides);
@@ -1424,7 +1424,7 @@ impl crate::App {
                 ..Default::default()
             });
             drop(job);
-            told
+            told.told()
         });
     }
 
@@ -2034,7 +2034,8 @@ impl crate::App {
             };
             let failed = !errors.is_empty() || job.is_stopped();
             // The log's failure is told as a failed write of its own, beside the Move's text.
-            let told = match errors.first() {
+            let mut told = Tellings::default();
+            match errors.first() {
                 Some(first) => {
                     let verb = tr(if transfer == Transfer::Copy {
                         "Copy"
@@ -2047,7 +2048,7 @@ impl crate::App {
                         count = count(errors.len(), "error"),
                         first
                     );
-                    with_failed_write(Some(Told::FailedWrite(failed.into())), log_warning)
+                    told.add(Told::FailedWrite(failed.into()));
                 }
                 None => {
                     let moved = job.report(|| {
@@ -2057,9 +2058,10 @@ impl crate::App {
                             Transfer::Move => tf!("{files} moved to {folder}", files, folder),
                         }
                     });
-                    with_failed_write(moved.map(Told::Notice), log_warning)
+                    told.add(moved.map(Told::Notice));
                 }
-            };
+            }
+            told.add(log_warning.map(Told::FailedWrite));
             // A move takes the files out of `deleting`. The folder is read again for files that
             // joined it, or that failed to go, were refused or were not reached after Stop. A
             // copy to another folder does not change the list.
@@ -2082,7 +2084,7 @@ impl crate::App {
                 ..Default::default()
             });
             drop(job);
-            told
+            told.told()
         });
     }
 
@@ -2761,7 +2763,10 @@ impl crate::App {
                     ),
                     None => Told::Notice(tf!("{files} moved back", files)),
                 };
-                with_failed_write(Some(told), log_warning)
+                let mut tellings = Tellings::default();
+                tellings.add(told);
+                tellings.add(log_warning.map(Told::FailedWrite));
+                tellings.told()
             })),
             Undo::Trash(trash_move) => self.undo_trash(ctx, (trash_move, undo_taken), undone),
         }
@@ -2855,8 +2860,11 @@ impl crate::App {
                 Some(failed) if back.is_empty() => Told::FailedWrite(failed.into()),
                 Some(failed) => Told::FailedWrite(tf!("{done}; {failed}", done, failed).into()),
             };
-            let told = with_failed_write(Some(told), log_warning);
-            with_failed_write(told, collection_failure)
+            let mut tellings = Tellings::default();
+            tellings.add(told);
+            tellings.add(log_warning.map(Told::FailedWrite));
+            tellings.add(collection_failure.map(Told::FailedWrite));
+            tellings.told()
         });
     }
 
@@ -3543,19 +3551,6 @@ pub(crate) fn forget_in_collection(
     edit.map(|()| removed)
 }
 
-/// Returns what a job tells, `told`, with the write that failed beside it, `failed`, which is
-/// told as a failed write of its own. So the job's text keeps its kind, a `--wait` answers
-/// that a write failed, and a close that waited for the job stays open.
-fn with_failed_write(told: Option<Told>, failed: Option<Failure>) -> Option<Told> {
-    let Some(failed) = failed.map(Told::FailedWrite) else {
-        return told;
-    };
-    Some(match told {
-        Some(told) => Told::Several(vec![told, failed]),
-        None => failed,
-    })
-}
-
 /// Returns the type of the file system that `dir` is on, as `file_io::file_system_type` does. A
 /// test gives its folder a type with `test_mount` instead, because no test can mount a FAT card.
 pub(crate) fn file_system_type_or_test(dir: &Path) -> Option<String> {
@@ -3931,7 +3926,7 @@ fn end_the_log_of_a_failed_folder_rename(
 /// Words the failure that the log of a job in `dir` could not be made or written, `failure`. A
 /// Move or a delete goes on without the log, as in Glimt 0.80.0: a Move or a delete is how a
 /// full disk is cleared, and a kill halfway then only leaves the marks of the files that went
-/// behind. The failure is told as a failed write of Glimt's own file (`with_failed_write`), so a
+/// behind. The failure is told as a failed write of Glimt's own file (`Tellings`), so a
 /// `--wait` answers that a write failed.
 fn log_not_saved((dir, failure): (PathBuf, std::io::Error)) -> Failure {
     Failure::from(tf!(

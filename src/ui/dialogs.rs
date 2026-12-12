@@ -1524,12 +1524,11 @@ fn leave_names_as_they_are(
             .into(),
         )
     });
-    match (asked_again, untouched) {
-        (Some(asked_again), Some(untouched)) => {
-            return Some(Told::Several(vec![asked_again, untouched]));
-        }
-        (Some(told), None) | (None, Some(told)) => return Some(told),
-        (None, None) => {}
+    let mut failures = crate::support::threads::Tellings::default();
+    failures.add(asked_again);
+    failures.add(untouched);
+    if let Some(told) = failures.told() {
+        return Some(told);
     }
     // Another window had every plan, so nothing was left as it is here.
     if !answered {

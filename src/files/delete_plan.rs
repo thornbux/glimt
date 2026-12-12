@@ -13,7 +13,7 @@ use crate::files::transfer_plan::StepFailed;
 use crate::files::trash::TrashMove;
 use crate::metadata::xmp;
 use crate::support::format::{ShownText, count};
-use crate::support::threads::Told;
+use crate::support::threads::{Tellings, Told};
 use crate::tf;
 use crate::viewer::view::Failure;
 use std::collections::{HashMap, HashSet};
@@ -309,8 +309,9 @@ pub(crate) fn told(
     requested: usize,
     errors: &[ShownText],
     job: &Job,
-) -> Option<Told> {
-    match errors.first() {
+) -> Tellings {
+    let mut told = Tellings::default();
+    told.add(match errors.first() {
         Some(first) => Some(Told::FailedWrite(
             tf!(
                 "Delete failed ({count}): {first}",
@@ -328,7 +329,8 @@ pub(crate) fn told(
                 Removal::ForGood => tf!("{count} deleted", count = count(requested, "file")),
             })
             .map(Told::Notice),
-    }
+    });
+    told
 }
 
 /// Returns the files of `paths` that the trash refused, for the question whether to delete them
