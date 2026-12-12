@@ -17,7 +17,7 @@ use crate::ui::menus::{DrawShown, PaintShown, ShownLayout, ShownTip};
 use crate::ui::menus::{checkbox, menu_item, scroll_menu, with_icon};
 use crate::viewer::crop::Crop;
 use crate::viewer::large_image::{ZoomedPart, eighths_for, is_too_large_for_one_texture};
-use crate::viewer::large_image::{part_around, part_rect, visible_part};
+use crate::viewer::large_image::{part_rect, visible_part};
 use crate::{app_id, ui::theme};
 use eframe::egui;
 use std::path::{Path, PathBuf};
@@ -864,7 +864,7 @@ impl crate::App {
 
     /// Keeps the part on screen of a large JPEG decoded (`ZoomedPart`), while the shown image
     /// is zoomed in past the texture at the window's size. Only one part is asked for at a time,
-    /// and a new one when the view leaves the part decoded or needs other eighths. Returns false
+    /// and never one inside the part decoded (`next_part`). Returns false
     /// when the image is not such a JPEG, or djpeg failed on it, so that its full resolution is
     /// decoded instead.
     fn follow_part(&mut self, area: egui::Rect, ppp: f32, scale: f32) -> bool {
@@ -891,10 +891,9 @@ impl crate::App {
         let eighths = eighths_for(scale);
         let part =
             (self.decoding.zoomed_part).get_or_insert_with(|| ZoomedPart::new(path.clone(), under));
-        if part.asked.is_some() || part.serves(seen, eighths) {
+        let Some(ask) = part.to_ask(seen, size, eighths, self.decoding.max_side) else {
             return true;
-        }
-        let ask = part_around(seen, size, eighths, self.decoding.max_side);
+        };
         self.decoding.last_request_number += 1;
         part.asked = Some((self.decoding.last_request_number, ask));
         let _ = (self.decoding.decode_requests).send(DecodeJob {

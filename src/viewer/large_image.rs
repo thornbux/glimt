@@ -33,10 +33,47 @@ impl ZoomedPart {
         }
     }
 
-    /// Returns whether the part decoded serves a view that shows `seen` at `eighths`.
-    pub(crate) fn serves(&self, seen: egui::Rect, eighths: u32) -> bool {
-        (self.decoded.as_ref()).is_some_and(|(_, _, asked)| holds(asked, seen, eighths))
+    /// The part to ask for now for a view that shows `seen` of an image of `size` at `eighths`
+    /// (`next_part`), or `None`.
+    pub(crate) fn to_ask(
+        &self,
+        seen: egui::Rect,
+        size: [usize; 2],
+        eighths: u32,
+        max_side: u32,
+    ) -> Option<ImagePart> {
+        let decoded = self.decoded.as_ref().map(|(_, _, asked)| *asked);
+        let asked = self.asked.map(|(_, asked)| asked);
+        next_part(asked, decoded, seen, size, eighths, max_side)
     }
+}
+
+/// The part to ask for, for a view that shows `seen` of an image of `size` at `eighths`, when
+/// the part `asked` is on its way and `decoded` is the part decoded, or `None` when nothing is to
+/// be asked. A part is never asked again when it equals, or lies inside, the part decoded or
+/// being decoded for this image; a part that failed stops every part of the file (`follow_part`).
+/// So no view, zoom, pan, turn, eighth or texture side makes djpeg run back to back: where the
+/// decoded part cannot hold the view, as when the view is wider than a texture allows, the view
+/// shows that part and the image under it, and asks nothing more until it moves to another part.
+/// Before, a part that did not hold the view was asked for again as soon as it came, for as long
+/// as the view stayed.
+pub(crate) fn next_part(
+    asked: Option<ImagePart>,
+    decoded: Option<ImagePart>,
+    seen: egui::Rect,
+    size: [usize; 2],
+    eighths: u32,
+    max_side: u32,
+) -> Option<ImagePart> {
+    if asked.is_some() || decoded.is_some_and(|d| holds(&d, seen, eighths)) {
+        return None;
+    }
+    let ask = part_around(seen, size, eighths, max_side);
+    let inside = |d: ImagePart| {
+        let ([x, y, w, h], [dx, dy, dw, dh]) = (ask.rect, d.rect);
+        d.eighths == ask.eighths && dx <= x && dy <= y && x + w <= dx + dw && y + h <= dy + dh
+    };
+    (!decoded.is_some_and(inside)).then_some(ask)
 }
 
 /// Returns whether the full resolution of an image of `size` does not fit a texture whose sides
@@ -189,5 +226,72 @@ mod tests {
         assert!(is_too_large_for_one_texture(size, 32768));
         assert!(is_too_large_for_one_texture([20000, 5000], 16384));
         assert!(!is_too_large_for_one_texture([8000, 6000], 16384));
+    }
+
+    /// Risk: some view, at some texture side, window width, eighth, edge, turn or mirror, asks
+    /// for a part at every frame, and djpeg runs back to back for as long as it stays (#369).
+    #[test]
+    fn every_view_asks_for_its_part_once() {
+        let size = [44100, 13201];
+        let c = egui::pos2(22050.0, 6600.5);
+        let points = [
+            c,
+            egui::pos2(0.0, c.y),
+            egui::pos2(44100.0, c.y),
+            egui::pos2(c.x, 0.0),
+            egui::pos2(c.x, 13201.0),
+            egui::pos2(44100.0, 13201.0),
+            egui::pos2(30000.0, 9000.0),
+        ];
+        for max_side in [4096, 8192, 16384] {
+            for width in [1280.0_f32, 1920.0, 3840.0] {
+                let area = egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(width, width * 9.0 / 16.0),
+                );
+                // The part on its way and the part decoded, carried from view to view.
+                let (mut asked, mut decoded) = (None, None);
+                let mut arrived = 0;
+                for turn in [(0, false), (1, false), (2, true), (3, true)] {
+                    let rot = egui::emath::Rot2::from_angle(
+                        f32::from(turn.0) * std::f32::consts::FRAC_PI_2,
+                    );
+                    for eighths in 1..=8 {
+                        let high = eighths as f32 / 8.0;
+                        for scale in [(high - 0.12).max(0.05), high] {
+                            for p in points {
+                                // The view's centre that puts `p` in the middle of the window.
+                                let v = p - c;
+                                let v = egui::vec2(if turn.1 { -v.x } else { v.x }, v.y);
+                                let centre = area.center() - rot * v * scale;
+                                let seen =
+                                    visible_part(area, centre, (1.0, scale), size, turn).unwrap();
+                                let e = eighths_for(scale);
+                                let mut asks = 0;
+                                for _ in 0..4 {
+                                    if let Some(ask) =
+                                        next_part(asked, decoded, seen, size, e, max_side)
+                                    {
+                                        asks += 1;
+                                        asked = Some(ask);
+                                    }
+                                    // What was asked arrives before the next frame.
+                                    if asked.is_some() {
+                                        (decoded, asked) = (asked.take(), None);
+                                        arrived += 1;
+                                    }
+                                }
+                                assert!(
+                                    asks <= 1,
+                                    "{asks} asks at {max_side} {width} {turn:?} {scale} {p:?}"
+                                );
+                            }
+                        }
+                    }
+                }
+                // Views that leave the part decoded still get a new one.
+                assert!(arrived > 50, "{arrived} parts at {max_side} {width}");
+            }
+        }
     }
 }
