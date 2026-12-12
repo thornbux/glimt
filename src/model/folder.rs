@@ -2416,7 +2416,8 @@ impl crate::App {
     /// parent, which is still watched. A subfolder whose listing fails with NotFound (removed
     /// while it was read, or a link whose folder went) has the tree read again instead, with no
     /// notice, as before #382. One renamed or removed before its listing is read as an empty
-    /// folder, and its parent's change reads the tree again.
+    /// folder, and its parent's change has the parent read again (the whole tree when the
+    /// parent is the open folder).
     fn subfolder_listing_failed(&mut self, ctx: &egui::Context, unread: Unread) {
         if unread.1.kind() == std::io::ErrorKind::NotFound {
             self.folder.listing_from = PathBuf::new();
