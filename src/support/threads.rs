@@ -1,6 +1,6 @@
 //! Threads: starting one (`spawn`, which says what it does for the busy pointer), how many for
-//! each kind of work (the CPU use level), work split over them (`in_parts`), a background
-//! thread's answer (`Receiving`), and work counted while it runs
+//! each kind of work (the CPU use level), work split over them (`in_parts`, `at_once`), a
+//! background thread's answer (`Receiving`), and work counted while it runs
 //! (`Working`) and until the window has handled its answer (`AnswerSender`).
 
 use crate::viewer::view::Failure;
@@ -846,17 +846,36 @@ pub(crate) fn in_parts<T: Sync, R: Send>(
     work: impl Fn(&[T], usize) -> Vec<R> + Sync,
 ) -> Vec<R> {
     let chunk = items.len().div_ceil(threads.max(1)).max(1);
+    let work = &work;
+    let parts = (items.chunks(chunk).enumerate()).map(|(c, part)| move || work(part, c * chunk));
+    let mut results = Vec::new();
+    at_once(parts, |part| results.extend(part));
+    results
+}
+
+/// Runs each of `works` in a thread of its own, all at once, and gives what each returns to
+/// `each`, in the order of `works`, as soon as that work and those before it have ended. The
+/// threads end before this returns, so the works may borrow what the caller holds, and the
+/// thread that calls this holds the busy pointer for them, if any. A work that panics panics
+/// the caller too. This is the one place a scope's thread is started (clippy.toml).
+pub(crate) fn at_once<'a, R: Send + 'a, W: FnOnce() -> R + Send + 'a>(
+    works: impl IntoIterator<Item = W>,
+    mut each: impl FnMut(R),
+) {
     std::thread::scope(|s| {
-        let parts: Vec<_> = (items.chunks(chunk).enumerate())
-            .map(|(c, part)| {
-                let work = &work;
-                s.spawn(move || work(part, c * chunk))
-            })
-            .collect();
-        (parts.into_iter())
-            .flat_map(|p| p.join().unwrap_or_else(|e| std::panic::resume_unwind(e)))
-            .collect()
-    })
+        let mut running = Vec::new();
+        for work in works {
+            #[allow(clippy::disallowed_methods)] // the one place a scope's thread starts
+            running.push(s.spawn(work));
+        }
+        for running in running {
+            each(
+                running
+                    .join()
+                    .unwrap_or_else(|e| std::panic::resume_unwind(e)),
+            );
+        }
+    });
 }
 
 /// The processor time this thread has used, in microseconds: a frame's own work, which other

@@ -574,31 +574,24 @@ fn on_all_cores<T: Send>(
     progress.done.store(0, Ordering::Relaxed);
     let next = AtomicUsize::new(0);
     let threads = crate::support::threads::background_threads();
-    let mut results: Vec<(usize, Option<T>)> = std::thread::scope(|s| {
-        let workers: Vec<_> = (0..threads)
-            .map(|_| {
-                s.spawn(|| {
-                    let mut out = Vec::new();
-                    loop {
-                        let i = next.fetch_add(1, Ordering::Relaxed);
-                        if i >= paths.len() || progress.is_cancelled.load(Ordering::Relaxed) {
-                            return out;
-                        }
-                        // A file that breaks its reader is left out alone, not the worker's
-                        // whole share of the list with it.
-                        let found = crate::support::threads::catch_panic(|| f(&paths[i]));
-                        out.push((i, found.flatten()));
-                        progress.done.fetch_add(1, Ordering::Relaxed);
-                    }
-                })
-            })
-            .collect();
-        workers
-            .into_iter()
-            // A panic outside the catch of each file is passed on, not taken for no results.
-            .flat_map(|w| w.join().unwrap_or_else(|e| std::panic::resume_unwind(e)))
-            .collect()
-    });
+    let worker = || {
+        let mut out = Vec::new();
+        loop {
+            let i = next.fetch_add(1, Ordering::Relaxed);
+            if i >= paths.len() || progress.is_cancelled.load(Ordering::Relaxed) {
+                return out;
+            }
+            // A file that breaks its reader is left out alone, not the worker's whole share of
+            // the list with it.
+            let found = crate::support::threads::catch_panic(|| f(&paths[i]));
+            out.push((i, found.flatten()));
+            progress.done.fetch_add(1, Ordering::Relaxed);
+        }
+    };
+    let mut results: Vec<(usize, Option<T>)> = Vec::new();
+    // A panic outside the catch of each file is passed on, not taken for no results.
+    let workers = (0..threads).map(|_| &worker);
+    crate::support::threads::at_once(workers, |out| results.extend(out));
     results.sort_unstable_by_key(|r| r.0);
     let mut all: Vec<Option<T>> = (0..paths.len()).map(|_| None).collect();
     for (i, v) in results {

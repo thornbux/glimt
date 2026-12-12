@@ -1546,16 +1546,10 @@ fn read_each_answer(
     command: &str,
     mut each: impl FnMut(PathBuf, (Vec<u8>, std::io::Result<usize>)),
 ) {
-    std::thread::scope(|scope| {
-        let reading: Vec<_> = (sent.into_iter())
-            .map(|(stream, path)| (scope.spawn(move || read_answer(stream, command)), path))
-            .collect();
-        for (answer, path) in reading {
-            // Reading an answer does not panic, and a panic there is passed on.
-            let answer = (answer.join()).unwrap_or_else(|e| std::panic::resume_unwind(e));
-            each(path, answer);
-        }
-    });
+    // Reading an answer does not panic, and a panic there is passed on.
+    let reading =
+        (sent.into_iter()).map(|(stream, path)| move || (read_answer(stream, command), path));
+    crate::support::threads::at_once(reading, |(answer, path)| each(path, answer));
 }
 
 /// Returns how long the client waits for the window's answer to `command`.

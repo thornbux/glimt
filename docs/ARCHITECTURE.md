@@ -141,8 +141,9 @@ Each of these is how a part of the code is added to, or what a change there must
   `self.list` among them: each struct of the crate that a field of `App` holds, so a new part
   is checked without being listed.
 - **Background work:** start a thread with `threads::spawn` (clippy.toml refuses
-  `std::thread::spawn` and `thread::Builder::spawn`), send the result over a channel stored in `App` as a
-  `Receiving<T>` (never a bare `Option<Receiver>`), and take it in `update` with `take`, `next`
+  `std::thread::spawn` and `thread::Builder::spawn`), and a scope's threads with
+  `threads::at_once` or `in_parts` (it refuses `thread::Scope::spawn`), send the result over a
+  channel stored in `App` as a `Receiving<T>` (never a bare `Option<Receiver>`), and take it in `update` with `take`, `next`
   or `wait`, which also tell, once, when the thread is gone. A pool's workers judge a
   job by its file, never by its place in the list, which a listing moves while the jobs wait
   (`source_rules::worker_pools_judge_jobs_by_their_files`). An answer that the window

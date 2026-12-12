@@ -39,6 +39,8 @@ disallowed-methods = [
     { path = "std::process::Command::status", reason = "external::run_limited or short_output_of: never wait for good" },
     { path = "std::thread::spawn", reason = "start a thread with threads::spawn, which says what it does for the busy pointer, or threads::spawn_told for work that writes" },
     { path = "std::thread::Builder::spawn", reason = "start a thread with threads::spawn or threads::spawn_told" },
+    { path = "std::thread::Scope::spawn", reason = "threads::at_once or threads::in_parts, the one place a scope's thread starts" },
+    { path = "std::thread::Builder::spawn_scoped", reason = "threads::at_once or threads::in_parts, the one place a scope's thread starts" },
     { path = "std::fs::File::open_buffered", reason = "decode::open_regular: no pipe or device, which would block or never end" },
     { path = "std::fs::exists", reason = "file_io::is_surely_gone or is_surely_there: only NotFound means gone" },
     { path = "std::fs::metadata", reason = "file_io::look_through, or is_surely_file or is_surely_dir: only NotFound means gone" },

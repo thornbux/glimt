@@ -7198,20 +7198,19 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("glimt-test-shared-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let file = dir.join("recent");
-        std::thread::scope(|s| {
-            for k in 0..8 {
-                let file = &file;
-                s.spawn(move || {
-                    super::edit_shared(file, |old| {
-                        std::thread::sleep(std::time::Duration::from_millis(5));
-                        let mut new = old.to_vec();
-                        new.extend(format!("{k}\n").bytes());
-                        (new, ())
-                    })
-                    .unwrap();
-                });
+        let shared = &file;
+        let edits = (0..8).map(|k| {
+            move || {
+                super::edit_shared(shared, |old| {
+                    std::thread::sleep(std::time::Duration::from_millis(5));
+                    let mut new = old.to_vec();
+                    new.extend(format!("{k}\n").bytes());
+                    (new, ())
+                })
+                .unwrap();
             }
         });
+        crate::support::threads::at_once(edits, drop);
         let mut lines: Vec<String> = (std::fs::read_to_string(&file).unwrap().lines())
             .map(str::to_owned)
             .collect();

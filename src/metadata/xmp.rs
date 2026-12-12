@@ -3752,16 +3752,15 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("a.png");
         image::RgbaImage::new(2, 2).save(&path).unwrap();
-        std::thread::scope(|s| {
-            for k in 0..8 {
-                let path = &path;
-                s.spawn(move || {
-                    for n in 0..10 {
-                        add_keywords(path, &[format!("k{k}-{n}")]).unwrap();
-                    }
-                });
+        let photo = &path;
+        let adds = (0..8).map(|k| {
+            move || {
+                for n in 0..10 {
+                    add_keywords(photo, &[format!("k{k}-{n}")]).unwrap();
+                }
             }
         });
+        crate::support::threads::at_once(adds, drop);
         assert_eq!(read(&path).keywords.len(), 80);
         std::fs::remove_dir_all(&dir).unwrap();
     }
@@ -4122,15 +4121,16 @@ mod tests {
         let (file, link) = (dir.join("file"), dir.join("link"));
         std::fs::write(&secret, "PRIVATE KEY").unwrap();
         let stop = std::sync::atomic::AtomicBool::new(false);
-        let read_through = std::thread::scope(|s| {
-            s.spawn(|| {
-                while !stop.load(std::sync::atomic::Ordering::Relaxed) {
-                    std::fs::write(&file, "own").unwrap();
-                    std::fs::rename(&file, sidecar(&photo)).unwrap();
-                    std::os::unix::fs::symlink(&secret, &link).unwrap();
-                    std::fs::rename(&link, sidecar(&photo)).unwrap();
-                }
-            });
+        let swap = || {
+            while !stop.load(std::sync::atomic::Ordering::Relaxed) {
+                std::fs::write(&file, "own").unwrap();
+                std::fs::rename(&file, sidecar(&photo)).unwrap();
+                std::os::unix::fs::symlink(&secret, &link).unwrap();
+                std::fs::rename(&link, sidecar(&photo)).unwrap();
+            }
+            false
+        };
+        let read = || {
             let start = std::time::Instant::now();
             let mut found = false;
             while !found && start.elapsed() < std::time::Duration::from_secs(2) {
@@ -4140,7 +4140,11 @@ mod tests {
             }
             stop.store(true, std::sync::atomic::Ordering::Relaxed);
             found
-        });
+        };
+        type Work<'a> = Box<dyn FnOnce() -> bool + Send + 'a>;
+        let mut read_through = false;
+        let works: [Work; 2] = [Box::new(swap), Box::new(read)];
+        crate::support::threads::at_once(works, |found| read_through |= found);
         assert!(!read_through, "read through a link swapped in");
         std::fs::remove_dir_all(&dir).unwrap();
     }

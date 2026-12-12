@@ -4942,15 +4942,14 @@ mod tests {
             .save(&webp)
             .unwrap();
         let start = std::sync::Barrier::new(2);
-        std::thread::scope(|s| {
-            for path in [&png, &webp] {
-                let start = &start;
-                s.spawn(move || {
-                    start.wait();
-                    super::save_rotated(path, false, 1, false, 90).unwrap();
-                });
+        let start = &start;
+        let saves = [&png, &webp].map(|path| {
+            move || {
+                start.wait();
+                super::save_rotated(path, false, 1, false, 90).unwrap();
             }
         });
+        crate::support::threads::at_once(saves, drop);
         let pixel = |p: &std::path::Path| {
             let img = image::open(p).unwrap().into_rgb8();
             (img.dimensions(), *img.get_pixel(0, 0))

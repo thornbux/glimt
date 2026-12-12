@@ -1606,6 +1606,11 @@ const ALLOWED_RAW_CALLS: &[(&str, &str, &str)] = &[
     ),
     (
         "support/threads.rs",
+        "at_once",
+        "the one place a scope's thread starts",
+    ),
+    (
+        "support/threads.rs",
         "lock_even_if_poisoned",
         "the one place that locks, recovering a poisoned lock",
     ),
