@@ -1,7 +1,7 @@
 //! The Help menu's pages: manual, keyboard shortcuts, keyboard map and About.
 
 use crate::support::format::ShownText;
-use crate::support::threads::{self, Busy};
+use crate::support::threads::{self, Busy, Unwaited};
 use crate::ui::actions::Action;
 use crate::ui::actions::shortcuts_in_effect;
 use crate::ui::menus::{DrawShown, PaintShown, ShownPart, ShownTip};
@@ -1655,8 +1655,9 @@ fn logo(ctx: &egui::Context) -> Option<egui::TextureHandle> {
     let Some(pixels) = LOGO_PIXELS.get() else {
         let ctx = ctx.clone();
         DECODE_STARTED.call_once(|| {
+            // The logo is drawn when it comes.
             drop(threads::spawn(
-                Busy::NoPointer("the logo is drawn when it comes, and nothing waits for it"),
+                Busy::NoPointer(Unwaited::LookUp),
                 move || decode_logo(&ctx),
             ))
         });

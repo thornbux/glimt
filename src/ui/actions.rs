@@ -16,7 +16,7 @@ use crate::support::format::count;
 use crate::support::lang::tr;
 use crate::support::threads::Working;
 use crate::support::threads::lock_even_if_poisoned;
-use crate::support::threads::{self, Busy};
+use crate::support::threads::{self, Busy, Unwaited};
 use crate::ui::dialogs::{Pick, Prompt};
 use crate::viewer::pan::PanView;
 use crate::viewer::view::LAYOUTS;
@@ -1632,7 +1632,7 @@ impl crate::App {
             // Reap the child when it exits, so it does not linger as a zombie.
             #[allow(clippy::disallowed_methods)] // the new window, reaped in a thread of its own
             Ok(mut child) => drop(threads::spawn(
-                Busy::NoPointer("it only reaps the new window when that window closes"),
+                Busy::NoPointer(Unwaited::EndsAProgram),
                 move || child.wait(),
             )),
             Err(e) => self

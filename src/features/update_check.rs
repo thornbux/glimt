@@ -5,7 +5,7 @@
 use crate::files::external::{open_url, run_limited, stoppable_command};
 use crate::support::format::{Shown, ShownText};
 use crate::support::lang::tr;
-use crate::support::threads::{self, Busy, Receiving, Took};
+use crate::support::threads::{self, Busy, Receiving, Took, Unwaited};
 use crate::tf;
 use eframe::egui;
 use std::time::{Duration, Instant};
@@ -128,14 +128,11 @@ impl crate::App {
         self.update_check.asking = Receiving::of(rx);
         self.update_check.asked = asked;
         let ctx = ctx.clone();
-        threads::spawn(
-            Busy::NoPointer("the update check, which nobody waits for, told when it comes"),
-            move || {
-                // A window that is gone has no use for the answer.
-                let _ = tx.send(ask());
-                ctx.request_repaint();
-            },
-        );
+        threads::spawn(Busy::NoPointer(Unwaited::LookUp), move || {
+            // A window that is gone has no use for the answer.
+            let _ = tx.send(ask());
+            ctx.request_repaint();
+        });
     }
 
     /// Takes the check's answer: a newer version is offered in the status bar, and the answer

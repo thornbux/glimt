@@ -11,7 +11,7 @@
 #[cfg(test)]
 use crate::support::test_support::{RawCall, simulated_share_after, simulated_share_before};
 use crate::support::threads::lock_even_if_poisoned;
-use crate::support::threads::{self, Busy};
+use crate::support::threads::{self, Busy, Unwaited};
 use crate::viewer::view::Failure;
 use std::path::{Path, PathBuf};
 
@@ -758,17 +758,14 @@ impl PickedFiles {
         let (tx, rx) = std::sync::mpsc::channel();
         let paths = std::sync::Arc::new(paths);
         let taken = paths.clone();
-        threads::spawn(
-            Busy::NoPointer("as said above, nobody waits for the fingerprints"),
-            move || {
-                for path in taken.iter() {
-                    // Once nobody waits for them, the rest are not taken.
-                    if tx.send(picked_fingerprint(path)).is_err() {
-                        break;
-                    }
+        threads::spawn(Busy::NoPointer(Unwaited::LookUp), move || {
+            for path in taken.iter() {
+                // Once nobody waits for them, the rest are not taken.
+                if tx.send(picked_fingerprint(path)).is_err() {
+                    break;
                 }
-            },
-        );
+            }
+        });
         PickedFiles {
             paths,
             listed,
@@ -3754,16 +3751,13 @@ fn queue_write(
 pub fn start_ordered_worker() -> std::sync::mpsc::Sender<QueuedWrite> {
     let (works, rx) = std::sync::mpsc::channel::<QueuedWrite>();
     // Each write it runs counts as writing (`WRITING`) from when it is sent.
-    threads::spawn(
-        Busy::NoPointer("the writer, which lasts as long as Glimt"),
-        move || {
-            for work in rx {
-                run_and_tell_a_panic(work);
-                #[cfg(test)]
-                TOLD_FOR.set(None);
-            }
-        },
-    );
+    threads::spawn(Busy::NoPointer(Unwaited::LastsWithTheWindow), move || {
+        for work in rx {
+            run_and_tell_a_panic(work);
+            #[cfg(test)]
+            TOLD_FOR.set(None);
+        }
+    });
     works
 }
 

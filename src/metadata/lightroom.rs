@@ -12,7 +12,7 @@ use crate::model::listing::{Types, is_listed};
 use crate::support::format::ShownText;
 use crate::support::format::{count, escaped_name};
 use crate::support::lang::tr;
-use crate::support::threads::{self, Busy};
+use crate::support::threads::{self, Busy, Unwaited};
 use crate::support::threads::{Receiving, Took, Working, answer_channel};
 use crate::ui::menus::DrawShown;
 use crate::{metadata::xmp, model::collections, tf};
@@ -251,16 +251,11 @@ impl Import {
         self.typed_folders_asked = self.root_folders_now.clone();
         let (tx, rx) = std::sync::mpsc::channel();
         let (typed, ctx) = (self.root_folders_now.clone(), ctx.clone());
-        threads::spawn(
-            Busy::NoPointer(
-                "whether each typed folder is there, a look-up nobody waits for, shown when it comes",
-            ),
-            move || {
-                let there = folders_there(&typed);
-                let _ = tx.send((typed, there));
-                ctx.request_repaint();
-            },
-        );
+        threads::spawn(Busy::NoPointer(Unwaited::LookUp), move || {
+            let there = folders_there(&typed);
+            let _ = tx.send((typed, there));
+            ctx.request_repaint();
+        });
         self.typed_folders_answer = Receiving::of(rx);
     }
 

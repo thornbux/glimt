@@ -356,13 +356,78 @@ pub(crate) enum Busy {
     /// The thread holds the busy pointer until its work has ended, and then asks the window
     /// for a frame, so that the pointer goes at once.
     Pointer(Working, eframe::egui::Context),
-    /// The thread's busy pointer is shown in a way of its own, which the text names: the
-    /// answer it sends through an `AnswerSender`, a `Working` it holds and hands on with its
-    /// answer (`AnswerSender::send_with_pointer`), or a state of the window that waits for it.
-    ShownBy(&'static str),
-    /// The thread shows no busy pointer, for the reason the text gives: nobody waits for it,
-    /// or the thread that started it waits for it itself.
-    NoPointer(&'static str),
+    /// The thread's busy pointer is shown in a way of its own, which `ShownBy` names.
+    ShownBy(ShownBy),
+    /// The thread shows no busy pointer, for the reason `Unwaited` gives.
+    NoPointer(Unwaited),
+}
+
+impl Busy {
+    /// Returns the name its thread is given, which a debugger, `top -H` and a panic's message
+    /// show. Linux keeps the first 15 bytes of it.
+    fn thread_name(&self) -> &'static str {
+        match self {
+            Busy::Pointer(..) => "with-pointer",
+            Busy::ShownBy(ShownBy::TheAnswer) => "for-an-answer",
+            Busy::ShownBy(ShownBy::WhatItHolds) => "told-work",
+            Busy::ShownBy(ShownBy::IsListing) => "listing",
+            Busy::ShownBy(ShownBy::IsMounting) => "mounting",
+            Busy::ShownBy(ShownBy::TheChoosersAnswer) => "file-chooser",
+            Busy::NoPointer(Unwaited::LookUp) => "look-up",
+            Busy::NoPointer(Unwaited::CallerWaits) => "caller-waits",
+            Busy::NoPointer(Unwaited::ProgramLeftOpen) => "program-open",
+            Busy::NoPointer(Unwaited::LastsWithTheWindow) => "lasting",
+            Busy::NoPointer(Unwaited::LookUpBeforeAJob) => "look-up-for-job",
+            Busy::NoPointer(Unwaited::EndsAProgram) => "ends-a-program",
+            Busy::NoPointer(Unwaited::AtTheClose) => "at-the-close",
+            Busy::NoPointer(Unwaited::TheDesktopAsksTheUser) => "desktop-asks",
+            Busy::NoPointer(Unwaited::AClient) => "client",
+        }
+    }
+}
+
+/// What shows the busy pointer of a thread that does not hold it itself (`Busy::ShownBy`).
+pub(crate) enum ShownBy {
+    /// The answer it sends through an `AnswerSender`, which carries a pointer made before the
+    /// thread started, or the one the thread made and hands on with its answer
+    /// (`AnswerSender::send_with_pointer`).
+    TheAnswer,
+    /// What `spawn_told` holds for it, dropped once it has told what it did.
+    WhatItHolds,
+    /// `is_listing`, while the window waits for the answer of a listing or a look-up.
+    IsListing,
+    /// `is_mounting`, while the window waits for the answer of a mount.
+    IsMounting,
+    /// The pointer made once the file chooser has answered, and handed on with the answer. The
+    /// chooser itself waits for the user without one, so a `--wait` is not held by it.
+    TheChoosersAnswer,
+}
+
+/// Why a thread shows no busy pointer (`Busy::NoPointer`).
+pub(crate) enum Unwaited {
+    /// A look-up that nobody waits for, shown or told when it comes, such as the selection's
+    /// size in the status bar or the list of printers. The user can go on meanwhile.
+    LookUp,
+    /// The thread that started it waits for it itself, such as a reader of a program's errors,
+    /// a feeder of its input or a watchdog of its time.
+    CallerWaits,
+    /// A program that may stay open for hours, such as the file manager or a tool, which
+    /// nothing waits for, a close neither.
+    ProgramLeftOpen,
+    /// It lasts as long as the window or Glimt: a listener, a writer, a watcher of the folder or
+    /// of the signals, a pool's worker, or what holds the screen saver off in full screen.
+    LastsWithTheWindow,
+    /// A look-up whose answer `wait_for_look_up_before_the_job` waits for, with the pointer.
+    LookUpBeforeAJob,
+    /// It only ends or reaps a program, such as a tool's Stop or a new window that closes.
+    EndsAProgram,
+    /// It runs as the window closes, and nothing waits for it.
+    AtTheClose,
+    /// The desktop may ask the user first, which may take long, as for a wallpaper.
+    TheDesktopAsksTheUser,
+    /// A client of the socket, which reads each answer as it comes and waits for the end
+    /// itself.
+    AClient,
 }
 
 /// The progress of the job that the worker in each place of a pool does, with the folder its
@@ -642,21 +707,17 @@ fn start_pool<J: Send + 'static>(
     let (wake, next) = mpsc::channel();
     let handed_on = wake.clone();
     // It ends with the sending half of `jobs`.
-    spawn(
-        Busy::NoPointer(
-            "it only hands the pool's jobs on to its workers, through the channel that also \
-             says when a job set aside is ready",
-        ),
-        move || {
-            while let Ok(job) = jobs.recv() {
-                if handed_on.send(Next::Job(job)).is_err() {
-                    return;
-                }
+    // It only hands the pool's jobs on to its workers, through the channel that also says when a
+    // job set aside is ready.
+    spawn(Busy::NoPointer(Unwaited::LastsWithTheWindow), move || {
+        while let Ok(job) = jobs.recv() {
+            if handed_on.send(Next::Job(job)).is_err() {
+                return;
             }
-            // The workers may be gone already.
-            let _ = handed_on.send(Next::End);
-        },
-    );
+        }
+        // The workers may be gone already.
+        let _ = handed_on.send(Next::End);
+    });
     let pool = Arc::new(WorkerPool {
         jobs: Mutex::new(next),
         wake,
@@ -679,18 +740,16 @@ fn start_pool<J: Send + 'static>(
     }
     let watched = Arc::downgrade(&pool);
     // It ends with the pool, once its workers have ended.
-    spawn(
-        Busy::NoPointer("the watch over a pool's workers, which only starts workers"),
-        move || {
-            loop {
-                std::thread::sleep(stuck_after / 4);
-                let Some(pool) = watched.upgrade() else {
-                    return;
-                };
-                replace_stuck_workers(&pool, stuck_after);
-            }
-        },
-    );
+    // It watches the pool's workers, and only starts workers.
+    spawn(Busy::NoPointer(Unwaited::LastsWithTheWindow), move || {
+        loop {
+            std::thread::sleep(stuck_after / 4);
+            let Some(pool) = watched.upgrade() else {
+                return;
+            };
+            replace_stuck_workers(&pool, stuck_after);
+        }
+    });
     pool
 }
 
@@ -726,33 +785,30 @@ fn replace_stuck_workers<J: Send + 'static>(
 fn start_worker<J: Send + 'static>(pool: &Arc<WorkerPool<J>>, place: usize, start: JobStart) {
     let pool = pool.clone();
     // Each answer is shown when it comes.
-    spawn(
-        Busy::NoPointer("a worker of a pool, which lasts as long as the window"),
-        move || {
-            loop {
-                (pool.wait_for_turn)(place);
-                let Some(job) = next_job(&pool) else {
-                    return;
-                };
-                let set_aside_by = (pool.set_aside_by)(&job);
-                let folder = set_aside_by.as_ref().map(|(folder, _)| folder.clone());
-                if let Some((folder, file)) = set_aside_by {
-                    let mut stalled = lock_even_if_poisoned(&pool.stalled);
-                    if stalled.folders.contains(&folder) {
-                        stalled.set_aside(folder, file, job);
-                        continue;
-                    }
-                }
-                let note = JobNote::new(&pool, place, &start, folder);
-                (pool.work)(job);
-                drop(note);
-                if !is_place_of(&pool, place, &start) {
-                    pool.stuck.fetch_sub(1, Ordering::Relaxed);
-                    return;
+    spawn(Busy::NoPointer(Unwaited::LastsWithTheWindow), move || {
+        loop {
+            (pool.wait_for_turn)(place);
+            let Some(job) = next_job(&pool) else {
+                return;
+            };
+            let set_aside_by = (pool.set_aside_by)(&job);
+            let folder = set_aside_by.as_ref().map(|(folder, _)| folder.clone());
+            if let Some((folder, file)) = set_aside_by {
+                let mut stalled = lock_even_if_poisoned(&pool.stalled);
+                if stalled.folders.contains(&folder) {
+                    stalled.set_aside(folder, file, job);
+                    continue;
                 }
             }
-        },
-    );
+            let note = JobNote::new(&pool, place, &start, folder);
+            (pool.work)(job);
+            drop(note);
+            if !is_place_of(&pool, place, &start) {
+                pool.stuck.fetch_sub(1, Ordering::Relaxed);
+                return;
+            }
+        }
+    });
 }
 
 /// Returns the next job of `pool`: a job set aside whose folder answers again, or else a new
@@ -926,31 +982,26 @@ pub(crate) fn told_work(
 
 /// Starts a thread that does `work`, and shows the busy pointer as `busy` says. This is the one
 /// way a thread is started outside the tests (clippy.toml), so that every thread says what it
-/// does for the busy pointer. A scope's thread (`std::thread::scope`) ends before its scope,
-/// so the thread that runs the scope holds the pointer for it. Work that writes is started with
-/// `spawn_told` instead.
+/// does for the busy pointer. A scope's thread (`at_once`) ends before its scope, so the
+/// thread that runs the scope holds the pointer for it. Work that writes is started with
+/// `spawn_told` instead. The thread is named for its `Busy` (`Busy::thread_name`).
 pub(crate) fn spawn<R: Send + 'static>(
     busy: Busy,
     work: impl FnOnce() -> R + Send + 'static,
 ) -> std::thread::JoinHandle<R> {
-    // This stops an empty reason only in a debug build. The checks build without debug
-    // assertions, so `source_rules::gives_a_blank_reason` refuses one there.
-    if let Busy::ShownBy(why) | Busy::NoPointer(why) = &busy {
-        debug_assert!(
-            !why.trim().is_empty(),
-            "a thread says why it has no pointer of its own"
-        );
-    }
+    let name = busy.thread_name().to_owned();
     // Its busy pointer: the one that `busy` holds or names, or none for the reason it gives.
     #[allow(clippy::disallowed_methods)] // the one place that starts a thread, given its Busy
-    std::thread::spawn(move || {
+    let started = std::thread::Builder::new().name(name).spawn(move || {
         let answer = work();
         if let Busy::Pointer(pointer, ctx) = busy {
             drop(pointer);
             ctx.request_repaint();
         }
         answer
-    })
+    });
+    // A thread that the system cannot start panics, as in `std::thread::spawn`.
+    started.unwrap_or_else(|e| panic!("failed to spawn thread: {e}"))
 }
 
 /// Starts a thread that does `work`, which writes, through `told_work`: what it returns and a
@@ -963,10 +1014,7 @@ pub(crate) fn spawn_told(
     work: impl FnOnce() -> Option<Told> + Send + 'static,
 ) -> std::thread::JoinHandle<()> {
     let work = told_work(notices, ctx, held, work);
-    spawn(
-        Busy::ShownBy("what it holds, dropped once it has told what it did"),
-        work,
-    )
+    spawn(Busy::ShownBy(ShownBy::WhatItHolds), work)
 }
 
 /// Returns the processor time that the calling thread has used, for a test of what work costs.

@@ -14,7 +14,7 @@ use crate::model::list::FileId;
 use crate::model::listing::pattern_name;
 use crate::support::format::{ShownText, count, escaped_file_name, escaped_name};
 use crate::support::lang::tr;
-use crate::support::threads::{self, Busy};
+use crate::support::threads::{self, Busy, ShownBy, Unwaited};
 use crate::support::threads::{AnswerSender, Receiving, Told, Took, Working, answer_channel};
 use crate::ui::menus::DrawShown;
 use crate::{files::journal, images::save, model::collections, tf, ui::theme};
@@ -426,16 +426,10 @@ impl crate::App {
             .map(Path::to_path_buf);
         let (tx, rx) = mpsc::channel();
         let ctx = self.ctx.clone();
-        threads::spawn(
-            Busy::NoPointer(
-                "the file system for Rename Many's preview, a look-up nobody waits for, shown when it \
-             comes",
-            ),
-            move || {
-                let _ = tx.send(folder.and_then(|f| fat_file_system_type(&f)));
-                ctx.request_repaint();
-            },
-        );
+        threads::spawn(Busy::NoPointer(Unwaited::LookUp), move || {
+            let _ = tx.send(folder.and_then(|f| fat_file_system_type(&f)));
+            ctx.request_repaint();
+        });
         self.dialogs.fat_file_system_type = None;
         self.dialogs.fat_file_system_answer = Receiving::of(rx);
         self.dialogs
@@ -488,50 +482,45 @@ impl crate::App {
         let notices = self.notice_sender.clone();
         let make_start_first = matches!(purpose, Pick::Collection);
         let is_profile = matches!(purpose, Pick::ScreenProfile | Pick::InputProfile);
-        threads::spawn(
-            Busy::ShownBy(
-                "the `Working` made once the chooser has answered and handed on with the answer, while the chooser itself waits for the user without one",
-            ),
-            move || {
-                if make_start_first {
-                    // Not told: the chooser starts in another folder then, and a collection saved
-                    // into this one tells its own failure.
-                    drop(std::fs::create_dir_all(&start));
+        threads::spawn(Busy::ShownBy(ShownBy::TheChoosersAnswer), move || {
+            if make_start_first {
+                // Not told: the chooser starts in another folder then, and a collection saved
+                // into this one tells its own failure.
+                drop(std::fs::create_dir_all(&start));
+            }
+            let start = match is_profile && !crate::files::file_io::is_surely_dir(&start) {
+                true => Path::new(SYSTEM_PROFILES).join(""),
+                false => start,
+            };
+            let output = run_chooser(&title, &start, (save, folder, several));
+            // From the chooser's answer until the window has taken it, the work counts: the
+            // look at a name picked to save at, and then the answer, which carries this
+            // pointer on. Before, the look's own pointer went one statement before the
+            // answer made one, and `--remote … --wait` could answer in between.
+            let pointer = Working::new(&busy);
+            let picked = match output {
+                Err(e) => {
+                    let _ = notices
+                        .send_error(tf!("No file dialog (install zenity or kdialog): {e}", e));
+                    None
                 }
-                let start = match is_profile && !crate::files::file_io::is_surely_dir(&start) {
-                    true => Path::new(SYSTEM_PROFILES).join(""),
-                    false => start,
-                };
-                let output = run_chooser(&title, &start, (save, folder, several));
-                // From the chooser's answer until the window has taken it, the work counts: the
-                // look at a name picked to save at, and then the answer, which carries this
-                // pointer on. Before, the look's own pointer went one statement before the
-                // answer made one, and `--remote … --wait` could answer in between.
-                let pointer = Working::new(&busy);
-                let picked = match output {
-                    Err(e) => {
-                        let _ = notices
-                            .send_error(tf!("No file dialog (install zenity or kdialog): {e}", e));
-                        None
-                    }
-                    // Cancel exits with status 1 in both.
-                    Ok(o) if !o.status.success() => None,
-                    Ok(mut o) => {
-                        o.stdout.pop_if(|b| *b == b'\n');
-                        Some(PathBuf::from(std::ffi::OsString::from_vec(o.stdout)))
-                    }
-                };
-                // What is at a name to save at, which the chooser asked to replace. The save
-                // replaces only that file, or, when nothing was there, never a file that came
-                // since.
-                let at_pick = match &picked {
-                    Some(path) if save => fingerprint(path),
-                    _ => None,
-                };
-                let _ = tx.send_with_pointer((picked, at_pick), pointer);
-                ctx.request_repaint();
-            },
-        );
+                // Cancel exits with status 1 in both.
+                Ok(o) if !o.status.success() => None,
+                Ok(mut o) => {
+                    o.stdout.pop_if(|b| *b == b'\n');
+                    Some(PathBuf::from(std::ffi::OsString::from_vec(o.stdout)))
+                }
+            };
+            // What is at a name to save at, which the chooser asked to replace. The save
+            // replaces only that file, or, when nothing was there, never a file that came
+            // since.
+            let at_pick = match &picked {
+                Some(path) if save => fingerprint(path),
+                _ => None,
+            };
+            let _ = tx.send_with_pointer((picked, at_pick), pointer);
+            ctx.request_repaint();
+        });
         self.dialogs.file_dialog = Some(purpose);
         self.dialogs.picked_path = Receiving::of(rx);
     }

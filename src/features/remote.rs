@@ -15,7 +15,7 @@ use crate::support::lang::tr;
 #[cfg(feature = "test-hooks")]
 use crate::support::test_hooks;
 use crate::support::threads::lock_even_if_poisoned;
-use crate::support::threads::{self, Busy};
+use crate::support::threads::{self, Busy, Unwaited};
 use crate::support::threads::{AnswerSender, Receiving, Took, Working, answer_channel};
 use crate::tf;
 use crate::ui::actions::Action;
@@ -937,22 +937,17 @@ impl crate::App {
         let marks = vec![None; paths.len()];
         // Each record is sent as soon as it is read, so the client's time limit (`WAIT`) holds
         // for each file and not for all of them. The thread stops when the client is gone.
-        threads::spawn(
-            Busy::NoPointer(
-                "the client reads each record as it comes, and waits for the end itself",
-            ),
-            move || {
-                for (path, marks) in paths.iter().zip(marks) {
-                    // A blank line ends each record, so the answers of several windows
-                    // (--remote-all) stay apart too.
-                    let mut record = info_record(path, marks);
-                    record.push(b'\n');
-                    if reply.send(record).is_err() {
-                        return;
-                    }
+        threads::spawn(Busy::NoPointer(Unwaited::AClient), move || {
+            for (path, marks) in paths.iter().zip(marks) {
+                // A blank line ends each record, so the answers of several windows
+                // (--remote-all) stay apart too.
+                let mut record = info_record(path, marks);
+                record.push(b'\n');
+                if reply.send(record).is_err() {
+                    return;
                 }
-            },
-        );
+            }
+        });
     }
 
     /// `--remote select PATH…` (the paths after a NUL each). It selects those of the list and
@@ -1850,14 +1845,11 @@ pub fn listen(tx: mpsc::Sender<Sent>, ctx: eframe::egui::Context) -> Result<(), 
     );
     mark_this_window_focused();
     // A command counts as work once the window takes it.
-    threads::spawn(
-        Busy::NoPointer("the listener, which lasts as long as the window"),
-        move || {
-            serve_clients(listener, MOST_CLIENTS, move |stream, place| {
-                serve(stream, place, &tx, &ctx, WAIT, &WAITING_PLACES)
-            });
-        },
-    );
+    threads::spawn(Busy::NoPointer(Unwaited::LastsWithTheWindow), move || {
+        serve_clients(listener, MOST_CLIENTS, move |stream, place| {
+            serve(stream, place, &tx, &ctx, WAIT, &WAITING_PLACES)
+        });
+    });
     Ok(())
 }
 
@@ -1941,27 +1933,24 @@ fn serve_clients(
     // command could be done after the client had been told "no answer".
     let (accepted, waiting) = mpsc::sync_channel(MOST_ACCEPTED_WAITING);
     // A command counts as work once the window takes it.
-    threads::spawn(
-        Busy::NoPointer("the listener, which lasts as long as the window"),
-        move || {
-            loop {
-                let Ok((stream, _)) = listener.accept() else {
-                    // A lasting error, such as too many open files, would otherwise be a busy loop.
-                    std::thread::sleep(std::time::Duration::from_millis(100));
-                    continue;
-                };
-                // The client is counted from here, before its query is read, so a client that came
-                // just before the socket went is waited for at closing too.
-                let client = UnfinishedAnswer::new();
-                if accepted
-                    .send((stream, std::time::Instant::now(), client))
-                    .is_err()
-                {
-                    return;
-                }
+    threads::spawn(Busy::NoPointer(Unwaited::LastsWithTheWindow), move || {
+        loop {
+            let Ok((stream, _)) = listener.accept() else {
+                // A lasting error, such as too many open files, would otherwise be a busy loop.
+                std::thread::sleep(std::time::Duration::from_millis(100));
+                continue;
+            };
+            // The client is counted from here, before its query is read, so a client that came
+            // just before the socket went is waited for at closing too.
+            let client = UnfinishedAnswer::new();
+            if accepted
+                .send((stream, std::time::Instant::now(), client))
+                .is_err()
+            {
+                return;
             }
-        },
-    );
+        }
+    });
     // A free place is a message in this channel: taken before a client is served, and given
     // back when its thread is done, or earlier by a command sent with `--wait`, which takes a
     // place of `waiting_places` instead.
@@ -1975,7 +1964,7 @@ fn serve_clients(
         }
         let (serve, free) = (serve.clone(), free.clone());
         // Its command counts as work once the window takes it.
-        threads::spawn(Busy::NoPointer("a client's connection"), move || {
+        threads::spawn(Busy::NoPointer(Unwaited::AClient), move || {
             serve(stream, ClientPlace { free, accepted });
             drop(client);
         });
@@ -2458,12 +2447,10 @@ fn connected_in_time(
     let (tx, rx) = mpsc::channel();
     for _ in 0..PROBE_TRIES {
         let (tx, connect) = (tx.clone(), connect.clone());
-        threads::spawn(
-            Busy::NoPointer("its caller waits for it, at most `limit` each time"),
-            move || {
-                let _ = tx.send(connect());
-            },
-        );
+        // Its caller waits for it, at most `limit` each time.
+        threads::spawn(Busy::NoPointer(Unwaited::CallerWaits), move || {
+            let _ = tx.send(connect());
+        });
         if let Ok(answered) = rx.recv_timeout(limit) {
             return answered;
         }

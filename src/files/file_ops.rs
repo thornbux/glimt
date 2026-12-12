@@ -22,7 +22,7 @@ use crate::model::listing::pattern_name;
 use crate::model::selection::Targets;
 use crate::support::format::{ShownText, count, escaped_name, thousands};
 use crate::support::lang::tr;
-use crate::support::threads::{self, Busy};
+use crate::support::threads::{self, Busy, ShownBy, Unwaited};
 use crate::support::threads::{
     AnswerSender, Receiving, Told, Took, Working, answer_channel, catch_panic,
     lock_even_if_poisoned, told_work,
@@ -704,31 +704,27 @@ impl FileOperations {
         let held = HeldBackFiles {
             paths: looked_at.clone(),
         };
-        threads::spawn(
-            Busy::ShownBy(
-                "the `Working` it holds for the search, handed on with the plans' answer",
-            ),
-            move || {
-                // The Moves and deletes come first, as their look at the job logs holds each one
-                // locked for a moment, and a plan of Rename Many held so while the user answers
-                // about it would be taken for one that another window put right.
-                send_moves_cut_short(&moves_tx, held);
-                // The tests share one test home, so a test's window would otherwise find the plans
-                // that another test left there, and act on them.
-                let found = match crate::files::job_log::jobs_dir() {
-                    _ if cfg!(test) => Vec::new(),
-                    Some(jobs) => {
-                        // The folders of the logs of Glimt 0.92 and older are no longer read: an
-                        // empty one goes, and one that still holds a log is told.
-                        crate::files::job_log::clear_old_log_folders(&jobs);
-                        journal::cut_short_plans_in(&jobs)
-                    }
-                    None => Vec::new(),
-                };
-                let _ = plans_tx.send_with_pointer(found, pointer);
-                ctx.request_repaint();
-            },
-        );
+        // It holds a busy pointer for the search, and hands it on with the plans' answer.
+        threads::spawn(Busy::ShownBy(ShownBy::TheAnswer), move || {
+            // The Moves and deletes come first, as their look at the job logs holds each one
+            // locked for a moment, and a plan of Rename Many held so while the user answers
+            // about it would be taken for one that another window put right.
+            send_moves_cut_short(&moves_tx, held);
+            // The tests share one test home, so a test's window would otherwise find the plans
+            // that another test left there, and act on them.
+            let found = match crate::files::job_log::jobs_dir() {
+                _ if cfg!(test) => Vec::new(),
+                Some(jobs) => {
+                    // The folders of the logs of Glimt 0.92 and older are no longer read: an
+                    // empty one goes, and one that still holds a log is told.
+                    crate::files::job_log::clear_old_log_folders(&jobs);
+                    journal::cut_short_plans_in(&jobs)
+                }
+                None => Vec::new(),
+            };
+            let _ = plans_tx.send_with_pointer(found, pointer);
+            ctx.request_repaint();
+        });
         FileOperations {
             jobs: Vec::new(),
             held_back_files: Vec::new(),
@@ -1876,16 +1872,11 @@ impl crate::App {
         let (found_tx, found) = mpsc::channel();
         let looked_at = folder.clone();
         // One given up ends when the share answers, or never.
-        threads::spawn(
-            Busy::NoPointer(
-                "the look-up, whose answer `wait_for_look_up_before_the_job` holds the pointer for",
-            ),
-            move || {
-                let real = crate::model::listing::real_dir(&looked_at);
-                let file_system = file_system_type_or_test(&real);
-                drop(found_tx.send((real, file_system)));
-            },
-        );
+        threads::spawn(Busy::NoPointer(Unwaited::LookUpBeforeAJob), move || {
+            let real = crate::model::listing::real_dir(&looked_at);
+            let file_system = file_system_type_or_test(&real);
+            drop(found_tx.send((real, file_system)));
+        });
         self.wait_for_look_up_before_the_job(
             folder,
             (held_back_files, job),
@@ -2186,14 +2177,9 @@ impl crate::App {
         let (found_tx, found) = mpsc::channel();
         let names = to.clone();
         // One given up ends when the share answers, or never.
-        threads::spawn(
-            Busy::NoPointer(
-                "the look-up, whose answer `wait_for_look_up_before_the_job` holds the pointer for",
-            ),
-            move || {
-                drop(found_tx.send(refused_on_fat(&names, file_system_type_or_test)));
-            },
-        );
+        threads::spawn(Busy::NoPointer(Unwaited::LookUpBeforeAJob), move || {
+            drop(found_tx.send(refused_on_fat(&names, file_system_type_or_test)));
+        });
         self.wait_for_look_up_before_the_job(
             folder,
             (held_back_files, JobAfterLookUp::Rename),
@@ -3417,7 +3403,7 @@ impl crate::App {
         let (path, tx) = (self.path(self.list.shown()), self.notice_sender.clone());
         // A failure is told.
         threads::spawn(
-            Busy::NoPointer("the desktop may ask the user first, which may take long"),
+            Busy::NoPointer(Unwaited::TheDesktopAsksTheUser),
             move || {
                 if let Err(e) = external::set_wallpaper(&path) {
                     let _ = tx.send_error(tf!("Could not set the wallpaper: {e}", e));

@@ -7,7 +7,7 @@ use crate::metadata::exif;
 use crate::support::format::ShownText;
 use crate::support::lang::tr;
 use crate::support::threads::lock_even_if_poisoned;
-use crate::support::threads::{self, Busy};
+use crate::support::threads::{self, Busy, Unwaited};
 use crate::support::threads::{AnswerSender, Receiving, Took, Working, answer_channel};
 use eframe::egui;
 use std::collections::HashMap;
@@ -570,15 +570,13 @@ pub fn read_desktop_screen(ctx: &egui::Context) -> mpsc::Receiver<Option<String>
     let (tx, rx) = mpsc::channel();
     let ctx = ctx.clone();
     // The first images wait for it a short while on their own (`SCREEN_WAIT`).
-    threads::spawn(
-        Busy::NoPointer("the screen's profile, read as the window opens"),
-        move || {
-            let path = desktop_screen_profile();
-            take_desktop_screen(path.as_deref());
-            let _ = tx.send(path);
-            ctx.request_repaint();
-        },
-    );
+    // The screen's profile is read as the window opens.
+    threads::spawn(Busy::NoPointer(Unwaited::LookUp), move || {
+        let path = desktop_screen_profile();
+        take_desktop_screen(path.as_deref());
+        let _ = tx.send(path);
+        ctx.request_repaint();
+    });
     rx
 }
 

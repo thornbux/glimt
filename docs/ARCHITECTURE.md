@@ -123,9 +123,10 @@ Each of these is how a part of the code is added to, or what a change there must
   UI thread). Every thread says which when it is started with `threads::spawn`, by its `Busy`: it
   holds the pointer (`Busy::Pointer`, a `Working`), or names what shows it (`Busy::ShownBy`, such as
   the answer of an `AnswerSender` or the state that waits for it), or gives the reason it shows none
-  (`Busy::NoPointer`); work that writes starts with `threads::spawn_told`
-  (`source_rules::threads_show_the_busy_pointer_or_say_why_not`), because `--remote … --wait`
-  answers when the busy count is down. The UI thread does not even look at a user's file or folder
+  (`Busy::NoPointer`). What shows it and the reason are the enums `threads::ShownBy` and
+  `threads::Unwaited`, and clippy.toml refuses every other way to start a thread, so no thread
+  starts without saying. Work that writes starts with `threads::spawn_told`, because
+  `--remote … --wait` answers when the busy count is down. The UI thread does not even look at a user's file or folder
   (a stat, a real path, a read), because on a share that stopped answering that waits for ever and
   the window hangs. Glimt's own files are no exception, because a home folder can be on such a share
   too: they are read before the window opens (`main`) or in a thread.
