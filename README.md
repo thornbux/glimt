@@ -143,6 +143,7 @@ install -Dm644 docs/glimt.1 ~/.local/share/man/man1/glimt.1
 | Full detail when zoomed into a JPEG too large for one texture or decode (a side longer than the graphics' largest texture, often 16384 pixels, or over about 180 megapixels) | `djpeg` (libjpeg-turbo-progs) | the JPEG decoded whole, at the largest texture or at 1/2, 1/4 or 1/8 of its size |
 | Printing | `lp` (CUPS); in the Flatpak the print portal | Save as PDF |
 | No screen saver in full screen | `gnome-session-inhibit` or `systemd-inhibit`; in the Flatpak the inhibit portal | none |
+| Check for Updates (Help menu, or once a day when turned on) | `curl` | none: it says why it could not check |
 | An added format | the program its `Exec` line names | none |
 
 ## Restoring a backup
