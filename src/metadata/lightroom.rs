@@ -4,7 +4,7 @@
 //! File → Import Lightroom Catalog's dialog, what it will do (`Catalog::plan`) and the import.
 
 use crate::files::file_io::{IfMissing, ListedFile, Unlisted};
-use crate::files::file_ops::Names;
+use crate::files::file_ops::{Names, Waits};
 #[cfg(feature = "marks")]
 use crate::metadata::marks;
 use crate::model::collections::EntriesFreeToChange;
@@ -415,17 +415,17 @@ impl crate::App {
             lr.plan = None;
             lr.planning.clear();
         }
-        let collections = match &lr.plan {
-            Some(plan) if go => self.can_import_now(plan),
-            _ => None,
+        // A refused import gives its plan back, and the dialog stays open with it.
+        let (plan, imported) = match lr.plan.take() {
+            Some(plan) if go => match self.import_lightroom(ctx, plan) {
+                Ok(()) => (None, true),
+                Err(plan) => (Some(*plan), false),
+            },
+            plan => (plan, false),
         };
-        match (lr.plan.take(), collections) {
-            (Some(plan), Some(collections)) => self.import_lightroom(ctx, plan, collections),
-            (plan, _) if !modal.should_close() => {
-                lr.plan = plan;
-                self.lightroom = Some(lr);
-            }
-            _ => {}
+        if !imported && !modal.should_close() {
+            lr.plan = plan;
+            self.lightroom = Some(lr);
         }
     }
 
@@ -474,8 +474,8 @@ impl crate::App {
     /// Returns the collections of `plan`, each by its name with its photos, when the photos that
     /// `plan` gives stars or puts in a collection are free of the job logs a kill left and of the
     /// plans the window follows (`are_free_of_jobs_cut_short`). Otherwise it returns `None` and
-    /// shows a notice, and the dialog stays open with its plan, as a star given to such a photo
-    /// would be written over when its marks follow, and an entry would be moved to another photo.
+    /// shows a notice, as a star given to such a photo would be written over when its marks
+    /// follow, and an entry would be moved to another photo.
     fn can_import_now(&mut self, plan: &Plan) -> Option<Vec<(String, EntriesFreeToChange)>> {
         let starred: Vec<PathBuf> = plan.stars.iter().map(|(path, _)| path.clone()).collect();
         if !self.are_free_of_jobs_cut_short(&starred) {
@@ -486,14 +486,25 @@ impl crate::App {
             .collect()
     }
 
-    /// The keyword tree and stars here; the collections' files, `all`, and the stars' XMP when
-    /// they go there, in the background.
+    /// Imports `plan`: the keyword tree and stars here; the collections' files and the stars' XMP
+    /// when they go there, in the background. When `can_import_now` refuses it, or work runs
+    /// that moves the photos of its collections, it gives `plan` back with a notice, and the
+    /// dialog stays open with it. Those photos are held back until they are written
+    /// (`Waits::ForTheirNames`), so that a Move, delete or rename of them is refused meanwhile:
+    /// an entry written after their names had followed would name another photo or none.
     pub(crate) fn import_lightroom(
         &mut self,
         ctx: &egui::Context,
         plan: Plan,
-        all: Vec<(String, EntriesFreeToChange)>,
-    ) {
+    ) -> Result<(), Box<Plan>> {
+        let Some(all) = self.can_import_now(&plan) else {
+            return Err(Box::new(plan));
+        };
+        let photos = (plan.collections.iter()).flat_map(|(_, paths)| paths.iter().cloned());
+        let Some(held) = self.hold_back_while_writing(photos.collect(), Waits::ForTheirNames)
+        else {
+            return Err(Box::new(plan));
+        };
         let Plan {
             collections: _,
             keywords,
@@ -573,12 +584,8 @@ impl crate::App {
         // The collections' own files, each edited under its lock.
         self.run_in_background(ctx, Vec::new(), Names::Kept, move || {
             let dir = collections::collections_dir();
-            if let Some(dir) = &dir {
-                // Not told: a collection that cannot be saved without the folder is told below
-                // as not saved.
-                let _ = std::fs::create_dir_all(dir);
-            }
             let failed = append_to_collections(dir.as_deref(), &all);
+            drop(held);
             done.insert(0, count(all.len() - failed.len(), "collection"));
             let done = ShownText::join(&done, &ShownText::untranslated(", "));
             let mut msg = tf!("Imported from Lightroom: {done}", done);
@@ -600,16 +607,22 @@ impl crate::App {
                 false => crate::support::threads::Told::Notice(msg),
             })
         });
+        Ok(())
     }
 }
 
 /// Adds the photos of each collection of `all`, by its name, to the collection of that name in
-/// `dir`, which is made when it is not there. Returns the names of those that could not be saved,
-/// every name when there is no `dir`.
+/// `dir`, which is made when it is not there, as is `dir`. Returns the names of those that could
+/// not be saved, every name when there is no `dir`.
 fn append_to_collections<'a>(
     dir: Option<&Path>,
     all: &'a [(String, EntriesFreeToChange)],
 ) -> Vec<&'a str> {
+    if let Some(dir) = dir {
+        // Not told: a collection that cannot be saved without the folder is told by the caller
+        // as not saved.
+        let _ = std::fs::create_dir_all(dir);
+    }
     (all.iter())
         .filter(|(name, paths)| {
             dir.is_none_or(|d| {
@@ -1159,7 +1172,7 @@ mod tests {
             differing_stars: 0,
             takes_lightroom_stars: false,
         };
-        app.import_lightroom(&ctx, plan, Vec::new());
+        assert!(app.import_lightroom(&ctx, plan).is_ok());
         let imported = std::iter::from_fn(|| {
             app.notices
                 .recv_timeout(std::time::Duration::from_secs(5))
@@ -1176,6 +1189,41 @@ mod tests {
             &ctx,
             |a| !a.file_operations.is_writing_sidecars()
         ));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// Risk: the import adds a photo to a collection while a Move or rename of it runs, and the
+    /// entry then names another photo or none (#359).
+    #[test]
+    fn the_import_waits_for_a_move_of_its_photos() {
+        let dir =
+            std::env::temp_dir().join(format!("glimt-test-lightroom-held-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let png = dir.join("a.png");
+        image::RgbImage::new(4, 4).save(&png).unwrap();
+        let (mut app, ctx) = crate::support::test_support::app_on(&dir);
+        let name = format!("held-{}", std::process::id());
+        let plan = || super::Plan {
+            not_found: 0,
+            collections: vec![(name.clone(), vec![png.clone()])],
+            existing: Vec::new(),
+            keywords: Vec::new(),
+            stars: Vec::new(),
+            image_keywords: Vec::new(),
+            differing_stars: 0,
+            takes_lightroom_stars: false,
+        };
+        let moving = app.start_job("Moving", 1, vec![png.clone()]).unwrap();
+        assert!(app.import_lightroom(&ctx, plan()).is_err());
+        drop(moving);
+        assert!(app.import_lightroom(&ctx, plan()).is_ok());
+        assert!(crate::support::test_support::run_background_until(
+            &mut app,
+            &ctx,
+            |a| !a.working()
+        ));
+        let made = crate::model::collections::collections_dir().unwrap();
+        std::fs::remove_file(made.join(format!("{name}.gqv"))).unwrap();
         std::fs::remove_dir_all(dir).unwrap();
     }
 }
