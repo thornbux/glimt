@@ -22,15 +22,17 @@ and versions follow [Semantic Versioning](https://semver.org/).
   resolution fails or comes smaller than the image.
 - A folder of the tree that cannot be read (Include Subfolders on), or one of several folders
   shown together that cannot be read (also with Include Subfolders off), is left out, told once,
-  and its images stay in the list; it is no longer watched, and is listed again only by F5 or by
-  opening the folder again. A subfolder that a change had read again, and that can no longer be
-  read, keeps its images in the list and is told once, and is no longer watched either; the rest
-  of the tree is not read again. One that is gone by then (renamed or removed) has the tree read
-  again, without a notice. A folder opened that cannot be read, also when its share drops for a
-  moment, is told and no longer watched: F5, or opening it again, lists it once it can be read.
-  Before, on a cifs share, where a folder without access answers a new time at each look, the
-  tree was read again from the start over and over, and might never finish, and a folder opened
-  that could not be read was told again every few seconds (#382).
+  and its images stay in the list; it is no longer watched, and is read again only with a
+  folder above it or beside it: by F5, by opening the folder again, by a change of the types or
+  order shown, or when a change seen in a folder above it, or in another of the folders shown
+  together, has that folder read again. A subfolder that a change had read again, and that can
+  no longer be read, keeps its images in the list and is told once, and is no longer watched
+  either; the rest of the tree is not read again. One that is gone by then (renamed or removed)
+  has the tree read again, without a notice. A folder opened that cannot be read, also when its
+  share drops for a moment, is told and no longer watched: F5, or opening it again, lists it
+  once it can be read. Before, on a cifs share, where a folder without access answers a new
+  time at each look, the tree was read again from the start over and over, and might never
+  finish, and a folder opened that could not be read was told again every few seconds (#382).
 
 ## [0.119.0] - 2026-12-11
 

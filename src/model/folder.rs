@@ -2413,9 +2413,10 @@ impl crate::App {
     /// longer watched. Before, the whole tree was read again, and the subfolder stayed watched,
     /// so on cifs, where a folder without access answers a new time at each look, the tree was
     /// read from the start for ever (#382). A removal or rename of the subfolder changes its
-    /// parent, which is still watched. A subfolder that is gone (renamed or removed after the
-    /// watcher looked) has the tree read again instead, which no longer finds it, with no
-    /// notice, as before #382.
+    /// parent, which is still watched. A subfolder whose listing fails with NotFound (removed
+    /// while it was read, or a link whose folder went) has the tree read again instead, with no
+    /// notice, as before #382. One renamed or removed before its listing is read as an empty
+    /// folder, and its parent's change reads the tree again.
     fn subfolder_listing_failed(&mut self, ctx: &egui::Context, unread: Unread) {
         if unread.1.kind() == std::io::ErrorKind::NotFound {
             self.folder.listing_from = PathBuf::new();
@@ -3854,8 +3855,9 @@ mod tests {
                 .iter()
                 .any(|(p, _)| p == &dir.join("sub"))
         );
-        // The watcher saw sub change, but sub was renamed before its listing, which finds it
-        // gone: the tree is read again, with no notice, and the gone name is no longer watched.
+        // The watcher saw sub change, and a listing of sub fails with NotFound (sub removed
+        // while it is read): the tree is read again, with no notice, and the gone name is no
+        // longer watched.
         std::fs::rename(dir.join("sub"), dir.join("sub2")).unwrap();
         app.folder.listing_from = "sub".into();
         let (tx, rx) = std::sync::mpsc::channel();
