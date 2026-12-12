@@ -303,33 +303,31 @@ pub(crate) fn after_the_delete(removed: Removed, look: LookAfter) -> AfterTheDel
 }
 
 /// Returns what a delete of `requested` files (`removal`) tells when it ends: its first error and
-/// how many there were, or else what `job` reports.
+/// how many there were, with how far it got when it was stopped too, or else what `job` reports.
 pub(crate) fn told(
     removal: Removal,
     requested: usize,
     errors: &[ShownText],
     job: &Job,
 ) -> Tellings {
+    if let Some(first) = errors.first() {
+        return job.failed(tf!(
+            "Delete failed ({count}): {first}",
+            count = count(errors.len(), "error"),
+            first
+        ));
+    }
     let mut told = Tellings::default();
-    told.add(match errors.first() {
-        Some(first) => Some(Told::FailedWrite(
-            tf!(
-                "Delete failed ({count}): {first}",
-                count = count(errors.len(), "error"),
-                first
-            )
-            .into(),
-        )),
-        None => job
-            .report(|| match removal {
-                Removal::Trash => tf!(
-                    "{count} moved to the trash",
-                    count = count(requested, "file")
-                ),
-                Removal::ForGood => tf!("{count} deleted", count = count(requested, "file")),
-            })
-            .map(Told::Notice),
-    });
+    told.add(
+        job.report(|| match removal {
+            Removal::Trash => tf!(
+                "{count} moved to the trash",
+                count = count(requested, "file")
+            ),
+            Removal::ForGood => tf!("{count} deleted", count = count(requested, "file")),
+        })
+        .map(Told::Notice),
+    );
     told
 }
 
@@ -645,5 +643,26 @@ mod tests {
         let undo = undo_of_the_folder(vec![p("dir")], since, removed.clone()).unwrap();
         assert_eq!((undo.files, undo.collection), (vec![p("dir")], removed));
         assert!(told_after_the_folder(None, None).is_none());
+    }
+
+    /// Risk: a delete or a Move that failed and was stopped tells its failure but not how far it
+    /// got, so the user does not know that the files after the Stop were not reached.
+    #[test]
+    fn a_stopped_job_that_failed_tells_both() {
+        let job = Job::new(
+            "Deleting",
+            3,
+            crate::files::file_ops::JobWrites::TheFiles,
+            Vec::new(),
+        );
+        job.count_done(1);
+        job.stop_requested
+            .store(true, std::sync::atomic::Ordering::Relaxed);
+        let errors = [ShownText::untranslated("a.jpg: no room")];
+        let Some(Told::Several(all)) = told(Removal::Trash, 3, &errors, &job).told() else {
+            panic!("one telling only");
+        };
+        assert!(matches!(&all[0], Told::FailedWrite(f) if f.text().contains("no room")));
+        assert!(matches!(&all[1], Told::Notice(t) if t.contains("Stopped: 1 of 3")));
     }
 }

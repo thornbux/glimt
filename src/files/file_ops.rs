@@ -594,6 +594,15 @@ impl Job {
         )
     }
 
+    /// What to tell when the job ends with `failure`: that, as a failed write, and how far it
+    /// got when it was stopped too.
+    pub(crate) fn failed(&self, failure: ShownText) -> Tellings {
+        let mut told = Tellings::default();
+        told.add(Told::FailedWrite(failure.into()));
+        told.add(self.is_stopped().then(|| Told::Notice(self.stopped_text())));
+        told
+    }
+
     /// What to tell when the job ends. A stopped job tells how far it got. A job that took long
     /// enough for the user to lose sight of it tells `finished`. A quick job tells nothing,
     /// because the list already shows what it did.
@@ -2048,7 +2057,7 @@ impl crate::App {
                         count = count(errors.len(), "error"),
                         first
                     );
-                    told.add(Told::FailedWrite(failed.into()));
+                    told = job.failed(failed);
                 }
                 None => {
                     let moved = job.report(|| {
