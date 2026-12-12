@@ -1226,4 +1226,46 @@ mod tests {
         std::fs::remove_file(made.join(format!("{name}.gqv"))).unwrap();
         std::fs::remove_dir_all(dir).unwrap();
     }
+
+    /// Risk: a Move or rename of a photo starting while the import still appends it to its
+    /// collection, whose entry then names another photo or none (#359).
+    #[test]
+    fn the_import_holds_its_photos_until_its_collections_are_written() {
+        let dir = std::env::temp_dir().join(format!(
+            "glimt-test-lightroom-appends-{}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let png = dir.join("a.png");
+        image::RgbImage::new(4, 4).save(&png).unwrap();
+        let (mut app, ctx) = crate::support::test_support::app_on(&dir);
+        let name = format!("appends-{}", std::process::id());
+        let plan = super::Plan {
+            not_found: 0,
+            collections: vec![(name.clone(), vec![png.clone()])],
+            existing: Vec::new(),
+            keywords: Vec::new(),
+            stars: Vec::new(),
+            image_keywords: Vec::new(),
+            differing_stars: 0,
+            takes_lightroom_stars: false,
+        };
+        let held = crate::support::threads::HeldStarts::on_this_thread();
+        assert!(app.import_lightroom(&ctx, plan).is_ok());
+        let is_free = app.are_free_to_change(std::slice::from_ref(&png));
+        drop(held);
+        assert!(
+            !is_free,
+            "a.png was free to change while the import appended it"
+        );
+        assert!(crate::support::test_support::run_background_until(
+            &mut app,
+            &ctx,
+            |a| !a.working()
+        ));
+        assert!(app.are_free_to_change(std::slice::from_ref(&png)));
+        let made = crate::model::collections::collections_dir().unwrap();
+        std::fs::remove_file(made.join(format!("{name}.gqv"))).unwrap();
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 }
