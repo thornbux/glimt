@@ -10,6 +10,20 @@ and versions follow [Semantic Versioning](https://semver.org/).
 - Check for Updates no longer reads the user's ~/.curlrc (#374), whose options could make every
   check fail (an `-o`) or follow a redirect (`-L`). A proxy set only in ~/.curlrc is no longer
   used for the check; one set in the environment (`https_proxy`) still is.
+- A delete, Move to Trash, Move or Copy that had errors and was stopped tells "Stopped: x of y"
+  beside its "… failed (n): first". Before, the Stop was not told, so nothing said that the
+  files after it were not reached. A `--wait` answers as before.
+- Leave, in the dialog of renames cut short, tells each plan it could not leave. Before, with
+  two plans open in another window, or two asked about again, only the last of them was told.
+  A `--wait`'s "not done:" names the last plan told.
+- A keyword, star or Lightroom write to sidecars that fails tells why, beside the count of files
+  it failed on ("Could not save the keywords: …" beside "… of 2 files"), and a Stop after a
+  failure is told too. Before, only the count was told. A `--wait`'s "not done:" now names the
+  first failure's words instead of the count.
+- The Lightroom import holds the photos of its collections until it has added them (#359). A
+  Move, delete, rename or Rename Many of them started meanwhile is refused with "Still working
+  on these files", and so is the import while such work runs on them. Before, an entry could be
+  written at a name that the work then moved, and name another photo or none.
 
 ## [0.120.0] - 2026-12-12
 
