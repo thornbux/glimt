@@ -6,7 +6,7 @@ use crate::images::decode::{DecodeError, DecodeFailure};
 use crate::model::list::FileId;
 use crate::support::format::{ShownText, count, escaped_name, thousands};
 use crate::support::lang::tr;
-use crate::support::threads::{self, Busy, ShownBy};
+use crate::support::threads::{self, Busy};
 use crate::support::threads::{Receiving, Took, Working, answer_channel, background_threads};
 use crate::ui::menus::DrawShown;
 use crate::{images::decode, tf};
@@ -225,19 +225,16 @@ impl crate::App {
             .map(|(file, _, read_as)| (file.clone(), *read_as))
             .collect();
         let (tx, rx) = answer_channel(&self.busy);
-        let ctx = self.ctx.clone();
         // The answer's busy pointer lasts until the window has selected the files.
-        threads::spawn(Busy::ShownBy(ShownBy::TheAnswer), move || {
+        threads::spawn_answering(tx, &self.ctx, move || {
             let is_as_read = |file: &FileId, read_as: Option<FileFingerprint>| {
                 let now = fingerprint_of_file_read(&dir.join(file.name()));
                 matches!((read_as, now), (Some(a), Some(b)) if same_fingerprint(a, b))
             };
-            let unchanged = (read.into_iter())
+            (read.into_iter())
                 .filter(|(file, read_as)| is_as_read(file, *read_as))
                 .map(|(file, _)| file)
-                .collect();
-            let _ = tx.send(unchanged);
-            ctx.request_repaint();
+                .collect()
         });
         check.still_broken = Receiving::of(rx);
     }

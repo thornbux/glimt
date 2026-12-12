@@ -880,6 +880,7 @@ const OUTSIDE_TEXT_READS: &[&str] = &[
 /// The calls that hand work to another thread, whose text `DISK_CALLS` are not looked for in.
 const HANDED_TO_A_THREAD: &[&str] = &[
     "spawn(",
+    "spawn_answering(",
     "apps_for_type(",
     "write_later(",
     "write_later_in_user_folders(",

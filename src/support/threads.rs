@@ -1016,6 +1016,26 @@ pub(crate) fn spawn<R: Send + 'static>(
     started.unwrap_or_else(|e| panic!("failed to spawn thread: {e}"))
 }
 
+/// Starts a thread that does `work` and sends what it returns through `answers`, with the busy
+/// pointer that `answers` makes before the thread starts. The answer carries that pointer on,
+/// so the pointer shows from the start until the window has handled the answer, with no moment
+/// between, and the window `ctx` is asked for a frame when it is sent. This is the one way work
+/// whose one answer the user waits for is started. A panic in `work` sends nothing, and the
+/// pointer goes with it: the window's `Receiving` then gives `Took::Gone`, unless the window
+/// keeps another sender of the same channel.
+pub(crate) fn spawn_answering<T: Send + 'static>(
+    answers: AnswerSender<T>,
+    ctx: &eframe::egui::Context,
+    work: impl FnOnce() -> T + Send + 'static,
+) {
+    let (pointer, ctx) = (answers.pointer(), ctx.clone());
+    spawn(Busy::ShownBy(ShownBy::TheAnswer), move || {
+        // A window that is gone has no use for the answer.
+        let _ = answers.send_with_pointer(work(), pointer);
+        ctx.request_repaint();
+    });
+}
+
 /// Starts a thread that does `work`, which writes, through `told_work`: what it returns and a
 /// panic in it are told to the window through `notices`, and `held` (the busy pointer, the
 /// count of writing) is dropped only after the telling.
@@ -1504,6 +1524,36 @@ mod tests {
             panic!("a broken file");
         });
         assert!(broke.join().is_err());
+        assert_eq!(count.load(Ordering::SeqCst), 0);
+    }
+
+    /// Risk: `--remote … --wait` answering while work started by `spawn_answering` runs, or
+    /// between its end and the window's handling of its answer.
+    #[test]
+    fn an_answer_keeps_the_pointer_of_its_work_until_it_is_handled() {
+        use std::sync::{Arc, atomic::AtomicUsize, atomic::Ordering};
+        let ctx = eframe::egui::Context::default();
+        let count = Arc::new(AtomicUsize::new(0));
+        let (answers, rx) = super::answer_channel(&count);
+        let (go, wait) = std::sync::mpsc::channel::<()>();
+        super::spawn_answering(answers, &ctx, move || {
+            let _ = wait.recv();
+            5
+        });
+        assert_eq!(
+            count.load(Ordering::SeqCst),
+            1,
+            "no pointer while the work runs"
+        );
+        go.send(()).unwrap();
+        let (answer, pointer) = rx.recv().unwrap();
+        assert_eq!(answer, 5);
+        assert_eq!(
+            count.load(Ordering::SeqCst),
+            1,
+            "the answer came without its pointer"
+        );
+        drop(pointer);
         assert_eq!(count.load(Ordering::SeqCst), 0);
     }
 

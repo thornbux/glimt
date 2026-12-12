@@ -14,7 +14,6 @@ use crate::support::format::ShownText;
 #[cfg(feature = "marks")]
 use crate::support::format::count;
 use crate::support::lang::tr;
-use crate::support::threads::Working;
 use crate::support::threads::lock_even_if_poisoned;
 use crate::support::threads::{self, Busy, Unwaited};
 use crate::ui::dialogs::{Pick, Prompt};
@@ -1644,16 +1643,17 @@ impl crate::App {
     /// Edit → Copy Image: the shown image's pixels to the clipboard, decoded in the background.
     pub(crate) fn copy_image(&mut self, ctx: &egui::Context) {
         let (path, how) = (self.path(self.list.shown()), self.shown_copy());
-        let (tx, ctx) = (self.notice_sender.clone(), ctx.clone());
+        let tx = self.notice_sender.clone();
         let (clip_tx, clip_rx) = crate::support::threads::answer_channel(&self.busy);
         self.file_operations.copy_image_from(clip_rx);
-        let pointer = Working::new(&self.busy);
-        threads::spawn(Busy::Pointer(pointer, ctx), move || {
-            // A decoder that panics on a broken file must not end the thread: the busy pointer
-            // would stay for good.
+        threads::spawn_answering(clip_tx, ctx, move || {
+            // A decoder that panics on a broken file is told, and no image comes.
             match catch_panic_as_error(|| save::shown_image(&path, &how)) {
-                Ok(img) => drop(clip_tx.send(color_image(img))),
-                Err(e) => drop(tx.send_error(tf!("Could not copy the image: {e}", e))),
+                Ok(img) => Some(color_image(img)),
+                Err(e) => {
+                    let _ = tx.send_error(tf!("Could not copy the image: {e}", e));
+                    None
+                }
             }
         });
     }

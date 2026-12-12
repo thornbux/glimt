@@ -14,7 +14,7 @@ use crate::images::shared_copy::{Group, LeftOut, copy, tags_of};
 use crate::model::selection::Targets;
 use crate::support::format::{ShownText, count, escaped_name};
 use crate::support::lang::tr;
-use crate::support::threads::{self, Busy};
+use crate::support::threads;
 use crate::support::threads::{Receiving, Told, Took, Working, answer_channel};
 use crate::tf;
 use crate::ui::actions::Action;
@@ -375,27 +375,25 @@ impl crate::App {
         let clashes = name_clashes(&paths);
         let (tx, rx) = answer_channel(&self.busy);
         let read_count = Arc::new(AtomicUsize::new(0));
-        let (counter, images, ctx) = (read_count.clone(), paths.clone(), ctx.clone());
-        let pointer = Working::new(&self.busy);
-        threads::spawn(Busy::Pointer(pointer, ctx.clone()), move || {
+        let (counter, images, repaint) = (read_count.clone(), paths.clone(), ctx.clone());
+        threads::spawn_answering(tx, ctx, move || {
             // Parsed by `LeftOut::parse`, which survives_broken_sharing_file feeds broken input.
             let last = (sharing_path())
                 .and_then(|file| crate::images::decode::read_text(file).ok())
                 .map_or_else(LeftOut::default, |text| LeftOut::parse(&text));
             let mut found = BTreeSet::new();
             for path in &images {
-                // The dialog is closed, so nobody waits for the rest.
+                // The dialog is closed, so nobody waits for the rest, nor for the answer.
                 if Arc::strong_count(&counter) == 1 {
-                    return;
+                    break;
                 }
                 // A file that cannot be read has no tags to list, and its copy tells why.
                 let tags = crate::support::threads::catch_panic(|| tags_of(path));
                 found.extend(tags.and_then(Result::ok).flatten().unwrap_or_default());
                 counter.fetch_add(1, Ordering::Relaxed);
-                ctx.request_repaint();
+                repaint.request_repaint();
             }
-            let _ = tx.send((last, found.into_iter().collect()));
-            ctx.request_repaint();
+            (last, found.into_iter().collect())
         });
         self.dialogs.show_sharing(SharingDialog {
             picked: PickedFiles::listed(targets.iter().map(|&i| self.listed_file(i)).collect()),

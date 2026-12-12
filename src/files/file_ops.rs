@@ -22,7 +22,7 @@ use crate::model::listing::pattern_name;
 use crate::model::selection::Targets;
 use crate::support::format::{ShownText, count, escaped_name, thousands};
 use crate::support::lang::tr;
-use crate::support::threads::{self, Busy, ShownBy, Unwaited};
+use crate::support::threads::{self, Busy, Unwaited};
 use crate::support::threads::{
     AnswerSender, Receiving, Told, Took, Working, answer_channel, catch_panic,
     lock_even_if_poisoned, told_work,
@@ -658,7 +658,7 @@ pub(crate) struct FileOperations {
     /// Our own clipboard for file lists, kept so it can serve them (X11).
     clipboard: Option<arboard::Clipboard>,
     /// An image decoded for the clipboard. egui takes it only during a frame.
-    clip_rx: Receiving<(egui::ColorImage, Working)>,
+    clip_rx: Receiving<(Option<egui::ColorImage>, Working)>,
     /// What waits for a look at a folder, sent once the look has answered or been given up
     /// (`wait_for_look_up_before_the_job`). The sender is kept, so the receiver lasts as long as
     /// the window.
@@ -698,21 +698,20 @@ impl FileOperations {
         let (plans_tx, cut_short_rx) = answer_channel(busy);
         let (real_folder_tx, real_folder_found) = answer_channel(busy);
         let moves_tx = report_tx.clone();
-        let (pointer, ctx) = (plans_tx.pointer(), ctx.clone());
         // "/" holds back every file until the look has read the logs and named what they hold.
         let looked_at = Arc::new(Mutex::new(vec![PathBuf::from("/")]));
         let held = HeldBackFiles {
             paths: looked_at.clone(),
         };
-        // It holds a busy pointer for the search, and hands it on with the plans' answer.
-        threads::spawn(Busy::ShownBy(ShownBy::TheAnswer), move || {
+        // The search's busy pointer is handed on with the plans' answer.
+        threads::spawn_answering(plans_tx, ctx, move || {
             // The Moves and deletes come first, as their look at the job logs holds each one
             // locked for a moment, and a plan of Rename Many held so while the user answers
             // about it would be taken for one that another window put right.
             send_moves_cut_short(&moves_tx, held);
             // The tests share one test home, so a test's window would otherwise find the plans
             // that another test left there, and act on them.
-            let found = match crate::files::job_log::jobs_dir() {
+            match crate::files::job_log::jobs_dir() {
                 _ if cfg!(test) => Vec::new(),
                 Some(jobs) => {
                     // The folders of the logs of Glimt 0.92 and older are no longer read: an
@@ -721,9 +720,7 @@ impl FileOperations {
                     journal::cut_short_plans_in(&jobs)
                 }
                 None => Vec::new(),
-            };
-            let _ = plans_tx.send_with_pointer(found, pointer);
-            ctx.request_repaint();
+            }
         });
         FileOperations {
             jobs: Vec::new(),
@@ -1048,16 +1045,20 @@ impl FileOperations {
     }
 
     /// The image for the clipboard, decoded in the background from `rx`.
-    pub(crate) fn copy_image_from(&mut self, rx: mpsc::Receiver<(egui::ColorImage, Working)>) {
+    pub(crate) fn copy_image_from(
+        &mut self,
+        rx: mpsc::Receiver<(Option<egui::ColorImage>, Working)>,
+    ) {
         self.clip_rx = Receiving::of(rx);
     }
 
     /// The image decoded for the clipboard, once it came, with the busy pointer that the window
-    /// drops once the image is on the clipboard.
+    /// drops once the image is on the clipboard. Returns `None` also when the decode failed,
+    /// which its thread told.
     pub(crate) fn take_image(&mut self) -> Option<(egui::ColorImage, Working)> {
         match self.clip_rx.take() {
-            Took::Answer(answer) => Some(answer),
-            _ => None,
+            Took::Answer((Some(image), pointer)) => Some((image, pointer)),
+            Took::Answer((None, _)) | Took::Gone | Took::Nothing => None,
         }
     }
 

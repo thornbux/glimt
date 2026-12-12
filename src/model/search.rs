@@ -20,8 +20,6 @@ use eframe::egui;
 use std::collections::{HashMap, HashSet};
 use std::ffi::OsString;
 use std::path::Path;
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
 use std::time::Instant;
 
@@ -194,9 +192,9 @@ pub(crate) struct Search {
     /// that looks in the index ("exif:" or "date:") reads only these files again, not the whole
     /// folder.
     exif_to_read_again: HashSet<OsString>,
+    /// The index being read. Its thread stops once this no longer waits for it
+    /// (`Receiving::is_waited_for`), such as when another folder opens.
     exif_index_rx: Receiving<(HashMap<OsString, IndexEntry>, Working)>,
-    /// Set when the index being read is no longer wanted (another folder), so the thread stops.
-    exif_index_stop: Arc<AtomicBool>,
 }
 
 impl Search {
@@ -235,9 +233,8 @@ impl Search {
     pub(crate) fn forget_exif_index(&mut self) {
         self.exif_index = ExifIndex::NotRead;
         self.exif_to_read_again.clear();
-        self.exif_index_rx = Receiving::none();
         // Its reading of every file ends, because no one waits for it now.
-        self.exif_index_stop.store(true, Ordering::Relaxed);
+        self.exif_index_rx = Receiving::none();
     }
 
     /// Adds the sums of the matches' size that came to `size`.
@@ -647,15 +644,13 @@ impl crate::App {
         {
             let (tx, rx) = answer_channel(&self.busy);
             let names: Vec<OsString> = self.search.exif_to_read_again.drain().collect();
-            let (dir, ctx) = (self.folder.dir().to_path_buf(), ctx.clone());
+            let dir = self.folder.dir().to_path_buf();
             let awaited = self.decoding.images_awaited().clone();
-            let pointer = Working::new(&self.busy);
-            self.search.exif_index_stop = Arc::default();
-            let stop = self.search.exif_index_stop.clone();
-            threads::spawn(Busy::Pointer(pointer, ctx), move || {
-                let _ = tx.send(exif_index(&dir, &names, (&stop, &awaited)));
-            });
             self.search.exif_index_rx = Receiving::of(rx);
+            let is_wanted = self.search.exif_index_rx.is_waited_for();
+            threads::spawn_answering(tx, ctx, move || {
+                exif_index(&dir, &names, (&is_wanted, &awaited))
+            });
         }
         let Some(index) = self.search.exif_index.texts() else {
             if self.search.exif_index_rx.is_none() {
@@ -664,19 +659,13 @@ impl crate::App {
                     self.search.exif_to_read_again.clear();
                 }
                 let (tx, rx) = answer_channel(&self.busy);
-                let (dir, files, ctx) = (
-                    self.folder.dir().to_path_buf(),
-                    self.list.files().to_vec(),
-                    ctx.clone(),
-                );
+                let (dir, files) = (self.folder.dir().to_path_buf(), self.list.files().to_vec());
                 let awaited = self.decoding.images_awaited().clone();
-                let pointer = Working::new(&self.busy);
-                self.search.exif_index_stop = Arc::default();
-                let stop = self.search.exif_index_stop.clone();
-                threads::spawn(Busy::Pointer(pointer, ctx), move || {
-                    let _ = tx.send(exif_index(&dir, &files, (&stop, &awaited)));
-                });
                 self.search.exif_index_rx = Receiving::of(rx);
+                let is_wanted = self.search.exif_index_rx.is_waited_for();
+                threads::spawn_answering(tx, ctx, move || {
+                    exif_index(&dir, &files, (&is_wanted, &awaited))
+                });
             }
             return None;
         };
@@ -1061,20 +1050,20 @@ fn day_of(path: &Path, exif_date: Option<&str>) -> Option<Day> {
 }
 
 /// The EXIF fields of every file as one lowercase line, read in parallel (small_alloc_threads).
-/// It ends when `stop` is set, and on a share each file's read waits for the images `awaited`
-/// first, as a look through the gate (`ReadsFirst::before_a_look`). Each file's day is read
-/// with its text (`day_of`).
+/// It ends once `is_wanted` says nobody waits for it any more. On a share each file's read
+/// waits for the images `awaited` first, as a look through the gate
+/// (`ReadsFirst::before_a_look`). Each file's day is read with its text (`day_of`).
 pub fn exif_index(
     dir: &Path,
     files: &[OsString],
-    (stop, awaited): (&std::sync::atomic::AtomicBool, &ImagesAwaited),
+    (is_wanted, awaited): (&(dyn Fn() -> bool + Sync), &ImagesAwaited),
 ) -> HashMap<OsString, IndexEntry> {
     let index = crate::support::threads::in_parts(files, small_alloc_threads(), |part, _| {
         let mut out = Vec::with_capacity(part.len());
         let mut gate = ReadsFirst::for_files_anywhere(awaited);
         for name in part {
             // When the folder is gone from the window, no one waits for this.
-            if stop.load(std::sync::atomic::Ordering::Relaxed) {
+            if !is_wanted() {
                 break;
             }
             let path = dir.join(name);

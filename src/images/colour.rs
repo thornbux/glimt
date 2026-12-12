@@ -175,26 +175,23 @@ impl ProfileChanges {
                 self.sender.insert(sender).clone()
             }
         };
-        let (ctx, pointer) = (ctx.clone(), Working::new(busy));
-        threads::spawn(Busy::Pointer(pointer, ctx), move || {
-            let set = {
-                let _one_at_a_time = lock_even_if_poisoned(&PROFILE_CHANGES);
-                match asked {
-                    ProfileAsked::Screen { path, chosen } => {
-                        let answer = set_screen(&path);
-                        ProfileSet::Screen {
-                            path,
-                            chosen,
-                            answer,
-                        }
-                    }
-                    ProfileAsked::Input { name } => {
-                        let answer = set_input(&name);
-                        ProfileSet::Input { name, answer }
+        threads::spawn_answering(sender, ctx, move || {
+            // The lock goes when the work returns, before its answer is sent.
+            let _one_at_a_time = lock_even_if_poisoned(&PROFILE_CHANGES);
+            match asked {
+                ProfileAsked::Screen { path, chosen } => {
+                    let answer = set_screen(&path);
+                    ProfileSet::Screen {
+                        path,
+                        chosen,
+                        answer,
                     }
                 }
-            };
-            let _ = sender.send(set);
+                ProfileAsked::Input { name } => {
+                    let answer = set_input(&name);
+                    ProfileSet::Input { name, answer }
+                }
+            }
         });
     }
 

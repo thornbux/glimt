@@ -309,11 +309,7 @@ impl crate::App {
     /// Read a Lightroom catalog in the background; the import dialog opens when it is read.
     pub(crate) fn read_lightroom(&mut self, ctx: &egui::Context, file: PathBuf) {
         let (tx, rx) = answer_channel(&self.busy);
-        let ctx = ctx.clone();
-        let pointer = Working::new(&self.busy);
-        threads::spawn(Busy::Pointer(pointer, ctx), move || {
-            let _ = tx.send(read(&file).map(import_dialog_for));
-        });
+        threads::spawn_answering(tx, ctx, move || read(&file).map(import_dialog_for));
         self.lightroom_catalog_answer = Receiving::of(rx);
     }
 
@@ -439,10 +435,9 @@ impl crate::App {
     fn start_planning(&mut self, ctx: &egui::Context, lr: &mut Import) {
         let (tx, rx) = answer_channel(&self.busy);
         let (catalog, now) = (lr.catalog.clone(), lr.root_folders_now.clone());
-        let (ctx, pointer) = (ctx.clone(), Working::new(&self.busy));
-        threads::spawn(Busy::Pointer(pointer, ctx), move || {
+        threads::spawn_answering(tx, ctx, move || {
             let plan = catalog.plan(&now);
-            let _ = tx.send((now, plan));
+            (now, plan)
         });
         lr.planning = Receiving::of(rx);
     }

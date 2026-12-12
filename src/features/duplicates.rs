@@ -7,7 +7,7 @@ use crate::support::format::{
     ShownText, count, escaped_file_name, escaped_name, human_size, thousands,
 };
 use crate::support::lang::tr;
-use crate::support::threads::{self, Busy};
+use crate::support::threads;
 use crate::support::threads::{Receiving, Took, Working, answer_channel, in_parts};
 use crate::ui::menus::{DrawShown, ShownChoice};
 use crate::{features::duplicates, tf};
@@ -381,14 +381,13 @@ impl crate::App {
     fn start_find(&mut self, ctx: &egui::Context, find_duplicates: &mut FindDuplicates) {
         let paths: Vec<PathBuf> = (0..self.list.files().len()).map(|i| self.path(i)).collect();
         let (sender, rx) = answer_channel(&self.busy);
-        let (ctx, pointer) = (ctx.clone(), Working::new(&self.busy));
         let (by, progress) = (find_duplicates.by, Arc::new(Progress::default()));
         let (rotate, save) = (self.config.auto_rotate, self.config.save_thumbnails);
         find_duplicates.searched = paths.len();
         find_duplicates.found_by = by;
         find_duplicates.progress = progress.clone();
         find_duplicates.groups_rx = Receiving::of(rx);
-        threads::spawn(Busy::Pointer(pointer, ctx), move || {
+        threads::spawn_answering(sender, ctx, move || {
             let (groups, seen) = find(paths, by, rotate, save, &progress);
             let sizes = (groups.iter().flatten())
                 // A size that could not be looked at is left out, never shown as 0 bytes.
@@ -402,7 +401,7 @@ impl crate::App {
                     ))
                 })
                 .collect();
-            let _ = sender.send((groups, sizes, seen));
+            (groups, sizes, seen)
         });
     }
 

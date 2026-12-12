@@ -150,7 +150,9 @@ Each of these is how a part of the code is added to, or what a change there must
   (`source_rules::worker_pools_judge_jobs_by_their_files`). An answer that the window
   must still act on (a report, a path looked up, a file saved) goes through a
   `threads::AnswerSender`, whose answer keeps the busy pointer on until the window has handled
-  it, so the window never sees no work running in between
+  it, so the window never sees no work running in between. Work whose one answer the user waits
+  for starts with `threads::spawn_answering`, which makes that pointer before the thread starts
+  and hands it to the answer
   (`source_rules::answers_keep_the_busy_pointer`). egui takes clipboard and
   other output only during a frame, so hand results to the UI thread instead of calling the
   context from a worker. A mutex is locked only with `threads::lock_even_if_poisoned` (clippy

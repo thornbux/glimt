@@ -451,21 +451,19 @@ impl Listener {
         let (tx, rx) = mpsc::channel();
         let (name_sender, name_answers) = answer_channel(busy);
         if let Some(start_listening) = start_listening {
-            let (tx, ctx, answers) = (tx.clone(), ctx.clone(), name_sender.clone());
-            let pointer = Working::new(busy);
-            threads::spawn(Busy::Pointer(pointer, ctx.clone()), move || {
+            let (tx, listener_ctx) = (tx.clone(), ctx.clone());
+            threads::spawn_answering(name_sender.clone(), ctx, move || {
                 let taken = {
                     let _one_at_a_time = lock_even_if_poisoned(&NAMING);
-                    start_listening(tx, ctx)
+                    start_listening(tx, listener_ctx)
                 };
                 if let Err(why) = &taken {
                     eprintln!("{why}");
                 }
-                let taken = taken.map_err(Some);
-                let _ = answers.send(NameAnswer {
+                NameAnswer {
                     asked_by: NameAskedBy::Start,
-                    taken,
-                });
+                    taken: taken.map_err(Some),
+                }
             });
         }
         Listener {
@@ -847,15 +845,14 @@ impl crate::App {
         asked_by: NameAskedBy,
     ) {
         let name = Some(name.to_owned()).filter(|n| !n.is_empty());
-        let (commands, ctx) = (self.remote.tx.clone(), ctx.clone());
+        let (commands, naming_ctx) = (self.remote.tx.clone(), ctx.clone());
         let listens_without_name = self.remote.listens_without_name;
-        let (tx, pointer) = (self.remote.name_sender.clone(), Working::new(&self.busy));
-        threads::spawn(Busy::Pointer(pointer, ctx.clone()), move || {
+        threads::spawn_answering(self.remote.name_sender.clone(), ctx, move || {
             let taken = {
                 let _one_at_a_time = lock_even_if_poisoned(&NAMING);
-                name_this_window(name.as_deref(), listens_without_name, commands, &ctx)
+                name_this_window(name.as_deref(), listens_without_name, commands, &naming_ctx)
             };
-            let _ = tx.send(NameAnswer { asked_by, taken });
+            NameAnswer { asked_by, taken }
         });
     }
 
