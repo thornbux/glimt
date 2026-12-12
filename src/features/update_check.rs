@@ -14,6 +14,11 @@ use std::time::{Duration, Instant};
 /// has the update check reads it, so the website keeps it (docs/FROZEN.md).
 const RELEASE_URL: &str = "https://glimt.pario.no/release.json";
 
+/// curl's options for the check. `-q` comes first, because curl reads it only there: it then
+/// reads no ~/.curlrc, whose `-o` would make every check fail and whose `-L` would follow a
+/// redirect. A proxy set only in ~/.curlrc is not used, and one in the environment still is.
+const CURL_OPTIONS: [&str; 6] = ["-q", "-fsS", "--proto", "=https", "--max-time", "10"];
+
 /// The page that the status bar's offer opens.
 const DOWNLOAD_URL: &str = "https://glimt.pario.no/download/";
 
@@ -193,7 +198,7 @@ impl crate::App {
 /// for the network, so it runs in a thread of its own.
 fn ask() -> Answer {
     let mut curl = stoppable_command("curl");
-    curl.args(["-fsS", "--proto", "=https", "--max-time", "10", RELEASE_URL]);
+    curl.args(CURL_OPTIONS).arg(RELEASE_URL);
     match run_limited(curl, 4096, Duration::from_secs(15)) {
         Ok(out) => answer_to(&String::from_utf8_lossy(&out), env!("CARGO_PKG_VERSION")),
         Err(reason) => Answer::Failed(reason),
@@ -236,9 +241,15 @@ fn today() -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{Answer, Version, answer_to, version_in};
+    use super::{Answer, CURL_OPTIONS, Version, answer_to, version_in};
 
     const SAMPLE: &str = "{\"version\": \"0.118.0\"}\n";
+
+    /// Risk: curl reads the user's ~/.curlrc, whose options can break the check (#374).
+    #[test]
+    fn curl_reads_no_curlrc() {
+        assert_eq!(CURL_OPTIONS[0], "-q");
+    }
 
     /// Risk: a version is compared as text, so 0.100.0 counts as older than 0.99.0.
     #[test]
