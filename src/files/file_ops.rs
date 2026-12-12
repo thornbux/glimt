@@ -3902,9 +3902,16 @@ fn rename_folder_logged(
         Some(hidden) => match crate::files::file_io::rename_through(checked, &hidden, new) {
             Through::Done(renamed) => renamed,
             Through::PutBack(e) => Stepped::NotDone(e),
-            Through::LeftHidden(told) => {
+            Through::LeftHidden(e) => {
                 // The log stays, and the next start puts the folder right.
                 drop(log);
+                let told = crate::tf!(
+                    "{old} could not be renamed to {new} ({e}) and is at the hidden name {hidden}, which the next start puts right",
+                    old = crate::files::file_io::shown_path(old),
+                    new = crate::files::file_io::shown_path(new),
+                    e,
+                    hidden = crate::files::file_io::shown_path(&hidden)
+                );
                 return FolderRenameEnded::KeptItsName(Told::FailedWrite(told.into()));
             }
         },

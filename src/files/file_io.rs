@@ -995,8 +995,9 @@ pub(crate) enum Through {
     Done(Stepped<Renamed>),
     /// Back at its old name, after the second rename failed with this error.
     PutBack(StepError),
-    /// At the hidden name, with the words that tell it.
-    LeftHidden(crate::support::format::ShownText),
+    /// At the hidden name, after the second rename failed with this error and the way back
+    /// failed too, or its name may not be on disk yet.
+    LeftHidden(StepError),
 }
 
 /// What a name of Glimt's own that `remove_own_path` removes may hold.
@@ -2548,13 +2549,7 @@ pub(crate) fn rename_through(checked: Checked<'_>, hidden: &Path, new: &Path) ->
     match back.and_then(|back| back.sync_folder_of(&old)) {
         Ok(()) => Through::PutBack(e),
         // The name may not be on disk yet, so the log stays for the next start.
-        Err(_) => Through::LeftHidden(crate::tf!(
-            "{old} could not be renamed to {new} ({e}) and is at the hidden name {hidden}, which the next start puts right",
-            old = shown_path(&old),
-            new = shown_path(new),
-            e = std::io::Error::from(e),
-            hidden = shown_path(hidden)
-        )),
+        Err(_) => Through::LeftHidden(e),
     }
 }
 

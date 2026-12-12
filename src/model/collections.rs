@@ -758,9 +758,29 @@ pub fn rename(
         .map_err(|e| tf!("Could not rename the collection: {e}", e))?;
     let new = file.with_file_name(format!("{name}.gqv"));
     // Never over one of that name, also one another window makes between the look and the
-    // rename.
-    use crate::files::file_io::Stepped;
-    match crate::files::file_io::rename_never_over(checked, &new) {
+    // rename. A new name that differs only in case is the collection itself on a disk that
+    // ignores case, so it goes through a hidden name, as a folder does. A collection left
+    // there is listed under that name, as the list shows every .gqv in the folder.
+    use crate::files::file_io::{Stepped, Through};
+    let renamed = match crate::images::save::names_fold_together(file, &new) {
+        false => crate::files::file_io::rename_never_over(checked, &new),
+        true => {
+            let tag = crate::files::file_io::instance_tag();
+            let hidden_name = format!("{}{tag}-collection.gqv", crate::files::journal::HIDDEN_NAME);
+            match crate::files::file_io::rename_through(
+                checked,
+                &file.with_file_name(hidden_name),
+                &new,
+            ) {
+                Through::Done(renamed) => renamed,
+                Through::PutBack(e) => Stepped::NotDone(e),
+                Through::LeftHidden(e) => {
+                    return Err(tf!("Could not rename the collection: {e}", e));
+                }
+            }
+        }
+    };
+    match renamed {
         Stepped::Done(renamed) => {
             renamed.stands_alone(crate::files::file_io::StandsAlone::CollectionRenamed);
             Ok(new)
@@ -1226,6 +1246,34 @@ pub(crate) fn dropped(n: usize, picked: &HashSet<usize>, to: usize) -> Vec<usize
 
 #[cfg(test)]
 mod tests {
+    /// A collection renamed to another case of its name on a disk that ignores case has its
+    /// new name, through a hidden one, and only that name is left.
+    /// Risk: the rename is refused as a collection of that name being there already (#381).
+    #[test]
+    fn a_collection_renamed_to_another_case_on_a_folding_disk_has_its_new_name() {
+        let dir = std::env::temp_dir().join(format!("glimt-test-gqv-case-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("trip.gqv");
+        std::fs::write(&file, "#GQview collection\n#end\n").unwrap();
+        let share = crate::support::test_support::SimulatedShare::over(&dir);
+        // As FAT through a FUSE driver, which renames by a plain rename only.
+        share.folds_case();
+        share.cannot_rename_in_one_step();
+        share.cannot_link();
+        let picked = crate::files::file_io::PickedFiles::new(vec![file.clone()]);
+        let (_, picked) = picked.wait_for_fingerprints();
+        let renamed = super::rename(&file, "Trip", &picked);
+        drop(share);
+        assert_eq!(renamed.map_err(|e| e.to_string()), Ok(dir.join("Trip.gqv")));
+        let names: Vec<_> = (std::fs::read_dir(&dir).unwrap())
+            .map(|e| e.unwrap().file_name())
+            .filter(|name| !name.to_string_lossy().ends_with(".lock"))
+            .collect();
+        assert_eq!(names, ["Trip.gqv"]);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
     /// A collection that is a link, whose target another program writes between Glimt's read
     /// and its write, is not written: the change since the read would be lost from the list
     /// Glimt shows. Before, only the link's own fingerprint was looked at, which such a write
