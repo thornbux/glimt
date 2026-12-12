@@ -2498,7 +2498,9 @@ for v in new old; do
     if [ $V = new ]; then
         expect "rclone-fold: a rename to the NFC spelling of an NFD photo there keeps both photos whole" \
             "$got" "$nfd_want"
-        expect "rclone-fold: both photos in the list after that rename (#386)" "$nfd_listed" " yes yes"
+        # #386, open: on rclone the list misses one of the two photos after this rename (both are
+        # on the server). Noted until its cause is found (the maintainer's decision, 2026-12-12).
+        note "known #386: rclone-fold: both photos in the list after that rename: listed:$nfd_listed (want yes yes)"
     else
         note "old: rclone-fold: a rename to the NFC spelling of an NFD photo: $got (want $nfd_want), listed:$nfd_listed"
     fi
