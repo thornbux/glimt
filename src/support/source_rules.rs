@@ -10526,20 +10526,23 @@ fn finds_a_background_reader_without_the_gate() {
 
 /// The check above reads a thread started through `threads::spawn`: it finds one whose `Busy`
 /// says nobody waits for it, or that was bound before the call, and passes one whose `Busy`
-/// holds the pointer or names what shows it.
+/// holds the pointer or names what shows it. It reads the `Busy` alone, so a thread nobody
+/// waits for whose work starts a thread with a pointer is still found (#334).
 #[test]
 fn finds_a_background_reader_started_through_threads_spawn() {
     let text = "fn look(p: &Path) {\n    std::fs::metadata(p);\n}\n\
-        fn a() {\n    threads::spawn(Busy::NoPointer(\"a look-up\"), move || look(p));\n}\n\
+        fn a() {\n    threads::spawn(Busy::NoPointer(Unwaited::LookUp), move || look(p));\n}\n\
         fn b() {\n    threads::spawn(Busy::Pointer(w, ctx), move || look(p));\n}\n\
-        fn c() {\n    threads::spawn(Busy::ShownBy(\"`is_listing`\"), move || look(p));\n}\n\
-        fn d() {\n    let busy = Busy::NoPointer(\"a look-up\");\n    \
-        threads::spawn(busy, move || look(p));\n}\n";
+        fn c() {\n    threads::spawn(Busy::ShownBy(ShownBy::IsListing), move || look(p));\n}\n\
+        fn d() {\n    let busy = Busy::NoPointer(Unwaited::LookUp);\n    \
+        threads::spawn(busy, move || look(p));\n}\n\
+        fn e() {\n    threads::spawn(Busy::NoPointer(Unwaited::LookUp), move || {\n        \
+        look(p);\n        threads::spawn(Busy::ShownBy(ShownBy::IsListing), f);\n    });\n}\n";
     let sources = [("x.rs".to_owned(), text.to_owned())];
     let found: Vec<String> = (ungated_background_readers(&sources).into_iter())
         .map(|(_, function)| function)
         .collect();
-    assert_eq!(found, ["a", "d"]);
+    assert_eq!(found, ["a", "d", "e"]);
 }
 
 /// Work that goes through the gate for work nobody waits for
@@ -10710,14 +10713,18 @@ fn finds_work_through_the_gate_not_judged_wanted() {
 /// for: its comment above says "No busy pointer:", or it says nothing of a pointer at all.
 /// A thread is waited for only when its `Busy` holds the pointer or names what shows it
 /// (`Busy::Pointer`, `Busy::ShownBy`), or its comment above says "Its busy pointer:". So a
-/// `Busy` bound before the call, which the call does not show, counts as nobody's.
+/// `Busy` bound before the call, which the call does not show, counts as nobody's. Only the
+/// call's first argument, its `Busy`, is read, never its work: a thread nobody waits for whose
+/// work starts a thread with a pointer passed as waited for before (#334).
 fn is_waited_for_by_nobody(code: &[String], comments: &[String], i: usize, at: usize) -> bool {
     let comment = comment_above(code, comments, i);
     if comment.contains("No busy pointer:") {
         return true;
     }
     let call = call_text(code, i, at).0;
-    let is_waited_for = call.contains("Busy::Pointer(") || call.contains("Busy::ShownBy(");
+    let opened = call.find('(').map_or(call.len(), |p| p + 1);
+    let busy = (call_arguments(&call, opened).first()).map_or("", |a| &call[a.clone()]);
+    let is_waited_for = busy.contains("Busy::Pointer(") || busy.contains("Busy::ShownBy(");
     !is_waited_for && !comment.contains("Its busy pointer:")
 }
 
