@@ -694,25 +694,31 @@ fn old_file_left_beside(old: &Path, new: &Path) -> Option<ShownText> {
 /// disk with its name before the old file is removed. A failure leaves the file at `old`, or
 /// under both names.
 fn move_own_file(old: &OwnPath, new: &Path) -> std::io::Result<()> {
-    use crate::files::file_io::{copy_never_over, remove_own, rename_never_over, sync_folder_of};
+    use crate::files::file_io::{
+        Stepped, copy_never_over, remove_own, rename_never_over, sync_folder_of,
+    };
     // In a test, the simulated share over `old` may make the move cross to another disk.
     #[cfg(test)]
-    let renamed = (crate::support::test_support::simulated_share_before(
+    let renamed = match crate::support::test_support::simulated_share_before(
         crate::support::test_support::RawCall::Move,
         old,
-    ))
-    .map_err(|e| crate::files::file_io::StepError::in_a_test(e, old, new))
-    // Glimt's own: the marks file, under the locks of both places.
-    .and_then(|()| rename_never_over(Checked::old_marks_file(OldMarksFile(old)), new));
+    ) {
+        // Glimt's own: the marks file, under the locks of both places.
+        Ok(()) => rename_never_over(Checked::old_marks_file(OldMarksFile(old)), new),
+        Err(e) => Stepped::NotDone(crate::files::file_io::StepError::in_a_test(e, old, new)),
+    };
     // Glimt's own: the marks file, under the locks of both places.
     #[cfg(not(test))]
     let renamed = rename_never_over(Checked::old_marks_file(OldMarksFile(old)), new);
+    // A step that may have been done leaves the file at `old` or under both names, which the
+    // error tells.
     match renamed {
-        Err(e) if e.crosses_devices() => (copy_never_over(old, new))
-            .map_err(std::io::Error::from)
-            .and_then(|_| sync_folder_of(new))
-            .and_then(|()| remove_own(old)),
-        renamed => (renamed.map_err(std::io::Error::from)).and_then(|r| r.sync_folder_of(new)),
+        Stepped::Done(renamed) => renamed.sync_folder_of(new),
+        Stepped::NotDone(e) if e.crosses_devices() => match copy_never_over(old, new) {
+            Stepped::Done(_) => sync_folder_of(new).and_then(|()| remove_own(old)),
+            Stepped::NotDone(e) | Stepped::MaybeDone(e) => Err(e.into()),
+        },
+        Stepped::NotDone(e) | Stepped::MaybeDone(e) => Err(e.into()),
     }
 }
 

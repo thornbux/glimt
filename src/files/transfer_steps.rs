@@ -4,11 +4,10 @@
 //! the one loop over the photos that both of them run.
 
 use crate::files::file_io::{
-    Checked, CopyMade, CopyTakenBack, FileFingerprint, PendingSync, PickedFingerprints, Transfer,
-    copy_never_over_until_stopped, fingerprint, move_never_over_until_stopped,
+    Checked, CopyMade, CopyTakenBack, FileFingerprint, PendingSync, PickedFingerprints, Stepped,
+    Transfer, copy_never_over_until_stopped, fingerprint, move_never_over_until_stopped,
 };
 use crate::files::file_ops::{Job, Moved, name_in_the_way, name_put_in};
-use crate::files::job_log::Direction;
 use crate::files::journal;
 use crate::files::transfer_plan::{FileIs, InTheUndo, Leaving, PhotoOutcome, Stayed, StepFailed};
 use crate::metadata::xmp;
@@ -35,7 +34,7 @@ type MovedBack = (Vec<(PathBuf, PathBuf)>, Vec<Moved>, Vec<ShownText>);
 /// every sidecar followed.
 type CopyNotNamed = (
     xmp::NotFollowed,
-    std::io::Result<Option<CopyTakenBack>>,
+    Stepped<Option<CopyTakenBack>, std::io::Error>,
     Option<CopyStopped>,
 );
 
@@ -258,29 +257,32 @@ fn put_photos(
             // A copy leaves its source, so it needs no proof, and renames nothing to sync. It
             // copies only the file picked, and refuses another that it opened.
             let put = match transfer {
-                Transfer::Move => move_never_over_until_stopped(checked, target, &is_stopped)
-                    .map(|renamed| pending.add(renamed))
-                    .map(|()| PhotoPut::Moved),
+                Transfer::Move => (move_never_over_until_stopped(checked, target, &is_stopped))
+                    .into_result()
+                    .map(|renamed| {
+                        pending.add(renamed);
+                        PhotoPut::Moved
+                    }),
                 Transfer::Copy => {
                     (copy_never_over_until_stopped(path, target, picked, &is_stopped))
+                        .into_result()
                         .map(|made| PhotoPut::Copied(Box::new(made)))
                 }
             };
             let put = match put {
                 Ok(put) => put,
-                Err(e) if e.is_not_the_file_picked() => {
+                Err((e, StepFailed::SurelyNot)) if e.is_not_the_file_picked() => {
                     return PhotoOutcome::Stayed(Stayed::NotAsPicked(e.into()));
                 }
-                Err(e) => {
+                Err((e, failed)) => {
                     // A file stopped halfway is not there, and the stop itself is told.
                     let is_stop = e.is_interrupted() && is_stopped();
-                    let e = std::io::Error::from(e);
                     if let Some(log) = log.as_deref_mut() {
-                        log.note_step_failed(path, Direction::Forward, &e);
+                        log.note_step_failed(path, failed);
                     }
                     return PhotoOutcome::Stayed(match is_stop {
                         true => Stayed::Stopped,
-                        false => Stayed::StepFailed(e),
+                        false => Stayed::StepFailed(e.into()),
                     });
                 }
             };
@@ -382,9 +384,7 @@ fn follow_or_go_back(
         &mut PendingSync,
     ),
 ) -> Result<(), (FileIs, Vec<ShownText>)> {
-    use crate::files::file_io::{
-        KnownAs, fingerprint_or_error, is_still_the_file, may_have_been_done, put_file_back,
-    };
+    use crate::files::file_io::fingerprint_or_error;
     use crate::files::transfer_plan::{FollowedAfter, SidecarAfter, SidecarFailed, WayBack};
     let transfer = put.transfer();
     let all_followed = |left_behind: Vec<xmp::LeftBehind>| match left_behind.is_empty() {
@@ -404,9 +404,11 @@ fn follow_or_go_back(
                 Ok(done) => return all_followed(done.left_behind),
                 Err(not) => not,
             };
-            let put_back = (at_put.and_then(|at| is_still_the_file(to, KnownAs::fingerprint(at))))
-                .and_then(|checked| put_file_back(from, checked, transfer).map_err(Into::into));
-            (not, put_back.map(|()| None), None)
+            (
+                not,
+                put_moved_photo_back((from, to), at_put, transfer),
+                None,
+            )
         }
         PhotoPut::Copied(made) => {
             match copy_named_last(*made, xmp::follow(from, to, transfer, moving, names)) {
@@ -415,25 +417,23 @@ fn follow_or_go_back(
             }
         }
     };
-    let (put_back, taken_back) = match put_back {
-        Ok(taken_back) => (Ok(()), taken_back),
-        Err(error) => (Err(error), None),
+    let (failure, taken_back) = match put_back {
+        Stepped::Done(taken_back) => (None, taken_back),
+        Stepped::NotDone(error) => (Some((error, StepFailed::SurelyNot)), None),
+        Stepped::MaybeDone(error) => (Some((error, StepFailed::MayHaveBeenDone)), None),
     };
-    // The way back is judged by `to`, the name it took the file from.
-    let way_back = match &put_back {
-        Ok(()) => WayBack::Went,
-        Err(error) if may_have_been_done(error, to) => WayBack::MayHaveBeenDone(error),
-        Err(error) => WayBack::Refused(error),
+    let way_back = match &failure {
+        None => WayBack::Went,
+        Some((error, StepFailed::SurelyNot)) => WayBack::Refused(error),
+        Some((error, StepFailed::MayHaveBeenDone)) => WayBack::MayHaveBeenDone(error),
     };
-    let judged: Vec<StepFailed> = (not.failed.iter())
-        .map(|(side, _, e)| StepFailed::judged(may_have_been_done(e, side.path())))
-        .collect();
+    let judged: Vec<StepFailed> = (not.failed.iter()).map(|(_, _, _, how)| *how).collect();
     let recovery = crate::files::transfer_plan::after_failure(transfer, way_back, &judged);
     // The put-back is the photo's own step, taken back from its new name.
-    if let (Some(log), Err(error)) = (log, &put_back)
+    if let (Some(log), Some((_, failed))) = (log, &failure)
         && recovery.notes_the_way_back_failed
     {
-        log.note_step_failed(from, Direction::Back, error);
+        log.note_step_failed(from, *failed);
     }
     let not_back = match recovery.followed {
         FollowedAfter::GoBack => followed_go_back(&not.followed, pending),
@@ -455,7 +455,7 @@ fn follow_or_go_back(
         .collect();
     // Each sidecar is put beside the file, also after one that could not be.
     let failed: Vec<SidecarFailed> = (not.failed.iter().zip(judged).zip(&recovery.failed))
-        .map(|(((side, at, error), failed), after)| SidecarFailed {
+        .map(|(((side, at, error, _), failed), after)| SidecarFailed {
             side: side.path(),
             at: at.path(),
             error,
@@ -489,6 +489,27 @@ fn follow_or_go_back(
     Err((recovery.file_is, told))
 }
 
+/// Puts the photo moved from `from` to `to` back, when `to` still holds the file whose
+/// fingerprint the look before its sidecars followed took (`at_put`). A look that fails is
+/// judged as the way back's own error, by `to`: on a share a NotFound there may mean that the
+/// photo went back all the same.
+fn put_moved_photo_back(
+    (from, to): (&Path, &Path),
+    at_put: std::io::Result<FileFingerprint>,
+    transfer: Transfer,
+) -> Stepped<Option<CopyTakenBack>, std::io::Error> {
+    use crate::files::file_io::{KnownAs, is_still_the_file, put_file_back};
+    let checked = match at_put.and_then(|at| is_still_the_file(to, KnownAs::fingerprint(at))) {
+        Ok(checked) => put_file_back(from, checked, transfer),
+        Err(e) => Stepped::of_a_look_before(e, to, from),
+    };
+    match checked {
+        Stepped::Done(()) => Stepped::Done(None),
+        Stepped::NotDone(e) => Stepped::NotDone(e.into()),
+        Stepped::MaybeDone(e) => Stepped::MaybeDone(e.into()),
+    }
+}
+
 /// Gives the copy `made` of a photo its name once the photo's sidecars were copied by their
 /// names, as `followed` says, and the photo's name still holds the file that the copy opened, so
 /// that a copy of a photo never has its name without the copies of its sidecars. Returns the
@@ -502,7 +523,11 @@ fn copy_named_last(
     made: CopyMade,
     followed: Result<xmp::Followed, xmp::NotFollowed>,
 ) -> Result<Vec<xmp::LeftBehind>, CopyNotNamed> {
-    let take_back = |made: CopyMade| made.take_back().map(Some).map_err(std::io::Error::from);
+    let take_back = |made: CopyMade| match made.take_back() {
+        Stepped::Done(taken_back) => Stepped::Done(Some(taken_back)),
+        Stepped::NotDone(e) => Stepped::NotDone(e.into()),
+        Stepped::MaybeDone(e) => Stepped::MaybeDone(e.into()),
+    };
     let done = match followed {
         Ok(done) => done,
         Err(not) => return Err((not, take_back(made), None)),
@@ -517,10 +542,10 @@ fn copy_named_last(
         return Err((not, take_back(made), stopped));
     }
     match made.take_its_name() {
-        Ok(_) => Ok(not.left_behind),
-        Err((error, hidden_part)) => {
+        Stepped::Done(_) => Ok(not.left_behind),
+        Stepped::NotDone((error, hidden_part)) | Stepped::MaybeDone((error, hidden_part)) => {
             let stopped = Some(CopyStopped::NotNamed(error.into()));
-            Err((not, Ok(Some(hidden_part)), stopped))
+            Err((not, Stepped::Done(Some(hidden_part)), stopped))
         }
     }
 }
@@ -534,15 +559,15 @@ fn followed_go_back<'a>(
     followed: &'a [(PathBuf, FoundSidecar, Transfer)],
     pending: &mut PendingSync,
 ) -> Vec<(&'a Path, &'a Path, std::io::Error, StepFailed, bool)> {
-    use crate::files::file_io::{may_have_been_done, put_file_back};
+    use crate::files::file_io::put_file_back;
     use crate::files::transfer_plan::{SidecarAfter, after_way_back_failed};
     let mut not_back = Vec::new();
     for (side, at, went) in followed.iter().rev() {
-        let Err(e) = put_file_back(side, Checked::sidecar_found(at), *went) else {
-            continue;
+        let (e, failed) = match put_file_back(side, Checked::sidecar_found(at), *went) {
+            Stepped::Done(()) => continue,
+            Stepped::NotDone(e) => (std::io::Error::from(e), StepFailed::SurelyNot),
+            Stepped::MaybeDone(e) => (std::io::Error::from(e), StepFailed::MayHaveBeenDone),
         };
-        let e = std::io::Error::from(e);
-        let failed = StepFailed::judged(may_have_been_done(&e, at.path()));
         let is_beside = match after_way_back_failed(*went, failed) {
             SidecarAfter::Stays { is_beside } => is_beside,
             SidecarAfter::FinishedToward(_) => {
@@ -1893,7 +1918,7 @@ mod tests {
                     let picked = crate::files::file_io::fingerprint(&photo).unwrap();
                     let at = to.join("a.jpg");
                     let made = super::copy_never_over_until_stopped(&photo, &at, picked, &|| false);
-                    super::PhotoPut::Copied(Box::new(made.unwrap()))
+                    super::PhotoPut::Copied(Box::new(made.done_in_a_test()))
                 }
             };
             let share = SimulatedShare::over(&dir);

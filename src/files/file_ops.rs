@@ -7,10 +7,10 @@ use crate::files::delete_plan;
 use crate::files::delete_steps::{delete_in_chunks, left_by_trash_as_picked};
 use crate::files::external;
 use crate::files::file_io::{
-    FileFingerprint, ListedFile, PickedFiles, Through, Transfer, fingerprint, is_surely_gone,
-    rename_never_over, same_fingerprint,
+    FileFingerprint, ListedFile, PickedFiles, Stepped, Through, Transfer, fingerprint,
+    is_surely_gone, rename_never_over, same_fingerprint,
 };
-use crate::files::job_log::Direction;
+use crate::files::transfer_plan::StepFailed;
 use crate::files::transfer_steps::{move_back, put_files};
 use crate::files::trash::{TrashMove, restore_noting, trash_dirs};
 use crate::images::decode::catch_panic_as_error;
@@ -3901,7 +3901,7 @@ fn rename_folder_logged(
         None => rename_never_over(checked, new),
         Some(hidden) => match crate::files::file_io::rename_through(checked, &hidden, new) {
             Through::Done(renamed) => renamed,
-            Through::PutBack(e) => Err(e),
+            Through::PutBack(e) => Stepped::NotDone(e),
             Through::LeftHidden(told) => {
                 // The log stays, and the next start puts the folder right.
                 drop(log);
@@ -3909,11 +3909,12 @@ fn rename_folder_logged(
             }
         },
     };
-    let renamed = match renamed {
+    // A rename that may have been done keeps its log, so that the next start makes the marks
+    // follow when the folder is at its new name. The window keeps the old name until then.
+    let renamed = match renamed.into_result() {
         Ok(renamed) => renamed,
-        Err(e) => {
-            let e = std::io::Error::from(e);
-            end_the_log_of_a_failed_folder_rename(&e, log.take());
+        Err((e, failed)) => {
+            end_the_log_of_a_failed_folder_rename(failed, log.take());
             let told = crate::tf!("{name}: {e}", name = escaped_name(new), e);
             return FolderRenameEnded::KeptItsName(Told::FailedWrite(told.into()));
         }
@@ -3927,15 +3928,15 @@ fn rename_folder_logged(
     FolderRenameEnded::HasItsNewName(log, error)
 }
 
-/// Ends the `log` of a Rename Folder whose rename failed with `error`. The log goes
-/// once written, unless the rename may have been done all the same: then it stays, so that the
-/// next start makes the marks follow when the folder is at its new name.
+/// Ends the `log` of a Rename Folder whose rename failed as `failed`. The log goes once
+/// written, unless the rename may have been done all the same: then it stays, so that the next
+/// start makes the marks follow when the folder is at its new name.
 fn end_the_log_of_a_failed_folder_rename(
-    error: &std::io::Error,
+    failed: StepFailed,
     log: Option<crate::files::job_log::JobLog>,
 ) {
     if let Some(mut log) = log {
-        log.note_last_step_failed(Direction::Forward, error);
+        log.note_last_step_failed(failed);
         journal::remove_once_written(log);
     }
 }
@@ -4501,7 +4502,7 @@ mod tests {
         for (k, f) in from.iter().enumerate() {
             let proof =
                 super::journal::StepProof::Photo(crate::files::file_io::Checked::in_a_test(f));
-            journal.rename_step(k, proof).unwrap().in_a_test();
+            journal.rename_step(k, proof).done_in_a_test().in_a_test();
             std::fs::write(crate::metadata::xmp::sidecar(&to[k]), "another window's").unwrap();
         }
         FOLDERS_LISTED.with(|listed| listed.set(0));
@@ -7601,6 +7602,7 @@ mod tests {
         let (_, picked) = picked.wait_for_fingerprints();
         let share = crate::support::test_support::SimulatedShare::over(&dir);
         share.loses_answers_from(&side, libc::EIO);
+        share.loses_answers_from_hidden_names_in(&dir, libc::EIO);
         let mut errors = Vec::new();
         let how = (super::Removal::ForGood, None);
         let (gone, _, _) = crate::files::delete_steps::delete_chunk_alone(
@@ -8108,7 +8110,11 @@ mod tests {
             &new,
         );
         drop(share);
-        super::end_the_log_of_a_failed_folder_rename(&renamed.unwrap_err().into(), Some(log));
+        assert!(
+            matches!(renamed, super::Stepped::MaybeDone(_)),
+            "{renamed:?}"
+        );
+        super::end_the_log_of_a_failed_folder_rename(super::StepFailed::MayHaveBeenDone, Some(log));
         crate::files::file_io::wait_for_queued_writes();
         crate::files::file_io::wait_for_queued_writes();
         let (_, _, found) = super::journal::jobs_cut_short(&jobs);

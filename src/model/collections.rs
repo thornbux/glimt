@@ -759,16 +759,19 @@ pub fn rename(
     let new = file.with_file_name(format!("{name}.gqv"));
     // Never over one of that name, also one another window makes between the look and the
     // rename.
+    use crate::files::file_io::Stepped;
     match crate::files::file_io::rename_never_over(checked, &new) {
-        Ok(renamed) => {
+        Stepped::Done(renamed) => {
             renamed.stands_alone(crate::files::file_io::StandsAlone::CollectionRenamed);
             Ok(new)
         }
-        Err(e) if e.is_name_taken() => Err(tf!(
+        Stepped::NotDone(e) if e.is_name_taken() => Err(tf!(
             "There is a collection called \"{name}\" already",
             name = escaped_name(name)
         )),
-        Err(e) => Err(tf!("Could not rename the collection: {e}", e)),
+        Stepped::NotDone(e) | Stepped::MaybeDone(e) => {
+            Err(tf!("Could not rename the collection: {e}", e))
+        }
     }
 }
 

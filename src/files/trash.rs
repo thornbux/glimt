@@ -3,11 +3,14 @@
 //! reading the trash folders' own files.
 
 use crate::files::file_io::{
-    Checked, FileFingerprint, PendingSync, StandsAlone, StepError, rename_never_over, shown_path,
+    Checked, FileFingerprint, PendingSync, StandsAlone, StepError, Stepped, rename_never_over,
+    shown_path,
 };
+use crate::files::transfer_plan::StepFailed;
 use crate::support::format::ShownText;
 use crate::{files::config, model::collections, tf};
 use std::collections::{HashMap, HashSet};
+use std::convert::Infallible;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
@@ -57,8 +60,8 @@ pub(crate) enum Restoring<'a> {
     /// The file or folder at this path is back with its sidecars.
     Back(&'a Path),
     /// The rename of the file or folder at the first path, out of the trash to the second or
-    /// back into it, failed with this error, and may have been done all the same.
-    Failed(&'a Path, &'a Path, &'a std::io::Error),
+    /// back into it, failed in this way.
+    Failed(&'a Path, &'a Path, StepFailed),
 }
 
 /// A sidecar that an Undo puts back right after its file, as `Restoring::Ahead` tells it.
@@ -480,11 +483,13 @@ fn put_back(
         }
     };
     let rename = |t: &TrashEntry, on_back: &mut dyn FnMut(Restoring)| {
-        rename_never_over(Checked::in_the_trash(InTheTrash(&t.file)), &t.from).map_err(|e| {
-            let e = std::io::Error::from(e);
-            on_back(Restoring::Failed(&t.file, &t.from, &e));
-            crate::tf!("{name}: {e}", name = shown_path(&t.from), e)
-        })
+        let in_the_trash = Checked::in_the_trash(InTheTrash(&t.file));
+        rename_never_over(in_the_trash, &t.from)
+            .into_result()
+            .map_err(|(e, failed)| {
+                on_back(Restoring::Failed(&t.file, &t.from, failed));
+                crate::tf!("{name}: {e}", name = shown_path(&t.from), e)
+            })
     };
     let (mut back, mut renamed) = (Vec::new(), Vec::new());
     // The names put back, whose folders are synced once each below.
@@ -505,10 +510,10 @@ fn put_back(
         let mut out = vec![t];
         for side in sides {
             let in_the_trash = Checked::in_the_trash(InTheTrash(&side.file));
-            let came_back = rename_never_over(in_the_trash, &side.from);
-            if let Err(e) = came_back.map(|put_back| pending.add(put_back)) {
+            let put_back = rename_never_over(in_the_trash, &side.from).into_result();
+            if let Err((e, failed)) = put_back.map(|put_back| pending.add(put_back)) {
                 let told = crate::tf!("{name}: {e}", name = shown_path(&side.from), e);
-                match sidecar_back_after_all(&side, &e, &mut pending) {
+                match sidecar_back_after_all(&side, failed, &mut pending) {
                     Some(true) => {
                         out.push(side);
                         continue;
@@ -526,17 +531,21 @@ fn put_back(
                 let mut may_be_back_in = false;
                 while let Some(last) = out.last() {
                     let back_in = Checked::in_the_trash(InTheTrash(&last.from));
-                    let into_the_trash = rename_never_over(back_in, &last.file);
-                    let into_the_trash = into_the_trash
-                        .map(|renamed| renamed.stands_alone(StandsAlone::IntoTheTrash));
-                    let Err(e) = into_the_trash else {
-                        out.pop();
-                        continue;
-                    };
                     // A way back into the trash that may have been done leaves the name unknown,
                     // so the log stays for the next start, and every .trashinfo stays too.
-                    may_be_back_in = e.may_have_been_done();
-                    on_back(Restoring::Failed(&last.from, &last.file, &e.into()));
+                    let failed = match rename_never_over(back_in, &last.file) {
+                        Stepped::Done(renamed) => {
+                            renamed.stands_alone(StandsAlone::IntoTheTrash);
+                            out.pop();
+                            continue;
+                        }
+                        Stepped::NotDone(_) => StepFailed::SurelyNot,
+                        Stepped::MaybeDone(_) => {
+                            may_be_back_in = true;
+                            StepFailed::MayHaveBeenDone
+                        }
+                    };
+                    on_back(Restoring::Failed(&last.from, &last.file, failed));
                     break;
                 }
                 if may_be_back_in {
@@ -667,7 +676,7 @@ fn is_out_already(step: &TrashEntry, came_out: &HashSet<PathBuf>) -> bool {
     came_out.contains(&step.from) && crate::files::file_io::is_surely_gone(&step.file)
 }
 
-/// Settles where the sidecar `side` is after its rename out of the trash failed with `e`. Its
+/// Settles where the sidecar `side` is after its rename out of the trash failed as `failed`. Its
 /// step, when done, is taken into the batch `pending`, whose folders the put back syncs.
 /// Returns `Some(true)` when it is out at its own name alone, `Some(false)` when it is surely
 /// still in the trash, and `None` when it may be at either name or is at neither, lost on the
@@ -677,12 +686,13 @@ fn is_out_already(step: &TrashEntry, came_out: &HashSet<PathBuf>) -> bool {
 /// out.
 fn sidecar_back_after_all(
     side: &TrashEntry,
-    e: &StepError,
+    failed: StepFailed,
     pending: &mut PendingSync,
 ) -> Option<bool> {
     use crate::files::file_io::StepLeft;
-    if !e.may_have_been_done() {
-        return Some(false);
+    match failed {
+        StepFailed::SurelyNot => return Some(false),
+        StepFailed::MayHaveBeenDone => {}
     }
     // The sidecar is in the trash, as for the rename out of it that failed (`put_back`).
     let in_the_trash = Checked::in_the_trash(InTheTrash(&side.file));
@@ -705,9 +715,7 @@ fn note_may_be_back(
 ) {
     match step {
         Restoring::Coming(from, fingerprint) => *coming = Some((from.to_path_buf(), *fingerprint)),
-        Restoring::Failed(step_from, step_to, e)
-            if crate::files::file_io::may_have_been_done(e, step_from) =>
-        {
+        Restoring::Failed(step_from, step_to, StepFailed::MayHaveBeenDone) => {
             // The file's own name is the new name of a rename out, and the old name of a
             // rename back in.
             let is_the_file = |at: &PathBuf| at == step_to || at == step_from;
@@ -740,14 +748,14 @@ fn first_of_each<K: Ord>(
 /// refuses a file that is not writable, because GLib hands it a descriptor open for writing,
 /// though a move needs only the folder.
 ///
-/// Returns each file that did not surely go, with the error of its step, whose
-/// `may_have_been_done` tells whether it may have gone all the same. When gio fails, each file
+/// Returns each file that did not surely go, with the outcome of its step, which tells whether
+/// it may have gone all the same (`Stepped::failure`). When gio fails, each file
 /// is judged by a look at its own name, as gio goes on with the others after one fails
 /// (`left_by_a_program`). A file that nothing was at when it
 /// was to go by hand, as gio took it before it failed, went. Before, the callers judged a
 /// failed trash by a look at each file's old name, which a share's cache may still show (#308).
 /// Each name comes as the proof that it may be changed (`Checked`).
-pub(crate) fn trash(checked: &[Checked<'_>]) -> Vec<(PathBuf, StepError)> {
+pub(crate) fn trash(checked: &[Checked<'_>]) -> Vec<(PathBuf, Stepped<Infallible>)> {
     use crate::files::external::{has_program, in_flatpak};
     let paths: Vec<PathBuf> = checked.iter().map(|c| c.path().to_path_buf()).collect();
     let paths = &paths[..];
@@ -785,10 +793,10 @@ pub(crate) fn trash(checked: &[Checked<'_>]) -> Vec<(PathBuf, StepError)> {
     let all: Vec<&Path> = paths.iter().map(PathBuf::as_path).collect();
     (trash_by_hand_anywhere(&all, &home).into_iter())
         .map(|(path, e)| {
-            let step = StepError::new(e, &path, &path);
+            let step = Stepped::judged(Err(StepError::new(e, &path, &path)));
             (path, step)
         })
-        .filter(|(_, step)| !step.found_nothing())
+        .filter(|(_, step)| !step.failure().0.found_nothing())
         .collect()
 }
 
@@ -826,20 +834,32 @@ fn gio_in_a_test(paths: &[PathBuf], refused: &[PathBuf]) -> Result<(), ShownText
 /// failed saying `said`, with the error of its step, judged by the file's own name
 /// (`StepError::of_a_program`). The files that surely stayed come first, so that the failure
 /// told names one of them, the file the program's text is most likely about.
-fn left_by_a_program(paths: &[PathBuf], said: &str) -> Vec<(PathBuf, StepError)> {
-    let mut left: Vec<(PathBuf, StepError)> = (paths.iter())
-        .map(|p| (p.clone(), StepError::of_a_program(said, p)))
-        .filter(|(_, step)| !step.found_nothing())
+fn left_by_a_program(paths: &[PathBuf], said: &str) -> Vec<(PathBuf, Stepped<Infallible>)> {
+    let mut left: Vec<(PathBuf, Stepped<Infallible>)> = (paths.iter())
+        .map(|p| {
+            (
+                p.clone(),
+                Stepped::judged(Err(StepError::of_a_program(said, p))),
+            )
+        })
+        .filter(|(_, step)| !step.failure().0.found_nothing())
         .collect();
-    left.sort_by_cached_key(|(_, step)| step.may_have_been_done());
+    left.sort_by_cached_key(|(_, step)| match step.failure().1 {
+        StepFailed::SurelyNot => 0,
+        StepFailed::MayHaveBeenDone => 1,
+    });
     left
 }
 
 /// Returns the failures of `trash`, each with the name of its file, as one text to tell, or
 /// `None` when every file went.
-pub(crate) fn told_failure(failed: &[(PathBuf, StepError)]) -> Option<ShownText> {
-    let (path, e) = failed.first()?;
-    Some(crate::tf!("{name}: {e}", name = shown_path(path), e))
+pub(crate) fn told_failure(failed: &[(PathBuf, Stepped<Infallible>)]) -> Option<ShownText> {
+    let (path, step) = failed.first()?;
+    Some(crate::tf!(
+        "{name}: {e}",
+        name = shown_path(path),
+        e = step.failure().0
+    ))
 }
 
 /// Moves `paths` into a trash by hand, the one that gio would choose for each. A file on the file
@@ -979,6 +999,19 @@ fn top_trash(top: &Path) -> std::io::Result<std::fs::File> {
 /// Undo cannot find, and on a local disk a hundred files cost one sync rather than a hundred. A
 /// move works only within one file system, and a file on another keeps its error. Returns the
 /// files that did not go, each with its error.
+/// Gives the .trashinfo written at `tmp` its name `trashinfo`. One whose name may have been
+/// given is told as one that was not, and its file stays out of the trash, as its own
+/// .trashinfo lists nothing.
+fn name_the_trashinfo(tmp: Checked<'_>, trashinfo: &Path) -> std::io::Result<()> {
+    match rename_never_over(tmp, trashinfo) {
+        Stepped::Done(renamed) => {
+            renamed.stands_alone(StandsAlone::IntoTheTrash);
+            Ok(())
+        }
+        Stepped::NotDone(e) | Stepped::MaybeDone(e) => Err(std::io::Error::from(e)),
+    }
+}
+
 fn trash_by_hand(trash: &Path, files: &[(&Path, String)]) -> Vec<(PathBuf, std::io::Error)> {
     use std::io::ErrorKind::AlreadyExists;
     use std::os::unix::fs::DirBuilderExt;
@@ -1024,11 +1057,7 @@ fn trash_by_hand(trash: &Path, files: &[(&Path, String)]) -> Vec<(PathBuf, std::
             // sync for the whole batch, or synced here where that sync does not reach the disk.
             let tmp = crate::files::file_io::tmp_path(&trashinfo);
             let write = |f: &mut std::fs::File| std::io::Write::write_all(f, text.as_bytes());
-            let give_name = |tmp: Checked<'_>| {
-                (rename_never_over(tmp, &trashinfo))
-                    .map(|renamed| renamed.stands_alone(StandsAlone::IntoTheTrash))
-                    .map_err(std::io::Error::from)
-            };
+            let give_name = |tmp: Checked<'_>| name_the_trashinfo(tmp, &trashinfo);
             written = match one_sync {
                 true => crate::files::file_io::write_beside_without_sync(
                     &tmp, &trashinfo, write, give_name,
@@ -1074,13 +1103,20 @@ fn trash_by_hand(trash: &Path, files: &[(&Path, String)]) -> Vec<(PathBuf, std::
         #[cfg(test)]
         crate::support::threads::panic_in_a_test_at(path);
         let going = Checked::in_the_trash(InTheTrash(path));
-        let moved = rename_never_over(going, &files_folder.join(&taken));
-        if let Err(e) = moved.map(|renamed| renamed.stands_alone(StandsAlone::IntoTheTrash)) {
-            // A move that may have been done keeps its .trashinfo, without which no trash view
-            // lists the file and Undo cannot find it.
-            if !e.may_have_been_done() {
-                remove(&trashinfo);
+        // A move that may have been done keeps its .trashinfo, without which no trash view
+        // lists the file and Undo cannot find it.
+        let e = match rename_never_over(going, &files_folder.join(&taken)) {
+            Stepped::Done(renamed) => {
+                renamed.stands_alone(StandsAlone::IntoTheTrash);
+                None
             }
+            Stepped::NotDone(e) => {
+                remove(&trashinfo);
+                Some(e)
+            }
+            Stepped::MaybeDone(e) => Some(e),
+        };
+        if let Some(e) = e {
             match e.is_name_taken() {
                 true => taken_meanwhile.push((path, path_in_trashinfo.clone())),
                 false => failed.push((path.to_path_buf(), e.into())),
@@ -1253,9 +1289,11 @@ fn read_trash_info(text: &str, top: &Path) -> Option<(PathBuf, String)> {
 
 #[cfg(test)]
 mod tests {
+    use crate::files::transfer_plan::StepFailed;
+
     /// A file whose move into the trash lost its answer, where no look can tell where it is,
-    /// is told as one that may have gone, by the step's own error, which the callers judge with
-    /// `may_have_been_done`. A file that nothing was at went. Before, the trash told only a text,
+    /// is told as one that may have gone, by the outcome its step was judged to have
+    /// (`Stepped::failure`). A file that nothing was at went. Before, the trash told only a text,
     /// and its callers judged each file by a look at its old name alone, which a share's cache
     /// may still show (#308).
     /// Risk: a share's cached name makes a file that went to the trash count as one that stayed.
@@ -1274,7 +1312,7 @@ mod tests {
         let failed = super::trash(&[crate::files::file_io::Checked::in_a_test(&file)]);
         drop(share);
         assert_eq!(failed.len(), 1, "{failed:?}");
-        assert!(failed[0].1.may_have_been_done());
+        assert_eq!(failed[0].1.failure().1, StepFailed::MayHaveBeenDone);
         assert!(
             super::trash(&[crate::files::file_io::Checked::in_a_test(
                 &dir.join("none.png")
@@ -1297,12 +1335,10 @@ mod tests {
             file: dir.join("files").join("a.jpg.xmp"),
             info: dir.join("info").join("a.jpg.xmp.trashinfo"),
         };
-        let lost = std::io::Error::from_raw_os_error(libc::EIO);
-        let lost = crate::files::file_io::StepError::in_a_test(lost, &side.file, &side.from);
         assert_eq!(
             super::sidecar_back_after_all(
                 &side,
-                &lost,
+                StepFailed::MayHaveBeenDone,
                 &mut crate::files::file_io::PendingSync::new()
             ),
             None
@@ -1724,9 +1760,9 @@ mod tests {
         drop(share);
         let names: Vec<_> = left.iter().map(|(p, _)| p.clone()).collect();
         assert_eq!(names, [stayed, shared, unseen]);
-        assert!(!left[0].1.may_have_been_done());
-        assert!(left[1].1.may_have_been_done());
-        assert!(left[2].1.may_have_been_done());
+        assert_eq!(left[0].1.failure().1, StepFailed::SurelyNot);
+        assert_eq!(left[1].1.failure().1, StepFailed::MayHaveBeenDone);
+        assert_eq!(left[2].1.failure().1, StepFailed::MayHaveBeenDone);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

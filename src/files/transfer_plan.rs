@@ -131,8 +131,8 @@ pub(crate) enum InTheUndo {
     Dropped,
 }
 
-/// How a step ended that failed, as file_io's questions judge its error
-/// (`file_io::may_have_been_done`).
+/// How a step ended that failed, as file_io judged it where the step was made
+/// (`file_io::Stepped`).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum StepFailed {
     /// The file system answered that it did nothing.
@@ -140,16 +140,6 @@ pub(crate) enum StepFailed {
     /// A share may have done the step and lost its answer, so the file may be under both names
     /// or only the new one.
     MayHaveBeenDone,
-}
-
-impl StepFailed {
-    /// Returns how a step ended whose error `may_have_been_done` judged.
-    pub(crate) fn judged(may_have_been_done: bool) -> StepFailed {
-        match may_have_been_done {
-            true => StepFailed::MayHaveBeenDone,
-            false => StepFailed::SurelyNot,
-        }
-    }
 }
 
 /// How a sidecar follows its photo (`sidecar_step`).
@@ -183,10 +173,11 @@ pub(crate) enum AfterSidecarStep {
 pub(crate) enum WayBack<'a> {
     /// The photo is back at its old name.
     Went,
-    /// The file system answered that the photo did not go back, so it is at its new name.
+    /// The file system answered that the photo did not go back, or a look before the way back
+    /// failed, so nothing was tried, and it is at its new name.
     Refused(&'a std::io::Error),
-    /// A share may have taken the photo back and lost its answer, or a look before the way back
-    /// failed so, and the photo may be at either name.
+    /// A share may have taken the photo back and lost its answer, and the photo may be at either
+    /// name.
     MayHaveBeenDone(&'a std::io::Error),
 }
 

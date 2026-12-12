@@ -7,7 +7,8 @@
 
 use crate::files::config::fits_on_a_line;
 use crate::files::file_io::{
-    Checked, IfMissing, ListedFile, StandsAlone, Transfer, copy_never_over, move_never_over,
+    Checked, IfMissing, ListedFile, StandsAlone, Stepped, Transfer, copy_never_over,
+    move_never_over,
 };
 use crate::files::transfer_plan::{self, AfterSidecarStep, SidecarStep, StepFailed};
 use crate::images::save::DiskIdentity;
@@ -359,8 +360,8 @@ pub struct Followed {
 #[derive(Debug)]
 pub struct NotFollowed {
     /// Each sidecar that could not follow, by its name where it stays and by its new name, where
-    /// it could not be put, with the error.
-    pub failed: Vec<(FoundSidecar, FoundSidecar, std::io::Error)>,
+    /// it could not be put, with the error and how its step failed.
+    pub failed: Vec<(FoundSidecar, FoundSidecar, std::io::Error, StepFailed)>,
     /// Each sidecar that followed, `(from, to, how)`, copied or moved. The caller takes these
     /// back only once the file itself is back, so that they never part from it.
     pub followed: Vec<(PathBuf, FoundSidecar, Transfer)>,
@@ -1507,12 +1508,17 @@ pub fn follow(
     // Each step returns how the sidecar went, copied or moved, with the error of the move when
     // it was copied as it could not be moved, or `None` when nothing was put at its new name.
     type SidecarWent = Option<(Transfer, Option<std::io::Error>)>;
-    let follow_one = |side: &FoundSidecar, to: &Path| -> std::io::Result<SidecarWent> {
+    type SidecarFailed = (std::io::Error, StepFailed);
+    let follow_one = |side: &FoundSidecar, to: &Path| -> Result<SidecarWent, SidecarFailed> {
         // A link is no sidecar to copy. Moved, it goes as itself on the same disk, or it stays
         // and the caller tells it (`LeftBehind` without a copy). The photo's move goes on.
         // One that cannot be looked at may be a link, so it is not copied, and its failure is
-        // told as the sidecar's.
-        let is_link = crate::files::file_io::is_link(side.path())?;
+        // told as the sidecar's, judged as its step's own error.
+        let is_link = crate::files::file_io::is_link(side.path()).map_err(|e| {
+            let looked = Stepped::<std::convert::Infallible>::of_a_look_before(e, side.path(), to);
+            let Err((e, how)) = looked.into_result();
+            (e.into(), how)
+        })?;
         let step = transfer_plan::sidecar_step(is_link, transfer);
         // The sidecar goes as the file went. It is on disk before the original goes, and never
         // over a sidecar there, which belongs to another file or is a copy kept on purpose. What
@@ -1521,28 +1527,30 @@ pub fn follow(
         // A copy leaves its sidecar, so it renames nothing that a later step counts on.
         let put = match step {
             SidecarStep::LinkStays => return Ok(None),
-            SidecarStep::LinkMoved => {
-                crate::files::file_io::rename_never_over(sidecar(), to).map(Some)
-            }
-            SidecarStep::Put(Transfer::Move) => move_never_over(sidecar(), to).map(Some),
-            SidecarStep::Put(Transfer::Copy) => copy_never_over(side.path(), to).map(|_| None),
+            SidecarStep::LinkMoved => crate::files::file_io::rename_never_over(sidecar(), to),
+            SidecarStep::Put(Transfer::Move) => move_never_over(sidecar(), to),
+            SidecarStep::Put(Transfer::Copy) => match copy_never_over(side.path(), to) {
+                Stepped::Done(_) => return Ok(Some((transfer, None))),
+                Stepped::NotDone(e) => Stepped::NotDone(e),
+                Stepped::MaybeDone(e) => Stepped::MaybeDone(e),
+            },
         };
-        let error = match put {
-            Ok(renamed) => {
-                if let Some(renamed) = renamed {
-                    renamed.stands_alone(StandsAlone::SyncedByItsCaller);
-                }
+        let (error, failed) = match put {
+            Stepped::Done(renamed) => {
+                renamed.stands_alone(StandsAlone::SyncedByItsCaller);
                 return Ok(Some((transfer, None)));
             }
-            Err(error) => error,
+            Stepped::NotDone(error) => (error, StepFailed::SurelyNot),
+            Stepped::MaybeDone(error) => (error, StepFailed::MayHaveBeenDone),
         };
-        let failed = StepFailed::judged(error.may_have_been_done());
         match transfer_plan::after_sidecar_step_failed(step, transfer, failed) {
-            AfterSidecarStep::CouldNotFollow => Err(error.into()),
+            AfterSidecarStep::CouldNotFollow => Err((error.into(), failed)),
             AfterSidecarStep::LinkLeftBehind => Ok(Some((Transfer::Move, Some(error.into())))),
-            AfterSidecarStep::CopiedInstead => (copy_never_over(side.path(), to))
-                .map(|_| Some((Transfer::Copy, Some(error.into()))))
-                .map_err(std::io::Error::from),
+            AfterSidecarStep::CopiedInstead => match copy_never_over(side.path(), to) {
+                Stepped::Done(_) => Ok(Some((Transfer::Copy, Some(error.into())))),
+                Stepped::NotDone(e) => Err((e.into(), StepFailed::SurelyNot)),
+                Stepped::MaybeDone(e) => Err((e.into(), StepFailed::MayHaveBeenDone)),
+            },
         }
     };
     let (mut followed, mut failed, mut left_behind) = (Vec::new(), Vec::new(), Vec::new());
@@ -1567,7 +1575,7 @@ pub fn follow(
             }
             Ok(None) => {}
             // Its step at the new name may have been done, so that name is the act's too.
-            Err(error) => failed.push((side, FoundSidecar(to), error)),
+            Err((error, how)) => failed.push((side, FoundSidecar(to), error, how)),
         }
     }
     match failed.is_empty() {
@@ -2248,7 +2256,7 @@ mod tests {
             crate::files::file_io::Checked::in_a_test(&from),
             &to,
         )
-        .unwrap()
+        .done_in_a_test()
         .in_a_test();
         super::follow(
             &from,

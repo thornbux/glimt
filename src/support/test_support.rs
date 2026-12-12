@@ -247,6 +247,13 @@ impl SimulatedShare {
         self.add(Names::these(&[name]), None, Answer::LosesAnswers(errno));
     }
 
+    /// Makes each step from a name in `folder` that Glimt hides a file under (a sidecar put
+    /// aside) be done and then fail with the error number `errno`, as `loses_answers_from` does.
+    pub(crate) fn loses_answers_from_hidden_names_in(&self, folder: &std::path::Path, errno: i32) {
+        let answer = Answer::LosesAnswers(errno);
+        self.add(Names::HiddenIn(folder.to_path_buf()), None, answer);
+    }
+
     /// Makes the unlink of the name `name`, the old name of a file linked or copied at its new
     /// one, fail with the error number `errno` while the name stays, as a share does that lost
     /// its answer, or a folder whose file cannot be removed.
@@ -487,7 +494,7 @@ impl SimulatedShare {
     fn add(&self, names: Names, after_step: Option<std::path::PathBuf>, answer: Answer) {
         let named = match &names {
             Names::These(names) => names.as_slice(),
-            Names::Below(folder) => std::slice::from_ref(folder),
+            Names::Below(folder) | Names::HiddenIn(folder) => std::slice::from_ref(folder),
             Names::Everywhere => &[],
         };
         let outside = (named.iter().chain(&after_step)).find(|name| !name.starts_with(&self.dir));
@@ -793,6 +800,12 @@ impl Rule {
             && match &self.names {
                 Names::These(names) => names.iter().any(|name| name == path),
                 Names::Below(folder) => path.starts_with(folder),
+                Names::HiddenIn(folder) => {
+                    use std::os::unix::ffi::OsStrExt;
+                    let prefix = crate::files::file_io::TMP_PREFIX.as_bytes();
+                    path.parent() == Some(folder.as_path())
+                        && (path.file_name()).is_some_and(|n| n.as_bytes().starts_with(prefix))
+                }
                 Names::Everywhere => true,
             }
     }
@@ -805,6 +818,9 @@ enum Names {
     These(Vec<std::path::PathBuf>),
     /// Every name in this folder, the folder itself among them.
     Below(std::path::PathBuf),
+    /// The names in this folder that Glimt hides a file under (`file_io::tmp_path`), which a
+    /// test cannot name ahead, as they hold a count of their own.
+    HiddenIn(std::path::PathBuf),
     /// Every name in the share's folder, the folder itself among them.
     Everywhere,
 }

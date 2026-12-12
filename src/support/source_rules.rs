@@ -1383,7 +1383,7 @@ const ALLOWED_RAW_CALLS: &[(&str, &str, &str)] = &[
     ),
     (
         "files/file_io.rs",
-        "rename_never_over",
+        "rename_unjudged",
         "a plain rename, the limit decided in docs/adr/0010",
     ),
     (
@@ -1408,7 +1408,7 @@ const ALLOWED_RAW_CALLS: &[(&str, &str, &str)] = &[
     ),
     (
         "files/file_io.rs",
-        "remove_checked",
+        "remove_unsettled",
         "the one delete of a user's file, looked at right before",
     ),
     (
@@ -5716,8 +5716,10 @@ fn finds_a_proof_taken_outside_the_end_of_a_job() {
 
 /// A change on the disk made by the code of the jobs, a step or a step put back, keeps its
 /// error: its result is never folded into a `bool` with `.is_ok()`, `.is_err()` or `.ok()`. The
-/// error is what tells a step that may have been done (`file_io::may_have_been_done`), which
-/// keeps the job's log (`JobLog::note_last_step_failed`) and every name the step may still need.
+/// outcome is what tells a step that may have been done (`file_io::Stepped`), which keeps the
+/// job's log (`JobLog::note_last_step_failed`) and every name the step may still need. A
+/// `Stepped` has no such methods, but the other changes listed and a raw change still give an
+/// `std::io::Result`, so this check stays.
 /// Before, Undo from the trash put a file back into the trash with `.is_ok()`, and when that
 /// rename lost its answer, the file's .trashinfo and the log went while the file may have been
 /// in the trash.
@@ -7011,12 +7013,13 @@ fn every_release_in_the_changelog_has_its_link() {
 #[test]
 fn renames_that_later_steps_count_on_are_synced() {
     const STANDING_ALONE: &[(&str, &str)] = &[
-        ("files/file_io.rs", "rename_never_over"), // the rename itself, synced by its callers
-        ("files/file_io.rs", "move_never_over"),   // its move on one disk, synced by its callers
-        ("files/file_io.rs", "put_aside"),         // a sidecar hidden, handed to its caller
-        ("files/file_io.rs", "probe_renames"),     // a probe's own names, removed right after
-        ("files/journal.rs", "rename_step"),       // a step, synced by `sync_folders` after
-        ("images/thumbs.rs", "write_thumbnail"),   // a thumbnail, made again when it is lost
+        ("files/file_io.rs", "rename_unjudged"), // the rename itself, synced by its callers
+        ("files/file_io.rs", "rename_never_over"), // the rename judged, synced by its callers
+        ("files/file_io.rs", "move_never_over"), // its move on one disk, synced by its callers
+        ("files/file_io.rs", "put_aside"),       // a sidecar hidden, handed to its caller
+        ("files/file_io.rs", "probe_renames"),   // a probe's own names, removed right after
+        ("files/journal.rs", "rename_step"),     // a step, synced by `sync_folders` after
+        ("images/thumbs.rs", "write_thumbnail"), // a thumbnail, made again when it is lost
     ];
     let mut wrong = Vec::new();
     let mut renaming = Vec::new();
@@ -7078,11 +7081,13 @@ fn no_name_is_removed_on_a_cached_look() {
 
 /// Whether a step on a name was done after it failed (a rename, a link or an unlink whose answer
 /// a share lost) is judged in one place: by its error in `file_io::may_have_been_done`, and by
-/// the names in `done_after_all`. The steps of file_io (`rename_never_over`, `move_never_over`,
-/// `copy_never_over` and the functions built on them) return a `file_io::StepError`, whose
-/// number and kind only file_io
-/// sees, so the compiler keeps the rest of Glimt from judging their errors its own way. What
-/// the type cannot hold is held here. The error numbers that `may_have_been_done_on` judges by
+/// the names in `done_after_all`, both private to file_io. The steps of file_io
+/// (`rename_never_over`, `move_never_over`, `copy_never_over`, `remove_checked` and the
+/// functions built on them) return a `file_io::Stepped`, judged where the step is made, whose
+/// `StepError` keeps its number and kind inside file_io, so the compiler keeps the rest of Glimt
+/// from judging their errors its own way. What the type cannot hold is held here: a raw
+/// `remove_file` still gives a plain `std::io::Error`. The error numbers that
+/// `may_have_been_done_on` judges by
 /// (EIO, ETIMEDOUT, ENOENT and the rest, read from the function itself) are named nowhere
 /// outside file_io and the tests, as an unlink by `std::fs::remove_file` gives a plain
 /// `std::io::Error`. file_io names some of them for calls that are no step, such as a folder's
@@ -7190,7 +7195,8 @@ fn steps_judged_by_looks(
 
 /// Returns the line of `code`, a file's `code_lines`, from which the function on its lines
 /// `start..=last` has a step's failure in hand: its first line when it is handed one (an
-/// `std::io::Error` or `std::io::Result`, a `StepError`, a `Restoring` or a `StepLeft`), and
+/// `std::io::Error` or `std::io::Result`, a `StepError`, a `Stepped`, a `Restoring` or a
+/// `StepLeft`), and
 /// else the first line of its body that calls a step or names one of those types, or a
 /// `trash::Restored`, the outcome of a put back from the trash. Returns
 /// `None` when it has none. A step is found by its name alone, however it is imported.
@@ -7217,7 +7223,7 @@ fn failure_in_hand_from(code: &[String], start: usize, last: usize) -> Option<us
         .map_or(&signature[..], |at| &signature[..at]);
     let carries_failure = |l: &String| {
         STEPS.iter().any(|s| calls_by_name(l, s))
-            || ["StepError", "Restoring", "Restored", "StepLeft"]
+            || ["StepError", "Stepped", "Restoring", "Restored", "StepLeft"]
                 .iter()
                 .any(|t| names_word(l, t))
     };
@@ -7227,6 +7233,7 @@ fn failure_in_hand_from(code: &[String], start: usize, last: usize) -> Option<us
         "io::Error",
         "io::Result",
         "StepError",
+        "Stepped",
         "Restoring",
         "StepLeft",
     ];
@@ -9007,7 +9014,12 @@ fn renames_in(text: &str) -> Vec<(String, bool)> {
             (renames, synced, batches, ends_batch) = (false, false, false, false);
             continue;
         }
-        let calls = ["rename_never_over(", "fs::rename(", "rename_noreplace("];
+        let calls = [
+            "rename_never_over(",
+            "rename_unjudged(",
+            "fs::rename(",
+            "rename_noreplace(",
+        ];
         renames |= calls.iter().any(|call| line.contains(call));
         let moves = ["move_never_over(", "move_never_over_until_stopped("];
         renames |= moves.iter().any(|call| line.contains(call));

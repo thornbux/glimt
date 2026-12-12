@@ -2,7 +2,7 @@
 //! sidecars, each photo under its sidecar locks, the plan on disk while they run, and the steps
 //! done put back after a failure or a Stop, each step through file_io and the plan (`journal`).
 
-use crate::files::file_io::{Checked, ListedFile, PickedFingerprints, Spelt, StandsAlone};
+use crate::files::file_io::{Checked, ListedFile, PickedFingerprints, Spelt, StandsAlone, Stepped};
 use crate::files::file_ops::{
     Job, Moved, NamesAfterAFailure, RenameFailed, RenameOutcome, ReportedUndo, Undo, UndoOnTheWay,
     UndoTaken, name_in_the_way_told, with_fingerprint,
@@ -185,7 +185,7 @@ pub(super) fn rename_files_planned_in(
 /// Does step `k` of the plan `journal`, with `proof` that it may change its file, and counts it
 /// there. Returns how it ended when it failed
 /// or was not counted, with the error. A step whose answer was lost (a share's EIO or timeout)
-/// may have been done, which the error says (`may_have_been_done`). When the middle of a swap
+/// may have been done, which its outcome says (`Stepped`). When the middle of a swap
 /// cannot be counted, because its names did not reach the disk, the step counts as done but not
 /// counted, and it is undone with the rest.
 fn do_a_step(
@@ -194,15 +194,12 @@ fn do_a_step(
     proof: StepProof<'_>,
 ) -> Result<(), (StepEnded, std::io::Error)> {
     match journal.rename_step(k, proof) {
-        Ok(renamed) => {
+        Stepped::Done(renamed) => {
             renamed.stands_alone(StandsAlone::SyncedByItsCaller);
             (journal.count_rename_done()).map_err(|e| (StepEnded::NotCounted, e))
         }
-        Err(e) => {
-            let e = std::io::Error::from(e);
-            let done = crate::files::file_io::may_have_been_done(&e, &journal.moves()[k].0);
-            Err((StepEnded::Failed(StepFailed::judged(done)), e))
-        }
+        Stepped::NotDone(e) => Err((StepEnded::Failed(StepFailed::SurelyNot), e.into())),
+        Stepped::MaybeDone(e) => Err((StepEnded::Failed(StepFailed::MayHaveBeenDone), e.into())),
     }
 }
 

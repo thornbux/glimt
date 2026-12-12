@@ -1854,7 +1854,7 @@ mod tests {
             crate::files::file_io::Checked::in_a_test(&moves[0].0),
             &moves[0].1,
         )
-        .unwrap()
+        .done_in_a_test()
         .in_a_test();
         plan.count_rename_done().unwrap();
         plan.keep_on_disk();
@@ -1934,7 +1934,7 @@ mod tests {
                 crate::files::file_io::Checked::in_a_test(&moves[0].0),
                 &moves[0].1,
             )
-            .unwrap()
+            .done_in_a_test()
             .in_a_test();
             plan.count_rename_done().unwrap();
             plan.keep_on_disk();
@@ -1985,7 +1985,9 @@ mod tests {
         let mut plan = journal::start_journal(&plans, &moves).unwrap();
         for (from, to) in &moves {
             let checked = crate::files::file_io::Checked::in_a_test(from);
-            journal::rename_step(checked, to).unwrap().in_a_test();
+            journal::rename_step(checked, to)
+                .done_in_a_test()
+                .in_a_test();
             plan.count_rename_done().unwrap();
         }
         plan.keep_on_disk();
@@ -2740,7 +2742,7 @@ mod tests {
             crate::files::file_io::Checked::in_a_test(&moves[0].0),
             &moves[0].1,
         )
-        .unwrap()
+        .done_in_a_test()
         .in_a_test();
         plan.count_rename_done().unwrap();
         let path = plan.path().clone();
@@ -2805,7 +2807,7 @@ mod tests {
             crate::files::file_io::Checked::in_a_test(&moves[0].0),
             &moves[0].1,
         )
-        .unwrap()
+        .done_in_a_test()
         .in_a_test();
         plan.count_rename_done().unwrap();
         let path = plan.path().clone();

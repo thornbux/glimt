@@ -6,6 +6,7 @@
 //! log of a higher version alone.
 
 use crate::files::file_io::{FileFingerprint, Look, TMP_PREFIX, remove_job_log};
+use crate::files::transfer_plan::StepFailed;
 use crate::support::format::escaped_name;
 use std::fs::File;
 use std::io::Write;
@@ -525,14 +526,6 @@ impl AsRef<Path> for JobLogPath {
     }
 }
 
-/// Which way a failed step went: forward, from its record's `from` to its `to`, or back, a file
-/// put back from the step's `to` to its `from`.
-#[derive(Clone, Copy)]
-pub(crate) enum Direction {
-    Forward,
-    Back,
-}
-
 /// A job log being written, held locked while its job runs, so that no other window takes it
 /// for one that a kill cut short.
 pub(crate) struct JobLog {
@@ -546,9 +539,9 @@ pub(crate) struct JobLog {
     /// the job's end (`journal::remove_after_the_writes`), so that the next start does not
     /// give them again over what the user changed since.
     applied: Vec<PathBuf>,
-    /// The names, `from` and `to`, of the last `step` or `tree` record written to the log, by
-    /// which a failed step is judged (`note_last_step_failed`). `None` when the log has none, or
-    /// when the write of the last one failed.
+    /// The names, `from` and `to`, of the last `step` or `tree` record written to the log, without
+    /// which a failed step keeps the log (`note_last_step_failed`). `None` when the log has none,
+    /// or when the write of the last one failed.
     last_step: Option<(PathBuf, Option<PathBuf>)>,
 }
 
@@ -696,21 +689,14 @@ impl JobLog {
         self
     }
 
-    /// Notes that the last step written to the log failed with `error`, going the way
-    /// `direction` says. When the step may have been done all the same
-    /// (`file_io::may_have_been_done`), a share that lost its answer say, the log stays on disk
-    /// for the next start, which judges the step by what it finds there. The step is judged by
-    /// the name it took the file from, which the log takes from its own record, so that no
-    /// caller can name another: the record's `from` going forward, its `to` going back. A log
-    /// without a step it could write stays too.
-    pub(crate) fn note_last_step_failed(&mut self, direction: Direction, error: &std::io::Error) {
-        let source = match (&self.last_step, direction) {
-            (Some((from, _)), Direction::Forward) => Some(from),
-            (Some((_, to)), Direction::Back) => to.as_ref(),
-            (None, _) => None,
-        };
-        if source.is_none_or(|source| crate::files::file_io::may_have_been_done(error, source)) {
-            self.keep_for_the_next_start();
+    /// Notes that the last step written to the log failed as `failed`, which the step judged
+    /// where it was made (`file_io::Stepped`). When the step may have been done all the same, a
+    /// share that lost its answer say, the log stays on disk for the next start, which judges the
+    /// step by what it finds there. A log without a step it could write stays too.
+    pub(crate) fn note_last_step_failed(&mut self, failed: StepFailed) {
+        match (&self.last_step, failed) {
+            (None, _) | (Some(_), StepFailed::MayHaveBeenDone) => self.keep_for_the_next_start(),
+            (Some(_), StepFailed::SurelyNot) => {}
         }
     }
 

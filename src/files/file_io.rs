@@ -8,6 +8,7 @@
 //! (`write_later_in_user_folders`), so a share that stopped answering does not hold the
 //! settings. `flush` waits for both before Glimt ends.
 
+use crate::files::transfer_plan::StepFailed;
 #[cfg(test)]
 use crate::support::test_support::{RawCall, simulated_share_after, simulated_share_before};
 use crate::support::threads::lock_even_if_poisoned;
@@ -990,8 +991,8 @@ enum Probed {
 
 /// How the two renames of a folder through a hidden name ended (`rename_through`).
 pub(crate) enum Through {
-    /// At its new name, or the error of its first rename, which left it at its old one.
-    Done(Result<Renamed, StepError>),
+    /// At its new name, or the outcome of its first rename, which failed.
+    Done(Stepped<Renamed>),
     /// Back at its old name, after the second rename failed with this error.
     PutBack(StepError),
     /// At the hidden name, with the words that tell it.
@@ -1242,8 +1243,9 @@ impl StepError {
         where_a_step_left_the_file(&self.from, &self.to)
     }
 
-    /// Returns whether the step may have been done all the same (`may_have_been_done`).
-    pub(crate) fn may_have_been_done(&self) -> bool {
+    /// Returns whether the step may have been done all the same (`may_have_been_done`). Only
+    /// file_io asks it, where a step's outcome is judged once (`Stepped::judged`).
+    fn may_have_been_done(&self) -> bool {
         may_have_been_done(&self.error, &self.from)
     }
 
@@ -1288,6 +1290,115 @@ impl StepError {
     /// Returns the error as it came, for file_io's own steps, which judge it here.
     fn into_io_error(self) -> std::io::Error {
         self.error
+    }
+}
+
+/// How a delete for good that was done answered (`remove_checked`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum RemoveAnswered {
+    /// It answered done.
+    Done,
+    /// It failed in a way that may have been done, and the name is surely gone
+    /// (`done_after_all`).
+    AfterAnError,
+}
+
+/// How a step on a name ended: done, surely not done, or failed in a way that may have been
+/// done all the same, as when a share did the step and lost its answer (`may_have_been_done`).
+/// The steps of file_io return it, judged once where the step is made (`Stepped::judged`), so
+/// that no caller takes a failure for "not done" by forgetting to ask. Before, the steps
+/// returned a `Result` whose error had to be asked, and a caller that did not ask (0.118) undid
+/// a step that may have been done. A match on it names each outcome, never `_`. `F` is what a
+/// failure carries: the step's error, and anything its caller needs back with it
+/// (`CopyMade::take_its_name`).
+#[must_use = "a step that may have been done keeps every name it may still need"]
+#[derive(Debug)]
+pub(crate) enum Stepped<T, F = StepError> {
+    /// The step was done.
+    Done(T),
+    /// The file system answered that it did nothing.
+    NotDone(F),
+    /// A share may have done the step and lost its answer, so the file may be under both names
+    /// or only under the new one.
+    MaybeDone(F),
+}
+
+impl<T> Stepped<T> {
+    /// Judges the result of a step of the files folder. An error that may have been done
+    /// (`may_have_been_done`) is `MaybeDone`, and any other error is `NotDone`.
+    pub(in crate::files) fn judged(result: Result<T, StepError>) -> Stepped<T> {
+        match result {
+            Ok(done) => Stepped::Done(done),
+            Err(e) if e.may_have_been_done() => Stepped::MaybeDone(e),
+            Err(e) => Stepped::NotDone(e),
+        }
+    }
+
+    /// Judges the error `e` of a look made right before a step from `from` to `to`, which was not
+    /// tried then, as the step's own error. A NotFound on a share, or a lost answer, may mean
+    /// that the file has gone from `from` all the same (`may_have_been_done`).
+    pub(crate) fn of_a_look_before(e: std::io::Error, from: &Path, to: &Path) -> Stepped<T> {
+        Stepped::judged(Err(StepError::new(e, from, to)))
+    }
+
+    /// Judges the result of a step that a test made up, as `judged` does.
+    #[cfg(test)]
+    pub(crate) fn judged_in_a_test(result: Result<T, StepError>) -> Stepped<T> {
+        Stepped::judged(result)
+    }
+
+    /// Returns what a step that was done gave, for a test, and panics otherwise.
+    #[cfg(test)]
+    #[track_caller]
+    pub(crate) fn done_in_a_test(self) -> T {
+        match self {
+            Stepped::Done(done) => done,
+            Stepped::NotDone(e) => panic!("not done: {e}"),
+            Stepped::MaybeDone(e) => panic!("may have been done: {e}"),
+        }
+    }
+
+    /// Returns the error of a step that failed, for a test, and panics when it was done. The
+    /// step's own judgement is left out, as a test asks it with a match.
+    #[cfg(test)]
+    #[track_caller]
+    pub(crate) fn failed_in_a_test(self) -> StepError {
+        match self {
+            Stepped::Done(_) => panic!("done"),
+            Stepped::NotDone(e) | Stepped::MaybeDone(e) => e,
+        }
+    }
+
+    /// Returns whether the step failed, for a test.
+    #[cfg(test)]
+    pub(crate) fn has_failed_in_a_test(&self) -> bool {
+        match self {
+            Stepped::Done(_) => false,
+            Stepped::NotDone(_) | Stepped::MaybeDone(_) => true,
+        }
+    }
+}
+
+impl<T, F> Stepped<T, F> {
+    /// Returns what the step made, or its error with how it failed.
+    pub(crate) fn into_result(self) -> Result<T, (F, StepFailed)> {
+        match self {
+            Stepped::Done(done) => Ok(done),
+            Stepped::NotDone(e) => Err((e, StepFailed::SurelyNot)),
+            Stepped::MaybeDone(e) => Err((e, StepFailed::MayHaveBeenDone)),
+        }
+    }
+}
+
+impl Stepped<std::convert::Infallible> {
+    /// Returns the error of a step that cannot have been done without a failure, such as one
+    /// file of a trash's batch (`trash::trash`), with how it failed.
+    pub(crate) fn failure(&self) -> (&StepError, StepFailed) {
+        match self {
+            Stepped::Done(never) => match *never {},
+            Stepped::NotDone(e) => (e, StepFailed::SurelyNot),
+            Stepped::MaybeDone(e) => (e, StepFailed::MayHaveBeenDone),
+        }
     }
 }
 
@@ -1413,7 +1524,7 @@ impl SameFile<'_> {
     /// Removes the second name of the file, which stays under the other name, for good: the
     /// opens found it to be the very file that stays (`remove_checked`).
     pub(crate) fn remove_second_name(self) -> std::io::Result<()> {
-        remove_checked(Checked { path: self.second })
+        remove_unsettled(Checked { path: self.second })
     }
 }
 
@@ -1778,15 +1889,21 @@ impl CopyMade {
     /// it (`CopyWritten::whole_at`). Returns the fingerprint of the file copied as it was when it
     /// was opened. Returns otherwise the error, with the copy's hidden part, which its caller
     /// removes once it has taken the copies of the photo's sidecars back.
-    pub(crate) fn take_its_name(self) -> Result<FileFingerprint, (StepError, CopyTakenBack)> {
+    pub(crate) fn take_its_name(self) -> Stepped<FileFingerprint, (StepError, CopyTakenBack)> {
         let CopyMade {
             from,
             part,
             to,
             copied,
         } = self;
-        name_the_copy(&part, &to, copied)
-            .map_err(|e| (StepError::new(e, &from, &to), CopyTakenBack(part)))
+        let e = match name_the_copy(&part, &to, copied) {
+            Ok(fingerprint) => return Stepped::Done(fingerprint),
+            Err(e) => StepError::new(e, &from, &to),
+        };
+        match e.may_have_been_done() {
+            true => Stepped::MaybeDone((e, CopyTakenBack(part))),
+            false => Stepped::NotDone((e, CopyTakenBack(part))),
+        }
     }
 
     /// Takes the copy back, as one of its photo's sidecars could not follow, or the photo is not
@@ -1795,17 +1912,21 @@ impl CopyMade {
     /// still at `from`, so that the copy is never the only one left. A copy whose original is
     /// not surely there takes its name instead, and the error says that the original is gone,
     /// or why the copy could not take its name, and then it stays under its hidden one.
-    pub(crate) fn take_back(self) -> Result<CopyTakenBack, StepError> {
+    pub(crate) fn take_back(self) -> Stepped<CopyTakenBack> {
         if is_surely_there(&self.from) {
-            return Ok(CopyTakenBack(self.part));
+            return Stepped::Done(CopyTakenBack(self.part));
         }
         let (from, to) = (self.from.clone(), self.to.clone());
         // A copy that cannot take its name stays under its hidden one, as it may be the only one.
-        self.take_its_name().map_err(|(e, _kept)| e)?;
+        match self.take_its_name() {
+            Stepped::Done(_) => {}
+            Stepped::NotDone((e, _kept)) => return Stepped::NotDone(e),
+            Stepped::MaybeDone((e, _kept)) => return Stepped::MaybeDone(e),
+        }
         // The original that is not there is told as the other steps tell it, in the user's
         // language, and of no kind that `found_nothing` reads, as the copy at `to` is still there.
         let not_there = std::io::Error::other(gone_meanwhile());
-        Err(StepError::new(not_there, &to, &from))
+        Stepped::judged(Err(StepError::new(not_there, &to, &from)))
     }
 }
 
@@ -1990,7 +2111,13 @@ fn look(path: &Path, follow: bool) -> std::io::Result<std::fs::Metadata> {
 /// step counts on the new name being on disk (an unlink of the source, a plan removed) syncs the
 /// folder with `sync_folder_of` first. The name renamed comes as the proof that it may be
 /// changed (`Checked`).
-pub(crate) fn rename_never_over(from: Checked<'_>, to: &Path) -> Result<Renamed, StepError> {
+pub(crate) fn rename_never_over(from: Checked<'_>, to: &Path) -> Stepped<Renamed> {
+    Stepped::judged(rename_unjudged(from, to))
+}
+
+/// Renames as `rename_never_over` does, for file_io's own steps built on it, which judge their
+/// own result where they return it.
+fn rename_unjudged(from: Checked<'_>, to: &Path) -> Result<Renamed, StepError> {
     use std::io::ErrorKind::AlreadyExists;
     let from = from.path;
     // What `from` holds is looked at once, right before the rename, so that after a lost answer
@@ -2388,13 +2515,10 @@ pub(crate) fn spelt_in_folder(path: &Path) -> Spelt {
 /// its photo's name without it. Returns the rename, which its caller hands to its folder's sync,
 /// and the proof by which the act gives the sidecar back or removes it (`Checked::put_aside`).
 /// A folder renamed to another case of its name goes aside the same way (`rename_through`).
-pub(crate) fn put_aside(
-    sidecar: Checked<'_>,
-    hidden: &Path,
-) -> Result<(Renamed, PutAside), StepError> {
-    let renamed = rename_never_over(sidecar, hidden)?;
+pub(crate) fn put_aside(sidecar: Checked<'_>, hidden: &Path) -> Stepped<(Renamed, PutAside)> {
+    let renamed = rename_unjudged(sidecar, hidden);
     let hidden = hidden.to_path_buf();
-    Ok((renamed, PutAside { hidden }))
+    Stepped::judged(renamed.map(|renamed| (renamed, PutAside { hidden })))
 }
 
 /// Renames the folder at the name `checked` to `new` through the name `hidden`, each rename to a
@@ -2402,22 +2526,24 @@ pub(crate) fn put_aside(
 pub(crate) fn rename_through(checked: Checked<'_>, hidden: &Path, new: &Path) -> Through {
     let old = checked.path.to_path_buf();
     let (aside, put_aside) = match put_aside(checked, hidden) {
-        Ok(put) => put,
-        Err(e) => return Through::Done(Err(e)),
+        Stepped::Done(put) => put,
+        Stepped::NotDone(e) => return Through::Done(Stepped::NotDone(e)),
+        Stepped::MaybeDone(e) => return Through::Done(Stepped::MaybeDone(e)),
     };
     // The folder of `new` is `hidden`'s, which the caller syncs after the second rename.
     aside.stands_alone(StandsAlone::SyncedByItsCaller);
     let e = match rename_never_over(Checked::put_aside(&put_aside), new) {
-        Ok(renamed) => return Through::Done(Ok(renamed)),
-        Err(e) => e,
+        Stepped::Done(renamed) => return Through::Done(Stepped::Done(renamed)),
+        Stepped::NotDone(e) | Stepped::MaybeDone(e) => e,
     };
-    // A second rename whose answer was lost may have been done. Only the listing tells, as on a
-    // file system that ignores case a look at `old` finds the folder at `new` too.
+    // A second rename whose answer was lost may have been done, also one that a share answered
+    // with a name taken after it did it. Only the listing tells, as on a file system that
+    // ignores case a look at `old` finds the folder at `new` too.
     if spelt_in_folder(hidden) == Spelt::NotListed && spelt_in_folder(new) == Spelt::Exactly {
-        return Through::Done(Ok(Renamed(())));
+        return Through::Done(Stepped::Done(Renamed(())));
     }
     // The log goes once the failure is told, so the old name is on disk first.
-    let back = rename_never_over(Checked::put_aside(&put_aside), &old);
+    let back = rename_unjudged(Checked::put_aside(&put_aside), &old);
     let back = back.map_err(std::io::Error::from);
     match back.and_then(|back| back.sync_folder_of(&old)) {
         Ok(()) => Through::PutBack(e),
@@ -2484,9 +2610,10 @@ fn unlink_was_refused(e: &std::io::Error) -> bool {
 }
 
 /// Returns whether the failed rename, link or unlink that gave the error `e` may have been done
-/// all the same. It is for the callers whose answer to a refusal only undoes the steps before
-/// it and removes no name, Rename Many and the trash by hand. `unlink_linked`, which removes a
-/// name, asks `unlink_was_refused` instead. A share or a FUSE file system whose answer was lost
+/// all the same. It is file_io's own: a step's outcome is judged by it once, where the step is
+/// made (`Stepped::judged`), and the rest of Glimt gets the outcome. `unlink_linked`, which
+/// removes a name, asks `unlink_was_refused` instead. A share or a FUSE file system whose answer
+/// was lost
 /// on the way (EIO, a timeout, a lost connection, an interrupted call) may have done the step.
 /// Then no other name may be removed on the belief that this one is as it was. Every other
 /// error is the file system's answer that it did nothing: a name too long, a full disk, a file
@@ -2494,10 +2621,9 @@ fn unlink_was_refused(e: &std::io::Error) -> bool {
 /// `unlink_linked`'s. A file that is gone (ENOENT) is the exception on a network or cloud mount,
 /// where `from`, the name the step took the file from, is: NFS and SMB send a step again when its
 /// answer is lost, and a rename done the first time answers ENOENT the second. A mount whose type
-/// cannot be read counts as such a mount. A step's own error is judged by its method
-/// (`StepError::may_have_been_done`). One passed on as an `std::io::Error`, in a job's log say,
-/// is judged here by the error inside it.
-pub(crate) fn may_have_been_done(e: &std::io::Error, from: &Path) -> bool {
+/// cannot be read counts as such a mount. A step's error passed on as an `std::io::Error` is
+/// judged by the error inside it.
+fn may_have_been_done(e: &std::io::Error, from: &Path) -> bool {
     let e = step_error_inside(e);
     // A program that steps through several files may have done this one before it failed.
     if e.get_ref().is_some_and(|inner| inner.is::<ProgramFailed>()) {
@@ -2574,7 +2700,7 @@ fn may_have_been_done_on(e: &std::io::Error, kind: impl FnOnce() -> Option<Strin
 /// moved the photo away, leaves the error as it is, and so does a look that fails, so that a
 /// Move then keeps its log for the next start. This is the one place where a step whose answer
 /// was lost is judged done.
-pub(crate) fn done_after_all(
+fn done_after_all(
     result: std::io::Result<()>,
     from: &Path,
     to: Option<(&Path, BeforeRename)>,
@@ -3134,9 +3260,9 @@ fn is_no_one_step(e: &std::io::Error) -> bool {
 /// changed. Its folder is not synced: nothing is lost when its name does not reach the disk, and
 /// a folder sync for each file would make a copy of many small files to a USB stick up to twice
 /// as slow. Returns the fingerprint of the file at `from` as it was when it was opened.
-pub(crate) fn copy_never_over(from: &Path, to: &Path) -> Result<FileFingerprint, StepError> {
-    (copy_whole(from, to, (Transfer::Copy, None), &|| false))
-        .map_err(|e| StepError::new(e, from, to))
+pub(crate) fn copy_never_over(from: &Path, to: &Path) -> Stepped<FileFingerprint> {
+    let copied = copy_whole(from, to, (Transfer::Copy, None), &|| false);
+    Stepped::judged(copied.map_err(|e| StepError::new(e, from, to)))
 }
 
 /// Moves the file at the name `from` to `to`, never over a file there: a rename with
@@ -3144,7 +3270,7 @@ pub(crate) fn copy_never_over(from: &Path, to: &Path) -> Result<FileFingerprint,
 /// (`copy_whole`), on disk with its folder, and then the unlink of `from`, while `from` still
 /// holds the file copied (`still_the_file_copied`). The name moved comes as the proof that it may
 /// be changed (`Checked`).
-pub(crate) fn move_never_over(from: Checked<'_>, to: &Path) -> Result<Renamed, StepError> {
+pub(crate) fn move_never_over(from: Checked<'_>, to: &Path) -> Stepped<Renamed> {
     move_never_over_until_stopped(from, to, &|| false)
 }
 
@@ -3153,10 +3279,15 @@ pub(crate) fn move_never_over(from: Checked<'_>, to: &Path) -> Result<Renamed, S
 /// its folder, as the window then counts the file as never moved. A copy is removed, but only while
 /// `from` is surely there, so that the copy is never the only one left. The error is judged by
 /// `to`, the name the file is taken back from, which comes as the proof that it may be changed.
-pub(crate) fn put_file_back(from: &Path, at: Checked<'_>, was: Transfer) -> Result<(), StepError> {
+pub(crate) fn put_file_back(from: &Path, at: Checked<'_>, was: Transfer) -> Stepped<()> {
+    Stepped::judged(put_file_back_unjudged(from, at, was))
+}
+
+/// Takes a step back as `put_file_back` does, for it to judge.
+fn put_file_back_unjudged(from: &Path, at: Checked<'_>, was: Transfer) -> Result<(), StepError> {
     let to = at.path;
     if was == Transfer::Move {
-        let renamed = move_never_over(at, from)?;
+        let renamed = move_unjudged(at, from, &|| false)?;
         return renamed
             .sync_folder_of(from)
             .map_err(|e| StepError::new(e, to, from));
@@ -3167,12 +3298,29 @@ pub(crate) fn put_file_back(from: &Path, at: Checked<'_>, was: Transfer) -> Resu
         let not_there = std::io::Error::other(gone_meanwhile());
         return Err(StepError::new(not_there, to, from));
     }
-    // A copy just made, whose original is still there.
-    remove_checked(at).map_err(|e| StepError::new(e, to, from))
+    // A copy just made, whose original is still there. A remove whose answer was lost counts as
+    // done when the copy's name is surely gone (`done_after_all`).
+    let removed = done_after_all(remove_unsettled(at), to, None);
+    removed.map_err(|e| StepError::new(e, to, from))
 }
 
-/// Deletes the file at the name `checked` for good, without the trash.
-pub(crate) fn remove_checked(checked: Checked<'_>) -> std::io::Result<()> {
+/// Deletes the file at the name `checked` for good, without the trash. A delete whose answer was
+/// lost counts as done when the name is surely gone (`done_after_all`), and says so.
+pub(crate) fn remove_checked(checked: Checked<'_>) -> Stepped<RemoveAnswered> {
+    let path = checked.path;
+    let e = match remove_unsettled(checked) {
+        Ok(()) => return Stepped::Done(RemoveAnswered::Done),
+        Err(e) => e,
+    };
+    match done_after_all(Err(e), path, None) {
+        Ok(()) => Stepped::Done(RemoveAnswered::AfterAnError),
+        Err(e) => Stepped::judged(Err(StepError::new(e, path, path))),
+    }
+}
+
+/// Deletes the file at the name `checked` for good, as `remove_checked` does, with no judgement
+/// of its error.
+fn remove_unsettled(checked: Checked<'_>) -> std::io::Result<()> {
     // In a test, a share that plays a power cut keeps a name of the file first.
     #[cfg(test)]
     simulated_share_before(RawCall::Remove, checked.path)?;
@@ -3182,6 +3330,9 @@ pub(crate) fn remove_checked(checked: Checked<'_>) -> std::io::Result<()> {
     if removed.is_ok() {
         STEPS_AND_SYNCS.with_borrow_mut(|steps| steps.push(("removed", checked.path.to_owned())));
     }
+    // In a test, a share may do the delete and lose its answer.
+    #[cfg(test)]
+    let removed = simulated_share_after(RawCall::Remove, checked.path, removed);
     removed
 }
 
@@ -3199,9 +3350,9 @@ pub(crate) fn copy_never_over_until_stopped(
     to: &Path,
     picked: FileFingerprint,
     is_stopped: &dyn Fn() -> bool,
-) -> Result<CopyMade, StepError> {
-    (copy_under_a_hidden_name(from, to, (Transfer::Copy, Some(picked)), is_stopped))
-        .map_err(|e| StepError::new(e, from, to))
+) -> Stepped<CopyMade> {
+    let made = copy_under_a_hidden_name(from, to, (Transfer::Copy, Some(picked)), is_stopped);
+    Stepped::judged(made.map_err(|e| StepError::new(e, from, to)))
 }
 
 /// Moves `from` to `to` as `move_never_over` does, and stops inside a large file that is copied to
@@ -3212,14 +3363,24 @@ pub(crate) fn move_never_over_until_stopped(
     checked: Checked<'_>,
     to: &Path,
     is_stopped: &dyn Fn() -> bool,
+) -> Stepped<Renamed> {
+    Stepped::judged(move_unjudged(checked, to, is_stopped))
+}
+
+/// Moves as `move_never_over_until_stopped` does, for file_io's own steps built on it, which
+/// judge their own result where they return it.
+fn move_unjudged(
+    checked: Checked<'_>,
+    to: &Path,
+    is_stopped: &dyn Fn() -> bool,
 ) -> Result<Renamed, StepError> {
     let from = checked.path;
     #[cfg(test)]
     let moved = (simulated_share_before(RawCall::Move, from))
         .map_err(|e| StepError::new(e, from, to))
-        .and_then(|()| rename_never_over(checked, to));
+        .and_then(|()| rename_unjudged(checked, to));
     #[cfg(not(test))]
-    let moved = rename_never_over(checked, to);
+    let moved = rename_unjudged(checked, to);
     match moved {
         // The copy is on disk with its name before the source goes: a stick pulled out right
         // after must not lose both.
@@ -3301,7 +3462,7 @@ fn name_the_copy(part: &Path, to: &Path, copied: CopyWritten) -> std::io::Result
     // The copy's hidden part, which `create_copy_at` made new.
     let checked = Checked { path: part };
     // Glimt's own: the copy's hidden part, given its name never over a file.
-    let renamed = rename_never_over(checked, to).map_err(StepError::into_io_error)?;
+    let renamed = rename_unjudged(checked, to).map_err(StepError::into_io_error)?;
     renamed.stands_alone(StandsAlone::Copy);
     // The size is that written from `from`, so a part that its own close did not send whole is
     // found here too. A copy that may still be at its name is told by that name, and counts as
@@ -4121,7 +4282,7 @@ pub(crate) fn replace_what_was_read(
     match read {
         Some(read) => replace_what_was_read_with(path, read, write, |_| Ok(nothing_to_undo)),
         None => write_beside(Readers::AsUsual, &tmp_path(path), path, write, |tmp| {
-            let renamed = rename_never_over(tmp, path).map_err(StepError::into_io_error);
+            let renamed = rename_unjudged(tmp, path).map_err(StepError::into_io_error);
             renamed.map(|renamed| renamed.stands_alone(StandsAlone::SyncedByWriteBeside))
         }),
     }
@@ -4887,7 +5048,7 @@ pub fn create_file(path: &Path, bytes: impl AsRef<[u8]>) -> std::io::Result<()> 
         |tmp| {
             // Glimt's own: the new file under its temporary name, given its name never over a
             // file.
-            let renamed = rename_never_over(tmp, path);
+            let renamed = rename_unjudged(tmp, path);
             (renamed.map_err(StepError::into_io_error))
                 .map(|renamed| renamed.stands_alone(StandsAlone::SyncedByWriteBeside))
         },
@@ -5694,9 +5855,9 @@ mod tests {
             let taken = super::rename_never_over(super::Checked::in_a_test(&a), &b);
             let renamed = super::rename_never_over(super::Checked::in_a_test(&a), &c);
             drop(share);
-            assert!(taken.unwrap_err().is_name_taken());
+            assert!(taken.failed_in_a_test().is_name_taken());
             assert_eq!(text(&b), "b");
-            renamed.unwrap().in_a_test();
+            renamed.done_in_a_test().in_a_test();
             assert!(!a.exists() && text(&c) == "a");
         }
         // A folder cannot be unlinked as a file, as a file in another user's sticky folder
@@ -5709,6 +5870,28 @@ mod tests {
         std::fs::write(&linked, "x").unwrap();
         super::unlink_linked(&dir.join("gone"), &linked).unwrap();
         assert_eq!(text(&linked), "x");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// Risk: a step whose answer was lost reaches its caller as one not done, which then undoes it.
+    #[test]
+    fn a_step_whose_answer_was_lost_comes_as_maybe_done() {
+        let dir = std::env::temp_dir().join(format!("glimt-test-stepped-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let (a, b, c) = (dir.join("a.jpg"), dir.join("b.jpg"), dir.join("c.jpg"));
+        std::fs::write(&a, "a").unwrap();
+        std::fs::write(&c, "c").unwrap();
+        let share = crate::support::test_support::SimulatedShare::over(&dir);
+        // Done, its answer lost, and no look can tell afterwards.
+        share.loses_answers_from(&a, libc::EIO);
+        share.fails_after_step(&a, &[&a, &b], libc::EIO);
+        let lost = super::rename_never_over(super::Checked::in_a_test(&a), &b);
+        drop(share);
+        assert!(matches!(lost, super::Stepped::MaybeDone(_)), "{lost:?}");
+        // A name taken is the file system's answer that nothing was done.
+        let taken = super::rename_never_over(super::Checked::in_a_test(&c), &b);
+        assert!(matches!(taken, super::Stepped::NotDone(_)), "{taken:?}");
         std::fs::remove_dir_all(dir).unwrap();
     }
 
@@ -5735,14 +5918,14 @@ mod tests {
         share.loses_answers_from(&a, libc::EIO);
         let renamed = super::rename_never_over(super::Checked::in_a_test(&a), &b);
         drop(share);
-        renamed.unwrap().in_a_test();
+        renamed.done_in_a_test().in_a_test();
         let (sub, moved) = (dir.join("sub"), dir.join("moved"));
         std::fs::create_dir(&sub).unwrap();
         let share = crate::support::test_support::SimulatedShare::over(&dir);
         share.loses_answers_from(&sub, libc::EIO);
         let renamed = super::rename_never_over(super::Checked::in_a_test(&sub), &moved);
         drop(share);
-        renamed.unwrap().in_a_test();
+        renamed.done_in_a_test().in_a_test();
         // The photo moved away by another program, and another file at the new name.
         std::fs::remove_file(&b).unwrap();
         std::fs::write(&a, "a").unwrap();
@@ -5799,7 +5982,7 @@ mod tests {
         share.fails(&a, libc::EIO);
         let renamed = super::rename_never_over(super::Checked::in_a_test(&a), &b);
         drop(share);
-        let e = renamed.unwrap_err();
+        let e = renamed.failed_in_a_test();
         assert!(!e.may_have_been_done(), "{e}");
         assert!(a.exists() && !b.exists());
         std::fs::remove_dir_all(dir).unwrap();
@@ -5869,7 +6052,7 @@ mod tests {
             share.unlink_fails(&a, errno);
             let renamed = super::rename_never_over(super::Checked::in_a_test(&a), &b);
             drop(share);
-            let error = renamed.unwrap_err().to_string();
+            let error = renamed.failed_in_a_test().to_string();
             assert!(a.exists(), "{errno}");
             assert_eq!(b.exists(), keeps_both, "{errno}");
             // The text says what is known: the old name may be gone, so the user checks both.
@@ -5904,10 +6087,10 @@ mod tests {
         let renamed = super::rename_never_over(super::Checked::in_a_test(&a), &b);
         let refused = super::rename_never_over(super::Checked::in_a_test(&b), &c);
         drop(share);
-        renamed.unwrap().in_a_test();
+        renamed.done_in_a_test().in_a_test();
         assert!(!a.exists());
         assert_eq!(std::fs::read_to_string(&b).unwrap(), "a");
-        assert!(refused.unwrap_err().is_name_taken());
+        assert!(refused.failed_in_a_test().is_name_taken());
         assert_eq!(std::fs::read_to_string(&c).unwrap(), "c");
         std::fs::remove_dir_all(dir).unwrap();
     }
@@ -6224,7 +6407,7 @@ mod tests {
             &dir.join("b.jpg"),
         );
         drop(share);
-        let told = renamed.unwrap_err().to_string();
+        let told = renamed.failed_in_a_test().to_string();
         assert!(told.contains(shown(&dir.join("a.jpg")).as_str()), "{told}");
         assert!(!told.contains("/proc/self/fd"), "{told}");
         let refused = std::io::Error::from_raw_os_error(libc::EXDEV);
@@ -6301,7 +6484,7 @@ mod tests {
         std::fs::write(&to, "copy").unwrap();
         let kept =
             super::put_file_back(&from, super::Checked::in_a_test(&to), super::Transfer::Copy)
-                .unwrap_err();
+                .failed_in_a_test();
         assert!(!kept.found_nothing());
         let told = std::io::Error::from(kept).to_string();
         assert_eq!(told, super::gone_meanwhile().to_string());
@@ -6331,8 +6514,8 @@ mod tests {
         let over_unseen = super::rename_never_over(super::Checked::in_a_test(&a), &unseen);
         drop(share);
         let text = |p: &std::path::Path| std::fs::read_to_string(p).unwrap();
-        assert!(over_link.unwrap_err().is_name_taken());
-        assert!(over_unseen.unwrap_err().is_name_taken());
+        assert!(over_link.failed_in_a_test().is_name_taken());
+        assert!(over_unseen.failed_in_a_test().is_name_taken());
         assert!(std::fs::symlink_metadata(&link).unwrap().is_symlink());
         assert_eq!(text(&unseen), "c");
         assert_eq!(text(&a), "a");
@@ -6354,7 +6537,7 @@ mod tests {
         share.link_fails(&a, libc::EPERM);
         let renamed = super::rename_never_over(super::Checked::in_a_test(&a), &b);
         drop(share);
-        assert!(renamed.is_err());
+        assert!(renamed.has_failed_in_a_test());
         assert!(super::is_surely_there(&a) && super::is_surely_gone(&b));
         std::fs::remove_dir_all(dir).unwrap();
     }
@@ -6516,7 +6699,7 @@ mod tests {
         share.keeps_a_stale_name(&nfc);
         let renamed = super::rename_never_over(super::Checked::in_a_test(&b), &nfc);
         drop(share);
-        let e = renamed.unwrap_err().into_io_error();
+        let e = renamed.failed_in_a_test().into_io_error();
         assert_eq!(e.kind(), std::io::ErrorKind::AlreadyExists, "{e}");
         assert_eq!(std::fs::read_to_string(&b).unwrap(), "b");
         assert_eq!(std::fs::read_to_string(&nfd).unwrap(), "nfd");
@@ -6597,8 +6780,8 @@ mod tests {
         let renamed = super::rename_never_over(super::Checked::in_a_test(&a), &capitals);
         let step = crate::files::journal::rename_step(super::Checked::in_a_test(&a), &capitals);
         drop(share);
-        assert!(renamed.unwrap_err().is_name_taken());
-        assert!(step.unwrap_err().is_name_taken());
+        assert!(renamed.failed_in_a_test().is_name_taken());
+        assert!(step.failed_in_a_test().is_name_taken());
         assert_eq!(std::fs::read_to_string(&a).unwrap(), "a");
         std::fs::remove_dir_all(dir).unwrap();
     }
@@ -6644,7 +6827,7 @@ mod tests {
         share.moves_cross_devices();
         let moved = super::move_never_over(super::Checked::in_a_test(&c), &d);
         assert_eq!((text(&c), text(&d)), ("c".into(), "c".into()));
-        let moved = moved.unwrap_err();
+        let moved = moved.failed_in_a_test();
         assert!(moved.may_have_been_done());
         let told = std::io::Error::from(moved).to_string();
         assert!(told.contains("the copy may be left at"), "{told}");
@@ -6720,14 +6903,15 @@ mod tests {
         let made = synced(&|| super::create_file(&dir.join("a.jpg"), "a").unwrap());
         assert_eq!(made, [dir.as_path()]);
         let copied = synced(&|| {
-            super::copy_never_over(&dir.join("a.jpg"), &dir.join("to/a.jpg")).unwrap();
+            super::copy_never_over(&dir.join("a.jpg"), &dir.join("to/a.jpg")).done_in_a_test();
         });
         assert!(copied.is_empty());
         let replaced = synced(&|| super::replace_name(&dir.join("a.jpg"), "b").unwrap());
         assert_eq!(replaced, [dir.as_path()]);
         let moved = synced(&|| {
             let (a, b) = (dir.join("a.jpg"), dir.join("to/b.jpg"));
-            let renamed = super::move_never_over(super::Checked::in_a_test(&a), &b).unwrap();
+            let renamed =
+                super::move_never_over(super::Checked::in_a_test(&a), &b).done_in_a_test();
             renamed.sync_folder_of(&b).unwrap();
         });
         assert_eq!(moved, [dir.join("to")]);
@@ -6809,7 +6993,7 @@ mod tests {
                 attribute(&a, "user.xdg.tags").as_deref(),
                 Some(&b"holiday"[..])
             );
-            super::copy_never_over(&a, &dir.join("to/a.jpg")).unwrap();
+            super::copy_never_over(&a, &dir.join("to/a.jpg")).done_in_a_test();
             let copied = attribute(&dir.join("to/a.jpg"), "user.xdg.tags");
             assert_eq!(copied.as_deref(), Some(&b"holiday"[..]));
         } else {
@@ -6861,14 +7045,14 @@ mod tests {
         }
         super::replace_name(&a, "b").unwrap();
         assert!(attribute(&a, ACL).is_some(), "a replaced file lost its ACL");
-        super::copy_never_over(&a, &dir.join("to/a.jpg")).unwrap();
+        super::copy_never_over(&a, &dir.join("to/a.jpg")).done_in_a_test();
         assert_eq!(attribute(&dir.join("to/a.jpg"), ACL), None);
         let shm = std::path::Path::new("/dev/shm");
         let dev = |p: &std::path::Path| std::fs::metadata(p).map(|m| m.dev()).ok();
         if dev(shm).is_some() && dev(shm) != dev(&dir) {
             let moved = shm.join(format!("glimt-test-acl-{pid}.jpg"));
             super::move_never_over(super::Checked::in_a_test(&a), &moved)
-                .unwrap()
+                .done_in_a_test()
                 .in_a_test();
             let kept = attribute(&moved, ACL);
             std::fs::remove_file(&moved).unwrap();
@@ -6894,7 +7078,7 @@ mod tests {
         let picked = super::fingerprint(&a).unwrap();
         let stopped =
             super::copy_never_over_until_stopped(&a, &dir.join("to/a.mp4"), picked, &is_stopped);
-        assert!(stopped.unwrap_err().is_interrupted());
+        assert!(stopped.failed_in_a_test().is_interrupted());
         assert_eq!(asked.get(), 2, "not stopped inside the file");
         // A share's EINTR is no Stop, also when it comes as the user presses Stop (#304).
         let eintr = std::io::Error::from_raw_os_error(libc::EINTR);
@@ -6936,7 +7120,7 @@ mod tests {
             &is_stopped,
         );
         drop(share);
-        let e = moved.unwrap_err().to_string();
+        let e = moved.failed_in_a_test().to_string();
         assert!(e.contains("under both names"), "{e}");
         assert_eq!(std::fs::read_to_string(&a).unwrap(), "the new version");
         assert_eq!(std::fs::read(dir.join("to/a.mp4")).unwrap().len(), 64 << 10);
@@ -6946,7 +7130,7 @@ mod tests {
         share.moves_cross_devices();
         let moved = super::move_never_over(super::Checked::in_a_test(&a), &dir.join("to/a.mp4"));
         drop(share);
-        moved.unwrap().in_a_test();
+        moved.done_in_a_test().in_a_test();
         assert!(super::is_surely_gone(&a));
         // A new version put at the name right after the open, before anything is copied, is
         // kept too. Before, the name was looked at after the open, and that version passed
@@ -6962,7 +7146,7 @@ mod tests {
         share.moves_cross_devices();
         let moved = super::move_never_over(super::Checked::in_a_test(&a), &dir.join("to/a.mp4"));
         drop(share);
-        let e = moved.unwrap_err().to_string();
+        let e = moved.failed_in_a_test().to_string();
         assert!(e.contains("under both names"), "{e}");
         assert_eq!(std::fs::read_to_string(&a).unwrap(), "the new version");
         std::fs::remove_dir_all(dir).unwrap();
@@ -7130,16 +7314,17 @@ mod tests {
         std::fs::write(&a, "a").unwrap();
         std::fs::write(&b, "b").unwrap();
         std::fs::write(dir.join("to/b.jpg"), "there").unwrap();
-        assert!(super::copy_never_over(&b, &dir.join("to/b.jpg"),).is_err());
+        assert!(super::copy_never_over(&b, &dir.join("to/b.jpg"),).has_failed_in_a_test());
         assert!(
-            super::move_never_over(super::Checked::in_a_test(&b), &dir.join("to/b.jpg"),).is_err()
+            super::move_never_over(super::Checked::in_a_test(&b), &dir.join("to/b.jpg"),)
+                .has_failed_in_a_test()
         );
         assert_eq!(
             std::fs::read_to_string(dir.join("to/b.jpg")).unwrap(),
             "there"
         );
         assert!(b.exists());
-        super::copy_never_over(&a, &dir.join("to/a.jpg")).unwrap();
+        super::copy_never_over(&a, &dir.join("to/a.jpg")).done_in_a_test();
         assert!(a.exists());
         assert_eq!(std::fs::read_to_string(dir.join("to/a.jpg")).unwrap(), "a");
         // Copied through a hidden name, which is gone, also after a refused copy.
@@ -7150,7 +7335,7 @@ mod tests {
         assert_eq!(names, ["a.jpg", "b.jpg"]);
         std::fs::remove_file(dir.join("to/a.jpg")).unwrap();
         super::move_never_over(super::Checked::in_a_test(&a), &dir.join("to/a.jpg"))
-            .unwrap()
+            .done_in_a_test()
             .in_a_test();
         assert!(!a.exists());
         assert_eq!(std::fs::read_to_string(dir.join("to/a.jpg")).unwrap(), "a");
@@ -7174,13 +7359,13 @@ mod tests {
             .set_modified(old)
             .unwrap();
         std::fs::set_permissions(&a, std::fs::Permissions::from_mode(0o6750)).unwrap();
-        super::copy_never_over(&a, &b).unwrap();
+        super::copy_never_over(&a, &b).done_in_a_test();
         let meta = std::fs::metadata(&b).unwrap();
         assert_eq!(
             (meta.modified().unwrap(), meta.permissions().mode() & 0o7777),
             (old, 0o750)
         );
-        assert!(super::copy_never_over(&a, &b).is_err());
+        assert!(super::copy_never_over(&a, &b).has_failed_in_a_test());
         std::fs::remove_dir_all(dir).unwrap();
     }
 

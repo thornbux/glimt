@@ -97,25 +97,27 @@ says.
     stands alone outside the type: the ways that hand their `Renamed` to their callers, and the
     thumbnail's raw rename. A name is never removed on the belief that another name still
     holds the file, as a share that lost its answer still shows a removed name from its cache:
-    a step that failed is undone unless `file_io::may_have_been_done` says it may have been done, a
+    a step that failed is undone only when its outcome is `Stepped::NotDone`, a
     name linked by `rename_never_over` is taken back only when `unlink_was_refused` says the
     unlink surely removed nothing (an unknown error keeps both names), and a second name goes
     only through the `file_io::SameFile` that `file_io::same_file_by_opening` returns
     (`SameFile::remove_second_name`, `source_rules::no_name_is_removed_on_a_cached_look`). Whether a failed step was done is
-    judged only by its error in `may_have_been_done` and by the names in `done_after_all`,
-    whose rename `rename_never_over` looks at its file right before it and is not tried when
-    that look fails. So the steps of file_io (`rename_never_over`, `move_never_over`, `copy_never_over`,
-    `move_never_over_until_stopped`, `copy_never_over_until_stopped` with the `take_its_name`
-    and `take_back` of the `file_io::CopyMade` it returns, `put_file_back`, and
-    `journal::rename_step`) return a
-    `file_io::StepError`, whose number and kind only file_io sees: a caller asks it
-    (`may_have_been_done`, `found_nothing`, `is_name_taken`, `crosses_devices`,
-    `is_interrupted`, `is_name_too_long`, and `where_the_file_is`, which looks at both names),
-    and a new question is a new method there. Passed on as an `std::io::Error`, it has no
-    number and no kind of a lost answer, and `may_have_been_done` still judges it by the error
-    inside. What the type cannot hold is checked: no code outside file_io names an error number
-    that `may_have_been_done` judges by, as a plain unlink's error is no `StepError`, and no
-    function outside file_io that calls a step, or is given a `StepError`, a `Restoring` or an
+    judged only by its error in file_io's private `may_have_been_done` and by the names in its
+    private `done_after_all`, whose rename `rename_never_over` looks at its file right before it
+    and is not tried when that look fails. So the steps of file_io (`rename_never_over`,
+    `move_never_over`, `copy_never_over`, `move_never_over_until_stopped`,
+    `copy_never_over_until_stopped` with the `take_its_name` and `take_back` of the
+    `file_io::CopyMade` it returns, `put_file_back`, `put_aside`, `remove_checked`, and
+    `journal::rename_step`) return a `file_io::Stepped`, judged once where the step is made:
+    `Done`, `NotDone` or `MaybeDone`, which a match names each of, never with `_`. A job's log
+    takes the judgement as a `transfer_plan::StepFailed`. The `file_io::StepError` a failure
+    carries keeps its number and kind inside file_io: a caller asks it (`found_nothing`,
+    `is_name_taken`, `crosses_devices`, `is_interrupted`, `is_name_too_long`, and
+    `where_the_file_is`, which looks at both names), and a new question is a new method there.
+    Passed on as an `std::io::Error`, it has no number and no kind of a lost answer. What the
+    type cannot hold is checked: no code outside file_io names an error number that
+    `may_have_been_done` judges by, as a plain unlink's error is no `StepError`, and no
+    function outside file_io that calls a step, or is given a `StepError`, a `Stepped`, a `Restoring` or an
     `std::io::Error`, looks at a name with `is_surely_gone`, `is_surely_there` or
     `is_followed_to`. A look it needs for something else goes in a function of its own
     (`source_rules::steps_are_judged_done_in_one_place`);

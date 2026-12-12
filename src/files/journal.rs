@@ -17,8 +17,8 @@
 //! name.
 
 use crate::files::file_io::{
-    Checked, FileFingerprint, Spelt, StandsAlone, is_surely_dir, is_surely_gone, is_surely_there,
-    may_have_been_done,
+    Checked, FileFingerprint, Spelt, StandsAlone, Stepped, is_surely_dir, is_surely_gone,
+    is_surely_there,
 };
 use crate::files::file_io::{remove_job_log, same_file_by_opening};
 use crate::files::job_decisions;
@@ -27,9 +27,10 @@ use crate::files::job_decisions::{
     Observations, Seen, Tell, delete_records, folders_noted,
 };
 use crate::files::job_log::{
-    AtStart, CannotTell, Direction, JobLog, JobLogPath, JobsFolder, LogTimes, Record, Sure,
+    AtStart, CannotTell, JobLog, JobLogPath, JobsFolder, LogTimes, Record, Sure,
 };
 use crate::files::rename_plan::{RenamePlan, middle_of_swap, names_of_each_file, pairs};
+use crate::files::transfer_plan::StepFailed;
 use crate::images::save::same_file;
 use crate::support::format::escaped_name;
 use std::collections::{HashMap, HashSet};
@@ -449,20 +450,15 @@ impl Journal {
         Ok(())
     }
 
-    /// Returns the renames of the plan, in their order, as (old name, new name).
-    pub(crate) fn moves(&self) -> &[(PathBuf, PathBuf)] {
-        &self.moves
-    }
-
     /// Does the step `k` of the plan as every step is done (the free `rename_step`), with
-    /// `proof` that it may change the file at the step's old name. Returns the error, and renames
-    /// nothing, when `proof` is of another name, or names a hidden name that is not the one the
-    /// plan's own step gave the file.
+    /// `proof` that it may change the file at the step's old name. Returns a step not done, and
+    /// renames nothing, when `proof` is of another name, or names a hidden name that is not the
+    /// one the plan's own step gave the file.
     pub(crate) fn rename_step(
         &mut self,
         k: usize,
         proof: StepProof<'_>,
-    ) -> Result<crate::files::file_io::Renamed, crate::files::file_io::StepError> {
+    ) -> Stepped<crate::files::file_io::Renamed> {
         let (from, to) = &self.moves[k];
         let checked = match proof {
             StepProof::Photo(checked) if checked.path() == from => checked,
@@ -472,12 +468,15 @@ impl Journal {
             }
             _ => {
                 let refused = crate::files::file_io::changed_meanwhile();
-                return Err(crate::files::file_io::StepError::new(refused, from, to));
+                let refused = crate::files::file_io::StepError::new(refused, from, to);
+                return Stepped::judged(Err(refused));
             }
         };
-        let renamed = rename_step(checked, to)?;
-        self.stepped = self.stepped.max(k + 1);
-        Ok(renamed)
+        let stepped = rename_step(checked, to);
+        if let Stepped::Done(_) = &stepped {
+            self.stepped = self.stepped.max(k + 1);
+        }
+        stepped
     }
 
     /// Returns whether step `k` takes its file from the hidden name that the plan's own step half
@@ -934,22 +933,16 @@ impl MoveLog {
         self.note_ahead([(from, to, crate::files::file_io::fingerprint(from))]);
     }
 
-    /// Notes that the step of the file at `from`, written down in the last batch, failed with
-    /// `error`, going the way `direction` says: forward, or back when the file was put back from
-    /// the step's new name. The step is judged by the name it took the file from, which the log
-    /// takes from its own line: the old name going forward, the new name going back. When the
-    /// step may have been done (`file_io::may_have_been_done`), or the log has no line of it, the
-    /// log stays for the next start, which makes the marks follow when the file is at its new
-    /// name with its fingerprint. The step counts as not done here, so its marks stay at the old
-    /// name.
-    pub fn note_step_failed(&mut self, from: &Path, direction: Direction, error: &std::io::Error) {
-        let source = match (self.ahead.get_key_value(from), direction) {
-            (Some((from, _)), Direction::Forward) => Some(from),
-            (Some((_, to)), Direction::Back) => Some(to),
-            (None, _) => None,
-        };
-        if source.is_none_or(|source| may_have_been_done(error, source)) {
-            self.log.keep_for_the_next_start();
+    /// Notes that the step of the file at `from`, written down in the last batch, failed as
+    /// `failed`, forward or back when the file was put back from the step's new name. The step
+    /// judged itself where it was made (`file_io::Stepped`). When it may have been done, or the
+    /// log has no line of it, the log stays for the next start, which makes the marks follow when
+    /// the file is at its new name with its fingerprint. The step counts as not done here, so its
+    /// marks stay at the old name.
+    pub fn note_step_failed(&mut self, from: &Path, failed: StepFailed) {
+        match (self.ahead.contains_key(from), failed) {
+            (false, _) | (true, StepFailed::MayHaveBeenDone) => self.log.keep_for_the_next_start(),
+            (true, StepFailed::SurelyNot) => {}
         }
     }
 
@@ -1016,15 +1009,17 @@ impl UndoTrashLog {
             // Its fingerprint was written down ahead, with the others' (`Restoring::Ahead`).
             Restoring::Coming(..) => return,
             Restoring::Back(path) => path,
-            // The step is judged by the name its record holds, the file's own, whichever way
-            // the rename went. A rename stays on one file system, so the trash's name is on a
-            // mount of the same type.
-            Restoring::Failed(source, destination, error) => {
-                let step = [source, destination]
+            // The step judged itself where it was made. The log stays too when it holds no
+            // record of either name.
+            Restoring::Failed(source, destination, failed) => {
+                let has_step = [source, destination]
                     .into_iter()
-                    .find(|path| self.steps.contains_key(*path));
-                if step.is_none_or(|step| may_have_been_done(error, step)) {
-                    self.log.keep_for_the_next_start();
+                    .any(|path| self.steps.contains_key(path));
+                match (has_step, failed) {
+                    (false, _) | (true, StepFailed::MayHaveBeenDone) => {
+                        self.log.keep_for_the_next_start();
+                    }
+                    (true, StepFailed::SurelyNot) => {}
                 }
                 return;
             }
@@ -1118,12 +1113,14 @@ pub struct DeleteLog {
 }
 
 impl DeleteLog {
-    /// Notes that the delete of `from` failed with `error`, so that the log stays for the next
-    /// start when the delete may have been done (`file_io::may_have_been_done`). It stays too
-    /// when the log has no step of `from`, as then no record tells which name the step took.
-    pub fn note_step_failed(&mut self, from: &Path, error: &std::io::Error) {
-        if !self.steps.contains_key(from) || may_have_been_done(error, from) {
-            self.log.keep_for_the_next_start();
+    /// Notes that the delete of `from` failed as `failed`, which the step judged where it was
+    /// made (`file_io::Stepped`), so that the log stays for the next start when the delete may
+    /// have been done. It stays too when the log has no step of `from`, as then no record tells
+    /// which name the step took.
+    pub fn note_step_failed(&mut self, from: &Path, failed: StepFailed) {
+        match (self.steps.contains_key(from), failed) {
+            (false, _) | (true, StepFailed::MayHaveBeenDone) => self.log.keep_for_the_next_start(),
+            (true, StepFailed::SurelyNot) => {}
         }
     }
 
@@ -1471,16 +1468,16 @@ fn finished_through(hidden: &Path, from: &Path, to: &Path) -> AtStart<JobDoneBef
     use crate::files::file_io::rename_never_over;
     let noted = || Checked::noted_aside(NotedAside(hidden));
     let (renamed, at, done) = match rename_never_over(noted(), to) {
-        Ok(renamed) => (
+        Stepped::Done(renamed) => (
             renamed,
             to,
             JobDoneBeforeAKill::FolderRenamed(from.into(), to.into()),
         ),
-        Err(e) if e.is_name_taken() => {
-            let back = rename_never_over(noted(), from).map_err(|_| CannotTell)?;
-            (back, from, JobDoneBeforeAKill::NothingToFollow)
-        }
-        Err(_) => return Err(CannotTell),
+        Stepped::NotDone(e) if e.is_name_taken() => match rename_never_over(noted(), from) {
+            Stepped::Done(back) => (back, from, JobDoneBeforeAKill::NothingToFollow),
+            Stepped::NotDone(_) | Stepped::MaybeDone(_) => return Err(CannotTell),
+        },
+        Stepped::NotDone(_) | Stepped::MaybeDone(_) => return Err(CannotTell),
     };
     // The log goes once the marks have followed, so the name is on disk first.
     renamed.sync_folder_of(at).map_err(|_| CannotTell)?;
@@ -2257,8 +2254,12 @@ fn sidecars_back_from_hiding(
             }
             continue;
         } else if gone.contains(photo) {
-            // The sidecar put aside of a photo deleted, as the log notes it.
-            crate::files::file_io::remove_checked(Checked::noted_aside(NotedAside(hidden)))
+            // The sidecar put aside of a photo deleted, as the log notes it. One that may still
+            // be there is told, and stays under its hidden name, which no file takes.
+            let aside = Checked::noted_aside(NotedAside(hidden));
+            (crate::files::file_io::remove_checked(aside).into_result())
+                .map(drop)
+                .map_err(|(e, _)| e)
         } else if not_as_left.contains(photo) {
             save_failed(crate::tf!(
                 "{photo} is not there as the delete left it, so its sidecar {sidecar} stays under the hidden name {hidden}",
@@ -2284,7 +2285,7 @@ fn sidecars_back_from_hiding(
 /// One whose own name another file has taken since, such as a sidecar written for the photo
 /// after the delete, stays hidden, and both names are told. Returns whether the sidecar may
 /// still be hidden after an error that a later start may not meet, such as a share that did not
-/// answer (`may_have_been_done`), so that the log stays for it. A lasting refusal, such as a
+/// answer (`Stepped::MaybeDone`), so that the log stays for it. A lasting refusal, such as a
 /// disk mounted read-only, is told once with the hidden name, as every later start would only
 /// tell it again until the user gives the sidecar back by hand. Each failure is told.
 fn give_back_from_hiding(photo: &Path, side: &Path, hidden: &Path) -> bool {
@@ -2292,14 +2293,22 @@ fn give_back_from_hiding(photo: &Path, side: &Path, hidden: &Path) -> bool {
     let noted = || Checked::noted_aside(NotedAside(hidden));
     // The sidecar that the log notes put aside under a hidden name, given back.
     let given_back = match rename_never_over(noted(), side) {
-        Ok(renamed) => renamed.sync_folder_of(side),
+        Stepped::Done(renamed) => renamed.sync_folder_of(side),
         // A second name of the sidecar, which `rename_step` takes away as Rename Many's does.
-        Err(e) if e.is_name_taken() && same_file_by_opening(hidden, side).is_some() => {
-            (rename_step(noted(), side))
-                .map(|renamed| renamed.stands_alone(StandsAlone::SecondNameRemoved))
-                .map_err(std::io::Error::from)
+        Stepped::NotDone(e)
+            if e.is_name_taken() && same_file_by_opening(hidden, side).is_some() =>
+        {
+            match rename_step(noted(), side) {
+                Stepped::Done(renamed) => {
+                    renamed.stands_alone(StandsAlone::SecondNameRemoved);
+                    Ok(())
+                }
+                // A second name that may still be there is told, and the sidecar is under its
+                // own name all the same.
+                Stepped::NotDone(e) | Stepped::MaybeDone(e) => Err(std::io::Error::from(e)),
+            }
         }
-        Err(e) if e.is_name_taken() => {
+        Stepped::NotDone(e) if e.is_name_taken() => {
             save_failed(crate::tf!(
                 "The name {sidecar} is taken by another file now, so the sidecar put aside stays under the hidden name {hidden}",
                 sidecar = escaped_name(side),
@@ -2307,11 +2316,15 @@ fn give_back_from_hiding(photo: &Path, side: &Path, hidden: &Path) -> bool {
             ));
             return false;
         }
-        Err(e) => {
-            let may_have_been_done = e.may_have_been_done();
+        Stepped::NotDone(e) => {
             let e = may_be_hidden(e, photo, hidden);
             save_failed(crate::tf!("{name}: {e}", name = escaped_name(side), e));
-            return may_have_been_done;
+            return false;
+        }
+        Stepped::MaybeDone(e) => {
+            let e = may_be_hidden(e, photo, hidden);
+            save_failed(crate::tf!("{name}: {e}", name = escaped_name(side), e));
+            return true;
         }
     };
     if let Err(e) = given_back {
@@ -2675,7 +2688,7 @@ fn sidecars_follow_the_files_that_went(went: &[(PathBuf, PathBuf)]) {
             Ok(followed) => (Vec::new(), followed.left_behind),
             Err(not) => (not.failed, not.left_behind),
         };
-        for (_, at, error) in failed {
+        for (_, at, error, _) in failed {
             crate::files::file_io::save_failed(crate::tf!(
                 "{name}: {e}",
                 name = escaped_name(at.path()),
@@ -3092,11 +3105,13 @@ pub fn cut_short_parts(dir: &Path) -> Vec<(JobLogPath, Moves, Option<usize>)> {
 pub(crate) fn rename_step(
     checked: crate::files::file_io::Checked<'_>,
     b: &Path,
-) -> Result<crate::files::file_io::Renamed, crate::files::file_io::StepError> {
+) -> Stepped<crate::files::file_io::Renamed> {
     let a = checked.path();
     if let Some(same) = same_file_by_opening(b, a) {
         let removed = crate::files::file_io::Renamed::by_removing_second_name(same);
-        return removed.map_err(|e| crate::files::file_io::StepError::new(e, a, b));
+        return Stepped::judged(
+            removed.map_err(|e| crate::files::file_io::StepError::new(e, a, b)),
+        );
     }
     crate::files::file_io::move_never_over(checked, b)
 }
@@ -3117,11 +3132,11 @@ pub fn finish_step(
     // both names (`StepError::where_the_file_is`), because a share may lose the file in a
     // failed rename.
     match rename_step(checked, b) {
-        Ok(renamed) => {
+        Stepped::Done(renamed) => {
             pending.add(renamed);
             crate::files::file_io::StepLeft::AtNewName
         }
-        Err(e) => e.where_the_file_is(),
+        Stepped::NotDone(e) | Stepped::MaybeDone(e) => e.where_the_file_is(),
     }
 }
 
@@ -3198,11 +3213,11 @@ fn repair_step(a: &Path, b: &Path) -> Option<bool> {
         // A step that failed, also one that may have been done, counts as not done, which keeps
         // the plan for the next start, so its error is not needed.
         Ok(_) => match rename_step(Checked::step_of_a_plan(PlanStep(a)), b) {
-            Ok(renamed) => {
+            Stepped::Done(renamed) => {
                 renamed.stands_alone(StandsAlone::SyncedByItsCaller);
                 Some(true)
             }
-            Err(_) => Some(false),
+            Stepped::NotDone(_) | Stepped::MaybeDone(_) => Some(false),
         },
     }
 }
@@ -3298,12 +3313,15 @@ pub fn unplanned_sidecar_follows(
         return Ok(());
     };
     match rename_step(Checked::sidecar_found(&side), &to) {
-        Ok(renamed) => {
+        Stepped::Done(renamed) => {
             renamed.stands_alone(StandsAlone::SyncedByItsCaller);
             Ok(())
         }
-        Err(e) if e.where_the_file_is() == crate::files::file_io::StepLeft::AtNewName => Ok(()),
-        Err(e) => Err((side.into_path(), e)),
+        Stepped::NotDone(e) | Stepped::MaybeDone(e) => match e.where_the_file_is() {
+            crate::files::file_io::StepLeft::AtNewName => Ok(()),
+            crate::files::file_io::StepLeft::AtOldName
+            | crate::files::file_io::StepLeft::CannotTell => Err((side.into_path(), e)),
+        },
     }
 }
 
@@ -4426,7 +4444,7 @@ mod tests {
         let mut plan = super::start_journal(&plans, &moves).unwrap();
         for (a, b) in &moves {
             super::rename_step(crate::files::file_io::Checked::in_a_test(a), b)
-                .unwrap()
+                .done_in_a_test()
                 .in_a_test();
             plan.count_step_done();
         }
@@ -4476,7 +4494,7 @@ mod tests {
             crate::files::file_io::Checked::in_a_test(&moves[0].0),
             &moves[0].1,
         )
-        .unwrap()
+        .done_in_a_test()
         .in_a_test();
         plan.count_step_done();
         plan.keep_on_disk();
@@ -4511,7 +4529,7 @@ mod tests {
         let mut plan = super::start_journal(&plans, &moves).unwrap();
         for (a, b) in &moves {
             super::rename_step(crate::files::file_io::Checked::in_a_test(a), b)
-                .unwrap()
+                .done_in_a_test()
                 .in_a_test();
             plan.count_step_done();
         }
@@ -4546,7 +4564,7 @@ mod tests {
             crate::files::file_io::Checked::in_a_test(&moves[0].0),
             &moves[0].1,
         )
-        .unwrap()
+        .done_in_a_test()
         .in_a_test();
         plan.count_step_done();
         plan.keep_on_disk();
@@ -4579,7 +4597,7 @@ mod tests {
             crate::files::file_io::Checked::in_a_test(&moves[0].0),
             &moves[0].1,
         )
-        .unwrap()
+        .done_in_a_test()
         .in_a_test();
         plan.count_step_done();
         plan.keep_on_disk();
@@ -4617,7 +4635,7 @@ mod tests {
             crate::files::file_io::Checked::in_a_test(&moves[0].0),
             &moves[0].1,
         )
-        .unwrap()
+        .done_in_a_test()
         .in_a_test();
         plan.count_step_done();
         plan.keep_on_disk();
@@ -4658,7 +4676,7 @@ mod tests {
             crate::files::file_io::Checked::in_a_test(&moves[0].0),
             &moves[0].1,
         )
-        .unwrap()
+        .done_in_a_test()
         .in_a_test();
         plan.count_step_done();
         plan.keep_on_disk();
@@ -4719,7 +4737,7 @@ mod tests {
                 crate::files::file_io::Checked::in_a_test(&moves[k].0),
                 &moves[k].1,
             )
-            .unwrap()
+            .done_in_a_test()
             .in_a_test();
             plan.count_step_done();
         }
@@ -4787,7 +4805,7 @@ mod tests {
             crate::files::file_io::Checked::in_a_test(&moves[0].0),
             &moves[0].1,
         )
-        .unwrap()
+        .done_in_a_test()
         .in_a_test();
         plan.count_step_done();
         plan.keep_on_disk();
@@ -4818,7 +4836,7 @@ mod tests {
         let mut plan = super::start_journal(&plans, &moves).unwrap();
         for (a, b) in &moves {
             super::rename_step(crate::files::file_io::Checked::in_a_test(a), b)
-                .unwrap()
+                .done_in_a_test()
                 .in_a_test();
             plan.count_step_done();
         }
@@ -4850,7 +4868,7 @@ mod tests {
             crate::files::file_io::Checked::in_a_test(&moves[0].0),
             &moves[0].1,
         )
-        .unwrap()
+        .done_in_a_test()
         .in_a_test();
         plan.count_step_done();
         plan.keep_on_disk();
@@ -4887,7 +4905,7 @@ mod tests {
         let mut plan = super::start_journal(&plans, &moves).unwrap();
         for (a, b) in &moves {
             super::rename_step(crate::files::file_io::Checked::in_a_test(a), b)
-                .unwrap()
+                .done_in_a_test()
                 .in_a_test();
             plan.count_step_done();
         }
@@ -5019,26 +5037,35 @@ mod tests {
         ];
         let mut plan = super::start_journal(&p("plans"), &swap).unwrap();
         let other = Checked::in_a_test(&swap[1].0);
-        assert!(plan.rename_step(0, StepProof::Photo(other)).is_err());
-        assert!(plan.rename_step(0, StepProof::HiddenName).is_err());
+        assert!(
+            plan.rename_step(0, StepProof::Photo(other))
+                .has_failed_in_a_test()
+        );
+        assert!(
+            plan.rename_step(0, StepProof::HiddenName)
+                .has_failed_in_a_test()
+        );
         assert!(p("a").exists() && !p(".t0").exists());
         // Risk: a file planted at a hidden name before the plan's own step gave it is renamed as
         // the plan's file.
         std::fs::write(p(".t0"), "planted").unwrap();
         std::fs::rename(p("b"), p("b.kept")).unwrap();
-        assert!(plan.rename_step(2, StepProof::HiddenName).is_err());
+        assert!(
+            plan.rename_step(2, StepProof::HiddenName)
+                .has_failed_in_a_test()
+        );
         assert!(!p("b").exists());
         std::fs::rename(p("b.kept"), p("b")).unwrap();
         std::fs::remove_file(p(".t0")).unwrap();
         for (k, (from, _)) in swap[..2].iter().enumerate() {
             let own = Checked::in_a_test(from);
             plan.rename_step(k, StepProof::Photo(own))
-                .unwrap()
+                .done_in_a_test()
                 .in_a_test();
         }
         for k in 2..4 {
             plan.rename_step(k, StepProof::HiddenName)
-                .unwrap()
+                .done_in_a_test()
                 .in_a_test();
         }
         assert_eq!(std::fs::read_to_string(p("a")).unwrap(), "b");
@@ -5098,7 +5125,7 @@ mod tests {
             &p("b.jpg"),
         );
         drop(share);
-        assert!(step.is_err() && p("a.jpg").exists());
+        assert!(step.has_failed_in_a_test() && p("a.jpg").exists());
         let plan = super::JobLogPath::in_a_test(&plans.join("cut"));
         let cut = super::start_journal(&plans, &moves).unwrap();
         std::fs::copy(cut.path(), &plan).unwrap();
