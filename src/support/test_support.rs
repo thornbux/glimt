@@ -308,6 +308,13 @@ impl SimulatedShare {
         self.add(Names::Everywhere, None, Answer::FoldsCase);
     }
 
+    /// Makes a look at the name `name`, or its opening, find the entry spelt another way in its
+    /// folder, while the probe of renames still finds case kept everywhere else, as an ext4
+    /// folder marked +F on a mount that keeps case.
+    pub(crate) fn folds_case_of(&self, name: &std::path::Path) {
+        self.add(Names::these(&[name]), None, Answer::FoldsCase);
+    }
+
     /// Makes a look at the name `name` find an entry (the share's folder) while its folder lists
     /// none of that spelling, as a FUSE mount that ignores case does for a spelling the kernel
     /// looked up a moment before the entry was renamed away (rclone with

@@ -2496,28 +2496,22 @@ fn link(from: &Path, to: &Path) -> std::io::Result<()> {
 /// (`save::are_one_file_by_opening`). Returns `None` when they are not one file or either
 /// cannot be opened. A name is removed as a second name of a file only after this, never after
 /// a look, which a share may answer from its cache.
-/// Two names in one folder that fold together are one entry on a file system that ignores case
-/// (or where the probe could not tell), never a second name of it, whatever links the file has
-/// elsewhere: removing one there removes the file from its folder.
+/// Two names in one folder that fold together are one entry on a file system that ignores case,
+/// never a second name of it, whatever links the file has elsewhere: removing one there removes
+/// the file from its folder. They are two names only when the folder's listing holds both
+/// spellings. The listing is read only for such a pair, never for names that do not fold
+/// together. The probe of the mount cannot tell it, as ext4 and f2fs fold case only in the
+/// folders marked so (chattr +F), and a probe elsewhere on the mount finds it keeping case
+/// (#380).
 pub(crate) fn same_file_by_opening<'a>(kept: &Path, second: &'a Path) -> Option<SameFile<'a>> {
-    if crate::images::save::names_fold_together(kept, second) && !keeps_case(kept) {
-        return None;
+    if crate::images::save::names_fold_together(kept, second) {
+        let listed = kept.parent().and_then(names_in_folder);
+        let is_listed = |path| Spelt::among(listed.as_ref(), path) == Spelt::Exactly;
+        if !is_listed(kept) || !is_listed(second) {
+            return None;
+        }
     }
     crate::images::save::are_one_file_by_opening(kept, second).then_some(SameFile { second })
-}
-
-/// Returns whether the probe found that the file system of `path` keeps case
-/// (`rename_facts`). A file system whose probe failed, or a path that cannot be looked at,
-/// counts as one that folds it.
-fn keeps_case(path: &Path) -> bool {
-    probed_case(path) == Some(Case::Kept)
-}
-
-/// Returns what the probe found of case on the file system of the name `path`, or `None` when
-/// the name cannot be looked at or the probe failed.
-fn probed_case(path: &Path) -> Option<Case> {
-    let meta = look(path, false).ok()?;
-    rename_facts(path, MountKey::of(path, &meta)).map(|facts| facts.case)
 }
 
 /// Returns the names in the folder `dir`, or `None` when it or an entry of it cannot be read.
@@ -6676,6 +6670,32 @@ mod tests {
         }
     }
 
+    /// Two spellings of one name in a folder that folds case on a mount that the probe found
+    /// keeping it, as an ext4 folder marked +F, are no second name of the file, and two that
+    /// the listing holds both of are. Risk: the probe's "keeps case" made one entry its own
+    /// second name, and its removal took the file out of its folder.
+    #[test]
+    fn two_spellings_are_two_names_only_when_the_listing_holds_both() {
+        let dir = std::env::temp_dir().join(format!("glimt-test-casefold-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let folded = dir.join("folded");
+        std::fs::create_dir_all(&folded).unwrap();
+        let (kept, second) = (folded.join("a.jpg"), folded.join("A.jpg"));
+        std::fs::write(&kept, "a").unwrap();
+        // Another name elsewhere, so that the file has two links.
+        std::fs::hard_link(&kept, dir.join("other.jpg")).unwrap();
+        let share = crate::support::test_support::SimulatedShare::over(&dir);
+        share.folds_case_of(&second);
+        let same = super::same_file_by_opening(&kept, &second).is_some();
+        share.take_rules_not_reached();
+        drop(share);
+        assert!(!same, "one entry was taken for a second name of its file");
+        // Two spellings that a folder keeping case lists both of are two names of one file.
+        std::fs::hard_link(&kept, &second).unwrap();
+        assert!(super::same_file_by_opening(&kept, &second).is_some());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
     /// The probe finds what a local disk can do, and leaves none of its names. A name an
     /// earlier probe left more than a minute ago goes; this Glimt's own, a young one, a folder
     /// with what is in it, also an old one, and a name of another pattern stay.
@@ -6827,9 +6847,9 @@ mod tests {
     /// On a disk that ignores case, a.jpg renamed to A.jpg in one rename, by rename_never_over
     /// or by Rename Many's step, is refused as a name taken and loses nothing, also when the
     /// photo has another link elsewhere (a hard-link backup); Rename goes through a hidden name
-    /// instead. Here a link at A.jpg stands for the name a.jpg in capitals, which this disk does
-    /// not fold. Risk: before, both found "a second name" and unlinked the photo's only name in
-    /// its folder.
+    /// instead. The simulated share's look and opening find a.jpg at A.jpg, and its folder lists
+    /// a.jpg alone. Risk: before, both found "a second name" and unlinked the photo's only name
+    /// in its folder.
     #[test]
     fn a_case_change_in_one_rename_is_refused_and_loses_nothing() {
         let dir = std::env::temp_dir().join(format!("glimt-test-folds-2-{}", std::process::id()));
@@ -6838,10 +6858,11 @@ mod tests {
         let (a, capitals) = (dir.join("a.jpg"), dir.join("A.jpg"));
         std::fs::write(&a, "a").unwrap();
         std::fs::hard_link(&a, dir.join("backup/a.jpg")).unwrap();
-        std::fs::hard_link(&a, &capitals).unwrap();
         let share = crate::support::test_support::SimulatedShare::over(&dir);
         share.cannot_rename_in_one_step();
         share.folds_case();
+        // The link onto A.jpg finds the name taken, by a.jpg itself.
+        share.link_fails(&a, libc::EEXIST);
         let renamed = super::rename_never_over(super::Checked::in_a_test(&a), &capitals);
         let step = crate::files::journal::rename_step(super::Checked::in_a_test(&a), &capitals);
         drop(share);

@@ -1253,6 +1253,9 @@ pub(crate) fn are_one_file_by_opening(a: &Path, b: &Path) -> bool {
 /// opened.
 fn opened(p: &Path) -> Option<(Named, u64)> {
     use std::os::unix::fs::MetadataExt;
+    // In a test, the name opens where the simulated share's look finds it.
+    #[cfg(test)]
+    let p = &crate::support::test_support::simulated_share_spelling(p);
     let (_file, m) = crate::images::decode::open_regular_with_metadata(p).ok()?;
     let at = (m.len(), m.mtime(), m.mtime_nsec());
     Some(((disk_identity_from_metadata(p, &m), at), m.nlink()))
