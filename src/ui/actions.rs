@@ -795,7 +795,7 @@ impl Action {
             PaneUp => "Pane Above",
             PaneDown => "Pane Below",
             Animate => "Play Animations",
-            Subfolders => "Include Subfolders",
+            Subfolders => "Include Subfolders This Session",
             HiddenFiles => "Show Hidden Files",
             NewCollection => "New Collection…",
             OpenCollection => "Open Collection…",
@@ -1378,7 +1378,7 @@ impl crate::App {
             }
             Action::Crop => self.start_crop(),
             Action::SaveAs => self.start_save_as(ctx),
-            Action::Subfolders => self.set_subfolders(ctx, !self.config.include_subfolders),
+            Action::Subfolders => self.set_subfolders(ctx, !self.folder.subfolders_this_session()),
             Action::HiddenFiles => self.toggle_hidden_files(ctx),
             // An animation: stopped at the frame before or after the one shown, which A plays on.
             Action::NextPage | Action::PreviousPage if self.is_animated() => {

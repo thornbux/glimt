@@ -347,7 +347,7 @@ impl crate::App {
                 if find_duplicates.searched == 0 {
                     if !self.folder.recursive() {
                         ui.show_weak(tr(
-                            "Include Subfolders in the View menu searches the folders below too.",
+                            "Include Subfolders This Session in the View menu searches the folders below too.",
                         ));
                     }
                     return;

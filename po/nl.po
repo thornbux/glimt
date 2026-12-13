@@ -165,8 +165,8 @@ msgstr "Lightroom-catalogus importeren …"
 
 #: src/ui/actions.rs
 #, fuzzy
-msgid "Include Subfolders"
-msgstr "Submappen meenemen"
+msgid "Include Subfolders This Session"
+msgstr "Submappen meenemen in deze sessie"
 
 #: src/ui/actions.rs
 #, fuzzy
@@ -650,8 +650,8 @@ msgstr "Groep {n} ({files})"
 
 #: src/features/duplicates.rs
 #, fuzzy
-msgid "Include Subfolders in the View menu searches the folders below too."
-msgstr "Submappen meenemen in het menu Beeld doorzoekt ook de mappen eronder."
+msgid "Include Subfolders This Session in the View menu searches the folders below too."
+msgstr "Submappen meenemen in deze sessie in het menu Beeld doorzoekt ook de mappen eronder."
 
 #: src/features/duplicates.rs
 #, fuzzy
@@ -1878,8 +1878,8 @@ msgstr "De afbeeldingen in submappen meenemen"
 
 #: src/ui/preferences.rs
 #, fuzzy
-msgid "Include the images in subfolders in the file list"
-msgstr "De afbeeldingen in submappen meenemen in de bestandslijst"
+msgid "Include subfolders when Glimt starts"
+msgstr "Submappen meenemen wanneer Glimt start"
 
 #: src/ui/preferences.rs
 #, fuzzy

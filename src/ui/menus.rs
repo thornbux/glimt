@@ -749,7 +749,8 @@ impl crate::App {
         menu_toggle(ui, chosen, c.toolbar, Action::Toolbar);
         menu_toggle(ui, chosen, c.path_bar, Action::PathBar);
         menu_toggle(ui, chosen, c.folder_tree, Action::FolderTree);
-        menu_toggle(ui, chosen, c.include_subfolders, Action::Subfolders);
+        let subfolders = self.folder.subfolders_this_session();
+        menu_toggle(ui, chosen, subfolders, Action::Subfolders);
         menu_toggle(ui, chosen, c.show_hidden, Action::HiddenFiles);
         menu_toggle(ui, chosen, c.thumbnails, Action::Thumbnails);
         menu_toggle(ui, chosen, c.icon_grid, Action::IconGrid);

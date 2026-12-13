@@ -165,8 +165,8 @@ msgstr "Importera Lightroom-katalog …"
 
 #: src/ui/actions.rs
 #, fuzzy
-msgid "Include Subfolders"
-msgstr "Inkludera undermappar"
+msgid "Include Subfolders This Session"
+msgstr "Inkludera undermappar denna session"
 
 #: src/ui/actions.rs
 #, fuzzy
@@ -650,8 +650,8 @@ msgstr "Grupp {n} ({files})"
 
 #: src/features/duplicates.rs
 #, fuzzy
-msgid "Include Subfolders in the View menu searches the folders below too."
-msgstr "Inkludera undermappar i Visa-menyn söker även i mapparna under."
+msgid "Include Subfolders This Session in the View menu searches the folders below too."
+msgstr "Inkludera undermappar denna session i Visa-menyn söker även i mapparna under."
 
 #: src/features/duplicates.rs
 #, fuzzy
@@ -1878,8 +1878,8 @@ msgstr "Inkludera bilderna i undermappar"
 
 #: src/ui/preferences.rs
 #, fuzzy
-msgid "Include the images in subfolders in the file list"
-msgstr "Inkludera bilderna i undermappar i fillistan"
+msgid "Include subfolders when Glimt starts"
+msgstr "Inkludera undermappar när Glimt startar"
 
 #: src/ui/preferences.rs
 #, fuzzy

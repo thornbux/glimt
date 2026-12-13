@@ -48,7 +48,8 @@ pub const COMMANDS: &[(&str, &str)] = &[
     ),
     (
         "subfolders on|off",
-        "Include the images of the subfolders in the list, or not (View → Include Subfolders)",
+        "Include the images of the subfolders in the list for this session, or not (View → Include \
+         Subfolders This Session)",
     ),
     (
         "open PATH",

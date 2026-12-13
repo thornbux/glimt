@@ -165,8 +165,8 @@ msgstr "Importovat katalog Lightroomu…"
 
 #: src/ui/actions.rs
 #, fuzzy
-msgid "Include Subfolders"
-msgstr "Včetně podsložek"
+msgid "Include Subfolders This Session"
+msgstr "Včetně podsložek v této relaci"
 
 #: src/ui/actions.rs
 #, fuzzy
@@ -765,8 +765,8 @@ msgstr "Skupina {n} ({files})"
 
 #: src/features/duplicates.rs
 #, fuzzy
-msgid "Include Subfolders in the View menu searches the folders below too."
-msgstr "Volba Včetně podsložek v nabídce Zobrazit prohledá i složky pod touto."
+msgid "Include Subfolders This Session in the View menu searches the folders below too."
+msgstr "Volba Včetně podsložek v této relaci v nabídce Zobrazit prohledá i složky pod touto."
 
 #: src/features/duplicates.rs
 #, fuzzy
@@ -2068,8 +2068,8 @@ msgstr "Zahrnout obrázky v podsložkách"
 
 #: src/ui/preferences.rs
 #, fuzzy
-msgid "Include the images in subfolders in the file list"
-msgstr "Zahrnout obrázky v podsložkách do seznamu souborů"
+msgid "Include subfolders when Glimt starts"
+msgstr "Zahrnout podsložky při spuštění Glimtu"
 
 #: src/ui/preferences.rs
 #, fuzzy

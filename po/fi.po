@@ -165,8 +165,8 @@ msgstr "Tuo Lightroom-luettelo…"
 
 #: src/ui/actions.rs
 #, fuzzy
-msgid "Include Subfolders"
-msgstr "Sisällytä alikansiot"
+msgid "Include Subfolders This Session"
+msgstr "Sisällytä alikansiot tässä istunnossa"
 
 #: src/ui/actions.rs
 #, fuzzy
@@ -650,8 +650,8 @@ msgstr "Ryhmä {n} ({files})"
 
 #: src/features/duplicates.rs
 #, fuzzy
-msgid "Include Subfolders in the View menu searches the folders below too."
-msgstr "Näytä-valikon Sisällytä alikansiot hakee myös alla olevista kansioista."
+msgid "Include Subfolders This Session in the View menu searches the folders below too."
+msgstr "Näytä-valikon Sisällytä alikansiot tässä istunnossa hakee myös alla olevista kansioista."
 
 #: src/features/duplicates.rs
 #, fuzzy
@@ -1878,8 +1878,8 @@ msgstr "Sisällytä alikansioiden kuvat"
 
 #: src/ui/preferences.rs
 #, fuzzy
-msgid "Include the images in subfolders in the file list"
-msgstr "Sisällytä alikansioiden kuvat tiedostoluetteloon"
+msgid "Include subfolders when Glimt starts"
+msgstr "Sisällytä alikansiot, kun Glimt käynnistyy"
 
 #: src/ui/preferences.rs
 #, fuzzy

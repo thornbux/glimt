@@ -767,12 +767,18 @@ impl crate::App {
         self.panel.scroll_to_shown = true;
     }
 
-    /// List the images of all subfolders too, or only the folder's own.
+    /// List the images of all subfolders too, or only the folder's own, for this session: the
+    /// setting is left as it is.
     pub(crate) fn set_subfolders(&mut self, ctx: &egui::Context, on: bool) {
-        self.config.include_subfolders = on;
-        self.config.save();
         self.folder.include_subfolders(on);
         self.start_listing(ctx);
+    }
+
+    /// Include subfolders when Glimt starts, and in this session from now on.
+    pub(crate) fn set_subfolders_at_start(&mut self, ctx: &egui::Context, on: bool) {
+        self.config.include_subfolders = on;
+        self.config.save();
+        self.set_subfolders(ctx, on);
     }
 
     pub(crate) fn receive_thumbs(&mut self, ctx: &egui::Context) {
@@ -2593,6 +2599,62 @@ fn fade_scrolled_edges<R>(ui: &egui::Ui, scrolled: &egui::scroll_area::ScrollAre
 #[cfg(test)]
 mod tests {
     use super::Panel;
+
+    /// A folder `a.png` with a subfolder `sub/b.png`, made for the test `name`.
+    fn small_tree(name: &str) -> std::path::PathBuf {
+        let pid = std::process::id();
+        let d = std::env::temp_dir().join(format!("glimt-test-subfolders-{name}-{pid}"));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(d.join("sub")).unwrap();
+        for file in ["a.png", "sub/b.png"] {
+            image::RgbImage::new(2, 2).save(d.join(file)).unwrap();
+        }
+        d
+    }
+
+    /// Whether the list holds the tree's two images, read whole.
+    fn lists_both(app: &crate::App) -> bool {
+        !app.folder.is_listing() && app.list.files().len() == 2
+    }
+
+    /// View → Include Subfolders This Session and `--remote subfolders` list the subfolders'
+    /// images and leave the setting as it is.
+    /// Risk: a choice for one run is saved, and every later start lists a whole tree.
+    #[test]
+    fn the_menu_includes_subfolders_for_this_session_only() {
+        use crate::support::test_support::{app_on, run_background_until};
+        let d = small_tree("session");
+        let (mut app, ctx) = app_on(&d);
+        assert!(!app.folder.subfolders_this_session());
+        app.run(&ctx, crate::ui::actions::Action::Subfolders);
+        assert!(run_background_until(&mut app, &ctx, lists_both));
+        assert!(app.folder.subfolders_this_session() && !app.config.include_subfolders);
+        app.remote_command(&ctx, "subfolders off").unwrap();
+        app.remote_command(&ctx, "subfolders on").unwrap();
+        assert!(app.folder.subfolders_this_session() && !app.config.include_subfolders);
+        std::fs::remove_dir_all(d).unwrap();
+    }
+
+    /// Include subfolders when Glimt starts, in Preferences, sets the setting and this
+    /// session's state, and a window started with the setting on lists the subfolders.
+    /// Risk: the setting changes but the list does not follow it until the next start.
+    #[test]
+    fn preferences_include_subfolders_now_and_at_each_start() {
+        use crate::support::test_support::{app_on, app_starting_on, run_background_until};
+        let d = small_tree("at-start");
+        let (mut app, ctx) = app_on(&d);
+        app.set_subfolders_at_start(&ctx, true);
+        assert!(app.config.include_subfolders && app.folder.subfolders_this_session());
+        assert!(run_background_until(&mut app, &ctx, lists_both));
+        let config = crate::files::config::Config {
+            include_subfolders: true,
+            ..crate::support::test_support::test_config()
+        };
+        let (mut app, ctx) = app_starting_on(&d, config);
+        assert!(app.folder.subfolders_this_session());
+        assert!(run_background_until(&mut app, &ctx, lists_both));
+        std::fs::remove_dir_all(d).unwrap();
+    }
 
     /// The activity line pulses within its bounds, once each pulse, and is not drawn when the
     /// desktop asks for less motion.

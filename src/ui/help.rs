@@ -586,7 +586,7 @@ pub(crate) const MANUAL: &[(&str, &str)] = &[
          - size\n\
          - dimensions\n\
          - how alike they look (95, 90 or 85%, from the thumbnails).\n\n\
-         Turn on Include Subfolders first to search a whole tree.\n\n\
+         Turn on View → Include Subfolders This Session first to search a whole tree.\n\n\
          Each file is compared once. Two names of one file, by a hard link or a path through a \
          link or a bind mount, are no duplicates of each other: trashing one would free no space, \
          or lose the only copy.\n\n\
@@ -651,10 +651,11 @@ pub(crate) const MANUAL: &[(&str, &str)] = &[
          - `G` shows the files as a grid of thumbnails in the image area: the arrow keys move in \
          it, `Enter` or a double-click shows the image there, and `Esc` or `G` goes back to the grid\n\
          - `Ctrl+T` shows the folders as a tree\n\
-         - View → Include Subfolders lists the images of every folder below (File → Open Folder \
-         Recursive… opens a folder with it on). A link to a folder is followed only when it \
-         leads to a folder inside the one opened, so a downloaded folder cannot bring in your \
-         other folders. Refresh the folder when files change then watches the subfolders too\n\
+         - View → Include Subfolders This Session lists the images of every folder below until \
+         Glimt quits (File → Open Folder Recursive… opens a folder with it on); Preferences → \
+         Include subfolders when Glimt starts turns it on at each start. A link to a folder is \
+         followed only when it leads to a folder inside the one opened, so a downloaded folder \
+         cannot bring in your other folders. Refresh the folder when files change then watches the subfolders too\n\
          - View → Show Hidden Files lists files and folders whose names start with a dot\n\
          - `K` shows a histogram (RGB, brightness, off) and `J` makes it logarithmic\n\
          - `A` stops and starts animations\n\
@@ -949,7 +950,7 @@ const DIFFERENCES: &[(&str, &str, &str)] = &[
         "",
     ),
     (
-        "Include Subfolders",
+        "Include Subfolders This Session",
         "Follows a link to a folder only when it leads inside the folder opened, and reads each \
          folder once",
         "Follows every link to a folder",

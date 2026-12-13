@@ -165,8 +165,8 @@ msgstr "Importer un catalogue Lightroom…"
 
 #: src/ui/actions.rs
 #, fuzzy
-msgid "Include Subfolders"
-msgstr "Inclure les sous-dossiers"
+msgid "Include Subfolders This Session"
+msgstr "Inclure les sous-dossiers pour cette session"
 
 #: src/ui/actions.rs
 #, fuzzy
@@ -650,8 +650,8 @@ msgstr "Groupe {n} ({files})"
 
 #: src/features/duplicates.rs
 #, fuzzy
-msgid "Include Subfolders in the View menu searches the folders below too."
-msgstr "Inclure les sous-dossiers, dans le menu Affichage, cherche aussi dans les dossiers en dessous."
+msgid "Include Subfolders This Session in the View menu searches the folders below too."
+msgstr "Inclure les sous-dossiers pour cette session, dans le menu Affichage, cherche aussi dans les dossiers en dessous."
 
 #: src/features/duplicates.rs
 #, fuzzy
@@ -1878,8 +1878,8 @@ msgstr "Inclure les images des sous-dossiers"
 
 #: src/ui/preferences.rs
 #, fuzzy
-msgid "Include the images in subfolders in the file list"
-msgstr "Inclure les images des sous-dossiers dans la liste des fichiers"
+msgid "Include subfolders when Glimt starts"
+msgstr "Inclure les sous-dossiers au démarrage de Glimt"
 
 #: src/ui/preferences.rs
 #, fuzzy

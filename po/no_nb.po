@@ -133,8 +133,8 @@ msgid "Import Lightroom Catalog…"
 msgstr "Importer Lightroom-katalog …"
 
 #: src/ui/actions.rs
-msgid "Include Subfolders"
-msgstr "Ta med undermapper"
+msgid "Include Subfolders This Session"
+msgstr "Ta med undermapper denne økten"
 
 #: src/ui/actions.rs
 msgid "Invert Selection"
@@ -613,8 +613,8 @@ msgid "Group {n} ({files})"
 msgstr "Gruppe {n} ({files})"
 
 #: src/features/duplicates.rs
-msgid "Include Subfolders in the View menu searches the folders below too."
-msgstr "Ta med undermapper i Vis-menyen søker også i mappene under."
+msgid "Include Subfolders This Session in the View menu searches the folders below too."
+msgstr "Ta med undermapper denne økten i Vis-menyen søker også i mappene under."
 
 #: src/features/duplicates.rs
 msgid "Move {n} checked to trash…"
@@ -1655,8 +1655,8 @@ msgid "Include the images in subfolders"
 msgstr "Ta med bildene i undermapper"
 
 #: src/ui/preferences.rs
-msgid "Include the images in subfolders in the file list"
-msgstr "Ta med bildene i undermapper i fillisten"
+msgid "Include subfolders when Glimt starts"
+msgstr "Ta med undermapper når Glimt starter"
 
 #: src/ui/preferences.rs
 msgid "Keep the screen saver off in full screen"

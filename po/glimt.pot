@@ -143,7 +143,7 @@ msgid "Import Lightroom Catalog…"
 msgstr ""
 
 #: src/ui/actions.rs
-msgid "Include Subfolders"
+msgid "Include Subfolders This Session"
 msgstr ""
 
 #: src/ui/actions.rs
@@ -623,7 +623,7 @@ msgid "Group {n} ({files})"
 msgstr ""
 
 #: src/features/duplicates.rs
-msgid "Include Subfolders in the View menu searches the folders below too."
+msgid "Include Subfolders This Session in the View menu searches the folders below too."
 msgstr ""
 
 #: src/features/duplicates.rs
@@ -1665,7 +1665,7 @@ msgid "Include the images in subfolders"
 msgstr ""
 
 #: src/ui/preferences.rs
-msgid "Include the images in subfolders in the file list"
+msgid "Include subfolders when Glimt starts"
 msgstr ""
 
 #: src/ui/preferences.rs

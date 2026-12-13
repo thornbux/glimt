@@ -165,8 +165,8 @@ msgstr "Importar catálogo de Lightroom…"
 
 #: src/ui/actions.rs
 #, fuzzy
-msgid "Include Subfolders"
-msgstr "Incluir subcarpetas"
+msgid "Include Subfolders This Session"
+msgstr "Incluir subcarpetas en esta sesión"
 
 #: src/ui/actions.rs
 #, fuzzy
@@ -650,8 +650,8 @@ msgstr "Grupo {n} ({files})"
 
 #: src/features/duplicates.rs
 #, fuzzy
-msgid "Include Subfolders in the View menu searches the folders below too."
-msgstr "Incluir subcarpetas, en el menú Ver, busca también en las carpetas de debajo."
+msgid "Include Subfolders This Session in the View menu searches the folders below too."
+msgstr "Incluir subcarpetas en esta sesión, en el menú Ver, busca también en las carpetas de debajo."
 
 #: src/features/duplicates.rs
 #, fuzzy
@@ -1878,8 +1878,8 @@ msgstr "Incluir las imágenes de las subcarpetas"
 
 #: src/ui/preferences.rs
 #, fuzzy
-msgid "Include the images in subfolders in the file list"
-msgstr "Incluir las imágenes de las subcarpetas en la lista de archivos"
+msgid "Include subfolders when Glimt starts"
+msgstr "Incluir subcarpetas al iniciar Glimt"
 
 #: src/ui/preferences.rs
 #, fuzzy

@@ -95,7 +95,7 @@ const FILE_LIST: &[&str] = &[
     "Copies of the pictures in your home folder: those of an encrypted volume or a stick stay readable there",
     "Fuzzy, best matches first (like fzf)",
     "In ~/.cache/thumbnails; kept for disks that are not plugged in",
-    "Include the images in subfolders in the file list",
+    "Include subfolders when Glimt starts",
     "Kept in ~/.cache/glimt/lists: a folder opened again shows its list from the last time at once while it is read again, and actions on its files wait until it is read",
     "Large",
     "Medium",
@@ -579,14 +579,8 @@ impl crate::App {
         let tree = tr("Show folders as a tree (Ctrl+T)");
         self.toggle_box(ui, self.config.folder_tree, Action::FolderTree, tree);
         let mut sub = self.config.include_subfolders;
-        if checkbox(
-            ui,
-            &mut sub,
-            tr("Include the images in subfolders in the file list"),
-        )
-        .changed()
-        {
-            self.set_subfolders(ctx, sub);
+        if checkbox(ui, &mut sub, tr("Include subfolders when Glimt starts")).changed() {
+            self.set_subfolders_at_start(ctx, sub);
         }
         // The settings above save themselves through their setters, so only the marks' are
         // left to the caller. A `cfg!` keeps `changed` changed in a build without marks.

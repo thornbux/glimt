@@ -75,6 +75,9 @@ pub(crate) struct Folder {
     opened_type: Types,
     /// The list holds the images of the subfolders too (slideshow with subfolders).
     recursive: bool,
+    /// View → Include Subfolders This Session: whether a folder opened lists its subfolders'
+    /// images too. It starts as the setting says and is not saved.
+    subfolders_this_session: bool,
     /// The open collection's file. The list is then its images, with `dir` "/" and the paths
     /// without their leading "/" as names, so `path()` works unchanged.
     collection: Option<PathBuf>,
@@ -214,6 +217,7 @@ impl Folder {
             path_text: String::new(),
             opened_type: Types::NONE,
             recursive: false,
+            subfolders_this_session: false,
             collection: None,
             sort_collection: false,
             folders: Vec::new(),
@@ -348,9 +352,15 @@ impl Folder {
         self.recursive = on;
     }
 
-    /// Turns View → Subfolders on or off. The next listing shows a tree's images as they are
-    /// found, when it is on.
+    /// Whether a folder opened in this run lists its subfolders' images too.
+    pub(crate) fn subfolders_this_session(&self) -> bool {
+        self.subfolders_this_session
+    }
+
+    /// Turns View → Include Subfolders This Session on or off. The next listing shows a tree's
+    /// images as they are found, when it is on.
     pub(crate) fn include_subfolders(&mut self, on: bool) {
+        self.subfolders_this_session = on;
         self.recursive = on;
         self.lists_tree_in_parts = on;
     }
@@ -1622,7 +1632,7 @@ impl crate::App {
         if dir != self.folder.dir {
             self.list.forget_files();
         }
-        self.folder.recursive = self.config.include_subfolders;
+        self.folder.recursive = self.folder.subfolders_this_session;
         self.folder.dir = dir.clone();
         self.remember_recent(&dir);
         let files = shown.iter().map(|name| (name.clone(), None)).collect();
@@ -1790,7 +1800,7 @@ impl crate::App {
         self.folder.collection = None;
         // As when a folder is opened, the subfolders come with it when the menu says so,
         // whatever was shown.
-        self.folder.recursive = self.config.include_subfolders;
+        self.folder.recursive = self.folder.subfolders_this_session;
         self.forget_old_list(ctx);
         self.folder.dir = PathBuf::from("/");
         self.folder.folders = folders;
@@ -2713,14 +2723,14 @@ impl crate::App {
 
     /// Returns the place of `file` in the list when its folder, `dir` by its real path, is the
     /// folder shown, and the list is that folder's as it is listed now: not a collection or
-    /// several folders, read whole, with subfolders as the setting says. Returns `None`
+    /// several folders, read whole, with subfolders as this session says. Returns `None`
     /// otherwise.
     fn listed_here(&self, dir: &Path, file: &Path) -> Option<usize> {
         let folder = &self.folder;
         let as_listed = folder.collection.is_none()
             && folder.folders.is_empty()
             && !folder.is_listing()
-            && folder.recursive == self.config.include_subfolders;
+            && folder.recursive == folder.subfolders_this_session;
         if !as_listed || dir != folder.dir {
             return None;
         }
@@ -3839,7 +3849,7 @@ mod tests {
             .unwrap();
         let (mut app, ctx) = app_on(&dir);
         let dir = crate::model::listing::real_dir(&dir);
-        app.config.include_subfolders = true;
+        app.folder.subfolders_this_session = true;
         crate::support::test_support::open_now(&mut app, &ctx, dir.clone());
         assert!(run_background_until(&mut app, &ctx, |a| !a
             .folder
@@ -3931,7 +3941,7 @@ mod tests {
         larger.save(dir.join("sub/b.png")).unwrap();
         let (mut app, ctx) = app_on(&dir);
         let dir = crate::model::listing::real_dir(&dir);
-        app.config.include_subfolders = true;
+        app.folder.subfolders_this_session = true;
         crate::support::test_support::open_now(&mut app, &ctx, dir.clone());
         assert!(run_background_until(&mut app, &ctx, |a| !a
             .folder
@@ -5064,7 +5074,7 @@ mod tests {
         let at = real.strip_prefix("/").unwrap().to_path_buf();
         for subfolders in [false, true] {
             let (mut app, ctx) = app_on(&dir);
-            app.config.include_subfolders = subfolders;
+            app.folder.subfolders_this_session = subfolders;
             app.open_folders(&ctx, vec![real.join("b"), real.join("a")]);
             app.receive_looked_up(&ctx, std::time::Duration::from_secs(5));
             assert!(run_background_until(&mut app, &ctx, |a| !a
@@ -5618,7 +5628,7 @@ mod tests {
         let dir = crate::model::listing::real_dir(&dir);
         test_mount(&dir, Some("cifs"));
         let (mut app, ctx) = app_on(&dir);
-        app.config.include_subfolders = true;
+        app.folder.subfolders_this_session = true;
         crate::support::test_support::open_now(&mut app, &ctx, dir.clone());
         assert!(run_background_until(&mut app, &ctx, |a| !a
             .folder
@@ -5679,7 +5689,7 @@ mod tests {
         let dir = crate::model::listing::real_dir(&dir);
         test_mount(&dir.join("nas"), Some("cifs"));
         let (mut app, ctx) = app_on(&dir);
-        app.config.include_subfolders = true;
+        app.folder.subfolders_this_session = true;
         crate::support::test_support::open_now(&mut app, &ctx, dir.clone());
         assert!(run_background_until(&mut app, &ctx, |a| !a
             .folder
@@ -6567,7 +6577,7 @@ mod tests {
         if !app.folder.is_listing() {
             app.start_listing(ctx);
         }
-        app.config.include_subfolders = !slideshow_first;
+        app.folder.subfolders_this_session = !slideshow_first;
         let path = app.folder.dir().join(name);
         crate::support::test_support::open_now(app, ctx, path);
         assert_eq!(
@@ -6576,7 +6586,7 @@ mod tests {
             "the image alone: {at}"
         );
         app.start_slideshow(ctx);
-        app.config.include_subfolders = true;
+        app.folder.subfolders_this_session = true;
         assert!(app.folder.reads_tree_in_parts(), "its tree in parts: {at}");
     }
 
@@ -6597,7 +6607,7 @@ mod tests {
         // As in `several_folders_with_slideshow`, the slideshow does not end before the stop.
         let delay = std::mem::replace(&mut app.config.slideshow_delay, 3600);
         let repeat = std::mem::replace(&mut app.config.slideshow_repeat, true);
-        let include_subfolders = std::mem::replace(&mut app.config.include_subfolders, false);
+        let include_subfolders = std::mem::replace(&mut app.folder.subfolders_this_session, false);
         let both: Vec<PathBuf> = subfolders[..2].iter().map(|s| dir.join(s)).collect();
         app.slideshow = crate::viewer::slideshow::Slideshow::new(true);
         app.open_folders(ctx, both.clone());
@@ -6629,7 +6639,7 @@ mod tests {
         app.stop_slideshow(ctx);
         app.config.slideshow_delay = delay;
         app.config.slideshow_repeat = repeat;
-        app.config.include_subfolders = include_subfolders;
+        app.folder.subfolders_this_session = include_subfolders;
         crate::support::test_support::open_now(app, ctx, dir.to_path_buf());
     }
 
@@ -6677,7 +6687,7 @@ mod tests {
         app.config.sort_ascending = true;
         app.config.sort_case_sensitive = true;
         // View → Subfolders is on, so that a stop keeps the tree that the test's walk reads.
-        app.config.include_subfolders = true;
+        app.folder.subfolders_this_session = true;
         app.config.slideshow_subfolders = true;
         app.config.slideshow_random = random;
         app.config.slideshow_repeat = repeat;

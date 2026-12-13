@@ -300,6 +300,8 @@ impl App {
             update_check: Default::default(),
             config,
         };
+        // Include Subfolders This Session starts as the setting says.
+        app.folder.include_subfolders(app.config.include_subfolders);
         app.open_at_start(ctx, path, &start.more_paths, opens_last_folder);
         // Small folders are listed before the first frame. A large one holds startup back for
         // at most 50 ms.

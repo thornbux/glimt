@@ -165,8 +165,8 @@ msgstr "Flytja inn Lightroom-skrá…"
 
 #: src/ui/actions.rs
 #, fuzzy
-msgid "Include Subfolders"
-msgstr "Taka með undirmöppur"
+msgid "Include Subfolders This Session"
+msgstr "Taka með undirmöppur í þessari lotu"
 
 #: src/ui/actions.rs
 #, fuzzy
@@ -650,8 +650,8 @@ msgstr "Hópur {n} ({files})"
 
 #: src/features/duplicates.rs
 #, fuzzy
-msgid "Include Subfolders in the View menu searches the folders below too."
-msgstr "Taka með undirmöppur í Skoða-valmyndinni leitar líka í möppunum fyrir neðan."
+msgid "Include Subfolders This Session in the View menu searches the folders below too."
+msgstr "Taka með undirmöppur í þessari lotu í Skoða-valmyndinni leitar líka í möppunum fyrir neðan."
 
 #: src/features/duplicates.rs
 #, fuzzy
@@ -1878,8 +1878,8 @@ msgstr "Taka með myndirnar í undirmöppum"
 
 #: src/ui/preferences.rs
 #, fuzzy
-msgid "Include the images in subfolders in the file list"
-msgstr "Taka með myndirnar í undirmöppum í skráalistanum"
+msgid "Include subfolders when Glimt starts"
+msgstr "Taka með undirmöppur þegar Glimt ræsist"
 
 #: src/ui/preferences.rs
 #, fuzzy

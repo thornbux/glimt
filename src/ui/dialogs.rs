@@ -646,10 +646,9 @@ impl crate::App {
                 (Pick::OpenFile | Pick::OpenFolder | Pick::Collection, Some(path)) => {
                     self.visit(ctx, path)
                 }
-                // As View → Include Subfolders, which turns it off again.
+                // As View → Include Subfolders This Session, which turns it off again.
                 (Pick::Recursive, Some(path)) => {
-                    self.config.include_subfolders = true;
-                    self.config.save();
+                    self.folder.include_subfolders(true);
                     self.visit(ctx, path);
                 }
                 (Pick::Folders, Some(paths)) => {

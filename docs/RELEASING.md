@@ -218,8 +218,8 @@ folder and the EXIF timings. Screenshots of the steps are in
 - **Saving turned:** a PNG, a lossless WebP and a lossy WebP with EXIF orientation 6, turned and
   saved with Auto Rotate on and off: EXIF kept, orientation 1, pixels as the view showed them.
 - **Saves at once:** `a.png` and `a.webp` of 6000×4000 turned one after the other: both whole.
-- **Subfolders:** with Include Subfolders on and auto refresh off, copy and move to the folder
-  and to subfolders; the list must follow.
+- **Subfolders:** with Include Subfolders This Session on and auto refresh off, copy and move to
+  the folder and to subfolders; the list must follow.
 - **A failed delete** in a read-only subfolder: the file is in the list again.
 - **Thumbnails:** with Auto Rotate off, nothing new in `$XDG_CACHE_HOME/thumbnails`.
 - **Rename Many failing halfway:** names that swap and one too long (over 255 bytes); every name

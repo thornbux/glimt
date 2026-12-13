@@ -165,8 +165,8 @@ msgstr "Importar catálogo do Lightroom…"
 
 #: src/ui/actions.rs
 #, fuzzy
-msgid "Include Subfolders"
-msgstr "Incluir subpastas"
+msgid "Include Subfolders This Session"
+msgstr "Incluir subpastas nesta sessão"
 
 #: src/ui/actions.rs
 #, fuzzy
@@ -765,8 +765,8 @@ msgstr "Grupo {n} ({files})"
 
 #: src/features/duplicates.rs
 #, fuzzy
-msgid "Include Subfolders in the View menu searches the folders below too."
-msgstr "Incluir subpastas, no menu Ver, também pesquisa as pastas abaixo."
+msgid "Include Subfolders This Session in the View menu searches the folders below too."
+msgstr "Incluir subpastas nesta sessão, no menu Ver, também pesquisa as pastas abaixo."
 
 #: src/features/duplicates.rs
 #, fuzzy
@@ -2068,8 +2068,8 @@ msgstr "Incluir as imagens das subpastas"
 
 #: src/ui/preferences.rs
 #, fuzzy
-msgid "Include the images in subfolders in the file list"
-msgstr "Incluir as imagens das subpastas na lista de arquivos"
+msgid "Include subfolders when Glimt starts"
+msgstr "Incluir subpastas ao iniciar o Glimt"
 
 #: src/ui/preferences.rs
 #, fuzzy

@@ -1044,10 +1044,44 @@ for v in new old; do
     key ctrl+a
     own=$(remote selection 2>/dev/null | tr '\0' '\n' | grep -c .)
     quit
+    # --remote subfolders is for this session only, so the setting is still on at the next start.
+    start $d
+    until_at_rest
+    key ctrl+a
+    again=$(remote selection 2>/dev/null | tr '\0' '\n' | grep -c .)
+    quit
     if [ $v = new ]; then
         expect "on at the start: all five" "$listed" 5
         expect "off by --remote: the folder's own two" "$own" 2
-    else note "old: $listed, then $own"; fi
+        expect "on again at the next start: all five" "$again" 5
+    else note "old: $listed, then $own, then $again at the next start"; fi
+done
+
+section "Include Subfolders This Session: on for this run, not kept at the next start"
+for v in new old; do
+    as_version $v
+    d=/tmp/subfolders-session-$v
+    mkdir -p $d/sub
+    for f in a b; do convert -size 64x64 xc:red $d/$f.jpg; done
+    for f in c d e; do convert -size 64x64 xc:blue $d/sub/$f.jpg; done
+    config
+    start $d
+    until_at_rest
+    remote subfolders on >/dev/null 2>&1; until_at_rest
+    key ctrl+a
+    on=$(remote selection 2>/dev/null | tr '\0' '\n' | grep -c .)
+    quit
+    start $d
+    until_at_rest
+    key ctrl+a
+    next=$(remote selection 2>/dev/null | tr '\0' '\n' | grep -c .)
+    quit
+    saved=$(grep -c '^include_subfolders=true$' $XDG_CONFIG_HOME/glimt/config)
+    if [ $v = new ]; then
+        expect "on by --remote: all five" "$on" 5
+        expect "the next start: the folder's own two" "$next" 2
+        expect "the setting not saved" "$saved" 0
+    else note "old: $on, then $next at the next start, saved $saved"; fi
 done
 
 section "no busy loop: zoomed panes, a random slideshow behind a search or in panes one at a time"
@@ -3893,7 +3927,8 @@ key ctrl+a
 listed=$(remote selection 2>/dev/null | tr '\0' '\n' | sed "s|$d/tree/||" | sort | tr '\n' ' ')
 quit
 expect "the tree's three images" "$listed" "a.png sub/b.png sub/deep/c.png "
-expect "Include Subfolders on in the settings" "$(grep -c '^include_subfolders=true$' $XDG_CONFIG_HOME/glimt/config)" 1
+# It is View → Include Subfolders This Session's choice, so the setting is not saved.
+expect "Include Subfolders not saved in the settings" "$(grep -c '^include_subfolders=true$' $XDG_CONFIG_HOME/glimt/config)" 0
 
 section "New Folder (Ctrl+F): made in the folder shown"
 d=/tmp/new-folder
