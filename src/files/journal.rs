@@ -946,6 +946,12 @@ impl MoveLog {
         }
     }
 
+    /// Keeps the log for the next start, as the job cannot tell where a file and its sidecars
+    /// are: the work of one of them broke (a panic) somewhere among its steps.
+    pub fn keep_for_the_next_start(&mut self) {
+        self.log.keep_for_the_next_start();
+    }
+
     /// Returns the first write of the log that failed, and `None` when every one worked.
     pub fn take_failure(&mut self) -> Option<std::io::Error> {
         self.failure.take()

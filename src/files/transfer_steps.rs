@@ -291,6 +291,8 @@ fn put_photos(
             // copy of a photo never has its name without the copies of its sidecars. A kill
             // just before leaves those beside the name it was to take, with the copy whole
             // under a hidden name (`copy_named_last`).
+            #[cfg(test)]
+            crate::support::threads::panic_in_a_test_at(target);
             let how = (&mut sidecar_names, log.as_deref_mut(), &mut pending);
             match follow_or_go_back((path, target), put, leaving_now, how) {
                 Ok(()) => PhotoOutcome::AtNewName(Vec::new()),
@@ -310,6 +312,11 @@ fn put_photos(
         });
         if let Some(job) = job {
             job.count_done(1);
+        }
+        // A photo whose work broke may have its sidecars apart from it, even when it is found
+        // at its old name, so its log stays for the next start, which brings them together.
+        if let (None, Some(log)) = (&finished, log.as_deref_mut()) {
+            log.keep_for_the_next_start();
         }
         let left = || crate::files::file_io::where_a_step_left_the_file(path, target);
         let outcome = finished.unwrap_or_else(|| PhotoOutcome::Broke(left()));
@@ -759,6 +766,40 @@ mod tests {
         assert_eq!(left.len(), 1);
         assert_eq!(left[0].1, to.join("b.jpg"));
         assert_eq!(std::fs::read_to_string(to.join("b.jpg")).unwrap(), "b.jpg");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// An Undo of a Move in which one photo's work breaks (a panic) after the photo went back,
+    /// before its sidecar followed, keeps its log for the next start.
+    /// Risk: the log goes as for an Undo that went well, and the sidecar stays apart from it.
+    #[test]
+    fn an_undo_whose_photo_broke_after_going_back_keeps_its_log() {
+        use crate::support::threads::{BREAKING_FILES, catch_panic, lock_even_if_poisoned};
+        let dir = contract_folder("undo-broke-log");
+        let (from, to, logs) = (dir.join("from"), dir.join("to"), dir.join("logs"));
+        std::fs::create_dir_all(&from).unwrap();
+        std::fs::create_dir_all(&to).unwrap();
+        std::fs::write(to.join("b.jpg"), "b").unwrap();
+        std::fs::write(to.join("b.jpg.xmp"), "xmp").unwrap();
+        let now = crate::files::file_io::fingerprint(&to.join("b.jpg")).unwrap();
+        let mut log = super::journal::start_move_log(&logs).unwrap();
+        lock_even_if_poisoned(&BREAKING_FILES).push(from.join("b.jpg"));
+        let pairs = vec![(from.join("b.jpg"), to.join("b.jpg"), now)];
+        let undone = catch_panic(|| super::move_back(pairs, Some(&mut log)));
+        lock_even_if_poisoned(&BREAKING_FILES).retain(|p| *p != from.join("b.jpg"));
+        let (back, _, errors) = undone.expect("the panic of one photo ended the Undo");
+        assert_eq!(back.len(), 1, "{errors:?}");
+        assert!(to.join("b.jpg.xmp").exists());
+        log.remove_once_followed();
+        crate::files::file_io::wait_for_queued_writes();
+        crate::files::file_io::wait_for_queued_writes();
+        let found = super::journal::move_jobs_cut_short(&logs);
+        assert_eq!(
+            found.len(),
+            1,
+            "the log of a photo apart from its sidecar went"
+        );
+        drop(found);
         std::fs::remove_dir_all(dir).unwrap();
     }
 
