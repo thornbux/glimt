@@ -5,6 +5,8 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.121.0] - 2026-12-13
+
 ### Changed
 
 - View → Include Subfolders is now Include Subfolders This Session: it turns the subfolders on
@@ -5512,7 +5514,8 @@ The first release. Glimt is not 1.0 yet: it is in daily use, but expect rough ed
 - Remote control from the command line: `glimt --remote` and `--remote-all`.
 - Remembers the folder, window size and position.
 
-[Unreleased]: https://github.com/thornbux/glimt/compare/v0.120.0...HEAD
+[Unreleased]: https://github.com/thornbux/glimt/compare/v0.121.0...HEAD
+[0.121.0]: https://github.com/thornbux/glimt/compare/v0.120.0...v0.121.0
 [0.120.0]: https://github.com/thornbux/glimt/compare/v0.119.0...v0.120.0
 [0.119.0]: https://github.com/thornbux/glimt/compare/v0.118.0...v0.119.0
 [0.118.0]: https://github.com/thornbux/glimt/compare/v0.117.0...v0.118.0
