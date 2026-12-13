@@ -5355,6 +5355,34 @@ mod tests {
         std::fs::remove_dir_all(dir).unwrap();
     }
 
+    /// A file Glimt wrote while the list is sorted again keeps its identity forgotten. The sort's
+    /// answer gave it back its old identity, and its next edit was refused.
+    #[test]
+    fn a_file_written_during_a_sort_stays_forgotten() {
+        use crate::model::list::IdentityInTheList;
+        let dir =
+            std::env::temp_dir().join(format!("glimt-test-sort-write-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        for name in ["a.png", "b.png"] {
+            image::RgbImage::new(2, 2).save(dir.join(name)).unwrap();
+        }
+        let (mut app, ctx) = app_on(&dir);
+        assert!(run_background_until(&mut app, &ctx, |a| !a
+            .folder
+            .is_listing()));
+        app.config.sort_ascending = false;
+        app.sort_changed(&ctx);
+        app.files_changed(&ctx, &[dir.join("a.png")]);
+        assert!(run_background_until(&mut app, &ctx, |a| !a
+            .folder
+            .is_listing()));
+        assert_eq!(app.list.files(), ["b.png", "a.png"]);
+        let forgotten = app.list.identity_in_the_list(1);
+        assert!(matches!(forgotten, IdentityInTheList::ForgottenUntilListed));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
     /// Sort by name with Case on (the default) puts a collection in name order. It kept the
     /// collection's own order.
     #[test]

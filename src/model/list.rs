@@ -388,10 +388,13 @@ impl List {
     /// Forgets the identities of the files named `names`, because Glimt wrote them anew (a
     /// turn saved, a tool's change), which may have given them other inodes. The listing that
     /// follows gives them their new ones. It is one pass over the list. A file that had one is
-    /// noted as forgotten until then, apart from a file on a disk that keeps none.
+    /// noted as forgotten until then, apart from a file on a disk that keeps none. The version
+    /// goes up, so that rows copied before (a sort in a thread, a listing's) do not bring the
+    /// old identities back.
     pub(crate) fn forget_identities(&mut self, names: &HashSet<&std::ffi::OsStr>) {
         let forgotten = self.rows.forget_identities(names);
         self.forgotten_identities.extend(forgotten);
+        self.version += 1;
     }
 
     /// Notes that the file named `name`, given at open and shown alone, has no identity because
