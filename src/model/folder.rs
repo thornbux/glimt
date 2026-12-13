@@ -164,6 +164,9 @@ pub(crate) struct Folder {
     /// The subfolder of the tree that the listing that runs reads again, or empty when it reads
     /// the whole tree.
     listing_from: PathBuf,
+    /// Whether the tree was read whole before its subfolder `listing_from` is read again. The
+    /// parts of that listing clear `listed_as`, so it is taken when the listing starts.
+    tree_read_before: ListRead,
     /// The folders that the watcher watches, as the last listings read them, so that a subfolder
     /// read again replaces only its own folders in it.
     watched: FoldersRead,
@@ -252,6 +255,7 @@ impl Folder {
             relist_whole: false,
             next_listing_from: PathBuf::new(),
             listing_from: PathBuf::new(),
+            tree_read_before: ListRead::PartsLeftOut,
             watched: Vec::new(),
             rest_until: Instant::now(),
             whole_listings: 0,
@@ -632,6 +636,28 @@ impl Folder {
     pub(crate) fn sort_again(&mut self) {
         self.sort_collection = self.collection.is_some();
         self.listed_as = None;
+    }
+
+    /// Notes that the listing that starts reads the subfolder `from` of the tree again, or the
+    /// whole tree when it is empty, and whether the tree was read whole before it. The parts of
+    /// that listing clear `listed_as`, so it is taken now.
+    fn note_listing_from(&mut self, from: PathBuf) {
+        self.tree_read_before =
+            (self.listed_as.as_ref()).map_or(ListRead::PartsLeftOut, |(_, read)| *read);
+        self.listing_from = from;
+    }
+
+    /// Ends the listing that read a subfolder again, or the whole tree, and returns whether the
+    /// tree was read whole apart from what that listing read. A subfolder read again leaves the
+    /// rest of the tree as it was read, so the tree is read whole only when it was before.
+    /// Before, a tree with a folder left out was then noted as read whole, and the next change
+    /// of order saved it without that folder's images.
+    fn end_listing_from(&mut self) -> ListRead {
+        let from = std::mem::take(&mut self.listing_from);
+        match from.as_os_str().is_empty() {
+            true => ListRead::Whole,
+            false => self.tree_read_before,
+        }
     }
 
     /// The folder path in the toolbar, as typed.
@@ -1919,7 +1945,7 @@ impl crate::App {
         let recursive = self.folder.recursive;
         // A subfolder read again, which only `relist_changes` asks for.
         let from = std::mem::take(&mut self.folder.next_listing_from);
-        self.folder.listing_from = from.clone();
+        self.folder.note_listing_from(from.clone());
         let collection = self
             .folder
             .collection
@@ -2411,7 +2437,7 @@ impl crate::App {
             }
             Err(unread) => return self.listing_failed(unread),
         };
-        self.folder.listing_from = PathBuf::new();
+        let tree_read = self.folder.end_listing_from();
         self.folder.whole_listings += 1;
         // Several folders shown together are listed as "/" with no subfolders, which are not
         // the tree's.
@@ -2425,8 +2451,8 @@ impl crate::App {
             self.watch_folders_read(ctx, read, false);
         }
         let listed_from = threads::now();
-        let read = match (&rows, left_out.is_empty()) {
-            (Some(_), true) => ListRead::Whole,
+        let read = match (&rows, left_out.is_empty(), tree_read) {
+            (Some(_), true, ListRead::Whole) => ListRead::Whole,
             _ => ListRead::PartsLeftOut,
         };
         match rows {
@@ -2550,6 +2576,10 @@ impl crate::App {
         let (_, watched) = self.folders_with_subfolder_read_again(Vec::new());
         self.folder.listing_from = PathBuf::new();
         self.watch_folders_read(ctx, watched, false);
+        // The list keeps the subfolder's rows as a part left out of a whole listing does.
+        if let Some((_, read)) = &mut self.folder.listed_as {
+            *read = ListRead::PartsLeftOut;
+        }
         self.tell_left_out(vec![unread]);
     }
 
@@ -4036,7 +4066,8 @@ mod tests {
         assert!(!app.folder.wants_relist(), "the whole tree is read again");
         assert_eq!(app.list.files(), ["a.png", "sub/b.png"]);
         assert_eq!(app.folder.whole_listings(), whole_listings);
-        assert_eq!(app.folder.listed_as, listed_as);
+        let left_out = listed_as.map(|(listed, _)| (listed, super::ListRead::PartsLeftOut));
+        assert_eq!(app.folder.listed_as, left_out);
         assert!(app.folder.listing_from.as_os_str().is_empty());
         let told = app.notice.text().unwrap_or_default();
         assert!(told.ends_with("Permission denied"), "{told}");
@@ -5453,6 +5484,58 @@ mod tests {
         assert_eq!(app.list.files(), ["sub/b.png", "a.png"]);
         // The sort's thread saves after its answer and cannot be waited for, so what the save
         // is decided from is checked: the list as read, kept through the sort.
+        assert_eq!(read(&app), Some(ListRead::PartsLeftOut));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// A subfolder read again leaves a tree read with another folder left out as not read
+    /// whole. It was noted whole, and the next change of order saved it without that folder.
+    #[test]
+    fn a_subfolder_read_again_keeps_a_folder_left_out() {
+        use super::ListRead;
+        let dir = std::env::temp_dir().join(format!("glimt-test-sub-left-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        for sub in ["x", "y"] {
+            std::fs::create_dir_all(dir.join(sub)).unwrap();
+            image::RgbImage::new(2, 2)
+                .save(dir.join(sub).join("a.png"))
+                .unwrap();
+        }
+        let (mut app, ctx) = app_on(&dir);
+        app.config.auto_refresh = false;
+        let dir = crate::model::listing::real_dir(&dir);
+        app.folder.subfolders_this_session = true;
+        crate::support::test_support::open_now(&mut app, &ctx, dir.clone());
+        assert!(run_background_until(&mut app, &ctx, |a| !a
+            .folder
+            .is_listing()));
+        // The listing that follows cannot read y, as a share that dropped for a moment.
+        let (tx, rx) = std::sync::mpsc::channel();
+        app.folder.hold_listing(rx);
+        tx.send(super::Listed {
+            dirs: Vec::new(),
+            files: Ok(super::ListedRows::Rows(super::Rows::unsorted(vec![(
+                "x/a.png".into(),
+                None,
+            )]))),
+            left_out: vec![(dir.join("y"), std::io::Error::other("the share failed"))],
+            read: Vec::new(),
+            read_in: std::time::Duration::ZERO,
+        })
+        .unwrap();
+        app.receive_listing(&ctx, std::time::Duration::ZERO);
+        let read = |app: &crate::App| app.folder.listed_as.as_ref().map(|l| l.1);
+        assert_eq!(read(&app), Some(ListRead::PartsLeftOut));
+        // The watcher saw x change, and x alone is read again (`relist_changes`).
+        image::RgbImage::new(2, 2)
+            .save(dir.join("x/b.png"))
+            .unwrap();
+        app.folder.next_listing_from = "x".into();
+        app.start_listing(&ctx);
+        assert!(run_background_until(&mut app, &ctx, |a| !a
+            .folder
+            .is_listing()));
+        assert_eq!(app.list.files(), ["x/a.png", "x/b.png", "y/a.png"]);
         assert_eq!(read(&app), Some(ListRead::PartsLeftOut));
         std::fs::remove_dir_all(dir).unwrap();
     }
