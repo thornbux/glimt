@@ -981,10 +981,23 @@ impl MountKey {
     }
 }
 
+/// What the answers that a probe's facts rest on were (`probe_renames`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum ProbeRests {
+    /// Each answer said what the file system can do.
+    OnSureAnswers,
+    /// A link or a look answered EIO, which rclone answers for what it cannot do, but sshfs or
+    /// a soft NFS mount also for a moment without the server.
+    OnAnEio,
+}
+
 /// What the probe of a mount found (`known_or_probed`).
 #[derive(Clone, Copy, Debug)]
 enum Probed {
     Found(RenameFacts),
+    /// Facts that rest on an EIO, found by one probe: they are used for that rename, and kept
+    /// only when the next probe finds them again.
+    OnceByAnEio(RenameFacts),
     /// The probe failed at this time, and is made again no sooner than a minute later.
     FailedAt(std::time::Instant),
 }
@@ -2267,14 +2280,16 @@ fn rename_facts(from: &Path, mount: MountKey) -> Option<RenameFacts> {
 /// Returns the facts that `probed` holds for `mount`, or what `probe` finds there at the time
 /// `now`, which is kept. A probe that failed tells nothing of the file system, so `None` is
 /// returned, and the mount is probed again only once a minute has gone, as every rename on a
-/// full disk would otherwise probe it. `probe` is told whether to sweep the names that earlier
-/// probes left (`remove_old_probes`), which lists the folder whole: only at the first probe of
-/// the mount in a run. No lock is held while it probes.
+/// full disk would otherwise probe it. Facts that rest on an EIO are kept only once a second
+/// probe finds them again, so that one moment without a server does not decide the renames of
+/// the whole run (#379). `probe` is told whether to sweep the names that earlier probes left
+/// (`remove_old_probes`), which lists the folder whole: only at the first probe of the mount in
+/// a run. No lock is held while it probes.
 fn known_or_probed(
     probed: &std::sync::Mutex<Vec<(MountKey, Probed)>>,
     mount: MountKey,
     now: std::time::Instant,
-    probe: impl FnOnce(bool) -> std::io::Result<RenameFacts>,
+    probe: impl FnOnce(bool) -> std::io::Result<(RenameFacts, ProbeRests)>,
 ) -> Option<RenameFacts> {
     let known = (lock_even_if_poisoned(probed).iter())
         .find_map(|&(key, probed)| (key == mount).then_some(probed));
@@ -2283,17 +2298,23 @@ fn known_or_probed(
         Some(Probed::FailedAt(at)) if now.saturating_duration_since(at).as_secs() < 60 => {
             return None;
         }
-        Some(Probed::FailedAt(_)) | None => {}
+        Some(Probed::FailedAt(_) | Probed::OnceByAnEio(_)) | None => {}
     }
     let found = probe(known.is_none());
-    let kept = match found {
-        Ok(facts) => Probed::Found(facts),
-        Err(_) => Probed::FailedAt(now),
+    let kept = match (&found, known) {
+        (Ok((facts, ProbeRests::OnSureAnswers)), _) => Probed::Found(*facts),
+        (Ok((facts, ProbeRests::OnAnEio)), Some(Probed::OnceByAnEio(before)))
+            if before == *facts =>
+        {
+            Probed::Found(*facts)
+        }
+        (Ok((facts, ProbeRests::OnAnEio)), _) => Probed::OnceByAnEio(*facts),
+        (Err(_), _) => Probed::FailedAt(now),
     };
     let mut probed = lock_even_if_poisoned(probed);
     probed.retain(|&(key, _)| key != mount);
     probed.push((mount, kept));
-    found.ok()
+    found.ok().map(|(facts, _)| facts)
 }
 
 /// Returns the id of the mount that the name `path` is on, from statx: the one never given
@@ -2334,7 +2355,7 @@ fn mount_id(path: &Path) -> Option<u64> {
 /// ponytail: the case alone is probed; a file system that keeps case but ignores Unicode
 /// normalization is taken for one that keeps both, which refuses a rename between such names
 /// as a name taken. Probe a decomposed name too if such a share is met.
-fn probe_renames(folder: &Path, sweep: bool) -> std::io::Result<RenameFacts> {
+fn probe_renames(folder: &Path, sweep: bool) -> std::io::Result<(RenameFacts, ProbeRests)> {
     use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
     static MADE: AtomicUsize = AtomicUsize::new(0);
     if sweep {
@@ -2348,19 +2369,26 @@ fn probe_renames(folder: &Path, sweep: bool) -> std::io::Result<RenameFacts> {
         // written to is uploaded only once the kernel lets go of it, after the close, which can
         // come after the removal below and leave the file on the server.
         std::io::Write::write_all(&mut create_copy_at(&made)?, b"g")?;
-        let (way, at) = match rename_noreplace(&made, &renamed) {
-            Ok(()) => (ProbedWay::NoReplace, &renamed),
+        let is_eio = |e: &std::io::Error| e.raw_os_error() == Some(libc::EIO);
+        let (way, at, mut eio) = match rename_noreplace(&made, &renamed) {
+            Ok(()) => (ProbedWay::NoReplace, &renamed, false),
             Err(e) if is_no_one_step(&e) => match link(&made, &linked) {
-                Ok(()) => (ProbedWay::Links, &made),
-                Err(e) if has_no_links(&e, &made) => (ProbedWay::Neither, &made),
+                Ok(()) => (ProbedWay::Links, &made, false),
+                Err(e) if has_no_links(&e, &made) => (ProbedWay::Neither, &made, is_eio(&e)),
                 Err(e) => return Err(e),
             },
             Err(e) => return Err(e),
         };
         let in_capitals =
             at.with_file_name(at.file_name().unwrap_or_default().to_ascii_uppercase());
-        let case = case_by_a_look_in_capitals(look(&in_capitals, false))?;
-        Ok(RenameFacts { way, case })
+        let looked = look(&in_capitals, false);
+        eio |= looked.as_ref().is_err_and(is_eio);
+        let case = case_by_a_look_in_capitals(looked)?;
+        let rests = match eio {
+            true => ProbeRests::OnAnEio,
+            false => ProbeRests::OnSureAnswers,
+        };
+        Ok((RenameFacts { way, case }, rests))
     })();
     for name in [&made, &renamed, &linked] {
         // Not told: a name the probe left is removed by the next probe in this folder.
@@ -6586,7 +6614,7 @@ mod tests {
             let now = t0 + std::time::Duration::from_secs(secs);
             known_or_probed(&probed, mount, now, |sweep| {
                 probes.borrow_mut().push((mount, sweep));
-                found
+                found.map(|facts| (facts, super::ProbeRests::OnSureAnswers))
             })
         };
         let neither = facts(ProbedWay::Neither);
@@ -6605,6 +6633,47 @@ mod tests {
             *probes.borrow(),
             [(rclone, true), (sshfs, true), (sshfs, false)]
         );
+    }
+
+    /// Facts of a probe that rest on an EIO are used for that rename, and kept only once a
+    /// second probe finds them again; a second that finds others is not kept either.
+    /// Risk: one EIO at the probe's moment (an sshfs reconnect) fixed plain renames for the run.
+    #[test]
+    fn facts_that_rest_on_an_eio_are_kept_only_once_found_again() {
+        use super::{Case, MountKey, ProbeRests, ProbedWay, RenameFacts, known_or_probed};
+        let probed = std::sync::Mutex::new(Vec::new());
+        let mount = MountKey {
+            dev: 51,
+            mount: Some(3),
+        };
+        let (neither, links) = (
+            RenameFacts {
+                way: ProbedWay::Neither,
+                case: Case::Kept,
+            },
+            RenameFacts {
+                way: ProbedWay::Links,
+                case: Case::Kept,
+            },
+        );
+        let probes = std::cell::Cell::new(0);
+        let at = |found: RenameFacts, rests| {
+            known_or_probed(&probed, mount, std::time::Instant::now(), |_| {
+                probes.set(probes.get() + 1);
+                Ok((found, rests))
+            })
+        };
+        // Each row: what the probe would find, and the facts used and the probes made since.
+        let rows = [
+            (neither, ProbeRests::OnAnEio, neither, 1),
+            (links, ProbeRests::OnAnEio, links, 2),
+            (links, ProbeRests::OnAnEio, links, 3),
+            (neither, ProbeRests::OnSureAnswers, links, 3),
+        ];
+        for (row, (found, rests, used, made)) in rows.into_iter().enumerate() {
+            assert_eq!(at(found, rests), Some(used), "row {row}");
+            assert_eq!(probes.get(), made, "row {row}");
+        }
     }
 
     /// The probe finds what a local disk can do, and leaves none of its names. A name an
@@ -6639,7 +6708,8 @@ mod tests {
             .unwrap();
         let own = made(&format!(".glimt-probe-{}-99-a", super::instance_tag()), old);
         assert!(super::mount_id(&dir).is_some());
-        let facts = super::probe_renames(&dir, true).unwrap();
+        let (facts, rests) = super::probe_renames(&dir, true).unwrap();
+        assert_eq!(rests, super::ProbeRests::OnSureAnswers);
         assert_eq!(facts.way, super::ProbedWay::NoReplace);
         assert_eq!(facts.case, super::Case::Kept);
         assert!(super::is_surely_gone(&left));
