@@ -5345,6 +5345,8 @@ mod tests {
             image::RgbImage::new(2, 2).save(dir.join(name)).unwrap();
         }
         let (mut app, ctx) = app_on(&dir);
+        // d.png below must not be read by the folder watcher, after a stall of more than 1 s.
+        app.config.auto_refresh = false;
         assert!(run_background_until(&mut app, &ctx, |a| !a
             .folder
             .is_listing()));
@@ -5392,6 +5394,8 @@ mod tests {
             noise.save(dir.join(name)).unwrap();
         }
         let (mut app, ctx) = app_on(&dir);
+        // d.png below must not be read by the folder watcher, after a stall of more than 1 s.
+        app.config.auto_refresh = false;
         assert!(run_background_until(&mut app, &ctx, |a| !a
             .folder
             .is_listing()));
@@ -5423,6 +5427,8 @@ mod tests {
             image::RgbImage::new(2, 2).save(dir.join(name)).unwrap();
         }
         let (mut app, ctx) = app_on(&dir);
+        // d.png below must not be read by the folder watcher, after a stall of more than 1 s.
+        app.config.auto_refresh = false;
         assert!(run_background_until(&mut app, &ctx, |a| !a
             .folder
             .is_listing()));
