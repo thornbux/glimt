@@ -135,6 +135,10 @@ pub(crate) struct Folder {
     listing_sends_parts: bool,
     /// What the list shown was read and sorted as (`ListedAs`).
     listed_as: Option<ListedAs>,
+    /// The list's own rows put in the order chosen in the Sort menu, in a thread, with no read
+    /// of the folder (`App::sort_changed`), and the list's version when they were taken.
+    resorted_rx: Receiving<Rows>,
+    resorted_version: usize,
     /// The image the first part of a tree showed by itself. The whole list then goes to its
     /// first image instead.
     first_part_shown: Option<OsString>,
@@ -237,6 +241,8 @@ impl Folder {
             lists_tree_in_parts: false,
             listing_sends_parts: false,
             listed_as: None,
+            resorted_rx: Receiving::none(),
+            resorted_version: 0,
             first_part_shown: None,
             list_is_a_part: false,
             listing_stop: Arc::default(),
@@ -407,7 +413,7 @@ impl Folder {
     /// Whether the folder is being read in the background, or the place to open looked up
     /// before it is read.
     pub(crate) fn is_listing(&self) -> bool {
-        self.listing_rx.is_some() || self.looking_up.is_some()
+        self.listing_rx.is_some() || self.looking_up.is_some() || self.resorted_rx.is_some()
     }
 
     /// Returns how many folders the listing that runs has opened, and how many images it found
@@ -1733,6 +1739,7 @@ impl crate::App {
         // A sort asked of the old list's listing is not asked of the new one. A sort carried
         // over would put another collection in order and rewrite its file.
         self.folder.sort_collection = false;
+        self.folder.resorted_rx.clear();
         self.thumbs.forget_all();
         self.status_bar.forget_sizes_and_dates_asked();
         self.search.forget_exif_index();
@@ -2009,6 +2016,94 @@ impl crate::App {
         self.folder.relist_whole = false;
     }
 
+    /// Puts the list in the order the Sort menu now holds. While a listing runs, it is
+    /// started again in the new order, so its answer is in that order. Otherwise the list's own
+    /// rows are sorted in a thread, with no read of the folder (#396): an order by the names
+    /// looks at no file, nor does Ascending or Case in an order that looks at the files, which
+    /// keeps each row's key, and another such order looks at the files listed for their keys,
+    /// through the gate as a collection's listing does. A whole folder's list is then saved in
+    /// the new order (`saved_list`). Before, every change read the whole folder again.
+    pub(crate) fn sort_changed(&mut self, ctx: &egui::Context) {
+        if self.folder.is_listing() {
+            self.folder.sort_again();
+            return self.start_listing(ctx);
+        }
+        let c = &self.config;
+        let order = (c.sort, c.sort_ascending, c.sort_case_sensitive);
+        // shortcut: the list's rows are copied in the UI thread, which takes about 10 ms for
+        // 500,000 names, once for each change of the order; share them with the thread (an Arc
+        // in List) if folders grow far past that.
+        let rows = self.list.rows().clone();
+        let save = match (&self.folder.listed_as, c.remember_file_lists) {
+            (Some(listed), true) => Some((
+                listed.0.clone(),
+                listed.1,
+                listed.5,
+                SaveTicket::now(&self.folder.saves_stopped),
+            )),
+            _ => None,
+        };
+        self.folder.listing_stop.store(true, Ordering::Relaxed);
+        self.folder.listing_stop = Arc::default();
+        let mut gate = listing::ReadsFirst::for_files_anywhere(self.decoding.images_awaited())
+            .ended_by(self.folder.listing_stop.clone());
+        self.folder.sort_collection = self.folder.collection.is_some();
+        self.folder.first_part_shown = None;
+        self.folder.list_is_a_part = false;
+        self.folder.resorted_version = self.list.version();
+        let (dir, ctx) = (self.folder.dir.clone(), ctx.clone());
+        let (tx, rx) = mpsc::channel();
+        // Its busy pointer is `is_listing`, while `resorted_rx` waits for this answer.
+        threads::spawn(Busy::ShownBy(ShownBy::IsListing), move || {
+            let by = order.0;
+            let keeps_keys = rows.order().is_some_and(|o| o.0 == by);
+            let sorted = Rows::sorted(rows.listed_names(), order, |i, name| {
+                match rows.key(i).filter(|_| keeps_keys) {
+                    Some(key) => key.clone(),
+                    None => gate.sort_key(&dir.join(name), by),
+                }
+            });
+            let plain = save.as_ref().and_then(|(dir, types, recursive, _)| {
+                let key = ListKey::of(&listing::real_dir(dir), *recursive, *types, order);
+                Some((saved_list::unpacked(&key, &sorted)?, key))
+            });
+            if tx.send(sorted).is_err() {
+                return;
+            }
+            ctx.request_repaint();
+            if let (Some((plain, key)), Some((.., ticket))) = (plain, save) {
+                saved_list::save(&key, &plain, ticket);
+            }
+        });
+        self.folder.resorted_rx = Receiving::of(rx);
+    }
+
+    /// Takes the list's rows put in another order (`sort_changed`), keeping what the list was
+    /// read as in the new order. A list changed meanwhile is sorted again as it is now, and a
+    /// listing started meanwhile takes the sort's place.
+    fn receive_resorted(&mut self, ctx: &egui::Context) {
+        // A listing started since is in the new order, and its answer takes the sort's place.
+        if self.folder.listing_rx.is_some() {
+            return self.folder.resorted_rx.clear();
+        }
+        let rows = match self.folder.resorted_rx.take() {
+            Took::Answer(rows) => rows,
+            Took::Gone => return self.tell_background_stopped(tr("Reading the folder")),
+            Took::Nothing => return,
+        };
+        if self.list.version() != self.folder.resorted_version {
+            return self.sort_changed(ctx);
+        }
+        let c = &self.config;
+        let listed_as = (self.folder.listed_as.take()).map(|l| {
+            let (dir, types, .., recursive) = l;
+            let (by, ascending, case) = (c.sort, c.sort_ascending, c.sort_case_sensitive);
+            (dir, types, by, ascending, case, recursive)
+        });
+        self.take_listing(ctx, rows, true, (&ReadWhole::default(), None));
+        self.folder.listed_as = listed_as;
+    }
+
     /// Returns what the listing that starts does with the saved list of its place. A saved list
     /// is kept of one folder or tree read whole (no collection, no several folders and no
     /// subfolder read again), with the setting on, and shown when the folder was just opened and
@@ -2227,6 +2322,7 @@ impl crate::App {
         if let Took::Answer(dirs) = self.folder.subdirs_rx.take() {
             self.folder.subdirs = dirs;
         }
+        self.receive_resorted(ctx);
         self.receive_saved_list(ctx);
         // Every part that came is taken, each of the images found since the part before.
         let began = Instant::now();
@@ -5090,8 +5186,7 @@ mod tests {
             assert_eq!(app.list.files(), want, "with subfolders {subfolders}");
             // Descending, the other way round.
             app.config.sort_ascending = false;
-            app.folder.sort_again();
-            app.start_listing(&ctx);
+            app.sort_changed(&ctx);
             assert!(run_background_until(&mut app, &ctx, |a| !a
                 .folder
                 .is_listing()));
@@ -5182,6 +5277,84 @@ mod tests {
         std::fs::remove_dir_all(dir).unwrap();
     }
 
+    /// Another order by the names puts the list's own names in it, with no read of the folder,
+    /// and the shown image, the selection and the saved list follow. It read the whole folder
+    /// again (#396).
+    #[test]
+    fn a_name_order_sorts_the_list_without_reading_the_folder() {
+        let dir = std::env::temp_dir().join(format!("glimt-test-name-sort-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        for name in ["a.png", "b.png", "c.png"] {
+            image::RgbImage::new(2, 2).save(dir.join(name)).unwrap();
+        }
+        let (mut app, ctx) = app_on(&dir);
+        assert!(run_background_until(&mut app, &ctx, |a| !a
+            .folder
+            .is_listing()));
+        app.set_remember_file_lists(true);
+        app.list.select([0, 2].into());
+        app.list.set_shown(1);
+        let whole = app.folder.whole_listings();
+        image::RgbImage::new(2, 2).save(dir.join("d.png")).unwrap();
+        app.config.sort_ascending = false;
+        app.sort_changed(&ctx);
+        assert!(run_background_until(&mut app, &ctx, |a| !a
+            .folder
+            .is_listing()));
+        assert_eq!(app.list.files(), ["c.png", "b.png", "a.png"]);
+        assert_eq!(app.folder.whole_listings(), whole);
+        assert_eq!(app.list.files()[app.list.shown()], "b.png");
+        assert_eq!(app.list.selected(), &[0, 2].into());
+        let c = &app.config;
+        let order = (c.sort, c.sort_ascending, c.sort_case_sensitive);
+        let real = crate::model::listing::real_dir(&dir);
+        let key = crate::model::saved_list::ListKey::of(&real, false, app.shown_types(), order);
+        assert!(run_background_until(&mut app, &ctx, |_| {
+            crate::files::file_io::wait_for_queued_writes();
+            let rows = crate::model::saved_list::read(&key);
+            rows.is_some_and(|r| r.files() == ["c.png", "b.png", "a.png"])
+        }));
+        app.set_remember_file_lists(false);
+        crate::files::file_io::wait_for_queued_writes();
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// An order that looks at the files takes the keys of the files listed in a thread, with
+    /// no look on the window's thread and no read of the folder. It read the whole folder again
+    /// (#396).
+    #[test]
+    fn an_order_that_looks_at_files_takes_its_keys_on_a_thread() {
+        use crate::model::listing::{FILES_LOOKED_AT, Sort, SortKey};
+        let dir = std::env::temp_dir().join(format!("glimt-test-size-sort-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        for (name, side) in [("a.png", 64), ("b.png", 2), ("c.png", 16)] {
+            let noise = image::RgbImage::from_fn(side, side, |x, y| {
+                image::Rgb([(x * 37 + y * 11) as u8, (x * y) as u8, (x ^ y) as u8])
+            });
+            noise.save(dir.join(name)).unwrap();
+        }
+        let (mut app, ctx) = app_on(&dir);
+        assert!(run_background_until(&mut app, &ctx, |a| !a
+            .folder
+            .is_listing()));
+        let whole = app.folder.whole_listings();
+        image::RgbImage::new(2, 2).save(dir.join("d.png")).unwrap();
+        FILES_LOOKED_AT.set(0);
+        app.config.sort = Sort::Size;
+        app.sort_changed(&ctx);
+        assert!(run_background_until(&mut app, &ctx, |a| !a
+            .folder
+            .is_listing()));
+        assert_eq!(FILES_LOOKED_AT.get(), 0, "a look on the window's thread");
+        assert_eq!(app.list.files(), ["b.png", "c.png", "a.png"]);
+        assert_eq!(app.folder.whole_listings(), whole);
+        let rows = app.list.rows();
+        assert!((0..rows.len()).all(|i| matches!(rows.key(i), Some(SortKey::Size(Some(_))))));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
     /// Sort by name with Case on (the default) puts a collection in name order. It kept the
     /// collection's own order.
     #[test]
@@ -5240,8 +5413,7 @@ mod tests {
         let before = std::fs::read_to_string(&second).unwrap();
         let (mut app, ctx) = app_on(&first);
         app.config.sort = crate::model::listing::Sort::Name;
-        app.folder.sort_again();
-        app.start_listing(&ctx);
+        app.sort_changed(&ctx);
         crate::support::test_support::open_now(&mut app, &ctx, second.clone());
         assert!(run_background_until(&mut app, &ctx, |a| !a
             .folder

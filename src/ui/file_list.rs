@@ -1439,8 +1439,7 @@ impl crate::App {
         });
         if changed {
             self.config.save();
-            self.folder.sort_again();
-            self.start_listing(ctx);
+            self.sort_changed(ctx);
         }
     }
 
