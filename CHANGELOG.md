@@ -31,6 +31,21 @@ and versions follow [Semantic Versioning](https://semver.org/).
   Move, delete, rename or Rename Many of them started meanwhile is refused with "Still working
   on these files", and so is the import while such work runs on them. Before, an entry could be
   written at a name that the work then moved, and name another photo or none.
+- A collection renamed to another case of its name (Trip to trip) on a disk that ignores case and
+  renames plainly, such as FAT through FUSE, is renamed (#381). Before, it was refused with
+  "There is a collection called … already".
+- An Undo of a Move in which one photo's work breaks puts the other photos back, and keeps the
+  broken one in the Undo (#352). Before, the Undo stopped there until the next start.
+- One EIO at the moment Glimt probes a disk, as sshfs or a soft NFS mount answers while the
+  server is away, no longer decides the way of renaming for the whole run: such an answer is
+  kept only once a second probe finds it again (#379).
+- On ext4 or f2fs, in a folder that ignores case (chattr +F) on a disk that keeps it elsewhere,
+  a.jpg and A.jpg are no longer taken for two names of one file, as only the folder's listing
+  can show both (#380).
+- A case-only rename of a name that is not UTF-8, as on a FAT card mounted with an iso8859-1
+  charset, is done again, as in 0.118 (#383). Before, it was refused as a name that exists.
+- On rclone with --vfs-case-insensitive, a case-only rename in a folder that also holds a name
+  that is not ASCII, such as Ærø.jpg, is done (#384). Before, it was refused as a name taken.
 
 ## [0.120.0] - 2026-12-12
 
