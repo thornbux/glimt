@@ -1305,14 +1305,17 @@ pub(crate) fn names_fold_together(a: &Path, b: &Path) -> bool {
     a.file_name() != b.file_name() && fold_key(a).is_some_and(|key| Some(key) == fold_key(b))
 }
 
-/// Returns what the name `path` folds to: its folder and its name in small letters. Names with
-/// the same key fold together (`names_fold_together`), and this is the one rule Glimt folds
-/// names by. A name that is not UTF-8 gives `None` and folds with no other. This is only Rust's
-/// lowercase: a disk may fold more (rclone also folds Unicode normalization and by Go's
-/// `EqualFold`), so a fold decides only which names go to their folder's listing, and the plain
-/// rename trusts it only for ASCII names (`file_io::is_free_for_a_plain_rename`).
+/// Returns what the name `path` folds to: its folder and its name in small letters, or `None`
+/// when it has no name. Names with the same key fold together (`names_fold_together`), and this
+/// is the one rule Glimt folds names by. A name that is not UTF-8 folds by its lossy spelling,
+/// as a FAT card mounted with an iso8859-1 charset gives (#383), so that two such names may
+/// fold together where the disk does not fold them. That is safe, as a fold only sends a pair
+/// to its folder's listing or refuses it. This is only Rust's lowercase: a disk may fold more
+/// (rclone also folds Unicode normalization and by Go's `EqualFold`), so a fold decides only
+/// which names go to their folder's listing, and the plain rename trusts it only for ASCII
+/// names (`file_io::is_free_for_a_plain_rename`).
 pub(crate) fn fold_key(path: &Path) -> Option<(Option<&Path>, String)> {
-    let name = path.file_name()?.to_str()?;
+    let name = path.file_name()?.to_string_lossy();
     Some((path.parent(), name.to_lowercase()))
 }
 

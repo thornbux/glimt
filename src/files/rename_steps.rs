@@ -355,3 +355,30 @@ fn names_left_for_the_next_start(
         put_back: None,
     }
 }
+
+#[cfg(test)]
+mod tests {
+    /// A case-only rename of a name that is not UTF-8, as a FAT card mounted with an
+    /// iso8859-1 charset gives, reads the listing as any other, and goes through hidden names.
+    /// Risk: the look at the new name found the file itself, and the rename was refused as a
+    /// name that exists already, which 0.118 did (#383).
+    #[test]
+    fn a_case_only_rename_of_a_name_that_is_not_utf8_is_a_swap() {
+        use std::os::unix::ffi::OsStrExt;
+        let dir =
+            std::env::temp_dir().join(format!("glimt-test-latin1-swap-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let name = |bytes: &[u8]| dir.join(std::ffi::OsStr::from_bytes(bytes));
+        let (from, to) = (name(b"\xe9IMG.JPG"), name(b"\xe9img.jpg"));
+        std::fs::write(&from, "photo").unwrap();
+        let share = crate::support::test_support::SimulatedShare::over(&dir);
+        share.folds_case();
+        let swap = super::is_a_swap(std::slice::from_ref(&from), &[to], &[]);
+        // The fold answers looks, which count no rule.
+        share.take_rules_not_reached();
+        drop(share);
+        assert!(matches!(swap, Ok(true)), "{:?}", swap.map_err(|e| e.text));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+}
