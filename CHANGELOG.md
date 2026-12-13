@@ -11,6 +11,12 @@ and versions follow [Semantic Versioning](https://semver.org/).
   or off until Glimt quits and no longer saves the setting, and so do File → Open Folder
   Recursive and `--remote subfolders on|off`. The lasting choice is Preferences → Include
   subfolders when Glimt starts, which turns them on or off in the window at once too.
+- Another order in the Sort menu, Ascending or Case no longer reads the folder again (#396). An
+  order by the names puts the list in it at once, with no look at a file; Ascending and Case keep
+  what each file is sorted by; and Date, Created, Size and the EXIF dates look up only the files
+  already listed, in the background. The shown image and the selection stay on their files, a
+  collection is saved in the new order, and with Remember file lists the list is saved in it.
+  While the folder is still being read, its reading starts again in the new order, as before.
 
 ### Fixed
 
