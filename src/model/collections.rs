@@ -373,16 +373,18 @@ impl crate::App {
                 list.write_list_text(write)?;
                 Ok(left_out)
             });
-            Some(match saved {
+            match saved {
                 Ok(left_out) => {
-                    let saved = Told::Notice(tf!("Saved {file}", file = name));
-                    match crate::files::config::left_out_for_line_breaks(left_out) {
-                        Some(left_out) => Told::Several(vec![saved, Told::FailedWrite(left_out)]),
-                        None => saved,
-                    }
+                    let mut tellings = crate::support::threads::Tellings::default();
+                    tellings.add(Told::Notice(tf!("Saved {file}", file = name)));
+                    let left_out = crate::files::config::left_out_for_line_breaks(left_out);
+                    tellings.add(left_out.map(Told::FailedWrite));
+                    tellings.told()
                 }
-                Err(e) => Told::FailedWrite(tf!("Could not save {name}: {e}", name, e).into()),
-            })
+                Err(e) => Some(Told::FailedWrite(
+                    tf!("Could not save {name}: {e}", name, e).into(),
+                )),
+            }
         });
     }
 
@@ -499,10 +501,10 @@ impl crate::App {
             };
             // The names refused are an error of their own beside what was added. Before, they
             // were joined to it in one ordinary notice.
-            Some(match left_out {
-                Some(left_out) => Told::Several(vec![told, Told::Error(left_out)]),
-                None => told,
-            })
+            let mut tellings = crate::support::threads::Tellings::default();
+            tellings.add(told);
+            tellings.add(left_out.map(Told::Error));
+            tellings.told()
         });
     }
 
