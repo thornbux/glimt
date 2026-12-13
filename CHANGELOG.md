@@ -5,6 +5,13 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed
+
+- View → Include Subfolders is now Include Subfolders This Session: it turns the subfolders on
+  or off until Glimt quits and no longer saves the setting, and so do File → Open Folder
+  Recursive and `--remote subfolders on|off`. The lasting choice is Preferences → Include
+  subfolders when Glimt starts, which turns them on or off in the window at once too.
+
 ### Fixed
 
 - Check for Updates no longer reads the user's ~/.curlrc (#374), whose options could make every
