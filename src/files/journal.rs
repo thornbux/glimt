@@ -4885,6 +4885,44 @@ mod tests {
         std::fs::remove_dir_all(dir).unwrap();
     }
 
+    /// Leaving the names of a case-only rename on a disk that ignores case, whose folder cannot
+    /// be listed, follows nothing, and the plan stays for a later start.
+    /// Risk: a look at A.jpg, which finds a.jpg on such a disk, gave the marks to a name the
+    /// photo may not have (#385, the fix of 0.119's 6aa658ef had no test).
+    #[test]
+    fn leaving_a_folding_name_whose_listing_fails_follows_nothing() {
+        let dir =
+            std::env::temp_dir().join(format!("glimt-test-plan-leave-fold-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let (plans, photos) = (dir.join("plans"), dir.join("photos"));
+        let p = |n: &str| photos.join(n);
+        std::fs::create_dir_all(&photos).unwrap();
+        std::fs::write(p("a.jpg"), "a").unwrap();
+        let moves = vec![(p("a.jpg"), p("A.jpg"))];
+        let mut plan = super::start_journal(&plans, &moves).unwrap();
+        super::rename_step(
+            crate::files::file_io::Checked::in_a_test(&moves[0].0),
+            &moves[0].1,
+        )
+        .done_in_a_test()
+        .in_a_test();
+        plan.count_step_done();
+        plan.keep_on_disk();
+        let (plan, moves, _) = super::cut_short_parts(&plans).remove(0);
+        let (known, folders) = super::read_plan_known(&plan, moves.len()).unwrap();
+        // The one step done, as the count tells it; a look cannot tell it on such a disk.
+        let files = super::files_of(&moves, 1, &known);
+        let share = crate::support::test_support::SimulatedShare::over(&dir);
+        share.folds_case();
+        share.listing_fails(&photos, libc::EIO);
+        let left = super::followed_when_left(&moves, folders, &files).ok();
+        share.take_rules_not_reached();
+        drop(share);
+        let followed = left.map(|(followed, told)| (followed, told.is_err()));
+        assert_eq!(followed, Some((Vec::new(), true)));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
     /// Leaving the names after a repair that stopped half way gives no marks to a name that
     /// cannot be looked at when the photo is back at its old name, as the plan's fingerprint of
     /// it shows. Before, the failed look at Trip_2.jpg gave it IMG_2.jpg's marks, though

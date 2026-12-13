@@ -79,7 +79,9 @@ says.
   - rename with `file_io::rename_never_over` (never over a file), move with `move_never_over` and
     copy with `copy_never_over` (never `std::fs::copy`). A rename takes the one way that a
     probe with names of Glimt's own found the disk to allow, once per mount and run
-    (`rename_facts`; a failed probe again a minute later), never the way that one call's
+    (`rename_facts`; a failed probe again a minute later, and facts that rest on an EIO kept
+    only once a second probe finds them again). The probe writes one byte, so on a full disk
+    it fails, and the rename with it, which is told. A rename never takes the way that one call's
     error suggests: in one step (RENAME_NOREPLACE), a link and an unlink, or a plain rename
     after a look where the disk has no other way (the limit decided in docs/adr/0010). A rename
     to another case of the name on a disk that ignores case goes through a hidden name, in two

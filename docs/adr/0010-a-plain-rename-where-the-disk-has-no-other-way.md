@@ -9,7 +9,12 @@ maintainer's to decide.
 
 Glimt renames in the one way that a probe with hidden names of its own (`.glimt-probe-*`)
 found the disk to allow, once per mount and run, a failed probe again a minute later
-(`file_io::rename_never_over`). Where the disk has neither RENAME_NOREPLACE nor hard links
+(`file_io::rename_never_over`). Facts that rest on an EIO are kept only once a second probe
+finds them again. The probe writes one byte into its first file, as rclone uploads a file never
+written to only after its close, which can come after the probe's removal. On a full disk that
+write fails, and so does the probe: on a full MTP device or an rclone remote over its quota,
+renames and moves then fail and are told, where 0.118 renamed plainly. Where the disk has
+neither RENAME_NOREPLACE nor hard links
 (rclone, s3fs, MTP), and for a folder where
 only a link can be made (sshfs, NFSv3), a rename is a plain rename after a look that found
 nothing at the new name. A file that another program puts at the new name in the moment

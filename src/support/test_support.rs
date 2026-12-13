@@ -204,6 +204,12 @@ impl SimulatedShare {
         self.add(Names::these(&[name]), None, Answer::LooksFail(errno));
     }
 
+    /// Makes the listing of the folder `folder` fail with the error number `errno` from now on,
+    /// while each look at it or at a name in it answers.
+    pub(crate) fn listing_fails(&self, folder: &std::path::Path, errno: i32) {
+        self.add(Names::these(&[folder]), None, Answer::ListingFails(errno));
+    }
+
     /// Makes the next look at the name `name` fail with the error number `errno`, and the looks
     /// after it answer, as a share that drops for a moment.
     pub(crate) fn fails_one_look(&self, name: &std::path::Path, errno: i32) {
@@ -862,6 +868,8 @@ enum Answer {
     ReplaceCopiesThenFails(i32),
     /// A hard link is made, and then answers AlreadyExists.
     LinkAnswersExists,
+    /// The listing of the folder fails with this error number, while looks answer.
+    ListingFails(i32),
     /// A rename in one step that never replaces a file is not supported.
     NoRenameInOneStep,
     /// A hard link is not supported.
@@ -897,6 +905,7 @@ impl Answer {
         matches!(
             (self, call),
             (Answer::LooksFail(_), RawCall::Look | RawCall::ReadFolder)
+                | (Answer::ListingFails(_), RawCall::ReadFolder)
                 | (Answer::OneLookFails(_), RawCall::Look)
                 | (Answer::SameFileLookFails(_), RawCall::LookToTellOneFile)
                 | (Answer::OpensFail(_), RawCall::Open)
@@ -1630,6 +1639,7 @@ pub(crate) fn simulated_share_before(call: RawCall, path: &std::path::Path) -> s
         | Answer::UnlinkFails(errno)
         | Answer::ReplaceFails(errno)
         | Answer::LinkFails(errno)
+        | Answer::ListingFails(errno)
         | Answer::SyncFails(errno) => failed(*errno),
         Answer::ReplaceCopiesThenFails(_)
         | Answer::LinkAnswersExists
