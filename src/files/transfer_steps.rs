@@ -313,8 +313,9 @@ fn put_photos(
         if let Some(job) = job {
             job.count_done(1);
         }
-        // A photo whose work broke may have its sidecars apart from it, even when it is found
-        // at its old name, so its log stays for the next start, which brings them together.
+        // A photo whose work broke may have its sidecars apart from it, so its log stays for the
+        // next start. A photo the start finds at its new name has its sidecars brought to it; one
+        // at its old name keeps its marks there, and its sidecars are left where they are.
         if let (None, Some(log)) = (&finished, log.as_deref_mut()) {
             log.keep_for_the_next_start();
         }
