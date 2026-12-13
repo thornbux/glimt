@@ -133,8 +133,8 @@ pub(crate) struct Folder {
     /// each of the images found since the part before that the list lacks. Every listing of a
     /// tree does (`source_rules::every_listing_of_a_tree_sends_parts`).
     listing_sends_parts: bool,
-    /// What the list shown was read and sorted as (`ListedAs`).
-    listed_as: Option<ListedAs>,
+    /// What the list shown was read and sorted as (`ListedAs`), and whether it was read whole.
+    listed_as: Option<(ListedAs, ListRead)>,
     /// The list's own rows put in the order chosen in the Sort menu, in a thread, with no read
     /// of the folder (`App::sort_changed`), and the list's version when they were taken.
     resorted_rx: Receiving<Rows>,
@@ -416,6 +416,11 @@ impl Folder {
         self.listing_rx.is_some() || self.looking_up.is_some() || self.resorted_rx.is_some()
     }
 
+    /// What the list shown was read and sorted as, whether or not it was read whole.
+    fn listed_as(&self) -> Option<&ListedAs> {
+        self.listed_as.as_ref().map(|(listed, _)| listed)
+    }
+
     /// Returns how many folders the listing that runs has opened, and how many images it found
     /// in them. Returns `None` while no listing of folders runs: none at all, the place is still
     /// looked up, or a collection is checked.
@@ -572,7 +577,7 @@ impl Folder {
     /// the open folder itself did not change. Returns `None` when the tree is read whole.
     fn subfolder_changed(&self, listed_whole_as: &ListedAs) -> Option<PathBuf> {
         let one_tree = self.collection.is_none() && self.folders.is_empty() && self.recursive;
-        let listed = self.listed_as.as_ref() == Some(listed_whole_as);
+        let listed = self.listed_as() == Some(listed_whole_as);
         if self.relist_whole || !one_tree || !listed {
             return None;
         }
@@ -694,6 +699,16 @@ impl Folder {
 /// What a list was read and sorted as: the folder, the types shown, the order, ascending, case
 /// and subfolders.
 pub(crate) type ListedAs = (PathBuf, Types, listing::Sort, bool, bool, bool);
+
+/// Whether the listing of the list shown read it whole, as the listing saves a list only then
+/// (`saved_list`), and so does a change of order after it (`App::sort_changed`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum ListRead {
+    /// Every folder was read, and the rows were taken.
+    Whole,
+    /// A folder was left out, or the rows were not taken and the folder is read again.
+    PartsLeftOut,
+}
 
 /// A part of a tree as a listing thread sends it.
 pub(crate) struct TreePart {
@@ -1931,17 +1946,17 @@ impl crate::App {
             by,
             listing::Sort::ExifOriginal | listing::Sort::ExifDigitized
         );
-        let same = Some((
+        let same = (
             self.folder.dir.clone(),
             types,
             by,
             ascending,
             case,
             recursive,
-        ));
+        );
         let before = (exif && !self.folder.lists_tree_in_parts && collection.is_none())
             .then_some(())
-            .filter(|_| folders.is_empty() && self.folder.listed_as == same)
+            .filter(|_| folders.is_empty() && self.folder.listed_as() == Some(&same))
             .map(|_| self.list.files().to_vec());
         // The listing before stops, if it is still reading a tree.
         self.folder.listing_stop.store(true, Ordering::Relaxed);
@@ -2037,7 +2052,7 @@ impl crate::App {
         // in List) if folders grow far past that.
         let rows = self.list.rows().clone();
         let save = match (&self.folder.listed_as, c.remember_file_lists) {
-            (Some(listed), true) => Some((
+            (Some((listed, ListRead::Whole)), true) => Some((
                 listed.0.clone(),
                 listed.1,
                 listed.5,
@@ -2097,10 +2112,10 @@ impl crate::App {
             return self.sort_changed(ctx);
         }
         let c = &self.config;
-        let listed_as = (self.folder.listed_as.take()).map(|l| {
+        let listed_as = (self.folder.listed_as.take()).map(|(l, read)| {
             let (dir, types, .., recursive) = l;
             let (by, ascending, case) = (c.sort, c.sort_ascending, c.sort_case_sensitive);
-            (dir, types, by, ascending, case, recursive)
+            ((dir, types, by, ascending, case, recursive), read)
         });
         self.take_listing(ctx, rows, true, (&ReadWhole::default(), None));
         self.folder.listed_as = listed_as;
@@ -2156,7 +2171,7 @@ impl crate::App {
     /// change that the watcher saw is read afterwards as it is otherwise (`relist_changes`).
     pub(crate) fn lists_the_tree_whole(&self) -> bool {
         let f = &self.folder;
-        let listed = f.listed_as == Some(self.tree_listed_as());
+        let listed = f.listed_as() == Some(&self.tree_listed_as());
         f.recursive && !f.is_listing() && !f.relist_whole && listed
     }
 
@@ -2410,6 +2425,10 @@ impl crate::App {
             self.watch_folders_read(ctx, read, false);
         }
         let listed_from = threads::now();
+        let read = match (&rows, left_out.is_empty()) {
+            (Some(_), true) => ListRead::Whole,
+            _ => ListRead::PartsLeftOut,
+        };
         match rows {
             Some(rows) => self.take_listing(ctx, rows, true, (&ReadWhole::default(), None)),
             None => self.folder.relist_later(),
@@ -2420,7 +2439,7 @@ impl crate::App {
         self.folder.rest_until = listed + took * REST_AFTER_LISTING;
         self.note_list_checked(ctx);
         self.settle_sidecar_writes_waiting_for_the_list(ctx);
-        self.note_listed_as();
+        self.note_listed_as(read);
         self.tell_left_out(left_out);
     }
 
@@ -2437,20 +2456,24 @@ impl crate::App {
         }
     }
 
-    /// Notes what the list shown was read and sorted as (`ListedAs`), after a whole listing of
-    /// a folder or tree, and none for a collection or several folders.
-    fn note_listed_as(&mut self) {
+    /// Notes what the list shown was read and sorted as (`ListedAs`), and whether it was `read`
+    /// whole, after a whole listing of a folder or tree, and none for a collection or several
+    /// folders.
+    fn note_listed_as(&mut self, read: ListRead) {
         let types = self.shown_types();
         let c = &self.config;
         self.folder.listed_as =
             (self.folder.collection.is_none() && self.folder.folders.is_empty()).then(|| {
                 (
-                    self.folder.dir.clone(),
-                    types,
-                    c.sort,
-                    c.sort_ascending,
-                    c.sort_case_sensitive,
-                    self.folder.recursive,
+                    (
+                        self.folder.dir.clone(),
+                        types,
+                        c.sort,
+                        c.sort_ascending,
+                        c.sort_case_sensitive,
+                        self.folder.recursive,
+                    ),
+                    read,
                 )
             });
     }
@@ -5384,6 +5407,53 @@ mod tests {
             .is_listing()));
         assert_eq!(app.list.files(), ["c.png", "b.png", "a.png"]);
         assert_eq!(app.folder.whole_listings(), whole);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// A tree read with a folder left out is not saved as its whole list by a change of order,
+    /// as its listing does not save it. The sort saved it, without that folder's images.
+    #[test]
+    fn a_sort_saves_no_list_of_a_tree_with_a_folder_left_out() {
+        use super::ListRead;
+        let dir = std::env::temp_dir().join(format!("glimt-test-sort-left-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("sub")).unwrap();
+        image::RgbImage::new(2, 2).save(dir.join("a.png")).unwrap();
+        image::RgbImage::new(2, 2)
+            .save(dir.join("sub/b.png"))
+            .unwrap();
+        let (mut app, ctx) = app_on(&dir);
+        let dir = crate::model::listing::real_dir(&dir);
+        app.folder.subfolders_this_session = true;
+        crate::support::test_support::open_now(&mut app, &ctx, dir.clone());
+        assert!(run_background_until(&mut app, &ctx, |a| !a
+            .folder
+            .is_listing()));
+        let read = |app: &crate::App| app.folder.listed_as.as_ref().map(|l| l.1);
+        assert_eq!(read(&app), Some(ListRead::Whole));
+        // The listing that follows cannot read sub, as a share that dropped for a moment.
+        let (tx, rx) = std::sync::mpsc::channel();
+        app.folder.hold_listing(rx);
+        let a = vec![("a.png".into(), None)];
+        tx.send(super::Listed {
+            dirs: Vec::new(),
+            files: Ok(super::ListedRows::Rows(super::Rows::unsorted(a))),
+            left_out: vec![(dir.join("sub"), std::io::Error::other("the share failed"))],
+            read: Vec::new(),
+            read_in: std::time::Duration::ZERO,
+        })
+        .unwrap();
+        app.receive_listing(&ctx, std::time::Duration::ZERO);
+        assert_eq!(read(&app), Some(ListRead::PartsLeftOut));
+        app.config.sort_ascending = false;
+        app.sort_changed(&ctx);
+        assert!(run_background_until(&mut app, &ctx, |a| !a
+            .folder
+            .is_listing()));
+        assert_eq!(app.list.files(), ["sub/b.png", "a.png"]);
+        // The sort's thread saves after its answer and cannot be waited for, so what the save
+        // is decided from is checked: the list as read, kept through the sort.
+        assert_eq!(read(&app), Some(ListRead::PartsLeftOut));
         std::fs::remove_dir_all(dir).unwrap();
     }
 
