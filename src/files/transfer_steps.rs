@@ -207,9 +207,9 @@ pub(crate) fn move_back(pairs: Vec<Moved>, move_log: Option<&mut journal::MoveLo
 /// under its sidecar lock when it is moved. Its step is on disk in `log` before it goes, written
 /// down ahead with the steps of the next photos (`STEPS_WRITTEN_AHEAD`), so that neither a kill
 /// nor a power cut leaves one gone without its line. `job` is the Move's or the Copy's: its Stop
-/// ends the work between photos and inside a large copy, it counts each photo, and a photo whose
-/// work breaks (a panic) costs only that photo. The Undo of a Move has none: it cannot be stopped,
-/// and a panic ends it whole. Returns what became of each photo, with its new name, in their
+/// ends the work between photos and inside a large copy, and it counts each photo. The Undo of a
+/// Move has none, as it cannot be stopped. A photo whose work breaks (a panic) costs only that
+/// photo, also in the Undo. Returns what became of each photo, with its new name, in their
 /// order, and the errors of the folders' syncs.
 fn put_photos(
     (from, to): (&[PathBuf], Vec<PathBuf>),
@@ -300,21 +300,19 @@ fn put_photos(
                 }
             }
         };
-        let outcome = match job {
-            // A file that breaks the work costs only that file. One that went before the panic
-            // is still reported, so that its marks follow it and Undo brings it back.
-            Some(job) => {
-                let finished = catch_panic(|| {
-                    #[cfg(test)]
-                    crate::support::threads::panic_in_a_test_at(path);
-                    put_one()
-                });
-                job.count_done(1);
-                let left = || crate::files::file_io::where_a_step_left_the_file(path, target);
-                finished.unwrap_or_else(|| PhotoOutcome::Broke(left()))
-            }
-            None => put_one(),
-        };
+        // A file that breaks the work costs only that file. One that went before the panic is
+        // still reported, so that its marks follow it and Undo brings it back, and in an Undo
+        // one not back stays in it.
+        let finished = catch_panic(|| {
+            #[cfg(test)]
+            crate::support::threads::panic_in_a_test_at(path);
+            put_one()
+        });
+        if let Some(job) = job {
+            job.count_done(1);
+        }
+        let left = || crate::files::file_io::where_a_step_left_the_file(path, target);
+        let outcome = finished.unwrap_or_else(|| PhotoOutcome::Broke(left()));
         if !outcome.is_put(transfer) {
             leaving.stays(path);
         }
@@ -733,6 +731,34 @@ mod tests {
         assert_eq!(left[0].1, to.join("a.cr2"));
         assert_eq!(std::fs::read_to_string(to.join("a.cr2")).unwrap(), "cr2");
         assert_eq!(std::fs::read_to_string(to.join("a.xmp")).unwrap(), "stem");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// An Undo of a Move in which one photo's work breaks (a panic) puts the other photos back,
+    /// and keeps the broken one, still at its new name, in the Undo.
+    /// Risk: the panic ends the whole Undo, and the photos after it stay where the Move put them.
+    #[test]
+    fn an_undo_of_a_move_puts_the_others_back_after_one_photo_broke() {
+        use crate::support::threads::{BREAKING_FILES, catch_panic, lock_even_if_poisoned};
+        let dir = contract_folder("undo-after-a-panic");
+        let (from, to) = (dir.join("from"), dir.join("to"));
+        std::fs::create_dir_all(&from).unwrap();
+        std::fs::create_dir_all(&to).unwrap();
+        let moved = |n: &str| {
+            std::fs::write(to.join(n), n).unwrap();
+            let now = crate::files::file_io::fingerprint(&to.join(n)).unwrap();
+            (from.join(n), to.join(n), now)
+        };
+        let pairs = vec![moved("a.jpg"), moved("b.jpg"), moved("c.jpg")];
+        lock_even_if_poisoned(&BREAKING_FILES).push(to.join("b.jpg"));
+        let undone = catch_panic(|| super::move_back(pairs, None));
+        lock_even_if_poisoned(&BREAKING_FILES).retain(|p| *p != to.join("b.jpg"));
+        let (back, left, _) = undone.expect("the panic of one photo ended the Undo");
+        let back: Vec<_> = back.into_iter().map(|(_, before)| before).collect();
+        assert_eq!(back, [from.join("a.jpg"), from.join("c.jpg")]);
+        assert_eq!(left.len(), 1);
+        assert_eq!(left[0].1, to.join("b.jpg"));
+        assert_eq!(std::fs::read_to_string(to.join("b.jpg")).unwrap(), "b.jpg");
         std::fs::remove_dir_all(dir).unwrap();
     }
 
