@@ -18,7 +18,9 @@ The rules live in these files, and each is read before the work it covers:
 
 1. A user's file or its metadata is never lost, changed or written over wrongly, and a failed
    write is told to the user (docs/RELEASING.md, *What must be fixed, and when*;
-   docs/CODE_STYLE.md, *Errors, panics and `unsafe`*).
+   docs/CODE_STYLE.md, *Errors, panics and `unsafe`*). After a sudden end of Glimt in the middle
+   of a job (a power cut, a crash), a photo and its sidecar are still never lost, but Glimt's own
+   data (stars, marks, collection entries) is best effort (docs/adr/0011).
 2. An action acts on exactly the files the user picked, never on the shown image in their
    place (*How to add things*, "An action").
 3. Every file, folder name, sidecar and socket message is untrusted input (src/files/AGENTS.md,

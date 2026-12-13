@@ -41,8 +41,9 @@ Audits always find more; this is the bar their findings are ranked against, so a
 not spent polishing whatever the last one dug up.
 
 - **Must fix** — blocks a release, and is the only reason for a dot release:
-  - a user's file lost, changed or written over wrongly, or its metadata (sidecar, marks and
-    stars, collection entry) lost or put on another file;
+  - a user's file or sidecar lost, changed or written over wrongly, or its marks, stars or
+    collection entry lost or put on another file in ordinary use (after a sudden end of Glimt
+    in the middle of a job, Glimt's own data is best effort: [0011](adr/0011-after-a-sudden-end.md));
   - a crash, or a window or operation that hangs, in normal use;
   - a wrong result in normal use: another file shown, saved, moved or deleted than the one
     meant, a feature that does not do what it says;
@@ -54,7 +55,9 @@ not spent polishing whatever the last one dug up.
   docs/ARCHITECTURE.md).
 - **Hardening** — never in a dot release: what needs something planted in Glimt's own
   folders, a deliberate race between two windows at the same moment, scale far past the goals,
-  or a stalled share that only delays. Noted as a GitHub issue labelled `hardening`, where it
+  a stalled share that only delays, or a sudden end of Glimt in the middle of a job (or a share
+  that stops answering mid-step) that touches only Glimt's own data or a sidecar's place
+  ([0011](adr/0011-after-a-sudden-end.md)). Noted as a GitHub issue labelled `hardening`, where it
   waits (*Hardening waits for a reason*).
 
 An audit or review ranks each finding against this bar and says why; one it cannot place is
@@ -74,12 +77,14 @@ Some questions have no sure answer, such as which card is in the reader after a 
 whether a rename went through when a share lost its answer. A guess for each finding (a path, a
 serial number, a UUID, a boot id) closes that finding and opens the next one, and the edge only
 moves. Such a question gets a limit that the maintainer decides: what Glimt does when it cannot
-tell, chosen so that no file or mark is lost or put on another file. Glimt then keeps both
+tell, chosen so that no file or mark is lost or put on another file (a mark after a sudden end
+of Glimt is best effort, [0011](adr/0011-after-a-sudden-end.md)). Glimt then keeps both
 names, keeps the log, lets the marks wait for a later start, and tells the user. The limit is
 written in a `shortcut:` comment where the code decides it, and as a line in the list below.
 
 An audit does not report a case that a listed limit covers. A finding that shows the limit itself
-loses a file or a mark, or puts one on another file, is a must fix of the limit. A new limit, or a
+loses a file or a mark, or puts one on another file, is a must fix of the limit, except a mark
+after a sudden end (0011). A new limit, or a
 change to one, is the maintainer's to decide (AGENTS.md, *What an agent decides, and what it asks*).
 
 The limits decided, one record each in [docs/adr/](adr/):
@@ -105,6 +110,9 @@ The limits decided, one record each in [docs/adr/](adr/):
 - [0010](adr/0010-a-plain-rename-where-the-disk-has-no-other-way.md): where the disk has
   neither RENAME_NOREPLACE nor links, and when a file is written again, a file another program
   puts at the name between the look and the rename is written over.
+- [0011](adr/0011-after-a-sudden-end.md): after a sudden end of Glimt in the middle of a job,
+  photos and sidecars are kept, a sidecar may stay at the old name, and stars, marks and
+  collection entries are best effort.
 
 ## The steps
 
