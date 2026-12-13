@@ -2017,14 +2017,16 @@ impl crate::App {
     }
 
     /// Puts the list in the order the Sort menu now holds. While a listing runs, it is
-    /// started again in the new order, so its answer is in that order. Otherwise the list's own
+    /// started again in the new order, so its answer is in that order. A sort that runs is
+    /// replaced by a new one, whose answer drops the old. Otherwise the list's own
     /// rows are sorted in a thread, with no read of the folder (#396): an order by the names
     /// looks at no file, nor does Ascending or Case in an order that looks at the files, which
     /// keeps each row's key, and another such order looks at the files listed for their keys,
     /// through the gate as a collection's listing does. A whole folder's list is then saved in
     /// the new order (`saved_list`). Before, every change read the whole folder again.
     pub(crate) fn sort_changed(&mut self, ctx: &egui::Context) {
-        if self.folder.is_listing() {
+        // Not `is_listing`, which counts a sort that runs, as that would read the folder.
+        if self.folder.listing_rx.is_some() || self.folder.looking_up.is_some() {
             self.folder.sort_again();
             return self.start_listing(ctx);
         }
@@ -5352,6 +5354,36 @@ mod tests {
         assert_eq!(app.folder.whole_listings(), whole);
         let rows = app.list.rows();
         assert!((0..rows.len()).all(|i| matches!(rows.key(i), Some(SortKey::Size(Some(_))))));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// A second change of order while the first is still sorted sorts the list again, with no
+    /// read of the folder. It read the whole folder again.
+    #[test]
+    fn a_second_order_during_a_sort_does_not_read_the_folder() {
+        let dir =
+            std::env::temp_dir().join(format!("glimt-test-sort-twice-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        for name in ["a.png", "b.png", "c.png"] {
+            image::RgbImage::new(2, 2).save(dir.join(name)).unwrap();
+        }
+        let (mut app, ctx) = app_on(&dir);
+        assert!(run_background_until(&mut app, &ctx, |a| !a
+            .folder
+            .is_listing()));
+        let whole = app.folder.whole_listings();
+        image::RgbImage::new(2, 2).save(dir.join("d.png")).unwrap();
+        app.config.sort_ascending = false;
+        app.sort_changed(&ctx);
+        app.config.sort_case_sensitive = !app.config.sort_case_sensitive;
+        app.sort_changed(&ctx);
+        assert!(app.folder.listing_rx.is_none(), "a listing started");
+        assert!(run_background_until(&mut app, &ctx, |a| !a
+            .folder
+            .is_listing()));
+        assert_eq!(app.list.files(), ["c.png", "b.png", "a.png"]);
+        assert_eq!(app.folder.whole_listings(), whole);
         std::fs::remove_dir_all(dir).unwrap();
     }
 
