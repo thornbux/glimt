@@ -2223,11 +2223,12 @@ fn rename_unjudged(from: Checked<'_>, to: &Path) -> Result<Renamed, StepError> {
 /// name that a look finds, or whose look failed, is there unless its folder's listing proves it
 /// free, as rclone with --vfs-case-insensitive leaves the kernel a name that a look finds for a
 /// moment after its entry was renamed away. The listing proves it only where the fold is exact:
-/// the name and every name listed are ASCII, and none is the name or folds together with it
-/// (`save::names_fold_together`). Rust's lowercase is not the disk's whole fold for other names:
-/// rclone also folds Unicode normalization (Café spelt with a combining accent) and by Go's
-/// `EqualFold` (the Kelvin sign with k), so a name that a look found there is refused as taken,
-/// which is told, rather than renamed over. A folder that cannot be read holds it too. Only a
+/// the name is ASCII, and no listed name is the name, folds together with it
+/// (`save::names_fold_together`), or may fold to it as rclone folds (`may_fold_to_ascii`).
+/// Rust's lowercase is not the disk's whole fold for other names: rclone also folds Unicode
+/// normalization (Café spelt with a combining accent) and by Go's `EqualFold` (the Kelvin sign
+/// with k), so a name that is not ASCII and that a look found there is refused as taken, which
+/// is told, rather than renamed over. A folder that cannot be read holds it too. Only a
 /// name that a look does not find gone is listed, so a rename onto a free name reads no folder.
 fn is_free_for_a_plain_rename(to: &Path, facts: Option<RenameFacts>) -> bool {
     if is_surely_gone(to) {
@@ -2246,9 +2247,35 @@ fn is_free_for_a_plain_rename(to: &Path, facts: Option<RenameFacts>) -> bool {
         return false;
     };
     let folds_to = |n: &std::ffi::OsString| {
-        n == name || !n.is_ascii() || crate::images::save::names_fold_together(to, &folder.join(n))
+        n == name
+            || crate::images::save::names_fold_together(to, &folder.join(n))
+            || (!n.is_ascii() && may_fold_to_ascii(&folder.join(n), name))
     };
     !names.iter().any(folds_to)
+}
+
+/// Returns whether rclone may fold the name of the listed `listed`, which is not ASCII,
+/// together with the ASCII name `name`: it has as many characters, and each folds to the one at
+/// its place, by ASCII case or as one of the few characters whose NFC form or Go `EqualFold` is
+/// ASCII. A listed name that is not UTF-8 cannot be told, and may. Any other name, such as
+/// Ærø.jpg, folds with no ASCII name, so that a folder that lists one still renames plainly
+/// (#384).
+fn may_fold_to_ascii(listed: &Path, name: &std::ffi::OsStr) -> bool {
+    let Some(listed) = listed.file_name().unwrap_or_default().to_str() else {
+        return true;
+    };
+    let folded = |c: char| match c {
+        '\u{212A}' => Some('k'), // KELVIN SIGN, k by EqualFold and K by NFC
+        '\u{17F}' => Some('s'),  // LATIN SMALL LETTER LONG S, s by EqualFold
+        '\u{37E}' => Some(';'),  // GREEK QUESTION MARK, ; by NFC
+        '\u{1FEF}' => Some('`'), // GREEK VARIA, ` by NFC
+        c if c.is_ascii() => Some(c.to_ascii_lowercase()),
+        _ => None,
+    };
+    let name = name.as_encoded_bytes();
+    listed.chars().count() == name.len()
+        && (listed.chars().zip(name))
+            .all(|(c, &b)| folded(c) == Some(char::from(b.to_ascii_lowercase())))
 }
 
 /// Returns what the file system of the folder of `from`, on the mount `mount`, can do when it
@@ -6789,6 +6816,46 @@ mod tests {
         assert_eq!(std::fs::read_to_string(&b).unwrap(), "b");
         assert_eq!(std::fs::read_to_string(&nfd).unwrap(), "nfd");
         assert!(super::is_surely_gone(&nfc));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// A folder that lists a name that is not ASCII, such as Ærø.jpg, still lets the plain
+    /// rename take a name that a look finds there for a moment after its entry went (rclone
+    /// with --vfs-case-insensitive), and one whose characters fold to the name's, such as the
+    /// Kelvin sign for k, is still taken for the name.
+    /// Risk: every case-only rename on rclone was refused in a folder that held one non-ASCII
+    /// name (#384), or a rename went over the entry that rclone takes for the same name.
+    #[test]
+    fn a_listed_name_that_is_not_ascii_holds_only_a_name_it_folds_to() {
+        let dir = std::env::temp_dir().join(format!("glimt-test-not-ascii-{}", std::process::id()));
+        let renamed = |listed: &str, new: &str| {
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::write(dir.join(listed), "other").unwrap();
+            let (b, new) = (dir.join("b.jpg"), dir.join(new));
+            std::fs::write(&b, "b").unwrap();
+            let share = crate::support::test_support::SimulatedShare::over(&dir);
+            share.folds_case();
+            share.cannot_rename_in_one_step();
+            share.cannot_link();
+            share.keeps_a_stale_name(&new);
+            let renamed = super::rename_never_over(super::Checked::in_a_test(&b), &new);
+            share.take_rules_not_reached();
+            drop(share);
+            matches!(renamed, super::Stepped::Done(_))
+        };
+        assert!(
+            renamed("\u{c6}r\u{f8}.jpg", "c.jpg"),
+            "refused beside \u{c6}r\u{f8}.jpg"
+        );
+        assert!(
+            !renamed("\u{212A}.jpg", "k.jpg"),
+            "renamed onto the Kelvin sign's k"
+        );
+        assert!(
+            !renamed("cla\u{17F}.jpg", "CLAS.jpg"),
+            "renamed onto the long s"
+        );
         std::fs::remove_dir_all(dir).unwrap();
     }
 
