@@ -6017,8 +6017,8 @@ Permission is granted to anyone to use this software for any purpose, including 
 3. This notice may not be removed or altered from any source distribution.
 
 ==============================================================================
-moxcms 0.8.1 (LICENSE-APACHE.md)
-pxfm 0.1.30 (LICENSE-APACHE.md)
+moxcms 0.8.2 (LICENSE-APACHE.md)
+pxfm 0.2.2 (LICENSE-APACHE.md)
 ------------------------------------------------------------------------------
 
 Apache License
@@ -6224,8 +6224,8 @@ Apache License
    limitations under the License.
 
 ==============================================================================
-moxcms 0.8.1 (LICENSE.md)
-pxfm 0.1.30 (LICENSE.md)
+moxcms 0.8.2 (LICENSE.md)
+pxfm 0.2.2 (LICENSE.md)
 ------------------------------------------------------------------------------
 
 Copyright (c) Radzivon Bartoshyk. All rights reserved.

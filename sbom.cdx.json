@@ -1,7 +1,7 @@
 {
  "bomFormat": "CycloneDX",
  "specVersion": "1.5",
- "serialNumber": "urn:uuid:ac004c16-687c-56bd-895a-ec9e4803c920",
+ "serialNumber": "urn:uuid:20018295-1a27-5f88-b98f-255d67334d2a",
  "version": 1,
  "metadata": {
   "tools": {
@@ -3760,20 +3760,20 @@
   },
   {
    "type": "library",
-   "bom-ref": "pkg:cargo/moxcms@0.8.1",
+   "bom-ref": "pkg:cargo/moxcms@0.8.2",
    "name": "moxcms",
-   "version": "0.8.1",
+   "version": "0.8.2",
    "description": "Simple Color Management in Rust",
    "licenses": [
     {
      "expression": "BSD-3-Clause OR Apache-2.0"
     }
    ],
-   "purl": "pkg:cargo/moxcms@0.8.1",
+   "purl": "pkg:cargo/moxcms@0.8.2",
    "hashes": [
     {
      "alg": "SHA-256",
-     "content": "bb85c154ba489f01b25c0d36ae69a87e4a1c73a72631fc6c0eb6dde34a73e44b"
+     "content": "c43bc72de2af4ccf9054523f29f90a5d5358c7fa55b10cbed92de2208ba71191"
     }
    ],
    "externalReferences": [
@@ -4510,20 +4510,20 @@
   },
   {
    "type": "library",
-   "bom-ref": "pkg:cargo/pxfm@0.1.30",
+   "bom-ref": "pkg:cargo/pxfm@0.2.2",
    "name": "pxfm",
-   "version": "0.1.30",
+   "version": "0.2.2",
    "description": "Fast and accurate math",
    "licenses": [
     {
      "expression": "BSD-3-Clause OR Apache-2.0"
     }
    ],
-   "purl": "pkg:cargo/pxfm@0.1.30",
+   "purl": "pkg:cargo/pxfm@0.2.2",
    "hashes": [
     {
      "alg": "SHA-256",
-     "content": "d55d956fa96f5ec02be2e13af0e20391a5aa83d6a074e3ad368959d0fab299ea"
+     "content": "9d5207175643fe365c695fd1305b42d6092df342c55a9e9468fed7f65b6ad54f"
     }
    ],
    "externalReferences": [
@@ -8453,7 +8453,7 @@
     "pkg:cargo/jxl-oxide@0.12.6",
     "pkg:cargo/libc@0.2.191",
     "pkg:cargo/miniz_oxide@0.9.1",
-    "pkg:cargo/moxcms@0.8.1",
+    "pkg:cargo/moxcms@0.8.2",
     "pkg:cargo/png@0.18.1",
     "pkg:cargo/regex@1.13.2",
     "pkg:cargo/resvg@0.50.0",
@@ -8558,7 +8558,7 @@
     "pkg:cargo/color_quant@1.1.0",
     "pkg:cargo/gif@0.14.2",
     "pkg:cargo/image-webp@0.2.5",
-    "pkg:cargo/moxcms@0.8.1",
+    "pkg:cargo/moxcms@0.8.2",
     "pkg:cargo/num-traits@0.2.19",
     "pkg:cargo/png@0.18.1",
     "pkg:cargo/qoi@0.4.1",
@@ -8811,10 +8811,10 @@
    ]
   },
   {
-   "ref": "pkg:cargo/moxcms@0.8.1",
+   "ref": "pkg:cargo/moxcms@0.8.2",
    "dependsOn": [
     "pkg:cargo/num-traits@0.2.19",
-    "pkg:cargo/pxfm@0.1.30"
+    "pkg:cargo/pxfm@0.2.2"
    ]
   },
   {
@@ -9020,7 +9020,7 @@
    "dependsOn": []
   },
   {
-   "ref": "pkg:cargo/pxfm@0.1.30",
+   "ref": "pkg:cargo/pxfm@0.2.2",
    "dependsOn": []
   },
   {
