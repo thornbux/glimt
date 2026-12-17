@@ -77,15 +77,15 @@ pub(crate) struct ImageArea {
 }
 
 /// How much of an image a decode job decodes.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub(crate) enum DecodeSize {
     /// The whole image at the view's size.
     Shown,
     /// The whole image at full resolution, for a view zoomed in.
     Full,
     /// The part of a JPEG on screen at the zoom shown, for one too large to decode whole
-    /// (`large_image`).
-    Part(ImagePart),
+    /// (`large_image`), while the `ZoomedPart` that asked for it still wants it.
+    Part(ImagePart, crate::viewer::large_image::PartWanted),
 }
 
 /// An image for the decode workers.
@@ -897,7 +897,7 @@ impl crate::App {
         self.decoding.last_request_number += 1;
         part.asked = Some((self.decoding.last_request_number, ask));
         let _ = (self.decoding.decode_requests).send(DecodeJob {
-            size: DecodeSize::Part(ask),
+            size: DecodeSize::Part(ask, part.wanted()),
             path,
             page: crate::images::decode::PageNumber(0),
             request_number: self.decoding.last_request_number,
@@ -2594,8 +2594,10 @@ pub(crate) fn spawn_decoders(
             let read = crate::files::file_io::fingerprint(&path);
             // The histogram here too, so the UI thread never walks the pixels.
             let (result, part) = match size {
-                DecodeSize::Part(part) => {
-                    let decoded = catch_panic_as_error(|| Ok(jpeg_part(&path, part, rotated)?));
+                DecodeSize::Part(part, wanted) => {
+                    let still = || wanted.is_wanted();
+                    let decoded =
+                        catch_panic_as_error(|| Ok(jpeg_part(&path, part, rotated, still)?));
                     let covers = decoded.as_ref().ok().map(|d| d.2);
                     let decoded = decoded.map(|(img, orig, _)| {
                         let hist = histogram(&img);

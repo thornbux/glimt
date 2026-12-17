@@ -7,6 +7,29 @@
 use crate::images::decode::{ImagePart, fits_decode_limit};
 use eframe::egui;
 use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+/// Whether the part a `ZoomedPart` asked for is still wanted. The `ZoomedPart` ends it when it
+/// is dropped, which is how the view leaves a part: fitted again, another image or texture, or
+/// a part that failed. djpeg asks it as it writes and is stopped when it is no longer wanted.
+/// Before, the view dropped only the request, and the running djpeg went on to its end (#388).
+#[derive(Clone, Debug)]
+pub(crate) struct PartWanted(Arc<AtomicBool>);
+
+impl PartWanted {
+    /// Whether the part is still wanted.
+    pub(crate) fn is_wanted(&self) -> bool {
+        self.0.load(Ordering::Relaxed)
+    }
+}
+
+/// Two are the same when they are of the same `ZoomedPart`.
+impl PartialEq for PartWanted {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
+}
 
 /// The part of the shown image decoded at the zoom shown, for the texture of the image under it.
 pub(crate) struct ZoomedPart {
@@ -20,6 +43,14 @@ pub(crate) struct ZoomedPart {
     /// The part decoded: its texture, what it covers in image pixels, and the part asked for,
     /// which `decode::jpeg_part` covers whole.
     pub(crate) decoded: Option<(egui::TextureHandle, egui::Rect, ImagePart)>,
+    /// Whether its parts are still wanted, until it is dropped.
+    wanted: PartWanted,
+}
+
+impl Drop for ZoomedPart {
+    fn drop(&mut self) {
+        self.wanted.0.store(false, Ordering::Relaxed);
+    }
 }
 
 impl ZoomedPart {
@@ -30,7 +61,13 @@ impl ZoomedPart {
             under,
             asked: None,
             decoded: None,
+            wanted: PartWanted(Arc::new(AtomicBool::new(true))),
         }
+    }
+
+    /// What tells a part's decode whether this `ZoomedPart` still wants it.
+    pub(crate) fn wanted(&self) -> PartWanted {
+        self.wanted.clone()
     }
 
     /// The part to ask for now for a view that shows `seen` of an image of `size` at `eighths`
@@ -293,5 +330,16 @@ mod tests {
                 assert!(arrived > 50, "{arrived} parts at {max_side} {width}");
             }
         }
+    }
+
+    /// Risk: the view leaves a part (fitted, another image) and its djpeg is told nothing, so it
+    /// runs on (#388): dropping the `ZoomedPart` is what ends every part it asked for.
+    #[test]
+    fn a_dropped_zoomed_part_wants_its_part_no_longer() {
+        let part = super::ZoomedPart::new("/a.jpg".into(), eframe::egui::TextureId::Managed(1));
+        let wanted = part.wanted();
+        assert!(wanted.is_wanted());
+        drop(part);
+        assert!(!wanted.is_wanted());
     }
 }

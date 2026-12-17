@@ -1712,11 +1712,13 @@ fn holds_its_pixels(size: [u32; 2], file_bytes: u64) -> bool {
 /// cover, in image pixels, as djpeg widens a part on the left to its blocks. Only a baseline JPEG
 /// in RGB or grey, and one that EXIF does not turn when `rotate`, is decoded in parts. djpeg
 /// keeps a progressive JPEG's coefficients whole (3.5 GB for 44100×13201), and it crops the
-/// image as stored, not as turned.
+/// image as stored, not as turned. djpeg stops when `is_wanted` says the part is no longer
+/// wanted.
 pub fn jpeg_part(
     path: &Path,
     part: ImagePart,
     rotate: bool,
+    is_wanted: impl Fn() -> bool,
 ) -> Result<(egui::ColorImage, [usize; 2], egui::Rect), DecodeError> {
     use jpeg_decoder::{CodingProcess, PixelFormat};
     let _job = start_decode_job();
@@ -1756,7 +1758,7 @@ pub fn jpeg_part(
     ];
     // A block is at most 32 pixels wide at any scale (4 samples of 8 pixels).
     let most = u64::from(sw + 32) * u64::from(sh) * 3 + 64;
-    let img = crate::files::external::djpeg_part(path, &args, most)?;
+    let img = crate::files::external::djpeg_part(path, &args, most, is_wanted)?;
     let widened = img.width().saturating_sub(sw).min(sx);
     if img.height() != sh || img.width() < sw || img.width() > sw + 32 {
         return Err(refused("djpeg gave another part than asked for"));
@@ -3475,7 +3477,7 @@ mod tests {
                 rect: [250, 100, 20, 30],
                 eighths,
             };
-            let (img, size, covers) = super::jpeg_part(&file, part, true).unwrap();
+            let (img, size, covers) = super::jpeg_part(&file, part, true, || true).unwrap();
             assert_eq!(size, [512, 256]);
             // djpeg widens the part on the left to its blocks, at most 16 pixels here.
             assert!((234.0..=250.0).contains(&covers.min.x), "{covers:?}");
@@ -3491,6 +3493,34 @@ mod tests {
             assert!(colour(260.0).b() > 200 && colour(260.0).r() < 60);
         }
         std::fs::remove_file(&file).unwrap();
+    }
+
+    /// Risk: a djpeg part the view no longer wants runs on to its end, beside the next one
+    /// (#388). It is skipped where djpeg is not installed.
+    #[test]
+    fn djpeg_stops_when_the_part_is_no_longer_wanted() {
+        if !crate::files::external::has_program("djpeg") {
+            eprintln!("skipped: no djpeg");
+            return;
+        }
+        let file =
+            std::env::temp_dir().join(format!("glimt-test-unwanted-{}.jpg", std::process::id()));
+        image::RgbImage::from_pixel(512, 256, image::Rgb([90, 120, 150]))
+            .save(&file)
+            .unwrap();
+        let part = super::ImagePart {
+            rect: [0, 0, 512, 256],
+            eighths: 8,
+        };
+        let wanted = super::jpeg_part(&file, part, true, || true);
+        let unwanted = super::jpeg_part(&file, part, true, || false);
+        std::fs::remove_file(&file).unwrap();
+        assert!(wanted.is_ok());
+        let why = match unwanted {
+            Err(e) => e.cause,
+            Ok(_) => panic!("djpeg ran on for a part no longer wanted"),
+        };
+        assert!(why.as_str().contains("no longer wanted"), "{why}");
     }
 
     /// Risk: djpeg holds the whole image of a baseline JPEG stored in a scan for each colour,
@@ -3529,7 +3559,7 @@ mod tests {
             rect: [100, 100, 64, 64],
             eighths: 8,
         };
-        let decoded = super::jpeg_part(&file, part, true);
+        let decoded = super::jpeg_part(&file, part, true, || true);
         std::fs::remove_file(&file).unwrap();
         let why = match decoded {
             Err(e) => e.cause,

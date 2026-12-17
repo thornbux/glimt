@@ -583,11 +583,13 @@ pub fn ffmpeg_ppm(
 /// PPM or PGM of at most `max` bytes, which the decodes' budget holds before djpeg starts. The
 /// file is opened here and given on djpeg's input, so no name is read as an option. A djpeg
 /// that is not there, fails, gives more or takes longer than `PROGRAM_TIME_LIMIT` is an error,
-/// and the view then decodes the JPEG whole at a fraction of its size.
+/// and the view then decodes the JPEG whole at a fraction of its size. djpeg is stopped as soon
+/// as `is_wanted` says the part is no longer wanted, asked each time it writes (#388).
 pub fn djpeg_part(
     path: &Path,
     args: &[String],
     max: u64,
+    is_wanted: impl Fn() -> bool,
 ) -> Result<image::DynamicImage, crate::images::decode::DecodeError> {
     use crate::images::decode::{DecodeError, DecodeInput, told_by_program};
     let input = DecodeInput::reserve(max)?;
@@ -605,8 +607,13 @@ pub fn djpeg_part(
         .stdin(file)
         .spawn()
         .map_err(|e| DecodeError::with_reason_of(&e, crate::untranslated!("djpeg: {e}", e)))?;
-    let (out, err, ended) = counted_output_of(&mut child, max, PROGRAM_TIME_LIMIT, |_| true);
+    let (out, err, ended) = counted_output_of(&mut child, max, PROGRAM_TIME_LIMIT, |_| is_wanted());
     let failed = |cause| DecodeError::new(told_by_program(&err), cause);
+    if !is_wanted() {
+        return Err(failed(ShownText::untranslated(
+            "djpeg: the part is no longer wanted",
+        )));
+    }
     match (out, ended) {
         (Some(out), Ended::Well) if !out.is_empty() => {
             crate::images::decode::from_memory(&input.holding(out)?)
