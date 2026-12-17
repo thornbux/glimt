@@ -129,22 +129,30 @@ impl SavesStopped {
 pub(crate) struct SaveTicket {
     times_cleared: u64,
     stopped: SavesStopped,
+    /// The stop of the listing or sort that saves: once set, its list is not saved.
+    listing_stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
 }
 
 impl SaveTicket {
     /// Returns the ticket of a listing that begins now, in the window whose saves `stopped`
-    /// tells of.
-    pub(crate) fn now(stopped: &SavesStopped) -> SaveTicket {
+    /// tells of, and that `listing_stop` stops.
+    pub(crate) fn now(
+        stopped: &SavesStopped,
+        listing_stop: &std::sync::Arc<std::sync::atomic::AtomicBool>,
+    ) -> SaveTicket {
         SaveTicket {
             times_cleared: TIMES_CLEARED.load(Ordering::SeqCst),
             stopped: stopped.clone(),
+            listing_stop: listing_stop.clone(),
         }
     }
 
-    /// Returns whether no clearing of the saved lists came after this ticket was made, and no
-    /// save of its window failed.
+    /// Returns whether no clearing of the saved lists came after this ticket was made, no save
+    /// of its window failed, and its listing was not stopped.
     fn is_current(&self) -> bool {
-        TIMES_CLEARED.load(Ordering::SeqCst) == self.times_cleared && !self.stopped.is_stopped()
+        TIMES_CLEARED.load(Ordering::SeqCst) == self.times_cleared
+            && !self.stopped.is_stopped()
+            && !self.listing_stop.load(Ordering::SeqCst)
     }
 }
 
@@ -589,17 +597,50 @@ mod tests {
         // so it is tried until one fails.
         let fails = || {
             (0..10).any(|_| {
-                save_at(&path, b"list", &SaveTicket::now(&stopped));
+                save_at(
+                    &path,
+                    b"list",
+                    &SaveTicket::now(&stopped, &Default::default()),
+                );
                 stopped.is_stopped()
             })
         };
         assert!(fails());
-        save_at(&path, b"list", &SaveTicket::now(&stopped));
+        save_at(
+            &path,
+            b"list",
+            &SaveTicket::now(&stopped, &Default::default()),
+        );
         assert_eq!(crate::files::file_io::take_saves_failed().len(), 1);
         stopped.go_on();
         assert!(fails());
         assert_eq!(crate::files::file_io::take_saves_failed().len(), 1);
         std::fs::remove_file(blocker).unwrap();
+    }
+
+    /// Risk: a sort that another listing stopped saves its list with keys not looked at
+    /// (#399's stop gives them at once), which the next open of the folder shows.
+    #[test]
+    fn a_stopped_listing_saves_no_list() {
+        let dir =
+            std::env::temp_dir().join(format!("glimt-test-stopped-save-{}", std::process::id()));
+        let path = dir.join("list");
+        let (stopped, stop) = (SavesStopped::default(), std::sync::Arc::default());
+        let ticket = SaveTicket::now(&stopped, &stop);
+        stop.store(true, std::sync::atomic::Ordering::SeqCst);
+        save_at(&path, b"list", &ticket);
+        crate::files::file_io::wait_for_queued_writes();
+        assert!(!path.exists());
+        // The same save, not stopped, is written (tried again, as another test's clearing of
+        // the lists between the ticket and the save skips it).
+        let not_stopped = std::sync::Arc::default();
+        let written = (0..10).any(|_| {
+            save_at(&path, b"list", &SaveTicket::now(&stopped, &not_stopped));
+            crate::files::file_io::wait_for_queued_writes();
+            path.exists()
+        });
+        assert!(written);
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// Each choice that makes a listing differ gives its saved list a file of its own: another

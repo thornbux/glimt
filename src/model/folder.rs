@@ -1960,6 +1960,10 @@ impl crate::App {
         // A collection keeps its own order unless the Sort menu was used.
         let sort = collection.is_none() || self.folder.sort_collection;
         let folders = self.folder.folders.clone();
+        // The listing before stops, if it is still reading a tree; the ticket holds the new stop.
+        self.folder.listing_stop.store(true, Ordering::Relaxed);
+        self.folder.listing_stop = Arc::default();
+        let stop = self.folder.listing_stop.clone();
         let saved_list_use = self.saved_list_use();
         let (saved_tx, saved_rx) = mpsc::channel();
         self.folder.saved_rx = Receiving::of(saved_rx);
@@ -1984,10 +1988,6 @@ impl crate::App {
             .then_some(())
             .filter(|_| folders.is_empty() && self.folder.listed_as() == Some(&same))
             .map(|_| self.list.files().to_vec());
-        // The listing before stops, if it is still reading a tree.
-        self.folder.listing_stop.store(true, Ordering::Relaxed);
-        self.folder.listing_stop = Arc::default();
-        let stop = self.folder.listing_stop.clone();
         let (subdirs_tx, subdirs_rx) = mpsc::channel();
         self.folder.subdirs_rx = Receiving::of(subdirs_rx);
         // The channel has room for one part. A window that is not drawn (minimized, or on
@@ -2077,17 +2077,14 @@ impl crate::App {
         // 500,000 names, once for each change of the order; share them with the thread (an Arc
         // in List) if folders grow far past that.
         let rows = self.list.rows().clone();
-        let save = match (&self.folder.listed_as, c.remember_file_lists) {
-            (Some((listed, ListRead::Whole)), true) => Some((
-                listed.0.clone(),
-                listed.1,
-                listed.5,
-                SaveTicket::now(&self.folder.saves_stopped),
-            )),
-            _ => None,
-        };
         self.folder.listing_stop.store(true, Ordering::Relaxed);
         self.folder.listing_stop = Arc::default();
+        let save = match (&self.folder.listed_as, c.remember_file_lists) {
+            (Some((listed, ListRead::Whole)), true) => {
+                Some((listed.0.clone(), listed.1, listed.5, self.save_ticket()))
+            }
+            _ => None,
+        };
         let mut gate = listing::ReadsFirst::for_files_anywhere(self.decoding.images_awaited())
             .ended_by(self.folder.listing_stop.clone());
         self.folder.sort_collection = self.folder.collection.is_some();
@@ -2147,6 +2144,13 @@ impl crate::App {
         self.folder.listed_as = listed_as;
     }
 
+    /// The ticket of the listing or sort that starts now, under the listing stop just made:
+    /// stopped, it saves no list (a resort stopped by another listing saved its keys not looked
+    /// at, #399's stop).
+    fn save_ticket(&self) -> SaveTicket {
+        SaveTicket::now(&self.folder.saves_stopped, &self.folder.listing_stop)
+    }
+
     /// Returns what the listing that starts does with the saved list of its place. A saved list
     /// is kept of one folder or tree read whole (no collection, no several folders and no
     /// subfolder read again), with the setting on, and shown when the folder was just opened and
@@ -2158,8 +2162,8 @@ impl crate::App {
         let just_opened = self.folder.lists_tree_in_parts && self.list.files().is_empty();
         match (self.config.remember_file_lists && whole_place, just_opened) {
             (false, _) => SavedListUse::Off,
-            (true, false) => SavedListUse::Save(SaveTicket::now(&self.folder.saves_stopped)),
-            (true, true) => SavedListUse::ShowThenSave(SaveTicket::now(&self.folder.saves_stopped)),
+            (true, false) => SavedListUse::Save(self.save_ticket()),
+            (true, true) => SavedListUse::ShowThenSave(self.save_ticket()),
         }
     }
 
@@ -4270,7 +4274,7 @@ mod tests {
         );
         assert!(!started.list.has_unchecked_entries());
         // Turned off, the lists go, and a listing that began before saves none.
-        let before = crate::model::saved_list::SaveTicket::now(app.folder.saves_stopped());
+        let before = app.save_ticket();
         let plain = crate::model::saved_list::unpacked(&key, app.list.rows()).unwrap();
         app.set_remember_file_lists(false);
         crate::files::file_io::wait_for_queued_writes();
