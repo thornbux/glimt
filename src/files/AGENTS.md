@@ -223,9 +223,11 @@ says.
   in `contract_ops()`. Its function starts a job log (`JobLog::start`, through one of the
   `start_…` functions of `journal`), so that a kill halfway leaves no marks, stars or collection
   entries at the old names, or `KEEPS_NO_JOB_LOG` says why it needs none
-  (`every_operation_in_the_contract_keeps_a_job_log`). An operation that leaves an Undo takes
-  `undo_on_the_way` when it starts and hands the token on with its Undo (`ReportedUndo::New`,
-  `RenameOutcome`), and the window sets a new Undo only through `FileOperations::set_new_undo`,
+  (`every_operation_in_the_contract_keeps_a_job_log`). What the log keeps of marks, stars and
+  collection entries is best effort after a sudden end
+  ([0011](../../docs/adr/0011-after-a-sudden-end.md)); the tests still check it. An operation
+  that leaves an Undo takes `undo_on_the_way` when it starts and hands the token on with its
+  Undo (`ReportedUndo::New`, `RenameOutcome`), and the window sets a new Undo only through `FileOperations::set_new_undo`,
   which takes the token. So Ctrl+Z waits until the Undo is in place, and the types hold it. The
   rest of an Undo that Ctrl+Z itself took and could not finish is kept through `keep_remainder`,
   which needs no token, as nothing waits for it.
