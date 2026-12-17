@@ -5,6 +5,13 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed
+
+- Opening another folder, or another order in the Sort menu, while a list was still being put
+  in order by date, size or EXIF date stops the looks at its files (#399). Before, only the
+  waits stopped, and the old list went on looking at every remaining file, on a share for a
+  long time.
+
 ## [0.121.0] - 2026-12-13
 
 ### Changed
