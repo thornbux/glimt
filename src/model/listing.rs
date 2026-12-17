@@ -1168,7 +1168,16 @@ impl ReadsFirst {
     /// file, not its folder, because a gate for files anywhere asks about the path it is given.
     /// Before, a collection's files were asked about by its folder, "/", which is on no share,
     /// and a sorted collection on a share read every key before the image awaited.
+    ///
+    /// A gate that was stopped looks at no file and gives the key of one that could not be
+    /// looked at: the listing, list put in order or collection it serves was left for another,
+    /// whose answer takes its place, so its keys are never shown. Before, a stop ended only the
+    /// waits, and the loop went on looking at every remaining file, on a share for a long time
+    /// (#399).
     pub(crate) fn sort_key(&mut self, path: &Path, by: Sort) -> SortKey {
+        if self.stop.load(std::sync::atomic::Ordering::Relaxed) {
+            return SortKey::not_looked_at(by);
+        }
         self.before_a_look(path);
         sort_key(path, by)
     }
@@ -3770,5 +3779,26 @@ mod tests {
         );
         test_mount(&one, None);
         test_mount(&other, None);
+    }
+
+    /// A stopped gate looks at no more files: the risk is a key loop of a listing left for
+    /// another that goes on looking at every remaining file, on a share for a long time (#399).
+    #[test]
+    fn a_stopped_gate_looks_at_no_file() {
+        use super::{ImagesAwaited, ReadsFirst, Sort, SortKey};
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicBool, Ordering};
+        let dir =
+            std::env::temp_dir().join(format!("glimt-test-stopped-gate-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("a.jpg");
+        std::fs::write(&file, [0u8; 7]).unwrap();
+        let stop = Arc::new(AtomicBool::new(false));
+        let mut gate =
+            ReadsFirst::for_files_anywhere(&ImagesAwaited::default()).ended_by(stop.clone());
+        assert_eq!(gate.sort_key(&file, Sort::Size), SortKey::Size(Some(7)));
+        stop.store(true, Ordering::Relaxed);
+        assert_eq!(gate.sort_key(&file, Sort::Size), SortKey::Size(None));
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }
