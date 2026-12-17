@@ -282,6 +282,7 @@ fn run_drawing_child(
         picture + 4096,
         limit,
         |_| true,
+        None,
     ))
 }
 

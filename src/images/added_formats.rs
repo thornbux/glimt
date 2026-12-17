@@ -124,10 +124,13 @@ impl AddedFormat {
             )
         };
         let mut input = crate::images::decode::DecodeInput::reserve(0).map_err(named)?;
-        let (image, err, ended) =
-            crate::files::external::counted_output_of(&mut child, max, limit, |length| {
-                input.grow_to(length, max).is_ok()
-            });
+        let (image, err, ended) = crate::files::external::counted_output_of(
+            &mut child,
+            max,
+            limit,
+            |length| input.grow_to(length, max).is_ok(),
+            None,
+        );
         let image = image.ok_or_else(|| {
             let cause = crate::tf!("{name}: image too large", name);
             DecodeError::new(DecodeFailure::TooLarge, cause)

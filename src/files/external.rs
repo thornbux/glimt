@@ -43,8 +43,23 @@ pub struct Watchdog {
     state: std::sync::Arc<WatchdogState>,
 }
 
+/// Whether the work a program does is still wanted, asked by its `Watchdog` every 100 ms, which
+/// stops the program as soon as it is not, also before it writes anything (a part of a JPEG the
+/// view left, #388).
+pub type StillWanted = std::sync::Arc<dyn Fn() -> bool + Send + Sync>;
+
 impl Watchdog {
     pub fn new(pid: u32, limit: std::time::Duration) -> Watchdog {
+        Watchdog::stopping_when_unwanted(pid, limit, None)
+    }
+
+    /// The watchdog of `new`, which also ends the process group of `pid` as soon as `wanted`
+    /// says its work is no longer wanted. That is no giving up (`gave_up`): the program failed.
+    pub fn stopping_when_unwanted(
+        pid: u32,
+        limit: std::time::Duration,
+        wanted: Option<StillWanted>,
+    ) -> Watchdog {
         use std::sync::atomic::Ordering::Relaxed;
         let state = std::sync::Arc::new(WatchdogState {
             ended: false.into(),
@@ -58,6 +73,10 @@ impl Watchdog {
             loop {
                 std::thread::sleep(step);
                 if watchdog_state.ended.load(Relaxed) {
+                    return;
+                }
+                if wanted.as_ref().is_some_and(|wanted| !wanted()) {
+                    stop_group(-(pid as i32), || watchdog_state.ended.load(Relaxed));
                     return;
                 }
                 // The pause is read under the lock that `paused_while` sets it under, so the
@@ -374,7 +393,7 @@ pub fn run_limited(
 /// cannot reach. Then, unless `ended` says within a second that the group is over, it sends
 /// KILL to what is left. This is the one way Glimt stops a program, used by the `Watchdog`
 /// (which `output_of` runs too) and for a program that gave too much.
-fn stop_group(group: i32, ended: impl Fn() -> bool) {
+fn stop_group(group: i32, mut ended: impl FnMut() -> bool) {
     #[allow(unsafe_code)]
     // SAFETY: kill has no preconditions, and the group is ours and not yet waited for.
     unsafe {
@@ -437,7 +456,7 @@ pub fn output_of(
     max: u64,
     limit: std::time::Duration,
 ) -> (Option<Vec<u8>>, String, bool) {
-    let (out, mut err, ended) = counted_output_of(child, max, limit, |_| true);
+    let (out, mut err, ended) = counted_output_of(child, max, limit, |_| true, None);
     if ended == Ended::TimedOut {
         err = format!("{err}\n{TIMED_OUT}");
     }
@@ -448,16 +467,19 @@ pub fn output_of(
 /// each time it grows, and how it ended. When `count` refuses it, the program is stopped and
 /// the output is `None`, as when it writes too much. A decode counts the output in its budget
 /// this way while the program still writes. A decode with nothing to count passes a `count`
-/// that takes every length, for the time limit told apart from a failure.
+/// that takes every length, for the time limit told apart from a failure. The program is also
+/// stopped as soon as `wanted` says its work is no longer wanted
+/// (`Watchdog::stopping_when_unwanted`).
 pub fn counted_output_of(
     child: &mut std::process::Child,
     max: u64,
     limit: std::time::Duration,
     mut count: impl FnMut(u64) -> bool,
+    wanted: Option<StillWanted>,
 ) -> (Option<Vec<u8>>, String, Ended) {
     use std::io::Read;
     let group = -(child.id() as i32);
-    let watchdog = Watchdog::new(child.id(), limit);
+    let watchdog = Watchdog::stopping_when_unwanted(child.id(), limit, wanted);
     let errors = child.stderr.take().map(|e| {
         let (tx, rx) = std::sync::mpsc::channel();
         threads::spawn(Busy::NoPointer(Unwaited::CallerWaits), move || {
@@ -482,8 +504,10 @@ pub fn counted_output_of(
         }
     }
     let large = refused;
+    // The program is over once it is waited for, so the KILL is not sent and nothing waits
+    // the second for it. Before, every stop for its output took that second.
     if large {
-        stop_group(group, || false);
+        stop_group(group, || matches!(child.try_wait(), Ok(Some(_))));
     }
     #[allow(clippy::disallowed_methods)] // under the Watchdog above
     let ok = child.wait().is_ok_and(|s| s.success());
@@ -560,7 +584,8 @@ pub fn ffmpeg_ppm(
             let cause = crate::tf!("video, HEIC and AVIF need ffmpeg: {e}", e);
             DecodeError::with_reason_of(&e, cause)
         })?;
-    let (frame, err, ended) = counted_output_of(&mut child, limit, PROGRAM_TIME_LIMIT, |_| true);
+    let (frame, err, ended) =
+        counted_output_of(&mut child, limit, PROGRAM_TIME_LIMIT, |_| true, None);
     let frame = frame.ok_or(DecodeError::new(
         DecodeFailure::TooLarge,
         ShownText::untranslated("image too large"),
@@ -589,7 +614,7 @@ pub fn djpeg_part(
     path: &Path,
     args: &[String],
     max: u64,
-    is_wanted: impl Fn() -> bool,
+    is_wanted: impl Fn() -> bool + Send + Sync + 'static,
 ) -> Result<image::DynamicImage, crate::images::decode::DecodeError> {
     use crate::images::decode::{DecodeError, DecodeInput, told_by_program};
     let input = DecodeInput::reserve(max)?;
@@ -607,7 +632,14 @@ pub fn djpeg_part(
         .stdin(file)
         .spawn()
         .map_err(|e| DecodeError::with_reason_of(&e, crate::untranslated!("djpeg: {e}", e)))?;
-    let (out, err, ended) = counted_output_of(&mut child, max, PROGRAM_TIME_LIMIT, |_| is_wanted());
+    let is_wanted: StillWanted = std::sync::Arc::new(is_wanted);
+    let (out, err, ended) = counted_output_of(
+        &mut child,
+        max,
+        PROGRAM_TIME_LIMIT,
+        |_| is_wanted(),
+        Some(is_wanted.clone()),
+    );
     let failed = |cause| DecodeError::new(told_by_program(&err), cause);
     if !is_wanted() {
         return Err(failed(ShownText::untranslated(
@@ -1238,6 +1270,46 @@ mod tests {
         assert!(watchdog.gave_up() && start.elapsed() < std::time::Duration::from_secs(5));
     }
 
+    /// Risk: a program whose work is no longer wanted runs on until it writes, or to its end
+    /// (#388: a djpeg part skips the rows above it before it writes anything).
+    #[test]
+    fn a_program_no_longer_wanted_is_stopped_before_it_writes() {
+        let mut child = super::stoppable_command("sleep").arg("10").spawn().unwrap();
+        let start = std::time::Instant::now();
+        let wanted: super::StillWanted = std::sync::Arc::new(|| false);
+        let (_, _, ended) = super::counted_output_of(
+            &mut child,
+            1024,
+            super::PROGRAM_TIME_LIMIT,
+            |_| true,
+            Some(wanted),
+        );
+        assert_eq!(ended, super::Ended::Failed);
+        assert!(
+            start.elapsed() < std::time::Duration::from_secs(2),
+            "{:?}",
+            start.elapsed()
+        );
+    }
+
+    /// Risk: a program stopped for its output keeps its caller a whole second, waiting for a
+    /// KILL it does not need, and a decoder with it.
+    #[test]
+    fn a_program_stopped_for_its_output_is_not_waited_for_a_second() {
+        let mut child = super::stoppable_command("yes").spawn().unwrap();
+        let start = std::time::Instant::now();
+        let (out, _, _) = super::counted_output_of(
+            &mut child,
+            1 << 30,
+            super::PROGRAM_TIME_LIMIT,
+            |_| false,
+            None,
+        );
+        assert!(out.is_none());
+        let took = start.elapsed();
+        assert!(took < std::time::Duration::from_millis(800), "{took:?}");
+    }
+
     /// Every program Glimt may stop has a process group of its own and no terminal for its
     /// input. Handed the terminal Glimt was started from, ffmpeg stopped itself (SIGTTOU), and
     /// every HEIC, AVIF and video frame waited 30 seconds for nothing.
@@ -1264,13 +1336,19 @@ mod tests {
             .unwrap();
         let mut has_waited = false;
         let limit = std::time::Duration::from_millis(500);
-        let (out, err, ended) = super::counted_output_of(&mut child, 1 << 20, limit, |_| {
-            if !has_waited {
-                has_waited = true;
-                std::thread::sleep(std::time::Duration::from_millis(1500));
-            }
-            true
-        });
+        let (out, err, ended) = super::counted_output_of(
+            &mut child,
+            1 << 20,
+            limit,
+            |_| {
+                if !has_waited {
+                    has_waited = true;
+                    std::thread::sleep(std::time::Duration::from_millis(1500));
+                }
+                true
+            },
+            None,
+        );
         assert_eq!(ended, super::Ended::Well, "{err}");
         assert_eq!(out.map(|out| out.len()), Some(200_000));
     }

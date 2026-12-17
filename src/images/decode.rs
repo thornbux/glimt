@@ -1718,7 +1718,7 @@ pub fn jpeg_part(
     path: &Path,
     part: ImagePart,
     rotate: bool,
-    is_wanted: impl Fn() -> bool,
+    is_wanted: impl Fn() -> bool + Send + Sync + 'static,
 ) -> Result<(egui::ColorImage, [usize; 2], egui::Rect), DecodeError> {
     use jpeg_decoder::{CodingProcess, PixelFormat};
     let _job = start_decode_job();
@@ -3513,9 +3513,16 @@ mod tests {
             eighths: 8,
         };
         let wanted = super::jpeg_part(&file, part, true, || true);
-        let unwanted = super::jpeg_part(&file, part, true, || false);
+        // Asked while djpeg runs, not only after it ended: once is the check after the end.
+        let asked = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let counted = asked.clone();
+        let unwanted = super::jpeg_part(&file, part, true, move || {
+            counted.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            false
+        });
         std::fs::remove_file(&file).unwrap();
         assert!(wanted.is_ok());
+        assert!(asked.load(std::sync::atomic::Ordering::Relaxed) > 1);
         let why = match unwanted {
             Err(e) => e.cause,
             Ok(_) => panic!("djpeg ran on for a part no longer wanted"),

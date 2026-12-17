@@ -2557,10 +2557,13 @@ pub(crate) fn spawn_decoders(
                 max_box,
             } = job;
             // This cancels work, skipping images the user has already moved past.
+            // A part the view has left since it was asked for is skipped too (#388).
             let judge = || {
                 let kept = lock_even_if_poisoned(&kept_images);
                 let n = full_resolution_count.load(Ordering::Relaxed);
-                is_wanted(&kept, n, &path, size != DecodeSize::Shown)
+                let (wanted, is_shown) = is_wanted(&kept, n, &path, size != DecodeSize::Shown);
+                let part_left = matches!(&size, DecodeSize::Part(_, w) if !w.is_wanted());
+                (wanted && !part_left, is_shown)
             };
             // An image read ahead lets the images awaited go first. It is judged before the
             // wait, during it and after it, as the user may move past it meanwhile. The last
@@ -2595,7 +2598,7 @@ pub(crate) fn spawn_decoders(
             // The histogram here too, so the UI thread never walks the pixels.
             let (result, part) = match size {
                 DecodeSize::Part(part, wanted) => {
-                    let still = || wanted.is_wanted();
+                    let still = move || wanted.is_wanted();
                     let decoded =
                         catch_panic_as_error(|| Ok(jpeg_part(&path, part, rotated, still)?));
                     let covers = decoded.as_ref().ok().map(|d| d.2);
