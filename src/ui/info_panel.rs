@@ -1637,6 +1637,7 @@ mod tests {
     /// name in the other folder's list, and an edit that waited was dropped with the old list.
     #[test]
     fn an_edit_read_from_a_saved_row_is_saved_when_another_folder_opens() {
+        let _lists = crate::support::test_support::saved_lists_held();
         let dir = std::env::temp_dir().join(format!("glimt-test-kw-saved-{}", std::process::id()));
         let other = dir.with_extension("other");
         for d in [&dir, &other] {

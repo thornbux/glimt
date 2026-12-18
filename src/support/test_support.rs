@@ -43,6 +43,11 @@ static SHARED_SETTINGS_CHANGING: std::sync::atomic::AtomicBool =
 /// of a test that times it, as it did now and then under load.
 static OWN_WRITER: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
+/// The saved file lists, which every test shares: turning the setting off clears them all and
+/// skips every save begun before (`saved_list::clear_saved_lists`). A test that turns it on holds
+/// this lock, so another such test's clearing never drops its saves, as it did now and then.
+static SAVED_LISTS: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 /// The rules of every simulated share that a test has put over its folder (`SimulatedShare`).
 /// They are shared by every thread, as the work that looks runs in threads of its own, and each
 /// share holds rules only for the names in its own folder.
@@ -2715,6 +2720,12 @@ pub(crate) fn test_config() -> crate::files::config::Config {
         language: "en".into(),
         ..Default::default()
     }
+}
+
+/// Keeps this test apart from the other tests that save file lists (`SAVED_LISTS`), until the
+/// guard it returns is dropped.
+pub(crate) fn saved_lists_held() -> std::sync::MutexGuard<'static, ()> {
+    lock_even_if_poisoned(&SAVED_LISTS)
 }
 
 /// Keeps this test apart from the other tests that hold Glimt's own writer thread on purpose or

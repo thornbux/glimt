@@ -4198,6 +4198,7 @@ mod tests {
     #[test]
     fn a_saved_list_shows_at_once_and_the_listing_puts_it_right() {
         use std::os::unix::fs::PermissionsExt;
+        let _lists = crate::support::test_support::saved_lists_held();
         let dir =
             std::env::temp_dir().join(format!("glimt-test-saved-list-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
@@ -5354,6 +5355,7 @@ mod tests {
     /// again (#396).
     #[test]
     fn a_name_order_sorts_the_list_without_reading_the_folder() {
+        let _lists = crate::support::test_support::saved_lists_held();
         let dir = std::env::temp_dir().join(format!("glimt-test-name-sort-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
