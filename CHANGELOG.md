@@ -5,6 +5,15 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed
+
+- After a sudden end of Glimt in the middle of a Move or its Undo (a power cut, a crash), or a
+  share that stopped answering in the middle of one of its steps, the next start no longer moves
+  stars, marks and collection entries to the files' new names, and no longer brings a sidecar
+  left at its photo's old name to the photo; photos and sidecars are never lost (ADR 0011). A
+  Move log that an older Glimt left from such an end is removed at the start without repair: if
+  your Glimt was ended in the middle of a job, start it once before you upgrade (#342).
+
 ## [0.122.0] - 2026-12-18
 
 ### Fixed
