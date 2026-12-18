@@ -283,6 +283,7 @@ impl crate::App {
             // dialog, because it would send the job to the printer with every copy.
             let enter = self.answers(ctx, egui::Key::Enter);
             let modal = egui::Modal::new(egui::Id::unique("print dialog")).show(ctx, |ui| {
+                crate::ui::menus::framed_buttons(ui);
                 let n = dialog.paths.len();
                 ui.show_strong(match n {
                     1 => tr("Print the image").to_owned(),

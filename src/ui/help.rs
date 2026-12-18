@@ -1348,6 +1348,7 @@ pub fn window(ctx: &egui::Context, page: &mut Option<Page>, delete_key: bool) {
         .default_width(560.0)
         .default_height(520.0)
         .show(ctx, |ui| {
+            crate::ui::menus::framed_buttons(ui);
             ui.spacing_mut().scroll = egui::style::ScrollStyle::solid();
             egui::ScrollArea::vertical().show(ui, |ui| match shown {
                 Page::Manual => manual(ui),

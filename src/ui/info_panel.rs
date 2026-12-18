@@ -968,6 +968,7 @@ impl crate::App {
                 .default_size([560.0, 600.0])
                 .vscroll(true)
                 .show(ctx, |ui| {
+                    crate::ui::menus::framed_buttons(ui);
                     if all.is_empty() {
                         ui.show_weak(tr("No EXIF data"));
                     }

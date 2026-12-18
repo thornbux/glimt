@@ -171,6 +171,7 @@ impl crate::App {
         }
         let mut go = false;
         let modal = egui::Modal::new(egui::Id::unique("save as")).show(ctx, |ui| {
+            crate::ui::menus::framed_buttons(ui);
             ui.show_strong(tr("Save As"));
             ui.show_label(escaped_file_name(&dialog.path));
             save_as_fields(ui, &mut dialog);

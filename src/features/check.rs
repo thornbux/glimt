@@ -65,6 +65,7 @@ impl crate::App {
             .open(&mut open)
             .default_size([560.0, 400.0])
             .show(ctx, |ui| {
+                crate::ui::menus::framed_buttons(ui);
                 let Some(c) = &check else {
                     ui.show_label(tf!(
                         "Opens each of the {count} in the list, as the viewer would, and lists \

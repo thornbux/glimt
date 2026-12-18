@@ -1344,6 +1344,44 @@ pub(crate) fn button_enabled(
     noted(&ui.add_enabled(on, egui::Button::new(text)), text)
 }
 
+/// Gives the buttons and drop-down lists drawn in `ui` a background at rest, for the inside of a
+/// window or a dialog. There a flat button reads as text beside the labels; the bars and menus
+/// keep flat buttons that light up under the pointer, as in GNOME and KDE. The background lies
+/// between the window's and the one under the pointer, so a pointer over it still shows.
+pub(crate) fn framed_buttons(ui: &mut egui::Ui) {
+    let visuals = ui.visuals_mut();
+    let hovered = visuals.widgets.hovered.weak_bg_fill;
+    visuals.widgets.inactive.weak_bg_fill = visuals.window_fill.lerp_to_gamma(hovered, 0.65);
+}
+
+/// Draws a button of `text` that removes files, such as Move to Trash, in red with white text,
+/// as GNOME draws a destructive action, so that it stands apart from the buttons beside it. It
+/// can be clicked only when `on`, and is noted as `button` does.
+pub(crate) fn destructive_button(
+    ui: &mut egui::Ui,
+    on: bool,
+    text: impl AsRef<ShownText>,
+) -> egui::Response {
+    use egui::Color32;
+    // White text has at least 4.5:1 (WCAG AA) on each of the three reds.
+    let reds = [(192, 28, 40), (206, 36, 48), (165, 22, 34)];
+    ui.scope(|ui| {
+        let widgets = &mut ui.visuals_mut().widgets;
+        let states = [
+            &mut widgets.inactive,
+            &mut widgets.hovered,
+            &mut widgets.active,
+        ];
+        for (state, (r, g, b)) in states.into_iter().zip(reds) {
+            state.weak_bg_fill = Color32::from_rgb(r, g, b);
+            state.bg_fill = state.weak_bg_fill;
+            state.fg_stroke.color = Color32::WHITE;
+        }
+        button_enabled(ui, on, text)
+    })
+    .inner
+}
+
 /// Draws a small button of `text`, noted as `button` does.
 pub(crate) fn small_button(ui: &mut egui::Ui, text: impl AsRef<ShownText>) -> egui::Response {
     let text = text.as_ref().as_str();

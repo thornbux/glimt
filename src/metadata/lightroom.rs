@@ -327,6 +327,7 @@ impl crate::App {
             .collect();
         let (mut next, mut back, mut go) = (false, false, false);
         let modal = egui::Modal::new(egui::Id::unique("lightroom")).show(ctx, |ui| {
+            crate::ui::menus::framed_buttons(ui);
             ui.show_strong(tr("Import from Lightroom"));
             match &mut lr.plan {
                 None => {

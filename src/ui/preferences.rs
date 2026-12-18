@@ -236,8 +236,8 @@ impl crate::App {
             .resizable(false)
             .collapsible(false)
             .show(ctx, |ui| {
-                // Scrolls when the window is smaller than the settings; a solid scroll bar
-                // takes its own space instead of covering the text.
+                crate::ui::menus::framed_buttons(ui);
+                // A solid scroll bar takes its own space instead of covering the text.
                 ui.spacing_mut().scroll = egui::style::ScrollStyle::solid();
                 // Above the settings, so it stays when they scroll.
                 let search = egui::TextEdit::singleline(&mut self.preferences.query)

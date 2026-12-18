@@ -764,6 +764,7 @@ impl crate::App {
             let mut answer = None;
             let mut field = None;
             let modal = egui::Modal::new(egui::Id::unique("prompt")).show(ctx, |ui| {
+                crate::ui::menus::framed_buttons(ui);
                 ui.show_label(title);
                 let edit = ui.text_edit_singleline(&mut text);
                 let enter = entered(&edit);
@@ -991,6 +992,7 @@ impl crate::App {
         let is_list_kept = self.file_operations.names_left().map(|(_, kept)| kept);
         let (mut choice, mut save, mut copy, mut leave) = (None, false, false, false);
         egui::Modal::new(egui::Id::unique("cut short")).show(ctx, |ui| {
+            crate::ui::menus::framed_buttons(ui);
             ui.show_strong(tr("Rename Many was cut short"));
             ui.show_label(tf!(
                 "A crash or a power cut stopped it in {folder}. Some files may have their new \
@@ -1104,6 +1106,7 @@ impl crate::App {
             let mut connect = false;
             let mut password = None;
             let modal = egui::Modal::new(egui::Id::unique("asks login")).show(ctx, |ui| {
+                crate::ui::menus::framed_buttons(ui);
                 ui.show_label(tf!("Log in to {uri}", uri = escaped_name(&login.uri)));
                 egui::Grid::new("login fields").show(ui, |ui| {
                     // Sized outright: in the grid of a modal, desired_width left them a few
@@ -1163,6 +1166,7 @@ impl crate::App {
                 self.dialogs.trash_refused.is_none() || now - shown >= ENTER_IGNORED_FOR;
             let enter = enter_answers && self.answers(ctx, egui::Key::Enter);
             let modal = egui::Modal::new(egui::Id::unique("confirm-delete")).show(ctx, |ui| {
+                crate::ui::menus::framed_buttons(ui);
                 if removal == Removal::Trash {
                     // Noted, so the release tests see how many files the dialog names.
                     let question = tf!("Move {what} to the trash?", what);
@@ -1181,7 +1185,7 @@ impl crate::App {
                     crate::support::test_hooks::noted(&ui.show_weak(left_out), left_out);
                 }
                 ui.horizontal(|ui| {
-                    delete = crate::ui::menus::button(ui, tr("Delete (Enter)")).clicked() || enter;
+                    delete = crate::ui::menus::destructive_button(ui, true, tr("Delete (Enter)")).clicked() || enter;
                     if crate::ui::menus::button(ui, tr("Cancel (Esc)")).clicked() {
                         ui.close();
                     }
@@ -1211,12 +1215,18 @@ impl crate::App {
             let enter = self.answers(ctx, egui::Key::Enter);
             let modal =
                 egui::Modal::new(egui::Id::unique("is confirming folder trash")).show(ctx, |ui| {
+                    crate::ui::menus::framed_buttons(ui);
                     ui.show_label(tf!(
                         "Move the folder \"{name}\" and all in it to the trash?",
                         name
                     ));
                     ui.horizontal(|ui| {
-                        trash = crate::ui::menus::button(ui, tr("Move to Trash (Enter)")).clicked()
+                        trash = crate::ui::menus::destructive_button(
+                            ui,
+                            true,
+                            tr("Move to Trash (Enter)"),
+                        )
+                        .clicked()
                             || enter;
                         if crate::ui::menus::button(ui, tr("Cancel (Esc)")).clicked() {
                             ui.close();
@@ -1248,10 +1258,12 @@ impl crate::App {
         let mut trash = false;
         let enter = self.answers(ctx, egui::Key::Enter);
         let modal = egui::Modal::new(egui::Id::unique("confirm-collection")).show(ctx, |ui| {
+            crate::ui::menus::framed_buttons(ui);
             ui.show_label(&question);
             ui.horizontal(|ui| {
-                trash =
-                    crate::ui::menus::button(ui, tr("Move to Trash (Enter)")).clicked() || enter;
+                trash = crate::ui::menus::destructive_button(ui, true, tr("Move to Trash (Enter)"))
+                    .clicked()
+                    || enter;
                 if crate::ui::menus::button(ui, tr("Cancel (Esc)")).clicked() {
                     ui.close();
                 }
@@ -1280,6 +1292,7 @@ impl crate::App {
         let mut open = false;
         let enter = self.answers(ctx, egui::Key::Enter);
         let modal = egui::Modal::new(egui::Id::unique("files-to-open")).show(ctx, |ui| {
+            crate::ui::menus::framed_buttons(ui);
             ui.show_label(&question);
             ui.horizontal(|ui| {
                 open = crate::ui::menus::button(ui, tr("Open (Enter)")).clicked() || enter;

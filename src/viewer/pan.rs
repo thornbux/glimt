@@ -256,6 +256,7 @@ impl crate::App {
             .open(&mut open)
             .default_size([900.0, 640.0])
             .show(ctx, |ui| {
+                crate::ui::menus::framed_buttons(ui);
                 pan.tabs(ui, self.list.version());
                 ui.separator();
                 let Some((days, _)) = pan.days.as_ref().filter(|d| d.1 == self.list.version())

@@ -154,10 +154,13 @@ impl FindDuplicates {
                 self.checked.clear();
             }
             let n = self.checked.len();
-            trash =
-                crate::ui::menus::button_enabled(ui, n > 0, &tf!("Move {n} checked to trash…", n))
-                    .clicked()
-                    && self.may_trash_without_warning();
+            trash = crate::ui::menus::destructive_button(
+                ui,
+                n > 0,
+                &tf!("Move {n} checked to trash…", n),
+            )
+            .clicked()
+                && self.may_trash_without_warning();
         });
         if self.is_warning_before_trash {
             ui.show_label(tf!(
@@ -165,7 +168,8 @@ impl FindDuplicates {
                 by = tr(label_of(self.found_by))
             ));
             ui.horizontal(|ui| {
-                trash = crate::ui::menus::button(ui, tr("Move to Trash Anyway")).clicked();
+                trash = crate::ui::menus::destructive_button(ui, true, tr("Move to Trash Anyway"))
+                    .clicked();
                 if trash || crate::ui::menus::button(ui, tr("Cancel")).clicked() {
                     self.is_warning_before_trash = false;
                 }
@@ -305,6 +309,7 @@ impl crate::App {
             .open(&mut open)
             .default_size([620.0, 480.0])
             .show(ctx, |ui| {
+                crate::ui::menus::framed_buttons(ui);
                 ui.horizontal(|ui| {
                     ui.show_label(tf!(
                         "Among the {count} in the list, compare by",
