@@ -324,9 +324,9 @@ Taken out of `src/frozen-1.0.txt` with the maintainer's go, in 0.95 together wit
   `deletes`, `deletes/files`, `deletes/collections`, `deletes/aside` and `deletes/kept`;
 - the `list of …` lines of the three, and the `collection of`, `aside of` and `kept of` lines.
 
-`lock_kind plan flock` and `lock_kind delete log flock` stay (`lock_kind move log flock` went
-with the Move's log in 0.123). Since 0.93 the test reads them from the locks of `start_journal`
-and `start_delete_log`, which are job logs in `jobs/`, so they pin the lock of each kind of job,
+`lock_kind plan flock` and `lock_kind delete log flock` stay. Since 0.93 the test reads them
+from the locks of `start_journal` and `start_delete_log`, which are job logs in `jobs/`, so they
+pin the lock of each kind of job,
 not of an old folder. (`lock_kind lock file flock` stays too: it is `file_io::open_and_lock`,
 used by other files.)
 
