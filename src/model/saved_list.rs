@@ -147,12 +147,17 @@ impl SaveTicket {
         }
     }
 
-    /// Returns whether no clearing of the saved lists came after this ticket was made, no save
-    /// of its window failed, and its listing was not stopped.
+    /// Returns whether no clearing of the saved lists came after this ticket was made, and no
+    /// save of its window failed.
     fn is_current(&self) -> bool {
-        TIMES_CLEARED.load(Ordering::SeqCst) == self.times_cleared
-            && !self.stopped.is_stopped()
-            && !self.listing_stop.load(Ordering::SeqCst)
+        TIMES_CLEARED.load(Ordering::SeqCst) == self.times_cleared && !self.stopped.is_stopped()
+    }
+
+    /// Returns whether its listing or sort was stopped before it handed its list to be saved.
+    /// It is asked once there and not again in the writing thread, so a list that ended whole
+    /// is still written when the next listing starts while it waits to be.
+    pub(crate) fn listing_was_stopped(&self) -> bool {
+        self.listing_stop.load(Ordering::SeqCst)
     }
 }
 
@@ -358,7 +363,7 @@ pub(crate) fn save(key: &ListKey, plain: &[u8], ticket: SaveTicket) {
     let Some(path) = key.file() else {
         return;
     };
-    if !ticket.is_current() {
+    if !ticket.is_current() || ticket.listing_was_stopped() {
         return;
     }
     let file = packed(plain);
@@ -618,24 +623,22 @@ mod tests {
         std::fs::remove_file(blocker).unwrap();
     }
 
-    /// Risk: a sort that another listing stopped saves its list with keys not looked at
-    /// (#399's stop gives them at once), which the next open of the folder shows.
+    /// Risk: a list that ended whole and waits in the writing thread is dropped when the next
+    /// listing starts meanwhile (the stop asked there too), as holding Down through folders on
+    /// a slow disk does.
     #[test]
-    fn a_stopped_listing_saves_no_list() {
+    fn a_list_handed_to_the_writer_is_written_after_its_listing_stops() {
         let dir =
             std::env::temp_dir().join(format!("glimt-test-stopped-save-{}", std::process::id()));
         let path = dir.join("list");
         let (stopped, stop) = (SavesStopped::default(), std::sync::Arc::default());
-        let ticket = SaveTicket::now(&stopped, &stop);
-        stop.store(true, std::sync::atomic::Ordering::SeqCst);
-        save_at(&path, b"list", &ticket);
-        crate::files::file_io::wait_for_queued_writes();
-        assert!(!path.exists());
-        // The same save, not stopped, is written (tried again, as another test's clearing of
-        // the lists between the ticket and the save skips it).
-        let not_stopped = std::sync::Arc::default();
+        // Tried again, as another test's clearing of the lists between the ticket and the save
+        // skips it.
         let written = (0..10).any(|_| {
-            save_at(&path, b"list", &SaveTicket::now(&stopped, &not_stopped));
+            let ticket = SaveTicket::now(&stopped, &stop);
+            stop.store(true, std::sync::atomic::Ordering::SeqCst);
+            assert!(ticket.listing_was_stopped());
+            save_at(&path, b"list", &ticket);
             crate::files::file_io::wait_for_queued_writes();
             path.exists()
         });

@@ -4274,6 +4274,13 @@ mod tests {
         );
         assert!(!started.list.has_unchecked_entries());
         // Turned off, the lists go, and a listing that began before saves none.
+        // A ticket is under the stop of the listing or sort that takes it, so the next listing
+        // ends it and a sort it stopped saves no list with keys not looked at (#399).
+        let ticket = app.save_ticket();
+        assert!(!ticket.listing_was_stopped());
+        app.start_listing(&ctx);
+        assert!(ticket.listing_was_stopped());
+        listed(&mut app);
         let before = app.save_ticket();
         let plain = crate::model::saved_list::unpacked(&key, app.list.rows()).unwrap();
         app.set_remember_file_lists(false);
