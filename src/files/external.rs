@@ -439,11 +439,16 @@ pub fn stop_process_group(pid: u32) {
             libc::kill(group, 2)
         };
     }
+    stop_group(group, || group_is_gone(group));
+}
+
+/// Returns whether no process of the group `group` (a negative process ID) is left.
+fn group_is_gone(group: i32) -> bool {
     #[allow(unsafe_code)]
     // SAFETY: The same holds as in stop_group, and signal 0 only asks whether the group is
     // there.
-    let is_gone = || unsafe { libc::kill(group, 0) } != 0;
-    stop_group(group, is_gone);
+    let answer = unsafe { libc::kill(group, 0) };
+    answer != 0
 }
 
 /// What `child` writes, at most `max` bytes, its errors, and whether it ended well. When it
@@ -504,10 +509,13 @@ pub fn counted_output_of(
         }
     }
     let large = refused;
-    // The program is over once it is waited for, so the KILL is not sent and nothing waits
-    // the second for it. Before, every stop for its output took that second.
+    // Once the program is waited for and nothing of its group is left, the KILL is not sent
+    // and nothing waits the second for it. Before, every stop for its output took that second.
+    // A helper that outlives TERM (a plugin's child) still gets the KILL.
     if large {
-        stop_group(group, || matches!(child.try_wait(), Ok(Some(_))));
+        stop_group(group, || {
+            matches!(child.try_wait(), Ok(Some(_))) && group_is_gone(group)
+        });
     }
     #[allow(clippy::disallowed_methods)] // under the Watchdog above
     let ok = child.wait().is_ok_and(|s| s.success());
@@ -1290,6 +1298,42 @@ mod tests {
             "{:?}",
             start.elapsed()
         );
+    }
+
+    /// Risk: a helper of a program stopped for its output that outlives TERM (a plugin's
+    /// child) is left running, once the program itself is waited for.
+    #[test]
+    fn a_helper_that_outlives_term_is_killed() {
+        let pid_file =
+            std::env::temp_dir().join(format!("glimt-test-term-helper-{}", std::process::id()));
+        let script = format!(
+            "(trap '' TERM; exec sleep 30) & echo $! > '{}'; while :; do echo y; done",
+            pid_file.display()
+        );
+        let mut child = super::stoppable_command("sh")
+            .args(["-c", &script])
+            .spawn()
+            .unwrap();
+        let (out, _, _) = super::counted_output_of(
+            &mut child,
+            1 << 30,
+            super::PROGRAM_TIME_LIMIT,
+            |_| false,
+            None,
+        );
+        assert!(out.is_none());
+        let pid = std::fs::read_to_string(&pid_file).unwrap();
+        std::fs::remove_file(&pid_file).unwrap();
+        let proc = std::path::Path::new("/proc").join(pid.trim());
+        // Reaped by init once killed; a zombie for a moment before that.
+        let gone = (0..100).any(|_| {
+            let state = std::fs::read_to_string(proc.join("stat")).unwrap_or_default();
+            state.is_empty() || state.contains(") Z ") || {
+                std::thread::sleep(std::time::Duration::from_millis(20));
+                false
+            }
+        });
+        assert!(gone, "the helper that ignores TERM was left running");
     }
 
     /// Risk: a program stopped for its output keeps its caller a whole second, waiting for a
