@@ -8,6 +8,11 @@ and versions follow [Semantic Versioning](https://semver.org/).
 ### Changed
 
 - The crop bar's Save Copy and Cancel buttons have a background, as in windows and dialogs.
+- The logs and folders that Glimt 0.106 and older left after a sudden end are no longer read or
+  removed: a start no longer removes or tells the old folders `renames/`, `moves/` and
+  `deletes/` in Glimt's state folder, nor a log of Glimt 0.92 or older that a log written anew by
+  Glimt 0.93 or 0.94 names, and no longer reads the `old-log` record of Glimt 0.106. A backup
+  still leaves those folders out.
 
 ## [0.123.0] - 2026-12-18
 
