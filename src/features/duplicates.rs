@@ -129,8 +129,9 @@ impl FindDuplicates {
     }
 
     /// The groups found: their count, buttons to check and uncheck, and the list, where a
-    /// click on a name sets `show`. Returns whether Move to Trash was clicked.
-    fn results(&mut self, ui: &mut egui::Ui, show: &mut Option<PathBuf>) -> bool {
+    /// click on a name sets `show`. Returns whether Move to Trash was clicked. While a file job
+    /// runs (`busy`) the buttons are off, as the groups are put right when it ends.
+    fn results(&mut self, ui: &mut egui::Ui, show: &mut Option<PathBuf>, busy: bool) -> bool {
         let files: usize = self.groups.iter().map(Vec::len).sum();
         ui.show_label(tf!(
             "{groups}, {files}, among {images}",
@@ -139,30 +140,32 @@ impl FindDuplicates {
             images = count(self.searched, "image")
         ));
         let mut trash = false;
-        ui.horizontal(|ui| {
-            if self.offers_check_all_but_first()
-                && crate::ui::menus::button(ui, tr("Check all but the first of each group"))
-                    .clicked()
-            {
-                self.checked = self
-                    .groups
-                    .iter()
-                    .flat_map(|g| g[1..].iter().cloned())
-                    .collect();
-            }
-            if crate::ui::menus::button(ui, tr("Uncheck all")).clicked() {
-                self.checked.clear();
-            }
-            let n = self.checked.len();
-            trash = crate::ui::menus::destructive_button(
-                ui,
-                n > 0,
-                &tf!("Move {n} checked to trash…", n),
-            )
-            .clicked()
-                && self.may_trash_without_warning();
+        ui.add_enabled_ui(!busy, |ui| {
+            ui.horizontal(|ui| {
+                if self.offers_check_all_but_first()
+                    && crate::ui::menus::button(ui, tr("Check all but the first of each group"))
+                        .clicked()
+                {
+                    self.checked = self
+                        .groups
+                        .iter()
+                        .flat_map(|g| g[1..].iter().cloned())
+                        .collect();
+                }
+                if crate::ui::menus::button(ui, tr("Uncheck all")).clicked() {
+                    self.checked.clear();
+                }
+                let n = self.checked.len();
+                trash = crate::ui::menus::destructive_button(
+                    ui,
+                    n > 0,
+                    &tf!("Move {n} checked to trash…", n),
+                )
+                .clicked()
+                    && self.may_trash_without_warning();
+            })
         });
-        if self.is_warning_before_trash {
+        if self.is_warning_before_trash && !busy {
             ui.show_label(tf!(
                 "These groups were found by {by}, so the checked files may be different images, not copies.",
                 by = tr(label_of(self.found_by))
@@ -305,6 +308,7 @@ impl crate::App {
             }
         }
         let (mut open, mut start, mut trash, mut show) = (true, false, false, None);
+        let busy = self.file_operations.first_job_and_count().is_some();
         crate::ui::menus::window(tr("Find Duplicates"))
             .open(&mut open)
             .default_size([620.0, 480.0])
@@ -332,10 +336,11 @@ impl crate::App {
                             find_duplicates.stop();
                         }
                     } else {
-                        let on = self.list.files().len() > 1;
+                        let on = self.list.files().len() > 1 && !busy;
                         start = crate::ui::menus::button_enabled(ui, on, tr("Find")).clicked();
                     }
                 });
+                self.file_job_line(ctx, ui);
                 if find_duplicates.groups_rx.is_some() {
                     let (done, total) = (
                         find_duplicates.progress.done.load(Ordering::Relaxed),
@@ -357,7 +362,7 @@ impl crate::App {
                     }
                     return;
                 }
-                trash = find_duplicates.results(ui, &mut show);
+                trash = find_duplicates.results(ui, &mut show, busy);
             });
         if start {
             self.start_find(ctx, &mut find_duplicates);
@@ -379,6 +384,36 @@ impl crate::App {
                 .is_cancelled
                 .store(true, Ordering::Relaxed);
         }
+    }
+
+    /// The file job running, as the status line tells it, with a bar and Stop: a Move to Trash
+    /// of the checked files takes a while, and the window shows it until the groups are put
+    /// right at its end.
+    fn file_job_line(&self, ctx: &egui::Context, ui: &mut egui::Ui) {
+        let Some((job, jobs)) = self.file_operations.first_job_and_count() else {
+            return;
+        };
+        let done = job.done.load(Ordering::Relaxed);
+        let more = match jobs - 1 {
+            0 => ShownText::default(),
+            n => tf!(", and {n} more", n),
+        };
+        ui.horizontal(|ui| {
+            // The count beside the bar, not on it, as in Check Images.
+            let progress = done as f32 / job.total.max(1) as f32;
+            ui.add(egui::ProgressBar::new(progress).desired_width(200.0));
+            ui.show_label(tf!(
+                "{doing} {done} of {total}…{more}",
+                doing = &job.activity,
+                done = thousands(done),
+                total = thousands(job.total),
+                more
+            ));
+            if crate::ui::menus::button(ui, tr("Stop")).clicked() {
+                self.file_operations.stop_jobs();
+            }
+        });
+        ctx.request_repaint_after(std::time::Duration::from_millis(100));
     }
 
     /// Find: the images of the list compared by `find_duplicates.by` in the background, with
