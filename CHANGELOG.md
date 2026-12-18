@@ -5,6 +5,10 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed
+
+- The crop bar's Save Copy and Cancel buttons have a background, as in windows and dialogs.
+
 ## [0.123.0] - 2026-12-18
 
 ### Changed
