@@ -129,7 +129,8 @@ impl SavesStopped {
 pub(crate) struct SaveTicket {
     times_cleared: u64,
     stopped: SavesStopped,
-    /// The stop of the listing or sort that saves: once set, its list is not saved.
+    /// The stop of the listing or sort that saves: set before the list is handed to `save`, the
+    /// list is not saved.
     listing_stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
 }
 
@@ -351,7 +352,8 @@ fn packed(plain: &[u8]) -> Vec<u8> {
 
 /// Packs `plain`, the unpacked saved list of `key`, in the listing thread, and writes it in the
 /// thread that writes Glimt's own files, unless the saved lists were cleared after the listing
-/// began or a save of the window failed (`ticket`). The folder is made only the user's (0700),
+/// began, a save of the window failed, or the listing or sort was stopped before it handed the
+/// list over (`ticket`). The folder is made only the user's (0700),
 /// and so is the file (0600), each from the start. A failed write is told, and stops the
 /// window's saves (`SavesStopped`).
 /// shortcut: nothing limits how many lists are kept or how large they grow. A list is removed

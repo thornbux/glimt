@@ -4281,6 +4281,11 @@ mod tests {
         app.start_listing(&ctx);
         assert!(ticket.listing_was_stopped());
         listed(&mut app);
+        let tree = crate::model::saved_list::ListKey::of(&dir, true, app.shown_types(), order);
+        let tree_file = tree.file().unwrap();
+        crate::model::saved_list::save(&tree, b"a.png", ticket);
+        crate::files::file_io::wait_for_queued_writes();
+        assert!(!tree_file.exists(), "a stopped listing saved its list");
         let before = app.save_ticket();
         let plain = crate::model::saved_list::unpacked(&key, app.list.rows()).unwrap();
         app.set_remember_file_lists(false);
