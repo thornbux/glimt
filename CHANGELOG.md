@@ -18,6 +18,16 @@ and versions follow [Semantic Versioning](https://semver.org/).
   left at its photo's old name to the photo; photos and sidecars are never lost (ADR 0011). A
   Move log that an older Glimt left from such an end is removed at the start without repair: if
   your Glimt was ended in the middle of a job, start it once before you upgrade (#342).
+- After a sudden end of Glimt in the middle of a Move to Trash, its Undo or a Move Folder to
+  Trash (a power cut, a crash), or a share that stopped answering in the middle of one of their
+  steps, the next start no longer forgets the stars and marks of the files that went to the
+  trash or takes them out of the collection shown, no longer gives back the stars, marks and
+  collection places of the files the Undo had put back, and no longer takes a sidecar left in
+  the trash, or a photo whose sidecar the trash refused, back out of the trash. A sidecar may
+  then stay in the trash or at its photo's old name; photos and sidecars are never lost (ADR
+  0011). A log of these jobs that an older Glimt left is removed at the start without repair
+  (#363, #375, #377). An Undo from the trash now also puts back a file whose details in the
+  trash cannot be read, instead of leaving it there.
 
 ## [0.122.0] - 2026-12-18
 
