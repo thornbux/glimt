@@ -6004,15 +6004,14 @@ PY
     else note "old: named, sidecars: $got, logs $logs_left ($back back when killed)"; fi
 done
 
-section "Glimt killed (kill -9) during an Undo from the trash: every photo at one name with its sidecar beside it, the stars on the photos back"
-# 0.118: a kill between a photo's way out of the trash and its sidecar's left the sidecar in the
-# trash, apart from the photo, as the next start took no sidecar back. The Undo puts 20 photos
-# on the FUSE share at /mnt/lossy back from the trash at the share's top, where a stand-in gio
-# put them. While /tmp/lossy-slow-renames names their folder, the share answers each link or
-# rename into it 0.3 s after it is done, and a watcher of the share's own folder kills Glimt as
-# soon as the third photo is there: the kill lands after that photo's step and before its
-# sidecar's. The last release writes down no sidecar of a photo on its way back, so its start
-# leaves that sidecar in the trash.
+section "Glimt killed (kill -9) during an Undo from the trash: every photo and sidecar in the folder or in the trash, no log left"
+# An Undo from the trash keeps no log since 0.123 (docs/adr/0011): a kill between a photo's way
+# out of the trash and its sidecar's may leave the sidecar in the trash, and the stars of the
+# photos back are lost, but no photo or sidecar is. The Undo puts 20 photos on the FUSE share at
+# /mnt/lossy back from the trash at the share's top, where a stand-in gio put them. While
+# /tmp/lossy-slow-renames names their folder, the share answers each link or rename into it
+# 0.3 s after it is done, and a watcher of the share's own folder kills Glimt as soon as the
+# third photo is there: the kill lands after that photo's step and before its sidecar's.
 faults=yes
 for v in new old; do
     if ! grep -q ' /mnt/lossy fuse' /proc/mounts; then
@@ -6086,64 +6085,49 @@ os.kill(pid, signal.SIGKILL)" /opt/lossy/$name $GPID &
     back=$(ls $d | grep -c 'jpg$')
     bare=0
     for p in $d/*.jpg; do [ -f "$p" ] && [ ! -f "$p.xmp" ] && bare=$((bare + 1)); done
-    logged=$(find $XDG_STATE_HOME/glimt/jobs -maxdepth 1 -type f 2>/dev/null | wc -l | tr -d ' ')
     slowed=$(grep -c "^RENAME /$name/" /tmp/lossyfs.log)
-    start $d; until_at_rest; quit   # a new start, which puts the Undo right
-    # Named: photos in the folder or in the trash. Without the sidecar and without the stars:
-    # photos back without either. Apart: photos in the trash whose sidecar is not with them.
-    # Left: stars at a name that holds no photo.
-    got=$(python3 - $d $trash $MARKS <<'PY'
+    start $d; until_at_rest; quit   # a new start, which leaves the Undo as the kill left it
+    # The photos, and the sidecars, each in the folder or in the trash.
+    got=$(python3 - $d $trash <<'PY'
 import os, sys
-d, trash, marks = sys.argv[1:]
-stars = {}
-for line in open(marks):
-    fields = line.rstrip("\n").split("\t")
-    if len(fields) == 3:
-        stars[fields[2]] = fields[1]
+d, trash = sys.argv[1:]
 in_trash = set(os.listdir(f"{trash}/files"))
-named = bare = unstarred = apart = 0
+photos = sidecars = 0
 for i in range(1, 21):
     n = "%02d.jpg" % i
-    here = os.path.isfile(f"{d}/{n}")
-    named += here or n in in_trash
-    if here:
-        bare += not os.path.isfile(f"{d}/{n}.xmp")
-        unstarred += stars.get(f"{d}/{n}") != "3"
-    else:
-        apart += os.path.isfile(f"{d}/{n}.xmp") or n + ".xmp" not in in_trash
-left = sum(1 for p in stars if not os.path.isfile(p))
-print(named, bare, unstarred, apart, left)
+    photos += os.path.isfile(f"{d}/{n}") or n in in_trash
+    sidecars += os.path.isfile(f"{d}/{n}.xmp") or n + ".xmp" in in_trash
+print(photos, sidecars)
 PY
 )
     logs_left=$(find $XDG_STATE_HOME/glimt/jobs -maxdepth 1 -type f 2>/dev/null | wc -l | tr -d ' ')
     rm -rf $d $trash
     if [ $v = new ]; then
-        expect "killed during an Undo from the trash: its log there at the kill" "$logged" 1
-        # The kill came after a photo's step and before its sidecar's, so the start had a
-        # sidecar to take back.
+        # The kill came after a photo's step and before its sidecar's.
         expect "killed during an Undo from the trash: killed with a photo back before its sidecar" \
             "$([ $killed = 0 ] && [ $back -gt 0 ] && [ $back -lt 20 ] && [ $bare -gt 0 ] && echo yes)" yes
         expect "killed during an Undo from the trash: the share answered its steps late" \
             "$([ "$slowed" -gt 0 ] && echo yes)" yes
-        expect "killed during an Undo from the trash: every photo at a name, each one back with its sidecar and its stars, each in the trash with its sidecar, no stars at an empty name" \
-            "$got" "20 0 0 0 0"
-        expect "killed during an Undo from the trash: the next start leaves no log behind" "$logs_left" 0
+        expect "killed during an Undo from the trash: every photo and every sidecar in the folder or in the trash" \
+            "$got" "20 20"
+        expect "killed during an Undo from the trash: no log left" "$logs_left" 0
         note "new: $back back and $bare without a sidecar when killed"
-    else note "old: named, back without a sidecar, without stars, apart, left: $got ($back back, $bare bare when killed, logs $logged $logs_left)"; fi
+    else note "old: photos, sidecars: $got ($back back, $bare bare when killed, logs $logs_left)"; fi
 done
 
-section "Glimt killed (kill -9) during a Move to Trash and a Delete: no sidecar at the name of a photo that went, and stars only on a later photo there"
+section "Glimt killed (kill -9) during a Move to Trash and a Delete: no sidecar at the name of a photo that went, nothing lost, and after a Delete stars only on a later photo there"
 # F1-3. A delete forgot the marks of the files that went only in its last report, and a Move to
 # Trash sent a chunk's sidecars to the trash in a second gio call after its photos. A kill left
 # the stars, and the sidecars of the chunk in flight, at the names of photos that were gone, and
 # a later photo of such a name showed them. The gio of the chunk in flight is killed too, as a
-# logout or a power cut ends it. A photo still there keeps its stars and its sidecar: the stand-in
-# gio waits after each sidecar, so the kill comes between a sidecar and its photo, and the next
-# start must take the sidecar back out of the trash (D-4). The stand-in trashes as gio does, into
-# the home trash with a .trashinfo written before each file moves, as that is where the next
-# start looks. Delete for good has no program to slow it, so one sidecar lock is held from
-# outside, as by another window, and the delete stops at the chunk that needs it, with the
-# chunks before it gone and that chunk noted in its log. A photo copied, before the next start,
+# logout or a power cut ends it. A Move to Trash keeps no log since 0.123 (docs/adr/0011): the
+# stand-in gio waits after each sidecar, so the kill comes between a sidecar and its photo, and
+# that sidecar may stay in the trash while its photo is still there, and the stars of the photos
+# that went stay at their names, but no photo or sidecar is lost. The stand-in trashes as gio
+# does, into the home trash with a .trashinfo written before each file moves. Delete for good
+# has no program to slow it, so one sidecar lock is held from outside, as by another window,
+# and the delete stops at the chunk that needs it, with the chunks before it gone and that
+# chunk noted in its log. A photo copied, before the next start,
 # to the name of one that went keeps the stars of the one that went, by design (A2: any file at
 # a noted name keeps its marks, as the next start cannot tell it from the photo the kill came
 # before), but never gets its sidecar.
@@ -6229,10 +6213,21 @@ os.kill(pid, signal.SIGKILL)" $d $GPID $how)
         # Left: names of photos that went that still have stars or a sidecar. Later: whether the
         # later photo has stars, and whether it has a sidecar. Bare: photos still there without
         # their stars or without their sidecar beside them (in the trash, or under a hidden name
-        # of a delete for good).
-        got=$(python3 - $d $MARKS "$first" <<'PY'
+        # of a delete for good). For the trash, instead: the photos and sidecars in neither the
+        # folder nor the trash, and the names of photos that went with a sidecar.
+        got=$(python3 - $d $MARKS "$first" $how $trash <<'PY'
 import os, sys
-d, marks, first = sys.argv[1:]
+d, marks, first, how, trash = sys.argv[1:]
+if how == "trash":
+    in_trash = set(os.listdir(f"{trash}/files"))
+    lost = sidecar_left = 0
+    for name in open("/tmp/killed-names").read().split():
+        here = os.path.isfile(f"{d}/{name}") and name != first
+        lost += not (here or name in in_trash)
+        lost += not (os.path.isfile(f"{d}/{name}.xmp") or name + ".xmp" in in_trash)
+        sidecar_left += not here and os.path.isfile(f"{d}/{name}.xmp")
+    print(lost, sidecar_left)
+    sys.exit()
 stars = {}
 for line in open(marks):
     fields = line.rstrip("\n").split("\t")
@@ -6255,13 +6250,18 @@ print(left, later, bare)
 PY
 )
         rm -rf $d $trash
-        if [ $v = new ]; then
+        if [ $v = new ] && [ $how = trash ]; then
+            expect "killed during a trash: every photo and sidecar in the folder or the trash, no sidecar at a name whose photo went" \
+                "$got" "0 0"
+        elif [ $v = new ]; then
             # 0: no name whose photo went has stars or a sidecar. 1 0: the later photo at such a
             # name has the stars of the one that went (A2, by design) and no sidecar. 0: each
             # photo still there has its stars and its sidecar beside it.
             expect "killed during a $how: no stars or sidecar at a name whose photo went, a later photo there with its stars and no sidecar, each photo there with both" \
                 "$got" "0 1 0 0"
-            # A delete that never started, or that ended before the kill, passes the line above.
+        fi
+        if [ $v = new ]; then
+            # A job that never started, or that ended before the kill, passes the lines above.
             expect "killed in the middle of the $how" \
                 "$([ $gone -gt 0 ] && [ $gone -lt 1000 ] && echo yes)" yes
             [ $how = delete ] && expect "the delete waited at the held lock when killed" "$stalled" yes
@@ -6410,9 +6410,9 @@ PY
 done
 
 section "Glimt killed (kill -9) mid-job on a stick that is then taken out: each job log and the marks wait for it, and are put right once it is back"
-# The jobs that a start puts right after a kill (a Move to Trash, a Delete, an Undo from the
-# trash, Rename Folder, Move Folder to Trash and Rename Many), each on the stick at
-# /mnt/stick. After the kill the stick is taken out, and its mount point stays as an empty
+# The jobs that a start puts right after a kill (a Delete, Rename Folder and Rename Many), each
+# on the stick at /mnt/stick. A Move to Trash, its Undo and Move Folder to Trash keep no log
+# since 0.123 (docs/adr/0011), so they are not here. After the kill the stick is taken out, and its mount point stays as an empty
 # folder, as an fstab mount of a share or stick does. A start then cannot tell whether the files
 # went, so it keeps the log and every mark. Before 0.93 a start took the empty mount point for
 # the folder and lost the marks of the files under it. Once the stick is back with the same
@@ -6488,68 +6488,41 @@ marks_for() {
 collection_of() {
     { echo '#GQview collection'; while read n; do echo "\"$1/$n\""; done </tmp/stick-names; } >$2
 }
-# stub_gio [TRASH]: a stand-in gio that trashes as gio does, into TRASH (the home trash) with a
-# .trashinfo written before each file moves. It waits 20 ms after each sidecar, as in the
-# section of the delete killed.
-stub_gio() {
-    trash=${1:-$XDG_DATA_HOME/Trash}
-    rm -rf $trash; mkdir -p $trash/files $trash/info
-    cat >/tmp/stub/gio <<STUB
-#!/bin/sh
-[ "\$1" = trash ] || exit 1
-shift 2
-for f; do
-    n=\$(basename "\$f")
-    printf '[Trash Info]\nPath=%s\nDeletionDate=%s\n' "\$f" "\$(date +%Y-%m-%dT%H:%M:%S)" \
-        >$trash/info/\$n.trashinfo || exit 1
-    mv "\$f" $trash/files/\$n || exit 1
-    case "\$f" in *.xmp) sleep 0.02;; esac
-done
-STUB
-    chmod +x /tmp/stub/gio
-}
 if ! mountpoint -q /mnt/stick; then
     fail "no stick at /mnt/stick: run.sh's containers need --privileged to mount it"
 else
     locker=
     mkdir -p /tmp/stick-elsewhere $XDG_STATE_HOME/glimt $XDG_DATA_HOME/glimt/collections
     saved=$XDG_DATA_HOME/glimt/collections/stick.gqv
-    # A Move to Trash and a Delete of 1,000 photos with sidecars on the stick, from the
-    # collection shown. The Move to Trash is killed once 30 photos went, while the stand-in gio
-    # runs. The Delete is killed while it waits at a sidecar lock held from outside.
-    for how in trash delete; do
+    # A Delete of 1,000 photos with sidecars on the stick, from the collection shown, killed
+    # while it waits at a sidecar lock held from outside.
+    for how in delete; do
         d=/mnt/stick/$how shown=/tmp/stick-shown.gqv
         rm -rf $d $XDG_STATE_HOME/glimt/jobs; mkdir -p $d
-        stub_gio
         convert -size 32x32 xc:blue $d/0001.jpg
         for i in $(seq -w 2 1000); do ln $d/0001.jpg $d/$i.jpg; done
         for i in $(seq -w 1 1000); do echo "sidecar $i" >$d/$i.jpg.xmp; done
         ls $d | grep 'jpg$' >/tmp/stick-names
         marks_for $d; collection_of $d $shown
-        config confirm_trash=false confirm_delete=false
-        [ $how = delete ] && hold_lock $XDG_RUNTIME_DIR/glimt/sidecar-locks/32
+        config confirm_delete=false
+        hold_lock $XDG_RUNTIME_DIR/glimt/sidecar-locks/32
         start $shown
         key ctrl+a
-        # Ctrl+D, as Delete in a collection takes the photos out of it.
-        if [ $how = trash ]; then key ctrl+d; else key shift+Delete; fi
+        key shift+Delete
         python3 -c "
 import os, sys, time
-d, wait = sys.argv[1], sys.argv[2] == 'delete'
+d = sys.argv[1]
 gone = lambda: 1000 - sum(n.endswith('.jpg') for n in os.listdir(d))
 end, last, still = time.time() + 60, -1, 0
 while time.time() < end:
     now = gone()
-    if now >= 30 and (not wait or still >= 10):
+    if now >= 30 and still >= 10:
         break
     still = still + 1 if now == last else 0
     last = now
-    time.sleep(0.1 if wait else 0.01)" $d $how
-        # Counted after the kill, as the stand-in gio trashes on until it is killed too, and once
-        # Glimt and every stand-in are gone (#289): counted while one was still dying, one more
-        # photo went after the count (969 against 970).
-        kill -9 $GPID 2>/dev/null; pkill -9 -f /tmp/stub/gio
-        wait $GPID 2>/dev/null
-        for i in $(seq 100); do pgrep -f /tmp/stub/gio >/dev/null || break; sleep 0.05; done
+    time.sleep(0.1)" $d
+        # Counted after the kill, once Glimt is gone (#289).
+        kill -9 $GPID 2>/dev/null; wait $GPID 2>/dev/null
         gone=$((1000 - $(ls $d | grep -c 'jpg$')))
         kill_and_take_out "$how" 1000
         start /tmp/stick-elsewhere; until_at_rest; quit
@@ -6558,88 +6531,24 @@ while time.time() < end:
             "$(python3 /tmp/stick-check.py $MARKS $shown $d) $(job_logs)" \
             "$there $there $there 0 0 0"
         expect "killed in the middle of the $how" "$([ $gone -gt 0 ] && [ $gone -lt 1000 ] && echo yes)" yes
-        rm -rf $d $shown $trash
+        rm -rf $d $shown
     done
-    # The Undo of a Move to Trash of 1,000 photos with sidecars, from the stick's own trash at its
-    # top, where gio puts them. Each comes back by a rename, too fast to watch for with ls, so
-    # inotify tells of each, and Glimt is killed once five are back.
-    d=/mnt/stick/undo shown=/tmp/stick-shown.gqv
-    rm -rf $d $XDG_STATE_HOME/glimt/jobs; mkdir -p $d
-    stub_gio /mnt/stick/.Trash-$(id -u)
-    chmod 700 $trash
-    convert -size 32x32 xc:blue $d/0001.jpg
-    for i in $(seq -w 2 1000); do ln $d/0001.jpg $d/$i.jpg; done
-    ls $d >/tmp/stick-names
-    for i in $(seq -w 1 1000); do echo "sidecar $i" >$d/$i.jpg.xmp; done
-    marks_for $d; collection_of $d $shown
-    config confirm_trash=false
-    start $shown
-    key ctrl+a; key ctrl+d
-    until_ok "[ -z \"\$(ls $d)\" ] && [ \$(ls $trash/files | wc -l) = 2000 ]" 90
-    # The window has taken the Move to Trash's report, so its Undo is in place.
-    until_at_rest
-    rm -f /tmp/undo-watched
-    python3 -c "
-import ctypes, os, signal, struct, sys
-d, pid = sys.argv[1].encode(), int(sys.argv[2])
-libc = ctypes.CDLL(None, use_errno=True)
-fd = libc.inotify_init()
-libc.inotify_add_watch(fd, d, 0x80 | 0x100)  # IN_MOVED_TO | IN_CREATE
-open('/tmp/undo-watched', 'w').close()
-back = 0
-while back < 5:
-    buf = os.read(fd, 65536)
-    at = 0
-    while at < len(buf):
-        _, _, _, size = struct.unpack_from('iIII', buf, at)
-        name = buf[at + 16:at + 16 + size].rstrip(b'\\0')
-        back += name.endswith(b'.jpg')
-        at += 16 + size
-os.kill(pid, signal.SIGKILL)" $d $GPID &
-    watcher=$!
-    until_file /tmp/undo-watched
-    key ctrl+z
-    # The watcher's time limit, not a wait: an Undo that never brings five back ends it.
-    ( sleep 30; kill $watcher 2>/dev/null ) &
-    wait $watcher
-    back=$(ls $d | grep -c 'jpg$')
-    # The marks of the photos are in the Undo's log, not in the marks file, until it ends. A
-    # photo noted back gets them without a look, so a start may finish the Undo without the
-    # stick when the kill came between two photos. The photo in flight cannot be told.
-    at_kill=$(starred) logs=$(job_logs)
-    kill_and_take_out "Undo from the trash" -
-    expect "Undo killed with $back back, started without the stick: the log and marks kept, or the stars given to the photos back" \
-        "$logs $([ $LOGS_LEFT = 1 ] && [ $STARRED_LEFT = $at_kill ] || { [ $LOGS_LEFT = 0 ] && [ $STARRED_LEFT = $back ]; } && echo yes)" "1 yes"
-    note "Undo: logs left $LOGS_LEFT, starred $STARRED_LEFT"
-    start /tmp/stick-elsewhere; until_at_rest; quit
-    expect "Undo from the trash killed with $back of 1000 back, the stick back: each photo back with its stars and collection entry, the log gone" \
-        "$(python3 /tmp/stick-check.py $MARKS $shown $d) $(job_logs)" \
-        "$back $back $back 0 0 0"
-    expect "killed in the middle of the Undo" "$([ $back -gt 0 ] && [ $back -lt 1000 ] && echo yes)" yes
-    rm -rf $d $shown $trash
-    # Rename Folder and Move Folder to Trash of a folder of 20 photos on the stick, from the
-    # folder list. The marks lock is held from outside, so the kill comes after the folder went
-    # and before its marks followed.
-    for how in rename trash; do
+    # Rename Folder of a folder of 20 photos on the stick, from the folder list. The marks lock
+    # is held from outside, so the kill comes after the folder went and before its marks
+    # followed.
+    for how in rename; do
         d=/mnt/stick/Album
         rm -rf /mnt/stick/* $XDG_STATE_HOME/glimt/jobs; mkdir -p $d
-        stub_gio
         convert -size 32x32 xc:blue $d/01.jpg
         for i in $(seq -w 2 20); do ln $d/01.jpg $d/$i.jpg; done
         ls $d >/tmp/stick-names
         marks_for $d
-        collection=-
-        [ $how = rename ] && { collection=$saved; collection_of $d $saved; }
-        config confirm_trash=false
+        collection_of $d $saved
         start /mnt/stick
         hold_lock $(dirname $MARKS)/.marks.lock
         rclick Album; until_drawn "Rename Folder…"
-        if [ $how = rename ]; then
-            menu "Rename Folder…"; until_drawn "OK (Enter)"; key ctrl+a
-            xdotool type --delay 30 Renamed; sleep 0.4; xdotool key Return
-        else
-            menu "Move Folder to Trash…"; until_drawn "Move to Trash (Enter)"; key Return
-        fi
+        menu "Rename Folder…"; until_drawn "OK (Enter)"; key ctrl+a
+        xdotool type --delay 30 Renamed; sleep 0.4; xdotool key Return
         # The kill comes once the folder went, with no other wait. The log holds every record
         # from before the folder went, a start decides by the names, and the lock held keeps the
         # marks back until the kill.
@@ -6649,15 +6558,10 @@ os.kill(pid, signal.SIGKILL)" $d $GPID &
         expect "folder $how: its job log still there at the kill" "$(job_logs)" 1
         kill_and_take_out "folder $how" 20
         start /tmp/stick-elsewhere; until_at_rest; quit
-        if [ $how = rename ]; then
-            expect "Rename Folder killed, the stick back: each photo with its stars and collection entry at the new name, the log gone" \
-                "$(python3 /tmp/stick-check.py $MARKS $saved /mnt/stick/Renamed) $(job_logs)" \
-                "20 20 20 0 0 0"
-        else
-            expect "Move Folder to Trash killed, the stick back: no marks left for its photos, the log gone" \
-                "$(starred) $(job_logs)" "0 0"
-        fi
-        rm -rf /mnt/stick/* $trash $saved
+        expect "Rename Folder killed, the stick back: each photo with its stars and collection entry at the new name, the log gone" \
+            "$(python3 /tmp/stick-check.py $MARKS $saved /mnt/stick/Renamed) $(job_logs)" \
+            "20 20 20 0 0 0"
+        rm -rf /mnt/stick/* $saved
     done
     # Rename Many of 2,000 photos on the stick, sorted descending to 0001…: each takes the name
     # of another, so all go through hidden names. Each photo ends with its own number, and has

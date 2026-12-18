@@ -21,20 +21,16 @@ pub(crate) const HEADER: &str = "glimt-job";
 pub(crate) const VERSION: u32 = 1;
 
 /// The kinds of job a log is written for. They are pinned in src/frozen-1.0.txt.
-pub(crate) const JOB_KINDS: [&str; 6] = [
-    "rename",
-    "delete",
-    "trash",
-    "undo-trash",
-    "rename-folder",
-    "trash-folder",
-];
+pub(crate) const JOB_KINDS: [&str; 3] = ["rename", "delete", "rename-folder"];
 
 /// The kinds of job whose logs this Glimt no longer keeps: a Move and the Undo of one ("move",
-/// and "undo-move" of Glimt 0.99.0). What such a log could still put right after a sudden end is
-/// Glimt's own data, which is best effort (docs/adr/0011), so a start removes one that an older
-/// Glimt left, unread and untold (`LogRead::Dropped`).
-pub(crate) const DROPPED_JOB_KINDS: [&str; 2] = ["move", "undo-move"];
+/// and "undo-move" of Glimt 0.99.0), a Move to Trash ("trash"), an Undo from the trash
+/// ("undo-trash") and a Move Folder to Trash ("trash-folder"). What such a log could still put
+/// right after a sudden end is Glimt's own data, or a sidecar's place in or out of the trash,
+/// which are best effort (docs/adr/0011), so a start removes one that an older Glimt left,
+/// unread and untold (`LogRead::Dropped`).
+pub(crate) const DROPPED_JOB_KINDS: [&str; 5] =
+    ["move", "undo-move", "trash", "undo-trash", "trash-folder"];
 
 /// The word that Glimt 0.106 and older wrote for `Record::FromLog`'s record. A log that a kill
 /// left under 0.106 is read with it once, and every log written since says "from-log".
@@ -45,14 +41,13 @@ const OLD_FROM_LOG: &[u8] = b"old-log";
 /// (`Record::FromLog`). Glimt 0.106 and older wrote it "old-log", which is read too
 /// (`OLD_FROM_LOG`).
 #[cfg(test)]
-pub(crate) const RECORD_KINDS: [&str; 20] = [
+pub(crate) const RECORD_KINDS: [&str; 18] = [
     "folder",
     "shown",
     "step",
     "done",
     "tree",
     "marks",
-    "place",
     "aside",
     "kept",
     "from-log",
@@ -64,7 +59,6 @@ pub(crate) const RECORD_KINDS: [&str; 20] = [
     "in-file-system",
     "followed",
     "left",
-    "trashed-sidecar",
     "via",
 ];
 
@@ -155,8 +149,6 @@ pub(crate) enum Record {
     Via { hidden: PathBuf },
     /// The marks and stars of the step's file, written before the marks file forgets them.
     Marks { number: usize, bits: u8, stars: u8 },
-    /// The step's file's place in the collection shown.
-    Place { number: usize, index: usize },
     /// The step's photo has its `sidecar` put aside under the name `hidden`.
     Aside {
         number: usize,
@@ -198,17 +190,6 @@ pub(crate) enum Record {
     /// as they are. No step of the plan is left to do or undo, and a start only follows the
     /// marks and the collections' entries to those names again.
     Left(usize),
-    /// The sidecar `sidecar` that an Undo from the trash is about to put back with the step's
-    /// file, from its file in the trash `in_trash`, with the fingerprint it has there (`None`
-    /// when the look failed). A kill between the file and the sidecar leaves the sidecar in the
-    /// trash, and the next start takes it back beside the file
-    /// (`job_decisions::back_from_the_trash`).
-    TrashedSidecar {
-        number: usize,
-        sidecar: PathBuf,
-        in_trash: PathBuf,
-        fingerprint: Option<FileFingerprint>,
-    },
 }
 
 impl Record {
@@ -257,7 +238,6 @@ impl Record {
                 bits,
                 stars,
             } => ("marks", vec![text(number), text(bits), text(stars)]),
-            Record::Place { number, index } => ("place", vec![text(number), text(index)]),
             Record::Aside {
                 number,
                 sidecar,
@@ -281,17 +261,6 @@ impl Record {
             } => ("new-marks", vec![text(number), text(bits), text(stars)]),
             Record::Followed(number) => ("followed", vec![text(number)]),
             Record::Left(count) => ("left", vec![text(count)]),
-            Record::TrashedSidecar {
-                number,
-                sidecar,
-                in_trash,
-                fingerprint,
-            } => {
-                let known = crate::files::journal::known_line(*fingerprint);
-                let known = known.trim_end().as_bytes().to_vec();
-                let fields = vec![text(number), path(sidecar), path(in_trash), known];
-                ("trashed-sidecar", fields)
-            }
         }
     }
 
@@ -339,10 +308,6 @@ impl Record {
                 bits: number(bits)?,
                 stars: number(stars)?,
             },
-            (b"place", [n, index]) => Record::Place {
-                number: number(n)?,
-                index: number(index)?,
-            },
             (b"aside", [n, sidecar, hidden]) => Record::Aside {
                 number: number(n)?,
                 sidecar: absolute(sidecar)?,
@@ -364,15 +329,6 @@ impl Record {
             },
             (b"followed", [n]) => Record::Followed(number(n)?),
             (b"left", [n]) => Record::Left(number(n)?),
-            (b"trashed-sidecar", [n, sidecar, in_trash, known]) => Record::TrashedSidecar {
-                number: number(n)?,
-                sidecar: absolute(sidecar)?,
-                in_trash: absolute(in_trash)?,
-                fingerprint: match std::str::from_utf8(known).ok()? {
-                    NONE => None,
-                    line => Some(crate::files::journal::parse_known_line(line)?),
-                },
-            },
             _ => return None,
         };
         Some(record)
@@ -385,41 +341,12 @@ impl Record {
             Record::Step { number, .. }
             | Record::Done(number)
             | Record::Marks { number, .. }
-            | Record::Place { number, .. }
             | Record::Aside { number, .. }
             | Record::Kept(number)
             | Record::Found(number)
             | Record::Written { number, .. }
             | Record::NewMarks { number, .. }
-            | Record::Followed(number)
-            | Record::TrashedSidecar { number, .. } => Some(*number),
-            Record::Folder { .. }
-            | Record::Volume { .. }
-            | Record::Medium { .. }
-            | Record::InFileSystem { .. }
-            | Record::Shown(_)
-            | Record::Tree { .. }
-            | Record::Via { .. }
-            | Record::FromLog(_)
-            | Record::Left(_) => None,
-        }
-    }
-
-    /// Returns the number of the step this record is about, to be changed, and `None` for a
-    /// record that belongs to no step.
-    pub(crate) fn step_number_mut(&mut self) -> Option<&mut usize> {
-        match self {
-            Record::Step { number, .. }
-            | Record::Done(number)
-            | Record::Marks { number, .. }
-            | Record::Place { number, .. }
-            | Record::Aside { number, .. }
-            | Record::Kept(number)
-            | Record::Found(number)
-            | Record::Written { number, .. }
-            | Record::NewMarks { number, .. }
-            | Record::Followed(number)
-            | Record::TrashedSidecar { number, .. } => Some(number),
+            | Record::Followed(number) => Some(*number),
             Record::Folder { .. }
             | Record::Volume { .. }
             | Record::Medium { .. }
@@ -534,11 +461,6 @@ pub(crate) struct JobLog {
     /// The proof that the log may be removed: there for the log of a job of this window, and for
     /// a log found at the start only once a reader read it surely (`read_surely`).
     sure: Option<Sure>,
-    /// The files of the steps whose marks, stars and places the window has given or followed
-    /// while the job ran. A log kept for the next start is written anew without their steps at
-    /// the job's end (`journal::remove_after_the_writes`), so that the next start does not
-    /// give them again over what the user changed since.
-    applied: Vec<PathBuf>,
     /// The names, `from` and `to`, of the last `step` or `tree` record written to the log, without
     /// which a failed step keeps the log (`note_last_step_failed`). `None` when the log has none,
     /// or when the write of the last one failed.
@@ -620,7 +542,6 @@ impl JobLog {
             path,
             file,
             sure,
-            applied: Vec::new(),
             last_step: last_step_in(first),
         };
         let written = sync_folder_of(&log.path).and_then(|()| sync_folder_of(dir));
@@ -677,7 +598,6 @@ impl JobLog {
             path,
             file,
             sure: None,
-            applied: Vec::new(),
             last_step: None,
         }
     }
@@ -705,17 +625,6 @@ impl JobLog {
     /// it, and once it is dropped it is unlocked, as a log that a kill left.
     pub(crate) fn keep_for_the_next_start(&mut self) {
         self.sure = None;
-    }
-
-    /// Notes that the window has given or followed the marks, stars and places of the steps on
-    /// the files `paths`, and of the files in them when they are folders.
-    pub(crate) fn note_steps_applied(&mut self, paths: &[PathBuf]) {
-        self.applied.extend_from_slice(paths);
-    }
-
-    /// Returns the files of the steps that the window has applied (`note_steps_applied`).
-    pub(crate) fn take_steps_applied(&mut self) -> Vec<PathBuf> {
-        std::mem::take(&mut self.applied)
     }
 
     /// Ends the log's job: takes the proof that the log may be removed, which it has no more
@@ -779,7 +688,8 @@ impl Began {
         Began(now.map_or(0, |d| d.as_nanos()))
     }
 
-    /// Returns the time as a `SystemTime`.
+    /// Returns the time as a `SystemTime`, for a test to compare.
+    #[cfg(test)]
     pub(crate) fn time(self) -> std::time::SystemTime {
         let (secs, nanos) = (self.0 / 1_000_000_000, self.0 % 1_000_000_000);
         let secs = u64::try_from(secs).unwrap_or(u64::MAX);
@@ -1280,10 +1190,6 @@ mod tests {
                 bits: 5,
                 stars: 3,
             },
-            Record::Place {
-                number: 1,
-                index: 17,
-            },
             Record::Aside {
                 number: 1,
                 sidecar: p("/photos/c d.xmp"),
@@ -1315,12 +1221,6 @@ mod tests {
             },
             Record::Followed(0),
             Record::Left(1),
-            Record::TrashedSidecar {
-                number: 1,
-                sidecar: p("/photos/c d\n.jpg.xmp"),
-                in_trash: p("/home/u/.local/share/Trash/files/c d\n.jpg.2.xmp"),
-                fingerprint: Some((Some((2049, 79)), 512, (1_700_000_002, 7))),
-            },
             Record::Via {
                 hidden: p("/photos/.glimt-rename-x-folder"),
             },
@@ -1363,7 +1263,7 @@ mod tests {
             assert!(kinds.contains(&kind), "no {kind} record in the test");
         }
         let (first, rest) = records.split_at(2);
-        let mut log = super::JobLog::start_new(&dir, "trash", first).unwrap();
+        let mut log = super::JobLog::start_new(&dir, "rename-folder", first).unwrap();
         let (steps, synced) = rest.split_at(3);
         log.add_records(steps).unwrap();
         log.add_records_synced(synced).unwrap();
@@ -1381,7 +1281,7 @@ mod tests {
         else {
             panic!("not read as a log: {read:?}");
         };
-        assert_eq!(job, "trash");
+        assert_eq!(job, "rename-folder");
         assert_eq!(instance, crate::features::remote::instance_id());
         assert_eq!(read_back, records);
         drop(held);
@@ -1453,9 +1353,11 @@ mod tests {
         assert_eq!(records.len(), 4);
     }
 
-    /// A log of a Move or of its Undo that a kill left under an older Glimt ("move", and
-    /// "undo-move" of 0.99.0) is removed by a start unread and untold, and the files it names
-    /// stay where they are. One that a running window of an older Glimt holds is left alone.
+    /// A log of a Move or of its Undo, of a Move to Trash, of an Undo from the trash or of a Move
+    /// Folder to Trash that a kill left under an older Glimt ("move", "undo-move" of 0.99.0,
+    /// "trash", "undo-trash" and "trash-folder") is removed by a start unread and untold, and the
+    /// files it names stay where they are. One that a running window of an older Glimt holds is
+    /// left alone.
     /// Risk: such a log is kept for good as one of a kind this Glimt cannot read, and told at
     /// every start, or a log that a running window still writes is taken from it.
     #[test]
@@ -1474,8 +1376,13 @@ mod tests {
         };
         let logs = dir.join("jobs");
         std::fs::create_dir(&logs).unwrap();
-        let (moved, undone, held) = (logs.join("1-1"), logs.join("1-2"), logs.join("1-3"));
-        for (path, kind) in [(&moved, "move"), (&undone, "undo-move"), (&held, "move")] {
+        let dropped = ["move", "undo-move", "trash", "undo-trash", "trash-folder"];
+        let left: Vec<PathBuf> = (1..=dropped.len())
+            .map(|n| logs.join(format!("1-{n}")))
+            .collect();
+        let held = logs.join("2-1");
+        let logs_of = left.iter().zip(dropped).chain([(&held, "trash")]);
+        for (path, kind) in logs_of {
             let mut bytes = format!("glimt-job\x001\0{kind}\09\0w1\0\0").into_bytes();
             bytes.extend(super::records_bytes(std::slice::from_ref(&step)));
             std::fs::write(path, bytes).unwrap();
@@ -1490,10 +1397,9 @@ mod tests {
             crate::files::file_io::take_saves_failed(),
             Vec::<String>::new()
         );
-        assert!(
-            !moved.exists() && !undone.exists(),
-            "a log of a dropped kind stayed"
-        );
+        for (path, kind) in left.iter().zip(dropped) {
+            assert!(!path.exists(), "a log of the dropped kind {kind} stayed");
+        }
         assert!(held.exists(), "a log that a running window holds went");
         assert!(from.exists() && !to.exists());
         drop(lock);
@@ -1571,7 +1477,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("glimt-test-job-left-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let held = super::JobLog::start_new(&dir, "delete", &[]).unwrap();
-        let left = super::JobLog::start_new(&dir, "trash", &[]).unwrap();
+        let left = super::JobLog::start_new(&dir, "rename-folder", &[]).unwrap();
         drop(left);
         let (newer, unknown, empty) = (dir.join("newer"), dir.join("unknown"), dir.join("empty"));
         std::fs::write(&newer, log_bytes("2", &every_record())).unwrap();
@@ -1590,7 +1496,10 @@ mod tests {
             .unwrap();
         let _ = crate::files::file_io::take_saves_failed();
         let found = super::logs_left_by_a_kill(&super::JobsFolder::in_a_test(&dir));
-        assert_eq!(found.iter().map(|f| f.job).collect::<Vec<_>>(), ["trash"]);
+        assert_eq!(
+            found.iter().map(|f| f.job).collect::<Vec<_>>(),
+            ["rename-folder"]
+        );
         let told = crate::files::file_io::take_saves_failed();
         assert_eq!(told.len(), 1, "{told:?}");
         assert!(newer.exists() && unknown.exists() && !empty.exists());

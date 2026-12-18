@@ -24,25 +24,18 @@ use std::path::{Path, PathBuf};
 pub(crate) enum FolderTrashed {
     /// The trash answered that it went.
     Gone,
-    /// The trash's step failed and may have been done, so the folder's log stays for the next
-    /// start, which looks again.
-    MayHaveGone,
-    /// It stayed: the trash surely did nothing, or the job never reached the trash.
+    /// The trash's step failed, also one that may have been done, or the job never reached the
+    /// trash: the folder is listed again, which shows where it is.
     Failed,
 }
 
 impl FolderTrashed {
-    /// Returns whether the folder's log stays for the next start.
-    pub(crate) fn keeps_the_log(self) -> bool {
-        self == FolderTrashed::MayHaveGone
-    }
-
     /// Returns the folders that count as gone: `dir` when it went, and none after a failure, so
     /// that the folder is listed again, as after a failed delete of files.
     pub(crate) fn gone(self, dir: &Path) -> Vec<PathBuf> {
         match self {
             FolderTrashed::Gone => vec![dir.to_path_buf()],
-            FolderTrashed::MayHaveGone | FolderTrashed::Failed => Vec::new(),
+            FolderTrashed::Failed => Vec::new(),
         }
     }
 }
@@ -123,18 +116,9 @@ pub(crate) struct AfterTheTrash {
     /// The photos that did not surely go: those whose step surely did nothing, and those that
     /// may have gone.
     stayed: Vec<PathBuf>,
-    /// Whether a photo may have gone all the same, so that the log stays for the next start,
-    /// which looks again.
-    keeps_the_log: bool,
 }
 
 impl AfterTheTrash {
-    /// Returns whether a photo may have gone all the same, so that the log stays for the next
-    /// start, which looks again.
-    pub(crate) fn keeps_the_log(&self) -> bool {
-        self.keeps_the_log
-    }
-
     /// Returns the photos that went, the sidecars that come back out of the trash to photos
     /// that stayed, and the photos that did not surely go, as the fields say.
     pub(crate) fn into_parts(self) -> (Vec<WentToTheTrash>, Vec<(PathBuf, PathBuf)>, Vec<PathBuf>) {
@@ -233,7 +217,6 @@ pub(crate) fn after_the_trash(
     AfterTheTrash {
         went,
         sidecars_back,
-        keeps_the_log: stayed.iter().any(|(p, _)| !did_surely_nothing(p)),
         stayed: stayed.into_iter().map(|(p, _)| p).collect(),
     }
 }
@@ -392,15 +375,11 @@ pub(crate) fn left_after_undo(
 
 /// Returns what became of a folder that Trash Folder moved, from the trash's answers `failed`,
 /// one for each step that failed. `reached_the_trash` is false when the job stopped before it,
-/// as the folder was no longer the one picked or its log could not be started.
+/// as the folder was no longer the one picked.
 pub(crate) fn folder_trashed(reached_the_trash: bool, failed: &[StepFailed]) -> FolderTrashed {
     match (reached_the_trash, failed) {
-        (false, _) => FolderTrashed::Failed,
         (true, []) => FolderTrashed::Gone,
-        (true, failed) if failed.contains(&StepFailed::MayHaveBeenDone) => {
-            FolderTrashed::MayHaveGone
-        }
-        (true, _) => FolderTrashed::Failed,
+        (false, _) | (true, [_, ..]) => FolderTrashed::Failed,
     }
 }
 
@@ -446,8 +425,8 @@ mod tests {
     }
 
     /// Risk: a sidecar of a photo that stayed is left in the trash, Adobe's sidecar stays with a
-    /// RAW file that went while another of its stem stayed, or a photo that may have gone loses
-    /// the log that the next start needs.
+    /// RAW file that went while another of its stem stayed, or a photo that may have gone counts
+    /// as gone.
     #[test]
     fn a_chunk_is_judged_by_the_trashs_answers() {
         let photos = vec![
@@ -479,18 +458,10 @@ mod tests {
                 ],
                 sidecars_back: vec![(p("r.cr2"), p("r.cr2.xmp")), (p("r.cr2"), p("r.xmp"))],
                 stayed: vec![p("r.cr2"), p("c.jpg")],
-                keeps_the_log: true,
             }
         );
-        // Risk: the steps read the plan through keeps_the_log(), and a photo that may have gone
-        // loses its log, with its marks at its name for the next file there.
-        let photos = vec![(p("c.jpg"), vec![p("c.jpg.xmp")])];
-        let may_have_gone = HashMap::from([(p("c.jpg"), MayHaveBeenDone)]);
-        assert!(after_the_trash(photos, &may_have_gone).keeps_the_log());
-        // Without a photo that may have gone, the log goes as usual.
         let only_surely = HashMap::from([(p("a.jpg"), SurelyNot)]);
         let judged = after_the_trash(vec![(p("a.jpg"), vec![p("a.jpg.xmp")])], &only_surely);
-        assert!(!judged.keeps_the_log);
         assert_eq!(judged.sidecars_back, [(p("a.jpg"), p("a.jpg.xmp"))]);
         // Risk: a sidecar whose move lost its answer, of a photo that surely stayed, waits in
         // the trash with no record, also Adobe's given to a RAW file that stayed; one that the
@@ -512,7 +483,6 @@ mod tests {
         let judged = after_the_trash(photos, &failed);
         let back = [(p("d.jpg"), p("d.jpg.xmp")), (p("s.cr2"), p("s.xmp"))];
         assert_eq!(judged.sidecars_back, back);
-        assert!(!judged.keeps_the_log);
     }
 
     /// Risk: an Undo that takes a sidecar still at its name for one in the trash, so that its
@@ -623,17 +593,15 @@ mod tests {
         assert_eq!(*marks, [(p("b.jpg"), (1, 2))]);
     }
 
-    /// Risk: a Trash Folder whose move may have been done drops the log that the next start
-    /// needs, counts a folder as gone that stayed, or leaves no Undo of one that went.
+    /// Risk: a Trash Folder counts a folder as gone that stayed or may have stayed, or leaves no
+    /// Undo of one that went.
     #[test]
     fn a_folder_is_judged_by_the_trashs_answer() {
         assert_eq!(folder_trashed(true, &[]), FolderTrashed::Gone);
         assert_eq!(folder_trashed(true, &[SurelyNot]), FolderTrashed::Failed);
         let may_have = folder_trashed(true, &[SurelyNot, MayHaveBeenDone]);
-        assert_eq!(may_have, FolderTrashed::MayHaveGone);
+        assert_eq!(may_have, FolderTrashed::Failed);
         assert_eq!(folder_trashed(false, &[]), FolderTrashed::Failed);
-        assert!(may_have.keeps_the_log());
-        assert!(!FolderTrashed::Gone.keeps_the_log() && !FolderTrashed::Failed.keeps_the_log());
         assert_eq!(FolderTrashed::Gone.gone(&p("dir")), [p("dir")]);
         assert!(may_have.gone(&p("dir")).is_empty());
         assert!(FolderTrashed::Failed.gone(&p("dir")).is_empty());

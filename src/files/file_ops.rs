@@ -12,7 +12,7 @@ use crate::files::file_io::{
 };
 use crate::files::transfer_plan::StepFailed;
 use crate::files::transfer_steps::{move_back, put_files};
-use crate::files::trash::{TrashMove, restore_noting, trash_dirs};
+use crate::files::trash::{TrashMove, restore, trash_dirs};
 use crate::images::decode::catch_panic_as_error;
 use crate::images::save::save_rotated;
 #[cfg(feature = "marks")]
@@ -1365,12 +1365,11 @@ impl crate::App {
         self.run_in_background(ctx, Vec::new(), Names::Kept, move || {
             let since = std::time::SystemTime::now();
             let (_, picked) = picked.wait_for_fingerprints();
-            let job_kind = match removal {
-                Removal::Trash => "trash",
-                Removal::ForGood => "delete",
-            };
+            // A Move to Trash keeps no log: after a sudden end its marks stay where they were
+            // (docs/adr/0011).
             let started = (delete_log_dir.as_deref())
-                .map(|d| journal::start_delete_log(d, job_kind, collection.as_deref()));
+                .filter(|_| removal == Removal::ForGood)
+                .map(|d| journal::start_delete_log(d, collection.as_deref()));
             let (mut delete_log, start_failure) = match started.transpose() {
                 Ok(log) => (log, None),
                 Err(e) => (None, Some(e)),
@@ -2596,8 +2595,7 @@ impl crate::App {
         self.run_in_background(ctx, vec![dir.clone()], Names::Moved, move || {
             let since = std::time::SystemTime::now();
             let (_, picked) = picked.wait_for_fingerprints();
-            let (log, trashed, error) =
-                crate::files::delete_steps::trash_folder(&dir, &picked, collection.as_deref());
+            let (trashed, error) = crate::files::delete_steps::trash_folder(&dir, &picked);
             let gone = trashed.gone(&dir);
             let (removed, forgotten) = match forget_in_collection(collection.as_deref(), &gone) {
                 Ok(removed) => (removed, None),
@@ -2610,7 +2608,6 @@ impl crate::App {
                 gone,
                 any_failed: error.is_some(),
                 undo: undo.map(|undo| ReportedUndo::New(Undo::Trash(undo), undo_on_the_way)),
-                job_log: log,
                 ..Default::default()
             });
             delete_plan::told_after_the_folder(error, forgotten)
@@ -2729,34 +2726,16 @@ impl crate::App {
                 });
                 return Some(Told::Notice(job.stopped_text()));
             };
-            // A log keeps the marks and places, so that a kill while the files come back
-            // does not lose them. A log that cannot be made or written is told, and the files
-            // come back all the same.
-            let log_dir = trash_move.files.first().and_then(|p| job_log_dir(p));
-            let collection = (trash_move.collection.as_ref())
-                .map(|(file, removed)| (file.as_path(), removed.as_slice()));
-            let started = (log_dir.as_deref()).map(|d| {
-                journal::start_undo_trash_log(d, &trash_move.files, &all_marks, collection)
-            });
-            let (mut undo_log, mut log_failure) = match started.transpose() {
-                Ok(log) => (log, None),
-                Err(e) => (None, Some(e)),
-            };
-            let mut note = |step: crate::files::trash::Restoring| {
-                if let Some(log) = undo_log.as_mut() {
-                    log.note(step);
-                }
-            };
-            let restored = restore_noting(&trash_move, trash_dirs, &mut note);
+            // It keeps no log: a sudden end while the files come back loses the marks and
+            // places of those back, which only this thread holds (docs/adr/0011).
+            let restored = restore(&trash_move, trash_dirs);
             // The files whose rename out may have been done, by the fingerprint each had in the
             // trash, which an Undo again tells them by.
             let mut out_without_answer = trash_move.out_without_answer.clone();
             out_without_answer.extend(restored.out_without_answer());
             let crate::files::trash::Restored { back, error, .. } = restored;
-            // The log's and the collection's failures are each told as a failed write of its
-            // own. Before, each was dropped when a file could not come back either.
-            log_failure = log_failure.or_else(|| undo_log.as_mut()?.take_failure());
-            let log_warning = log_dir.zip(log_failure).map(log_not_saved);
+            // The collection's failure is told as a failed write of its own. Before, it was
+            // dropped when a file could not come back either.
             // What went with the files comes back with them: their places in the
             // collection, their marks and their stars.
             let set: HashSet<&Path> = back.iter().map(PathBuf::as_path).collect();
@@ -2778,7 +2757,6 @@ impl crate::App {
                 read_folder_again: true,
                 undo: undo.map(|undo| ReportedUndo::Remainder(undo, undo_taken)),
                 restored_marks: marks,
-                job_log: undo_log.map(|log| log.into_log(&back)),
                 ..Default::default()
             });
             let done = tf!(
@@ -2793,7 +2771,6 @@ impl crate::App {
             };
             let mut tellings = Tellings::default();
             tellings.add(told);
-            tellings.add(log_warning.map(Told::FailedWrite));
             tellings.add(collection_failure.map(Told::FailedWrite));
             tellings.told()
         });
@@ -3696,16 +3673,8 @@ fn send_moves_cut_short(report_tx: &AnswerSender<OperationReport>, held: HeldBac
     }
     for (log, done) in others {
         let report = match done {
-            journal::JobDoneBeforeAKill::BackFromTrash(marks) => OperationReport {
-                restored_marks: marks,
-                ..Default::default()
-            },
             journal::JobDoneBeforeAKill::FolderRenamed(old, new) => OperationReport {
                 folder_renamed: Some((old, new)),
-                ..Default::default()
-            },
-            journal::JobDoneBeforeAKill::FolderTrashed(folder) => OperationReport {
-                gone: vec![folder],
                 ..Default::default()
             },
             journal::JobDoneBeforeAKill::NothingToFollow => OperationReport::default(),
@@ -3766,20 +3735,18 @@ pub(crate) fn keep_job_logs_in_a_test(folder: &Path) {
 }
 
 /// Makes the log of a Rename Folder of `folder` to `to`, through the hidden name `via` when only
-/// the case changes, or of a Move Folder to Trash of it, with the `collection` shown
-/// (`journal::start_folder_log`). Returns `None` where no log is kept (in the tests), and the
-/// words of the failure when the log cannot be made, as the job then does not start: unlike a
-/// Move, it frees no room, and it waits for nothing but this one write.
-pub(super) fn folder_log(
+/// the case changes (`journal::start_folder_log`). Returns `None` where no log is kept (in the
+/// tests), and the words of the failure when the log cannot be made, as the job then does not
+/// start: unlike a Move, it frees no room, and it waits for nothing but this one write.
+fn folder_log(
     folder: &Path,
-    to: Option<&Path>,
-    collection: Option<&Path>,
+    to: &Path,
     via: Option<&Path>,
 ) -> Result<Option<crate::files::job_log::JobLog>, Failure> {
     let Some(dir) = job_log_dir(folder) else {
         return Ok(None);
     };
-    match journal::start_folder_log(&dir, folder, to, collection, via) {
+    match journal::start_folder_log(&dir, folder, to, via) {
         Ok(log) => Ok(Some(log)),
         Err(e) => Err(log_not_saved((dir, e))),
     }
@@ -3809,7 +3776,7 @@ fn rename_folder_logged(
         let tag = crate::files::file_io::instance_tag();
         old.with_file_name(format!("{}{tag}-folder", journal::HIDDEN_NAME))
     });
-    let mut log = match folder_log(old, Some(new), None, via.as_deref()) {
+    let mut log = match folder_log(old, new, via.as_deref()) {
         Ok(log) => log,
         Err(warning) => return FolderRenameEnded::KeptItsName(Told::FailedWrite(warning)),
     };
@@ -5439,51 +5406,6 @@ mod tests {
         empty_trash_of(&dir);
     }
 
-    /// Risk: a Move to Trash whose trash refused a photo's sidecar takes the photo back out of
-    /// the trash on a share that lost the rename's answer, and counts the photo as gone.
-    #[test]
-    fn a_photo_that_may_be_back_from_the_trash_stays_and_keeps_the_log() {
-        let pid = std::process::id();
-        let dir = std::env::temp_dir().join(format!("glimt-test-trash-may-be-back-{pid}"));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        let name = format!("trash-may-be-back-{pid}.png");
-        let (a, logs) = (dir.join(&name), dir.join("jobs"));
-        let side = crate::metadata::xmp::sidecar(&a);
-        std::fs::write(&a, "a").unwrap();
-        std::fs::write(&side, "own").unwrap();
-        let picked = crate::files::file_io::PickedFiles::new(vec![a.clone()]);
-        let (_, picked) = picked.wait_for_fingerprints();
-        let home = crate::files::config::host_xdg_dir("XDG_DATA_HOME", ".local/share", "Trash");
-        let in_trash = home.unwrap().join("files").join(&name);
-        crate::files::trash::GIO_REFUSES_IN_A_TEST.set(Some(vec![side.clone()]));
-        // The share over the photo's name in the trash alone, as no other test looks there.
-        let share = crate::support::test_support::SimulatedShare::over(&in_trash);
-        share.loses_answers_from(&in_trash, libc::EIO);
-        share.fails_after_step(&in_trash, &[&in_trash], libc::EIO);
-        let mut log = super::journal::start_delete_log(&logs, "trash", None).unwrap();
-        log.note(std::slice::from_ref(&a));
-        let mut errors = Vec::new();
-        let (gone, _, _) = crate::files::delete_steps::delete_chunk_alone(
-            std::slice::from_ref(&a),
-            &picked,
-            (super::Removal::Trash, Some(&mut log)),
-            &mut errors,
-        );
-        drop(share);
-        assert!(gone.is_empty(), "{errors:?}");
-        assert!(a.exists() && side.exists(), "{errors:?}");
-        // The log stays for the next start, which finds the photo at its name.
-        log.remove_once_forgotten();
-        crate::files::file_io::wait_for_queued_writes();
-        crate::files::file_io::wait_for_queued_writes();
-        let found = super::journal::delete_jobs_cut_short(&logs);
-        assert_eq!(found.len(), 1, "the log was removed");
-        assert!(found[0].1.is_empty(), "marks forgotten: {:?}", found[0].1);
-        std::fs::remove_dir_all(&dir).unwrap();
-        empty_trash_of(&dir);
-    }
-
     /// A Move to Trash that takes a photo's sidecar but not the photo takes the sidecar back
     /// out of the trash, so that the photo keeps its keywords.
     #[test]
@@ -6867,7 +6789,7 @@ mod tests {
             .rate(&crate::support::test_support::unlisted(&all), 3);
         let marked = if cfg!(feature = "marks") { 3 } else { 0 };
         let job = super::Job::new("Deleting", 4, super::JobWrites::TheFiles, Vec::new());
-        let mut log = super::journal::start_delete_log(&logs, "delete", None).unwrap();
+        let mut log = super::journal::start_delete_log(&logs, None).unwrap();
         let picked = crate::files::file_io::PickedFiles::new(vec![a.clone()]);
         let (_, picked) = picked.wait_for_fingerprints();
         let mut errors = Vec::new();
@@ -6940,7 +6862,7 @@ mod tests {
             *all = both.to_vec()
         })
         .unwrap();
-        let mut log = super::journal::start_delete_log(&logs, "delete", Some(&gqv)).unwrap();
+        let mut log = super::journal::start_delete_log(&logs, Some(&gqv)).unwrap();
         log.note(&both);
         // The kill came after a.png went and was written down as gone, before b.png.
         std::fs::remove_file(&a).unwrap();
@@ -6958,63 +6880,6 @@ mod tests {
         let left = std::fs::read_dir(&logs).unwrap().count();
         assert_eq!(left, 0, "the log is left");
         std::fs::remove_dir_all(&dir).unwrap();
-    }
-
-    /// Glimt killed during a Move to Trash between a photo's sidecar and the photo, which go to
-    /// the trash in that order, leaves the photo at its name and its sidecar in the trash. The
-    /// next start takes the sidecar back. Before, the photo's keywords, comment and alt text
-    /// stayed in the trash.
-    #[test]
-    fn a_killed_move_to_trash_takes_back_the_sidecar_of_a_photo_that_stayed() {
-        let dir = contract_folder("killed-trash-sidecar");
-        let logs = dir.join("logs");
-        let a = dir.join("a.png");
-        let side = crate::metadata::xmp::sidecar(&a);
-        let mut log = super::journal::start_delete_log(&logs, "delete", None).unwrap();
-        log.note(std::slice::from_ref(&a));
-        // The sidecar went to the trash, and the kill came before the photo.
-        assert!(
-            crate::files::trash::trash(&[crate::files::file_io::Checked::in_a_test(&side)])
-                .is_empty()
-        );
-        assert!(!side.exists());
-        drop(log);
-        let found = super::journal::delete_jobs_cut_short(&logs);
-        assert_eq!(found.len(), 1);
-        assert!(found[0].1.is_empty(), "a.png did not go");
-        assert_eq!(std::fs::read_to_string(&side).unwrap(), "a");
-        drop(found);
-        std::fs::remove_dir_all(&dir).unwrap();
-    }
-
-    /// Glimt killed during a Move to Trash after Adobe's sidecar of a RAW file went, and before
-    /// the RAW file, leaves the sidecar in the trash. The next start takes it back by the name
-    /// it had, in any case that the rule of Adobe's sidecars takes (`IMG_1.Xmp`). Before, the
-    /// start looked only for `IMG_1.xmp` and `IMG_1.XMP`.
-    /// Risk: a RAW file left without its keywords and edits after a kill.
-    #[test]
-    fn a_killed_move_to_trash_takes_back_adobes_sidecar_in_any_case() {
-        let dir = contract_folder("killed-trash-adobe");
-        let logs = dir.join("logs");
-        let (raw, side) = (dir.join("IMG_1.CR2"), dir.join("IMG_1.Xmp"));
-        std::fs::write(&raw, "raw").unwrap();
-        std::fs::write(&side, "adobe").unwrap();
-        let mut log = super::journal::start_delete_log(&logs, "trash", None).unwrap();
-        log.note(std::slice::from_ref(&raw));
-        // The sidecar went to the trash, and the kill came before the RAW file.
-        assert!(
-            crate::files::trash::trash(&[crate::files::file_io::Checked::in_a_test(&side)])
-                .is_empty()
-        );
-        assert!(!side.exists());
-        drop(log);
-        let found = super::journal::delete_jobs_cut_short(&logs);
-        assert_eq!(found.len(), 1);
-        assert!(found[0].1.is_empty(), "IMG_1.CR2 did not go");
-        assert_eq!(std::fs::read_to_string(&side).unwrap(), "adobe");
-        drop(found);
-        std::fs::remove_dir_all(&dir).unwrap();
-        empty_trash_of(&dir);
     }
 
     /// The case of `seed` of a delete for good or a Move to Trash (`job`) of photos in the folder
@@ -7146,25 +7011,26 @@ mod tests {
     }
 
     /// Does the delete of `case`, for good or to the trash as its job says, as the window's job
-    /// does, with its log in the folder of the case's logs. The trash refuses the sidecars of
-    /// `sidecars_the_trash_refuses`, and the rename back out of the trash of a photo of
-    /// `lost_answer_out_of_the_trash` loses its answer.
+    /// does, with the log of a delete for good in the folder of the case's logs. The trash
+    /// refuses the sidecars of `sidecars_the_trash_refuses`, and the rename back out of the
+    /// trash of a photo of `lost_answer_out_of_the_trash` loses its answer.
     fn delete_job(case: &crate::support::test_support::Case) {
         let refused = sidecars_the_trash_refuses(case);
         if !refused.is_empty() {
             crate::files::trash::GIO_REFUSES_IN_A_TEST.set(Some(refused));
         }
         let _shares = lost_answer_out_of_the_trash(case);
-        let (removal, kind) = match case.job {
-            crate::support::test_support::CaseJob::MoveToTrash => (super::Removal::Trash, "trash"),
-            _ => (super::Removal::ForGood, "delete"),
+        let removal = match case.job {
+            crate::support::test_support::CaseJob::MoveToTrash => super::Removal::Trash,
+            _ => super::Removal::ForGood,
         };
-        let mut log = super::journal::start_delete_log(&case.logs(), kind, None).unwrap();
+        let mut log = (removal == super::Removal::ForGood)
+            .then(|| super::journal::start_delete_log(&case.logs(), None).unwrap());
         let writes = super::JobWrites::TheFiles;
         let job = super::Job::new("Deleting", case.picked.len(), writes, Vec::new());
         let picked = crate::files::file_io::PickedFiles::new(case.picked.clone());
         let (_, picked) = picked.wait_for_fingerprints();
-        let (how, mut errors) = ((removal, Some(&mut log)), Vec::new());
+        let (how, mut errors) = ((removal, log.as_mut()), Vec::new());
         let (_gone, _sides, _changed) = crate::files::delete_steps::delete_in_chunks(
             &case.picked,
             &picked,
@@ -7226,34 +7092,19 @@ mod tests {
     /// keeps every change of names, at each moment of its job and after its end, and the next
     /// start. A power cut that undoes a move into the trash is not played: the test puts back
     /// only the names in the case's folder, and the trash is the tests' own, outside it.
-    /// Risk: a power cut keeps the move of a file into the trash and loses the line of the log
-    /// about it, so that its marks and stars stay at its name, where the next file of that name
-    /// shows them; or a kill leaves a photo that stays without its sidecar, also one that the
-    /// Move to Trash takes back out of the trash, as the trash refused its sidecar.
+    /// It keeps no log (docs/adr/0011), so the start finds none, and marks may stay at the old
+    /// names.
+    /// Risk: a kill loses a photo or a sidecar, also one that the Move to Trash takes back out of
+    /// the trash, as the trash refused its sidecar.
     #[test]
     fn a_move_to_trash_killed_at_any_moment_is_put_right_at_the_next_start() {
         use crate::support::test_support::{CaseJob, KeptBytes, KeptNames, KilledJob, Stop};
         let case = |dir: &std::path::Path, seed| photos_deleted(dir, CaseJob::MoveToTrash, seed);
-        // The start comes after the job's log was last written ten seconds after the photos
-        // went, as a large job's later chunks write to it minutes later. This stands for time
-        // that passed, not a wait: a test cannot let seconds pass at every moment.
-        let start = |case: &crate::support::test_support::Case, _| {
-            for log in std::fs::read_dir(case.logs()).unwrap().flatten() {
-                let log = log.path();
-                if log.is_file() {
-                    let file = std::fs::File::options().write(true).open(&log).unwrap();
-                    let written = file.metadata().unwrap().modified().unwrap();
-                    file.set_modified(written + std::time::Duration::from_secs(10))
-                        .unwrap();
-                }
-            }
-            start_after_a_delete(case)
-        };
         let killed = KilledJob {
             name: "trash",
             case: &case,
             job: &delete_job,
-            start: &start,
+            start: &|case, _| no_log_left(case),
         };
         let stops = |_, _| {
             vec![
@@ -7265,9 +7116,9 @@ mod tests {
     }
 
     /// Does the Undo from the trash of the photos of `case` that the case put in the tests'
-    /// trash, with their sidecars, marks and stars, as Ctrl+Z's thread does (`App::undo_trash`),
-    /// with its log in the folder of the case's logs. The rename out of the trash of a photo of
-    /// `lost_answer_out_of_the_trash` loses its answer.
+    /// trash, with their sidecars, as Ctrl+Z's thread does (`App::undo_trash`), which keeps no
+    /// log. The rename out of the trash of a photo of `lost_answer_out_of_the_trash` loses its
+    /// answer.
     fn undo_trash_job(case: &crate::support::test_support::Case) {
         use crate::support::test_support::CaseFileIs;
         let sidecars = (case.files.iter())
@@ -7290,62 +7141,26 @@ mod tests {
             marks: Default::default(),
             collection: None,
         };
-        let marks = case.marks();
-        let all_marks: Vec<(PathBuf, (u8, u8))> = (case.picked.iter())
-            .filter_map(|p| Some((p.clone(), *marks.get(p)?)))
-            .collect();
-        let files = &trash_move.files;
-        let mut log =
-            super::journal::start_undo_trash_log(&case.logs(), files, &all_marks, None).unwrap();
-        let mut note = |step: crate::files::trash::Restoring| log.note(step);
-        // The log of an Undo that ended stays, as no window in this process gives the marks back.
-        let trash_dirs = crate::files::trash::trash_dirs;
-        let _ = crate::files::trash::restore_noting(&trash_move, trash_dirs, &mut note);
+        let _ = crate::files::trash::restore(&trash_move, crate::files::trash::trash_dirs);
     }
 
-    /// Does what the next start does with the logs of an Undo from the trash that `case` left,
-    /// and what the window then does with them: the marks and stars of the photos back are
-    /// given back, and those of the photos still in the trash stay forgotten. Each log goes once
-    /// they are given back.
-    fn start_after_an_undo_from_the_trash(
+    /// What the next start does after a job that keeps no log: it finds none, and gives back or
+    /// forgets nothing.
+    fn no_log_left(
         case: &crate::support::test_support::Case,
     ) -> crate::support::test_support::Started {
         let (deletes, others) = super::journal::jobs_cut_short(&case.logs());
-        assert!(deletes.is_empty());
-        let mut given_back = Vec::new();
-        for (log, done) in others {
-            let super::journal::JobDoneBeforeAKill::BackFromTrash(marks) = done else {
-                panic!("a log of another job in {case:?}");
-            };
-            given_back.extend(marks);
-            super::journal::remove_once_written(log);
-        }
-        crate::files::file_io::wait_for_queued_writes();
-        crate::files::file_io::wait_for_queued_writes();
-        let marks = case.marks();
-        for (path, given) in &given_back {
-            assert_eq!(
-                marks.get(path),
-                Some(given),
-                "the marks given back to {path:?}"
-            );
-        }
-        let forgotten = (case.picked.iter())
-            .filter(|p| !given_back.iter().any(|(path, _)| path == *p))
-            .cloned()
-            .collect();
-        crate::support::test_support::Started {
-            forgotten,
-            ..Default::default()
-        }
+        assert!(deletes.is_empty() && others.is_empty(), "a log in {case:?}");
+        crate::support::test_support::Started::default()
     }
 
     /// The Undo of a Move to Trash of photos with their sidecars, killed, and cut off by a power
     /// cut that keeps every change of names, at each moment of its job and after its end, and
     /// the next start. A power cut that undoes a move out of the trash is not played, as the
     /// trash is the tests' own, outside the case's folder.
-    /// Risk: a kill between a photo's move out of the trash and its sidecar's leaves the photo
-    /// without its keywords, or the marks and stars of a photo back are lost.
+    /// It keeps no log (docs/adr/0011), so the marks and stars of the photos back are lost.
+    /// Risk: a kill between a photo's move out of the trash and its sidecar's loses the photo or
+    /// its sidecar, which may stay in the trash.
     #[test]
     fn an_undo_from_the_trash_killed_at_any_moment_is_put_right_at_the_next_start() {
         use crate::support::test_support::{CaseJob, KeptBytes, KeptNames, KilledJob, Stop};
@@ -7355,7 +7170,7 @@ mod tests {
             name: "undo-trash",
             case: &case,
             job: &undo_trash_job,
-            start: &|case, _| start_after_an_undo_from_the_trash(case),
+            start: &|case, _| no_log_left(case),
         };
         let stops = |_, _| {
             vec![
@@ -7389,7 +7204,7 @@ mod tests {
         let both = [a.clone(), b.clone()];
         let picked = crate::files::file_io::PickedFiles::new(both.to_vec());
         let (_, picked) = picked.wait_for_fingerprints();
-        let mut log = super::journal::start_delete_log(&logs, "delete", None).unwrap();
+        let mut log = super::journal::start_delete_log(&logs, None).unwrap();
         log.note(&both);
         lock_even_if_poisoned(&BREAKING_FILES).extend(sides.clone());
         let mut errors = Vec::new();
@@ -7474,7 +7289,7 @@ mod tests {
         let both = [a.clone(), b.clone()];
         let picked = crate::files::file_io::PickedFiles::new(both.to_vec());
         let (_, picked) = picked.wait_for_fingerprints();
-        let mut log = super::journal::start_delete_log(&logs, "delete", None).unwrap();
+        let mut log = super::journal::start_delete_log(&logs, None).unwrap();
         log.note(&both);
         lock_even_if_poisoned(&BREAKING_FILES).extend(sides.clone());
         let mut errors = Vec::new();
@@ -7553,7 +7368,7 @@ mod tests {
         let a = dir.join("a.png");
         let picked = crate::files::file_io::PickedFiles::new(vec![a.clone()]);
         let (_, picked) = picked.wait_for_fingerprints();
-        let mut log = super::journal::start_delete_log(&logs, "delete", None).unwrap();
+        let mut log = super::journal::start_delete_log(&logs, None).unwrap();
         log.note(std::slice::from_ref(&a));
         let share = crate::support::test_support::SimulatedShare::over(&dir);
         share.loses_answers_from(&a, libc::EIO);
@@ -7604,7 +7419,7 @@ mod tests {
         let side = crate::metadata::xmp::sidecar(&a);
         let picked = crate::files::file_io::PickedFiles::new(vec![a.clone()]);
         let (_, picked) = picked.wait_for_fingerprints();
-        let mut log = super::journal::start_delete_log(&logs, "delete", None).unwrap();
+        let mut log = super::journal::start_delete_log(&logs, None).unwrap();
         log.note(std::slice::from_ref(&a));
         let share = crate::support::test_support::SimulatedShare::over(&dir);
         share.loses_answers_from(&side, libc::EIO);
@@ -7649,7 +7464,7 @@ mod tests {
         let side = crate::metadata::xmp::sidecar(&a);
         let picked = crate::files::file_io::PickedFiles::new(vec![a.clone()]);
         let (_, picked) = picked.wait_for_fingerprints();
-        let mut log = super::journal::start_delete_log(&logs, "delete", None).unwrap();
+        let mut log = super::journal::start_delete_log(&logs, None).unwrap();
         log.note(std::slice::from_ref(&a));
         let share = crate::support::test_support::SimulatedShare::over(&dir);
         share.sync_fails(&dir, libc::EIO);
@@ -7692,7 +7507,7 @@ mod tests {
         let side = crate::metadata::xmp::sidecar(&a);
         let picked = crate::files::file_io::PickedFiles::new(vec![a.clone()]);
         let (_, picked) = picked.wait_for_fingerprints();
-        let mut log = super::journal::start_delete_log(&logs, "delete", None).unwrap();
+        let mut log = super::journal::start_delete_log(&logs, None).unwrap();
         log.note(std::slice::from_ref(&a));
         // The rename back looks at the sidecar's name first, and that look fails.
         let share = crate::support::test_support::SimulatedShare::over(&dir);
@@ -7744,7 +7559,7 @@ mod tests {
         let side = crate::metadata::xmp::sidecar(&a);
         let picked = crate::files::file_io::PickedFiles::new(vec![a.clone()]);
         let (_, picked) = picked.wait_for_fingerprints();
-        let mut log = super::journal::start_delete_log(&logs, "delete", None).unwrap();
+        let mut log = super::journal::start_delete_log(&logs, None).unwrap();
         log.note(std::slice::from_ref(&a));
         let share = crate::support::test_support::SimulatedShare::over(&dir);
         share.fails_after_step(&a, &[&a], libc::EIO);
@@ -7821,7 +7636,7 @@ mod tests {
         let all = [a, b, c];
         let picked = crate::files::file_io::PickedFiles::new(all.to_vec());
         let (_, picked) = picked.wait_for_fingerprints();
-        let mut log = super::journal::start_delete_log(&logs, "delete", None).unwrap();
+        let mut log = super::journal::start_delete_log(&logs, None).unwrap();
         let log_path = (std::fs::read_dir(&logs).unwrap().flatten())
             .map(|e| e.path())
             .find(|p| p.is_file())
@@ -7867,7 +7682,7 @@ mod tests {
         let both = [a.clone(), b.clone()];
         let picked = crate::files::file_io::PickedFiles::new(both.to_vec());
         let (_, picked) = picked.wait_for_fingerprints();
-        let mut log = super::journal::start_delete_log(&logs, "delete", None).unwrap();
+        let mut log = super::journal::start_delete_log(&logs, None).unwrap();
         let mut errors = Vec::new();
         log.note(std::slice::from_ref(&b));
         LOG_FILES_SYNCED.take();
@@ -7923,7 +7738,7 @@ mod tests {
         let dir = contract_folder("folder-rename-cannot-tell");
         let (old, new, jobs) = (dir.join("old"), dir.join("new"), dir.join("jobs"));
         std::fs::create_dir(&old).unwrap();
-        let log = super::journal::start_folder_log(&jobs, &old, Some(&new), None, None).unwrap();
+        let log = super::journal::start_folder_log(&jobs, &old, &new, None).unwrap();
         let share = crate::support::test_support::SimulatedShare::over(&dir);
         share.loses_answers_from(&old, libc::EIO);
         share.fails(&new, libc::EIO);
@@ -7964,38 +7779,6 @@ mod tests {
         assert!(!d.join("a.png").exists(), "deleted without its log");
         assert_eq!(app.window.failed_writes_told(), 1);
         std::fs::remove_dir_all(&d).unwrap();
-    }
-
-    /// An Undo from the trash whose log cannot be made, and whose file cannot come back, tells
-    /// both as failed writes of their own. Before, the log's failure was dropped when a file
-    /// could not come back.
-    #[test]
-    fn an_undo_from_the_trash_tells_its_log_beside_another_error() {
-        let dir = std::env::temp_dir().join(format!(
-            "glimt-test-undo-trash-log-told-{}",
-            std::process::id()
-        ));
-        std::fs::create_dir_all(&dir).unwrap();
-        // A file where the folder of the logs goes, so that no log can be made in it.
-        std::fs::write(dir.join("jobs"), b"").unwrap();
-        super::keep_job_logs_in_a_test(&dir);
-        let (mut app, ctx) = app_on(&dir);
-        app.file_operations.undo = Some(super::Undo::Trash(crate::files::trash::TrashMove {
-            out_without_answer: Default::default(),
-            files: vec![dir.join("a.png")],
-            sidecars: Vec::new(),
-            sidecars_left: Vec::new(),
-            since: std::time::SystemTime::now(),
-            marks: std::sync::Arc::new(std::sync::Mutex::new(Vec::new())),
-            collection: None,
-        }));
-        app.undo(&ctx);
-        let done = |app: &crate::App| !app.working() && app.file_operations.undo.is_some();
-        assert!(run_background_until(&mut app, &ctx, done));
-        assert_eq!(app.window.failed_writes_told(), 2);
-        let text = app.notice.text().unwrap_or_default().to_owned();
-        assert!(text.contains("jobs"), "{text}");
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// A Move holds its files back from the request, while its folder's real path is looked
@@ -8531,6 +8314,14 @@ mod tests {
             (
                 "transfer_into_real_folder",
                 "a Move or Copy cut short loses only Glimt's own data, best effort (ADR 0011)",
+            ),
+            (
+                "undo_trash",
+                "an Undo from the trash cut short loses only Glimt's own data, best effort (ADR 0011)",
+            ),
+            (
+                "trash_folder",
+                "a Move Folder to Trash is one rename; cut short it loses only Glimt's own data (ADR 0011)",
             ),
         ];
         let reaching = crate::support::source_rules::functions_reaching("JobLog", "start");
@@ -9541,14 +9332,15 @@ mod tests {
         std::fs::remove_dir_all(dir).unwrap();
     }
 
-    /// The window's Move to Trash, its Undo, and Rename Folder each keep a job log from before
-    /// their step until the marks they move are written, and remove it then. The writer that
-    /// removes a log is held after each job, so that the log is seen still there once the job
-    /// is over, and gone once the writes are done. The marks of a file trashed come back with
-    /// its Undo, and those of a file in a folder renamed follow it. Before, the window's jobs
-    /// kept no log in the tests, so no test saw them keep one.
+    /// The window's Rename Folder keeps a job log from before its step until the marks it moves
+    /// are written, and removes it then; a Move to Trash and its Undo keep none
+    /// (docs/adr/0011). The writer that removes a log is held after the Rename Folder, so that
+    /// the log is seen still there once the job is over, and gone once the writes are done. The
+    /// marks of a file trashed come back with its Undo, and those of a file in a folder renamed
+    /// follow it. Before, the window's jobs kept no log in the tests, so no test saw them keep
+    /// one.
     #[test]
-    fn the_trash_its_undo_and_a_folder_rename_keep_their_logs_until_their_marks_are_written() {
+    fn a_folder_rename_keeps_its_log_until_its_marks_are_written() {
         let d = contract_folder("app-job-logs");
         let (a, inside, jobs) = (d.join("a.png"), d.join("sub/c.png"), d.join("jobs"));
         let renamed = d.join("renamed/c.png");
@@ -9582,7 +9374,6 @@ mod tests {
         };
         // Move to Trash.
         let at = (0..app.list.files().len()).find(|&i| app.path(i) == a);
-        let release = hold_the_remover();
         app.delete_targets(
             &ctx,
             super::Removal::Trash,
@@ -9592,27 +9383,16 @@ mod tests {
         assert!(run_background_until(&mut app, &ctx, |app| over(app)
             && app.file_operations.undo.is_some()));
         assert!(!a.exists());
-        assert!(
-            logs() > 0,
-            "the trash's log went before its marks were forgotten"
-        );
-        drop(release);
         writes_done();
-        assert_eq!(logs(), 0, "the trash's log stayed");
+        assert_eq!(logs(), 0, "the trash kept a log");
         assert_eq!(stars(&app, &a), 0);
         // Its Undo.
-        let release = hold_the_remover();
         app.undo(&ctx);
         assert!(run_background_until(&mut app, &ctx, |app| over(app)
             && a.exists()
             && app.file_operations.undo.is_none()));
-        assert!(
-            logs() > 0,
-            "the Undo's log went before its marks were written"
-        );
-        drop(release);
         writes_done();
-        assert_eq!(logs(), 0, "the Undo's log stayed");
+        assert_eq!(logs(), 0, "the Undo kept a log");
         assert_eq!(stars(&app, &a), marked);
         let side = crate::metadata::xmp::sidecar(&a);
         assert_eq!(std::fs::read_to_string(side).unwrap(), "a");
@@ -11830,8 +11610,8 @@ mod tests {
     }
 
     /// Does the Rename Folder or the Move Folder to Trash of the folder of the photos picked in
-    /// `case`, as the window's thread does, with its log in the folder of the case's logs, on a
-    /// file system that keeps a folder's inode, as the log notes it.
+    /// `case`, as the window's thread does, with the Rename Folder's log in the folder of the
+    /// case's logs, on a file system that keeps a folder's inode, as the log notes it.
     fn folder_job(case: &crate::support::test_support::Case) {
         folder_job_on(case, "ext4");
     }
@@ -11847,15 +11627,13 @@ mod tests {
         // The log of a job that ended stays, as no window in this process follows it.
         match &case.to {
             CaseTo::Names(to) => drop(super::rename_folder_logged(&folder, &to[0], &picked)),
-            _ => drop(crate::files::delete_steps::trash_folder(
-                &folder, &picked, None,
-            )),
+            _ => drop(crate::files::delete_steps::trash_folder(&folder, &picked)),
         }
     }
 
     /// Does what the next start does with the logs of folder jobs that `case` left, and what the
-    /// window then does with them: the marks of the files of a folder renamed follow it, and
-    /// those of a folder trashed are forgotten. Each log goes once followed.
+    /// window then does with them: the marks of the files of a folder renamed follow it. Each log
+    /// goes once followed. A Move Folder to Trash keeps none.
     fn start_after_a_folder_job(
         case: &crate::support::test_support::Case,
     ) -> crate::support::test_support::Started {
@@ -11887,11 +11665,7 @@ mod tests {
                     });
                     started.followed.extend(moved);
                 }
-                JobDoneBeforeAKill::FolderTrashed(folder) => {
-                    started.forgotten.extend(below(&folder));
-                }
                 JobDoneBeforeAKill::NothingToFollow => {}
-                JobDoneBeforeAKill::BackFromTrash(_) => panic!("an Undo's log in {case:?}"),
             }
             super::journal::remove_once_written(log);
         }
@@ -12023,9 +11797,9 @@ mod tests {
     /// A Move Folder to Trash of a folder of photos with a sidecar, killed, and cut off by a
     /// power cut that keeps every change of names, at each moment of its job and after its end,
     /// and the next start. A power cut that undoes the move into the trash is not played, as the
-    /// trash is the tests' own, outside the case's folder.
-    /// Risk: a kill around the folder's move into the trash leaves the marks of its photos at
-    /// their old paths, or forgets those of a folder that stayed.
+    /// trash is the tests' own, outside the case's folder. It keeps no log (docs/adr/0011), so
+    /// the marks of its photos may stay at their old paths.
+    /// Risk: a kill around the folder's move into the trash loses a photo or its sidecar.
     #[test]
     fn a_move_folder_to_trash_killed_at_any_moment_is_put_right_at_the_next_start() {
         use crate::support::test_support::{CaseJob, KeptBytes, KeptNames, KilledJob, Stop};

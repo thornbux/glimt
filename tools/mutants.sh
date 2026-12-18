@@ -51,7 +51,7 @@ file_io_steps='(replace|in) (rename_never_over|rename_noreplace|same_file_by_ope
 # and the stand-ins that a test gives for the volumes, the medium and the boot are left out.
 journal_deciders='(replace|in) (repair_cut_short|finished_plan|repaired|names_left|leave_names|'\
 'followed_when_left|files_of|done_by_names|renames_done_in|renames_done_found|read_at_start|'\
-'move_job_cut_short|folder_job_done|back_from_the_trash|records_without_steps|'\
+'folder_job_done|'\
 'put_right_a_delete|steps_left|is_named_anew|sidecars_back_from_hiding|give_back_from_hiding|'\
 'may_be_hidden|rename_records|another_file_at|'\
 'unplanned_sidecars_follow_their_photos|unplanned_sidecar_follows|repair_step|finish_step|undo|'\

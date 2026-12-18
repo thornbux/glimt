@@ -10,7 +10,7 @@ use crate::files::file_io::{
     Checked, PendingSync, PickedFingerprints, RemoveAnswered, Stepped, Transfer, is_surely_gone,
     rename_never_over,
 };
-use crate::files::file_ops::{Job, PickedAs, Removal, broke_here, folder_log};
+use crate::files::file_ops::{Job, PickedAs, Removal, broke_here};
 use crate::files::transfer_plan::{Leaving, StepFailed};
 use crate::files::trash::{Restored, TrashMove, restore, trash_dirs};
 use crate::support::format::{ShownText, escaped_name};
@@ -61,11 +61,12 @@ pub(super) fn left_by_trash_as_picked(
 }
 
 /// Deletes `paths` for `delete_now`'s thread, to the trash or for good as `how` says, in chunks
-/// until `job` is stopped. Each chunk is written down in the delete's log, when there is one,
-/// on disk before its files go, so that the next start forgets the marks of those that went
-/// when Glimt is killed or the power is cut before the report. Each failure is added to
-/// `errors`. Returns the files gone, the sidecars of those, each by its step's answer, and the
-/// files left alone because they are no longer the ones `picked`.
+/// until `job` is stopped. Each chunk of a delete for good is written down in the delete's log,
+/// when there is one, on disk before its files go, so that the next start forgets the marks of
+/// those that went when Glimt is killed or the power is cut before the report. A Move to Trash
+/// keeps no log: after a sudden end its marks stay where they were (docs/adr/0011). Each
+/// failure is added to `errors`. Returns the files gone, the sidecars of those, each by its
+/// step's answer, and the files left alone because they are no longer the ones `picked`.
 pub(super) fn delete_in_chunks(
     paths: &[PathBuf],
     picked: &PickedFingerprints,
@@ -87,7 +88,7 @@ pub(super) fn delete_in_chunks(
         if job.is_stopped() {
             break;
         }
-        if let Some(log) = delete_log.as_deref_mut() {
+        if let Some(log) = (delete_log.as_deref_mut()).filter(|_| removal == Removal::ForGood) {
             log.note(chunk);
         }
         // A file that breaks the work costs its chunk, not the report of the chunks before it,
@@ -116,24 +117,10 @@ pub(super) fn delete_in_chunks(
                 .filter(|(photo, _)| went.contains(photo))
                 .map(|(photo, sidecar)| TrashedSidecar::new(photo, sidecar, no_answer))
                 .collect();
-            // The next start looks again for a sidecar of a photo that stayed.
-            if let Some(log) = delete_log
-                .as_deref_mut()
-                .filter(|_| removal == Removal::Trash)
-            {
-                log.keep_for_the_next_start();
-            }
             (went, side, Vec::new())
         });
         for p in chunk.iter().filter(|p| !went.contains(p)) {
             leaving.stays(p);
-        }
-        // A delete for good writes each file down as gone itself, as it goes.
-        if let Some(log) = delete_log
-            .as_deref_mut()
-            .filter(|_| removal == Removal::Trash)
-        {
-            log.note_done(&went);
         }
         gone.extend(went);
         sides.extend(side);
@@ -145,7 +132,8 @@ pub(super) fn delete_in_chunks(
 
 /// Deletes the files of `chunk` that are still the ones `picked`, to the trash or for good as
 /// `removal` says, and then their sidecars, for `delete_now`'s thread. A delete for good notes the
-/// sidecars it puts aside in the delete's `log`, when there is one. Each failure is added to
+/// sidecars it puts aside in the delete's `log`, when there is one, and a Move to Trash keeps
+/// none. Each failure is added to
 /// `errors`. Returns the files gone, their sidecars by their steps' answers, and the files left
 /// alone because they are no longer the ones picked. The RAW files of a stem leaving with the job
 /// are counted in `leaving`, from the folders in `names`, and each sidecar is written in `found`
@@ -244,17 +232,13 @@ fn delete_chunk(
         .map(|(p, step)| (p.clone(), step.failure().1))
         .collect();
     let judged = delete_plan::after_the_trash(sidecars_of_file, &answers);
-    let mut log = log;
-    if let Some(log) = log.as_deref_mut().filter(|_| judged.keeps_the_log()) {
-        log.keep_for_the_next_start();
-    }
     let (judged_went, sidecars_back, stayed) = judged.into_parts();
     // A sidecar that stays is told, as the photo's own errors are, because the next file of that
     // name would show its keywords.
     let mut back = HashSet::new();
     if let Some(e) = crate::files::trash::told_failure(&failed) {
         take_back_sidecars(sidecars_back, since, errors);
-        back = take_back_from_the_trash(&judged_went, (since, log), errors);
+        back = take_back_from_the_trash(&judged_went, since, errors);
         errors.push(e);
     }
     for p in stayed.iter().chain(&back) {
@@ -593,32 +577,21 @@ fn keep_aside_of_a_photo_gone_without_answer(
     }
 }
 
-/// Moves the folder `dir`, picked as `picked`, to the trash, with a log of it that names the
-/// `collection` shown, so that a kill before the window has forgotten the marks of its files
-/// leaves the next start to forget them. The folder stays without the log. Returns the log, what
-/// became of the folder (`delete_plan::folder_trashed`), and the failure to tell. A log of a
-/// folder that may have gone stays for the next start, which looks again (#308).
+/// Moves the folder `dir`, picked as `picked`, to the trash. It keeps no log: a kill before the
+/// window has forgotten the marks of its files leaves them where they were (docs/adr/0011).
+/// Returns what became of the folder (`delete_plan::folder_trashed`), and the failure to tell.
 pub(super) fn trash_folder(
     dir: &Path,
     picked: &PickedFingerprints,
-    collection: Option<&Path>,
-) -> (
-    Option<crate::files::job_log::JobLog>,
-    delete_plan::FolderTrashed,
-    Option<Failure>,
-) {
+) -> (delete_plan::FolderTrashed, Option<Failure>) {
     // Another folder put at its path while the question was open stays.
-    let (log, failed, error) = match picked.still_the_one_picked(dir) {
-        Ok(checked) => match folder_log(dir, None, collection, None) {
-            Ok(log) => {
-                let failed = crate::files::trash::trash(&[checked]);
-                let error = crate::files::trash::told_failure(&failed).map(Failure::from);
-                (log, Some(failed), error)
-            }
-            Err(warning) => (None, None, Some(warning)),
-        },
+    let (failed, error) = match picked.still_the_one_picked(dir) {
+        Ok(checked) => {
+            let failed = crate::files::trash::trash(&[checked]);
+            let error = crate::files::trash::told_failure(&failed).map(Failure::from);
+            (Some(failed), error)
+        }
         Err(e) => (
-            None,
             None,
             Some(tf!("{name}: {e}", name = escaped_name(dir), e).into()),
         ),
@@ -626,12 +599,10 @@ pub(super) fn trash_folder(
     let answers: Vec<StepFailed> = (failed.iter().flatten())
         .map(|(_, step)| step.failure().1)
         .collect();
-    let trashed = delete_plan::folder_trashed(failed.is_some(), &answers);
-    let mut log = log;
-    if let Some(log) = log.as_mut().filter(|_| trashed.keeps_the_log()) {
-        log.keep_for_the_next_start();
-    }
-    (log, trashed, error)
+    (
+        delete_plan::folder_trashed(failed.is_some(), &answers),
+        error,
+    )
 }
 
 /// Takes each photo of `went` whose sidecars did not all go to the trash back out of it, with
@@ -641,13 +612,11 @@ pub(super) fn trash_folder(
 /// and not counted in the way at its name, as for an Undo (`sidecars_for_the_undo`), so that it
 /// comes back to its photo wherever it is. Returns the files taken back, each told in `errors`,
 /// and the files whose rename out of the trash failed and may have been done
-/// (`trash::Restored::may_be_back`), which may be at either name: they stay too, and the
-/// delete's `log` stays for the next start, which looks again, as for a photo that may have
-/// gone. A file that cannot come back stays in the trash, and its Undo puts it back beside the
-/// sidecar left.
+/// (`trash::Restored::may_be_back`), which may be at either name, so they stay too. A file that
+/// cannot come back stays in the trash, and its Undo puts it back beside the sidecar left.
 fn take_back_from_the_trash(
     went: &[WentToTheTrash],
-    (since, log): (std::time::SystemTime, Option<&mut journal::DeleteLog>),
+    since: std::time::SystemTime,
     errors: &mut Vec<ShownText>,
 ) -> HashSet<PathBuf> {
     let mut trash_move = TrashMove {
@@ -689,9 +658,6 @@ fn take_back_from_the_trash(
         ));
     }
     errors.extend(error);
-    if let Some(log) = log.filter(|_| !may_be_back.is_empty()) {
-        log.keep_for_the_next_start();
-    }
     back.extend(may_be_back.into_iter().map(|(photo, _)| photo));
     back
 }

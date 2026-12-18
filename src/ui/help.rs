@@ -312,9 +312,10 @@ pub(crate) const MANUAL: &[(&str, &str)] = &[
          would hide it.\n\n\
          When Glimt was stopped in the middle of a delete or another job on files (a crash, \
          kill -9, a power cut), the next start puts it right: the marks and stars are forgotten \
-         for the files deleted, and those files wait until it has. After a Move cut short, the \
-         photos and sidecars are where the Move left them, but marks and stars may stay at the \
-         old names. \
+         for the files deleted, and those files wait until it has. After a Move, a Move to \
+         Trash or an Undo cut short, the photos and sidecars are where the job left them (a \
+         sidecar may be in the trash, or at its photo's old name), but marks and stars may stay \
+         at the old names or be lost. \
          When it cannot finish one yet, because it cannot be sure what became of a file (on a \
          card or stick that is not there or may not be the one the job worked on, or on a share \
          that does not answer), it keeps the job for a later start and says so. Until then it \

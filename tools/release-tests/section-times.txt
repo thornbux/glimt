@@ -179,7 +179,7 @@
 45	a JPEG still being written, turned with Save Orientation on: the photo whole at its name
 26	real photos (samples.txt) just copied in, turned with Save Orientation on: none called incomplete
 59	Glimt killed (kill -9) during a Move and a Rename Many: every photo and sidecar under a name, the renamed stars follow
-47	Glimt killed (kill -9) during a Move to Trash and a Delete: no sidecar at the name of a photo that went, and stars only on a later photo there
+47	Glimt killed (kill -9) during a Move to Trash and a Delete: no sidecar at the name of a photo that went, nothing lost, and after a Delete stars only on a later photo there
 30	the last release killed (kill -9) during a Move: a start of this one removes its Move log
 28	the last release killed (kill -9) during a Rename Many: a start of this one puts its plan right once
 180	Glimt killed (kill -9) mid-job on a stick that is then taken out: each job log and the marks wait for it, and are put right once it is back

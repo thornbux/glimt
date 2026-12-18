@@ -964,11 +964,20 @@ pub(crate) enum CaseJob {
 
 impl CaseJob {
     /// Whether a sudden end of the job may leave the marks of a photo it moved, and a sidecar
-    /// that had not followed yet, at the photo's old name: a Move and its Undo keep no log, so
-    /// the next start puts neither right (docs/adr/0011). The photo and the sidecar are still
-    /// never lost.
+    /// that had not followed yet, at the photo's old name: a Move, a Move to Trash and their
+    /// Undos keep no log, so the next start puts neither right (docs/adr/0011). The photo and the
+    /// sidecar are still never lost.
     fn may_leave_marks_and_sidecars_behind(self) -> bool {
-        matches!(self, CaseJob::Move | CaseJob::UndoOfAMove)
+        matches!(
+            self,
+            CaseJob::Move | CaseJob::UndoOfAMove | CaseJob::MoveToTrash | CaseJob::UndoFromTheTrash
+        )
+    }
+
+    /// Whether the job moves files into the tests' own trash or out of it, so that a file of
+    /// the case may be there instead of in the case's folder.
+    fn is_a_trash_job(self) -> bool {
+        matches!(self, CaseJob::MoveToTrash | CaseJob::UndoFromTheTrash)
     }
 }
 
@@ -2105,6 +2114,30 @@ fn take_out_of_the_tests_trash(dir: &std::path::Path) {
     }
 }
 
+/// Returns the paths in the folder `dir` that the files and folders in the tests' own trash came
+/// from, as their `.trashinfo` files name them, for those whose file is in the trash.
+fn in_the_tests_trash(dir: &std::path::Path) -> Vec<std::path::PathBuf> {
+    use std::os::unix::ffi::OsStringExt;
+    let trash = crate::files::config::host_xdg_dir("XDG_DATA_HOME", ".local/share", "Trash");
+    let Some(infos) = trash
+        .as_ref()
+        .and_then(|t| std::fs::read_dir(t.join("info")).ok())
+    else {
+        return Vec::new();
+    };
+    let files = trash.unwrap().join("files");
+    (infos.flatten().map(|entry| entry.path()))
+        .filter(|info| std::fs::symlink_metadata(files.join(info.file_stem().unwrap())).is_ok())
+        .filter_map(|info| {
+            let text = std::fs::read_to_string(info).ok()?;
+            let path = text.lines().find_map(|line| line.strip_prefix("Path="))?;
+            let path = crate::model::collections::percent_decoded(path.as_bytes());
+            Some(std::path::PathBuf::from(std::ffi::OsString::from_vec(path)))
+        })
+        .filter(|path| path.starts_with(dir))
+        .collect()
+}
+
 /// Puts the folder `dir` of a killed job's case as a power cut leaves it after what the child
 /// process `noted`: at the names that `kept` says stay (`MomentsNoted::names_after_a_power_cut`),
 /// each file under the inode it had, and each job log with the bytes that `bytes` says stay. A
@@ -2200,7 +2233,8 @@ pub(crate) fn marks_followed(
 /// Checks what must hold of the folder of `case` once the next start after a kill of its job
 /// has put it right, with the marks and stars `marks` that the window then has. `when` says
 /// which run it is. Each file of the case is still there, but one that a delete took, whose
-/// marks went with it (`is_taken_by_a_delete`). A Copy leaves each where it was made,
+/// marks went with it (`is_taken_by_a_delete`), or one in the tests' own trash after a job that
+/// moves files into it or out of it. A Copy leaves each where it was made,
 /// and puts only whole copies in its folder. Any other job leaves each under one name, or under
 /// two that are one file, or two whole copies after a move to another disk cut short between
 /// its copy and its unlink. Each file's marks are at one of its names, and no name holds a file
@@ -2217,13 +2251,21 @@ pub(crate) fn assert_put_right(
 ) {
     let are_put_right = names == NamesAfterTheStart::PutRight;
     let found = files_found(case, when);
+    let in_trash = match case.job.is_a_trash_job() {
+        true => in_the_tests_trash(&case.dir),
+        false => Vec::new(),
+    };
     let names_of = |k: usize| -> Vec<&(std::path::PathBuf, u64, usize)> {
         found.iter().filter(|(_, _, of)| *of == k).collect()
     };
     for (k, file) in case.files.iter().enumerate() {
         let names = names_of(k);
         let path = &file.path;
-        // A file that a delete took is gone, and so are its marks and stars.
+        // A file in the trash is kept there. Its marks may stay at its name (docs/adr/0011).
+        if names.is_empty() && in_trash.iter().any(|at| path.starts_with(at)) {
+            continue;
+        }
+        // A file that a delete for good took is gone, and so are its marks and stars.
         if names.is_empty() && is_taken_by_a_delete(case, &found, k) {
             assert!(
                 !marks.contains_key(path),
@@ -2280,11 +2322,7 @@ pub(crate) fn assert_put_right(
 /// none of whose photos is among the files `found`, as a sidecar goes with the last of them.
 fn is_taken_by_a_delete(case: &Case, found: &[(std::path::PathBuf, u64, usize)], k: usize) -> bool {
     let file = &case.files[k];
-    // A photo that an Undo from the trash did not put back is still in the trash.
-    let is_a_delete = matches!(
-        case.job,
-        CaseJob::DeleteForGood | CaseJob::MoveToTrash | CaseJob::UndoFromTheTrash
-    );
+    let is_a_delete = case.job == CaseJob::DeleteForGood;
     match &file.is {
         _ if !is_a_delete => false,
         CaseFileIs::Photo => case.picked.contains(&file.path),

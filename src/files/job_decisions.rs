@@ -262,8 +262,6 @@ pub(crate) enum Tell {
 /// What the records of a delete's job log say, read at the start.
 #[derive(Debug, Default)]
 pub(crate) struct DeleteRecords {
-    /// The kind of the log's job, "delete" or "trash".
-    pub(crate) job: &'static str,
     /// The files the log names, in its order.
     pub(crate) names: Vec<PathBuf>,
     /// The fingerprint of each of `names`, taken before it went.
@@ -299,39 +297,17 @@ pub(crate) struct DeleteSorted {
     pub(crate) untold: HashSet<PathBuf>,
     /// The photos of a delete for good found gone for the first time at this start.
     pub(crate) found_now: HashSet<PathBuf>,
-    /// The photos of a Move to Trash that went while the trash refused their sidecar, which
-    /// stayed at its name, each with that sidecar: they are taken back out of the trash.
-    pub(crate) taken_back: Vec<(PathBuf, PathBuf)>,
     /// What is told, in the log's order.
     pub(crate) tells: Vec<Tell>,
 }
 
-/// What an Undo from the trash had put back when Glimt was killed (`back_from_the_trash`).
-#[derive(Debug, PartialEq)]
-pub(crate) struct BackFromTrash {
-    /// Each file back, with its marks and stars.
-    pub(crate) marks: Vec<(PathBuf, (u8, u8))>,
-    /// The places of the files back in the collection shown.
-    pub(crate) places: Vec<(usize, PathBuf)>,
-    /// The collection shown during the Undo.
-    pub(crate) collection: Option<PathBuf>,
-    /// The sidecars to take back out of the trash beside their files, which are back: each as
-    /// (file, sidecar, its file in the trash) (`comes_out_beside`).
-    pub(crate) sidecars: Vec<(PathBuf, PathBuf, PathBuf)>,
-}
-
-/// What a Rename Folder or a Move Folder to Trash had done when Glimt was killed.
+/// What a Rename Folder had done when Glimt was killed.
 #[derive(Debug, PartialEq)]
 pub(crate) enum FolderDone {
     /// It had not changed the folder yet.
     NothingToFollow,
     /// The folder (first) has its new name (second).
     Renamed(PathBuf, PathBuf),
-    /// The folder went to the trash, and its files leave the collection shown.
-    Trashed {
-        folder: PathBuf,
-        collection: Option<PathBuf>,
-    },
 }
 
 /// Returns the folders that the `folder` records among `records` noted, each with the volume, the
@@ -621,13 +597,10 @@ pub(crate) fn is_as_known(obs: &Observations, path: &Path, known: Option<FileFin
     }
 }
 
-/// Returns what the records of a delete's job log, of kind `job`, say. The parser leaves out a
-/// record about a step that the log does not have before it, so each number is a step's.
-pub(crate) fn delete_records(job: &'static str, records: &[Record]) -> DeleteRecords {
-    let mut read = DeleteRecords {
-        job,
-        ..Default::default()
-    };
+/// Returns what the records of a delete's job log say. The parser leaves out a record about a
+/// step that the log does not have before it, so each number is a step's.
+pub(crate) fn delete_records(records: &[Record]) -> DeleteRecords {
+    let mut read = DeleteRecords::default();
     for record in records {
         match record {
             Record::Step {
@@ -666,21 +639,13 @@ pub(crate) fn delete_records(job: &'static str, records: &[Record]) -> DeleteRec
 /// such a card. A photo that the delete kept never counts as one that went, because the user may
 /// have moved it away after the delete.
 ///
-/// A delete for good whose step has no `done` may have been cut by the kill before its photo
-/// went or after. When its photo is surely gone, the start that first finds it keeps it untold,
-/// and it is found now (`found`), told once. A later start finishes the step: when the photo is
-/// still surely gone, it went, and when it is there, it stayed. Each is told once.
-///
-/// A photo of a Move to Trash that went while its sidecar of Glimt's own stayed at its name is
-/// taken back (`sidecar_left_behind`), as the Move to Trash takes it back when no kill comes
-/// between (`delete_steps::take_back_from_the_trash`). The log's last write was at `written`.
-pub(crate) fn sort_deleted(
-    r: &DeleteRecords,
-    obs: &Observations,
-    written: Option<(i64, i64)>,
-) -> DeleteSorted {
+/// A step that has no `done` may have been cut by the kill before its photo went or after. When
+/// its photo is surely gone, the start that first finds it keeps it untold, and it is found now
+/// (`found`), told once. A later start finishes the step: when the photo is still surely gone, it
+/// went, and when it is there, it stayed. Each is told once.
+pub(crate) fn sort_deleted(r: &DeleteRecords, obs: &Observations) -> DeleteSorted {
     let mut sorted = DeleteSorted::default();
-    let is_unfinished = |name: &PathBuf| r.job == "delete" && !r.done.contains(name);
+    let is_unfinished = |name: &PathBuf| !r.done.contains(name);
     for (name, known) in r.names.iter().zip(&r.known) {
         let was_found = r.found.contains(name);
         if is_another_folder(obs, name) != Ok(false) {
@@ -694,18 +659,12 @@ pub(crate) fn sort_deleted(
                 sorted.untold.insert(name.clone());
                 sorted.found_now.insert(name.clone());
             }
-            Ok(true) => match sidecar_left_behind(r, obs, name, written) {
-                Ok(Some(sidecar)) => sorted.taken_back.push((name.clone(), sidecar)),
-                Ok(None) => {
-                    if is_unfinished(name) {
-                        sorted.tells.push(Tell::StillGone(name.clone()));
-                    }
-                    sorted.gone.push(name.clone());
+            Ok(true) => {
+                if is_unfinished(name) {
+                    sorted.tells.push(Tell::StillGone(name.clone()));
                 }
-                Err(_) => {
-                    sorted.untold.insert(name.clone());
-                }
-            },
+                sorted.gone.push(name.clone());
+            }
             Ok(false) if is_as_known(obs, name, *known) => {
                 if is_unfinished(name) && was_found {
                     sorted.tells.push(Tell::ThereAgain(name.clone()));
@@ -721,138 +680,17 @@ pub(crate) fn sort_deleted(
     sorted
 }
 
-/// Returns the sidecar of Glimt's own that the photo `name` of a Move to Trash, which went, left
-/// at its name when the trash refused it: one there that was written no later than the log's
-/// last write at `written`. A sidecar written later, or a log whose time is not known, is no
-/// proof that it is the photo's own, so the photo stays in the trash. Returns `None` for a delete
-/// for good, and why not when the look at the sidecar failed.
-fn sidecar_left_behind(
-    r: &DeleteRecords,
-    obs: &Observations,
-    name: &Path,
-    written: Option<(i64, i64)>,
-) -> Decided<Option<PathBuf>> {
-    if r.job != "trash" {
-        return Ok(None);
-    }
-    // ponytail: only the sidecar of Glimt's own; Adobe's sidecar that the trash refused stays
-    // apart from its RAW file, as its name needs its folder read. Add it when a start reads it.
-    let sidecar = crate::metadata::xmp::sidecar(name);
-    let is_its_own = match (obs.name(&sidecar), written) {
-        (Seen::CannotTell, _) => Err(Why::LookFailed),
-        (Seen::There((_, _, time)), Some(written)) => Ok(time <= written),
-        _ => Ok(false),
-    };
-    // The photo's name is free, as it went, and `restore_until` finds the photo in the trash by
-    // the log's time, or tells that it is not there.
-    Ok(comes_out_beside(is_its_own, || Ok(true), || true)?.then_some(sidecar))
-}
-
-/// The rule that a start keeps after a kill in a job with the trash, a Move to Trash or the Undo
-/// of one: a photo and its own sidecar end on the same side of the trash. A kill between their
-/// two renames left one of them at its name and the other in the trash. The one in the trash
-/// comes out beside the other when the one at its name is surely the job's (`is_the_jobs`), its
-/// own name is surely free (`is_free`), so that it never comes back over a file, and the trash
-/// holds it as it went (`is_as_it_went`). Returns why not when a look failed.
-fn comes_out_beside(
-    is_the_jobs: Decided<bool>,
-    is_free: impl FnOnce() -> Decided<bool>,
-    is_as_it_went: impl FnOnce() -> bool,
-) -> Decided<bool> {
-    Ok(is_the_jobs? && is_free()? && is_as_it_went())
-}
-
-/// Returns what an Undo from the trash whose log says `records` had put back when Glimt was
-/// killed: the files whose step is done, or that are in a folder whose step is done, each with
-/// its marks and stars, and their places in the collection shown. A step without its `done`
-/// counts as done too when its path holds a file with the fingerprint it had in the trash, which
-/// came back in the moment between its rename and its record (the rule of a Move). Any other step
-/// not done keeps no marks: its file is still in the trash, or another file has its name.
-/// Returns why not when a step's path cannot be told (`is_gone`).
-pub(crate) fn back_from_the_trash(
-    records: &[Record],
-    obs: &Observations,
-) -> Decided<BackFromTrash> {
-    let (mut paths, mut done, mut marks, mut places) =
-        (Vec::new(), HashSet::new(), Vec::new(), Vec::new());
-    let (mut coming, mut trashed) = (Vec::new(), Vec::new());
-    let mut collection = None;
-    for record in records {
-        match record {
-            Record::Shown(c) => collection = Some(c.clone()),
-            Record::TrashedSidecar {
-                number,
-                sidecar,
-                in_trash,
-                fingerprint,
-            } => trashed.push((*number, sidecar, in_trash, *fingerprint)),
-            Record::Step { from, .. } => paths.push(from.clone()),
-            Record::Done(number) => {
-                done.insert(paths[*number].clone());
-            }
-            Record::Marks {
-                number,
-                bits,
-                stars,
-            } => marks.push((*number, (*bits, *stars))),
-            Record::Place { number, index } => places.push((*index, *number)),
-            Record::Written {
-                number,
-                fingerprint,
-            } => coming.push((*number, *fingerprint)),
-            _ => {}
-        }
-    }
-    for (number, fingerprint) in coming {
-        let path = &paths[number];
-        if !done.contains(path) && !is_gone(obs, path)? && is_as_known(obs, path, Some(fingerprint))
-        {
-            done.insert(path.clone());
-        }
-    }
-    let is_back = |path: &PathBuf| path.ancestors().any(|a| done.contains(a));
-    let places = (places.into_iter())
-        .map(|(index, number)| (index, paths[number].clone()))
-        .filter(|(_, path)| is_back(path))
-        .collect();
-    let marks = (marks.into_iter())
-        .map(|(number, value)| (paths[number].clone(), value))
-        .filter(|(path, _)| is_back(path))
-        .collect();
-    // A kill between a file's rename out of the trash and its sidecar's left the sidecar there.
-    let mut sidecars = Vec::new();
-    for (number, sidecar, in_trash, known) in trashed {
-        let file = &paths[number];
-        let is_free = || is_gone(obs, sidecar);
-        if comes_out_beside(Ok(is_back(file)), is_free, || {
-            is_as_known(obs, in_trash, known)
-        })? {
-            sidecars.push((file.clone(), sidecar.clone(), in_trash.clone()));
-        }
-    }
-    Ok(BackFromTrash {
-        marks,
-        places,
-        collection,
-        sidecars,
-    })
-}
-
-/// Returns what a Rename Folder or a Move Folder to Trash whose log says `records` had done when
-/// Glimt was killed. The folder counts as still where it was when its old path holds the folder
-/// noted (`holds_the_folder`). A renamed folder counts as renamed only when its old path is
-/// surely free and its new one holds it. A new path that cannot be told, as on a stick not
-/// mounted at this start, keeps the log. A trashed folder counts as trashed when its old path
-/// holds another folder, or is free in a folder that surely is there (`is_gone`).
+/// Returns what a Rename Folder whose log says `records` had done when Glimt was killed. The
+/// folder counts as still where it was when its old path holds the folder noted
+/// (`holds_the_folder`). A renamed folder counts as renamed only when its old path is surely free
+/// and its new one holds it. A new path that cannot be told, as on a stick not mounted at this
+/// start, keeps the log. A log without a new path, which a Move Folder to Trash of an older Glimt
+/// wrote under another kind, has nothing to follow.
 pub(crate) fn folder_done(records: &[Record], obs: &Observations) -> Decided<FolderDone> {
-    let (mut tree, mut collection) = (None, None);
-    for record in records {
-        match record {
-            Record::Tree { from, to } => tree = Some((from.clone(), to.clone())),
-            Record::Shown(c) => collection = Some(c.clone()),
-            _ => {}
-        }
-    }
+    let tree = records.iter().rev().find_map(|record| match record {
+        Record::Tree { from, to: Some(to) } => Some((from.clone(), to.clone())),
+        _ => None,
+    });
     let Some((from, to)) = tree else {
         return Ok(FolderDone::NothingToFollow);
     };
@@ -861,13 +699,11 @@ pub(crate) fn folder_done(records: &[Record], obs: &Observations) -> Decided<Fol
     // now. On a file system that ignores case, a look at either spelling finds the folder, so
     // the listing tells which one it has. Where both or neither are listed, they are two
     // entries, or the folder has neither name, and the looks tell as for any rename.
-    if let Some(to) = &to
-        && records.iter().any(|r| matches!(r, Record::Via { .. }))
-    {
-        match (obs.spelt(&from), obs.spelt(to)) {
+    if records.iter().any(|r| matches!(r, Record::Via { .. })) {
+        match (obs.spelt(&from), obs.spelt(&to)) {
             (Spelt::CannotTell, _) | (_, Spelt::CannotTell) => return Err(Why::LookFailed),
             (Spelt::NotListed, Spelt::Exactly) => {
-                return Ok(match holds_the_folder(obs, noted, to)? {
+                return Ok(match holds_the_folder(obs, noted, &to)? {
                     true => FolderDone::Renamed(from.clone(), to.clone()),
                     false => FolderDone::NothingToFollow,
                 });
@@ -879,29 +715,16 @@ pub(crate) fn folder_done(records: &[Record], obs: &Observations) -> Decided<Fol
             (Spelt::Exactly, Spelt::Exactly) | (Spelt::NotListed, Spelt::NotListed) => {}
         }
     }
-    if holds_the_folder(obs, noted, &from)? {
+    if holds_the_folder(obs, noted, &from)? || !is_gone(obs, &from)? {
         return Ok(FolderDone::NothingToFollow);
     }
-    Ok(match to {
-        Some(_) if !is_gone(obs, &from)? => FolderDone::NothingToFollow,
-        Some(to) if holds_the_folder(obs, noted, &to)? => FolderDone::Renamed(from, to),
-        Some(to) => {
-            // A stick not mounted at this start would else lose the marks of every file under
-            // the folder.
-            is_gone(obs, &to)?;
-            FolderDone::NothingToFollow
-        }
-        None => {
-            // A free path counts only in a folder that surely is there. A stick or share not
-            // mounted at this start would else have every file under the folder taken for
-            // trashed.
-            is_gone(obs, &from)?;
-            FolderDone::Trashed {
-                folder: from,
-                collection,
-            }
-        }
-    })
+    if holds_the_folder(obs, noted, &to)? {
+        return Ok(FolderDone::Renamed(from, to));
+    }
+    // A stick not mounted at this start would else lose the marks of every file under the
+    // folder.
+    is_gone(obs, &to)?;
+    Ok(FolderDone::NothingToFollow)
 }
 
 /// Returns whether the folder that the log noted, `noted`, is at `path` (`folder_of`). A folder of
@@ -1487,163 +1310,6 @@ mod tests {
         ];
         for (risk, obs, expected) in rows {
             assert_eq!(folders_can_be_told(&moves, &obs), expected, "{risk}");
-        }
-    }
-
-    /// Each row: a log of `job` whose photo /c/a.png is seen as `photo` and its sidecar
-    /// /c/a.png.xmp as `sidecar`, the log last written at time 5, and whether the start takes the
-    /// photo back out of the trash, forgets it, leaves it as not left, or cannot tell, with the
-    /// risk the row covers.
-    #[test]
-    fn a_start_takes_back_a_trashed_photo_whose_sidecar_stayed() {
-        let (a, side) = ("/c/a.png", "/c/a.png.xmp");
-        let rows = [
-            (
-                "a photo trashed without its refused sidecar comes back beside it",
-                "trash",
-                (Seen::Gone, Seen::There(print(1, 4))),
-                "taken back",
-            ),
-            (
-                "a sidecar written after the log is no proof that it is the photo's own",
-                "trash",
-                (Seen::Gone, Seen::There(print(1, 6))),
-                "gone",
-            ),
-            (
-                "a sidecar that went with its photo leaves it in the trash",
-                "trash",
-                (Seen::Gone, Seen::Gone),
-                "gone",
-            ),
-            (
-                "a failed look at the sidecar keeps the log and the marks",
-                "trash",
-                (Seen::Gone, Seen::CannotTell),
-                "untold",
-            ),
-            (
-                "another photo at the name since keeps its own sidecar and the marks",
-                "trash",
-                (Seen::There(print(9, 4)), Seen::There(print(1, 4))),
-                "not as left",
-            ),
-            (
-                "a delete for good takes nothing out of the trash",
-                "delete",
-                (Seen::Gone, Seen::There(print(1, 4))),
-                "gone",
-            ),
-        ];
-        for (risk, job, (photo, sidecar), expected) in rows {
-            let obs = on_card(
-                (0, None, None),
-                at(5, 3, DiskNow::default()),
-                &[(a, photo), (side, sidecar)],
-            );
-            let r = DeleteRecords {
-                job,
-                names: vec![PathBuf::from(a)],
-                known: vec![Some(print(2, 1))],
-                done: HashSet::from([PathBuf::from(a)]),
-                ..Default::default()
-            };
-            let sorted = sort_deleted(&r, &obs, Some((5, 0)));
-            let got = match sorted {
-                s if !s.taken_back.is_empty() => "taken back",
-                s if !s.gone.is_empty() => "gone",
-                s if !s.not_as_left.is_empty() => "not as left",
-                s if !s.untold.is_empty() => "untold",
-                _ => "nothing",
-            };
-            assert_eq!(got, expected, "{risk}");
-        }
-    }
-
-    /// Each row: the log of an Undo from the trash whose photo /c/a.png is back (`done`) or not,
-    /// with the record of its sidecar /c/a.png.xmp in the trash at /t/files/a.png.xmp, written
-    /// with the fingerprint `known` (none in a log of Glimt 0.117), where the sidecar's name is
-    /// seen as `sidecar` and its file in the trash as `in_trash`, and whether the start takes the
-    /// sidecar back beside the photo, leaves it, or cannot tell, with the risk the row covers.
-    #[test]
-    fn a_start_takes_back_the_sidecar_of_a_photo_an_undo_put_back() {
-        let (a, side, in_trash) = ("/c/a.png", "/c/a.png.xmp", "/t/files/a.png.xmp");
-        let as_left = Some(Some(print(1, 4)));
-        let rows = [
-            (
-                "a sidecar a kill left in the trash comes back beside its photo",
-                (true, as_left),
-                (Seen::Gone, Seen::There(print(1, 4))),
-                "taken back",
-            ),
-            (
-                "a file at the sidecar's name since is never renamed over",
-                (true, as_left),
-                (Seen::There(print(1, 7)), Seen::There(print(1, 4))),
-                "left",
-            ),
-            (
-                "a file in the trash changed since is not the sidecar that went",
-                (true, as_left),
-                (Seen::Gone, Seen::There(print(2, 4))),
-                "left",
-            ),
-            (
-                "a sidecar gone from the trash leaves nothing to take",
-                (true, as_left),
-                (Seen::Gone, Seen::Gone),
-                "left",
-            ),
-            (
-                "a photo still in the trash keeps its sidecar there with it",
-                (false, as_left),
-                (Seen::Gone, Seen::There(print(1, 4))),
-                "left",
-            ),
-            (
-                "a failed look at the sidecar's name keeps the log",
-                (true, as_left),
-                (Seen::CannotTell, Seen::There(print(1, 4))),
-                "cannot tell",
-            ),
-            (
-                "a sidecar whose look in the trash failed then is not known",
-                (true, Some(None)),
-                (Seen::Gone, Seen::There(print(1, 4))),
-                "left",
-            ),
-            (
-                "a log of Glimt 0.117, without the record, leaves the sidecar as before",
-                (true, None),
-                (Seen::Gone, Seen::There(print(1, 4))),
-                "left",
-            ),
-        ];
-        for (risk, (done, known), (sidecar, trashed), expected) in rows {
-            let obs = on_card(
-                (0, None, None),
-                at(5, 3, DiskNow::default()),
-                &[(side, sidecar), (in_trash, trashed)],
-            );
-            let mut records = vec![Record::Step {
-                number: 0,
-                from: PathBuf::from(a),
-                to: None,
-                fingerprint: None,
-            }];
-            records.extend(done.then_some(Record::Done(0)));
-            records.extend(known.map(|fingerprint| Record::TrashedSidecar {
-                number: 0,
-                sidecar: PathBuf::from(side),
-                in_trash: PathBuf::from(in_trash),
-                fingerprint,
-            }));
-            let got = match back_from_the_trash(&records, &obs) {
-                Ok(back) if !back.sidecars.is_empty() => "taken back",
-                Ok(_) => "left",
-                Err(_) => "cannot tell",
-            };
-            assert_eq!(got, expected, "{risk}");
         }
     }
 

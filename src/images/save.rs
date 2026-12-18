@@ -1090,7 +1090,7 @@ fn log_set_aside(
     let told = |e: std::io::Error| {
         crate::files::file_io::save_failed(crate::tf!("{name}: {e}", name = escaped_name(&dir), e));
     };
-    let mut log = crate::files::journal::start_delete_log(&dir, "delete", None)
+    let mut log = crate::files::journal::start_delete_log(&dir, None)
         .map_err(told)
         .ok()?;
     log.note(&[new.to_path_buf()]);

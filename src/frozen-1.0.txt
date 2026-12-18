@@ -483,17 +483,13 @@ job_record header glimt-job
 job_record version 1
 job_record job rename
 job_record job delete
-job_record job trash
-job_record job undo-trash
 job_record job rename-folder
-job_record job trash-folder
 job_record record folder
 job_record record shown
 job_record record step
 job_record record done
 job_record record tree
 job_record record marks
-job_record record place
 job_record record aside
 job_record record kept
 job_record record found
@@ -575,5 +571,4 @@ job_record record left
 setting check_for_updates
 setting last_update_check
 setting dismissed_update_version
-job_record record trashed-sidecar
 job_record record via

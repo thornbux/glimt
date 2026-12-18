@@ -1354,12 +1354,6 @@ pub(crate) fn adobe_stem(path: &Path) -> Option<(&Path, String)> {
     Some((path.parent()?, stem.to_string_lossy().to_lowercase()))
 }
 
-/// Returns whether `side` is named as Adobe's sidecar of the RAW file `raw`: in its folder, of
-/// its name stem in any case, with `.xmp` in any case, as `adobe_sidecars_of` finds them.
-pub(crate) fn is_adobe_sidecar_of(side: &Path, raw: &Path) -> bool {
-    is_adobe_raw(raw) && is_adobe_sidecar_name(side) && adobe_stem(side) == adobe_stem(raw)
-}
-
 /// Returns the RAW files and Adobe sidecars in the folder `dir`, by name stem. A folder that
 /// cannot be read has none.
 fn list_adobe_names(dir: &Path) -> std::collections::HashMap<String, StemNames> {
@@ -1408,18 +1402,6 @@ pub(crate) fn adobe_sidecars_of(
         .map(|n| dir.join(n))
         .filter(|p| !crate::files::file_io::is_surely_gone(p))
         .collect()
-}
-
-/// Returns whether the folder of the RAW file `path` holds a RAW file of its name stem, as
-/// `names` has read the folder, that may own Adobe's sidecar of that stem as well
-/// (`adobe_sidecars_of`). A file that is not a RAW file shares no stem.
-pub(crate) fn shares_its_adobe_stem(path: &Path, names: &mut AdobeNames) -> bool {
-    let Some((dir, _)) = adobe_stem(path).filter(|_| is_adobe_raw(path)) else {
-        return false;
-    };
-    let dir = dir.to_owned();
-    let ours = std::collections::HashSet::new();
-    (names.of_stem(path)).is_some_and(|stem| has_another_raw(path, &dir, stem, &ours))
 }
 
 /// Returns whether `stem`, the names of one name stem in the folder `dir`, holds another RAW
