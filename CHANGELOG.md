@@ -13,6 +13,14 @@ and versions follow [Semantic Versioning](https://semver.org/).
   `deletes/` in Glimt's state folder, nor a log of Glimt 0.92 or older that a log written anew by
   Glimt 0.93 or 0.94 names, and no longer reads the `old-log` record of Glimt 0.106. A backup
   still leaves those folders out.
+- After a sudden end of Glimt in the middle of a Rename Folder (a power cut, a crash), the next
+  start no longer moves the stars, marks and collection entries of the files in the folder to its
+  new name; they may stay at the old path. A Rename Folder to another case of its name that was
+  stopped between its two renames still gets its new name at the next start, also once a card
+  or share that was not there is back; photos are never lost (ADR 0011). A Rename Folder to
+  another name now goes through when Glimt's state folder cannot be written, where it kept its
+  name before. In ordinary use the stars, marks and collection entries follow the folder as
+  before.
 
 ## [0.123.0] - 2026-12-18
 
