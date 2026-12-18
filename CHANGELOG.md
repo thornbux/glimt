@@ -11,7 +11,8 @@ and versions follow [Semantic Versioning](https://semver.org/).
   longer read as text beside the labels; the menu bar, toolbar and status line keep flat buttons.
   Buttons that remove files (Move to Trash, Delete, Move N checked to trash) are red.
 - Find Duplicates shows a Move to Trash or another file job while it runs, with a bar and Stop,
-  and its buttons are off until the job ends. Before, only the status line told it.
+  and Find and its buttons for the groups are off until the job ends. Before, only the status
+  line told it.
 - After a sudden end of Glimt in the middle of a Move or its Undo (a power cut, a crash), or a
   share that stopped answering in the middle of one of its steps, the next start no longer moves
   stars, marks and collection entries to the files' new names, and no longer brings a sidecar
@@ -25,9 +26,12 @@ and versions follow [Semantic Versioning](https://semver.org/).
   collection places of the files the Undo had put back, and no longer takes a sidecar left in
   the trash, or a photo whose sidecar the trash refused, back out of the trash. A sidecar may
   then stay in the trash or at its photo's old name; photos and sidecars are never lost (ADR
-  0011). A log of these jobs that an older Glimt left is removed at the start without repair
-  (#363, #375, #377). An Undo from the trash now also puts back a file whose details in the
-  trash cannot be read, instead of leaving it there.
+  0011). A log of these jobs that an older Glimt left is removed at the start without repair:
+  if your Glimt was ended in the middle of one, start it once before you upgrade (#363, #375,
+  #377). An Undo from the trash now also puts back a file whose details in the trash cannot be
+  read, instead of leaving it there. Move Folder to Trash now runs when its log cannot be
+  written (a full disk), and a Move, a Move to Trash and their Undos no longer warn that their
+  log was not saved.
 
 ## [0.122.0] - 2026-12-18
 
