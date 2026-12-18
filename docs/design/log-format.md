@@ -109,9 +109,10 @@ A record kind it does not know, in a version it knows, it passes over, so a late
 kinds within version 1 when an older reader may safely ignore them. A record that changes the
 meaning of others raises the version.
 
-The kinds of job: `rename`, `move` (also for an Undo of a Move, which Glimt 0.99.0 wrote as
-`undo-move`, still read as `move`), `delete`, `trash`, `undo-trash`, `rename-folder`,
-`trash-folder`. Each has a reader at the start (`journal::read_at_start`, held by
+The kinds of job: `rename`, `delete`, `trash`, `undo-trash`, `rename-folder`,
+`trash-folder`. A Move and its Undo keep no log since 0.123 (#342): a log of the kinds `move`
+and `undo-move` (Glimt 0.99.0) that an older Glimt left is removed at the start unread and
+untold (`job_log::DROPPED_JOB_KINDS`), as its marks are best effort (docs/adr/0011). Each has a reader at the start (`journal::read_at_start`, held by
 `every_job_kind_is_read_at_start`). A log of a kind the start has no reader for is kept on disk
 and told once, as one of a higher version is.
 
@@ -165,16 +166,11 @@ a wrong result:
 
 - **The header and the `folder` and `shown` records** are written and synced, with the `jobs/`
   folder, before the first step, as a plan is now. A log that is not on disk is no reason to
-  stop a Move or a delete (a full disk is cleared by them), so for those jobs a failed write is
+  stop a delete (a full disk is cleared by it), so for those jobs a failed write is
   told and the job goes on, as now. Rename Many and the folder jobs do not start without it.
 - **`step` and `done`** are written as each step goes, in one write for each chunk of steps, and
   not synced, except the middle of a swap in Rename Many, which is synced before and after as
   `count_middle_of_swap_done` does now.
-- **A Move's `step`s** are written ahead, 1,024 at a time, and synced before the first file of
-  them goes (`MoveLog::note_ahead`, since 0.115). A rename lasts once its folder is synced,
-  which the Move does at its end, so a power cut could otherwise keep a file at its new name
-  and lose the line that makes its marks follow. A line of a file that then stays is passed
-  over by the start, which finds the file at its old name as the line knows it.
 - **A delete's and a Move to Trash's `step`s** are synced in the same way, a chunk at a time,
   before the first file of the chunk goes (`DeleteLog::note`, since 0.115). A power cut could
   otherwise keep a file's delete and lose its line, and leave its marks at its name.
@@ -332,9 +328,9 @@ Taken out of `src/frozen-1.0.txt` with the maintainer's go, in 0.95 together wit
   `deletes`, `deletes/files`, `deletes/collections`, `deletes/aside` and `deletes/kept`;
 - the `list of …` lines of the three, and the `collection of`, `aside of` and `kept of` lines.
 
-`lock_kind plan flock`, `lock_kind move log flock` and `lock_kind delete log flock` stay. Since
-0.93 the test reads them from the locks of `start_journal`, `start_move_log` and
-`start_delete_log`, which are job logs in `jobs/`, so they pin the lock of each kind of job,
+`lock_kind plan flock` and `lock_kind delete log flock` stay (`lock_kind move log flock` went
+with the Move's log in 0.123). Since 0.93 the test reads them from the locks of `start_journal`
+and `start_delete_log`, which are job logs in `jobs/`, so they pin the lock of each kind of job,
 not of an old folder. (`lock_kind lock file flock` stays too: it is `file_io::open_and_lock`,
 used by other files.)
 
