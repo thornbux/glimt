@@ -127,6 +127,7 @@ impl crate::App {
             .pivot(egui::Align2::CENTER_TOP)
             .show(ctx, |ui| {
                 egui::Frame::popup(ui.style()).show(ui, |ui| {
+                    crate::ui::menus::framed_buttons(ui);
                     ui.horizontal(|ui| {
                         ui.show_label(tr("Drag over the image to choose the part to keep"));
                         save =
