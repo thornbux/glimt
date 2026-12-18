@@ -109,12 +109,14 @@ A record kind it does not know, in a version it knows, it passes over, so a late
 kinds within version 1 when an older reader may safely ignore them. A record that changes the
 meaning of others raises the version.
 
-The kinds of job: `rename`, `delete`, `trash`, `undo-trash`, `rename-folder`,
-`trash-folder`. A Move and its Undo keep no log since 0.123 (#342): a log of the kinds `move`
-and `undo-move` (Glimt 0.99.0) that an older Glimt left is removed at the start unread and
-untold (`job_log::DROPPED_JOB_KINDS`), as its marks are best effort (docs/adr/0011). Each has a reader at the start (`journal::read_at_start`, held by
-`every_job_kind_is_read_at_start`). A log of a kind the start has no reader for is kept on disk
-and told once, as one of a higher version is.
+The kinds of job: `rename`, `delete` (a delete for good) and `rename-folder`. A Move and its
+Undo keep no log since 0.123 (#342), and neither do a Move to Trash, its Undo and Move Folder
+to Trash (#375): a log of the kinds `move` and `undo-move` (Glimt 0.99.0), or `trash`,
+`undo-trash` and `trash-folder`, that an older Glimt left is removed at the start unread and
+untold (`job_log::DROPPED_JOB_KINDS`), as its marks are best effort (docs/adr/0011). A trashed
+photo or sidecar is in the trash, where the user finds it. Each kind has a reader at the start
+(`journal::read_at_start`, held by `every_job_kind_is_read_at_start`). A log of a kind the start
+has no reader for is kept on disk and told once, as one of a higher version is.
 
 The record kinds:
 
@@ -126,9 +128,8 @@ The record kinds:
 | `shown` | the collection's path | at the start | the collection shown, now `collections/` |
 | `step` | number, from, to or `-`, fingerprint or `-` | before the step | every job |
 | `done` | number | after the step is done | #225, Rename Many's count |
-| `tree` | from, to or `-` | before a folder is renamed or trashed | #248 |
+| `tree` | from, to | before a folder is renamed | #248 |
 | `marks` | number, bits, stars | before the marks file forgets them | #235 |
-| `place` | number, index in the collection | with `marks` | #235 |
 | `aside` | number, sidecar, hidden name | synced before the sidecar is renamed | now `aside/` |
 | `kept` | number | when a step must wait for a later start | now `kept/` |
 | `from-log` (`old-log` until 0.106, still read) | the path of the log it was written from | when a log is written anew | section 5 |
@@ -171,11 +172,11 @@ a wrong result:
 - **`step` and `done`** are written as each step goes, in one write for each chunk of steps, and
   not synced, except the middle of a swap in Rename Many, which is synced before and after as
   `count_middle_of_swap_done` does now.
-- **A delete's and a Move to Trash's `step`s** are synced in the same way, a chunk at a time,
+- **A delete's `step`s** are synced in the same way, a chunk at a time,
   before the first file of the chunk goes (`DeleteLog::note`, since 0.115). A power cut could
   otherwise keep a file's delete and lose its line, and leave its marks at its name.
 - **`aside`** is synced, with the folders that hold it, before the sidecar is renamed, as now.
-- **`marks` and `place`** are written before the marks writer takes them out of the file, and the
+- **`marks`** are written before the marks writer takes them out of the file, and the
   log is synced before that write. Losing them to a power cut would lose the marks for good.
 - **The log is removed** only after the marks file and the collection have been written with the
   result (`remove_after_the_writes`), and for Rename Many after the touched folders are synced.
@@ -241,13 +242,8 @@ A log no window holds locked was cut short. For each step, the start looks at th
   `CannotTell`. A log is removed only by `file_io::remove_job_log`, which takes a `Sure` that
   only a sure answer makes, so a log read with `CannotTell` always stays, and a `JobLogPath`
   that only job_log makes, from the folder of the logs.
-- **`tree`:** the marks and collection entries under the old path follow the new one, or are
-  forgotten for a trashed folder, once the start sees the folder at its new place by its inode
-  (#248).
-- **`undo-trash` with `written`, `marks` and `place`:** each file that is back at its original name with
-  its fingerprint gets its marks and its place back. One still in the trash keeps its records,
-  and the log stays, so a later start can finish (#235). Undo itself is not offered after a
-  restart for now (decision 4).
+- **`tree`:** the marks and collection entries under the old path follow the new one, once the
+  start sees the folder at its new place by its inode (#248).
 - **A log the start cannot finish** (a stick not plugged in, a `kept` step) is written anew with
   only its unfinished steps, as `untold_names` does now, so a later start does not look again at
   every file.
@@ -313,7 +309,7 @@ untrusted text:
 - `survives_broken_job_logs` feeds the parser `broken(sample)` of a log with every record kind,
   and the weekly fuzz run takes it too. The old parsers keep their tests.
 
-At 500,000 files, a log holds about 150 bytes for each step, so 75 MB, and a Move to Trash with
+At 500,000 files, a log holds about 150 bytes for each step, so 75 MB, and a delete with
 marks about 100 MB. That is within the bound, and it is the size the three logs and their lists
 have together now. Records are written in one write for each chunk (the deletes' chunk of 100),
 and the start reads each log once, as a stream, and looks at each file once. Nothing is O(n²): a
