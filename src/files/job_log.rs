@@ -21,9 +21,8 @@ pub(crate) const HEADER: &str = "glimt-job";
 pub(crate) const VERSION: u32 = 1;
 
 /// The kinds of job a log is written for. They are pinned in src/frozen-1.0.txt.
-pub(crate) const JOB_KINDS: [&str; 7] = [
+pub(crate) const JOB_KINDS: [&str; 6] = [
     "rename",
-    "move",
     "delete",
     "trash",
     "undo-trash",
@@ -31,10 +30,11 @@ pub(crate) const JOB_KINDS: [&str; 7] = [
     "trash-folder",
 ];
 
-/// The kinds of job that Glimt 0.99.0 wrote under a word this Glimt no longer writes, each with
-/// the kind it is read as now, so that a log that a kill left under 0.99.0 is put right once. An
-/// Undo of a Move wrote "undo-move", which a start read as a Move.
-const OLD_JOB_KINDS: [(&str, &str); 1] = [("undo-move", "move")];
+/// The kinds of job whose logs this Glimt no longer keeps: a Move and the Undo of one ("move",
+/// and "undo-move" of Glimt 0.99.0). What such a log could still put right after a sudden end is
+/// Glimt's own data, which is best effort (docs/adr/0011), so a start removes one that an older
+/// Glimt left, unread and untold (`LogRead::Dropped`).
+pub(crate) const DROPPED_JOB_KINDS: [&str; 2] = ["move", "undo-move"];
 
 /// The word that Glimt 0.106 and older wrote for `Record::FromLog`'s record. A log that a kill
 /// left under 0.106 is read with it once, and every log written since says "from-log".
@@ -830,6 +830,8 @@ pub(crate) enum LogRead {
     },
     /// A log of a higher version, which a later Glimt wrote. It is left alone, on disk.
     Newer(u32),
+    /// A log of a kind of job whose logs this Glimt no longer keeps (`DROPPED_JOB_KINDS`).
+    Dropped,
     /// A file whose header is missing, damaged or of a kind of job this Glimt does not know.
     NotALog,
 }
@@ -876,8 +878,9 @@ pub(crate) fn read_job_log_without_lock(path: &Path) -> std::io::Result<LogRead>
 /// killed during their jobs, each held locked until it is removed or let go. A log of a higher
 /// version, of a kind of job this Glimt does not know, or of a kind that the start has no reader
 /// for (`journal::read_at_start`), is left on disk for a Glimt that can finish it, and the user
-/// is told once that it is there. Only an empty file is removed, once
-/// it is older than `EMPTY_LOG_AGE`: a kill between the making of a log and its header leaves
+/// is told once that it is there. A log of a kind whose logs this Glimt no longer keeps
+/// (`DROPPED_JOB_KINDS`) is removed unread and untold. Otherwise only an empty file is removed,
+/// once it is older than `EMPTY_LOG_AGE`: a kill between the making of a log and its header leaves
 /// it, and a log made a moment ago is not locked yet. So is a hidden folder that a kill left
 /// inside `JobLog::start`, once it is as old.
 pub(crate) fn logs_left_by_a_kill(dir: &JobsFolder) -> Vec<FoundLog> {
@@ -937,6 +940,11 @@ pub(crate) fn logs_left_by_a_kill(dir: &JobsFolder) -> Vec<FoundLog> {
                 }),
                 None => left_alone += 1,
             },
+            // Its lock is held here, so it is no log that a running window of an older Glimt
+            // still writes.
+            LogRead::Dropped => {
+                remove_job_log(&path, Sure(()));
+            }
             LogRead::NotALog if meta.len() == 0 => {
                 let age = meta.modified().ok().and_then(|made| made.elapsed().ok());
                 let is_old = age.filter(|age| *age > EMPTY_LOG_AGE).ok_or(CannotTell);
@@ -983,9 +991,11 @@ fn parse_job_log(reader: &mut impl std::io::BufRead) -> std::io::Result<LogRead>
     let [_, _, job, started, instance] = &header[..] else {
         return Ok(LogRead::NotALog);
     };
-    let old = (OLD_JOB_KINDS.iter()).find_map(|(old, now)| (old.as_bytes() == job).then_some(now));
+    if DROPPED_JOB_KINDS.iter().any(|kind| kind.as_bytes() == job) {
+        return Ok(LogRead::Dropped);
+    }
     let (Some(job), Some(started)) = (
-        (JOB_KINDS.iter().find(|kind| kind.as_bytes() == job)).or(old),
+        JOB_KINDS.iter().find(|kind| kind.as_bytes() == job),
         number(started),
     ) else {
         return Ok(LogRead::NotALog);
@@ -1323,7 +1333,7 @@ mod tests {
 
     /// Returns the bytes of a log of a Move in the version `version`, with `records`.
     fn log_bytes(version: &str, records: &[Record]) -> Vec<u8> {
-        let mut bytes = format!("glimt-job\0{version}\0move\09\0w1\0\0").into_bytes();
+        let mut bytes = format!("glimt-job\0{version}\0delete\09\0w1\0\0").into_bytes();
         bytes.extend(super::records_bytes(records));
         bytes
     }
@@ -1375,7 +1385,7 @@ mod tests {
         assert_eq!(instance, crate::features::remote::instance_id());
         assert_eq!(read_back, records);
         drop(held);
-        let log = super::JobLog::start_new(&dir, "move", &[]).unwrap();
+        let log = super::JobLog::start_new(&dir, "delete", &[]).unwrap();
         let path = log.path.clone();
         assert!(log.remove_log());
         assert!(crate::files::file_io::is_surely_gone(&path));
@@ -1400,7 +1410,7 @@ mod tests {
         let mut torn = log_bytes("1", &records[..3]);
         torn.extend(b"step\x001\0/photos/b/");
         assert_eq!(records_of(&torn), records[..3]);
-        assert_eq!(parsed(b"glimt-job\x001\0move\09\0w1\0"), LogRead::NotALog);
+        assert_eq!(parsed(b"glimt-job\x001\0delete\09\0w1\0"), LogRead::NotALog);
     }
 
     /// A path that is relative or goes up with `..` makes its record be passed over, and so does
@@ -1443,22 +1453,51 @@ mod tests {
         assert_eq!(records.len(), 4);
     }
 
-    /// A log of an Undo of a Move that a kill left under Glimt 0.99.0, of the kind "undo-move",
-    /// is read as a Move's, the kind that this Glimt writes for both.
-    /// Risk: such a log is kept for good as one of a kind this Glimt does not know, and the marks
-    /// of the files that went back stay at their names in the folder they left.
+    /// A log of a Move or of its Undo that a kill left under an older Glimt ("move", and
+    /// "undo-move" of 0.99.0) is removed by a start unread and untold, and the files it names
+    /// stay where they are. One that a running window of an older Glimt holds is left alone.
+    /// Risk: such a log is kept for good as one of a kind this Glimt cannot read, and told at
+    /// every start, or a log that a running window still writes is taken from it.
     #[test]
-    fn an_undo_move_log_of_0_99_is_read_as_a_move() {
-        let mut bytes = b"glimt-job\x001\0undo-move\09\0w1\0\0".to_vec();
-        bytes.extend(super::records_bytes(&every_record()[..3]));
-        let LogRead::Log { job, records, .. } = parsed(&bytes) else {
-            panic!("not read as a log");
+    fn a_log_of_a_dropped_kind_is_removed_unread() {
+        let dir =
+            std::env::temp_dir().join(format!("glimt-test-job-dropped-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let (from, to) = (dir.join("a.jpg"), dir.join("sub/a.jpg"));
+        std::fs::write(&from, "a").unwrap();
+        let step = Record::Step {
+            number: 0,
+            from: from.clone(),
+            to: Some(to.clone()),
+            fingerprint: None,
         };
-        assert_eq!((job, records.len()), ("move", 3));
+        let logs = dir.join("jobs");
+        std::fs::create_dir(&logs).unwrap();
+        let (moved, undone, held) = (logs.join("1-1"), logs.join("1-2"), logs.join("1-3"));
+        for (path, kind) in [(&moved, "move"), (&undone, "undo-move"), (&held, "move")] {
+            let mut bytes = format!("glimt-job\x001\0{kind}\09\0w1\0\0").into_bytes();
+            bytes.extend(super::records_bytes(std::slice::from_ref(&step)));
+            std::fs::write(path, bytes).unwrap();
+            assert_eq!(parsed(&std::fs::read(path).unwrap()), LogRead::Dropped);
+        }
+        let opening = crate::files::file_io::Opening::Existing;
+        let lock = crate::files::file_io::open_if_unlocked(&held, opening).unwrap();
+        let _ = crate::files::file_io::take_saves_failed();
+        let found = super::logs_left_by_a_kill(&super::JobsFolder::in_a_test(&logs));
+        assert!(found.is_empty());
         assert_eq!(
-            crate::files::journal::read_at_start(job),
-            Some(crate::files::journal::ReadAtStart::Move)
+            crate::files::file_io::take_saves_failed(),
+            Vec::<String>::new()
         );
+        assert!(
+            !moved.exists() && !undone.exists(),
+            "a log of a dropped kind stayed"
+        );
+        assert!(held.exists(), "a log that a running window holds went");
+        assert!(from.exists() && !to.exists());
+        drop(lock);
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// Every record is written in the shape that Glimt 0.93.0 and 0.94.0 read: a kind they know
@@ -1508,14 +1547,14 @@ mod tests {
     #[test]
     fn a_higher_version_is_left_alone() {
         assert_eq!(parsed(&log_bytes("2", &every_record())), LogRead::Newer(2));
-        let longer = b"glimt-job\x002\0move\09\0w1\0more\0\0new-kind\0x\0\0";
+        let longer = b"glimt-job\x002\0delete\09\0w1\0more\0\0new-kind\0x\0\0";
         assert_eq!(parsed(longer), LogRead::Newer(2));
         for not_a_log in [
             &b""[..],
             b"\0",
-            b"glimt-job\x000\0move\09\0w1\0\0",
+            b"glimt-job\x000\0delete\09\0w1\0\0",
             b"glimt-job\x001\0copy\09\0w1\0\0",
-            b"glimt-jobs\x001\0move\09\0w1\0\0",
+            b"glimt-jobs\x001\0delete\09\0w1\0\0",
         ] {
             assert_eq!(parsed(not_a_log), LogRead::NotALog);
         }
@@ -1531,7 +1570,7 @@ mod tests {
     fn a_start_leaves_the_logs_it_cannot_read_and_tells_once() {
         let dir = std::env::temp_dir().join(format!("glimt-test-job-left-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
-        let held = super::JobLog::start_new(&dir, "move", &[]).unwrap();
+        let held = super::JobLog::start_new(&dir, "delete", &[]).unwrap();
         let left = super::JobLog::start_new(&dir, "trash", &[]).unwrap();
         drop(left);
         let (newer, unknown, empty) = (dir.join("newer"), dir.join("unknown"), dir.join("empty"));
@@ -1634,7 +1673,7 @@ mod tests {
     /// early, and the log was taken for no log.
     #[test]
     fn an_instance_name_cannot_break_the_header() {
-        let bytes = super::header_bytes("move", 9, "w\0x\ny\r");
+        let bytes = super::header_bytes("delete", 9, "w\0x\ny\r");
         let LogRead::Log { instance, .. } = parsed(&bytes) else {
             panic!("not read as a log");
         };

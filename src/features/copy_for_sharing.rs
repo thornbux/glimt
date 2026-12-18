@@ -514,9 +514,8 @@ fn numbered(path: &Path, n: usize) -> std::ffi::OsString {
 
 /// Looks whether a copy may take the name `target`: no file is there, nor a sidecar left
 /// without its image (`xmp::check_no_sidecar`), and it is not one of `held_at_start`, which a job
-/// log cut short holds for the marks of a photo it moved or deleted. A later start would take a
-/// copy there for that photo where the log has no fingerprint of it, as a Move's log of Glimt
-/// 0.110 has none.
+/// log cut short holds for the marks of a photo it renamed or deleted. A later start would take a
+/// copy there for that photo where the log has no fingerprint of it.
 /// Returns `Ok(false)` when a file is there or the name is held, and the error to tell when only
 /// such a sidecar is there (`AlreadyExists`) or a look failed. The caller holds the sidecar's
 /// lock `sidecar_lock` (`xmp::check_no_sidecar`).

@@ -962,6 +962,16 @@ pub(crate) enum CaseJob {
     UndoFromTheTrash,
 }
 
+impl CaseJob {
+    /// Whether a sudden end of the job may leave the marks of a photo it moved, and a sidecar
+    /// that had not followed yet, at the photo's old name: a Move and its Undo keep no log, so
+    /// the next start puts neither right (docs/adr/0011). The photo and the sidecar are still
+    /// never lost.
+    fn may_leave_marks_and_sidecars_behind(self) -> bool {
+        matches!(self, CaseJob::Move | CaseJob::UndoOfAMove)
+    }
+}
+
 /// The disk that the folder of a case plays, through the rules of its simulated share, both in
 /// the child process that does the job and at the next start.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -2248,7 +2258,7 @@ pub(crate) fn assert_put_right(
             .iter()
             .any(|(name, _, _)| marks.get(name) == Some(&file.marks));
         assert!(
-            file.marks == (0, 0) || has_its_marks,
+            file.marks == (0, 0) || has_its_marks || case.job.may_leave_marks_and_sidecars_behind(),
             "{when}: the marks of {path:?} are at none of its names {names:?}: {marks:?}"
         );
     }
@@ -2346,7 +2356,10 @@ fn assert_beside_its_photo(
             }
         }
         _ => assert!(
-            names.any(|at| photo_names.iter().any(|photo| is_beside(at, photo))),
+            names.any(|at| {
+                photo_names.iter().any(|photo| is_beside(at, photo))
+                    || (case.job.may_leave_marks_and_sidecars_behind() && at == side)
+            }),
             "{when}: {side:?} is beside none of {photos:?}: {found:?}"
         ),
     }

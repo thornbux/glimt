@@ -189,9 +189,6 @@ pub(crate) struct Recovery {
     pub(crate) file_is: FileIs,
     /// What is done with the sidecars that followed the photo.
     pub(crate) followed: FollowedAfter,
-    /// Whether the log notes that the way back failed, so that it stays for the next start,
-    /// which finds where the photo is.
-    pub(crate) notes_the_way_back_failed: bool,
     /// What is done with each sidecar that could not follow, in their order.
     pub(crate) failed: Vec<SidecarAfter>,
 }
@@ -345,7 +342,6 @@ pub(crate) fn after_failure(
     Recovery {
         file_is,
         followed,
-        notes_the_way_back_failed: !went,
         failed,
     }
 }
@@ -641,7 +637,6 @@ mod tests {
         ];
         for (transfer, way_back, failed, file_is, after) in rows {
             let recovery = after_failure(transfer, way_back, failed);
-            let went = matches!(way_back, WayBack::Went);
             let followed = match way_back {
                 WayBack::Went => FollowedAfter::GoBack,
                 WayBack::Refused(_) => FollowedAfter::StayWithThePhoto,
@@ -650,7 +645,6 @@ mod tests {
             let expected = Recovery {
                 file_is,
                 followed,
-                notes_the_way_back_failed: !went,
                 failed: after,
             };
             assert_eq!(recovery, expected, "{transfer:?} {way_back:?} {failed:?}");
@@ -818,11 +812,9 @@ mod tests {
                     }
                     WayBack::Refused(_) => {
                         assert_eq!(recovery.file_is, AtNewName, "{row}");
-                        assert!(recovery.notes_the_way_back_failed, "{row}");
                     }
                     WayBack::MayHaveBeenDone(_) => {
                         assert_eq!(recovery.file_is, Back, "{row}");
-                        assert!(recovery.notes_the_way_back_failed, "{row}");
                     }
                 }
             }

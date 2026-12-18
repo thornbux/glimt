@@ -232,9 +232,6 @@ pub(crate) struct OperationReport {
     /// which are still there, each with the fingerprint it had when it was picked. The window
     /// asks whether to delete them for good instead.
     pub(crate) untrashable: Option<(ShownText, Vec<PickedAs>)>,
-    /// The log of a Move, removed once the marks and collections have followed `moved`. One
-    /// found at the start comes with the files that went before Glimt was killed.
-    pub(crate) move_log: Option<journal::MoveLog>,
     /// The log of a delete, removed once the marks and stars of `gone` are forgotten. One found
     /// at the start comes with the files that went before Glimt was killed.
     pub(crate) delete_log: Option<journal::DeleteLog>,
@@ -270,19 +267,9 @@ pub(crate) enum FilesMoved {
     Nothing,
     /// Copied or moved by the report's own job, so each file is at its new name now.
     ByTheJob(Transfer, Vec<(PathBuf, PathBuf)>),
-    /// Moved, as read from a record (a plan of Rename Many or a Move's log cut short) rather
-    /// than made by the job. The marks then follow only to a name where a file is now.
+    /// Moved, as read from a record (a plan of Rename Many) rather than made by the job. The
+    /// marks then follow only to a name where a file is now.
     FromARecord(Vec<(PathBuf, PathBuf)>),
-}
-
-impl FilesMoved {
-    /// Returns the pairs `(from, to)`, however they are known.
-    fn into_pairs(self) -> Vec<(PathBuf, PathBuf)> {
-        match self {
-            FilesMoved::Nothing => Vec::new(),
-            FilesMoved::ByTheJob(_, pairs) | FilesMoved::FromARecord(pairs) => pairs,
-        }
-    }
 }
 
 /// A file moved or renamed, `(from, to, fingerprint)`, as Undo puts it back. The fingerprint is
@@ -1457,7 +1444,6 @@ impl crate::App {
                 collection_renamed,
                 folder_made,
                 untrashable,
-                move_log,
                 delete_log,
                 job_log,
                 cut_short_left,
@@ -1497,7 +1483,7 @@ impl crate::App {
             self.marks.forget(&overwritten, None);
             // The moves come before the deleted files, so the marks go along first.
             self.marks_put_back(marks_put_back, &marks_at_new_names);
-            self.follow_moves_reported(moved, move_log, marks_at_new_names);
+            self.follow_moves_reported(moved, marks_at_new_names);
             self.follow_renames_done(renames_done);
             self.written_anew(&changed);
             self.files_changed(ctx, &changed);
@@ -1637,42 +1623,24 @@ impl crate::App {
     }
 
     /// Brings along what Glimt keeps about the files a report says were `moved` or copied, as
-    /// `follow_moved_paths` does. A Move's log goes once they have followed. Moves read from a
-    /// record and not made by the job (`FilesMoved::FromARecord`) take the marks only to a name
-    /// where a file is now, by `marks_at_new_names`, the marks noted there when the job began. A
-    /// Move's log found at the start is such a record too.
+    /// `follow_moved_paths` does. Moves read from a record and not made by the job
+    /// (`FilesMoved::FromARecord`) take the marks only to a name where a file is now, by
+    /// `marks_at_new_names`, the marks noted there when the job began.
     fn follow_moves_reported(
         &mut self,
         moved: FilesMoved,
-        move_log: Option<journal::MoveLog>,
         marks_at_new_names: journal::MarksAtNewNames,
     ) {
-        match (&move_log, moved) {
-            (Some(log), moved) if log.is_found_at_start() => {
-                let moved = moved.into_pairs();
-                // The names follow for every file, the open collection's entries among them.
-                self.follow_names_moved(&moved, Transfer::Move);
-                #[cfg(feature = "marks")]
-                {
-                    let not_followed = self.not_followed_before_a_kill(moved);
-                    if !not_followed.is_empty() {
-                        let known_from = MovesKnownFrom::ARecord;
-                        (self.marks).follow_files(not_followed, Transfer::Move, known_from);
-                    }
-                }
-            }
-            (_, FilesMoved::FromARecord(moved)) => {
+        match moved {
+            FilesMoved::FromARecord(moved) => {
                 self.follow_names_moved(&moved, Transfer::Move);
                 #[cfg(feature = "marks")]
                 (self.marks).follow_renames(moved, MovesKnownFrom::ARecord, marks_at_new_names);
                 #[cfg(not(feature = "marks"))]
                 let _ = marks_at_new_names;
             }
-            (_, FilesMoved::ByTheJob(transfer, moved)) => self.follow_moved_paths(moved, transfer),
-            (_, FilesMoved::Nothing) => {}
-        }
-        if let Some(log) = move_log {
-            log.remove_once_followed();
+            FilesMoved::ByTheJob(transfer, moved) => self.follow_moved_paths(moved, transfer),
+            FilesMoved::Nothing => {}
         }
     }
 
@@ -1691,18 +1659,6 @@ impl crate::App {
         }
         #[cfg(not(feature = "marks"))]
         let _ = (self, put_back, marks_when_begun);
-    }
-
-    /// Returns the files of `went`, moved before Glimt was killed, whose marks have not
-    /// followed them yet. A file whose old name holds no marks had them follow it before the
-    /// kill, or had none, and following it again would take them off its new name. Its
-    /// collections' entries follow all the same (`follow_names_moved`), as entries already
-    /// followed are not found again.
-    #[cfg(feature = "marks")]
-    fn not_followed_before_a_kill(&self, went: Vec<(PathBuf, PathBuf)>) -> Vec<(PathBuf, PathBuf)> {
-        (went.into_iter())
-            .filter(|(from, _)| self.marks.get(from) != (0, 0))
-            .collect()
     }
 
     /// Brings along what Glimt keeps about files or folders that were moved or renamed
@@ -2020,29 +1976,17 @@ impl crate::App {
         let listed = self.folder.takes_files_put_in(&dest);
         let undo_on_the_way =
             (transfer == Transfer::Move).then(|| self.file_operations.undo_on_the_way());
-        let move_log_dir = (transfer == Transfer::Move)
-            .then(|| job_log_dir(&dest))
-            .flatten();
         self.run_in_background(ctx, Vec::new(), Names::Kept, move || {
             let (paths, picked) = picked.wait_for_fingerprints();
             if (transfer == Transfer::Move) && same_dir {
                 let _ = freed_tx.send(total_size(&paths));
             }
-            let started = (move_log_dir.as_deref()).map(journal::start_move_log);
-            let (mut move_log, start_failure) = match started.transpose() {
-                Ok(log) => (log, None),
-                Err(e) => (None, Some(e)),
-            };
-            let how = (transfer, move_log.as_mut());
-            let (errors, put) = put_files(&paths, (&picked, &dest), how, &job);
-            let log_failure = start_failure.or_else(|| move_log.as_mut()?.take_failure());
-            let log_warning = move_log_dir.zip(log_failure).map(log_not_saved);
+            let (errors, put) = put_files(&paths, (&picked, &dest), transfer, &job);
             let gone: Vec<PathBuf> = match transfer {
                 Transfer::Copy => Vec::new(),
                 Transfer::Move => put.iter().map(|(from, _)| from.clone()).collect(),
             };
             let failed = !errors.is_empty() || job.is_stopped();
-            // The log's failure is told as a failed write of its own, beside the Move's text.
             let mut told = Tellings::default();
             match errors.first() {
                 Some(first) => {
@@ -2070,7 +2014,6 @@ impl crate::App {
                     told.add(moved.map(Told::Notice));
                 }
             }
-            told.add(log_warning.map(Told::FailedWrite));
             // A move takes the files out of `deleting`. The folder is read again for files that
             // joined it, or that failed to go, were refused or were not reached after Stop. A
             // copy to another folder does not change the list.
@@ -2089,7 +2032,6 @@ impl crate::App {
                 read_folder_again,
                 undo: (undo.zip(undo_on_the_way))
                     .map(|(undo, token)| ReportedUndo::New(undo, token)),
-                move_log,
                 ..Default::default()
             });
             drop(job);
@@ -2735,20 +2677,7 @@ impl crate::App {
                 self.rename_files_of(ctx, (now, before), picked, Some(undo));
             }
             Undo::Move(pairs) => drop(self.run_in_background(ctx, undone, moved, move || {
-                // A log as a Move's, for the marks and collections at the next start after a
-                // kill. A log that cannot be started is told, and the files go back all the same.
-                let log_dir = pairs.first().and_then(|(from, _, _)| job_log_dir(from));
-                let started = log_dir.as_deref().map(journal::start_move_log);
-                let started = started.transpose();
-                let (mut move_log, start_failure) = match started {
-                    Ok(log) => (log, None),
-                    Err(e) => (None, Some(e)),
-                };
-                let (back, left, errors) = move_back(pairs, move_log.as_mut());
-                // The log's failure is told as a failed write of its own, beside the Undo's
-                // text. Before, it was one of the errors, and only the first error was told.
-                let log_failure = start_failure.or_else(|| move_log.as_mut()?.take_failure());
-                let log_warning = log_dir.zip(log_failure).map(log_not_saved);
+                let (back, left, errors) = move_back(pairs);
                 let files = count(back.len(), "file");
                 // Those that did not go back stay to be undone again, as the trash's do.
                 let _ = report_tx.send(OperationReport {
@@ -2756,10 +2685,9 @@ impl crate::App {
                     read_folder_again: true,
                     undo: (!left.is_empty())
                         .then_some(ReportedUndo::Remainder(Undo::Move(left), undo_taken)),
-                    move_log,
                     ..Default::default()
                 });
-                let told = match errors.first() {
+                Some(match errors.first() {
                     Some(first) => Told::FailedWrite(
                         tf!(
                             "Undo failed ({count}): {first}",
@@ -2769,11 +2697,7 @@ impl crate::App {
                         .into(),
                     ),
                     None => Told::Notice(tf!("{files} moved back", files)),
-                };
-                let mut tellings = Tellings::default();
-                tellings.add(told);
-                tellings.add(log_warning.map(Told::FailedWrite));
-                tellings.told()
+                })
             })),
             Undo::Trash(trash_move) => self.undo_trash(ctx, (trash_move, undo_taken), undone),
         }
@@ -3749,10 +3673,10 @@ pub(crate) fn name_in_the_way_told(
         .find(|p| !ours.contains(p) && there(p))
 }
 
-/// Sends to the window, through `report_tx`, the Moves and deletes that Glimt was killed during,
-/// found at the start, and the plans of Rename Many whose renames were all done before the
-/// window had followed them. The marks and collections then follow the files that went, and
-/// the marks and stars of the files deleted are forgotten, as the jobs' reports would have done.
+/// Sends to the window, through `report_tx`, the jobs that Glimt was killed during, found at the
+/// start, and the plans of Rename Many whose renames were all done before the window had
+/// followed them. The marks and collections then follow the files renamed, and the marks and
+/// stars of the files deleted are forgotten, as the jobs' reports would have done.
 /// `held` holds back the names that the logs hold while they are looked at, and is sent last,
 /// so that they are let go only once the window has followed every log decided before it.
 fn send_moves_cut_short(report_tx: &AnswerSender<OperationReport>, held: HeldBackFiles) {
@@ -3760,20 +3684,13 @@ fn send_moves_cut_short(report_tx: &AnswerSender<OperationReport>, held: HeldBac
     // another test left there, and act on them.
     let jobs_dir = crate::files::job_log::jobs_dir().filter(|_| !cfg!(test));
     let hold_names = |names: Vec<PathBuf>| held.hold_only(&names);
-    let ((moves, deletes, others), renamed, kept) = match jobs_dir.as_ref() {
+    let ((deletes, others), renamed, kept) = match jobs_dir.as_ref() {
         Some(dir) => journal::jobs_cut_short_holding_their_names(dir, hold_names),
         None => Default::default(),
     };
     if !renamed.is_empty() {
         let _ = report_tx.send(OperationReport {
             renames_done: renamed,
-            ..Default::default()
-        });
-    }
-    for (log, went) in moves {
-        let _ = report_tx.send(OperationReport {
-            moved: FilesMoved::FromARecord(went),
-            move_log: Some(log),
             ..Default::default()
         });
     }
@@ -3823,7 +3740,7 @@ fn is_any_held<'a>(held: impl Iterator<Item = &'a Path>, paths: &[PathBuf]) -> b
     (paths.iter()).any(|p| above.contains(p.as_path()) || p.ancestors().any(|a| held.contains(a)))
 }
 
-/// Returns the folder of the log that a Move, a delete, an Undo of a Move or from the trash, a
+/// Returns the folder of the log that a delete, an Undo from the trash, a
 /// Rename Folder and a Move Folder to Trash of `path` keep, which is that of the job logs. The
 /// tests share one state folder, and a test's job would leave its log there when the test does
 /// not take the report, so a test keeps the logs only of the folders it names
@@ -7393,8 +7310,8 @@ mod tests {
     fn start_after_an_undo_from_the_trash(
         case: &crate::support::test_support::Case,
     ) -> crate::support::test_support::Started {
-        let (moves, deletes, others) = super::journal::jobs_cut_short(&case.logs());
-        assert!(moves.is_empty() && deletes.is_empty());
+        let (deletes, others) = super::journal::jobs_cut_short(&case.logs());
+        assert!(deletes.is_empty());
         let mut given_back = Vec::new();
         for (log, done) in others {
             let super::journal::JobDoneBeforeAKill::BackFromTrash(marks) = done else {
@@ -7498,7 +7415,7 @@ mod tests {
             crate::files::file_io::wait_for_queued_writes();
         };
         let start_again = |logs: &std::path::Path| {
-            let ((_, found, _), _, held) = super::journal::jobs_cut_short_holding_their_names(
+            let ((found, _), _, held) = super::journal::jobs_cut_short_holding_their_names(
                 &crate::files::job_log::JobsFolder::in_a_test(logs),
                 |_| {},
             );
@@ -7997,108 +7914,6 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// Glimt killed during a Move leaves the Move's log, and the next start makes the marks
-    /// follow the files that went, and only those. Before, the marks followed only the Move's
-    /// last report, so a kill (a logout's SIGKILL, Ctrl+C) left the stars of every file already
-    /// moved under its old name. The kill here is the log dropped without a report, with one
-    /// file of two gone.
-    #[test]
-    fn the_marks_follow_the_files_a_killed_move_moved() {
-        let dir = contract_folder("killed-move");
-        let (to, logs) = (dir.join("sub"), dir.join("logs"));
-        let (a, b) = (dir.join("a.png"), dir.join("b.png"));
-        let (mut app, ctx) = app_on(&dir);
-        #[cfg(feature = "marks")]
-        app.marks.rate(
-            &crate::support::test_support::unlisted(&[a.clone(), b.clone()]),
-            3,
-        );
-        let marked = if cfg!(feature = "marks") { 3 } else { 0 };
-        let job = super::Job::new("Moving", 2, super::JobWrites::TheFiles, Vec::new());
-        let mut log = super::journal::start_move_log(&logs).unwrap();
-        let picked = crate::files::file_io::PickedFiles::new(vec![a.clone()]);
-        let (_, picked) = picked.wait_for_fingerprints();
-        let moved = super::put_files(
-            std::slice::from_ref(&a),
-            (&picked, &to),
-            (super::Transfer::Move, Some(&mut log)),
-            &job,
-        );
-        assert_eq!(moved, (Vec::new(), vec![(a.clone(), to.join("a.png"))]));
-        // b.png was written down, and the kill came before it went.
-        log.note_in_a_test(&b, &to.join("b.png"));
-        drop(log);
-        // A copy of the log, to find again as a log that outlived its Move.
-        let kept = dir.join("kept");
-        std::fs::create_dir_all(&kept).unwrap();
-        let logs_files = || {
-            let names = std::fs::read_dir(&logs).unwrap().flatten();
-            let names = names.filter(|e| e.path().is_file()).map(|e| e.file_name());
-            names.collect::<Vec<_>>()
-        };
-        for name in logs_files() {
-            std::fs::copy(logs.join(&name), kept.join(&name)).unwrap();
-        }
-        let send_found = |app: &crate::App, expected: &[(PathBuf, PathBuf)]| {
-            let found = super::journal::move_jobs_cut_short(&logs);
-            let count = found.len();
-            for (log, went) in found {
-                assert_eq!(went, expected);
-                // Another window that starts meanwhile leaves the log alone.
-                assert!(super::journal::move_jobs_cut_short(&logs).is_empty());
-                let report = super::OperationReport {
-                    moved: super::FilesMoved::FromARecord(went),
-                    move_log: Some(log),
-                    ..Default::default()
-                };
-                let _ = app.file_operations.report_sender().send(report);
-            }
-            count
-        };
-        let no_log_left = |_: &crate::App| logs_files().is_empty();
-        let went = [(a.clone(), to.join("a.png"))];
-        assert_eq!(send_found(&app, &went), 1);
-        assert!(run_background_until(&mut app, &ctx, no_log_left));
-        assert_eq!(stars(&app, &to.join("a.png")), marked);
-        assert_eq!(stars(&app, &a), 0);
-        assert_eq!(stars(&app, &b), marked);
-        let found_again = || {
-            for entry in std::fs::read_dir(&kept).unwrap().flatten() {
-                if entry.path().is_file() {
-                    std::fs::copy(entry.path(), logs.join(entry.file_name())).unwrap();
-                }
-            }
-        };
-        // Found again, as after a kill just before the log went, the stars stay on a.png.
-        found_again();
-        assert_eq!(send_found(&app, &went), 1);
-        assert!(run_background_until(&mut app, &ctx, no_log_left));
-        assert_eq!(stars(&app, &to.join("a.png")), marked);
-        // A later photo took a.png's new name, and another one rated at its old name went
-        // outside Glimt. The log found again leaves their stars alone. Before, the stars of the
-        // old name went to the later photo.
-        std::fs::remove_file(to.join("a.png")).unwrap();
-        std::fs::write(to.join("a.png"), b"a later photo").unwrap();
-        #[cfg(feature = "marks")]
-        app.marks.rate(
-            &crate::support::test_support::unlisted(&[to.join("a.png")]),
-            0,
-        );
-        #[cfg(feature = "marks")]
-        app.marks.rate(
-            &crate::support::test_support::unlisted(std::slice::from_ref(&a)),
-            5,
-        );
-        found_again();
-        assert_eq!(send_found(&app, &[]), 1);
-        assert!(run_background_until(&mut app, &ctx, no_log_left));
-        assert_eq!(stars(&app, &to.join("a.png")), 0);
-        assert_eq!(stars(&app, &a), if cfg!(feature = "marks") { 5 } else { 0 });
-        let told = crate::files::file_io::take_saves_failed();
-        assert!(told.iter().any(|t| t.contains("a.png")), "{told:?}");
-        std::fs::remove_dir_all(dir).unwrap();
-    }
-
     /// A Rename Folder whose rename a share did and lost the answer of, with the look at the
     /// new name failing too, keeps its log, and the next start makes the marks follow the new
     /// name. Before, the log went with the error, and the marks of the files in the folder
@@ -8124,7 +7939,7 @@ mod tests {
         super::end_the_log_of_a_failed_folder_rename(super::StepFailed::MayHaveBeenDone, Some(log));
         crate::files::file_io::wait_for_queued_writes();
         crate::files::file_io::wait_for_queued_writes();
-        let (_, _, found) = super::journal::jobs_cut_short(&jobs);
+        let (_, found) = super::journal::jobs_cut_short(&jobs);
         assert!(matches!(
             &found[..],
             [(_, super::journal::JobDoneBeforeAKill::FolderRenamed(from, to))]
@@ -8133,87 +7948,22 @@ mod tests {
         std::fs::remove_dir_all(dir).unwrap();
     }
 
-    /// The collection open at the start follows a file that a killed Move moved, also when
-    /// the file has no marks. Before, such a file followed only in the saved collections that
-    /// were not open, and stayed under its old name in the open one.
-    #[test]
-    fn the_open_collection_follows_the_files_a_killed_move_moved() {
-        let dir = contract_folder("killed-move-collection");
-        let (gqv, logs) = (dir.join("col.gqv"), dir.join("logs"));
-        let (a, moved) = (dir.join("a.png"), dir.join("sub/a.png"));
-        let (mut app, ctx) = app_on(&gqv);
-        let mut log = super::journal::start_move_log(&logs).unwrap();
-        log.note_in_a_test(&a, &moved);
-        std::fs::rename(&a, &moved).unwrap();
-        drop(log);
-        for (log, went) in super::journal::move_jobs_cut_short(&logs) {
-            assert_eq!(went, vec![(a.clone(), moved.clone())]);
-            let report = super::OperationReport {
-                moved: super::FilesMoved::FromARecord(went),
-                move_log: Some(log),
-                ..Default::default()
-            };
-            let _ = app.file_operations.report_sender().send(report);
-        }
-        let followed = |_: &crate::App| {
-            std::fs::read_to_string(&gqv).unwrap().contains("sub/a.png")
-                && std::fs::read_dir(&logs)
-                    .unwrap()
-                    .all(|e| e.unwrap().path().is_dir())
-        };
-        assert!(run_background_until(&mut app, &ctx, followed));
-        std::fs::remove_dir_all(dir).unwrap();
-    }
-
-    /// A Move whose log cannot be made tells that as a failed write of its own, so a `--wait`
+    /// A delete whose log cannot be made tells that as a failed write of its own, so a `--wait`
     /// answers that a write failed and a close that waited stays open. Before, the log's
-    /// failure was joined to the Move's ordinary notice, and no write counted as failed.
+    /// failure was joined to the job's ordinary notice, and no write counted as failed.
     #[test]
     fn a_log_not_saved_is_told_as_a_failed_write() {
-        let d = contract_folder("move-log-not-saved");
+        let d = contract_folder("delete-log-not-saved");
         // A file where the folder of the logs goes, so that no log can be made in it.
         std::fs::write(d.join("jobs"), b"").unwrap();
         super::keep_job_logs_in_a_test(&d);
         let (mut app, ctx) = app_on(&d);
-        let picked = crate::files::file_io::PickedFiles::new(vec![d.join("a.png")]);
-        app.transfer(picked, d.join("sub"), super::Transfer::Move);
+        app.delete_targets(&ctx, super::Removal::ForGood, Targets::at(vec![0]), None);
         let told = |app: &crate::App| !app.working() && app.window.failed_writes_told() > 0;
         assert!(run_background_until(&mut app, &ctx, told));
-        assert!(d.join("sub/a.png").exists(), "moved without its log");
+        assert!(!d.join("a.png").exists(), "deleted without its log");
         assert_eq!(app.window.failed_writes_told(), 1);
         std::fs::remove_dir_all(&d).unwrap();
-    }
-
-    /// An Undo of a move whose log cannot be made, and whose file cannot go back as its name
-    /// is taken, tells both as failed writes of their own. Before, the log's failure was the
-    /// second of the errors, and only the first was told.
-    #[test]
-    fn an_undo_of_a_move_tells_its_log_beside_another_error() {
-        let dir =
-            std::env::temp_dir().join(format!("glimt-test-undo-move-log-{}", std::process::id()));
-        std::fs::create_dir_all(dir.join("sub")).unwrap();
-        image::RgbImage::new(2, 2).save(dir.join("a.png")).unwrap();
-        super::keep_job_logs_in_a_test(&dir);
-        let (mut app, ctx) = app_on(&dir);
-        let a = dir.join("a.png");
-        let picked = crate::files::file_io::PickedFiles::new(vec![a.clone()]);
-        app.transfer(picked, dir.join("sub"), super::Transfer::Move);
-        let moved = |app: &crate::App| app.file_operations.undo.is_some() && !app.working();
-        assert!(run_background_until(&mut app, &ctx, moved));
-        crate::files::file_io::wait_for_queued_writes();
-        crate::files::file_io::wait_for_queued_writes();
-        // A file where the folder of the logs goes, so that no log can be made in it.
-        std::fs::remove_dir_all(dir.join("jobs")).unwrap();
-        std::fs::write(dir.join("jobs"), b"").unwrap();
-        std::fs::write(&a, b"another").unwrap();
-        let before = app.window.failed_writes_told();
-        app.undo(&ctx);
-        let done = |app: &crate::App| !app.working() && app.file_operations.undo.is_some();
-        assert!(run_background_until(&mut app, &ctx, done));
-        assert_eq!(app.window.failed_writes_told(), before + 2);
-        let text = app.notice.text().unwrap_or_default().to_owned();
-        assert!(text.contains("jobs"), "{text}");
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// An Undo from the trash whose log cannot be made, and whose file cannot come back, tells
@@ -8520,8 +8270,7 @@ mod tests {
         let job = super::Job::new("Moving", 1, super::JobWrites::TheFiles, Vec::new());
         let share = crate::support::test_support::SimulatedShare::over(&dir);
         share.loses_answers_from(&from.join("a.jpg"), libc::EIO);
-        let (errors, put) =
-            super::put_files(&paths, (&picked, &to), (super::Transfer::Move, None), &job);
+        let (errors, put) = super::put_files(&paths, (&picked, &to), super::Transfer::Move, &job);
         drop(share);
         assert_eq!(put, [(from.join("a.jpg"), to.join("a.jpg"))], "{errors:?}");
         assert!(errors.is_empty(), "{errors:?}");
@@ -8534,7 +8283,7 @@ mod tests {
         let share = crate::support::test_support::SimulatedShare::over(&dir);
         share.loses_answers_from(&to.join("a.jpg"), libc::EIO);
         let (back, left, errors) =
-            super::move_back(vec![(from.join("a.jpg"), to.join("a.jpg"), now)], None);
+            super::move_back(vec![(from.join("a.jpg"), to.join("a.jpg"), now)]);
         drop(share);
         assert!(
             back.len() == 1 && left.is_empty() && errors.is_empty(),
@@ -8778,6 +8527,10 @@ mod tests {
             (
                 "save_orientation",
                 "the image is written whole or not at all, at the name it had",
+            ),
+            (
+                "transfer_into_real_folder",
+                "a Move or Copy cut short loses only Glimt's own data, best effort (ADR 0011)",
             ),
         ];
         let reaching = crate::support::source_rules::functions_reaching("JobLog", "start");
@@ -9404,7 +9157,7 @@ mod tests {
         std::fs::write(&moved, "x").unwrap();
         let pair = super::with_fingerprint(&(a.clone(), moved)).unwrap();
         crate::files::file_io::FOLDERS_SYNCED.take();
-        let (back, left, errors) = super::move_back(vec![pair], None);
+        let (back, left, errors) = super::move_back(vec![pair]);
         assert_eq!((back.len(), left.len(), errors.len()), (1, 0, 0));
         assert!(a.exists());
         assert!(crate::files::file_io::FOLDERS_SYNCED.take().contains(&dir));
@@ -11203,7 +10956,7 @@ mod tests {
             == 1));
         // A start freed every name once its search had found no log.
         assert!(app.are_free_to_change(std::slice::from_ref(&photo)));
-        // The start's thread holds the names of a Move log it read, from a share to here, while
+        // The start's thread holds the names of a job log it read, from a share to here, while
         // it looks at them (`send_moves_cut_short`).
         let paths = app.file_operations.held_at_start.looked_at.clone();
         let looked_at = super::HeldBackFiles { paths };
@@ -12116,8 +11869,8 @@ mod tests {
     ) -> crate::support::test_support::Started {
         use super::journal::JobDoneBeforeAKill;
         super::test_mount(&case.dir, Some(kind));
-        let (moves, deletes, others) = super::journal::jobs_cut_short(&case.logs());
-        assert!(moves.is_empty() && deletes.is_empty());
+        let (deletes, others) = super::journal::jobs_cut_short(&case.logs());
+        assert!(deletes.is_empty());
         let mut started = crate::support::test_support::Started::default();
         let below = |folder: &std::path::Path| -> Vec<PathBuf> {
             (case.files.iter())

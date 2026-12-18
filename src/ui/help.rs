@@ -310,9 +310,11 @@ pub(crate) const MANUAL: &[(&str, &str)] = &[
          files by hand. Nothing is renamed or deleted then. A new name that starts with a dot, \
          of a file or a folder, is refused unless View → Show Hidden Files is on, as the list \
          would hide it.\n\n\
-         When Glimt was stopped in the middle of a Move, a delete or another job on files (a \
-         crash, kill -9, a power cut), the next start puts it right: the marks and stars follow \
-         the files moved and are forgotten for those deleted, and those files wait until it has. \
+         When Glimt was stopped in the middle of a delete or another job on files (a crash, \
+         kill -9, a power cut), the next start puts it right: the marks and stars are forgotten \
+         for the files deleted, and those files wait until it has. After a Move cut short, the \
+         photos and sidecars are where the Move left them, but marks and stars may stay at the \
+         old names. \
          When it cannot finish one yet, because it cannot be sure what became of a file (on a \
          card or stick that is not there or may not be the one the job worked on, or on a share \
          that does not answer), it keeps the job for a later start and says so. Until then it \

@@ -5800,8 +5800,9 @@ expect "all six turned, none refused (orientations before: $before, after: $afte
     "$turned $refused" "6 0"
 rm -rf $d
 
-section "Glimt killed (kill -9) during a Move and a Rename Many: every photo under a name, the stars follow"
-# EDGES-3: a Move tells the marks where the files went only in its last report.
+section "Glimt killed (kill -9) during a Move and a Rename Many: every photo and sidecar under a name, the renamed stars follow"
+# A Move keeps no log (#342): after a kill its photos and sidecars are under a name in either
+# folder, and its stars are best effort (docs/adr/0011). Rename Many puts its stars right.
 faults=yes
 for v in new old; do
     as_version $v
@@ -5834,36 +5835,29 @@ for v in new old; do
     rm -f /tmp/lossy-slow
     moved=$(ls $to | grep -c 'jpg$')
     start $to; until_at_rest; quit  # a new start, which may put things right
-    got=$(python3 - $d $to $MARKS <<'PY'
+    got=$(python3 - $d $to <<'PY'
 import os, sys
-d, to, marks = sys.argv[1:]
-stars = {}
-for line in open(marks):
-    fields = line.rstrip("\n").split("\t")
-    if len(fields) == 3:
-        stars[fields[2]] = fields[1]
-named = beside = starred = 0
+d, to = sys.argv[1:]
+named = sidecars = 0
 for i in range(1, 201):
     name = "%03d.jpg" % i
-    places = [p for p in (d, to) if os.path.isfile(f"{p}/{name}")]
-    named += bool(places)
-    beside += any(os.path.isfile(f"{p}/{name}.xmp") for p in places)
-    starred += any(stars.get(f"{p}/{name}") == "3" for p in places)
-print(named, beside, starred)
+    named += any(os.path.isfile(f"{p}/{name}") for p in (d, to))
+    sidecars += any(os.path.isfile(f"{p}/{name}.xmp") for p in (d, to))
+print(named, sidecars)
 PY
 )
     hidden=$(ls -A $to | grep -c '^\.')
     logs_left=$(ls $XDG_STATE_HOME/glimt/jobs $XDG_STATE_HOME/glimt/moves 2>/dev/null | grep -cv -e '^$' -e ':$' -e '^files$')
     rm -rf $d $to
     if [ $v = new ]; then
-        expect "killed during a Move: every photo under a name, its sidecar beside it, its stars on it" \
-            "$got" "200 200 200"
+        expect "killed during a Move: every photo and every sidecar under a name in either folder" \
+            "$got" "200 200"
         expect "killed during a Move: the next start leaves no log behind" "$logs_left" 0
         # A Move that never started, or that ended before the kill, passes the line above too.
         expect "killed in the middle of the Move" \
             "$([ $moved -gt 0 ] && [ $moved -lt 200 ] && echo yes)" yes
         note "new: $moved moved when killed, $hidden hidden parts left"
-    else note "old: named, sidecar beside, starred: $got ($moved moved when killed, $hidden hidden left)"; fi
+    else note "old: named, sidecars: $got ($moved moved when killed, $hidden hidden left)"; fi
     # Rename Many of 10,000 photos, sorted descending to 00001…: each takes the name of another,
     # so all go through hidden names. Each photo ends with its own number, and has i % 5 + 1
     # stars. Killed once 50 are under hidden names.
@@ -5933,11 +5927,11 @@ PY
     else note "old: named, renamed, hidden, starred, plans: $got $plans ($cut hidden when killed)"; fi
 done
 
-section "Glimt killed (kill -9) during the Undo of a Move: every photo under a name, the stars follow it back"
-# #235: the Undo of a Move keeps a log as the Move does (since 0.90, in jobs/ since 0.93), so a
-# kill while the files go back leaves no stars at the names they left. The killed Undo from the
+section "Glimt killed (kill -9) during the Undo of a Move: every photo and sidecar under a name"
+# The Undo of a Move keeps no log (#342): after a kill its photos and sidecars are under a name
+# in either folder, and its stars are best effort (docs/adr/0011). The killed Undo from the
 # trash, Rename Folder and Move Folder to Trash are in the section of the stick taken out. The
-# last release keeps this log too, so it is run for comparison only: only NEW must pass.
+# last release is run for comparison only: only NEW must pass.
 # #315: the Undo reads the photos back from the FUSE share at /mnt/lossy while /tmp/lossy-slow
 # names their folder, where each read of 128 KiB takes 0.3 s, so a photo of 1 MB takes about
 # 2.5 s to come back and the kill lands in the middle of the Undo on any machine. Before, the
@@ -5982,33 +5976,23 @@ for v in new old; do
     back=$(ls $d | grep -c 'jpg$')
     slow_reads=$(grep -c "^READ /undo-killed-to-$v/" /tmp/lossyfs.log)
     rm -f /tmp/lossy-slow
-    logged=$(find $XDG_STATE_HOME/glimt/jobs -maxdepth 1 -type f 2>/dev/null | wc -l | tr -d ' ')
-    start $d; until_at_rest; quit   # a new start, which puts the Undo right
-    got=$(python3 - $d $to $MARKS <<'PY'
+    start $d; until_at_rest; quit   # a new start
+    got=$(python3 - $d $to <<'PY'
 import os, sys
-d, to, marks = sys.argv[1:]
-stars = {}
-for line in open(marks):
-    fields = line.rstrip("\n").split("\t")
-    if len(fields) == 3:
-        stars[fields[2]] = fields[1]
-named = beside = starred = 0
+d, to = sys.argv[1:]
+named = sidecars = 0
 for i in range(1, 101):
     name = "%03d.jpg" % i
-    places = [p for p in (d, to) if os.path.isfile(f"{p}/{name}")]
-    named += bool(places)
-    beside += any(os.path.isfile(f"{p}/{name}.xmp") for p in places)
-    starred += any(stars.get(f"{p}/{name}") == "3" for p in places)
-left = sum(1 for p in stars if not os.path.isfile(p))
-print(named, beside, starred, left)
+    named += any(os.path.isfile(f"{p}/{name}") for p in (d, to))
+    sidecars += any(os.path.isfile(f"{p}/{name}.xmp") for p in (d, to))
+print(named, sidecars)
 PY
 )
     logs_left=$(find $XDG_STATE_HOME/glimt/jobs -maxdepth 1 -type f 2>/dev/null | wc -l | tr -d ' ')
     rm -rf $d $to
     if [ $v = new ]; then
-        expect "killed during the Undo of a Move: its log there at the kill" "$logged" 1
-        expect "killed during the Undo of a Move: every photo under a name, its sidecar beside it, its stars on it, none at a name left" \
-            "$got" "100 100 100 0"
+        expect "killed during the Undo of a Move: every photo and every sidecar under a name in either folder" \
+            "$got" "100 100"
         expect "killed during the Undo of a Move: the next start leaves no log behind" "$logs_left" 0
         # An Undo that never started, or that ended before the kill, passes the lines above too.
         expect "killed in the middle of the Undo" \
@@ -6017,7 +6001,7 @@ PY
         expect "killed during the Undo of a Move: the share slowed its reads" \
             "$([ "$slow_reads" -gt 0 ] && echo yes)" yes
         note "new: $back back when killed, $slow_reads slow reads"
-    else note "old: named, sidecar beside, starred, left: $got, logs $logged $logs_left ($back back when killed)"; fi
+    else note "old: named, sidecars: $got, logs $logs_left ($back back when killed)"; fi
 done
 
 section "Glimt killed (kill -9) during an Undo from the trash: every photo at one name with its sidecar beside it, the stars on the photos back"
@@ -6287,16 +6271,12 @@ PY
     done
 done
 
-section "the last release killed (kill -9) during a Move: a start of this one puts its Move log right once"
-# The job log of 0.93 took the place of the logs in moves/ and deletes/. A start puts every
-# unlocked old log right once with the old rules and removes it (docs/design/log-format.md,
-# decision 3), so the stars follow the files that the old release moved before the kill. Run as
-# "new" with the home of the new release, and as "old" with the old release's binary for both
-# runs, to compare. An old delete log is left to the unit test
-# an_old_delete_log_is_put_right_once_and_written_anew_in_jobs: a kill of 0.92 mid-delete here
-# would need the held sidecar lock of the delete section above, for no check the unit test lacks.
-# A last release of 0.93 or later leaves its log in jobs/ instead, which a start of this one puts
-# right the same way, so the log is counted in either folder. No log in moves/ is made here then.
+section "the last release killed (kill -9) during a Move: a start of this one removes its Move log"
+# This release keeps no Move log (#342). A start removes the one that the last release left at
+# a kill, unread and untold (job_log::DROPPED_JOB_KINDS), and every photo stays under a name in
+# either folder; its stars are best effort (docs/adr/0011). Run as "new" with the home of the
+# new release, and as "old" with the old release's binary for both runs, to compare. The log is
+# counted in jobs/, or in moves/ for a last release of 0.92 or older.
 faults=yes
 for v in new old; do
     as_version new
@@ -6332,27 +6312,18 @@ for v in new old; do
     }
     old_logs=$(move_logs)
     BIN=$second start $to; BIN=$second until_at_rest; BIN=$second quit
-    got=$(python3 - $d $to $MARKS <<'PY'
+    got=$(python3 - $d $to <<'PY'
 import os, sys
-d, to, marks = sys.argv[1:]
-stars = {}
-for line in open(marks):
-    fields = line.rstrip("\n").split("\t")
-    if len(fields) == 3:
-        stars[fields[2]] = fields[1]
-starred = 0
-for i in range(1, 201):
-    name = "%03d.jpg" % i
-    starred += any(stars.get(f"{p}/{name}") == "3" for p in (d, to) if os.path.isfile(f"{p}/{name}"))
-print(starred)
+d, to = sys.argv[1:]
+print(sum(any(os.path.isfile(f"{p}/{i:03d}.jpg") for p in (d, to)) for i in range(1, 201)))
 PY
 )
     left=$(move_logs)
     rm -rf $d $to
     if [ $v = new ]; then
         expect "the last release killed during a Move left its log" "$([ $old_logs -gt 0 ] && echo yes)" yes
-        expect "a start of this release: every photo with its stars, the old log removed" "$got $left" "200 0"
-    else note "old: starred, logs left: $got $left"; fi
+        expect "a start of this release: every photo under a name, the old log removed" "$got $left" "200 0"
+    else note "old: named, logs left: $got $left"; fi
 done
 
 section "the last release killed (kill -9) during a Rename Many: a start of this one puts its plan right once"
@@ -6439,8 +6410,8 @@ PY
 done
 
 section "Glimt killed (kill -9) mid-job on a stick that is then taken out: each job log and the marks wait for it, and are put right once it is back"
-# The jobs that a start puts right after a kill (a Move, a Move to Trash, a Delete, an Undo from
-# the trash, Rename Folder, Move Folder to Trash and Rename Many), each on the stick at
+# The jobs that a start puts right after a kill (a Move to Trash, a Delete, an Undo from the
+# trash, Rename Folder, Move Folder to Trash and Rename Many), each on the stick at
 # /mnt/stick. After the kill the stick is taken out, and its mount point stays as an empty
 # folder, as an fstab mount of a share or stick does. A start then cannot tell whether the files
 # went, so it keeps the log and every mark. Before 0.93 a start took the empty mount point for
@@ -6467,17 +6438,6 @@ open('/tmp/lock-held', 'w').close()
 time.sleep(120)" "$1" &
     locker=$!
     until_file /tmp/lock-held
-}
-# kill_at DIR COUNT: kills Glimt once DIR holds COUNT photos, at once, as a copy to the stick
-# is fast.
-kill_at() {
-    python3 -c "
-import os, signal, sys, time
-d, count, pid = sys.argv[1], int(sys.argv[2]), int(sys.argv[3])
-end = time.time() + 60
-while time.time() < end and sum(n.endswith('.jpg') for n in os.listdir(d)) < count:
-    pass
-os.kill(pid, signal.SIGKILL)" $1 $2 $GPID
 }
 # kill_and_take_out JOB COUNT: kills Glimt and the stand-in gio, takes the stick out, starts and
 # quits Glimt elsewhere, checks that the log and the COUNT marks with stars are kept (unless
@@ -6554,31 +6514,6 @@ else
     locker=
     mkdir -p /tmp/stick-elsewhere $XDG_STATE_HOME/glimt $XDG_DATA_HOME/glimt/collections
     saved=$XDG_DATA_HOME/glimt/collections/stick.gqv
-    # A Move of 100 photos of 10 MB to the stick, killed after the tenth. Each is copied, so the
-    # stick holds new names that a start without it cannot look at.
-    d=/tmp/stick-move to=/mnt/stick/to
-    rm -rf $d $to $XDG_STATE_HOME/glimt/jobs; mkdir -p $d $to
-    head -c 10000000 /dev/urandom >$d/001.jpg
-    for i in $(seq -w 2 100); do ln $d/001.jpg $d/$i.jpg; done
-    ls $d >/tmp/stick-names
-    marks_for $d; collection_of $d $saved
-    config
-    start $d
-    key ctrl+a
-    answer $to
-    # Watched from before the key, as the whole Move takes less than the key's pause.
-    kill_at $to 10 &
-    watcher=$!
-    key ctrl+m
-    wait $watcher
-    moved=$(ls $to | grep -c 'jpg$')
-    kill_and_take_out Move 100
-    start /tmp/stick-elsewhere; until_at_rest; quit
-    expect "Move killed with $moved of 100 moved, the stick back: each photo with its stars and its collection entry, the log gone" \
-        "$(python3 /tmp/stick-check.py $MARKS $saved $d $to) $(job_logs)" \
-        "100 100 100 0 0 0"
-    expect "killed in the middle of the Move" "$([ $moved -gt 0 ] && [ $moved -lt 100 ] && echo yes)" yes
-    rm -rf $d $to $saved
     # A Move to Trash and a Delete of 1,000 photos with sidecars on the stick, from the
     # collection shown. The Move to Trash is killed once 30 photos went, while the stand-in gio
     # runs. The Delete is killed while it waits at a sidecar lock held from outside.

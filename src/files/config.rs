@@ -2299,9 +2299,10 @@ mod tests {
         let held = crate::files::file_io::open_and_lock(&lock).unwrap();
         lines.push(format!("lock_kind lock file {}", kind(&lock)));
         drop(held);
-        // A plan of Rename Many, a move's log and a delete's log are each a job log, which
+        // A plan of Rename Many and a delete's log are each a job log, which
         // `JobLog::start` makes and locks.
-        let log = crate::files::job_log::JobLog::start_new(&dir.join("jobs"), "move", &[]).unwrap();
+        let log =
+            crate::files::job_log::JobLog::start_new(&dir.join("jobs"), "delete", &[]).unwrap();
         let path = std::fs::read_dir(dir.join("jobs")).unwrap().flatten();
         let path = path.map(|e| e.path()).find(|p| p.is_file()).unwrap();
         lines.push(format!("lock_kind job log {}", kind(&path)));

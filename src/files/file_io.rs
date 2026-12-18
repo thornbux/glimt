@@ -1589,8 +1589,7 @@ pub(crate) enum StandsAlone {
     /// A step of Rename Many, or one repaired at a start or by the window's undo of it
     /// (`repair_step`, `unplanned_sidecar_follows`), or a sidecar that followed its file
     /// (`xmp::follow`), whose caller syncs the folders of all its steps after them:
-    /// `journal::sync_folders` for a plan, `put_photos` for a Move and its Undo, and the start's
-    /// repair of a Move cut short before its log can go (`sidecars_follow_the_files_that_went`).
+    /// `journal::sync_folders` for a plan, `put_photos` for a Move and its Undo.
     SyncedByItsCaller,
     /// A step whose file was under both names, finished by taking the old one away
     /// (`Renamed::by_removing_second_name`), so the file stays at the name it had.
@@ -4887,22 +4886,6 @@ pub(crate) fn same_fingerprint(a: FileFingerprint, b: FileFingerprint) -> bool {
         }
 }
 
-/// Returns whether the modification times `a` and `b`, in seconds and nanoseconds, are the same
-/// time as any file system keeps it. A time set on a file is cut to the resolution its file
-/// system keeps: 2 seconds on FAT, 10 ms on exFAT, 100 ns on NTFS and SMB, and whole seconds on
-/// some FUSE file systems. So the time a Move to another disk gave the copy can be up to 2
-/// seconds before the time the file had, and a time within that of the other counts as the
-/// same. Glimt tells a file by this rule only where the fingerprint was taken before such a
-/// Move, in a Move's log (`job_decisions::moves_that_went`). Everywhere else, a Rename Many's
-/// plan among them, the file was only renamed or not moved at all, so its time is compared to
-/// the nanosecond, as another file written there in the same 2 seconds would else pass.
-pub(crate) fn same_time_as_kept(a: (i64, i64), b: (i64, i64)) -> bool {
-    let nanoseconds = |(seconds, nanoseconds): (i64, i64)| {
-        i128::from(seconds) * 1_000_000_000 + i128::from(nanoseconds)
-    };
-    (nanoseconds(a) - nanoseconds(b)).abs() < 2_000_000_000
-}
-
 /// Refuses to replace the file at `path` when this user may not write it: a photo made
 /// read-only (0444), or another user's file. A replace renames a new file over the old one,
 /// which needs only the folder's write bit, so without this check a read-only file would be
@@ -6298,28 +6281,6 @@ mod tests {
             listed.settled_on(fat()).is_none(),
             "settled on another file's row"
         );
-    }
-
-    /// A time cut to what FAT (2 s), exFAT (10 ms), NTFS (100 ns) or a FUSE mount (1 s) keeps
-    /// is the same time as kept, either way round, and a time 2 seconds or more off is not.
-    #[test]
-    fn a_time_is_the_same_as_any_file_system_keeps_it() {
-        let set = (1_700_000_001, 999_999_999);
-        for kept in [
-            (1_700_000_000, 0),
-            (1_700_000_001, 990_000_000),
-            (1_700_000_001, 0),
-        ] {
-            assert!(super::same_time_as_kept(set, kept) && super::same_time_as_kept(kept, set));
-        }
-        assert!(!super::same_time_as_kept(
-            (1_700_000_002, 0),
-            (1_700_000_000, 0)
-        ));
-        assert!(!super::same_time_as_kept(
-            (1_700_000_000, 0),
-            (1_699_999_997, 999_999_999)
-        ));
     }
 
     /// A folder picked before a wait on a file system that may give its inode to another folder

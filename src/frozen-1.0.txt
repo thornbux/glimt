@@ -482,7 +482,6 @@ lock_kind job log flock
 job_record header glimt-job
 job_record version 1
 job_record job rename
-job_record job move
 job_record job delete
 job_record job trash
 job_record job undo-trash
