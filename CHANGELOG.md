@@ -7,6 +7,11 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- Buttons and drop-down lists inside windows and dialogs have a background, so that they no
+  longer read as text beside the labels; the menu bar, toolbar and status line keep flat buttons.
+  Buttons that remove files (Move to Trash, Delete, Move N checked to trash) are red.
+- Find Duplicates shows a Move to Trash or another file job while it runs, with a bar and Stop,
+  and its buttons are off until the job ends. Before, only the status line told it.
 - After a sudden end of Glimt in the middle of a Move or its Undo (a power cut, a crash), or a
   share that stopped answering in the middle of one of its steps, the next start no longer moves
   stars, marks and collection entries to the files' new names, and no longer brings a sidecar
