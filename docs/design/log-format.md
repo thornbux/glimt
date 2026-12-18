@@ -132,7 +132,7 @@ The record kinds:
 | `marks` | number, bits, stars | before the marks file forgets them | #235 |
 | `aside` | number, sidecar, hidden name | synced before the sidecar is renamed | now `aside/` |
 | `kept` | number | when a step must wait for a later start | now `kept/` |
-| `from-log` (`old-log` until 0.106, still read) | the path of the log it was written from | when a log is written anew | section 5 |
+| `from-log` (`old-log` until 0.106, read until 0.123) | the path of the log it was written from | when a log is written anew | section 5 |
 | `found` | number | when a start first finds a delete for good's step without `done` gone | decision 5 |
 | `written` | number, fingerprint | when Glimt writes a step's file anew in its place after the step was written down | Rename Many's `note_written_anew` |
 | `followed` | number of the last step of a swap's first half | synced, once the collections' entries are at the hidden names of a Rename Many that swaps or shifts names, before they go on to the new names | 0.115, a plan kept until the window has followed it |
@@ -376,8 +376,12 @@ folder that is not empty (section 11).
 
 ## 11. What 0.95 does with the old folders
 
+Since 0.124 Glimt no longer looks at the old folders at all: it neither removes nor tells them,
+and a backup still leaves them out. A `from-log` record that names a log in one of them removes
+nothing. What 0.95 to 0.123 did:
+
 0.95 reads no log in `renames/`, `moves/` or `deletes/` and acts on none
-(`job_log::clear_old_log_folders`, from the start's thread of the job logs):
+(from the start's thread of the job logs):
 
 - A folder that holds nothing, or only the folders of lists (`files/`, `collections/`,
   `aside/`, `kept/`) with nothing in them but the lists' lock file `.lock`, is removed, through

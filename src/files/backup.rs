@@ -8,6 +8,11 @@ use crate::support::format::{count, escaped_name, local_time};
 use crate::support::lang::tr;
 use std::path::{Path, PathBuf};
 
+/// The folders, in Glimt's state folder, that Glimt 0.92 and older kept their logs in: Rename
+/// Many's plans, the Moves' logs and the deletes' logs. Glimt 0.93 and 0.94 put every log there
+/// right once, and this Glimt no longer reads or removes them, but a backup still leaves them out.
+const OLD_LOG_FOLDERS: [&str; 3] = ["renames", "moves", "deletes"];
+
 /// Glimt's own folders, to back up, with their names in a backup: its settings, keyword tree,
 /// sort folders and themes (config), the window state, Open Recent and Copy for Sharing's
 /// choice (state), and marks and stars, collections, tools and added formats (data).
@@ -170,11 +175,11 @@ pub(crate) fn back_up_to(
 /// Copies one of Glimt's own folders, named `name` in a backup, to `to`, and returns how many
 /// files were copied. The state folder's job logs are left out: restored later, a Rename Many's
 /// plan would rename files again, and another job's log would be put right at a start once more.
-/// Since 0.93 they are in jobs/, before it in the old folders of `job_log::OLD_LOG_FOLDERS`.
-/// None of these folders is looked at, so a log that a finishing job removes while the backup
-/// lists it cannot make the backup fail, and the count holds only the files in the backup.
+/// Since 0.93 they are in jobs/, before it in the old folders of `OLD_LOG_FOLDERS`. None of
+/// these folders is looked at, so a log that a finishing job removes while the backup lists it
+/// cannot make the backup fail, and the count holds only the files in the backup.
 fn copy_own(name: &str, from: &Path, to: &Path) -> std::io::Result<usize> {
-    let old = crate::files::job_log::OLD_LOG_FOLDERS;
+    let old = OLD_LOG_FOLDERS;
     let leave_out: Vec<&str> = match name {
         "state" => old.into_iter().chain(["jobs"]).collect(),
         _ => Vec::new(),

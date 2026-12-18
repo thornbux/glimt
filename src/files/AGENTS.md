@@ -161,8 +161,8 @@ says.
     of what it renames (`journal::StepProof`): a photo the `Checked` of its look right before its
     first step, a sidecar the `xmp::FoundSidecar` of the plan, and a swap's second half the
     hidden name its own step gave the file; a start puts right only the steps of a plan it read
-    under its lock (`journal::CutShort`). A job log, a plan
-    of Rename Many or a folder of the old logs found without one goes only through
+    under its lock (`journal::CutShort`). A job log or a plan
+    of Rename Many goes only through
     `file_io::remove_job_log`, which takes its path as a `job_log::JobLogPath`, which only
     job_log makes (`JobLog::start`, and the start's readers of the `job_log::JobsFolder` that
     `jobs_dir` gives), so that no file of the user's goes as a log, and a `job_log::Sure` that

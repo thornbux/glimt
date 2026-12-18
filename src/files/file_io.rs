@@ -3827,8 +3827,8 @@ pub fn remove_own_or_tell(path: &crate::files::config::OwnPath) -> bool {
     told_unless_removed(path, remove_own(path))
 }
 
-/// Removes the job log or plan at `log`, or a folder of the logs of Glimt 0.92 and older that
-/// holds none (`job_log::clear_old_log_folders`), the one way any of them is removed. It takes
+/// Removes the job log or plan at `log`, or a hidden folder that a kill left in the folder of the
+/// logs (`job_log::logs_left_by_a_kill`), the one way any of them is removed. It takes
 /// the path as a `job_log::JobLogPath`, which only job_log makes, so that no file of the user's
 /// goes as a log, and the proof `job_log::Sure`, which only a sure answer makes, so that no log
 /// goes after a look or a write that could not tell. No other removal takes a log: `remove_own`

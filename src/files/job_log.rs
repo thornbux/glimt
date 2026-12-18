@@ -32,14 +32,10 @@ pub(crate) const JOB_KINDS: [&str; 3] = ["rename", "delete", "rename-folder"];
 pub(crate) const DROPPED_JOB_KINDS: [&str; 5] =
     ["move", "undo-move", "trash", "undo-trash", "trash-folder"];
 
-/// The word that Glimt 0.106 and older wrote for `Record::FromLog`'s record. A log that a kill
-/// left under 0.106 is read with it once, and every log written since says "from-log".
-const OLD_FROM_LOG: &[u8] = b"old-log";
-
 /// The kinds of record after the header, as `Record::kind` names them. They are pinned in
 /// src/frozen-1.0.txt. "from-log" names the job log that this one was written from
-/// (`Record::FromLog`). Glimt 0.106 and older wrote it "old-log", which is read too
-/// (`OLD_FROM_LOG`).
+/// (`Record::FromLog`). Glimt 0.106 and older wrote it "old-log", which is no longer
+/// read.
 #[cfg(test)]
 pub(crate) const RECORD_KINDS: [&str; 18] = [
     "folder",
@@ -64,21 +60,6 @@ pub(crate) const RECORD_KINDS: [&str; 18] = [
 
 /// The name of the folder of the logs in Glimt's state folder, pinned in src/frozen-1.0.txt.
 const JOBS_FOLDER: &str = "jobs";
-
-/// The folders, in Glimt's state folder, that Glimt 0.92 and older kept their logs in: Rename
-/// Many's plans, the Moves' logs and the deletes' logs. Glimt 0.93 and 0.94 put every log there
-/// right once and wrote the job logs in `jobs/` instead. This Glimt no longer reads them
-/// (`clear_old_log_folders`).
-pub(crate) const OLD_LOG_FOLDERS: [&str; 3] = ["renames", "moves", "deletes"];
-
-/// The folders that Glimt 0.92 and older kept beside their logs, in a folder of `OLD_LOG_FOLDERS`,
-/// with the lists of each log's files, the collection shown, the sidecars put aside and the
-/// photos kept.
-const OLD_LISTS_FOLDERS: [&str; 4] = ["files", "collections", "aside", "kept"];
-
-/// The lock file that every window took to change a list in a folder of `OLD_LISTS_FOLDERS`.
-/// It is left even when no list is, so it says nothing of a log.
-const OLD_LISTS_LOCK: &str = ".lock";
 
 /// The most bytes a field may have. A path has at most 4,096 on Linux, so a longer field is
 /// damage, and the read stops there rather than fill the memory.
@@ -314,7 +295,7 @@ impl Record {
                 hidden: absolute(hidden)?,
             },
             (b"kept", [n]) => Record::Kept(number(n)?),
-            (b"from-log" | OLD_FROM_LOG, [p]) => Record::FromLog(absolute(p)?),
+            (b"from-log", [p]) => Record::FromLog(absolute(p)?),
             (b"found", [n]) => Record::Found(number(n)?),
             (b"written", [n, known]) => Record::Written {
                 number: number(n)?,
@@ -1033,126 +1014,6 @@ fn number<T: std::str::FromStr>(field: &[u8]) -> Option<T> {
     std::str::from_utf8(field).ok()?.parse().ok()
 }
 
-/// Removes the log of Glimt 0.92 or older at `path`, which a job log in `jobs` names in its
-/// `from-log` record, with the lists that it kept beside it, when it may go
-/// (`old_log_written_anew`). A path that it may not take for such a log is left alone.
-pub(crate) fn remove_old_log_written_anew(jobs: &JobsFolder, path: &Path) {
-    let old = old_log_written_anew(jobs, path);
-    if let (Some(sure), Ok(old)) = (Sure::of(&old), &old) {
-        remove_old_log_with_its_lists(old, sure);
-    }
-}
-
-/// Returns `path`, which a job log in `jobs` names in its `from-log` record, as a log of Glimt
-/// 0.92 or older that may go: a file, or no name, directly in a folder of
-/// `OLD_LOG_FOLDERS` beside `jobs`. Returns `CannotTell` for any other path, for a link, and when
-/// the name cannot be looked at. The record is written after the whole log, so it is read only
-/// from a log written anew whole.
-fn old_log_written_anew(jobs: &JobsFolder, path: &Path) -> AtStart<JobLogPath> {
-    let state = jobs.parent().ok_or(CannotTell)?;
-    let (Some(_), Some(folder)) = (path.file_name(), path.parent()) else {
-        return Err(CannotTell);
-    };
-    if !OLD_LOG_FOLDERS
-        .iter()
-        .any(|name| state.join(name) == folder)
-    {
-        return Err(CannotTell);
-    }
-    if !matches!(crate::files::file_io::is_link(folder), Ok(false)) {
-        return Err(CannotTell);
-    }
-    is_file_or_gone(path).map(|()| JobLogPath(path.to_path_buf()))
-}
-
-/// Returns `Ok` when `path`, not followed through a link, is a file or surely not there.
-fn is_file_or_gone(path: &Path) -> AtStart<()> {
-    match crate::files::file_io::look_at(path) {
-        Look::There(meta, _) if meta.file_type().is_file() => Ok(()),
-        Look::Gone(_) => Ok(()),
-        Look::There(..) | Look::CannotTell(..) => Err(CannotTell),
-    }
-}
-
-/// Removes the log of Glimt 0.92 or older at `path` and the lists that it kept beside it, in
-/// the folders of `OLD_LISTS_FOLDERS` of its own folder, by the log's name.
-fn remove_old_log_with_its_lists(path: &JobLogPath, sure: Sure) {
-    let (Some(name), Some(folder)) = (path.file_name(), path.parent()) else {
-        return;
-    };
-    remove_job_log(path, sure);
-    for lists in OLD_LISTS_FOLDERS {
-        // A link where a folder of lists was is not followed, and a folder is no list: either
-        // stays, and `clear_old_log_folders` tells it.
-        let list = folder.join(lists).join(name);
-        let is_list = matches!(
-            crate::files::file_io::is_link(&folder.join(lists)),
-            Ok(false)
-        );
-        if let (true, Some(sure)) = (is_list, Sure::of(&is_file_or_gone(&list))) {
-            remove_job_log(&JobLogPath(list), sure);
-        }
-    }
-}
-
-/// Removes each folder of the logs of Glimt 0.92 and older (`OLD_LOG_FOLDERS`) in Glimt's state
-/// folder, beside the folder of the job logs `jobs`, that holds no log: one that is empty, or
-/// that holds only empty folders of lists and their lock file. This Glimt no longer reads those
-/// logs, so a folder that still holds anything else is left as it is, and the user is told once
-/// at this start which Glimt puts it right. A folder that cannot be looked at is left too, for a
-/// later start.
-pub(crate) fn clear_old_log_folders(jobs: &JobsFolder) {
-    let Some(state) = jobs.parent() else {
-        return;
-    };
-    for name in OLD_LOG_FOLDERS {
-        let folder = JobLogPath(state.join(name));
-        if crate::files::file_io::is_surely_gone(&folder) {
-            continue;
-        }
-        let holds = holds_an_old_log(&folder);
-        match (Sure::of(&holds), holds) {
-            (Some(sure), Ok(false)) => {
-                remove_job_log(&folder, sure);
-            }
-            (_, Ok(true)) => crate::files::file_io::save_failed(crate::tf!(
-                "{folder} holds logs that Glimt 0.92 or older left when it was stopped during a Rename Many, a Move or a delete. This Glimt no longer reads them: start Glimt 0.94 once to put them right. Until then they are kept.",
-                folder = escaped_name(&*folder)
-            )),
-            _ => {}
-        }
-    }
-}
-
-/// Returns whether the folder of old logs `folder` holds anything but folders of lists
-/// (`OLD_LISTS_FOLDERS`) with nothing in them but their lock file: a log, or a list that a log
-/// left. Returns `CannotTell` when the folder, or one of its folders of lists, cannot be read.
-/// No entry is followed through a link, as a link is neither a folder of lists nor a lock file.
-fn holds_an_old_log(folder: &Path) -> AtStart<bool> {
-    let entries = |dir: &Path| -> AtStart<Vec<std::fs::DirEntry>> {
-        let read = std::fs::read_dir(dir).map_err(|_| CannotTell)?;
-        read.collect::<std::io::Result<_>>().map_err(|_| CannotTell)
-    };
-    let kind_of = |entry: &std::fs::DirEntry| match crate::files::file_io::entry_kind(entry) {
-        Look::There(kind, _) => Ok(kind),
-        Look::Gone(_) | Look::CannotTell(..) => Err(CannotTell),
-    };
-    for entry in entries(folder)? {
-        let kind = kind_of(&entry)?;
-        let name = entry.file_name();
-        if !kind.is_dir() || !OLD_LISTS_FOLDERS.iter().any(|lists| name == *lists) {
-            return Ok(true);
-        }
-        for list in entries(&entry.path())? {
-            let kind = kind_of(&list)?;
-            if !kind.is_file() || list.file_name() != OLD_LISTS_LOCK {
-                return Ok(true);
-            }
-        }
-    }
-    Ok(false)
-}
-
 #[cfg(test)]
 mod tests {
     use super::{LogRead, Record};
@@ -1335,22 +1196,6 @@ mod tests {
             expected.push(Record::Done(0));
             assert_eq!(records_of(&bytes), expected, "{}", bad.escape_ascii());
         }
-    }
-
-    /// A log that a kill left under Glimt 0.106.0 names the log it was written from in an
-    /// "old-log" record, which is read as the record that this Glimt writes as "from-log".
-    /// Risk: the start no longer sees that the log it names was written anew, reads that one
-    /// as a log of its own too, and gives its marks and places a second time.
-    #[test]
-    fn an_old_log_record_of_0_106_is_read() {
-        let mut bytes = log_bytes("1", &every_record()[..3]);
-        bytes.extend(b"old-log\0/state/glimt/jobs/1-2\0\0");
-        let LogRead::Log { records, .. } = parsed(&bytes) else {
-            panic!("not read as a log");
-        };
-        let named = PathBuf::from("/state/glimt/jobs/1-2");
-        assert_eq!(records.last(), Some(&Record::FromLog(named)));
-        assert_eq!(records.len(), 4);
     }
 
     /// A log of a Move or of its Undo, of a Move to Trash, of an Undo from the trash or of a Move

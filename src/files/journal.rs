@@ -4,8 +4,7 @@
 //! it runs, so a plan that another window is still carrying out is left alone. Once its renames
 //! are done, it stays until the window has followed them with the marks and collections
 //! (`RenamesDone`), and a start after a kill before then follows them again. The logs of Glimt
-//! 0.92 or older, in folders of their own, are no longer read
-//! (`job_log::clear_old_log_folders`).
+//! 0.92 or older, in folders of their own, are no longer read.
 //!
 //! A delete for good keeps a log (`DeleteLog`), so that the marks and stars of the files that
 //! went before a kill are forgotten at the next start. A name whose folder is not there at that
@@ -1188,12 +1187,9 @@ fn keep_time(file: &File, time: std::time::SystemTime) -> std::io::Result<()> {
 /// whose logs this Glimt no longer keeps, as a Move or a Move to Trash, is removed unread
 /// (`job_log::DROPPED_JOB_KINDS`). A log in
 /// `dir` that another log there names in its `from-log` record was written anew as that one,
-/// which a kill left beside it, and is removed unread. So is a log of Glimt 0.92 or older that
-/// such a record names directly in one of the old folders beside `dir`
-/// (`job_log::remove_old_log_written_anew`), with its lists, as Glimt 0.93 and 0.94 wrote it
-/// anew and a kill kept it. A path that such a record names anywhere else is no log, and
-/// nothing is done to it: the folders of Glimt 0.92 and older are no longer read
-/// (`job_log::clear_old_log_folders`).
+/// which a kill left beside it, and is removed unread. A path that such a record names anywhere
+/// else is no log, and nothing is done to it: the folders of Glimt 0.92 and older are no longer
+/// read or removed.
 ///
 /// Before it looks at any of the logs, it gives `hold` the names that they hold
 /// (`names_held`), so that the window holds them back while it looks, which on a share that
@@ -1221,9 +1217,6 @@ pub fn jobs_cut_short_holding_their_names(
             _ => None,
         })
         .collect();
-    for path in &written_anew {
-        crate::files::job_log::remove_old_log_written_anew(dir, path);
-    }
     let (mut deletes, mut others) = (Vec::new(), Vec::new());
     let mut renamed = Vec::new();
     // The names that the logs which stay for a later start still hold, and whether this start
@@ -5424,115 +5417,36 @@ mod tests {
     }
 
     /// A planted job log whose `from-log` record names a file outside the folder of the job logs
-    /// does not get that file removed: neither a photo, also by a path through `..`, nor a file
-    /// deeper in a folder of Glimt 0.92 or older. The start removes only a log of the job logs'
-    /// own folder that such a record names, as a kill leaves one beside the log written from it,
-    /// and an old log directly in an old folder (`an_old_log_written_anew_goes_after_a_kill`).
+    /// does not get that file removed, a photo, also by a path through `..`. The start removes
+    /// only a log of the job logs' own folder that such a record names, as a kill leaves one
+    /// beside the log written from it.
     #[test]
-    fn an_old_log_record_removes_nothing_outside_the_log_folders() {
+    fn a_from_log_record_removes_nothing_outside_the_folder_of_the_logs() {
         let dir =
             std::env::temp_dir().join(format!("glimt-test-old-log-out-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
-        let (jobs, deletes, photo) = (dir.join("jobs"), dir.join("deletes"), dir.join("a.jpg"));
+        let (jobs, photo) = (dir.join("jobs"), dir.join("a.jpg"));
         std::fs::create_dir_all(&jobs).unwrap();
-        std::fs::create_dir_all(&deletes).unwrap();
         std::fs::write(&photo, "a").unwrap();
-        let old = deletes.join("sub").join("w-1");
-        std::fs::create_dir_all(deletes.join("sub")).unwrap();
-        std::fs::write(&old, b"/p/a.jpg\0").unwrap();
-        let through_parent = deletes.join("..").join("a.jpg");
+        let through_parent = jobs.join("..").join("a.jpg");
         let (written_from, _) = super::JobLog::start_new(&jobs, "delete", &[])
             .unwrap()
             .into_path_and_file();
         let written_from = written_from.to_path_buf();
         for job in ["rename", "delete", "rename-folder"] {
-            for named in [&photo, &through_parent, &old, &written_from] {
+            for named in [&photo, &through_parent, &written_from] {
                 let planted = [super::Record::FromLog(named.clone())];
                 drop(super::JobLog::start_new(&jobs, job, &planted).unwrap());
             }
         }
         drop(super::jobs_cut_short(&jobs));
         drop(super::cut_short_parts(&jobs));
-        assert!(photo.exists() && old.exists());
+        assert!(photo.exists());
         assert!(
             !written_from.exists(),
             "the log named in jobs/ was not removed"
         );
         std::fs::remove_dir_all(dir).unwrap();
-    }
-
-    /// Glimt 0.93 and 0.94 wrote an old log anew as a job log with an `from-log` record, and then
-    /// removed the old one. A kill between the two leaves both. The start puts the job log right
-    /// and removes the old log with its lists, so the old folder goes and nothing is told. Before,
-    /// the old log stayed, and the user was sent to Glimt 0.94, which put it right a second time.
-    #[test]
-    fn an_old_log_written_anew_goes_after_a_kill() {
-        let state =
-            std::env::temp_dir().join(format!("glimt-test-old-anew-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&state);
-        let (jobs, deletes) = (state.join("jobs"), state.join("deletes"));
-        std::fs::create_dir_all(&jobs).unwrap();
-        std::fs::create_dir_all(deletes.join("files")).unwrap();
-        std::fs::write(deletes.join("files").join(".lock"), "").unwrap();
-        let old = deletes.join("w-1");
-        std::fs::write(&old, b"/p/a.jpg\0").unwrap();
-        std::fs::write(deletes.join("files").join("w-1"), "-\n").unwrap();
-        let planted = [super::Record::FromLog(old.clone())];
-        drop(super::JobLog::start_new(&jobs, "delete", &planted).unwrap());
-        crate::files::file_io::take_saves_failed();
-        drop(super::jobs_cut_short(&jobs));
-        assert!(!old.exists() && !deletes.join("files").join("w-1").exists());
-        crate::files::job_log::clear_old_log_folders(&super::JobsFolder::in_a_test(&jobs));
-        assert!(!deletes.exists(), "the old folder stayed");
-        let told = crate::files::file_io::take_saves_failed();
-        assert!(told.is_empty(), "{told:?}");
-        std::fs::remove_dir_all(state).unwrap();
-    }
-
-    /// A folder of the logs of Glimt 0.92 or older that holds no log, only folders of lists
-    /// with their lock file or nothing at all, is removed at the start. One that still holds a
-    /// log, or a link where a folder of lists was, is left as it is and told once, and nothing
-    /// is read or removed through the link.
-    #[test]
-    fn old_log_folders_are_removed_when_empty_and_told_when_not() {
-        let state =
-            std::env::temp_dir().join(format!("glimt-test-old-log-folders-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&state);
-        let (renames, moves, deletes) = (
-            state.join("renames"),
-            state.join("moves"),
-            state.join("deletes"),
-        );
-        std::fs::create_dir_all(renames.join("files")).unwrap();
-        std::fs::write(renames.join("files").join(".lock"), "").unwrap();
-        std::fs::create_dir_all(deletes.join("files")).unwrap();
-        std::fs::create_dir_all(deletes.join("kept")).unwrap();
-        std::fs::write(deletes.join("w-1"), b"/p/a.jpg\0").unwrap();
-        std::fs::write(deletes.join("files").join("w-1"), "-\n").unwrap();
-        let outside = state.join("outside");
-        std::fs::create_dir_all(&moves).unwrap();
-        std::fs::create_dir_all(&outside).unwrap();
-        std::fs::write(outside.join("photo.jpg"), "a").unwrap();
-        std::os::unix::fs::symlink(&outside, moves.join("files")).unwrap();
-        crate::files::file_io::take_saves_failed();
-        let jobs = super::JobsFolder::in_a_test(&state.join("jobs"));
-        crate::files::job_log::clear_old_log_folders(&jobs);
-        assert!(
-            !renames.exists(),
-            "an old folder with only a lock file stayed"
-        );
-        assert!(deletes.join("w-1").exists() && deletes.join("files").join("w-1").exists());
-        assert!(moves.join("files").exists() && outside.join("photo.jpg").exists());
-        let told = crate::files::file_io::take_saves_failed();
-        assert_eq!(told.len(), 2, "{told:?}");
-        // Once the log has gone, as a start of Glimt 0.94 removes it, the folder goes too.
-        std::fs::remove_file(deletes.join("w-1")).unwrap();
-        std::fs::remove_file(deletes.join("files").join("w-1")).unwrap();
-        std::fs::remove_file(moves.join("files")).unwrap();
-        crate::files::job_log::clear_old_log_folders(&jobs);
-        assert!(!deletes.exists() && !moves.exists());
-        assert!(crate::files::file_io::take_saves_failed().is_empty());
-        std::fs::remove_dir_all(state).unwrap();
     }
 
     /// A delete's log that a start writes anew for the names it could not tell about still names

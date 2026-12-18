@@ -709,12 +709,7 @@ impl FileOperations {
             // that another test left there, and act on them.
             match crate::files::job_log::jobs_dir() {
                 _ if cfg!(test) => Vec::new(),
-                Some(jobs) => {
-                    // The folders of the logs of Glimt 0.92 and older are no longer read: an
-                    // empty one goes, and one that still holds a log is told.
-                    crate::files::job_log::clear_old_log_folders(&jobs);
-                    journal::cut_short_plans_in(&jobs)
-                }
+                Some(jobs) => journal::cut_short_plans_in(&jobs),
                 None => Vec::new(),
             }
         });
