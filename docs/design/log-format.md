@@ -128,7 +128,8 @@ The record kinds:
 | `shown` | the collection's path | at the start | the collection shown, now `collections/` |
 | `step` | number, from, to or `-`, fingerprint or `-` | before the step | every job |
 | `done` | number | after the step is done | #225, Rename Many's count |
-| `tree` | from, to | before a folder is renamed | #248 |
+| `tree` | from, to | before a folder is renamed to another case of its name (since 0.124 only then) | #248 |
+| `via` | the hidden name | with `tree`, for a rename to another case of the name | ADR 0010 |
 | `marks` | number, bits, stars | before the marks file forgets them | #235 |
 | `aside` | number, sidecar, hidden name | synced before the sidecar is renamed | now `aside/` |
 | `kept` | number | when a step must wait for a later start | now `kept/` |
@@ -242,8 +243,11 @@ A log no window holds locked was cut short. For each step, the start looks at th
   `CannotTell`. A log is removed only by `file_io::remove_job_log`, which takes a `Sure` that
   only a sure answer makes, so a log read with `CannotTell` always stays, and a `JobLogPath`
   that only job_log makes, from the folder of the logs.
-- **`tree`:** the marks and collection entries under the old path follow the new one, once the
-  start sees the folder at its new place by its inode (#248).
+- **`tree` with `via`:** a folder left at the hidden name is renamed on to its new name, or back
+  to its old one when that is taken. A hidden name counts as free only when `job_decisions::is_gone`
+  is sure of it by the log's `folder` records, so a card not mounted keeps the log. No marks follow
+  (docs/adr/0011). Until 0.123 every Rename Folder kept a log, and the marks and collection entries
+  under the old path followed the new one (#248); a log without `via` now has nothing to do.
 - **A log the start cannot finish** (a stick not plugged in, a `kept` step) is written anew with
   only its unfinished steps, as `untold_names` does now, so a later start does not look again at
   every file.

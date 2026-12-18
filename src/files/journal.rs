@@ -22,8 +22,8 @@ use crate::files::file_io::{
 use crate::files::file_io::{remove_job_log, same_file_by_opening};
 use crate::files::job_decisions;
 use crate::files::job_decisions::{
-    DeleteRecords, DeleteSorted, DiskNow, FolderDone, FolderNoted, FolderSeen, KeySeen,
-    Observations, Seen, Tell, delete_records, folders_noted,
+    DeleteRecords, DeleteSorted, DiskNow, FolderNoted, FolderSeen, KeySeen, Observations, Seen,
+    Tell, delete_records, folders_noted,
 };
 use crate::files::job_log::{
     AtStart, CannotTell, JobLog, JobLogPath, JobsFolder, LogTimes, Record, Sure,
@@ -152,22 +152,9 @@ impl VolumesNow {
     }
 }
 
-/// The job logs a start found: the deletes with the files whose marks are to be forgotten, and
-/// the other jobs with what each did (`jobs_cut_short`).
-pub type JobsCutShort = (
-    Vec<(DeleteLog, Vec<PathBuf>)>,
-    Vec<(JobLog, JobDoneBeforeAKill)>,
-);
-
-/// What a job that is not a delete had done when Glimt was killed during it, as
-/// the start reads it from the job's log. The window follows it as the job's report would have,
-/// and the log goes after the writes that follow (`remove_once_written`).
-pub enum JobDoneBeforeAKill {
-    /// Rename Folder gave the folder (first) its new name (second).
-    FolderRenamed(PathBuf, PathBuf),
-    /// The job had not changed the folder yet, or the start cannot tell what it did.
-    NothingToFollow,
-}
+/// The delete logs a start found, each with the files whose marks are to be forgotten
+/// (`jobs_cut_short_holding_their_names`).
+pub type JobsCutShort = Vec<(DeleteLog, Vec<PathBuf>)>;
 
 /// How the start reads a job log that a kill cut short, for each kind of job in `JOB_KINDS`
 /// (`read_at_start`). `jobs_cut_short` has an arm for each, so a new kind of job gets a reader
@@ -176,7 +163,8 @@ pub enum JobDoneBeforeAKill {
 pub(crate) enum ReadAtStart {
     /// A delete for good: the marks of the files that went are forgotten.
     Delete,
-    /// A Rename Folder.
+    /// A Rename Folder to another case of its name: a folder left at its hidden name is renamed
+    /// on to its new name (`folder_job_done`).
     Folder,
     /// A Rename Many: one whose renames are all done is followed (`RenamesDone`), and any other
     /// is asked about, after the others (`cut_short_plans`).
@@ -1052,13 +1040,13 @@ pub fn start_delete_log(dir: &Path, collection: Option<&Path>) -> std::io::Resul
 /// Makes a new job log in `dir` of a Rename Folder of `folder` to `to` ("rename-folder"), with
 /// the folder's device and inode, and the hidden name `via` that a rename to another case of the
 /// name goes through. Every record is on disk before this returns, so that the next start after a
-/// kill can make the marks and collection entries of the files in the folder follow it
-/// (`folder_job_done`).
+/// kill between the two renames finishes them (`folder_job_done`). A Rename Folder in one step
+/// keeps no log: after a sudden end its marks may stay at the old path (docs/adr/0011).
 pub fn start_folder_log(
     dir: &Path,
     folder: &Path,
     to: &Path,
-    via: Option<&Path>,
+    via: &Path,
 ) -> std::io::Result<JobLog> {
     let mut records: Vec<Record> = Vec::new();
     // The folders that hold it before and after too, so that a start can tell them from an
@@ -1072,17 +1060,21 @@ pub fn start_folder_log(
         from: folder.to_path_buf(),
         to: Some(to.to_path_buf()),
     });
-    records.extend(via.map(|hidden| Record::Via {
-        hidden: hidden.to_path_buf(),
-    }));
+    records.push(Record::Via {
+        hidden: via.to_path_buf(),
+    });
     JobLog::start_new(dir, "rename-folder", &records)
 }
 
-/// Returns what a Rename Folder whose log says `records` had done when Glimt was killed
-/// (`job_decisions::folder_done`). A folder that a kill left at the hidden name of a `via`
-/// record is renamed on to its new name first (`finished_through`). Returns `CannotTell` when a
-/// look cannot tell, so that the log stays for a later start.
-fn folder_job_done(records: &[Record]) -> AtStart<JobDoneBeforeAKill> {
+/// Puts right a Rename Folder whose log says `records`, as a kill left it: a folder at the hidden
+/// name of its `via` record is renamed on to its new name, or back to its old one when that is
+/// taken (`finished_through`). A log without `via`, which Glimt 0.123 and older also wrote for a
+/// rename in one step, has nothing left to do. The hidden name counts as free only when
+/// `job_decisions::is_gone` is sure of it by the folder records, so a card not mounted, or an
+/// empty mount point at its folder, keeps the log for a later start, and the folder is never left
+/// under the hidden name without its log. Returns `CannotTell` then, and when a rename cannot
+/// tell. No marks follow (docs/adr/0011).
+fn folder_job_done(records: &[Record]) -> AtStart<()> {
     let tree = records.iter().rev().find_map(|record| match record {
         Record::Tree { from, to } => Some((from.as_path(), to.as_deref())),
         _ => None,
@@ -1091,69 +1083,34 @@ fn folder_job_done(records: &[Record]) -> AtStart<JobDoneBeforeAKill> {
         Record::Via { hidden } => Some(hidden.as_path()),
         _ => None,
     });
-    if let (Some(hidden), Some((from, Some(to)))) = (via, tree)
-        && is_left_at(hidden)?
-    {
-        return finished_through(hidden, from, to);
-    }
-    let paths: Vec<&Path> = (tree.into_iter())
-        .flat_map(|(from, to)| std::iter::once(from).chain(to))
-        .collect();
-    // After a rename to another case of the name through `hidden`, which is gone now, the
-    // listing tells which spelling the folder has (`job_decisions::folder_done`).
-    let spelt = via
-        .and(tree)
-        .into_iter()
-        .flat_map(|(from, to)| std::iter::once(from).chain(to));
-    let obs = observe(folders_noted(records), &paths, &paths)
-        .with_spellings(spelt, crate::files::file_io::names_in_folder);
-    let done = job_decisions::folder_done(records, &obs).map_err(|_| CannotTell)?;
-    Ok(match done {
-        FolderDone::NothingToFollow => JobDoneBeforeAKill::NothingToFollow,
-        FolderDone::Renamed(from, to) => JobDoneBeforeAKill::FolderRenamed(from, to),
-    })
-}
-
-/// Returns whether something is at `hidden`, the name of a `via` record, where a kill between
-/// the two renames of a Rename Folder to another case of its name left the folder.
-fn is_left_at(hidden: &Path) -> AtStart<bool> {
-    use crate::files::file_io::{Look, look_at};
-    match look_at(hidden) {
-        Look::There(..) => Ok(true),
-        Look::Gone(_) => Ok(false),
-        Look::CannotTell(..) => Err(CannotTell),
+    let (Some(hidden), Some((from, Some(to)))) = (via, tree) else {
+        return Ok(());
+    };
+    let obs = observe(folders_noted(records), &[hidden], &[]);
+    match job_decisions::is_gone(&obs, hidden) {
+        Ok(true) => Ok(()),
+        Ok(false) => finished_through(hidden, from, to),
+        Err(_) => Err(CannotTell),
     }
 }
 
 /// Renames the folder at `hidden`, where a kill between the two renames of a Rename Folder to
-/// another case of its name left it (`is_left_at`), on to `to`, or back to `from` when `to` is
-/// taken. Returns what was done then, and `CannotTell` when both renames failed, so that the
-/// log stays for a later start.
-fn finished_through(hidden: &Path, from: &Path, to: &Path) -> AtStart<JobDoneBeforeAKill> {
+/// another case of its name left it, on to `to`, or back to `from` when `to` is taken, and syncs
+/// its folder. Returns `CannotTell` when both renames failed, or the sync did, so that the log
+/// stays for a later start.
+fn finished_through(hidden: &Path, from: &Path, to: &Path) -> AtStart<()> {
     use crate::files::file_io::rename_never_over;
     let noted = || Checked::noted_aside(NotedAside(hidden));
-    let (renamed, at, done) = match rename_never_over(noted(), to) {
-        Stepped::Done(renamed) => (
-            renamed,
-            to,
-            JobDoneBeforeAKill::FolderRenamed(from.into(), to.into()),
-        ),
+    let (renamed, at) = match rename_never_over(noted(), to) {
+        Stepped::Done(renamed) => (renamed, to),
         Stepped::NotDone(e) if e.is_name_taken() => match rename_never_over(noted(), from) {
-            Stepped::Done(back) => (back, from, JobDoneBeforeAKill::NothingToFollow),
+            Stepped::Done(back) => (back, from),
             Stepped::NotDone(_) | Stepped::MaybeDone(_) => return Err(CannotTell),
         },
         Stepped::NotDone(_) | Stepped::MaybeDone(_) => return Err(CannotTell),
     };
-    // The log goes once the marks have followed, so the name is on disk first.
-    renamed.sync_folder_of(at).map_err(|_| CannotTell)?;
-    Ok(done)
-}
-
-/// Removes the job log `log` once what the window sent before to the thread of the user's
-/// folders and to that of Glimt's own files has been written. A log that is dropped instead
-/// stays on disk, and the next start reads it again.
-pub fn remove_once_written(log: JobLog) {
-    remove_after_the_writes(log);
+    // The log goes once the name is on disk.
+    renamed.sync_folder_of(at).map_err(|_| CannotTell)
 }
 
 /// Removes the job log `log`, held locked, after the writes the window has sent
@@ -1183,7 +1140,9 @@ fn keep_time(file: &File, time: std::time::SystemTime) -> std::io::Result<()> {
 }
 
 /// The job logs in `dir` that Glimt was killed during, which are those no running window holds
-/// locked: the deletes (as `put_right_a_delete` gives them) and the other jobs. A log of a job
+/// locked: the deletes (as `put_right_a_delete` gives them). A Rename Folder's log is put right
+/// and removed here (`folder_job_done`), and a Rename Many's plan is followed or asked about. A
+/// log of a job
 /// whose logs this Glimt no longer keeps, as a Move or a Move to Trash, is removed unread
 /// (`job_log::DROPPED_JOB_KINDS`). A log in
 /// `dir` that another log there names in its `from-log` record was written anew as that one,
@@ -1217,7 +1176,7 @@ pub fn jobs_cut_short_holding_their_names(
             _ => None,
         })
         .collect();
-    let (mut deletes, mut others) = (Vec::new(), Vec::new());
+    let mut deletes = Vec::new();
     let mut renamed = Vec::new();
     // The names that the logs which stay for a later start still hold, and whether this start
     // could not tell what the job of any of them had done.
@@ -1236,16 +1195,14 @@ pub fn jobs_cut_short_holding_their_names(
                 deletes.push((log, gone));
                 left
             }
-            ReadAtStart::Folder => {
-                // A log whose folder cannot be looked at now stays for a later start.
-                let done = folder_job_done(&found.records);
-                if let (Some(sure), Ok(done)) = (Sure::of(&done), done) {
-                    others.push((found.log.read_surely(sure), done));
+            // A log whose folder cannot be looked at now stays for a later start.
+            ReadAtStart::Folder => match Sure::of(&folder_job_done(&found.records)) {
+                Some(sure) => {
+                    remove_job_log(found.log.path(), sure);
                     LogAfterTheStart::Done
-                } else {
-                    LogAfterTheStart::Kept(names)
                 }
-            }
+                None => LogAfterTheStart::Kept(names),
+            },
             ReadAtStart::Rename => match renames_done_found(found) {
                 PlanAtStart::Followed(plan) => {
                     renamed.push(*plan);
@@ -1272,14 +1229,7 @@ pub fn jobs_cut_short_holding_their_names(
             folder = escaped_name(&**dir)
         ));
     }
-    ((deletes, others), renamed, kept)
-}
-
-/// The job logs in `dir` that Glimt was killed during, as `jobs_cut_short_holding_their_names`
-/// finds them, with their names held by nothing.
-#[cfg(test)]
-pub fn jobs_cut_short(dir: &Path) -> JobsCutShort {
-    jobs_cut_short_holding_their_names(&JobsFolder::in_a_test(dir), |_| {}).0
+    (deletes, renamed, kept)
 }
 
 /// The plans of Rename Many in the folder `dir` of a test's job logs whose renames are all done,
@@ -1404,11 +1354,11 @@ pub(crate) fn read_at_start(job: &str) -> Option<ReadAtStart> {
     }
 }
 
-/// The job logs in `dir` of deletes that Glimt was killed during, as `jobs_cut_short` finds
-/// them.
+/// The job logs in `dir` of deletes that Glimt was killed during, as
+/// `jobs_cut_short_holding_their_names` finds them.
 #[cfg(test)]
-pub fn delete_jobs_cut_short(dir: &Path) -> Vec<(DeleteLog, Vec<PathBuf>)> {
-    jobs_cut_short(dir).0
+pub fn delete_jobs_cut_short(dir: &Path) -> JobsCutShort {
+    jobs_cut_short_holding_their_names(&JobsFolder::in_a_test(dir), |_| {}).0
 }
 
 /// Tells the user each of `tells`, which a start's decision gave, as a failed write.
@@ -5439,7 +5389,7 @@ mod tests {
                 drop(super::JobLog::start_new(&jobs, job, &planted).unwrap());
             }
         }
-        drop(super::jobs_cut_short(&jobs));
+        drop(super::delete_jobs_cut_short(&jobs));
         drop(super::cut_short_parts(&jobs));
         assert!(photo.exists());
         assert!(
@@ -5534,93 +5484,73 @@ mod tests {
         std::fs::remove_dir_all(dir).unwrap();
     }
 
-    /// Rename Folder keeps a log of the folder, with its inode. Glimt killed after the folder
-    /// was renamed, before the window took the report, leaves the log, and the next start makes
-    /// the marks follow the folder's new name. A folder still where it was is left alone.
-    /// Before, the job kept no log, and the marks stayed under the old path, where a later
-    /// folder of that name showed them.
+    /// A Rename Folder's log without a `via` record, which Glimt 0.123 and older wrote for a
+    /// rename in one step, has nothing left to do: a start removes it and leaves the folder where
+    /// the kill left it, at its old name or its new one.
+    /// Risk: such a log is kept for good, held and told at every start.
     #[test]
-    fn a_folder_renamed_is_followed_after_a_kill() {
-        use super::JobDoneBeforeAKill::{FolderRenamed, NothingToFollow};
-        let dir =
-            std::env::temp_dir().join(format!("glimt-test-folder-log-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+    fn a_folder_log_without_via_goes_at_the_start() {
+        use super::Record;
+        let dir = crate::support::test_support::contract_folder("start-folder-log-of-0-123");
         let (old, new, jobs) = (dir.join("old"), dir.join("new"), dir.join("jobs"));
         std::fs::create_dir_all(&old).unwrap();
-        // A file system that keeps a folder's inode, so that the log notes it.
-        crate::files::file_ops::test_mount(&dir, Some("ext4"));
-        let found_after_a_kill = |log: crate::files::job_log::JobLog| {
-            drop(log);
-            let (_, mut found) = super::jobs_cut_short(&jobs);
-            assert_eq!(found.len(), 1);
-            let (log, done) = found.remove(0);
-            super::remove_once_written(log);
-            crate::files::file_io::wait_for_queued_writes();
-            crate::files::file_io::wait_for_queued_writes();
-            done
-        };
-        // Killed before the rename: nothing follows.
-        let log = super::start_folder_log(&jobs, &old, &new, None).unwrap();
-        assert!(matches!(found_after_a_kill(log), NothingToFollow));
-        // Killed after it.
-        let log = super::start_folder_log(&jobs, &old, &new, None).unwrap();
-        std::fs::rename(&old, &new).unwrap();
-        let done = found_after_a_kill(log);
-        assert!(matches!(&done, FolderRenamed(from, to) if *from == old && *to == new));
-        assert_eq!(std::fs::read_dir(&jobs).unwrap().count(), 0);
-        // A folder renamed on a stick that is not mounted at this start: the start cannot
-        // tell, and leaves the log for a later one.
-        let unmounted = dir.join("stick/photos");
-        std::fs::create_dir_all(&unmounted).unwrap();
-        let renamed = dir.join("stick/renamed");
-        let log = super::start_folder_log(&jobs, &unmounted, &renamed, None).unwrap();
-        std::fs::remove_dir_all(dir.join("stick")).unwrap();
-        std::fs::create_dir(dir.join("stick")).unwrap();
-        super::ON_ANOTHER_DEVICE.with_borrow_mut(|folders| folders.push(dir.join("stick")));
-        drop(log);
-        let (_, found) = super::jobs_cut_short(&jobs);
-        assert!(found.is_empty());
-        assert_eq!(std::fs::read_dir(&jobs).unwrap().count(), 1);
-        // A folder renamed onto a stick that is not mounted at this start: its old path is
-        // free, and its new one cannot be told, so the log stays too.
-        let (moved, on_stick) = (dir.join("moved"), dir.join("stick2/moved"));
-        std::fs::create_dir_all(&moved).unwrap();
-        let log = super::start_folder_log(&jobs, &moved, &on_stick, None).unwrap();
-        std::fs::remove_dir(&moved).unwrap();
-        drop(log);
-        let (_, found) = super::jobs_cut_short(&jobs);
-        assert!(found.is_empty());
-        assert_eq!(std::fs::read_dir(&jobs).unwrap().count(), 2);
-        super::ON_ANOTHER_DEVICE.with_borrow_mut(Vec::clear);
-        crate::files::file_ops::test_mount(&dir, None);
-        std::fs::remove_dir_all(dir).unwrap();
+        for is_renamed in [false, true] {
+            let tree = Record::Tree {
+                from: old.clone(),
+                to: Some(new.clone()),
+            };
+            let folders: Vec<Record> = (super::folder_record(&old).into_iter())
+                .chain(super::folder_record(&dir))
+                .chain([tree])
+                .collect();
+            drop(super::JobLog::start_new(&jobs, "rename-folder", &folders).unwrap());
+            if is_renamed {
+                std::fs::rename(&old, &new).unwrap();
+            }
+            assert!(super::delete_jobs_cut_short(&jobs).is_empty());
+            assert_eq!(std::fs::read_dir(&jobs).unwrap().count(), 0, "{is_renamed}");
+            assert!(if is_renamed { &new } else { &old }.is_dir());
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// A start with an empty mount point at the folder of a killed job, as `/mnt/nas` is while
-    /// its share is not mounted, cannot tell what the job did there, and keeps the log until the
-    /// share is back. Before, the empty folder counted as the one the job wrote to: a folder
-    /// moved from it counted as gone while it was not seen, so that the marks of its files
-    /// were lost.
+    /// A Rename Folder to another case of its name, killed between its two renames, leaves its
+    /// folder at the hidden name of its `via` record. A start while the share that holds it is
+    /// not mounted, its mount point an empty folder on another device as `/mnt/nas` is, cannot
+    /// tell that the hidden name is free, and keeps the log until the share is back. Then the
+    /// folder gets its new name and the log goes.
+    /// Risk: the hidden name, not seen on the empty mount point, is taken for free, the log goes,
+    /// and the folder stays under the hidden name for good, where its photos are seen as lost.
     #[test]
     fn a_killed_job_waits_while_its_folder_is_an_empty_mount_point() {
-        use super::JobDoneBeforeAKill::FolderRenamed;
         let dir = crate::support::test_support::contract_folder("start-empty-mount-point");
-        let (nas, jobs) = (dir.join("nas"), dir.join("jobs"));
-        let (album, renamed) = (nas.join("Album"), nas.join("Renamed"));
+        let (nas, jobs, away) = (dir.join("nas"), dir.join("jobs"), dir.join("away"));
+        let (album, renamed) = (nas.join("album"), nas.join("Album"));
+        let hidden = nas.join(format!("{}t-folder", super::HIDDEN_NAME));
         std::fs::create_dir_all(&album).unwrap();
-        // Rename Folder of nas/Album, done and killed.
-        drop(super::start_folder_log(&jobs, &album, &renamed, None).unwrap());
-        std::fs::rename(&album, &renamed).unwrap();
-        // The share is not mounted: nas is an empty folder on another device.
+        std::fs::create_dir(&away).unwrap();
+        std::fs::write(album.join("a.jpg"), "a").unwrap();
+        drop(super::start_folder_log(&jobs, &album, &renamed, &hidden).unwrap());
+        std::fs::rename(&album, &hidden).unwrap();
+        // The share is not mounted: nas is an empty folder on another device, and the folder at
+        // the hidden name is on the share.
+        std::fs::rename(&hidden, away.join("share")).unwrap();
         super::ON_ANOTHER_DEVICE.with_borrow_mut(|folders| folders.push(nas.clone()));
-        let (_, others) = super::jobs_cut_short(&jobs);
-        assert!(others.is_empty(), "the folder counted as renamed");
-        assert_eq!(std::fs::read_dir(&jobs).unwrap().count(), 1);
-        // The share is back.
+        let _ = crate::files::file_io::take_saves_failed();
+        assert!(super::delete_jobs_cut_short(&jobs).is_empty());
         super::ON_ANOTHER_DEVICE.with_borrow_mut(Vec::clear);
-        let (_, others) = super::jobs_cut_short(&jobs);
-        assert!(matches!(&others[0].1, FolderRenamed(from, _) if *from == album));
-        drop(others);
+        assert_eq!(
+            std::fs::read_dir(&jobs).unwrap().count(),
+            1,
+            "the hidden name was taken for free"
+        );
+        assert_eq!(crate::files::file_io::take_saves_failed().len(), 1);
+        // The share is back.
+        std::fs::rename(away.join("share"), &hidden).unwrap();
+        assert!(super::delete_jobs_cut_short(&jobs).is_empty());
+        assert_eq!(std::fs::read_dir(&jobs).unwrap().count(), 0);
+        assert_eq!(std::fs::read(renamed.join("a.jpg")).unwrap(), b"a");
+        assert!(crate::files::file_io::is_surely_gone(&hidden));
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -5639,7 +5569,7 @@ mod tests {
         std::fs::remove_file(&a).unwrap();
         log.note_done(std::slice::from_ref(&a));
         drop(log);
-        let (deletes, _) = super::jobs_cut_short(&jobs);
+        let deletes = super::delete_jobs_cut_short(&jobs);
         assert_eq!(deletes[0].1, vec![a.clone()]);
         deletes
             .into_iter()
@@ -5647,7 +5577,7 @@ mod tests {
         crate::files::file_io::wait_for_queued_writes();
         crate::files::file_io::wait_for_queued_writes();
         let _ = crate::files::file_io::take_saves_failed();
-        let (deletes, _) = super::jobs_cut_short(&jobs);
+        let deletes = super::delete_jobs_cut_short(&jobs);
         assert_eq!(
             deletes.len(),
             1,
@@ -5696,7 +5626,7 @@ mod tests {
         let dir = crate::support::test_support::contract_folder("start-not-read-surely");
         let log = super::JobLog::start_new(&dir.join("jobs"), "delete", &[]).unwrap();
         let (path, file) = log.into_path_and_file();
-        super::remove_once_written(super::JobLog::found(path.clone(), file));
+        super::remove_after_the_writes(super::JobLog::found(path.clone(), file));
         crate::files::file_io::wait_for_queued_writes();
         crate::files::file_io::wait_for_queued_writes();
         assert!(path.exists(), "a log not read surely was removed");
@@ -5803,20 +5733,28 @@ mod tests {
             "the log was removed"
         );
         std::fs::remove_dir_all(&logs).unwrap();
-        // A Rename Folder of a folder on the card, whose folder answers from another device
-        // after its first look while its name is still there, is not taken as renamed.
-        let album = card.join("album");
+        // A Rename Folder to another case of its name, killed with the folder at its hidden name
+        // on the card, and the card pulled out after the first look at its folder: the hidden
+        // name, then not there, is not taken for free.
+        let (album, hidden) = (card.join("album"), card.join(".glimt-rename-t-folder"));
         std::fs::create_dir(&album).unwrap();
         card_volume(&card, Some("1111-AAAA"));
-        drop(super::start_folder_log(&logs, &album, &card.join("renamed"), None).unwrap());
-        let pulled = album.clone();
+        drop(super::start_folder_log(&logs, &album, &card.join("Album"), &hidden).unwrap());
+        std::fs::rename(&album, &hidden).unwrap();
+        let (pulled, away) = (card.clone(), dir.join("pulled"));
         super::BEFORE_THE_NAMES.set(Some(Box::new(move || {
+            std::fs::rename(pulled.join(".glimt-rename-t-folder"), away).unwrap();
+            card_volume(&pulled, None);
             super::ON_ANOTHER_DEVICE.with_borrow_mut(|moved| moved.push(pulled));
         })));
-        let (_, found) = super::jobs_cut_short(&logs);
+        let _ = crate::files::file_io::take_saves_failed();
+        assert!(super::delete_jobs_cut_short(&logs).is_empty());
         super::ON_ANOTHER_DEVICE.with_borrow_mut(Vec::clear);
-        assert!(found.is_empty(), "taken as renamed");
-        assert_eq!(std::fs::read_dir(&logs).unwrap().count(), 1);
+        assert_eq!(
+            std::fs::read_dir(&logs).unwrap().count(),
+            1,
+            "the hidden name was taken for free"
+        );
         remove_fat_card(&dir, &card);
     }
 
@@ -5936,33 +5874,30 @@ mod tests {
         remove_fat_card(&dir, &card);
     }
 
-    /// A Rename Folder killed on a FAT card, read while another card with a folder of the same
-    /// name is at the same path, keeps its log, and follows the folder once its own card is
-    /// back. Before, any folder at the path counted as the one that stayed, and the log went
-    /// (#266).
+    /// A Rename Folder to another case of its name killed on a FAT card with the folder at its
+    /// hidden name, read while another card is at the same path, keeps its log, and gives the
+    /// folder its new name once its own card is back. Before (#266), any folder at the path
+    /// counted as the one noted; here the hidden name, not on the other card, would be taken for
+    /// free, and the folder left under it.
     #[test]
     fn a_folder_renamed_on_a_fat_card_is_told_from_another_card_by_its_volume() {
-        use super::JobDoneBeforeAKill::FolderRenamed;
         let (dir, card, logs) = fat_card("start-fat-card-folder");
-        let (album, renamed) = (card.join("album"), card.join("renamed"));
+        let (album, renamed) = (card.join("album"), card.join("Album"));
+        let (hidden, away) = (card.join(".glimt-rename-t-folder"), dir.join("other-card"));
         std::fs::create_dir(&album).unwrap();
         card_volume(&card, Some("1111-AAAA"));
-        drop(super::start_folder_log(&logs, &album, &renamed, None).unwrap());
-        std::fs::rename(&album, &renamed).unwrap();
+        drop(super::start_folder_log(&logs, &album, &renamed, &hidden).unwrap());
+        std::fs::rename(&album, &hidden).unwrap();
+        std::fs::rename(&hidden, &away).unwrap();
         card_volume(&card, Some("2222-BBBB"));
-        std::fs::create_dir(&album).unwrap();
-        let (_, found) = super::jobs_cut_short(&logs);
-        assert!(found.is_empty());
+        let _ = crate::files::file_io::take_saves_failed();
+        assert!(super::delete_jobs_cut_short(&logs).is_empty());
         assert_eq!(std::fs::read_dir(&logs).unwrap().count(), 1);
-        std::fs::remove_dir(&album).unwrap();
+        std::fs::rename(&away, &hidden).unwrap();
         card_volume(&card, Some("1111-AAAA"));
-        let (_, mut found) = super::jobs_cut_short(&logs);
-        assert_eq!(found.len(), 1);
-        let (log, done) = found.remove(0);
-        assert!(matches!(&done, FolderRenamed(from, to) if *from == album && *to == renamed));
-        super::remove_once_written(log);
-        crate::files::file_io::wait_for_queued_writes();
-        crate::files::file_io::wait_for_queued_writes();
+        assert!(super::delete_jobs_cut_short(&logs).is_empty());
+        assert_eq!(std::fs::read_dir(&logs).unwrap().count(), 0);
+        assert!(renamed.is_dir() && crate::files::file_io::is_surely_gone(&hidden));
         remove_fat_card(&dir, &card);
     }
 
@@ -6040,12 +5975,12 @@ mod tests {
     /// A delete and a Rename Folder killed on a FAT card, where no volume can be read, as in the
     /// Flatpak's sandbox, finish at the next start while the card noted, told by its medium, is
     /// there: the delete forgets the marks of its files, also of one in a folder gone since, and
-    /// the folder counts as renamed. Before, the card's folders, which keep no lasting
-    /// inode, could never be told on a block device, and each log stayed for ever, with the marks
-    /// at the card's old names.
+    /// a Rename Folder to another case of its name, killed after both renames, counts its hidden
+    /// name as free and goes. Before, the card's folders, which keep no lasting inode, could
+    /// never be told on a block device, and each log stayed for ever, with the marks at the
+    /// card's old names.
     #[test]
     fn a_job_killed_on_a_fat_card_finishes_where_no_volume_can_be_read() {
-        use super::JobDoneBeforeAKill::FolderRenamed;
         let (dir, card, logs) = fat_card("start-fat-card-no-volumes");
         card_medium(&card, Some("b007:7"));
         let (sub, album) = (card.join("sub"), card.join("album"));
@@ -6057,23 +5992,18 @@ mod tests {
         log.note(&[b.clone(), c.clone()]);
         log.note_done(&[b.clone(), c.clone()]);
         drop(log);
-        let renamed = card.join("renamed");
-        drop(super::start_folder_log(&logs, &album, &renamed, None).unwrap());
+        let (renamed, hidden) = (card.join("Album"), card.join(".glimt-rename-t-folder"));
+        drop(super::start_folder_log(&logs, &album, &renamed, &hidden).unwrap());
         std::fs::remove_dir(&sub).unwrap();
         std::fs::rename(&album, &renamed).unwrap();
         super::ON_A_BLOCK_DEVICE.with_borrow_mut(|on| on.push(card.clone()));
         super::VOLUMES_UNREADABLE.set(true);
-        let (deletes, mut others) = super::jobs_cut_short(&logs);
+        let deletes = super::delete_jobs_cut_short(&logs);
         super::VOLUMES_UNREADABLE.set(false);
         super::ON_A_BLOCK_DEVICE.with_borrow_mut(Vec::clear);
         assert_eq!(deletes[0].1, [b, c]);
         assert_eq!(let_go(deletes), 1);
-        assert_eq!(others.len(), 1);
-        let (log, done) = others.remove(0);
-        assert!(matches!(&done, FolderRenamed(from, _) if *from == album));
-        super::remove_once_written(log);
-        crate::files::file_io::wait_for_queued_writes();
-        crate::files::file_io::wait_for_queued_writes();
+        assert_eq!(std::fs::read_dir(&logs).unwrap().count(), 0, "a log stayed");
         remove_fat_card(&dir, &card);
     }
 
@@ -6173,7 +6103,7 @@ mod tests {
         crate::files::file_io::take_saves_failed();
         super::ON_A_BLOCK_DEVICE.with_borrow_mut(|on| on.push(card.clone()));
         let mut held = Vec::new();
-        let ((found, _), _, kept) = super::jobs_cut_short_holding_their_names(
+        let (found, _, kept) = super::jobs_cut_short_holding_their_names(
             &super::JobsFolder::in_a_test(&logs),
             |names| held = names,
         );
@@ -6189,7 +6119,7 @@ mod tests {
         assert_eq!(told.len(), 1, "{told:?}");
         assert!(told[0].contains("could not finish"), "{told:?}");
         let logs = super::JobsFolder::in_a_test(&logs);
-        let ((found, _), _, kept) = super::jobs_cut_short_holding_their_names(&logs, |_| {});
+        let (found, _, kept) = super::jobs_cut_short_holding_their_names(&logs, |_| {});
         assert!(kept.is_empty());
         assert_eq!(let_go(found), 2);
         let told = crate::files::file_io::take_saves_failed();

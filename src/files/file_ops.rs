@@ -235,9 +235,6 @@ pub(crate) struct OperationReport {
     /// The log of a delete, removed once the marks and stars of `gone` are forgotten. One found
     /// at the start comes with the files that went before Glimt was killed.
     pub(crate) delete_log: Option<journal::DeleteLog>,
-    /// The log of another job (an Undo from the trash), removed once what the report brings
-    /// along has been written.
-    pub(crate) job_log: Option<crate::files::job_log::JobLog>,
     /// The plans of Rename Many cut short that a repair could not put right, with the list of
     /// their files not under the names they were to get (`journal::names_left`). They are asked
     /// about again at once, with the way out of leaving the names as they are.
@@ -342,9 +339,8 @@ pub(crate) struct UndoTaken {
 
 /// What became of a Rename Folder (`rename_folder_logged`).
 enum FolderRenameEnded {
-    /// The folder has its new name. The log goes once the window has followed it, and a failed
-    /// sync of the new name is told.
-    HasItsNewName(Option<crate::files::job_log::JobLog>, Option<Told>),
+    /// The folder has its new name, and a failed sync of the new name is told.
+    HasItsNewName(Option<Told>),
     /// Another folder is at its path now, which keeps its name.
     NotThePicked(Told),
     /// The folder kept its name, as its log or its rename failed.
@@ -1439,7 +1435,6 @@ impl crate::App {
                 folder_made,
                 untrashable,
                 delete_log,
-                job_log,
                 cut_short_left,
                 marks_at_new_names,
                 marks_put_back,
@@ -1491,10 +1486,6 @@ impl crate::App {
             // The log of a delete goes once the marks of its files that went are forgotten.
             if let Some(log) = delete_log {
                 log.remove_once_forgotten();
-            }
-            // Any other job's log goes once its marks and places are written.
-            if let Some(log) = job_log {
-                journal::remove_once_written(log);
             }
             if let Some(undo) = undo {
                 self.file_operations.keep_reported(undo);
@@ -2522,10 +2513,9 @@ impl crate::App {
             }
             let (_, picked) = picked.wait_for_fingerprints();
             match rename_folder_logged(&old, &new, &picked) {
-                FolderRenameEnded::HasItsNewName(log, error) => {
+                FolderRenameEnded::HasItsNewName(error) => {
                     let _ = report_tx.send(OperationReport {
                         folder_renamed: Some((old, new)),
-                        job_log: log,
                         ..Default::default()
                     });
                     error
@@ -3648,7 +3638,8 @@ pub(crate) fn name_in_the_way_told(
 /// Sends to the window, through `report_tx`, the jobs that Glimt was killed during, found at the
 /// start, and the plans of Rename Many whose renames were all done before the window had
 /// followed them. The marks and collections then follow the files renamed, and the marks and
-/// stars of the files deleted are forgotten, as the jobs' reports would have done.
+/// stars of the files deleted are forgotten, as the jobs' reports would have done. A Rename
+/// Folder's log is put right at the start and sends nothing.
 /// `held` holds back the names that the logs hold while they are looked at, and is sent last,
 /// so that they are let go only once the window has followed every log decided before it.
 fn send_moves_cut_short(report_tx: &AnswerSender<OperationReport>, held: HeldBackFiles) {
@@ -3656,7 +3647,7 @@ fn send_moves_cut_short(report_tx: &AnswerSender<OperationReport>, held: HeldBac
     // another test left there, and act on them.
     let jobs_dir = crate::files::job_log::jobs_dir().filter(|_| !cfg!(test));
     let hold_names = |names: Vec<PathBuf>| held.hold_only(&names);
-    let ((deletes, others), renamed, kept) = match jobs_dir.as_ref() {
+    let (deletes, renamed, kept) = match jobs_dir.as_ref() {
         Some(dir) => journal::jobs_cut_short_holding_their_names(dir, hold_names),
         None => Default::default(),
     };
@@ -3664,19 +3655,6 @@ fn send_moves_cut_short(report_tx: &AnswerSender<OperationReport>, held: HeldBac
         let _ = report_tx.send(OperationReport {
             renames_done: renamed,
             ..Default::default()
-        });
-    }
-    for (log, done) in others {
-        let report = match done {
-            journal::JobDoneBeforeAKill::FolderRenamed(old, new) => OperationReport {
-                folder_renamed: Some((old, new)),
-                ..Default::default()
-            },
-            journal::JobDoneBeforeAKill::NothingToFollow => OperationReport::default(),
-        };
-        let _ = report_tx.send(OperationReport {
-            job_log: Some(log),
-            ..report
         });
     }
     for (log, gone) in deletes {
@@ -3729,14 +3707,15 @@ pub(crate) fn keep_job_logs_in_a_test(folder: &Path) {
     lock_even_if_poisoned(&JOB_LOGS_KEPT_FOR).push(folder.to_path_buf());
 }
 
-/// Makes the log of a Rename Folder of `folder` to `to`, through the hidden name `via` when only
-/// the case changes (`journal::start_folder_log`). Returns `None` where no log is kept (in the
+/// Makes the log of a Rename Folder of `folder` to `to` through the hidden name `via`, as only the
+/// case changes (`journal::start_folder_log`). Returns `None` where no log is kept (in the
 /// tests), and the words of the failure when the log cannot be made, as the job then does not
-/// start: unlike a Move, it frees no room, and it waits for nothing but this one write.
+/// start: a kill between its two renames would leave the folder at the hidden name, where the
+/// user sees its photos as gone, with no log to bring it back.
 fn folder_log(
     folder: &Path,
     to: &Path,
-    via: Option<&Path>,
+    via: &Path,
 ) -> Result<Option<crate::files::job_log::JobLog>, Failure> {
     let Some(dir) = job_log_dir(folder) else {
         return Ok(None);
@@ -3747,8 +3726,9 @@ fn folder_log(
     }
 }
 
-/// Renames the folder `old`, picked as `picked`, to `new`, never over another folder, with a
-/// log of it, as `App::rename_folder`'s thread does.
+/// Renames the folder `old`, picked as `picked`, to `new`, never over another folder, as
+/// `App::rename_folder`'s thread does, with a log of the hidden name that a rename to another
+/// case of the name goes through.
 fn rename_folder_logged(
     old: &Path,
     new: &Path,
@@ -3762,68 +3742,73 @@ fn rename_folder_logged(
             return FolderRenameEnded::NotThePicked(Told::FailedWrite(told.into()));
         }
     };
-    // A log of the folder, so that a kill before the window has followed it leaves the next
-    // start to make the marks follow. The folder keeps its name without it.
     // A new name that differs only in case is the folder itself on a disk that ignores case,
     // which keeps the old spelling after a rename onto it (FAT, rclone), so the folder goes
-    // through a hidden name, in two renames each to a free name.
+    // through a hidden name, in two renames each to a free name, with a log of the hidden name.
+    // Any other rename is one step and keeps no log: after a sudden end, the marks of the files
+    // in the folder may stay at the old path (docs/adr/0011). Never over an empty folder of that
+    // name, also one made since the look.
     let via = crate::images::save::names_fold_together(old, new).then(|| {
         let tag = crate::files::file_io::instance_tag();
         old.with_file_name(format!("{}{tag}-folder", journal::HIDDEN_NAME))
     });
-    let mut log = match folder_log(old, new, via.as_deref()) {
-        Ok(log) => log,
-        Err(warning) => return FolderRenameEnded::KeptItsName(Told::FailedWrite(warning)),
-    };
-    // Never over an empty folder of that name, also one made since the look.
-    let renamed = match via {
-        None => rename_never_over(checked, new),
-        Some(hidden) => match crate::files::file_io::rename_through(checked, &hidden, new) {
-            Through::Done(renamed) => renamed,
-            Through::PutBack(e) => Stepped::NotDone(e),
-            Through::LeftHidden(e) => {
-                // The log stays, and the next start puts the folder right.
-                drop(log);
-                let told = crate::tf!(
-                    "{old} could not be renamed to {new} ({e}) and is at the hidden name {hidden}, which the next start puts right",
-                    old = crate::files::file_io::shown_path(old),
-                    new = crate::files::file_io::shown_path(new),
-                    e,
-                    hidden = crate::files::file_io::shown_path(&hidden)
-                );
-                return FolderRenameEnded::KeptItsName(Told::FailedWrite(told.into()));
+    let (renamed, log) = match via {
+        None => (rename_never_over(checked, new), None),
+        Some(hidden) => {
+            let log = match folder_log(old, new, &hidden) {
+                Ok(log) => log,
+                Err(warning) => return FolderRenameEnded::KeptItsName(Told::FailedWrite(warning)),
+            };
+            match crate::files::file_io::rename_through(checked, &hidden, new) {
+                Through::Done(renamed) => (renamed, log),
+                Through::PutBack(e) => (Stepped::NotDone(e), log),
+                Through::LeftHidden(e) => {
+                    // The log stays, and the next start puts the folder right.
+                    drop(log);
+                    let told = crate::tf!(
+                        "{old} could not be renamed to {new} ({e}) and is at the hidden name {hidden}, which the next start puts right",
+                        old = crate::files::file_io::shown_path(old),
+                        new = crate::files::file_io::shown_path(new),
+                        e,
+                        hidden = crate::files::file_io::shown_path(&hidden)
+                    );
+                    return FolderRenameEnded::KeptItsName(Told::FailedWrite(told.into()));
+                }
             }
-        },
+        }
     };
-    // A rename that may have been done keeps its log, so that the next start makes the marks
-    // follow when the folder is at its new name. The window keeps the old name until then.
     let renamed = match renamed.into_result() {
         Ok(renamed) => renamed,
         Err((e, failed)) => {
-            end_the_log_of_a_failed_folder_rename(failed, log.take());
+            end_the_log_of_a_failed_folder_rename(failed, log);
             let told = crate::tf!("{name}: {e}", name = escaped_name(new), e);
             return FolderRenameEnded::KeptItsName(Told::FailedWrite(told.into()));
         }
     };
     // The marks and collections follow the new name, so it is on disk first. A failed sync is
-    // told, but the window still follows the folder, which has its new name.
+    // told, but the window still follows the folder, which has its new name. The log goes once
+    // the name is on disk, and stays for the next start when the sync failed, as a power cut
+    // could still leave the folder at the hidden name.
     let synced = renamed.sync_folder_of(new);
+    if let (Some(log), Ok(())) = (log, &synced) {
+        log.remove_log();
+    }
     let error = synced
         .err()
         .map(|e| Told::FailedWrite(crate::tf!("{name}: {e}", name = escaped_name(new), e).into()));
-    FolderRenameEnded::HasItsNewName(log, error)
+    FolderRenameEnded::HasItsNewName(error)
 }
 
-/// Ends the `log` of a Rename Folder whose rename failed as `failed`. The log goes once
-/// written, unless the rename may have been done all the same: then it stays, so that the next
-/// start makes the marks follow when the folder is at its new name.
+/// Ends the `log` of a Rename Folder to another case of its name whose rename failed as `failed`.
+/// The log goes, unless its first rename may have been done all the same: then it stays, so that
+/// the next start finishes or undoes it when the folder is at the hidden name.
 fn end_the_log_of_a_failed_folder_rename(
     failed: StepFailed,
     log: Option<crate::files::job_log::JobLog>,
 ) {
     if let Some(mut log) = log {
         log.note_last_step_failed(failed);
-        journal::remove_once_written(log);
+        log.remove_log();
     }
 }
 
@@ -7144,8 +7129,8 @@ mod tests {
     fn no_log_left(
         case: &crate::support::test_support::Case,
     ) -> crate::support::test_support::Started {
-        let (deletes, others) = super::journal::jobs_cut_short(&case.logs());
-        assert!(deletes.is_empty() && others.is_empty(), "a log in {case:?}");
+        let deletes = super::journal::delete_jobs_cut_short(&case.logs());
+        assert!(deletes.is_empty(), "a log in {case:?}");
         crate::support::test_support::Started::default()
     }
 
@@ -7225,7 +7210,7 @@ mod tests {
             crate::files::file_io::wait_for_queued_writes();
         };
         let start_again = |logs: &std::path::Path| {
-            let ((found, _), _, held) = super::journal::jobs_cut_short_holding_their_names(
+            let (found, _, held) = super::journal::jobs_cut_short_holding_their_names(
                 &crate::files::job_log::JobsFolder::in_a_test(logs),
                 |_| {},
             );
@@ -7724,37 +7709,68 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// A Rename Folder whose rename a share did and lost the answer of, with the look at the
-    /// new name failing too, keeps its log, and the next start makes the marks follow the new
-    /// name. Before, the log went with the error, and the marks of the files in the folder
-    /// stayed at their old paths for good.
+    /// A Rename Folder to another case of its name whose first rename, to the hidden name, a
+    /// share did and lost the answer of, with the look at the hidden name failing too, keeps its
+    /// log, and the next start gives the folder its new name. Before, the log went with the
+    /// error, and the folder stayed at the hidden name, where its photos are seen as lost.
     #[test]
     fn a_folder_rename_that_cannot_tell_keeps_its_log() {
         let dir = contract_folder("folder-rename-cannot-tell");
-        let (old, new, jobs) = (dir.join("old"), dir.join("new"), dir.join("jobs"));
-        std::fs::create_dir(&old).unwrap();
-        let log = super::journal::start_folder_log(&jobs, &old, &new, None).unwrap();
-        let share = crate::support::test_support::SimulatedShare::over(&dir);
+        let (photos, jobs) = (dir.join("photos"), dir.join("jobs"));
+        let (old, new) = (photos.join("old"), photos.join("Old"));
+        std::fs::create_dir_all(&old).unwrap();
+        super::keep_job_logs_in_a_test(&dir);
+        let tag = crate::files::file_io::instance_tag();
+        let hidden = photos.join(format!("{}{tag}-folder", super::journal::HIDDEN_NAME));
+        let share = crate::support::test_support::SimulatedShare::over(&photos);
         share.loses_answers_from(&old, libc::EIO);
-        share.fails(&new, libc::EIO);
-        let renamed = crate::files::file_io::rename_never_over(
-            crate::files::file_io::Checked::in_a_test(&old),
-            &new,
-        );
+        share.fails(&hidden, libc::EIO);
+        let picked = crate::files::file_io::PickedFiles::new(vec![old.clone()]);
+        let (_, picked) = picked.wait_for_fingerprints();
+        let ended = super::rename_folder_logged(&old, &new, &picked);
         drop(share);
-        assert!(
-            matches!(renamed, super::Stepped::MaybeDone(_)),
-            "{renamed:?}"
+        assert!(matches!(ended, super::FolderRenameEnded::KeptItsName(_)));
+        assert!(hidden.is_dir());
+        assert_eq!(std::fs::read_dir(&jobs).unwrap().count(), 1, "the log went");
+        assert!(super::journal::delete_jobs_cut_short(&jobs).is_empty());
+        assert_eq!(
+            std::fs::read_dir(&jobs).unwrap().count(),
+            0,
+            "the log stayed"
         );
-        super::end_the_log_of_a_failed_folder_rename(super::StepFailed::MayHaveBeenDone, Some(log));
-        crate::files::file_io::wait_for_queued_writes();
-        crate::files::file_io::wait_for_queued_writes();
-        let (_, found) = super::journal::jobs_cut_short(&jobs);
+        assert!(new.is_dir() && crate::files::file_io::is_surely_gone(&hidden));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// A Rename Folder to another case of its name whose folder sync after its second rename
+    /// fails tells the failure and still has its new name, and keeps its log for the next start,
+    /// as a power cut could still leave the folder at the hidden name. The next start, which
+    /// finds the hidden name free, removes it. Before, the log went all the same.
+    #[test]
+    fn a_folder_rename_whose_last_sync_fails_keeps_its_log() {
+        let dir = contract_folder("folder-rename-sync-fails");
+        let (photos, jobs) = (dir.join("photos"), dir.join("jobs"));
+        let (old, new) = (photos.join("old"), photos.join("Old"));
+        std::fs::create_dir_all(&old).unwrap();
+        super::keep_job_logs_in_a_test(&dir);
+        let share = crate::support::test_support::SimulatedShare::over(&photos);
+        share.sync_fails(&photos, libc::EIO);
+        let picked = crate::files::file_io::PickedFiles::new(vec![old.clone()]);
+        let (_, picked) = picked.wait_for_fingerprints();
+        let ended = super::rename_folder_logged(&old, &new, &picked);
+        drop(share);
         assert!(matches!(
-            &found[..],
-            [(_, super::journal::JobDoneBeforeAKill::FolderRenamed(from, to))]
-                if *from == old && *to == new
+            ended,
+            super::FolderRenameEnded::HasItsNewName(Some(_))
         ));
+        assert!(new.is_dir());
+        assert_eq!(std::fs::read_dir(&jobs).unwrap().count(), 1, "the log went");
+        assert!(super::journal::delete_jobs_cut_short(&jobs).is_empty());
+        assert_eq!(
+            std::fs::read_dir(&jobs).unwrap().count(),
+            0,
+            "the log stayed"
+        );
         std::fs::remove_dir_all(dir).unwrap();
     }
 
@@ -9327,19 +9343,19 @@ mod tests {
         std::fs::remove_dir_all(dir).unwrap();
     }
 
-    /// The window's Rename Folder keeps a job log from before its step until the marks it moves
-    /// are written, and removes it then; a Move to Trash and its Undo keep none
-    /// (docs/adr/0011). The writer that removes a log is held after the Rename Folder, so that
-    /// the log is seen still there once the job is over, and gone once the writes are done. The
-    /// marks of a file trashed come back with its Undo, and those of a file in a folder renamed
-    /// follow it. Before, the window's jobs kept no log in the tests, so no test saw them keep
-    /// one.
+    /// The window's Move to Trash, its Undo and a Rename Folder in one step keep no job log
+    /// (docs/adr/0011), so a Rename Folder goes through also where no log can be written (a
+    /// file at the name of the folder of the logs). The marks of a file trashed come back with
+    /// its Undo, and those of a file in a folder renamed follow it. Before, the Rename Folder
+    /// kept a log until its marks were written, and kept its name where none could be made.
     #[test]
-    fn a_folder_rename_keeps_its_log_until_its_marks_are_written() {
+    fn the_window_jobs_on_a_folder_and_the_trash_keep_no_log_and_marks_follow() {
         let d = contract_folder("app-job-logs");
         let (a, inside, jobs) = (d.join("a.png"), d.join("sub/c.png"), d.join("jobs"));
         let renamed = d.join("renamed/c.png");
         image::RgbImage::new(2, 2).save(&inside).unwrap();
+        // A file where the folder of the logs goes, so that no log can be made in it.
+        std::fs::write(&jobs, b"").unwrap();
         super::keep_job_logs_in_a_test(&d);
         let (mut app, ctx) = app_on(&d);
         #[cfg(feature = "marks")]
@@ -9349,14 +9365,6 @@ mod tests {
         );
         let marked = if cfg!(feature = "marks") { 3 } else { 0 };
         let logs = || std::fs::read_dir(&jobs).map_or(0, |names| names.count());
-        // Holds the writer that removes a log, until the sender it returns is dropped.
-        let hold_the_remover = || {
-            let (release, held) = std::sync::mpsc::channel::<()>();
-            crate::files::file_io::write_later_in_user_folders(move || {
-                let _ = held.recv();
-            });
-            release
-        };
         let writes_done = || {
             crate::files::file_io::wait_for_queued_writes();
             crate::files::file_io::wait_for_queued_writes();
@@ -9392,17 +9400,11 @@ mod tests {
         let side = crate::metadata::xmp::sidecar(&a);
         assert_eq!(std::fs::read_to_string(side).unwrap(), "a");
         // Rename Folder, with a marked file inside.
-        let release = hold_the_remover();
         app.dialogs.act_on_folder(d.join("sub"));
         app.rename_folder(&ctx, "renamed");
         assert!(run_background_until(&mut app, &ctx, |app| over(app) && renamed.exists()));
-        assert!(
-            logs() > 0,
-            "the Rename Folder's log went before its marks followed"
-        );
-        drop(release);
         writes_done();
-        assert_eq!(logs(), 0, "the Rename Folder's log stayed");
+        assert!(jobs.is_file(), "a log was made");
         assert_eq!((stars(&app, &renamed), stars(&app, &inside)), (marked, 0));
         std::fs::remove_dir_all(d).unwrap();
     }
@@ -11626,9 +11628,9 @@ mod tests {
         }
     }
 
-    /// Does what the next start does with the logs of folder jobs that `case` left, and what the
-    /// window then does with them: the marks of the files of a folder renamed follow it. Each log
-    /// goes once followed. A Move Folder to Trash keeps none.
+    /// Does what the next start does with the logs of folder jobs that `case` left: a Rename
+    /// Folder to another case of its name left at its hidden name gets its new name, and its log
+    /// goes. No marks follow (docs/adr/0011), and a Move Folder to Trash keeps no log.
     fn start_after_a_folder_job(
         case: &crate::support::test_support::Case,
     ) -> crate::support::test_support::Started {
@@ -11640,33 +11642,9 @@ mod tests {
         case: &crate::support::test_support::Case,
         kind: &str,
     ) -> crate::support::test_support::Started {
-        use super::journal::JobDoneBeforeAKill;
         super::test_mount(&case.dir, Some(kind));
-        let (deletes, others) = super::journal::jobs_cut_short(&case.logs());
-        assert!(deletes.is_empty());
-        let mut started = crate::support::test_support::Started::default();
-        let below = |folder: &std::path::Path| -> Vec<PathBuf> {
-            (case.files.iter())
-                .filter(|file| file.path.starts_with(folder))
-                .map(|file| file.path.clone())
-                .collect()
-        };
-        for (log, done) in others {
-            match done {
-                JobDoneBeforeAKill::FolderRenamed(old, new) => {
-                    let moved = below(&old).into_iter().map(|path| {
-                        let at = new.join(path.strip_prefix(&old).unwrap());
-                        (path, at)
-                    });
-                    started.followed.extend(moved);
-                }
-                JobDoneBeforeAKill::NothingToFollow => {}
-            }
-            super::journal::remove_once_written(log);
-        }
-        crate::files::file_io::wait_for_queued_writes();
-        crate::files::file_io::wait_for_queued_writes();
-        started
+        assert!(super::journal::delete_jobs_cut_short(&case.logs()).is_empty());
+        crate::support::test_support::Started::default()
     }
 
     /// A Rename Folder of a folder of photos with a sidecar, killed, and cut off by a power cut,

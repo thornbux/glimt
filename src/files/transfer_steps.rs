@@ -1998,8 +1998,8 @@ mod tests {
     fn start_after_a_transfer(
         case: &crate::support::test_support::Case,
     ) -> crate::support::test_support::Started {
-        let (deletes, others) = super::journal::jobs_cut_short(&case.logs());
-        assert!(deletes.is_empty() && others.is_empty(), "{case:?}");
+        let deletes = super::journal::delete_jobs_cut_short(&case.logs());
+        assert!(deletes.is_empty(), "{case:?}");
         crate::support::test_support::Started::default()
     }
 

@@ -310,13 +310,14 @@ pub(crate) const MANUAL: &[(&str, &str)] = &[
          files by hand. Nothing is renamed or deleted then. A new name that starts with a dot, \
          of a file or a folder, is refused unless View → Show Hidden Files is on, as the list \
          would hide it.\n\n\
-         When Glimt was stopped in the middle of a delete for good, a rename, Rename Many or \
-         Rename Folder (a crash, kill -9, a power cut), the next start puts it right: the marks \
-         and stars are forgotten for the files deleted and follow the files renamed, and those \
-         files wait until it has. After a Move, a Move to Trash, a Move Folder to Trash, or the \
-         Undo of a Move or from the trash cut short, the photos and sidecars are where the job \
-         left them (a sidecar may be in the trash, or at its photo's old name), but marks and \
-         stars may stay at the old names or be lost. \
+         When Glimt was stopped in the middle of a delete for good, a rename or Rename Many (a \
+         crash, kill -9, a power cut), the next start puts it right: the marks and stars are \
+         forgotten for the files deleted and follow the files renamed, and those files wait \
+         until it has. A Rename Folder to another case of its name that was stopped between its \
+         two renames gets its new name at the next start. After a Move, a Move to Trash, a Move \
+         Folder to Trash, a Rename Folder, or the Undo of a Move or from the trash cut short, \
+         the photos and sidecars are where the job left them (a sidecar may be in the trash, or \
+         at its photo's old name), but marks and stars may stay at the old names or be lost. \
          When it cannot finish one yet, because it cannot be sure what became of a file (on a \
          card or stick that is not there or may not be the one the job worked on, or on a share \
          that does not answer), it keeps the job for a later start and says so. Until then it \

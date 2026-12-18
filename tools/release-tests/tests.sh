@@ -2541,55 +2541,6 @@ for v in new old; do
     fusermount3 -uz $m
 done
 
-section "rclone that ignores case: Rename Folder to another case killed after both renames, before its marks followed: the next start puts the stars at the new name"
-# r2 B1: the folder is at Album when the kill comes, but a look at album still finds it on a disk
-# that ignores case. The start must decide by the folder's exact listing, so the stars follow to
-# Album; a start that looks with stat leaves them at album, where no photo is listed. The marks
-# lock is held from outside, so the kill comes after both renames and before the marks moved.
-fuse=yes
-for v in new old; do
-    as_version $v
-    b=/tmp/fold-kill-back-$v m=/tmp/fold-kill-$v
-    mkdir -p $b $m
-    rclone mount --daemon --vfs-case-insensitive $b $m 2>/dev/null
-    if ! grep -q " $m fuse.rclone " /proc/mounts; then
-        fail "no rclone mount: run.sh's containers need --privileged for /dev/fuse"
-        continue
-    fi
-    mkdir -p $m/album; blue_photo 64x64 $m/album/p.jpg
-    mkdir -p $(dirname $MARKS); printf '0\t3\t%s\n' $m/album/p.jpg >$MARKS
-    rm -rf $XDG_STATE_HOME/glimt/jobs
-    start $m
-    rm -f /tmp/fold-lock-held
-    python3 -c "
-import fcntl, os, sys, time
-held = open(sys.argv[1], 'w')
-fcntl.flock(held, fcntl.LOCK_EX)
-open('/tmp/fold-lock-held', 'w').close()
-time.sleep(120)" "$(dirname $MARKS)/.marks.lock" &
-    fold_locker=$!
-    until_file /tmp/fold-lock-held
-    rclick album; until_drawn "Rename Folder…"
-    menu "Rename Folder…"; until_drawn "OK (Enter)"; key ctrl+a
-    xdotool type --delay 30 Album; sleep 0.4; xdotool key Return
-    if until_ok "[ -d $b/Album ] && [ ! -d $b/album ] && [ -z \"\$(ls -A $b | grep '^\.glimt-rename')\" ]" 20; then
-        renamed=yes
-    else
-        renamed=no
-    fi
-    kill -9 $GPID 2>/dev/null; wait $GPID 2>/dev/null
-    kill $fold_locker 2>/dev/null; wait $fold_locker 2>/dev/null
-    start $m; until_at_rest; quit
-    got="renamed: $renamed $(ls $b | grep -ix album) $(awk -F'\t' -v p=$m/Album/p.jpg '$3 == p {print $2}' $MARKS)/$(awk -F'\t' -v p=$m/album/p.jpg '$3 == p' $MARKS | wc -l | tr -d ' ')"
-    if [ $V = new ]; then
-        expect "Rename Folder album to Album killed after both renames: the next start puts the stars at Album, none left at album" \
-            "$got" "renamed: yes Album 3/0"
-    else
-        note "old: Rename Folder album to Album killed: $got"
-    fi
-    fusermount3 -uz $m
-done
-
 section "sshfs over ssh to localhost: a case-only Rename, a Move with its sidecar and its Undo, a Rename Many swap, all whole"
 # sshfs has hard links but answers RENAME_NOREPLACE onto a free name with EINVAL (#326). The
 # sshd and the tester's key come with fuse=yes. See odd_mount_steps: guards that 0.118 passes
@@ -6271,59 +6222,121 @@ PY
     done
 done
 
-section "the last release killed (kill -9) during a Move: a start of this one removes its Move log"
-# This release keeps no Move log (#342). A start removes the one that the last release left at
-# a kill, unread and untold (job_log::DROPPED_JOB_KINDS), and every photo stays under a name in
-# either folder; its stars are best effort (docs/adr/0011). Run as "new" with the home of the
-# new release, and as "old" with the old release's binary for both runs, to compare. The log is
-# counted in jobs/, or in moves/ for a last release of 0.92 or older.
-faults=yes
+section "Glimt 0.123 killed (kill -9) during a Delete for good and during a Rename Folder to another case on rclone that ignores case: a start of this one keeps every photo and sidecar, none hidden, no log left; a Rename Folder goes through where no log can be written"
+# Cleanup 3: this release no longer reads the logs of Glimt 0.106 and older, and a Rename Folder
+# keeps a log only for a rename to another case of its name, of its hidden name (`via`). Run as
+# "new" with 0.123 killed and this release started, and as "old" with 0.123 for both, to
+# compare. The Delete for good waits at a sidecar lock held from outside, as by another window,
+# so the kill comes with the chunk that needs it noted in its log. The Rename Folder album to
+# Album on rclone mount --vfs-case-insensitive goes through a hidden name; the marks lock is held
+# from outside, so 0.123 keeps its log after both renames until the kill, and this start reads
+# a `via` log whose hidden name is free. Its log is set aside while the Rename Folder runs, so
+# that the start of 0.123 for it does not put the delete's log right first. These kill checks
+# cannot fail on 0.123: it keeps every photo and removes both logs too, so they are strict on
+# the new run alone. The last check does fail on 0.123: with a file where the folder of the
+# logs goes, 0.123 refuses a Rename Folder whose log it cannot write, and this release, which
+# keeps no log for a rename in one step, renames the folder.
+fuse=yes
 for v in new old; do
     as_version new
     second=$BIN
     [ $v = old ] && second=/opt/glimt-old
-    mkdir -p $XDG_STATE_HOME/glimt
-    rm -rf $XDG_STATE_HOME/glimt/jobs $XDG_STATE_HOME/glimt/moves $XDG_STATE_HOME/glimt/deletes
-    # #289: the photos are read from the slowed FUSE share (as in the section of the killed Undo),
-    # so the kill lands in the middle of the Move on any machine.
-    if ! grep -q ' /mnt/lossy fuse' /proc/mounts; then
-        fail "no FUSE share at /mnt/lossy: run.sh's containers need --privileged for /dev/fuse"
-        break
-    fi
-    d=/mnt/lossy/old-log-$v to=/tmp/old-log-to-$v
-    rm -f /tmp/lossy-slow
-    rm -rf $d $to; mkdir -p $d $to
-    head -c 1000000 /dev/urandom >$d/001.jpg
-    for i in $(seq -w 2 200); do ln $d/001.jpg $d/$i.jpg; done
-    for i in $(seq -w 1 200); do printf '0\t3\t%s/%s.jpg\n' $d $i; done >$MARKS
-    config
-    BIN=/opt/glimt-old start $d
-    BIN=/opt/glimt-old until_listed $d/200.jpg
+    jobs=$XDG_STATE_HOME/glimt/jobs aside=/tmp/upgrade-logs-$v
+    d=/tmp/upgrade-delete-$v b=/tmp/upgrade-fold-back-$v m=/tmp/upgrade-fold-$v
+    rm -rf $jobs $aside $d $b; mkdir -p $jobs $aside $d $b $m
+    # A Delete for good of 1,000 photos with sidecars, killed while it waits at a sidecar lock.
+    convert -size 32x32 xc:blue $d/0001.jpg
+    for i in $(seq -w 2 1000); do ln $d/0001.jpg $d/$i.jpg; done
+    for i in $(seq -w 1 1000); do echo "sidecar $i" >$d/$i.jpg.xmp; done
+    config confirm_delete=false
+    rm -f /tmp/upgrade-lock-held
+    python3 -c "
+import fcntl, os, sys, time
+os.makedirs(os.path.dirname(sys.argv[1]), mode=0o700, exist_ok=True)
+held = open(sys.argv[1], 'w')
+fcntl.flock(held, fcntl.LOCK_EX)
+open('/tmp/upgrade-lock-held', 'w').close()
+time.sleep(120)" "$XDG_RUNTIME_DIR/glimt/sidecar-locks/32" &
+    upgrade_locker=$!
+    until_file /tmp/upgrade-lock-held
+    BIN=/opt/glimt-old
+    start $d
+    until_listed $d/1000.jpg
     key ctrl+a
-    answer $to
-    echo /old-log-$v >/tmp/lossy-slow
-    key ctrl+m
-    for i in $(seq 1200); do [ "$(ls $to | grep -c 'jpg$')" -ge 3 ] && break; sleep 0.1; done
-    kill -9 $GPID; wait $GPID 2>/dev/null
-    rm -f /tmp/lossy-slow
-    move_logs() {
-        echo $(($(ls $XDG_STATE_HOME/glimt/moves 2>/dev/null | grep -cv '^files$') +
-            $(find $XDG_STATE_HOME/glimt/jobs -maxdepth 1 -type f 2>/dev/null | wc -l)))
-    }
-    old_logs=$(move_logs)
-    BIN=$second start $to; BIN=$second until_at_rest; BIN=$second quit
-    got=$(python3 - $d $to <<'PY'
-import os, sys
-d, to = sys.argv[1:]
-print(sum(any(os.path.isfile(f"{p}/{i:03d}.jpg") for p in (d, to)) for i in range(1, 201)))
-PY
-)
-    left=$(move_logs)
-    rm -rf $d $to
+    key shift+Delete
+    python3 -c "
+import os, sys, time
+d = sys.argv[1]
+gone = lambda: 1000 - sum(n.endswith('.jpg') for n in os.listdir(d))
+end, last, still = time.time() + 60, -1, 0
+while time.time() < end:
+    now = gone()
+    if now >= 30 and still >= 10:
+        break
+    still = still + 1 if now == last else 0
+    last = now
+    time.sleep(0.1)" $d
+    kill -9 $GPID 2>/dev/null; wait $GPID 2>/dev/null
+    kill $upgrade_locker 2>/dev/null; wait $upgrade_locker 2>/dev/null
+    deleted=$((1000 - $(ls $d | grep -c 'jpg$')))
+    delete_logs=$(find $jobs -maxdepth 1 -type f | wc -l | tr -d ' ')
+    mv $jobs/* $aside/ 2>/dev/null
+    # A Rename Folder album to Album on rclone that ignores case, killed after both renames,
+    # while its marks wait for the lock held from outside.
+    rclone mount --daemon --vfs-case-insensitive $b $m 2>/dev/null
+    if ! grep -q " $m fuse.rclone " /proc/mounts; then
+        fail "no rclone mount: run.sh's containers need --privileged for /dev/fuse"
+        continue
+    fi
+    mkdir -p $m/album; blue_photo 64x64 $m/album/p.jpg
+    mkdir -p $(dirname $MARKS); printf '0\t3\t%s\n' $m/album/p.jpg >$MARKS
+    start $m
+    rm -f /tmp/upgrade-lock-held
+    python3 -c "
+import fcntl, os, sys, time
+held = open(sys.argv[1], 'w')
+fcntl.flock(held, fcntl.LOCK_EX)
+open('/tmp/upgrade-lock-held', 'w').close()
+time.sleep(120)" "$(dirname $MARKS)/.marks.lock" &
+    upgrade_locker=$!
+    until_file /tmp/upgrade-lock-held
+    rclick album; until_drawn "Rename Folder…"
+    menu "Rename Folder…"; until_drawn "OK (Enter)"; key ctrl+a
+    xdotool type --delay 30 Album; sleep 0.4; xdotool key Return
+    until_ok "[ -d $b/Album ] && [ ! -d $b/album ] && [ -z \"\$(ls -A $b | grep '^\.glimt-rename')\" ]" 20
+    kill -9 $GPID 2>/dev/null; wait $GPID 2>/dev/null
+    kill $upgrade_locker 2>/dev/null; wait $upgrade_locker 2>/dev/null
+    folder_logs=$(find $jobs -maxdepth 1 -type f | wc -l | tr -d ' ')
+    mv $aside/* $jobs/ 2>/dev/null
+    # The start of this release (new), or of 0.123 again (old).
+    BIN=$second
+    start $m; until_at_rest; quit
+    # Photos left, photos without their sidecar, hidden names, logs left.
+    got="$(ls $d | grep -c 'jpg$') $(for p in $d/*.jpg; do [ -e "$p.xmp" ] || echo $p; done | wc -l | tr -d ' ') $(ls -A $d $b | grep -c '^\.glimt') $(find $jobs -maxdepth 1 -type f | wc -l | tr -d ' ') $(ls $b | tr '\n' ' ')$(ls $b/Album 2>/dev/null)"
+    fusermount3 -uz $m
+    # A Rename Folder where no log can be written: a file at the name of the folder of the logs.
+    c=/tmp/upgrade-no-log-$v
+    rm -rf $c $jobs; mkdir -p $c/sub; blue_photo 64x64 $c/sub/p.jpg
+    touch $jobs
+    start $c
+    rclick sub; until_drawn "Rename Folder…"
+    menu "Rename Folder…"; until_drawn "OK (Enter)"; key ctrl+a
+    xdotool type --delay 30 renamed; sleep 0.4; xdotool key Return
+    until_ok "[ -d $c/renamed ]" 10
+    until_at_rest; quit
+    no_log="$(ls $c | tr '\n' ' ')"
+    rm -rf $c $jobs $d $b $m $aside
     if [ $v = new ]; then
-        expect "the last release killed during a Move left its log" "$([ $old_logs -gt 0 ] && echo yes)" yes
-        expect "a start of this release: every photo under a name, the old log removed" "$got $left" "200 0"
-    else note "old: named, logs left: $got $left"; fi
+        expect "0.123 killed in the middle of the Delete, its log left" \
+            "$([ $deleted -gt 0 ] && [ $deleted -lt 1000 ] && echo yes) $delete_logs" "yes 1"
+        expect "0.123 killed after the Rename Folder's renames, its log left" "$folder_logs" 1
+        expect "a start of this release: each photo left with its sidecar, none hidden, no log, the folder at Album with its photo" \
+            "$got" "$((1000 - deleted)) 0 0 0 Album p.jpg"
+        expect "a Rename Folder where no log can be written: the folder renamed" "$no_log" "renamed "
+    else
+        note "old: photos left, without a sidecar, hidden, logs, folder: $got ($deleted deleted, logs $delete_logs $folder_logs)"
+        note "old: a Rename Folder where no log can be written: $no_log"
+    fi
 done
 
 section "the last release killed (kill -9) during a Rename Many: a start of this one puts its plan right once"
@@ -6410,9 +6423,10 @@ PY
 done
 
 section "Glimt killed (kill -9) mid-job on a stick that is then taken out: each job log and the marks wait for it, and are put right once it is back"
-# The jobs that a start puts right after a kill (a Delete, Rename Folder and Rename Many), each
-# on the stick at /mnt/stick. A Move to Trash, its Undo and Move Folder to Trash keep no log
-# since 0.123 (docs/adr/0011), so they are not here. After the kill the stick is taken out, and its mount point stays as an empty
+# The jobs that a start puts right after a kill (a Delete and Rename Many), each on the stick at
+# /mnt/stick. A Move to Trash, its Undo and Move Folder to Trash keep no log since 0.123, and a
+# Rename Folder only for a rename to another case of its name since 0.124 (docs/adr/0011), so
+# they are not here. After the kill the stick is taken out, and its mount point stays as an empty
 # folder, as an fstab mount of a share or stick does. A start then cannot tell whether the files
 # went, so it keeps the log and every mark. Before 0.93 a start took the empty mount point for
 # the folder and lost the marks of the files under it. Once the stick is back with the same
@@ -6493,7 +6507,6 @@ if ! mountpoint -q /mnt/stick; then
 else
     locker=
     mkdir -p /tmp/stick-elsewhere $XDG_STATE_HOME/glimt $XDG_DATA_HOME/glimt/collections
-    saved=$XDG_DATA_HOME/glimt/collections/stick.gqv
     # A Delete of 1,000 photos with sidecars on the stick, from the collection shown, killed
     # while it waits at a sidecar lock held from outside.
     for how in delete; do
@@ -6532,36 +6545,6 @@ while time.time() < end:
             "$there $there $there 0 0 0"
         expect "killed in the middle of the $how" "$([ $gone -gt 0 ] && [ $gone -lt 1000 ] && echo yes)" yes
         rm -rf $d $shown
-    done
-    # Rename Folder of a folder of 20 photos on the stick, from the folder list. The marks lock
-    # is held from outside, so the kill comes after the folder went and before its marks
-    # followed.
-    for how in rename; do
-        d=/mnt/stick/Album
-        rm -rf /mnt/stick/* $XDG_STATE_HOME/glimt/jobs; mkdir -p $d
-        convert -size 32x32 xc:blue $d/01.jpg
-        for i in $(seq -w 2 20); do ln $d/01.jpg $d/$i.jpg; done
-        ls $d >/tmp/stick-names
-        marks_for $d
-        collection_of $d $saved
-        start /mnt/stick
-        hold_lock $(dirname $MARKS)/.marks.lock
-        rclick Album; until_drawn "Rename Folder…"
-        menu "Rename Folder…"; until_drawn "OK (Enter)"; key ctrl+a
-        xdotool type --delay 30 Renamed; sleep 0.4; xdotool key Return
-        # The kill comes once the folder went, with no other wait. The log holds every record
-        # from before the folder went, a start decides by the names, and the lock held keeps the
-        # marks back until the kill.
-        until_ok "[ ! -e $d ]" 30
-        expect "folder $how: the folder went before the kill" "$([ ! -e $d ] && echo yes)" yes
-        # Its marks wait for the lock, so the job log is still there: the restart must follow.
-        expect "folder $how: its job log still there at the kill" "$(job_logs)" 1
-        kill_and_take_out "folder $how" 20
-        start /tmp/stick-elsewhere; until_at_rest; quit
-        expect "Rename Folder killed, the stick back: each photo with its stars and collection entry at the new name, the log gone" \
-            "$(python3 /tmp/stick-check.py $MARKS $saved /mnt/stick/Renamed) $(job_logs)" \
-            "20 20 20 0 0 0"
-        rm -rf /mnt/stick/* $saved
     done
     # Rename Many of 2,000 photos on the stick, sorted descending to 0001…: each takes the name
     # of another, so all go through hidden names. Each photo ends with its own number, and has

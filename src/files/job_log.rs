@@ -567,7 +567,6 @@ impl JobLog {
 
     /// Removes the log, when its job is over and what it changed has been written, and lets
     /// go of its lock.
-    #[cfg(test)]
     pub(crate) fn remove_log(mut self) -> bool {
         (self.end_of_job()).is_some_and(|sure| remove_job_log(&self.path, sure))
     }
