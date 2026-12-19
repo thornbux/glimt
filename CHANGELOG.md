@@ -5,6 +5,13 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed
+
+- Find Duplicates shows a box for each step of its search, green when done, and names the step
+  running with its count, such as "Reading checksums… 12,400 of 18,000". Before, one
+  "Comparing…" count started again at each step. By name the search has one step, by size or
+  dimensions two, by checksum five and by similarity three.
+
 ## [0.124.0] - 2026-12-19
 
 ### Changed
