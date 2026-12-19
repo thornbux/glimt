@@ -5,6 +5,8 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.124.0] - 2026-12-19
+
 ### Changed
 
 - The crop bar's Save Copy and Cancel buttons have a background, as in windows and dialogs.
@@ -5575,7 +5577,8 @@ The first release. Glimt is not 1.0 yet: it is in daily use, but expect rough ed
 - Remote control from the command line: `glimt --remote` and `--remote-all`.
 - Remembers the folder, window size and position.
 
-[Unreleased]: https://github.com/thornbux/glimt/compare/v0.123.0...HEAD
+[Unreleased]: https://github.com/thornbux/glimt/compare/v0.124.0...HEAD
+[0.124.0]: https://github.com/thornbux/glimt/compare/v0.123.0...v0.124.0
 [0.123.0]: https://github.com/thornbux/glimt/compare/v0.122.0...v0.123.0
 [0.122.0]: https://github.com/thornbux/glimt/compare/v0.121.0...v0.122.0
 [0.121.0]: https://github.com/thornbux/glimt/compare/v0.120.0...v0.121.0
