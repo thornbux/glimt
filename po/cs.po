@@ -745,8 +745,43 @@ msgstr "Kontrolní součet (shodné soubory)"
 
 #: src/features/duplicates.rs
 #, fuzzy
-msgid "Comparing… {done} of {total}"
-msgstr "Porovnávání… {done} z {total}"
+msgid "Looking for files reached twice… {done} of {total}"
+msgstr "Hledání souborů dosažených dvakrát… {done} z {total}"
+
+#: src/features/duplicates.rs
+#, fuzzy
+msgid "Reading sizes… {done} of {total}"
+msgstr "Čtení velikostí… {done} z {total}"
+
+#: src/features/duplicates.rs
+#, fuzzy
+msgid "Reading dimensions… {done} of {total}"
+msgstr "Čtení rozměrů… {done} z {total}"
+
+#: src/features/duplicates.rs
+#, fuzzy
+msgid "Looking at the candidates… {done} of {total}"
+msgstr "Prohlížení kandidátů… {done} z {total}"
+
+#: src/features/duplicates.rs
+#, fuzzy
+msgid "Reading checksums… {done} of {total}"
+msgstr "Čtení kontrolních součtů… {done} z {total}"
+
+#: src/features/duplicates.rs
+#, fuzzy
+msgid "Comparing byte by byte… {done} of {total}"
+msgstr "Porovnávání bajt po bajtu… {done} z {total}"
+
+#: src/features/duplicates.rs
+#, fuzzy
+msgid "Reading the pictures… {done} of {total}"
+msgstr "Čtení obrázků… {done} z {total}"
+
+#: src/features/duplicates.rs
+#, fuzzy
+msgid "Comparing the pictures… {done} of {total}"
+msgstr "Porovnávání obrázků… {done} z {total}"
 
 #: src/features/duplicates.rs
 #, fuzzy

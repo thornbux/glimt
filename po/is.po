@@ -630,8 +630,43 @@ msgstr "Gátsumma (eins skrár)"
 
 #: src/features/duplicates.rs
 #, fuzzy
-msgid "Comparing… {done} of {total}"
-msgstr "Ber saman… {done} af {total}"
+msgid "Looking for files reached twice… {done} of {total}"
+msgstr "Leitar að skrám sem nást tvisvar… {done} af {total}"
+
+#: src/features/duplicates.rs
+#, fuzzy
+msgid "Reading sizes… {done} of {total}"
+msgstr "Les stærðir… {done} af {total}"
+
+#: src/features/duplicates.rs
+#, fuzzy
+msgid "Reading dimensions… {done} of {total}"
+msgstr "Les mál… {done} af {total}"
+
+#: src/features/duplicates.rs
+#, fuzzy
+msgid "Looking at the candidates… {done} of {total}"
+msgstr "Skoðar möguleikana… {done} af {total}"
+
+#: src/features/duplicates.rs
+#, fuzzy
+msgid "Reading checksums… {done} of {total}"
+msgstr "Les gátsummur… {done} af {total}"
+
+#: src/features/duplicates.rs
+#, fuzzy
+msgid "Comparing byte by byte… {done} of {total}"
+msgstr "Ber saman bæti fyrir bæti… {done} af {total}"
+
+#: src/features/duplicates.rs
+#, fuzzy
+msgid "Reading the pictures… {done} of {total}"
+msgstr "Les myndirnar… {done} af {total}"
+
+#: src/features/duplicates.rs
+#, fuzzy
+msgid "Comparing the pictures… {done} of {total}"
+msgstr "Ber saman myndirnar… {done} af {total}"
 
 #: src/features/duplicates.rs
 #, fuzzy

@@ -630,8 +630,43 @@ msgstr "Kontrollsumma (identiska filer)"
 
 #: src/features/duplicates.rs
 #, fuzzy
-msgid "Comparing… {done} of {total}"
-msgstr "Jämför … {done} av {total}"
+msgid "Looking for files reached twice… {done} of {total}"
+msgstr "Letar efter filer som nås två gånger … {done} av {total}"
+
+#: src/features/duplicates.rs
+#, fuzzy
+msgid "Reading sizes… {done} of {total}"
+msgstr "Läser storlekar … {done} av {total}"
+
+#: src/features/duplicates.rs
+#, fuzzy
+msgid "Reading dimensions… {done} of {total}"
+msgstr "Läser dimensioner … {done} av {total}"
+
+#: src/features/duplicates.rs
+#, fuzzy
+msgid "Looking at the candidates… {done} of {total}"
+msgstr "Tittar på kandidaterna … {done} av {total}"
+
+#: src/features/duplicates.rs
+#, fuzzy
+msgid "Reading checksums… {done} of {total}"
+msgstr "Läser kontrollsummor … {done} av {total}"
+
+#: src/features/duplicates.rs
+#, fuzzy
+msgid "Comparing byte by byte… {done} of {total}"
+msgstr "Jämför byte för byte … {done} av {total}"
+
+#: src/features/duplicates.rs
+#, fuzzy
+msgid "Reading the pictures… {done} of {total}"
+msgstr "Läser bilderna … {done} av {total}"
+
+#: src/features/duplicates.rs
+#, fuzzy
+msgid "Comparing the pictures… {done} of {total}"
+msgstr "Jämför bilderna … {done} av {total}"
 
 #: src/features/duplicates.rs
 #, fuzzy

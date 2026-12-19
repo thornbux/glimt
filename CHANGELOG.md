@@ -7,6 +7,10 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- Find Duplicates shows a box for each step of its search, green when done, and names the step
+  running with its count, such as "Reading checksums… 12,400 of 18,000". Before, one
+  "Comparing…" count started again at each step. By name the search has one step, by size or
+  dimensions two, by checksum five and by similarity three.
 - After a sudden end of Glimt in the middle of a Delete for good (a power cut, a crash), the
   next start no longer forgets the stars and marks of the photos that went, nor takes them out of
   the collection shown; they may stay at their names, as after a Move (ADR 0011). In ordinary use

@@ -630,8 +630,43 @@ msgstr "Suma kontrolna (identyczne pliki)"
 
 #: src/features/duplicates.rs
 #, fuzzy
-msgid "Comparing… {done} of {total}"
-msgstr "Porównywanie… {done} z {total}"
+msgid "Looking for files reached twice… {done} of {total}"
+msgstr "Szukanie plików osiągniętych dwukrotnie… {done} z {total}"
+
+#: src/features/duplicates.rs
+#, fuzzy
+msgid "Reading sizes… {done} of {total}"
+msgstr "Odczyt rozmiarów… {done} z {total}"
+
+#: src/features/duplicates.rs
+#, fuzzy
+msgid "Reading dimensions… {done} of {total}"
+msgstr "Odczyt wymiarów… {done} z {total}"
+
+#: src/features/duplicates.rs
+#, fuzzy
+msgid "Looking at the candidates… {done} of {total}"
+msgstr "Sprawdzanie kandydatów… {done} z {total}"
+
+#: src/features/duplicates.rs
+#, fuzzy
+msgid "Reading checksums… {done} of {total}"
+msgstr "Odczyt sum kontrolnych… {done} z {total}"
+
+#: src/features/duplicates.rs
+#, fuzzy
+msgid "Comparing byte by byte… {done} of {total}"
+msgstr "Porównywanie bajt po bajcie… {done} z {total}"
+
+#: src/features/duplicates.rs
+#, fuzzy
+msgid "Reading the pictures… {done} of {total}"
+msgstr "Odczyt obrazów… {done} z {total}"
+
+#: src/features/duplicates.rs
+#, fuzzy
+msgid "Comparing the pictures… {done} of {total}"
+msgstr "Porównywanie obrazów… {done} z {total}"
 
 #: src/features/duplicates.rs
 #, fuzzy
