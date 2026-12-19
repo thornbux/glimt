@@ -11,6 +11,10 @@ and versions follow [Semantic Versioning](https://semver.org/).
   next start no longer forgets the stars and marks of the photos that went, nor takes them out of
   the collection shown; they may stay at their names, as after a Move (ADR 0011). In ordinary use
   they go with the photos as before.
+- A sidecar that a Delete for good had put aside under a hidden name, when Glimt was stopped
+  before the delete took its photo or wrote that it had, goes back beside the photo's name at the
+  next start, also when the photo is gone, and the start says nothing. Before, it stayed hidden
+  until a later start, and the start told it.
 
 ## [0.124.0] - 2026-12-19
 
