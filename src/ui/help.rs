@@ -314,7 +314,9 @@ pub(crate) const MANUAL: &[(&str, &str)] = &[
          crash, kill -9, a power cut), the next start puts it right: the marks and stars are \
          forgotten for the files deleted and follow the files renamed, and those files wait \
          until it has. A Rename Folder to another case of its name that was stopped between its \
-         two renames gets its new name at the next start. After a Move, a Move to Trash, a Move \
+         two renames gets its new name at the next start, or its old name back when another \
+         folder has taken the new one by then; when neither name is free, the start keeps the \
+         job for a later one and says so. After a Move, a Move to Trash, a Move \
          Folder to Trash, a Rename Folder, or the Undo of a Move or from the trash cut short, \
          the photos and sidecars are where the job left them (a sidecar may be in the trash, or \
          at its photo's old name), but marks and stars may stay at the old names or be lost. \
