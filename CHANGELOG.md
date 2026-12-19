@@ -15,6 +15,10 @@ and versions follow [Semantic Versioning](https://semver.org/).
   before the delete took its photo or wrote that it had, goes back beside the photo's name at the
   next start, also when the photo is gone, and the start says nothing. Before, it stayed hidden
   until a later start, and the start told it.
+- A Delete for good of photos without sidecars writes no job log, and so is no longer told as
+  a failed write on a full disk or where Glimt's state folder cannot be written. Its log holds only
+  the sidecars it puts aside under hidden names, and a log that a start cannot finish stays as it
+  was found.
 
 ## [0.124.0] - 2026-12-19
 
