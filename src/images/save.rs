@@ -987,7 +987,7 @@ pub(crate) fn save_copy_with_sidecar(
             // A Save As that fails drops its log instead, which stays for the next start: it
             // gives the sidecar back when the replaced file is still there as it was.
             if let Some(log) = aside_log {
-                log.remove_once_forgotten();
+                log.remove_unless_kept();
             }
             not_on_disk
         }
@@ -1090,7 +1090,7 @@ fn log_set_aside(
     let told = |e: std::io::Error| {
         crate::files::file_io::save_failed(crate::tf!("{name}: {e}", name = escaped_name(&dir), e));
     };
-    let mut log = crate::files::journal::start_delete_log(&dir, None)
+    let mut log = crate::files::journal::start_delete_log(&dir)
         .map_err(told)
         .ok()?;
     log.note(&[new.to_path_buf()]);
@@ -3898,13 +3898,14 @@ mod tests {
         super::ASIDE_LOG_DIR.set(None);
         assert!(saved.is_err());
         assert!(!side.exists());
-        let found = crate::files::journal::delete_jobs_cut_short(&logs);
-        assert_eq!(found.len(), 1);
-        for (log, gone) in found {
-            assert!(gone.is_empty());
-            log.remove_once_forgotten();
-        }
+        assert_eq!(std::fs::read_dir(&logs).unwrap().count(), 1, "no log left");
+        assert!(crate::files::journal::start_on(&logs).is_empty());
         assert_eq!(std::fs::read_to_string(&side).unwrap(), "b's");
+        assert_eq!(
+            std::fs::read_dir(&logs).unwrap().count(),
+            0,
+            "the log stayed"
+        );
         std::fs::remove_dir_all(dir).unwrap();
     }
 

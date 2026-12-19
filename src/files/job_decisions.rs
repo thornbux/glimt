@@ -254,8 +254,6 @@ pub(crate) struct DeleteRecords {
     pub(crate) names: Vec<PathBuf>,
     /// The fingerprint of each of `names`, taken before it went.
     pub(crate) known: Vec<Option<FileFingerprint>>,
-    /// The collection shown during the delete.
-    pub(crate) collection: Option<PathBuf>,
     /// The sidecars put aside, as (photo, sidecar, hidden name).
     pub(crate) aside: Vec<[PathBuf; 3]>,
     /// The photos kept while their sidecar may still be hidden.
@@ -578,7 +576,6 @@ pub(crate) fn delete_records(records: &[Record]) -> DeleteRecords {
                 read.names.push(from.clone());
                 read.known.push(*fingerprint);
             }
-            Record::Shown(collection) => read.collection = Some(collection.clone()),
             Record::Aside {
                 number,
                 sidecar,

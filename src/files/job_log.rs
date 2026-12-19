@@ -35,9 +35,8 @@ pub(crate) const DROPPED_JOB_KINDS: [&str; 5] =
 /// The kinds of record after the header, as `Record::kind` names them. They are pinned in
 /// src/frozen-1.0.txt.
 #[cfg(test)]
-pub(crate) const RECORD_KINDS: [&str; 16] = [
+pub(crate) const RECORD_KINDS: [&str; 15] = [
     "folder",
-    "shown",
     "step",
     "done",
     "tree",
@@ -105,8 +104,6 @@ pub(crate) enum Record {
         path: PathBuf,
         in_file_system: PathBuf,
     },
-    /// The collection shown while the job ran, whose entries follow the files.
-    Shown(PathBuf),
     /// A step about to be taken: its file, its new name (`None` for a delete), and the
     /// fingerprint of its file (`None` when there is none to take).
     Step {
@@ -184,7 +181,6 @@ impl Record {
                 path: folder,
                 in_file_system,
             } => ("in-file-system", vec![path(folder), path(in_file_system)]),
-            Record::Shown(collection) => ("shown", vec![path(collection)]),
             Record::Step {
                 number,
                 from,
@@ -251,7 +247,6 @@ impl Record {
                 path: absolute(p)?,
                 in_file_system: absolute(f)?,
             },
-            (b"shown", [p]) => Record::Shown(absolute(p)?),
             (b"step", [n, from, to, known]) => Record::Step {
                 number: number(n)?,
                 from: absolute(from)?,
@@ -314,7 +309,6 @@ impl Record {
             | Record::Volume { .. }
             | Record::Medium { .. }
             | Record::InFileSystem { .. }
-            | Record::Shown(_)
             | Record::Tree { .. }
             | Record::Via { .. }
             | Record::Left(_) => None,
@@ -436,7 +430,7 @@ impl JobLog {
     }
 
     /// Makes a new log of a job of kind `job` (one of `JOB_KINDS`) in `dir`, locked, with its
-    /// header and the `first` records (the `folder` and `shown` ones). They are on disk, with the
+    /// header and the `first` records (the `folder` ones). They are on disk, with the
     /// log's name and its folder's, before this returns, so that the job's first step never
     /// comes before them. Returns the error when the log cannot be written, and no log is left.
     ///
@@ -588,6 +582,7 @@ impl JobLog {
     }
 
     /// Returns the log's path and its file, which holds its lock while it stays open.
+    #[cfg(test)]
     pub(crate) fn into_path_and_file(self) -> (JobLogPath, File) {
         (self.path, self.file)
     }
@@ -927,7 +922,6 @@ mod tests {
                 device: 2049,
                 inode: 77,
             },
-            Record::Shown(p("/c/a.gqv")),
             Record::Step {
                 number: 0,
                 from: p("/photos/a.jpg"),
@@ -1077,9 +1071,7 @@ mod tests {
     fn relative_paths_and_dot_dot_are_refused() {
         let good = log_bytes("1", &every_record()[..3]);
         for bad in [
-            &b"shown\0c/a.gqv\0\0"[..],
-            b"shown\0/c/../a.gqv\0\0",
-            b"tree\0/photos/old\0../x\0\0",
+            &b"tree\0/photos/old\0../x\0\0"[..],
             b"step\x001\0/photos/a.jpg\0photos/b.jpg\0-\0\0",
             b"aside\x000\0/p/a.xmp\0/p/../q/.h\0\0",
             b"volume\0/card\0../1234-ABCD\0\0",

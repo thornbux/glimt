@@ -5625,9 +5625,9 @@ fn homes_of_the_folder_rule() -> Vec<(&'static str, &'static [(&'static str, &'s
 /// through `JobLog::end_of_job`, which gives none once a step could not tell what it did
 /// (`JobLog::note_last_step_failed`). Only the files of the logs make or take a proof, where the
 /// start's readers make it from their sure answers, and the job's end is taken only where a job
-/// ends: when its writes are done (`remove_after_the_writes`), when Rename Many's plan is
-/// dropped, and when a log that could not be started goes. Before, a Move kept its log after a
-/// step that may have been done, but Rename Folder, Undo from the trash and the delete jobs each
+/// ends: when its log is removed (`JobLog::remove_log`), when Rename Many's plan is dropped, and
+/// when a log that could not be started goes. Before, a Move kept its log after a step that may
+/// have been done, but Rename Folder, Undo from the trash and the delete jobs each
 /// removed theirs, and the marks of the files that went stayed at their old names.
 #[test]
 fn a_running_jobs_log_goes_only_through_the_end_of_its_job() {
@@ -5650,7 +5650,6 @@ fn proofs_taken_outside_the_end_of_a_job(file: &str, text: &str) -> Vec<String> 
     let ends: &[(&str, &str)] = &[
         ("files/job_log.rs", "start"),
         ("files/job_log.rs", "remove_log"),
-        ("files/journal.rs", "remove_after_the_writes"),
         ("files/journal.rs", "drop"),
         ("files/journal.rs", "refuse_writes"),
     ];
@@ -5703,7 +5702,7 @@ fn finds_a_proof_taken_outside_the_end_of_a_job() {
             "files/file_ops.rs:5 (Sure::of()"
         ]
     );
-    let journal = "fn remove_after_the_writes(mut log: JobLog) {\n    log.end_of_job();\n}\n";
+    let journal = "fn refuse_writes(mut log: JobLog) {\n    log.end_of_job();\n}\n";
     assert!(proofs_taken_outside_the_end_of_a_job("files/journal.rs", journal).is_empty());
 }
 

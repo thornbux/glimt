@@ -1212,8 +1212,6 @@ impl Case {
 pub(crate) struct Started {
     /// The renames whose marks and stars the window then follows, as (old name, new name).
     pub(crate) followed: Vec<(std::path::PathBuf, std::path::PathBuf)>,
-    /// The files gone whose marks and stars the window then forgets.
-    pub(crate) forgotten: Vec<std::path::PathBuf>,
     pub(crate) names: NamesAfterTheStart,
 }
 
@@ -1434,8 +1432,7 @@ impl KilledJob<'_> {
         let share = SimulatedShare::over(&dir);
         case.disk.put_under(&share);
         let started = (self.start)(&case, seed);
-        let mut marks = marks_followed(&case.marks(), &started.followed);
-        marks.retain(|name, _| !started.forgotten.contains(name));
+        let marks = marks_followed(&case.marks(), &started.followed);
         assert_put_right(&case, (&marks, started.names), &when);
         // Every look of the start was answered, so it was sure of each log and removed it.
         let logs = std::fs::read_dir(case.logs())

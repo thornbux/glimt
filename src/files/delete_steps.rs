@@ -62,9 +62,10 @@ pub(super) fn left_by_trash_as_picked(
 
 /// Deletes `paths` for `delete_now`'s thread, to the trash or for good as `how` says, in chunks
 /// until `job` is stopped. Each chunk of a delete for good is written down in the delete's log,
-/// when there is one, on disk before its files go, so that the next start forgets the marks of
-/// those that went when Glimt is killed or the power is cut before the report. A Move to Trash
-/// keeps no log: after a sudden end its marks stay where they were (docs/adr/0011). Each
+/// when there is one, on disk before its files go, so that the next start puts right the
+/// sidecars put aside when Glimt is killed or the power is cut. After a sudden end the marks of
+/// the files that went may stay at their names, and a Move to Trash keeps no log
+/// (docs/adr/0011). Each
 /// failure is added to `errors`. Returns the files gone, the sidecars of those, each by its
 /// step's answer, and the files left alone because they are no longer the ones `picked`.
 pub(super) fn delete_in_chunks(
@@ -270,14 +271,6 @@ pub(super) fn delete_chunk_alone(
     delete_chunk(chunk, picked, how, job_so_far, errors)
 }
 
-/// Notes in the delete's `log`, when there is one, that the delete of `path` failed as `failed`
-/// (`DeleteLog::note_step_failed`).
-fn note_failed(log: Option<&mut journal::DeleteLog>, path: &Path, failed: StepFailed) {
-    if let Some(log) = log {
-        log.note_step_failed(path, failed);
-    }
-}
-
 /// Writes down in the delete's `log`, when there is one, that the file `path` is gone.
 fn note_gone(log: Option<&mut journal::DeleteLog>, path: &Path) {
     if let Some(log) = log {
@@ -400,13 +393,9 @@ fn delete_for_good(
                 match crate::files::file_io::remove_checked(checked) {
                     Stepped::Done(RemoveAnswered::Done) => Removed::Answered,
                     Stepped::Done(RemoveAnswered::AfterAnError) => Removed::AfterAnError,
-                    Stepped::NotDone(e) => {
-                        note_failed(log.as_deref_mut(), p, StepFailed::SurelyNot);
-                        failed(p, e.into());
-                        Removed::No
-                    }
-                    Stepped::MaybeDone(e) => {
-                        note_failed(log.as_deref_mut(), p, StepFailed::MayHaveBeenDone);
+                    // A delete that may have been done keeps the photo's sidecars, given back,
+                    // and its marks after a sudden end are best effort (docs/adr/0011).
+                    Stepped::NotDone(e) | Stepped::MaybeDone(e) => {
                         failed(p, e.into());
                         Removed::No
                     }

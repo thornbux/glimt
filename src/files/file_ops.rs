@@ -232,9 +232,6 @@ pub(crate) struct OperationReport {
     /// which are still there, each with the fingerprint it had when it was picked. The window
     /// asks whether to delete them for good instead.
     pub(crate) untrashable: Option<(ShownText, Vec<PickedAs>)>,
-    /// The log of a delete, removed once the marks and stars of `gone` are forgotten. One found
-    /// at the start comes with the files that went before Glimt was killed.
-    pub(crate) delete_log: Option<journal::DeleteLog>,
     /// The plans of Rename Many cut short that a repair could not put right, with the list of
     /// their files not under the names they were to get (`journal::names_left`). They are asked
     /// about again at once, with the way out of leaving the names as they are.
@@ -1360,7 +1357,7 @@ impl crate::App {
             // (docs/adr/0011).
             let started = (delete_log_dir.as_deref())
                 .filter(|_| removal == Removal::ForGood)
-                .map(|d| journal::start_delete_log(d, collection.as_deref()));
+                .map(journal::start_delete_log);
             let (mut delete_log, start_failure) = match started.transpose() {
                 Ok(log) => (log, None),
                 Err(e) => (None, Some(e)),
@@ -1376,6 +1373,11 @@ impl crate::App {
             let log_failure = start_failure.or_else(|| delete_log.as_mut()?.take_failure());
             let warning = delete_log_dir.zip(log_failure).map(log_not_saved);
             told.add(warning.map(Told::FailedWrite));
+            // The log goes as the job ends: the marks of the files gone are forgotten from the
+            // report, and after a sudden end they may stay (docs/adr/0011).
+            delete_log
+                .into_iter()
+                .for_each(journal::DeleteLog::remove_unless_kept);
             let forgotten = catch_panic(|| forget_in_collection(collection.as_deref(), &gone));
             let removed =
                 (forgotten.unwrap_or_else(|| Err(broke_here().into()))).unwrap_or_else(|e| {
@@ -1406,7 +1408,6 @@ impl crate::App {
                 any_failed: !errors.is_empty() || job.is_stopped(),
                 undo: (undo.zip(undo_on_the_way))
                     .map(|(undo, token)| ReportedUndo::New(undo, token)),
-                delete_log,
                 ..Default::default()
             });
             drop(job);
@@ -1434,7 +1435,6 @@ impl crate::App {
                 collection_renamed,
                 folder_made,
                 untrashable,
-                delete_log,
                 cut_short_left,
                 marks_at_new_names,
                 marks_put_back,
@@ -1483,10 +1483,6 @@ impl crate::App {
                 undo.as_ref().map(ReportedUndo::undo),
                 restored_marks,
             );
-            // The log of a delete goes once the marks of its files that went are forgotten.
-            if let Some(log) = delete_log {
-                log.remove_once_forgotten();
-            }
             if let Some(undo) = undo {
                 self.file_operations.keep_reported(undo);
             }
@@ -3635,11 +3631,11 @@ pub(crate) fn name_in_the_way_told(
         .find(|p| !ours.contains(p) && there(p))
 }
 
-/// Sends to the window, through `report_tx`, the jobs that Glimt was killed during, found at the
-/// start, and the plans of Rename Many whose renames were all done before the window had
-/// followed them. The marks and collections then follow the files renamed, and the marks and
-/// stars of the files deleted are forgotten, as the jobs' reports would have done. A Rename
-/// Folder's log is put right at the start and sends nothing.
+/// Puts right the jobs that Glimt was killed during, found at the start, and sends to the window,
+/// through `report_tx`, the plans of Rename Many whose renames were all done before the window had
+/// followed them. The marks and collections then follow the files renamed, as the job's report
+/// would have done. A delete's and a Rename Folder's log are put right at the start and send
+/// nothing.
 /// `held` holds back the names that the logs hold while they are looked at, and is sent last,
 /// so that they are let go only once the window has followed every log decided before it.
 fn send_moves_cut_short(report_tx: &AnswerSender<OperationReport>, held: HeldBackFiles) {
@@ -3647,20 +3643,13 @@ fn send_moves_cut_short(report_tx: &AnswerSender<OperationReport>, held: HeldBac
     // another test left there, and act on them.
     let jobs_dir = crate::files::job_log::jobs_dir().filter(|_| !cfg!(test));
     let hold_names = |names: Vec<PathBuf>| held.hold_only(&names);
-    let (deletes, renamed, kept) = match jobs_dir.as_ref() {
+    let (renamed, kept) = match jobs_dir.as_ref() {
         Some(dir) => journal::jobs_cut_short_holding_their_names(dir, hold_names),
         None => Default::default(),
     };
     if !renamed.is_empty() {
         let _ = report_tx.send(OperationReport {
             renames_done: renamed,
-            ..Default::default()
-        });
-    }
-    for (log, gone) in deletes {
-        let _ = report_tx.send(OperationReport {
-            gone,
-            delete_log: Some(log),
             ..Default::default()
         });
     }
@@ -6745,116 +6734,6 @@ mod tests {
         std::fs::remove_dir_all(&d).unwrap();
     }
 
-    /// Glimt killed during a Delete leaves the delete's log, and the next start forgets the
-    /// marks of the files that went, and only those. Before, the marks were forgotten only in
-    /// the delete's last report, so a kill (a logout's SIGKILL, a third close) left the stars of
-    /// every file already deleted at its name, where the next photo of that name showed them.
-    /// The kill here is the log dropped without a report, with one file of four gone. A file at
-    /// a logged name keeps its marks, also when it changed since, as it may be the file the kill
-    /// came before, written anew, or one marked after the kill. So does a file whose folder is
-    /// not there at the start, as on a stick not plugged in yet, and the log stays for a later
-    /// start.
-    #[test]
-    fn the_marks_of_the_files_a_killed_delete_deleted_are_forgotten() {
-        let dir = contract_folder("killed-delete");
-        let logs = dir.join("logs");
-        let (a, b, c) = (dir.join("a.png"), dir.join("b.png"), dir.join("c.png"));
-        let stick = dir.join("stick");
-        let d = stick.join("d.png");
-        std::fs::write(&c, b"c").unwrap();
-        let (mut app, ctx) = app_on(&dir);
-        let all = [a.clone(), b.clone(), c.clone(), d.clone()];
-        #[cfg(feature = "marks")]
-        app.marks
-            .rate(&crate::support::test_support::unlisted(&all), 3);
-        let marked = if cfg!(feature = "marks") { 3 } else { 0 };
-        let job = super::Job::new("Deleting", 4, super::JobWrites::TheFiles, Vec::new());
-        let mut log = super::journal::start_delete_log(&logs, None).unwrap();
-        let picked = crate::files::file_io::PickedFiles::new(vec![a.clone()]);
-        let (_, picked) = picked.wait_for_fingerprints();
-        let mut errors = Vec::new();
-        let how = (super::Removal::ForGood, Some(&mut log));
-        let (gone, _, _) = crate::files::delete_steps::delete_in_chunks(
-            std::slice::from_ref(&a),
-            &picked,
-            how,
-            &job,
-            &mut errors,
-        );
-        assert_eq!(gone, std::slice::from_ref(&a), "{errors:?}");
-        // b.png, c.png and the stick's d.png were written down, and the kill came before they
-        // went.
-        log.note(&all[1..]);
-        drop(log);
-        // Another program wrote c.png anew before the next start, and the stick is not there.
-        std::fs::write(&c, b"written anew").unwrap();
-        let start = |app: &mut crate::App, expected: &[PathBuf]| {
-            let found = super::journal::delete_jobs_cut_short(&logs);
-            assert_eq!(found.len(), 1);
-            for (log, gone) in found {
-                assert_eq!(gone, expected);
-                // Another window that starts meanwhile leaves the log alone.
-                assert!(super::journal::delete_jobs_cut_short(&logs).is_empty());
-                let report = super::OperationReport {
-                    gone,
-                    delete_log: Some(log),
-                    ..Default::default()
-                };
-                let _ = app.file_operations.report_sender().send(report);
-            }
-            assert!(run_background_until(app, &ctx, |app| !app.working()));
-            crate::files::file_io::wait_for_queued_writes();
-        };
-        start(&mut app, std::slice::from_ref(&a));
-        assert_eq!(stars(&app, &a), 0);
-        for kept in &all[1..] {
-            assert_eq!(stars(&app, kept), marked, "{kept:?}");
-        }
-        // At a later start the stick is back, without d.png, which went before the kill. The
-        // log is as the first start found it, and a.png, which went, is forgotten again. The
-        // log noted no folder of d.png, so it still cannot tell, and d.png keeps its marks.
-        std::fs::create_dir(&stick).unwrap();
-        start(&mut app, std::slice::from_ref(&a));
-        assert_eq!(stars(&app, &d), marked);
-        assert_eq!(stars(&app, &b), marked);
-        assert_eq!(stars(&app, &c), marked);
-        std::fs::remove_dir_all(&dir).unwrap();
-    }
-
-    /// Glimt killed during a delete in a collection leaves the collection's entries of the files
-    /// that went, and the next start takes them out, as the delete would have at its end. Before,
-    /// they stayed, and a later photo of that name showed in the collection. The log's file of
-    /// the collection goes with the log.
-    #[test]
-    fn a_killed_delete_takes_the_files_that_went_out_of_the_collection() {
-        let dir = contract_folder("killed-delete-collection");
-        let (logs, gqv) = (dir.join("logs"), dir.join("col.gqv"));
-        let (a, b) = (dir.join("a.png"), dir.join("b.png"));
-        let both = [a.clone(), b.clone()];
-        crate::model::collections::edit(&gqv, crate::files::file_io::IfMissing::Create, |all| {
-            *all = both.to_vec()
-        })
-        .unwrap();
-        let mut log = super::journal::start_delete_log(&logs, Some(&gqv)).unwrap();
-        log.note(&both);
-        // The kill came after a.png went and was written down as gone, before b.png.
-        std::fs::remove_file(&a).unwrap();
-        log.note_done(std::slice::from_ref(&a));
-        drop(log);
-        let found = super::journal::delete_jobs_cut_short(&logs);
-        assert_eq!(found.len(), 1);
-        assert_eq!(crate::model::collections::load(&gqv).unwrap(), [b]);
-        for (log, _) in found {
-            log.remove_once_forgotten();
-        }
-        // The log goes after the writes of both writer threads, one queued after the other.
-        crate::files::file_io::wait_for_queued_writes();
-        crate::files::file_io::wait_for_queued_writes();
-        let left = std::fs::read_dir(&logs).unwrap().count();
-        assert_eq!(left, 0, "the log is left");
-        std::fs::remove_dir_all(&dir).unwrap();
-    }
-
     /// The case of `seed` of a delete for good or a Move to Trash (`job`) of photos in the folder
     /// `photos` of `dir`. Seed 0 takes two JPEGs without sidecars, as a delete for good syncs its
     /// log at the `aside` record of a sidecar, and the delete takes its files in the order of
@@ -6998,7 +6877,7 @@ mod tests {
             _ => super::Removal::ForGood,
         };
         let mut log = (removal == super::Removal::ForGood)
-            .then(|| super::journal::start_delete_log(&case.logs(), None).unwrap());
+            .then(|| super::journal::start_delete_log(&case.logs()).unwrap());
         let writes = super::JobWrites::TheFiles;
         let job = super::Job::new("Deleting", case.picked.len(), writes, Vec::new());
         let picked = crate::files::file_io::PickedFiles::new(case.picked.clone());
@@ -7015,23 +6894,13 @@ mod tests {
         crate::files::trash::GIO_REFUSES_IN_A_TEST.set(None);
     }
 
-    /// Does what the next start does with the logs of deletes that `case` left: the marks and
-    /// stars of the files that went are forgotten, and each log goes once they are.
+    /// Does what the next start does with the logs of deletes that `case` left: each hidden
+    /// sidecar is put right, and the log goes. No marks are forgotten (docs/adr/0011).
     fn start_after_a_delete(
         case: &crate::support::test_support::Case,
     ) -> crate::support::test_support::Started {
-        let mut forgotten = Vec::new();
-        for (log, gone) in super::journal::delete_jobs_cut_short(&case.logs()) {
-            forgotten.extend(gone);
-            log.remove_once_forgotten();
-        }
-        // The log goes after the writes of both writer threads.
-        crate::files::file_io::wait_for_queued_writes();
-        crate::files::file_io::wait_for_queued_writes();
-        crate::support::test_support::Started {
-            forgotten,
-            ..Default::default()
-        }
+        super::journal::start_on(&case.logs());
+        crate::support::test_support::Started::default()
     }
 
     /// A delete for good of photos with their sidecars, killed, and cut off by a power cut, at
@@ -7114,8 +6983,8 @@ mod tests {
     fn no_log_left(
         case: &crate::support::test_support::Case,
     ) -> crate::support::test_support::Started {
-        let deletes = super::journal::delete_jobs_cut_short(&case.logs());
-        assert!(deletes.is_empty(), "a log in {case:?}");
+        let logs = std::fs::read_dir(case.logs()).map_or(0, |entries| entries.count());
+        assert_eq!(logs, 0, "a log in {case:?}");
         crate::support::test_support::Started::default()
     }
 
@@ -7166,7 +7035,7 @@ mod tests {
         let both = [a.clone(), b.clone()];
         let picked = crate::files::file_io::PickedFiles::new(both.to_vec());
         let (_, picked) = picked.wait_for_fingerprints();
-        let mut log = super::journal::start_delete_log(&logs, None).unwrap();
+        let mut log = super::journal::start_delete_log(&logs).unwrap();
         log.note(&both);
         lock_even_if_poisoned(&BREAKING_FILES).extend(sides.clone());
         let mut errors = Vec::new();
@@ -7183,35 +7052,14 @@ mod tests {
         assert!(!sides[0].exists() && !sides[1].exists(), "not put aside");
         drop(log);
         let _ = crate::files::file_io::take_saves_failed();
-        let let_go = |found: Vec<(super::journal::DeleteLog, Vec<PathBuf>)>| {
-            found
-                .into_iter()
-                .for_each(|(log, _)| log.remove_once_forgotten());
-            // The log goes after the writes of both writer threads, one queued after the other.
-            crate::files::file_io::wait_for_queued_writes();
-            crate::files::file_io::wait_for_queued_writes();
-        };
-        let start_again = |logs: &std::path::Path| {
-            let (found, _, held) = super::journal::jobs_cut_short_holding_their_names(
-                &crate::files::job_log::JobsFolder::in_a_test(logs),
-                |_| {},
-            );
-            (found, held)
-        };
-        let (found, held) = start_again(&logs);
-        assert_eq!(found.len(), 1);
-        assert!(found[0].1.is_empty(), "b.png's marks went");
+        assert_eq!(logs_in(&logs), 1);
+        let held = super::journal::start_on(&logs);
         assert!(held.is_empty(), "a name is held: {held:?}");
         assert_eq!(std::fs::read_to_string(&sides[0]).unwrap(), "a");
         assert_eq!(std::fs::read_to_string(&sides[1]).unwrap(), "b");
         assert!(hidden_names_in(&dir).is_empty(), "a sidecar stayed hidden");
         assert!(crate::files::file_io::take_saves_failed().is_empty());
-        let_go(found);
-        assert_eq!(
-            std::fs::read_dir(&logs).unwrap().count(),
-            0,
-            "the log is left"
-        );
+        assert_eq!(logs_in(&logs), 0, "the log is left");
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -7231,7 +7079,7 @@ mod tests {
         let both = [a.clone(), b.clone()];
         let picked = crate::files::file_io::PickedFiles::new(both.to_vec());
         let (_, picked) = picked.wait_for_fingerprints();
-        let mut log = super::journal::start_delete_log(&logs, None).unwrap();
+        let mut log = super::journal::start_delete_log(&logs).unwrap();
         log.note(&both);
         lock_even_if_poisoned(&BREAKING_FILES).extend(sides.clone());
         let mut errors = Vec::new();
@@ -7248,8 +7096,8 @@ mod tests {
         std::fs::remove_file(&b).unwrap();
         std::fs::write(&b, b"another photo, of another size").unwrap();
         drop(log);
-        let found = super::journal::delete_jobs_cut_short(&logs);
-        assert_eq!(found.len(), 1);
+        assert_eq!(logs_in(&logs), 1);
+        super::journal::start_on(&logs);
         assert_eq!(std::fs::read_to_string(&sides[0]).unwrap(), "a");
         assert!(
             !sides[1].exists(),
@@ -7259,8 +7107,15 @@ mod tests {
         let hidden = hidden_names_in(&dir);
         assert_eq!(hidden.len(), 1, "{hidden:?}");
         assert_eq!(std::fs::read_to_string(&hidden[0]).unwrap(), "b");
-        drop(found);
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Returns how many job logs are in the folder `logs`.
+    fn logs_in(logs: &std::path::Path) -> usize {
+        let Ok(entries) = std::fs::read_dir(logs) else {
+            return 0;
+        };
+        entries.flatten().filter(|e| e.path().is_file()).count()
     }
 
     /// Returns the names under `dir` that Glimt hides a file under (`file_io::tmp_path`).
@@ -7310,7 +7165,7 @@ mod tests {
         let a = dir.join("a.png");
         let picked = crate::files::file_io::PickedFiles::new(vec![a.clone()]);
         let (_, picked) = picked.wait_for_fingerprints();
-        let mut log = super::journal::start_delete_log(&logs, None).unwrap();
+        let mut log = super::journal::start_delete_log(&logs).unwrap();
         log.note(std::slice::from_ref(&a));
         let share = crate::support::test_support::SimulatedShare::over(&dir);
         share.loses_answers_from(&a, libc::EIO);
@@ -7331,13 +7186,8 @@ mod tests {
         // A kill before the job's end: the start keeps the sidecar and tells it.
         drop(log);
         let _ = crate::files::file_io::take_saves_failed();
-        let found = super::journal::delete_jobs_cut_short(&logs);
-        assert_eq!(found.len(), 1);
-        found
-            .into_iter()
-            .for_each(|(log, _)| log.remove_once_forgotten());
-        crate::files::file_io::wait_for_queued_writes();
-        crate::files::file_io::wait_for_queued_writes();
+        assert_eq!(logs_in(&logs), 1);
+        super::journal::start_on(&logs);
         assert_eq!(
             hidden_names_in(&dir),
             hidden,
@@ -7361,7 +7211,7 @@ mod tests {
         let side = crate::metadata::xmp::sidecar(&a);
         let picked = crate::files::file_io::PickedFiles::new(vec![a.clone()]);
         let (_, picked) = picked.wait_for_fingerprints();
-        let mut log = super::journal::start_delete_log(&logs, None).unwrap();
+        let mut log = super::journal::start_delete_log(&logs).unwrap();
         log.note(std::slice::from_ref(&a));
         let share = crate::support::test_support::SimulatedShare::over(&dir);
         share.loses_answers_from(&side, libc::EIO);
@@ -7381,15 +7231,11 @@ mod tests {
         let told = super::ShownText::join(&errors, &super::ShownText::untranslated("\n"));
         assert!(told.contains(&hidden[0].display().to_string()), "{told}");
         assert!(told.contains(&side.display().to_string()), "{told}");
-        log.remove_once_forgotten();
-        // The log goes after the writes of both writer threads, one queued after the other.
-        crate::files::file_io::wait_for_queued_writes();
-        crate::files::file_io::wait_for_queued_writes();
-        let found = super::journal::delete_jobs_cut_short(&logs);
-        assert_eq!(found.len(), 1, "the log of the hidden sidecar went");
+        log.remove_unless_kept();
+        assert_eq!(logs_in(&logs), 1, "the log of the hidden sidecar went");
+        super::journal::start_on(&logs);
         assert_eq!(std::fs::read_to_string(&side).unwrap(), "a");
         assert!(hidden_names_in(&dir).is_empty());
-        drop(found);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -7406,7 +7252,7 @@ mod tests {
         let side = crate::metadata::xmp::sidecar(&a);
         let picked = crate::files::file_io::PickedFiles::new(vec![a.clone()]);
         let (_, picked) = picked.wait_for_fingerprints();
-        let mut log = super::journal::start_delete_log(&logs, None).unwrap();
+        let mut log = super::journal::start_delete_log(&logs).unwrap();
         log.note(std::slice::from_ref(&a));
         let share = crate::support::test_support::SimulatedShare::over(&dir);
         share.sync_fails(&dir, libc::EIO);
@@ -7427,13 +7273,10 @@ mod tests {
         assert_eq!(hidden.len(), 1, "{hidden:?}");
         let told = super::ShownText::join(&errors, &super::ShownText::untranslated("\n"));
         assert!(told.contains(&hidden[0].display().to_string()), "{told}");
-        log.remove_once_forgotten();
-        crate::files::file_io::wait_for_queued_writes();
-        crate::files::file_io::wait_for_queued_writes();
-        let found = super::journal::delete_jobs_cut_short(&logs);
-        assert_eq!(found.len(), 1, "the log of the hidden sidecar went");
+        log.remove_unless_kept();
+        assert_eq!(logs_in(&logs), 1, "the log of the hidden sidecar went");
+        super::journal::start_on(&logs);
         assert_eq!(std::fs::read_to_string(&side).unwrap(), "a");
-        drop(found);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -7450,7 +7293,7 @@ mod tests {
         let side = crate::metadata::xmp::sidecar(&a);
         let picked = crate::files::file_io::PickedFiles::new(vec![a.clone()]);
         let (_, picked) = picked.wait_for_fingerprints();
-        let mut log = super::journal::start_delete_log(&logs, None).unwrap();
+        let mut log = super::journal::start_delete_log(&logs).unwrap();
         log.note(std::slice::from_ref(&a));
         // The rename back looks at the sidecar's name first, and that look fails.
         let share = crate::support::test_support::SimulatedShare::over(&dir);
@@ -7468,13 +7311,10 @@ mod tests {
         drop(share);
         assert!(gone.is_empty() && !a.exists(), "{errors:?}");
         assert_eq!(hidden_names_in(&dir).len(), 1);
-        log.remove_once_forgotten();
-        crate::files::file_io::wait_for_queued_writes();
-        crate::files::file_io::wait_for_queued_writes();
+        log.remove_unless_kept();
         let _ = crate::files::file_io::take_saves_failed();
-        let found = super::journal::delete_jobs_cut_short(&logs);
-        assert_eq!(found.len(), 1, "the log of the hidden sidecar went");
-        assert!(found[0].1.is_empty());
+        assert_eq!(logs_in(&logs), 1, "the log of the hidden sidecar went");
+        super::journal::start_on(&logs);
         assert!(
             hidden_names_in(&dir).is_empty(),
             "the sidecar stayed hidden"
@@ -7482,12 +7322,7 @@ mod tests {
         assert_eq!(std::fs::read_to_string(&side).unwrap(), "a");
         let told = crate::files::file_io::take_saves_failed();
         assert!(told.is_empty(), "{told:?}");
-        found
-            .into_iter()
-            .for_each(|(log, _)| log.remove_once_forgotten());
-        crate::files::file_io::wait_for_queued_writes();
-        crate::files::file_io::wait_for_queued_writes();
-        assert!(super::journal::delete_jobs_cut_short(&logs).is_empty());
+        assert_eq!(logs_in(&logs), 0);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -7502,7 +7337,7 @@ mod tests {
         let side = crate::metadata::xmp::sidecar(&a);
         let picked = crate::files::file_io::PickedFiles::new(vec![a.clone()]);
         let (_, picked) = picked.wait_for_fingerprints();
-        let mut log = super::journal::start_delete_log(&logs, None).unwrap();
+        let mut log = super::journal::start_delete_log(&logs).unwrap();
         log.note(std::slice::from_ref(&a));
         let share = crate::support::test_support::SimulatedShare::over(&dir);
         share.fails_after_step(&a, &[&a], libc::EIO);
@@ -7517,13 +7352,14 @@ mod tests {
         drop(share);
         assert!(gone.is_empty() && !a.exists(), "{errors:?}");
         assert_eq!(std::fs::read_to_string(&side).unwrap(), "a");
-        log.remove_once_forgotten();
-        crate::files::file_io::wait_for_queued_writes();
-        crate::files::file_io::wait_for_queued_writes();
+        log.remove_unless_kept();
         let _ = crate::files::file_io::take_saves_failed();
-        let found = super::journal::delete_jobs_cut_short(&logs);
-        assert_eq!(found.len(), 1, "the log of a photo that may be gone went");
-        drop(found);
+        assert_eq!(
+            logs_in(&logs),
+            1,
+            "the log of a photo that may be gone went"
+        );
+        super::journal::start_on(&logs);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -7579,7 +7415,7 @@ mod tests {
         let all = [a, b, c];
         let picked = crate::files::file_io::PickedFiles::new(all.to_vec());
         let (_, picked) = picked.wait_for_fingerprints();
-        let mut log = super::journal::start_delete_log(&logs, None).unwrap();
+        let mut log = super::journal::start_delete_log(&logs).unwrap();
         let log_path = (std::fs::read_dir(&logs).unwrap().flatten())
             .map(|e| e.path())
             .find(|p| p.is_file())
@@ -7599,9 +7435,7 @@ mod tests {
         );
         let synced = FOLDERS_SYNCED.take();
         assert!(!synced.contains(&logs), "{synced:?}");
-        log.remove_once_forgotten();
-        crate::files::file_io::wait_for_queued_writes();
-        crate::files::file_io::wait_for_queued_writes();
+        log.remove_unless_kept();
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -7625,7 +7459,7 @@ mod tests {
         let both = [a.clone(), b.clone()];
         let picked = crate::files::file_io::PickedFiles::new(both.to_vec());
         let (_, picked) = picked.wait_for_fingerprints();
-        let mut log = super::journal::start_delete_log(&logs, None).unwrap();
+        let mut log = super::journal::start_delete_log(&logs).unwrap();
         let mut errors = Vec::new();
         log.note(std::slice::from_ref(&b));
         LOG_FILES_SYNCED.take();
@@ -7695,7 +7529,7 @@ mod tests {
         assert!(matches!(ended, super::FolderRenameEnded::KeptItsName(_)));
         assert!(hidden.is_dir());
         assert_eq!(std::fs::read_dir(&jobs).unwrap().count(), 1, "the log went");
-        assert!(super::journal::delete_jobs_cut_short(&jobs).is_empty());
+        super::journal::start_on(&jobs);
         assert_eq!(
             std::fs::read_dir(&jobs).unwrap().count(),
             0,
@@ -7728,7 +7562,7 @@ mod tests {
         ));
         assert!(new.is_dir());
         assert_eq!(std::fs::read_dir(&jobs).unwrap().count(), 1, "the log went");
-        assert!(super::journal::delete_jobs_cut_short(&jobs).is_empty());
+        super::journal::start_on(&jobs);
         assert_eq!(
             std::fs::read_dir(&jobs).unwrap().count(),
             0,
@@ -11261,11 +11095,7 @@ mod tests {
             CutShortAnswer::LeaveTheNamesAsTheyAre => NamesAfterTheStart::LeftAsTheyAre,
             _ => NamesAfterTheStart::PutRight,
         };
-        Started {
-            followed,
-            names,
-            ..Default::default()
-        }
+        Started { followed, names }
     }
 
     /// A Rename Many of photos with their sidecars, to new names and as a swap, killed, and cut
@@ -11606,7 +11436,7 @@ mod tests {
         kind: &str,
     ) -> crate::support::test_support::Started {
         super::test_mount(&case.dir, Some(kind));
-        assert!(super::journal::delete_jobs_cut_short(&case.logs()).is_empty());
+        super::journal::start_on(&case.logs());
         crate::support::test_support::Started::default()
     }
 
