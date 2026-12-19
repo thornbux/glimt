@@ -6264,18 +6264,29 @@ time.sleep(120)" "$XDG_RUNTIME_DIR/glimt/sidecar-locks/32" &
     until_listed $d/1000.jpg
     key ctrl+a
     key shift+Delete
+    # The kill comes once the delete's log holds a `done` record, so a photo went, and the
+    # delete waits for the held lock (a blocked flock on its file in /proc/locks), up to 60 s.
     python3 -c "
-import os, sys, time
-d = sys.argv[1]
-gone = lambda: 1000 - sum(n.endswith('.jpg') for n in os.listdir(d))
-end, last, still = time.time() + 60, -1, 0
-while time.time() < end:
-    now = gone()
-    if now >= 30 and still >= 10:
-        break
-    still = still + 1 if now == last else 0
-    last = now
-    time.sleep(0.1)" $d
+import glob, os, sys, time
+jobs, lock = sys.argv[1:]
+held = ':%d' % os.stat(lock).st_ino
+def has_done():
+    for log in glob.glob(jobs + '/*'):
+        try:
+            if b'\\0done\\0' in open(log, 'rb').read():
+                return True
+        except OSError:
+            pass
+    return False
+def waits_at_lock():
+    for line in open('/proc/locks'):
+        f = line.split()
+        if len(f) > 6 and f[1] == '->' and f[6].endswith(held):
+            return True
+    return False
+end = time.time() + 60
+while time.time() < end and not (has_done() and waits_at_lock()):
+    time.sleep(0.1)" $jobs "$XDG_RUNTIME_DIR/glimt/sidecar-locks/32"
     kill -9 $GPID 2>/dev/null; wait $GPID 2>/dev/null
     kill $upgrade_locker 2>/dev/null; wait $upgrade_locker 2>/dev/null
     deleted=$((1000 - $(ls $d | grep -c 'jpg$')))
@@ -6302,7 +6313,7 @@ time.sleep(120)" "$(dirname $MARKS)/.marks.lock" &
     until_file /tmp/upgrade-lock-held
     rclick album; until_drawn "Rename Folder…"
     menu "Rename Folder…"; until_drawn "OK (Enter)"; key ctrl+a
-    xdotool type --delay 30 Album; sleep 0.4; xdotool key Return
+    xdotool type --delay 30 Album; frame_drawn; xdotool key Return
     until_ok "[ -d $b/Album ] && [ ! -d $b/album ] && [ -z \"\$(ls -A $b | grep '^\.glimt-rename')\" ]" 20
     kill -9 $GPID 2>/dev/null; wait $GPID 2>/dev/null
     kill $upgrade_locker 2>/dev/null; wait $upgrade_locker 2>/dev/null
@@ -6321,7 +6332,7 @@ time.sleep(120)" "$(dirname $MARKS)/.marks.lock" &
     start $c
     rclick sub; until_drawn "Rename Folder…"
     menu "Rename Folder…"; until_drawn "OK (Enter)"; key ctrl+a
-    xdotool type --delay 30 renamed; sleep 0.4; xdotool key Return
+    xdotool type --delay 30 renamed; frame_drawn; xdotool key Return
     until_ok "[ -d $c/renamed ]" 10
     until_at_rest; quit
     no_log="$(ls $c | tr '\n' ' ')"
