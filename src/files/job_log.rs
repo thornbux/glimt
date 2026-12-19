@@ -37,7 +37,7 @@ pub(crate) const DROPPED_JOB_KINDS: [&str; 5] =
 /// (`Record::FromLog`). Glimt 0.106 and older wrote it "old-log", which is no longer
 /// read.
 #[cfg(test)]
-pub(crate) const RECORD_KINDS: [&str; 18] = [
+pub(crate) const RECORD_KINDS: [&str; 17] = [
     "folder",
     "shown",
     "step",
@@ -47,7 +47,6 @@ pub(crate) const RECORD_KINDS: [&str; 18] = [
     "aside",
     "kept",
     "from-log",
-    "found",
     "written",
     "volume",
     "medium",
@@ -144,9 +143,6 @@ pub(crate) enum Record {
     /// longer read. The steps of a log written from such an old log are read as its own: each
     /// has a `done` record, as an old log's name meant a file that may have gone.
     FromLog(PathBuf),
-    /// A start found the step of a delete for good, which has no `done`, with its photo gone,
-    /// and kept its marks and its hidden sidecar for a later start, which finishes it.
-    Found(usize),
     /// Glimt wrote the step's file anew in its place (a turn saved, a copy saved over it) after
     /// the step's record was written, and the file now has this fingerprint. A later record of
     /// a step takes the place of the fingerprint of an earlier one, so that a start does not
@@ -226,7 +222,6 @@ impl Record {
             } => ("aside", vec![text(number), path(sidecar), path(hidden)]),
             Record::Kept(number) => ("kept", vec![text(number)]),
             Record::FromLog(log) => ("from-log", vec![path(log)]),
-            Record::Found(number) => ("found", vec![text(number)]),
             Record::Written {
                 number,
                 fingerprint,
@@ -296,7 +291,6 @@ impl Record {
             },
             (b"kept", [n]) => Record::Kept(number(n)?),
             (b"from-log", [p]) => Record::FromLog(absolute(p)?),
-            (b"found", [n]) => Record::Found(number(n)?),
             (b"written", [n, known]) => Record::Written {
                 number: number(n)?,
                 fingerprint: crate::files::journal::parse_known_line(
@@ -324,7 +318,6 @@ impl Record {
             | Record::Marks { number, .. }
             | Record::Aside { number, .. }
             | Record::Kept(number)
-            | Record::Found(number)
             | Record::Written { number, .. }
             | Record::NewMarks { number, .. }
             | Record::Followed(number) => Some(*number),
@@ -1061,7 +1054,6 @@ mod tests {
                 to: Some(p("/photos/newer")),
             },
             Record::FromLog(p("/state/glimt/jobs/1-2")),
-            Record::Found(1),
             Record::Written {
                 number: 0,
                 fingerprint: (None, 99, (1_700_000_001, 0)),

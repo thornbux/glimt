@@ -974,6 +974,22 @@ impl CaseJob {
         )
     }
 
+    /// Whether a sudden end of the job may leave the marks of a photo at a name it left: the
+    /// jobs of `may_leave_marks_and_sidecars_behind`, and a Delete for good, whose log keeps only
+    /// the sidecars it put aside (docs/adr/0011).
+    fn may_leave_marks_behind(self) -> bool {
+        self.may_leave_marks_and_sidecars_behind() || self == CaseJob::DeleteForGood
+    }
+
+    /// Whether a sidecar of the job may stay at its own name when its photo is gone: the jobs of
+    /// `may_leave_marks_and_sidecars_behind`, and a Delete for good, whose next start gives a
+    /// sidecar put aside back beside its name when the step's photo is gone without its `done`,
+    /// as nothing on disk tells that from a photo moved away by another program. It is still never
+    /// lost nor left under its hidden name.
+    fn may_leave_a_sidecar_at_its_name(self) -> bool {
+        self.may_leave_marks_and_sidecars_behind() || self == CaseJob::DeleteForGood
+    }
+
     /// Whether the job moves files into the tests' own trash or out of it, so that a file of
     /// the case may be there instead of in the case's folder.
     fn is_a_trash_job(self) -> bool {
@@ -2265,12 +2281,9 @@ pub(crate) fn assert_put_right(
         if names.is_empty() && in_trash.iter().any(|at| path.starts_with(at)) {
             continue;
         }
-        // A file that a delete for good took is gone, and so are its marks and stars.
+        // A file that a delete for good took is gone. Its marks may stay at its name
+        // (docs/adr/0011).
         if names.is_empty() && is_taken_by_a_delete(case, &found, k) {
-            assert!(
-                !marks.contains_key(path),
-                "{when}: the marks of {path:?}, which went, stayed at its name: {marks:?}"
-            );
             continue;
         }
         assert!(!names.is_empty(), "{when}: {path:?} is lost");
@@ -2300,7 +2313,7 @@ pub(crate) fn assert_put_right(
             .iter()
             .any(|(name, _, _)| marks.get(name) == Some(&file.marks));
         assert!(
-            file.marks == (0, 0) || has_its_marks || case.job.may_leave_marks_and_sidecars_behind(),
+            file.marks == (0, 0) || has_its_marks || case.job.may_leave_marks_behind(),
             "{when}: the marks of {path:?} are at none of its names {names:?}: {marks:?}"
         );
     }
@@ -2396,7 +2409,7 @@ fn assert_beside_its_photo(
         _ => assert!(
             names.any(|at| {
                 photo_names.iter().any(|photo| is_beside(at, photo))
-                    || (case.job.may_leave_marks_and_sidecars_behind() && at == side)
+                    || (case.job.may_leave_a_sidecar_at_its_name() && at == side)
             }),
             "{when}: {side:?} is beside none of {photos:?}: {found:?}"
         ),

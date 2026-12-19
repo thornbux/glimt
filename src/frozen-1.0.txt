@@ -492,7 +492,6 @@ job_record record tree
 job_record record marks
 job_record record aside
 job_record record kept
-job_record record found
 job_record record written
 job_record record volume
 setting thumbnail_size

@@ -23,7 +23,7 @@ use crate::files::file_io::{remove_job_log, same_file_by_opening};
 use crate::files::job_decisions;
 use crate::files::job_decisions::{
     DeleteRecords, DeleteSorted, DiskNow, FolderNoted, FolderSeen, KeySeen, Observations, Seen,
-    Tell, delete_records, folders_noted,
+    delete_records, folders_noted,
 };
 use crate::files::job_log::{
     AtStart, CannotTell, JobLog, JobLogPath, JobsFolder, LogTimes, Record, Sure,
@@ -180,11 +180,6 @@ enum LogAfterTheStart {
     /// The start is done with the log: it decided it, or the log is a plan of Rename Many, which
     /// the window follows or asks about (`cut_short_plans`). Its names are free.
     Done,
-    /// The start found a photo of a delete for good gone for the first time, and told it on its
-    /// own (`Tell::FoundGone`). The log and the photo's marks stay for a later start, and the
-    /// names it still holds stay held, so that a photo put back meanwhile keeps the marks that
-    /// wait for it.
-    FoundGone(Vec<PathBuf>),
     /// The start could not tell what the job had done. The log stays for a later start, the
     /// names it still holds stay held, and the start tells it once.
     Kept(Vec<PathBuf>),
@@ -1156,8 +1151,8 @@ fn keep_time(file: &File, time: std::time::SystemTime) -> std::io::Result<()> {
 /// would leave its marks at its old name. Returns also the plans of Rename Many whose renames are
 /// all done, which the window follows (`RenamesDone`), and the names that the logs which stay for
 /// a later start still hold, which the window holds back for the rest of the session: every name
-/// of a log it kept as it was, and the names left in a delete's log written anew, also one whose
-/// photo it found gone for the first time (`LogAfterTheStart`).
+/// of a log it kept as it was, and the names left in a delete's log written anew
+/// (`LogAfterTheStart`).
 pub fn jobs_cut_short_holding_their_names(
     dir: &JobsFolder,
     hold: impl FnOnce(Vec<PathBuf>),
@@ -1214,7 +1209,6 @@ pub fn jobs_cut_short_holding_their_names(
         };
         match left {
             LogAfterTheStart::Done => {}
-            LogAfterTheStart::FoundGone(names) => kept.extend(names),
             LogAfterTheStart::Kept(names) => {
                 kept.extend(names);
                 is_any_kept = true;
@@ -1361,28 +1355,6 @@ pub fn delete_jobs_cut_short(dir: &Path) -> JobsCutShort {
     jobs_cut_short_holding_their_names(&JobsFolder::in_a_test(dir), |_| {}).0
 }
 
-/// Tells the user each of `tells`, which a start's decision gave, as a failed write.
-fn tell(tells: &[Tell]) {
-    use crate::files::file_io::save_failed;
-    for told in tells {
-        let text = match told {
-            Tell::FoundGone(photo) => crate::tf!(
-                "{photo} was being deleted for good when Glimt stopped. It is gone, but its marks and stars, and any sidecar put aside under a hidden name beside it, are kept until the next start.",
-                photo = escaped_name(photo)
-            ),
-            Tell::StillGone(photo) => crate::tf!(
-                "{photo} is still gone, so its delete is finished: its marks and stars are forgotten, and its sidecar put aside is deleted.",
-                photo = escaped_name(photo)
-            ),
-            Tell::ThereAgain(photo) => crate::tf!(
-                "{photo} is there again, so it keeps its marks and stars, and its sidecar put aside gets its name back.",
-                photo = escaped_name(photo)
-            ),
-        };
-        save_failed(text);
-    }
-}
-
 /// Returns whether a job log in `written_anew` names the log at `path` in its `from-log` record:
 /// it was written anew as that one, whole, before it named it, so it may go unread.
 fn is_named_anew(written_anew: &HashSet<PathBuf>, path: &Path) -> AtStart<()> {
@@ -1392,10 +1364,10 @@ fn is_named_anew(written_anew: &HashSet<PathBuf>, path: &Path) -> AtStart<()> {
 /// Puts right the delete whose log `log` says `records`, found at the start, begun and last written
 /// at `times`. Returns the log, held locked until it is removed or written anew in `jobs`, with the
 /// files whose marks and stars are to be forgotten: those whose name is surely not there any more
-/// in a folder that surely is (`job_decisions::sort_deleted`). Returns also what the start left of
-/// the log (`LogAfterTheStart`): done with it, kept for a photo found gone for the first time,
-/// which is told on its own, or kept for a name that this start could not tell about. A log kept
-/// comes with the names it still holds, which are those of the steps left in the log written anew.
+/// in a folder that surely is, and whose step is `done` (`job_decisions::sort_deleted`). Returns
+/// also what the start left of the log (`LogAfterTheStart`): done with it, or kept for a name that
+/// this start could not tell about. A log kept comes with the names it still holds, which are
+/// those of the steps left in the log written anew.
 ///
 /// A file that had not gone yet is still at its name, and keeps them. A file still there as
 /// the log knew it takes back its sidecars from a hidden name that the delete put them aside
@@ -1405,11 +1377,8 @@ fn is_named_anew(written_anew: &HashSet<PathBuf>, path: &Path) -> AtStart<()> {
 /// have moved it away after the delete.
 ///
 /// A delete for good whose step has no `done` may have been cut by the kill before its photo
-/// went or after. When its photo is surely gone, the start that first finds it keeps its marks,
-/// its hidden sidecar and the log, writes down that it found it (`found`), and tells once. A
-/// later start finishes the step: when the photo is still surely gone, its marks are forgotten
-/// and its hidden sidecar deleted, and when it is there, it takes its sidecar back. Each is told
-/// once. A look that fails keeps everything for the next start.
+/// went or after. Its photo keeps its marks and takes its sidecar back beside its name, untold,
+/// also when it is gone. A look that fails keeps everything for the next start.
 fn put_right_a_delete(
     log: JobLog,
     records: DeleteRecords,
@@ -1419,16 +1388,12 @@ fn put_right_a_delete(
     let r = &records;
     let names: Vec<&Path> = r.names.iter().map(PathBuf::as_path).collect();
     let obs = observe(r.folders.clone(), &names, &[]);
-    let sorted = job_decisions::sort_deleted(r, &obs);
-    tell(&sorted.tells);
     let DeleteSorted {
         gone,
         stayed,
         not_as_left,
         mut untold,
-        found_now,
-        ..
-    } = sorted;
+    } = job_decisions::sort_deleted(r, &obs);
     // The files that went stay in the log while the collection cannot be written, so that a
     // later start takes them out of it.
     if forget_in_the_collection_shown(r.collection.as_deref(), &gone).is_err() {
@@ -1437,15 +1402,12 @@ fn put_right_a_delete(
     let (still_hidden, unseen) = sidecars_back_from_hiding(&r.aside, &gone, &stayed, &not_as_left);
     untold.extend(still_hidden.iter().chain(&unseen).cloned());
     let kept: HashSet<&PathBuf> = r.kept.iter().chain(&still_hidden).collect();
-    let found: HashSet<&PathBuf> = r.found.iter().chain(&found_now).collect();
-    let records_left = steps_left(r, &untold, &kept, &found, log.path());
+    let records_left = steps_left(r, &untold, &kept, log.path());
     // The names that the start decided are free: only those of the log written anew stay held.
     let held = names_held(&records_left);
-    // Every photo found now is untold too, and stays in the log.
-    let left = match (untold.len() > found_now.len(), found_now.is_empty()) {
-        (true, _) => LogAfterTheStart::Kept(held),
-        (false, false) => LogAfterTheStart::FoundGone(held),
-        (false, true) => LogAfterTheStart::Done,
+    let left = match untold.is_empty() {
+        true => LogAfterTheStart::Done,
+        false => LogAfterTheStart::Kept(held),
     };
     // A log whose every name the start could tell about goes once the marks are forgotten.
     let is_told = untold.is_empty().then_some(()).ok_or(CannotTell);
@@ -1465,15 +1427,14 @@ fn put_right_a_delete(
 }
 
 /// Returns the records of the log written anew for the steps of `r` that are `untold`, numbered
-/// anew: each step with its fingerprint, its sidecars put aside, and whether it is `kept`,
-/// `done` or `found`. They come after the collection shown and before the `from-log` records:
+/// anew: each step with its fingerprint, its sidecars put aside, and whether it is `kept` or
+/// `done`. They come after the collection shown and before the `from-log` records:
 /// those of `r`, and the one that names the log at `old`, which a kill may leave beside the new
 /// one.
 fn steps_left(
     r: &DeleteRecords,
     untold: &HashSet<PathBuf>,
     kept: &HashSet<&PathBuf>,
-    found: &HashSet<&PathBuf>,
     old: &Path,
 ) -> Vec<Record> {
     let mut records: Vec<Record> = r
@@ -1523,7 +1484,6 @@ fn steps_left(
         let marks = [
             (kept.contains(name), Record::Kept(number)),
             (r.done.contains(name), Record::Done(number)),
-            (found.contains(name), Record::Found(number)),
         ];
         records.extend(marks.into_iter().filter(|(is, _)| *is).map(|(_, r)| r));
     }
@@ -5434,7 +5394,7 @@ mod tests {
         let read = super::delete_records(&records());
         let untold = [p("/x/a.jpg")].into_iter().collect();
         let none = Default::default();
-        let left = super::steps_left(&read, &untold, &none, &none, &p("/jobs/old"));
+        let left = super::steps_left(&read, &untold, &none, &p("/jobs/old"));
         // A log that the start removed is named no more, so a log that stays for many starts
         // does not grow by one record at each (#302).
         assert_eq!(named(left), [older.clone(), p("/jobs/old")]);

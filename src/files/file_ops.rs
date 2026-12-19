@@ -6812,17 +6812,15 @@ mod tests {
         }
         // At a later start the stick is back, without d.png, which went before the kill. The
         // log holds only d.png then, the one name the first start could not tell about. Its
-        // step has no `done`, so that start keeps its marks, and the next one forgets them.
+        // step has no `done`, so that start keeps its marks.
         std::fs::create_dir(&stick).unwrap();
         start(&mut app, &[]);
-        assert_eq!(stars(&app, &d), marked);
-        start(&mut app, std::slice::from_ref(&d));
         let no_log_left = |_: &crate::App| {
             let left = std::fs::read_dir(&logs).unwrap().flatten();
             left.filter(|e| e.path().is_file()).count() == 0
         };
         assert!(run_background_until(&mut app, &ctx, no_log_left));
-        assert_eq!(stars(&app, &d), 0);
+        assert_eq!(stars(&app, &d), marked);
         assert_eq!(stars(&app, &b), marked);
         assert_eq!(stars(&app, &c), marked);
         std::fs::remove_dir_all(&dir).unwrap();
@@ -7022,27 +7020,19 @@ mod tests {
         crate::files::trash::GIO_REFUSES_IN_A_TEST.set(None);
     }
 
-    /// Does what the next starts do with the logs of deletes that `case` left: the marks and
-    /// stars of the files that went are forgotten, and each log goes once they are. A step of a
-    /// delete for good whose file a start finds gone without its `done` is forgotten only by the
-    /// start after it (`job_decisions::sort_deleted`), so the starts go on until no log is left.
+    /// Does what the next start does with the logs of deletes that `case` left: the marks and
+    /// stars of the files that went are forgotten, and each log goes once they are.
     fn start_after_a_delete(
         case: &crate::support::test_support::Case,
     ) -> crate::support::test_support::Started {
         let mut forgotten = Vec::new();
-        for _ in 0..3 {
-            let found = super::journal::delete_jobs_cut_short(&case.logs());
-            if found.is_empty() {
-                break;
-            }
-            for (log, gone) in found {
-                forgotten.extend(gone);
-                log.remove_once_forgotten();
-            }
-            // The log goes, or is written anew, after the writes of both writer threads.
-            crate::files::file_io::wait_for_queued_writes();
-            crate::files::file_io::wait_for_queued_writes();
+        for (log, gone) in super::journal::delete_jobs_cut_short(&case.logs()) {
+            forgotten.extend(gone);
+            log.remove_once_forgotten();
         }
+        // The log goes after the writes of both writer threads.
+        crate::files::file_io::wait_for_queued_writes();
+        crate::files::file_io::wait_for_queued_writes();
         crate::support::test_support::Started {
             forgotten,
             ..Default::default()
@@ -7166,14 +7156,11 @@ mod tests {
     /// good: beside a photo still there without its keywords, comment and alt text, or beside
     /// nothing. The next start puts it back beside a photo that stayed. The kill here is a panic
     /// just before each photo is deleted, and b.png is then removed as if the kill came just
-    /// after it went, before its `done`. The start that first finds b.png gone keeps its hidden
-    /// sidecar, its marks and the log, writes that down, and tells once. A later start, which
-    /// finds it still gone, deletes the hidden sidecar, forgets the marks, removes the log and
-    /// tells once. Before, the first start deleted the sidecar of a step it had no record of.
-    /// b.png's name stays held back between the two starts, and a.png's, which the first start
-    /// decided, is free. Risk: b.png put back with a Copy before the later start lost the marks
-    /// that waited for it, and that start then told that it kept them (R4-1). Risk: a.png
-    /// refused every act for the rest of the session, as the log once named it (R5-1).
+    /// after it went, before its `done`. Nothing on disk tells that from a photo moved away by
+    /// another program, so the first start gives b.png's sidecar back beside its name too,
+    /// untold, keeps its marks, and removes the log, holding no name. Before, the first start
+    /// deleted the sidecar of a step it had no record of, and later a start that found the photo
+    /// gone kept the sidecar hidden until a second start deleted it.
     #[test]
     fn a_killed_delete_for_good_puts_right_the_sidecars_it_put_aside() {
         use crate::support::threads::{BREAKING_FILES, catch_panic};
@@ -7218,32 +7205,12 @@ mod tests {
         };
         let (found, held) = start_again(&logs);
         assert_eq!(found.len(), 1);
-        assert!(
-            found[0].1.is_empty(),
-            "b.png's marks went at the first start"
-        );
-        assert_eq!(
-            held,
-            std::slice::from_ref(&b),
-            "not only the name of the photo found gone is held"
-        );
+        assert!(found[0].1.is_empty(), "b.png's marks went");
+        assert!(held.is_empty(), "a name is held: {held:?}");
         assert_eq!(std::fs::read_to_string(&sides[0]).unwrap(), "a");
-        assert!(!sides[1].exists(), "b.png's sidecar came back without it");
-        assert_eq!(
-            hidden_names_in(&dir).len(),
-            1,
-            "b.png's hidden sidecar went"
-        );
-        assert_eq!(crate::files::file_io::take_saves_failed().len(), 1);
-        let_go(found);
-        let (found, held) = start_again(&logs);
-        assert_eq!(found[0].1, std::slice::from_ref(&b));
-        assert!(held.is_empty());
-        assert!(
-            hidden_names_in(&dir).is_empty(),
-            "b.png's hidden sidecar stayed"
-        );
-        assert_eq!(crate::files::file_io::take_saves_failed().len(), 1);
+        assert_eq!(std::fs::read_to_string(&sides[1]).unwrap(), "b");
+        assert!(hidden_names_in(&dir).is_empty(), "a sidecar stayed hidden");
+        assert!(crate::files::file_io::take_saves_failed().is_empty());
         let_go(found);
         assert_eq!(
             std::fs::read_dir(&logs).unwrap().count(),
@@ -7476,9 +7443,10 @@ mod tests {
     }
 
     /// A Delete for good whose photo went, while the look after the delete and the rename back
-    /// of its sidecar failed, keeps its log without writing the photo down as kept. The next
-    /// start finds the photo gone, forgets its marks and deletes its hidden sidecar. Before, the
-    /// photo was written down as kept, so no start forgot its marks or deleted the hidden sidecar.
+    /// of its sidecar failed, keeps its log without writing the photo down as kept. Its step has
+    /// no `done`, so the next start gives the hidden sidecar back beside the photo's name, untold,
+    /// and removes the log. Before, the photo was written down as kept, so every start kept the
+    /// sidecar hidden and told it.
     #[test]
     fn a_delete_for_good_does_not_keep_a_photo_it_deleted() {
         let dir = contract_folder("delete-not-kept");
@@ -7509,22 +7477,22 @@ mod tests {
         crate::files::file_io::wait_for_queued_writes();
         crate::files::file_io::wait_for_queued_writes();
         let _ = crate::files::file_io::take_saves_failed();
-        // The step has no `done`: the first start keeps the hidden sidecar, the next deletes it.
         let found = super::journal::delete_jobs_cut_short(&logs);
         assert_eq!(found.len(), 1, "the log of the hidden sidecar went");
         assert!(found[0].1.is_empty());
-        assert_eq!(hidden_names_in(&dir).len(), 1);
+        assert!(
+            hidden_names_in(&dir).is_empty(),
+            "the sidecar stayed hidden"
+        );
+        assert_eq!(std::fs::read_to_string(&side).unwrap(), "a");
+        let told = crate::files::file_io::take_saves_failed();
+        assert!(told.is_empty(), "{told:?}");
         found
             .into_iter()
             .for_each(|(log, _)| log.remove_once_forgotten());
         crate::files::file_io::wait_for_queued_writes();
         crate::files::file_io::wait_for_queued_writes();
-        let found = super::journal::delete_jobs_cut_short(&logs);
-        assert_eq!(found[0].1, vec![a.clone()]);
-        assert!(hidden_names_in(&dir).is_empty());
-        let told = crate::files::file_io::take_saves_failed();
-        assert_eq!(told.len(), 2, "{told:?}");
-        drop(found);
+        assert!(super::journal::delete_jobs_cut_short(&logs).is_empty());
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

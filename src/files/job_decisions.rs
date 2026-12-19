@@ -247,18 +247,6 @@ impl Disk {
     }
 }
 
-/// Something a start tells the user about one file, as it decides.
-#[derive(Clone, Debug, PartialEq)]
-pub(crate) enum Tell {
-    /// A photo that a delete for good was deleting is gone, and is found so for the first time:
-    /// its marks and hidden sidecar wait for the next start.
-    FoundGone(PathBuf),
-    /// A photo found gone at an earlier start is still gone, so its delete is finished.
-    StillGone(PathBuf),
-    /// A photo found gone at an earlier start is there again, and keeps its marks.
-    ThereAgain(PathBuf),
-}
-
 /// What the records of a delete's job log say, read at the start.
 #[derive(Debug, Default)]
 pub(crate) struct DeleteRecords {
@@ -276,8 +264,6 @@ pub(crate) struct DeleteRecords {
     /// older has a `done` for each name, as the old logs read a name that is gone as a file that
     /// went.
     pub(crate) done: HashSet<PathBuf>,
-    /// The files of a delete for good without `done` that an earlier start found gone.
-    pub(crate) found: HashSet<PathBuf>,
     /// The folders of the files, each as the log noted it.
     pub(crate) folders: HashMap<PathBuf, FolderNoted>,
     /// The logs that the log's `from-log` records name, which it was written anew from.
@@ -289,16 +275,13 @@ pub(crate) struct DeleteRecords {
 pub(crate) struct DeleteSorted {
     /// The files that went: their marks are forgotten.
     pub(crate) gone: Vec<PathBuf>,
-    /// The files still there as the log knew them: they take back their sidecars.
+    /// The files still there as the log knew them, and those gone whose step has no `done`:
+    /// they take back their sidecars, beside the photo's name.
     pub(crate) stayed: Vec<PathBuf>,
     /// The files not there as the delete left them: a kept photo moved away, or another file.
     pub(crate) not_as_left: Vec<PathBuf>,
     /// The files that this start cannot tell about, whose steps stay in the log.
     pub(crate) untold: HashSet<PathBuf>,
-    /// The photos of a delete for good found gone for the first time at this start.
-    pub(crate) found_now: HashSet<PathBuf>,
-    /// What is told, in the log's order.
-    pub(crate) tells: Vec<Tell>,
 }
 
 /// Returns the folders that the `folder` records among `records` noted, each with the volume, the
@@ -612,9 +595,6 @@ pub(crate) fn delete_records(records: &[Record]) -> DeleteRecords {
             Record::Done(number) => {
                 read.done.insert(read.names[*number].clone());
             }
-            Record::Found(number) => {
-                read.found.insert(read.names[*number].clone());
-            }
             Record::FromLog(path) => read.from_logs.push(path.clone()),
             _ => {}
         }
@@ -630,38 +610,24 @@ pub(crate) fn delete_records(records: &[Record]) -> DeleteRecords {
 /// such a card. A photo that the delete kept never counts as one that went, because the user may
 /// have moved it away after the delete.
 ///
-/// A step that has no `done` may have been cut by the kill before its photo went or after. When
-/// its photo is surely gone, the start that first finds it keeps it untold, and it is found now
-/// (`found`), told once. A later start finishes the step: when the photo is still surely gone, it
-/// went, and when it is there, it stayed. Each is told once.
+/// A step that has no `done` may have been cut by the kill before its photo went or after, and
+/// nothing on disk tells which. Its photo, when surely gone, takes its sidecar back beside its
+/// name all the same, untold: a sidecar at the name of a photo that went is allowed after a
+/// sudden end (docs/adr/0011), and one deleted for a photo that another program moved away would
+/// be lost. Before, the start that first found it kept it and told so, and a later start deleted
+/// the sidecar.
 pub(crate) fn sort_deleted(r: &DeleteRecords, obs: &Observations) -> DeleteSorted {
     let mut sorted = DeleteSorted::default();
-    let is_unfinished = |name: &PathBuf| !r.done.contains(name);
     for (name, known) in r.names.iter().zip(&r.known) {
-        let was_found = r.found.contains(name);
         if is_another_folder(obs, name) != Ok(false) {
             sorted.untold.insert(name.clone());
             continue;
         }
         match is_gone(obs, name) {
             Ok(true) if r.kept.contains(name) => sorted.not_as_left.push(name.clone()),
-            Ok(true) if is_unfinished(name) && !was_found => {
-                sorted.tells.push(Tell::FoundGone(name.clone()));
-                sorted.untold.insert(name.clone());
-                sorted.found_now.insert(name.clone());
-            }
-            Ok(true) => {
-                if is_unfinished(name) {
-                    sorted.tells.push(Tell::StillGone(name.clone()));
-                }
-                sorted.gone.push(name.clone());
-            }
-            Ok(false) if is_as_known(obs, name, *known) => {
-                if is_unfinished(name) && was_found {
-                    sorted.tells.push(Tell::ThereAgain(name.clone()));
-                }
-                sorted.stayed.push(name.clone());
-            }
+            Ok(true) if r.done.contains(name) => sorted.gone.push(name.clone()),
+            Ok(true) => sorted.stayed.push(name.clone()),
+            Ok(false) if is_as_known(obs, name, *known) => sorted.stayed.push(name.clone()),
             Ok(false) => sorted.not_as_left.push(name.clone()),
             Err(_) => {
                 sorted.untold.insert(name.clone());
@@ -970,6 +936,100 @@ mod tests {
         for (risk, obs, expected) in rows {
             assert_eq!(is_gone(&obs, Path::new("/c/a.png")), expected, "{risk}");
         }
+    }
+
+    /// Each row: whether the delete's log has a `done` and a `kept` record for /c/a.png, what is
+    /// seen of it on the card noted, and how the start sorts it, with the risk the row covers.
+    #[test]
+    fn a_start_sorts_the_files_of_a_delete() {
+        let as_known = Seen::There(print(1, 1));
+        let rows: Vec<(&str, (bool, bool), Seen, &str)> = vec![
+            (
+                "a photo that went with its done: its hidden sidecar goes",
+                (true, false),
+                Seen::Gone,
+                "gone",
+            ),
+            (
+                "a photo gone without its done gets its sidecar back beside its name (Q2)",
+                (false, false),
+                Seen::Gone,
+                "stayed",
+            ),
+            (
+                "a photo there as known gets its sidecar back",
+                (false, false),
+                as_known,
+                "stayed",
+            ),
+            (
+                "a photo there as known after its done gets it back too",
+                (true, false),
+                as_known,
+                "stayed",
+            ),
+            (
+                "another file at the name gets no sidecar of the photo",
+                (false, false),
+                Seen::There(print(2, 1)),
+                "not as left",
+            ),
+            (
+                "a kept photo moved away since keeps its sidecar hidden, not deleted",
+                (false, true),
+                Seen::Gone,
+                "not as left",
+            ),
+            (
+                "a name that cannot be looked at keeps the log",
+                (true, false),
+                Seen::CannotTell,
+                "untold",
+            ),
+        ];
+        let name = PathBuf::from("/c/a.png");
+        for (risk, (done, kept), seen, expected) in rows {
+            let r = DeleteRecords {
+                names: vec![name.clone()],
+                known: vec![Some(print(1, 1))],
+                done: [name.clone()].into_iter().filter(|_| done).collect(),
+                kept: [name.clone()].into_iter().filter(|_| kept).collect(),
+                ..Default::default()
+            };
+            let obs = on_card(
+                (0, None, None),
+                at(5, 3, DiskNow::default()),
+                &[("/c/a.png", seen)],
+            );
+            let sorted = sort_deleted(&r, &obs);
+            let buckets = [
+                ("gone", sorted.gone.contains(&name)),
+                ("stayed", sorted.stayed.contains(&name)),
+                ("not as left", sorted.not_as_left.contains(&name)),
+                ("untold", sorted.untold.contains(&name)),
+            ];
+            let found: Vec<&str> = (buckets.iter())
+                .filter(|(_, is)| *is)
+                .map(|(b, _)| *b)
+                .collect();
+            assert_eq!(found, [expected], "{risk}");
+        }
+        // Another card at the path holds none of the log's files.
+        let r = DeleteRecords {
+            names: vec![name.clone()],
+            known: vec![Some(print(1, 1))],
+            done: [name.clone()].into(),
+            ..Default::default()
+        };
+        let another = on_card(
+            (0, Some("V1"), None),
+            at(5, 3, card(Some("V2"), None, true)),
+            &[("/c/a.png", Seen::Gone)],
+        );
+        assert!(
+            sort_deleted(&r, &another).untold.contains(&name),
+            "another card"
+        );
     }
 
     /// Each row: what is seen of /c, the folder of /c/a.png that the log noted on device 5 with
