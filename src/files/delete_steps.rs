@@ -61,12 +61,11 @@ pub(super) fn left_by_trash_as_picked(
 }
 
 /// Deletes `paths` for `delete_now`'s thread, to the trash or for good as `how` says, in chunks
-/// until `job` is stopped. Each chunk of a delete for good is written down in the delete's log,
-/// when there is one, on disk before its files go, so that the next start puts right the
-/// sidecars put aside when Glimt is killed or the power is cut. After a sudden end the marks of
-/// the files that went may stay at their names, and a Move to Trash keeps no log
-/// (docs/adr/0011). Each
-/// failure is added to `errors`. Returns the files gone, the sidecars of those, each by its
+/// until `job` is stopped. Each sidecar that a delete for good puts aside is written down in the
+/// delete's log, when there is one, on disk before it is hidden, so that the next start puts it
+/// right when Glimt is killed or the power is cut. After a sudden end the marks of the files that
+/// went may stay at their names, and a Move to Trash keeps no log (docs/adr/0011). Each failure is
+/// added to `errors`. Returns the files gone, the sidecars of those, each by its
 /// step's answer, and the files left alone because they are no longer the ones `picked`.
 pub(super) fn delete_in_chunks(
     paths: &[PathBuf],
@@ -88,9 +87,6 @@ pub(super) fn delete_in_chunks(
         let chunk = &chunk[..];
         if job.is_stopped() {
             break;
-        }
-        if let Some(log) = (delete_log.as_deref_mut()).filter(|_| removal == Removal::ForGood) {
-            log.note(chunk);
         }
         // A file that breaks the work costs its chunk, not the report of the chunks before it,
         // which the Undo and the marks need. What of the chunk went is still reported.

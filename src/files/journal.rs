@@ -823,58 +823,34 @@ impl<'a> NotedAside<'a> {
 }
 
 /// The log of a delete for good while it runs, a job log (`JobLog`) in `jobs/` of the kind
-/// "delete": a `step` record for each file, with its fingerprint, written down before the file
-/// goes, an `aside` record for each sidecar put aside under a hidden name, and a `done` record
-/// once the photo went. It is removed in the delete's own thread as the job ends
+/// "delete", made only once the delete puts a sidecar aside: for each such photo a `step` record,
+/// with its fingerprint, and an `aside` record for each of its sidecars under a hidden name,
+/// written down before the sidecar is hidden, and a `done` record once the photo went. A delete of
+/// photos without sidecars writes no log. It is removed in the delete's own thread as the job ends
 /// (`remove_unless_kept`). Left on disk by a kill, it is found at the next start, which puts the
 /// hidden sidecars right (`put_right_a_delete`). It is locked while in use, so the start of
 /// another window leaves it alone. The marks and stars of the files that went are forgotten from
 /// the job's report, so after a sudden end they may stay at their names (docs/adr/0011).
 pub struct DeleteLog {
-    log: JobLog,
+    /// The folder of the job logs, where the log is made at its first record.
+    dir: PathBuf,
+    /// The log, once made.
+    log: Option<JobLog>,
     /// The number of each file written down, by which its later records name it.
     steps: HashMap<PathBuf, usize>,
     /// The folders of the files written down so far, each with a `folder` record before the
     /// first step in it.
     folders: HashSet<PathBuf>,
-    /// The first write of the log that failed, on a full disk say. The log takes no more records
-    /// after it, and the delete goes on without them, as a Move does without its log.
+    /// The first write of the log that failed, its making included, on a full disk say. The log
+    /// takes no more records after it, and the delete goes on without them, as a Move does
+    /// without its log.
     failure: Option<std::io::Error>,
-    /// Whether the log stays on disk for a later start: it names a file that the start could not
-    /// tell went or stayed, or a sidecar that may still be under its hidden name.
+    /// Whether the log stays on disk for a later start: it names a sidecar that may still be
+    /// under its hidden name.
     has_names_left: bool,
 }
 
 impl DeleteLog {
-    /// Writes down that the files `paths` go, each with its fingerprint, in one write that is
-    /// synced before the first of them goes. A delete does this for each of its chunks
-    /// (`file_ops::delete_in_chunks`). A power cut then never keeps a file's delete or its move
-    /// into the trash while it loses the file's line: the disk may write the change of names
-    /// sooner than the log. Before, the lines were not synced, and such a power cut left the
-    /// marks and stars of a file gone at its name, where the next file of that name showed them.
-    /// A line of a file that then stays is passed over by the next start, which finds the file
-    /// at its name as the line knows it (`job_decisions::sort_deleted`). A write that fails is
-    /// kept for `take_failure`, and the files go all the same: a delete is how a full disk is
-    /// cleared.
-    pub fn note(&mut self, paths: &[PathBuf]) {
-        let mut steps = Vec::new();
-        for path in paths {
-            let folder = path.parent().unwrap_or(Path::new("/"));
-            if self.folders.insert(folder.to_path_buf()) {
-                steps.extend(folder_record(folder));
-            }
-            let number = self.steps.len();
-            self.steps.insert(path.clone(), number);
-            steps.push(Record::Step {
-                number,
-                from: path.clone(),
-                to: None,
-                fingerprint: crate::files::file_io::fingerprint(path),
-            });
-        }
-        self.add(&steps, true);
-    }
-
     /// Writes down that the files `paths`, which the log names, are gone. It is not synced: a
     /// power cut that loses it leaves a step without `done`, which the next starts read as a
     /// delete that may not have happened (`put_right_a_delete`).
@@ -883,45 +859,75 @@ impl DeleteLog {
             .filter_map(|path| self.steps.get(path))
             .map(|number| Record::Done(*number))
             .collect();
-        self.add(&done, false);
+        self.write_records(&done, false);
     }
 
     /// Writes down, before it is done, that a delete for good puts the sidecars of the file
-    /// `photo`, which the log names, aside under hidden names, given as pairs
-    /// `(sidecar, hidden)`. Glimt killed before the delete deleted them or took them back left
-    /// them under those names, which nothing else finds, and the photo, if still there, without
-    /// its keywords, comment and alt text. The next start puts them right
-    /// (`sidecars_back_from_hiding`). The records are synced, with the steps before them, as the
-    /// rename that puts a sidecar aside is made lasting before the photo goes, and a power cut
-    /// could otherwise leave the sidecar hidden with no note of it on disk.
+    /// `photo` aside under hidden names, given as pairs `(sidecar, hidden)`: the photo's step,
+    /// with its fingerprint and its folder, the first time, and an `aside` record for each. Glimt
+    /// killed before the delete deleted them or took them back left them under those names, which
+    /// nothing else finds, and the photo, if still there, without its keywords, comment and alt
+    /// text. The next start puts them right (`sidecars_back_from_hiding`). The records are synced
+    /// in one write, as the rename that puts a sidecar aside is made lasting before the photo
+    /// goes, and a power cut could otherwise leave the sidecar hidden with no note of it on disk.
+    /// The step is written only here, so a photo without a sidecar costs no write: a step of a
+    /// photo that then stays is passed over by the next start, which finds the photo at its name
+    /// as the step knows it (`job_decisions::sort_deleted`). A write that fails is kept for
+    /// `take_failure`, and the files go all the same: a delete is how a full disk is cleared.
     pub fn note_aside(&mut self, photo: &Path, aside: &[(PathBuf, PathBuf)]) {
-        let Some(&number) = self.steps.get(photo) else {
+        if aside.is_empty() {
             return;
-        };
-        let records: Vec<Record> = (aside.iter())
-            .map(|(sidecar, hidden)| Record::Aside {
-                number,
-                sidecar: sidecar.clone(),
-                hidden: hidden.clone(),
-            })
-            .collect();
-        if !records.is_empty() {
-            self.add(&records, true);
         }
+        let mut records = Vec::new();
+        let number = match self.steps.get(photo) {
+            Some(&number) => number,
+            None => {
+                let folder = photo.parent().unwrap_or(Path::new("/"));
+                if self.folders.insert(folder.to_path_buf()) {
+                    records.extend(folder_record(folder));
+                }
+                let number = self.steps.len();
+                self.steps.insert(photo.to_path_buf(), number);
+                records.push(Record::Step {
+                    number,
+                    from: photo.to_path_buf(),
+                    to: None,
+                    fingerprint: crate::files::file_io::fingerprint(photo),
+                });
+                number
+            }
+        };
+        records.extend(aside.iter().map(|(sidecar, hidden)| Record::Aside {
+            number,
+            sidecar: sidecar.clone(),
+            hidden: hidden.clone(),
+        }));
+        self.write_records(&records, true);
     }
 
-    /// Adds `records` to the log, synced when `is_synced`, unless a write failed before.
-    fn add(&mut self, records: &[Record], is_synced: bool) {
+    /// Adds `records` to the log, synced when `is_synced`, unless a write failed before. The
+    /// first records make the log.
+    fn write_records(&mut self, records: &[Record], is_synced: bool) {
         if self.failure.is_some() || records.is_empty() {
             return;
         }
+        let log = match &mut self.log {
+            Some(log) => log,
+            None => match JobLog::start_new(&self.dir, "delete", &[]) {
+                Ok(log) => self.log.insert(log),
+                Err(e) => {
+                    self.failure = Some(e);
+                    return;
+                }
+            },
+        };
         let added = match is_synced {
-            true => self.log.add_records_synced(records),
-            false => self.log.add_records(records),
+            true => log.add_records_synced(records),
+            false => log.add_records(records),
         };
         #[cfg(test)]
         if is_synced && added.is_ok() {
-            let path = self.log.path().to_path_buf();
+            let path = log.path().to_path_buf();
             LOG_FILES_SYNCED.with_borrow_mut(|synced| synced.push(path));
         }
         self.failure = added.err();
@@ -942,7 +948,7 @@ impl DeleteLog {
     pub fn keep_for_a_later_start(&mut self, photo: &Path) {
         self.keep_log_for_a_later_start();
         if let Some(&number) = self.steps.get(photo) {
-            self.add(&[Record::Kept(number)], true);
+            self.write_records(&[Record::Kept(number)], true);
         }
     }
 
@@ -951,7 +957,7 @@ impl DeleteLog {
     /// rather than delete them. A write that fails is kept, as in `note`.
     pub fn note_kept(&mut self, photo: &Path) {
         if let Some(&number) = self.steps.get(photo) {
-            self.add(&[Record::Kept(number)], true);
+            self.write_records(&[Record::Kept(number)], true);
         }
     }
 
@@ -960,31 +966,36 @@ impl DeleteLog {
     /// delete failed and the rename back of a sidecar failed too, so that the sidecar may still
     /// be hidden.
     pub fn keep_log_for_a_later_start(&mut self) {
-        self.log.keep_for_the_next_start();
+        if let Some(log) = &mut self.log {
+            log.keep_for_the_next_start();
+        }
         self.has_names_left = true;
     }
 
     /// Ends the log: removes it, unless it stays for a later start, as it names a sidecar that
-    /// may still be under its hidden name, or, for a log found at the start, a file that the start
-    /// could not tell about. A log that stays is dropped, which lets go of its lock, and a later
-    /// start reads it whole. The delete has synced each sidecar it gave back before this.
+    /// may still be under its hidden name. A log that stays is dropped, which lets go of its lock,
+    /// and a later start reads it whole. The delete has synced each sidecar it gave back before
+    /// this.
     pub fn remove_unless_kept(self) {
-        if !self.has_names_left {
-            self.log.remove_log();
+        if let Some(log) = self.log
+            && !self.has_names_left
+        {
+            log.remove_log();
         }
     }
 }
 
-/// Makes a new job log in `dir` of a delete for good ("delete"), locked and with its header on
-/// disk.
-pub fn start_delete_log(dir: &Path) -> std::io::Result<DeleteLog> {
-    Ok(DeleteLog {
-        log: JobLog::start_new(dir, "delete", &[])?,
+/// Returns the log of a delete for good ("delete") in the folder of job logs `dir`, which is made,
+/// locked and with its header on disk, at its first record (`DeleteLog::note_aside`).
+pub fn delete_log_in(dir: &Path) -> DeleteLog {
+    DeleteLog {
+        dir: dir.to_path_buf(),
+        log: None,
         steps: HashMap::new(),
         folders: HashSet::new(),
         failure: None,
         has_names_left: false,
-    })
+    }
 }
 
 /// Makes a new job log in `dir` of a Rename Folder of `folder` to `to` ("rename-folder"), with
@@ -4620,8 +4631,7 @@ mod tests {
         hide: impl FnOnce(&std::path::Path, &std::path::Path),
     ) {
         let side = crate::metadata::xmp::sidecar(a);
-        let mut log = super::start_delete_log(logs).unwrap();
-        log.note(&[a.to_path_buf()]);
+        let mut log = super::delete_log_in(logs);
         log.note_aside(a, &[(side.clone(), hidden.to_path_buf())]);
         hide(&side, hidden);
         log.keep_for_a_later_start(a);
@@ -4652,7 +4662,7 @@ mod tests {
         logs: &std::path::Path,
         photos: &[std::path::PathBuf],
     ) -> Vec<std::path::PathBuf> {
-        let mut log = super::start_delete_log(logs).unwrap();
+        let mut log = super::delete_log_in(logs);
         let mut hidden_names = Vec::new();
         for photo in photos {
             let side = crate::metadata::xmp::sidecar(photo);
@@ -4660,7 +4670,6 @@ mod tests {
             // A sidecar that an earlier start gave back would take the name.
             let _ = std::fs::remove_file(&side);
             std::fs::write(&hidden, "hidden").unwrap();
-            log.note(std::slice::from_ref(photo));
             log.note_aside(photo, &[(side, hidden.clone())]);
             log.note_done(std::slice::from_ref(photo));
             hidden_names.push(hidden);
@@ -4745,21 +4754,12 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// Returns the path of the one log in the folder of logs `logs`.
-    fn the_log_in(logs: &std::path::Path) -> std::path::PathBuf {
-        (std::fs::read_dir(logs).unwrap().flatten())
-            .map(|e| e.path())
-            .find(|p| p.is_file())
-            .unwrap()
-    }
-
     /// Leaves in `logs` the log of a Delete for good of the photo `a` that Glimt was killed
     /// during, after it put the photo's sidecar aside at the name `hidden` and before it deleted
     /// the photo.
     fn leave_a_killed_log(logs: &std::path::Path, a: &std::path::Path, hidden: &std::path::Path) {
         let side = crate::metadata::xmp::sidecar(a);
-        let mut log = super::start_delete_log(logs).unwrap();
-        log.note(&[a.to_path_buf()]);
+        let mut log = super::delete_log_in(logs);
         log.note_aside(a, &[(side.clone(), hidden.to_path_buf())]);
         std::fs::rename(&side, hidden).unwrap();
         drop(log);
@@ -4794,61 +4794,6 @@ mod tests {
         assert!(!hidden[0].exists(), "the hidden sidecar of a.png stayed");
         assert_eq!(logs_in(&logs), 0);
         crate::files::file_ops::test_mount(&dir, None);
-        std::fs::remove_dir_all(&dir).unwrap();
-    }
-
-    /// A start long after the delete of a log takes back from the trash only a sidecar that went
-    /// there about the time of the delete. Before, it took back any sidecar of a photo that
-    /// stayed trashed since then, so one the user trashed on purpose weeks after the kill came
-    /// back, also at every start of a log kept for a later one.
-    #[test]
-    fn a_late_start_takes_back_no_sidecar_trashed_after_the_delete() {
-        let dir = crate::support::test_support::contract_folder("start-late-trash");
-        let logs = dir.join("logs");
-        let a = dir.join("a.png");
-        let side = crate::metadata::xmp::sidecar(&a);
-        let mut log = super::start_delete_log(&logs).unwrap();
-        log.note(std::slice::from_ref(&a));
-        drop(log);
-        // The kill was two hours ago, and the user trashed the sidecar now.
-        let two_hours_ago = std::time::SystemTime::now() - std::time::Duration::from_secs(7200);
-        let opened = std::fs::File::options().write(true).open(the_log_in(&logs));
-        opened.unwrap().set_modified(two_hours_ago).unwrap();
-        assert!(
-            crate::files::trash::trash(&[crate::files::file_io::Checked::in_a_test(&side)])
-                .is_empty()
-        );
-        assert_eq!(start_counting(&logs), 1);
-        assert!(!side.exists(), "the sidecar trashed on purpose came back");
-        std::fs::remove_dir_all(&dir).unwrap();
-    }
-
-    /// A start after a killed Move to Trash takes back Adobe's sidecar of a RAW file that stayed
-    /// only when no other RAW file of its name stem is in the folder, as the move itself asks
-    /// (`xmp::adobe_sidecars_of`). Before, IMG_1.xmp came back beside IMG_1.CR2 also with an
-    /// IMG_1.NEF beside it, whose sidecar it may be.
-    #[test]
-    fn a_start_takes_back_no_adobe_sidecar_that_two_raw_files_share() {
-        let dir = crate::support::test_support::contract_folder("start-adobe-shared");
-        let logs = dir.join("logs");
-        let (cr2, nef) = (dir.join("IMG_1.CR2"), dir.join("IMG_1.NEF"));
-        std::fs::write(&cr2, "cr2").unwrap();
-        std::fs::write(&nef, "nef").unwrap();
-        let side = dir.join("IMG_1.xmp");
-        std::fs::write(&side, "whose").unwrap();
-        let mut log = super::start_delete_log(&logs).unwrap();
-        log.note(std::slice::from_ref(&cr2));
-        assert!(
-            crate::files::trash::trash(&[crate::files::file_io::Checked::in_a_test(&side)])
-                .is_empty()
-        );
-        drop(log);
-        let _ = crate::files::file_io::take_saves_failed();
-        assert_eq!(start_counting(&logs), 1);
-        assert!(
-            !side.exists(),
-            "the sidecar of two RAW files came back to one"
-        );
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

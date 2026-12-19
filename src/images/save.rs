@@ -1090,15 +1090,15 @@ fn log_set_aside(
     let told = |e: std::io::Error| {
         crate::files::file_io::save_failed(crate::tf!("{name}: {e}", name = escaped_name(&dir), e));
     };
-    let mut log = crate::files::journal::start_delete_log(&dir)
-        .map_err(told)
-        .ok()?;
-    log.note(&[new.to_path_buf()]);
+    let mut log = crate::files::journal::delete_log_in(&dir);
     log.note_aside(new, &[(side.to_path_buf(), aside.to_path_buf())]);
-    if let Some(e) = log.take_failure() {
-        told(e);
+    match log.take_failure() {
+        Some(e) => {
+            told(e);
+            None
+        }
+        None => Some(log),
     }
-    Some(log)
 }
 
 /// Writes `xmp`, the sidecar of the image a copy is made from, as `side`, the sidecar of the

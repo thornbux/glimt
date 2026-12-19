@@ -1355,13 +1355,9 @@ impl crate::App {
             let (_, picked) = picked.wait_for_fingerprints();
             // A Move to Trash keeps no log: after a sudden end its marks stay where they were
             // (docs/adr/0011).
-            let started = (delete_log_dir.as_deref())
+            let mut delete_log = (delete_log_dir.as_deref())
                 .filter(|_| removal == Removal::ForGood)
-                .map(journal::start_delete_log);
-            let (mut delete_log, start_failure) = match started.transpose() {
-                Ok(log) => (log, None),
-                Err(e) => (None, Some(e)),
-            };
+                .map(journal::delete_log_in);
             // Read the size before deleting, so the status bar can subtract it.
             let _ = freed_tx.send(total_size(&paths));
             repaint.request_repaint();
@@ -1370,7 +1366,9 @@ impl crate::App {
             let (gone, sides, changed) = delete_in_chunks(&paths, &picked, how, &job, &mut errors);
             let mut told = delete_plan::told(removal, paths.len(), &errors, &job);
             // The log's failure is told as a failed write of its own, beside the delete's text.
-            let log_failure = start_failure.or_else(|| delete_log.as_mut()?.take_failure());
+            let log_failure = delete_log
+                .as_mut()
+                .and_then(journal::DeleteLog::take_failure);
             let warning = delete_log_dir.zip(log_failure).map(log_not_saved);
             told.add(warning.map(Told::FailedWrite));
             // The log goes as the job ends: the marks of the files gone are forgotten from the
@@ -6877,7 +6875,7 @@ mod tests {
             _ => super::Removal::ForGood,
         };
         let mut log = (removal == super::Removal::ForGood)
-            .then(|| super::journal::start_delete_log(&case.logs()).unwrap());
+            .then(|| super::journal::delete_log_in(&case.logs()));
         let writes = super::JobWrites::TheFiles;
         let job = super::Job::new("Deleting", case.picked.len(), writes, Vec::new());
         let picked = crate::files::file_io::PickedFiles::new(case.picked.clone());
@@ -7035,8 +7033,7 @@ mod tests {
         let both = [a.clone(), b.clone()];
         let picked = crate::files::file_io::PickedFiles::new(both.to_vec());
         let (_, picked) = picked.wait_for_fingerprints();
-        let mut log = super::journal::start_delete_log(&logs).unwrap();
-        log.note(&both);
+        let mut log = super::journal::delete_log_in(&logs);
         lock_even_if_poisoned(&BREAKING_FILES).extend(sides.clone());
         let mut errors = Vec::new();
         for p in &both {
@@ -7079,8 +7076,7 @@ mod tests {
         let both = [a.clone(), b.clone()];
         let picked = crate::files::file_io::PickedFiles::new(both.to_vec());
         let (_, picked) = picked.wait_for_fingerprints();
-        let mut log = super::journal::start_delete_log(&logs).unwrap();
-        log.note(&both);
+        let mut log = super::journal::delete_log_in(&logs);
         lock_even_if_poisoned(&BREAKING_FILES).extend(sides.clone());
         let mut errors = Vec::new();
         for p in &both {
@@ -7165,8 +7161,7 @@ mod tests {
         let a = dir.join("a.png");
         let picked = crate::files::file_io::PickedFiles::new(vec![a.clone()]);
         let (_, picked) = picked.wait_for_fingerprints();
-        let mut log = super::journal::start_delete_log(&logs).unwrap();
-        log.note(std::slice::from_ref(&a));
+        let mut log = super::journal::delete_log_in(&logs);
         let share = crate::support::test_support::SimulatedShare::over(&dir);
         share.loses_answers_from(&a, libc::EIO);
         let mut errors = Vec::new();
@@ -7211,8 +7206,7 @@ mod tests {
         let side = crate::metadata::xmp::sidecar(&a);
         let picked = crate::files::file_io::PickedFiles::new(vec![a.clone()]);
         let (_, picked) = picked.wait_for_fingerprints();
-        let mut log = super::journal::start_delete_log(&logs).unwrap();
-        log.note(std::slice::from_ref(&a));
+        let mut log = super::journal::delete_log_in(&logs);
         let share = crate::support::test_support::SimulatedShare::over(&dir);
         share.loses_answers_from(&side, libc::EIO);
         share.fails_after_step(&side, &[&side], libc::EIO);
@@ -7247,13 +7241,13 @@ mod tests {
     #[test]
     fn a_delete_for_good_whose_sidecar_cannot_come_back_names_the_hidden_sidecar() {
         let dir = contract_folder("delete-aside-not-back");
-        let logs = dir.join("logs");
+        // Outside the share, whose folder syncs fail, as the log is made during the job.
+        let logs = dir.with_extension("logs");
         let a = dir.join("a.png");
         let side = crate::metadata::xmp::sidecar(&a);
         let picked = crate::files::file_io::PickedFiles::new(vec![a.clone()]);
         let (_, picked) = picked.wait_for_fingerprints();
-        let mut log = super::journal::start_delete_log(&logs).unwrap();
-        log.note(std::slice::from_ref(&a));
+        let mut log = super::journal::delete_log_in(&logs);
         let share = crate::support::test_support::SimulatedShare::over(&dir);
         share.sync_fails(&dir, libc::EIO);
         share.cannot_rename_in_one_step();
@@ -7278,6 +7272,7 @@ mod tests {
         super::journal::start_on(&logs);
         assert_eq!(std::fs::read_to_string(&side).unwrap(), "a");
         std::fs::remove_dir_all(&dir).unwrap();
+        std::fs::remove_dir_all(&logs).unwrap();
     }
 
     /// A Delete for good whose photo went, while the look after the delete and the rename back
@@ -7293,8 +7288,7 @@ mod tests {
         let side = crate::metadata::xmp::sidecar(&a);
         let picked = crate::files::file_io::PickedFiles::new(vec![a.clone()]);
         let (_, picked) = picked.wait_for_fingerprints();
-        let mut log = super::journal::start_delete_log(&logs).unwrap();
-        log.note(std::slice::from_ref(&a));
+        let mut log = super::journal::delete_log_in(&logs);
         // The rename back looks at the sidecar's name first, and that look fails.
         let share = crate::support::test_support::SimulatedShare::over(&dir);
         share.cannot_rename_in_one_step();
@@ -7337,8 +7331,7 @@ mod tests {
         let side = crate::metadata::xmp::sidecar(&a);
         let picked = crate::files::file_io::PickedFiles::new(vec![a.clone()]);
         let (_, picked) = picked.wait_for_fingerprints();
-        let mut log = super::journal::start_delete_log(&logs).unwrap();
-        log.note(std::slice::from_ref(&a));
+        let mut log = super::journal::delete_log_in(&logs);
         let share = crate::support::test_support::SimulatedShare::over(&dir);
         share.fails_after_step(&a, &[&a], libc::EIO);
         let mut errors = Vec::new();
@@ -7399,13 +7392,13 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// A Delete for good syncs its job log once for the steps of a chunk, before they go, and once
-    /// for each photo whose sidecar it puts aside, at the `aside` record, and never for their
-    /// `done`, nor for a photo without a sidecar, and it syncs the log's folder only when it
-    /// makes the log. A sync of the log for each file, or of its folder for each sidecar, cost a
-    /// flush of the disk each time.
+    /// A Delete for good syncs its job log once for each photo whose sidecar it puts aside, at the
+    /// photo's step and `aside` record, and never for their `done`, nor for a photo without a
+    /// sidecar, and it syncs the log's folder only when it makes the log. A sync of the log for
+    /// each file, or of its folder for each sidecar, cost a flush of the disk each time, and
+    /// before 0.125 the steps of each chunk cost a sync of their own.
     #[test]
-    fn a_delete_for_good_syncs_its_log_for_its_steps_and_each_sidecar_put_aside() {
+    fn a_delete_for_good_syncs_its_log_for_each_sidecar_put_aside() {
         use super::journal::LOG_FILES_SYNCED;
         use crate::files::file_io::FOLDERS_SYNCED;
         let dir = contract_folder("aside-log-synced");
@@ -7415,26 +7408,26 @@ mod tests {
         let all = [a, b, c];
         let picked = crate::files::file_io::PickedFiles::new(all.to_vec());
         let (_, picked) = picked.wait_for_fingerprints();
-        let mut log = super::journal::start_delete_log(&logs).unwrap();
-        let log_path = (std::fs::read_dir(&logs).unwrap().flatten())
-            .map(|e| e.path())
-            .find(|p| p.is_file())
-            .unwrap();
+        let mut log = super::journal::delete_log_in(&logs);
         FOLDERS_SYNCED.take();
         LOG_FILES_SYNCED.take();
-        log.note(&all);
         let mut errors = Vec::new();
         let how = (super::Removal::ForGood, Some(&mut log));
         let (gone, _, _) =
             crate::files::delete_steps::delete_chunk_alone(&all, &picked, how, &mut errors);
         assert_eq!(gone, all, "{errors:?}");
-        // The steps of the chunk, and a.png's and b.png's sidecars, as c.png has none.
-        assert_eq!(
-            LOG_FILES_SYNCED.take(),
-            [log_path.clone(), log_path.clone(), log_path]
-        );
+        let log_path = (std::fs::read_dir(&logs).unwrap().flatten())
+            .map(|e| e.path())
+            .find(|p| p.is_file())
+            .unwrap();
+        // a.png's and b.png's sidecars, each with its step, as c.png has none.
+        assert_eq!(LOG_FILES_SYNCED.take(), [log_path.clone(), log_path]);
         let synced = FOLDERS_SYNCED.take();
-        assert!(!synced.contains(&logs), "{synced:?}");
+        assert_eq!(
+            synced.iter().filter(|f| **f == logs).count(),
+            1,
+            "{synced:?}"
+        );
         log.remove_unless_kept();
         std::fs::remove_dir_all(&dir).unwrap();
     }
@@ -7459,9 +7452,8 @@ mod tests {
         let both = [a.clone(), b.clone()];
         let picked = crate::files::file_io::PickedFiles::new(both.to_vec());
         let (_, picked) = picked.wait_for_fingerprints();
-        let mut log = super::journal::start_delete_log(&logs).unwrap();
+        let mut log = super::journal::delete_log_in(&logs);
         let mut errors = Vec::new();
-        log.note(std::slice::from_ref(&b));
         LOG_FILES_SYNCED.take();
         let how = (super::Removal::ForGood, Some(&mut log));
         let went = crate::files::delete_steps::delete_chunk_alone(
@@ -7475,7 +7467,7 @@ mod tests {
             LOG_FILES_SYNCED.take().is_empty(),
             "synced without a sidecar"
         );
-        log.note(std::slice::from_ref(&a));
+        assert_eq!(logs_in(&logs), 0, "a log made without a sidecar");
         FOLDERS_SYNCED.take();
         lock_even_if_poisoned(&BREAKING_FILES).push(side.clone());
         let how = (super::Removal::ForGood, Some(&mut log));
@@ -7572,7 +7564,9 @@ mod tests {
     }
 
     /// A delete whose log cannot be made tells that as a failed write of its own, so a `--wait`
-    /// answers that a write failed and a close that waited stays open. Before, the log's
+    /// answers that a write failed and a close that waited stays open. A delete of a photo
+    /// without a sidecar needs no log, and tells nothing: before 0.125 the log was made as the
+    /// job started, so a full disk failed every Delete for good. Before, the log's
     /// failure was joined to the job's ordinary notice, and no write counted as failed.
     #[test]
     fn a_log_not_saved_is_told_as_a_failed_write() {
@@ -7580,11 +7574,18 @@ mod tests {
         // A file where the folder of the logs goes, so that no log can be made in it.
         std::fs::write(d.join("jobs"), b"").unwrap();
         super::keep_job_logs_in_a_test(&d);
+        // A photo without a sidecar needs no log, so nothing fails.
+        std::fs::remove_file(crate::metadata::xmp::sidecar(&d.join("a.png"))).unwrap();
         let (mut app, ctx) = app_on(&d);
+        app.delete_targets(&ctx, super::Removal::ForGood, Targets::at(vec![0]), None);
+        let gone = |app: &crate::App| !app.working() && !d.join("a.png").exists();
+        assert!(run_background_until(&mut app, &ctx, gone));
+        assert_eq!(app.window.failed_writes_told(), 0, "a log of no sidecar");
+        // b.png, first now, has a sidecar, which needs the log.
         app.delete_targets(&ctx, super::Removal::ForGood, Targets::at(vec![0]), None);
         let told = |app: &crate::App| !app.working() && app.window.failed_writes_told() > 0;
         assert!(run_background_until(&mut app, &ctx, told));
-        assert!(!d.join("a.png").exists(), "deleted without its log");
+        assert!(!d.join("b.png").exists(), "deleted without its log");
         assert_eq!(app.window.failed_writes_told(), 1);
         std::fs::remove_dir_all(&d).unwrap();
     }
