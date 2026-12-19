@@ -19,6 +19,9 @@ and versions follow [Semantic Versioning](https://semver.org/).
   a failed write on a full disk or where Glimt's state folder cannot be written. Its log holds only
   the sidecars it puts aside under hidden names, and a log that a start cannot finish stays as it
   was found.
+- A start after a sudden end holds back only the files of a Rename Many it puts right. The files
+  of a Delete for good or a Rename Folder that it could not finish yet, as on a card that is not
+  there, are no longer refused a rename, move, delete or mark for the rest of the session.
 
 ## [0.124.0] - 2026-12-19
 
