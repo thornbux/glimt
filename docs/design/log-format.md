@@ -80,7 +80,8 @@ right once by the release that drops its format (AGENTS.md, *Frozen in 1.x*). So
   frozen lines, stay in 0.93 and 0.94 and go in 0.95 (decision 1 in section 10). A user who skips from
   0.92 or older straight to 0.95 or later, and whose last Glimt was killed during a Rename Many,
   Move or delete, must start 0.93 or 0.94 once first. 0.95 does not read the old folders, but if
-  it finds one that is not empty it tells once which release to start, and leaves it alone.
+  it finds one that is not empty it tells once which release to start (0.95 to 0.123; since
+  0.124 it neither tells nor removes them, section 11), and leaves it alone.
   Nobody else has anything to do.
 
 ## 4. The format
