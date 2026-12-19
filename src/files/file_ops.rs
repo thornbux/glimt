@@ -11648,11 +11648,12 @@ mod tests {
     }
 
     /// A Rename Folder of a folder of photos with a sidecar, killed, and cut off by a power cut,
-    /// at each moment of its job and after its end, and the next start.
-    /// Risk: a kill or a power cut around the folder's rename leaves the marks of its photos at
-    /// the old path, where a later folder of that name shows them.
+    /// at each moment of its job and after its end, and the next start. It keeps no log
+    /// (docs/adr/0011), so the marks of its photos may stay at the old path.
+    /// Risk: a kill or a power cut around the folder's rename loses a photo or its sidecar, or
+    /// leaves a log behind.
     #[test]
-    fn a_rename_folder_killed_at_any_moment_is_put_right_at_the_next_start() {
+    fn a_rename_folder_killed_at_any_moment_keeps_its_photos_and_leaves_no_log() {
         use crate::support::test_support::{CaseJob, EVERY_STOP, KilledJob};
         let case = |dir: &std::path::Path, _| folder_of_photos(dir, CaseJob::Move);
         let killed = KilledJob {
@@ -11705,16 +11706,18 @@ mod tests {
         killed.at_every_moment(&[0], &|_, _| EVERY_STOP.to_vec());
     }
 
-    /// Risk: a kill after both renames of photos/sub to photos/Sub on a disk that ignores case
-    /// and keeps its inodes (ext4 with casefold) leaves the marks under sub, as a look finds Sub.
+    /// Risk: a kill or a power cut around either rename of photos/sub to photos/Sub on a disk
+    /// that ignores case and keeps its inodes (ext4 with casefold), where a look finds the folder
+    /// at both spellings, loses a photo or its sidecar, or leaves the folder at the hidden name
+    /// with its log for every later start.
     #[test]
-    fn a_rename_folder_to_another_case_killed_on_a_folding_disk_is_put_right() {
+    fn a_rename_folder_to_another_case_killed_on_a_folding_disk_keeps_its_photos() {
         rename_folder_to_another_case_killed_on_a_folding_disk("rename-folder-fold", "ext4");
     }
 
     /// Risk: the same on FAT, whose inodes do not last, so the log notes none.
     #[test]
-    fn a_rename_folder_to_another_case_killed_on_fat_is_put_right() {
+    fn a_rename_folder_to_another_case_killed_on_fat_keeps_its_photos() {
         rename_folder_to_another_case_killed_on_a_folding_disk("rename-folder-fat", "vfat");
     }
 
