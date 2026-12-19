@@ -104,7 +104,7 @@ The limits decided, one record each in [docs/adr/](adr/):
 - [0007](adr/0007-two-windows-reorder-one-collection.md): two windows that reorder one
   collection at once end in the later one's order.
 - [0008](adr/0008-a-job-log-on-a-share-that-stopped-answering.md): a job log on a share that
-  stopped answering waits, and its files wait with it.
+  stopped answering waits, and the files of a plan of Rename Many wait with it.
 - [0009](adr/0009-a-mark-at-a-name-a-cut-short-swap-reuses.md): after a swap cut short and its
   names left, a mark set during the job at a reused name follows the pair the plan has there.
 - [0010](adr/0010-a-plain-rename-where-the-disk-has-no-other-way.md): where the disk has

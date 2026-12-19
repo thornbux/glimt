@@ -603,17 +603,15 @@ aside): a header with its version, and a record before and after each step, with
 (device, inode, size and time) of each file, of which size and time are compared. A job cut short
 by a crash or a kill is put right at the next start: the start offers to put a Rename Many right,
 so that only a photo that is still the one planned is renamed, the marks, stars and collection
-entries of the files renamed follow them, those of the files deleted are forgotten, a sidecar put
-aside goes back beside a photo that is still there, and a Rename Folder stopped between its two
+entries of the files renamed follow them, a sidecar put aside goes back beside a photo that is
+still there, or goes with one deleted, and a Rename Folder stopped between its two
 renames gets its new name, or its old one back when the new one is taken (and the log stays for a
 later start when neither is free). No marks follow a Move,
 a Move to Trash, a Move Folder to Trash, a Rename Folder, or the Undo of a Move or from the trash
-cut short. A log written again at a start names the log it was written from in its
-.B from\-log
-record, which is a log of this folder, not one of the old folders below.
-Only a name that is surely gone from a folder that is there counts as gone: a file at the name
-keeps its marks, and a name whose folder is not there, as on a stick not plugged in yet, keeps
-them too, and the log stays for a later start.
+cut short, and those of the files a Delete for good deleted may stay. A Delete for good writes
+its log only when it puts a sidecar aside. A log the start cannot finish stays as it was found.
+Only a name that is surely gone from a folder that is there counts as gone: a name whose folder
+is not there, as on a stick not plugged in yet, keeps the log for a later start.
 .TP
 .I $XDG_CACHE_HOME/glimt/lists
 With Remember file lists for faster loading on (the setting

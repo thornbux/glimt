@@ -6,14 +6,13 @@
 //! (`RenamesDone`), and a start after a kill before then follows them again. The logs of Glimt
 //! 0.92 or older, in folders of their own, are no longer read.
 //!
-//! A delete for good keeps a log (`DeleteLog`), so that the marks and stars of the files that
-//! went before a kill are forgotten at the next start. A name whose folder is not there at that
-//! start, as on a stick not plugged in yet, keeps its marks, and its log stays for a later start.
-//! The files that went also leave the collection that was shown during the delete, and a photo
-//! that stayed takes back its sidecars that the kill left put aside under a hidden name. A Move,
-//! a Move to Trash, an Undo from the trash and a Move Folder to Trash keep no log: after a sudden
-//! end their marks stay where they were, and a sidecar may stay in the trash or at its photo's
-//! old name (docs/adr/0011).
+//! A delete for good keeps a log (`DeleteLog`) of the sidecars it puts aside under hidden names,
+//! made at the first one, so that the next start after a kill gives each back beside its photo,
+//! or deletes it when the photo went. A name whose folder is not there at that start, as on a
+//! stick not plugged in yet, keeps its log for a later start. A delete for good, a Move, a Move
+//! to Trash, an Undo from the trash and a Move Folder to Trash leave the marks as they are after
+//! a sudden end: they may stay at the old names, and a sidecar may stay in the trash or at its
+//! photo's old name (docs/adr/0011).
 
 use crate::files::file_io::{
     Checked, FileFingerprint, Spelt, StandsAlone, Stepped, is_surely_dir, is_surely_gone,

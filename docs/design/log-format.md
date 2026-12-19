@@ -126,7 +126,7 @@ The record kinds:
 | `folder` | path, device, inode (`0` where the file system keeps none, FAT and exFAT) | before the first step in that folder, also the folder a file or folder goes to, and the folder a Move's file leaves | #179, an empty mount point |
 | `volume` | path of a `folder` record, the name of its volume in `/dev/disk/by-uuid` | after that `folder` record, on any file system on a block device with such a name (FAT, exFAT, ext4, NTFS, …), where the volume was found | #266, another card in the same reader, a stick back under another device number |
 | `medium` | path of a `folder` record, `boot:sequence`: this boot's id and the disk sequence number the kernel gave the disk or card (Linux 5.15 and later) | after that `folder` record, on a block device whose number is known | #305, #306, another card in the same reader where no volume can be read |
-| `shown` | the collection's path | at the start | the collection shown, now `collections/` |
+| `shown` | the collection's path | at the start, until 0.124; passed over since 0.125 | the collection shown, now `collections/` |
 | `step` | number, from, to or `-`, fingerprint or `-` | before the step | every job |
 | `done` | number | after the step is done | #225, Rename Many's count |
 | `tree` | from, to | before a folder is renamed to another case of its name (since 0.124 only then) | #248 |
@@ -134,8 +134,8 @@ The record kinds:
 | `marks` | number, bits, stars | before the marks file forgets them | #235 |
 | `aside` | number, sidecar, hidden name | synced before the sidecar is renamed | now `aside/` |
 | `kept` | number | when a step must wait for a later start | now `kept/` |
-| `from-log` (`old-log` until 0.106, read until 0.123) | the path of the log it was written from | when a log is written anew | section 5 |
-| `found` | number | when a start first finds a delete for good's step without `done` gone | decision 5 |
+| `from-log` (`old-log` until 0.106, read until 0.123) | the path of the log it was written from | when a log is written anew, until 0.124; passed over since 0.125 | section 5 |
+| `found` | number | when a start first finds a delete for good's step without `done` gone, until 0.124; passed over since 0.125 | decision 5 |
 | `written` | number, fingerprint | when Glimt writes a step's file anew in its place after the step was written down | Rename Many's `note_written_anew` |
 | `followed` | number of the last step of a swap's first half | synced, once the collections' entries are at the hidden names of a Rename Many that swaps or shifts names, before they go on to the new names | 0.115, a plan kept until the window has followed it |
 
@@ -149,14 +149,19 @@ record names is left alone, as 0.95 does not read the old folders (section 11). 
 change how the new log's own steps are read. A step written from an old log gets a `done`
 record, because in the old format a name meant a file that may have gone, and a name surely
 gone counted as deleted. So a step of an old log is read by the rules of 0.92, and the rule of
-decision 5 for a step without `done` never applies to it.
+decision 5 for a step without `done` never applies to it. Since 0.125 no log is written anew: a
+log that the start cannot finish stays as it was found, and a `from-log` record is passed over
+as a kind not known.
 
 A `found` record says that a start found the step of a delete for good, which has no `done`,
 with its photo gone, kept its marks and its hidden sidecar, and told so. It is written, synced,
 in the log written anew for the later start. A later start that finds the photo still surely
 gone (NotFound) finishes the step: it forgets the marks, deletes the hidden sidecar, and tells
 once. One that finds the photo there as the log knew it gives the sidecar its name back, never
-over a file, keeps the marks, and tells once. A look that fails keeps everything.
+over a file, keeps the marks, and tells once. A look that fails keeps everything. Since 0.125
+no `found` record is written, and one is passed over: a start gives the sidecar of a step
+without `done` back beside its photo's name, never over a file and untold, also when the photo
+is gone, and the log goes.
 
 A `step`'s number ties the later records to it. A fingerprint is the text of `known_line`
 without its line break, so one parser reads it in old lists and new logs.
@@ -167,21 +172,26 @@ The rule is the one each job follows now. A kill of Glimt keeps everything writt
 has it, and only a power cut needs a sync, so a sync is paid only where a power cut would leave
 a wrong result:
 
-- **The header and the `folder` and `shown` records** are written and synced, with the `jobs/`
-  folder, before the first step, as a plan is now. A log that is not on disk is no reason to
+- **The header and the `folder` records** are written and synced, with the `jobs/`
+  folder, before the first step, as a plan is now. A delete for good's log is made only at its
+  first `aside` record, since 0.125, so a delete of photos without sidecars writes none. A log that is not on disk is no reason to
   stop a delete (a full disk is cleared by it), so for those jobs a failed write is
   told and the job goes on, as now. Rename Many and the folder jobs do not start without it.
 - **`step` and `done`** are written as each step goes, in one write for each chunk of steps, and
   not synced, except the middle of a swap in Rename Many, which is synced before and after as
   `count_middle_of_swap_done` does now.
-- **A delete's `step`s** are synced in the same way, a chunk at a time,
-  before the first file of the chunk goes (`DeleteLog::note`, since 0.115). A power cut could
-  otherwise keep a file's delete and lose its line, and leave its marks at its name.
+- **A delete's `step`** is written only for a photo whose sidecar it puts aside, in one synced
+  write with the photo's `folder` record and its `aside` records, before the sidecar is renamed
+  (`DeleteLog::note_aside`, since 0.125). From 0.115 to 0.124 each chunk's steps were synced
+  before the chunk went, so that a power cut did not leave the marks of a file gone at its name;
+  those marks are best effort since 0.125 (docs/adr/0011).
 - **`aside`** is synced, with the folders that hold it, before the sidecar is renamed, as now.
 - **`marks`** are written before the marks writer takes them out of the file, and the
   log is synced before that write. Losing them to a power cut would lose the marks for good.
-- **The log is removed** only after the marks file and the collection have been written with the
-  result (`remove_after_the_writes`), and for Rename Many after the touched folders are synced.
+- **The log is removed** as the job ends, for a delete for good unless it names a sidecar still
+  hidden (`DeleteLog::remove_unless_kept`), and for Rename Many after the marks file and the
+  collection have been written with the result and the touched folders are synced. Until 0.124 a
+  delete's log too waited for the marks file and the collection (`remove_after_the_writes`).
 
 ### What the next start does after a kill
 
@@ -189,11 +199,12 @@ A log no window holds locked was cut short. For each step, the start looks at th
 
 - **`step` without `done`:** the step may or may not have been done. Rename Many repairs by names
   and by its count, as now. A Move takes the file as moved only if the new name holds the file
-  with the step's fingerprint. A delete for good keeps the hidden sidecar and its photo's marks, keeps the
-  log, and tells (decision 5, and #225 point 1: a kill before the kept record no longer looks
-  like a delete that happened).
-- **`step` with `done`:** the result is followed, as a finished job would have: marks follow or
-  are forgotten, the collection follows, a hidden sidecar of a deleted photo goes.
+  with the step's fingerprint. A delete for good gives the hidden sidecar back beside its
+  photo's name, never over a file and untold, and the log goes (since 0.125; until 0.124 it kept
+  the sidecar and the photo's marks, kept the log, and told, by decision 5 and #225 point 1).
+- **`step` with `done`:** the result is followed, as a finished job would have: marks follow,
+  the collection follows, a hidden sidecar of a deleted photo goes. Since 0.125 a delete's start
+  forgets no marks and changes no collection (docs/adr/0011).
 - **A `folder` record whose device and inode differ** from the folder at that path now: every
   step in it is left for a later start, and the log stays (#179).
 - **A `folder` record with a `volume` record** is told by its volume, not its device: the name in
@@ -249,9 +260,11 @@ A log no window holds locked was cut short. For each step, the start looks at th
   is sure of it by the log's `folder` records, so a card not mounted keeps the log. No marks follow
   (docs/adr/0011). Until 0.123 every Rename Folder kept a log, and the marks and collection entries
   under the old path followed the new one (#248); a log without `via` now has nothing to do.
-- **A log the start cannot finish** (a stick not plugged in, a `kept` step) is written anew with
-  only its unfinished steps, as `untold_names` does now, so a later start does not look again at
-  every file.
+- **A log the start cannot finish** (a stick not plugged in, a `kept` step) stays as it was
+  found, and a later start reads it whole (since 0.125; until 0.124 it was written anew with only
+  its unfinished steps). A delete's log names only the photos whose sidecars it put aside, so it
+  is short. Only a plan of Rename Many holds its names while the start looks and after it keeps
+  the plan (since 0.125).
 
 ## 5. Locks, and two windows of two versions
 
@@ -330,7 +343,7 @@ Taken out of `src/frozen-1.0.txt` with the maintainer's go, in 0.95 together wit
 - the `list of …` lines of the three, and the `collection of`, `aside of` and `kept of` lines.
 
 `lock_kind plan flock` and `lock_kind delete log flock` stay. Since 0.93 the test reads them
-from the locks of `start_journal` and `start_delete_log`, which are job logs in `jobs/`, so they
+from the locks of `start_journal` and `delete_log_in`, which are job logs in `jobs/`, so they
 pin the lock of each kind of job,
 not of an old folder. (`lock_kind lock file flock` stays too: it is `file_io::open_and_lock`,
 used by other files.)
@@ -362,7 +375,8 @@ folder that is not empty (section 11).
 3. 0.93 puts every old log right once at start, then removes it; the old reader goes before 1.0.
 4. No Undo across a restart for now. The records cover a kill during an Undo (#235).
 5. A delete for good with a `step` and no `done`: keep the hidden sidecar and the marks, keep
-   the log, and tell.
+   the log, and tell. Changed in 0.125 by the maintainer (Q2 of 2026-12-19): give the sidecar
+   back beside the photo's name, untold, and remove the log.
 6. A log of a higher version: leave it, and tell once.
 7. The record kinds are pinned by a new line kind, `job_record`.
 8. #176 is only partly closed for a delete for good: a NotFound after a lost answer keeps the
@@ -382,7 +396,7 @@ folder that is not empty (section 11).
 ## 11. What 0.95 does with the old folders
 
 Since 0.124 Glimt no longer looks at the old folders at all: it neither removes nor tells them,
-and a backup still leaves them out. A `from-log` record that names a log in one of them removes
+and a backup still leaves them out. A `from-log` record, passed over since 0.125, removes
 nothing. What 0.95 to 0.123 did:
 
 0.95 reads no log in `renames/`, `moves/` or `deletes/` and acts on none

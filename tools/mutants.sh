@@ -52,12 +52,12 @@ file_io_steps='(replace|in) (rename_never_over|rename_noreplace|same_file_by_ope
 journal_deciders='(replace|in) (repair_cut_short|finished_plan|repaired|names_left|leave_names|'\
 'followed_when_left|files_of|done_by_names|renames_done_in|renames_done_found|read_at_start|'\
 'folder_job_done|'\
-'put_right_a_delete|steps_left|is_named_anew|sidecars_back_from_hiding|give_back_from_hiding|'\
+'put_right_a_delete|sidecars_back_from_hiding|give_back_from_hiding|'\
 'may_be_hidden|rename_records|another_file_at|'\
 'unplanned_sidecars_follow_their_photos|unplanned_sidecar_follows|repair_step|finish_step|undo|'\
 'finish|do_steps|rename_step|names_held|jobs_cut_short_holding_their_names|'\
 'name_seen|look_at_folder|key_now|halves|marks_when_begun|entries_followed|parse_known_line|'\
-'DeleteLog::keep_[a-z_]+|DeleteLog::remove_once_forgotten|'\
+'DeleteLog::keep_[a-z_]+|DeleteLog::remove_unless_kept|'\
 'Journal::count_[a-z_]+|Journal::into_renames_done)( |$)'
 # Runs a test binary that cargo-mutants built (cargo's runner), one at a time, after taking away
 # what an earlier run left in the folders that every run shares: the trash at the top of
