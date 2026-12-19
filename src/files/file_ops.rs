@@ -694,10 +694,10 @@ impl FileOperations {
         };
         // The search's busy pointer is handed on with the plans' answer.
         threads::spawn_answering(plans_tx, ctx, move || {
-            // The Moves and deletes come first, as their look at the job logs holds each one
+            // The logs of the jobs cut short come first, as the look at them holds each one
             // locked for a moment, and a plan of Rename Many held so while the user answers
             // about it would be taken for one that another window put right.
-            send_moves_cut_short(&moves_tx, held);
+            send_jobs_cut_short(&moves_tx, held);
             // The tests share one test home, so a test's window would otherwise find the plans
             // that another test left there, and act on them.
             match crate::files::job_log::jobs_dir() {
@@ -3636,7 +3636,7 @@ pub(crate) fn name_in_the_way_told(
 /// nothing.
 /// `held` holds back the names that the logs hold while they are looked at, and is sent last,
 /// so that they are let go only once the window has followed every log decided before it.
-fn send_moves_cut_short(report_tx: &AnswerSender<OperationReport>, held: HeldBackFiles) {
+fn send_jobs_cut_short(report_tx: &AnswerSender<OperationReport>, held: HeldBackFiles) {
     // The tests share one test home, so a test's window would otherwise find the job logs that
     // another test left there, and act on them.
     let jobs_dir = crate::files::job_log::jobs_dir().filter(|_| !cfg!(test));
@@ -7657,7 +7657,7 @@ mod tests {
         drop(enc);
         std::os::unix::fs::symlink(d.join("nowhere"), d.join("g-frames")).unwrap();
         let (mut app, ctx) = app_on(&d);
-        // The start kept a log that holds a name elsewhere in the folder, and one in "g-frames-2".
+        // The start kept a plan that holds a name elsewhere in the folder, and one in "g-frames-2".
         let held = vec![d.join("sub/x.png"), d.join("g-frames-2/g-001.png")];
         let nothing_looked_at = super::HeldBackFiles {
             paths: std::sync::Arc::default(),
@@ -10470,7 +10470,7 @@ mod tests {
         // A start freed every name once its search had found no log.
         assert!(app.are_free_to_change(std::slice::from_ref(&photo)));
         // The start's thread holds the names of a job log it read, from a share to here, while
-        // it looks at them (`send_moves_cut_short`).
+        // it looks at them (`send_jobs_cut_short`).
         let paths = app.file_operations.held_at_start.looked_at.clone();
         let looked_at = super::HeldBackFiles { paths };
         looked_at.hold_only(&[PathBuf::from("/mnt/share/a.png"), photo.clone()]);
@@ -10543,8 +10543,9 @@ mod tests {
             3,
         );
         let kept_stars = stars(&app, &old_name);
-        // The start kept the logs of the Move and of the Rename Folder, whose names stay held
-        // for the rest of the session.
+        // The start kept a plan of Rename Many that names them, which stay held for the rest of
+        // the session. Since 0.125 only such a plan holds names (a Move and a Rename Folder of
+        // the Risks above hold none, as their marks are best effort after a sudden end).
         let nothing_looked_at = super::HeldBackFiles {
             paths: std::sync::Arc::default(),
         };
