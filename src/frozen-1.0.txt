@@ -555,7 +555,6 @@ state last_folder
 script ImageAreaGrid
 info_key file_size
 value print_printer PDF file
-job_record record from-log
 search_term exif:
 search_term re:
 search_term mark:

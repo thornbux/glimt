@@ -6811,15 +6811,10 @@ mod tests {
             assert_eq!(stars(&app, kept), marked, "{kept:?}");
         }
         // At a later start the stick is back, without d.png, which went before the kill. The
-        // log holds only d.png then, the one name the first start could not tell about. Its
-        // step has no `done`, so that start keeps its marks.
+        // log is as the first start found it, and a.png, which went, is forgotten again. The
+        // log noted no folder of d.png, so it still cannot tell, and d.png keeps its marks.
         std::fs::create_dir(&stick).unwrap();
-        start(&mut app, &[]);
-        let no_log_left = |_: &crate::App| {
-            let left = std::fs::read_dir(&logs).unwrap().flatten();
-            left.filter(|e| e.path().is_file()).count() == 0
-        };
-        assert!(run_background_until(&mut app, &ctx, no_log_left));
+        start(&mut app, std::slice::from_ref(&a));
         assert_eq!(stars(&app, &d), marked);
         assert_eq!(stars(&app, &b), marked);
         assert_eq!(stars(&app, &c), marked);

@@ -1488,11 +1488,6 @@ const ALLOWED_RAW_CALLS: &[(&str, &str, &str)] = &[
         "Glimt's own: a new log to a name no file has",
     ),
     (
-        "files/journal.rs",
-        "keep_time",
-        "a delete log's own file, which keeps its delete's time",
-    ),
-    (
         "files/portal.rs",
         "create_unnamed",
         "a file of no name, which only the portal reads",
@@ -5584,13 +5579,11 @@ fn homes_of_the_folder_rule() -> Vec<(&'static str, &'static [(&'static str, &'s
     let volume: &[(&str, &str)] = &[
         ("files/job_decisions.rs", "disk_of"),
         ("files/job_decisions.rs", "folders_noted"),
-        ("files/journal.rs", "steps_left"),
     ];
     let built: &[(&str, &str)] = &[
         ("files/job_decisions.rs", "disk_of"),
         ("files/job_decisions.rs", "folder_of"),
         ("files/job_decisions.rs", "folders_noted"),
-        ("files/journal.rs", "steps_left"),
     ];
     let looked_up: &[(&str, &str)] = &[
         ("files/journal.rs", "disk_now"),

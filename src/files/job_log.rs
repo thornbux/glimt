@@ -33,11 +33,9 @@ pub(crate) const DROPPED_JOB_KINDS: [&str; 5] =
     ["move", "undo-move", "trash", "undo-trash", "trash-folder"];
 
 /// The kinds of record after the header, as `Record::kind` names them. They are pinned in
-/// src/frozen-1.0.txt. "from-log" names the job log that this one was written from
-/// (`Record::FromLog`). Glimt 0.106 and older wrote it "old-log", which is no longer
-/// read.
+/// src/frozen-1.0.txt.
 #[cfg(test)]
-pub(crate) const RECORD_KINDS: [&str; 17] = [
+pub(crate) const RECORD_KINDS: [&str; 16] = [
     "folder",
     "shown",
     "step",
@@ -46,7 +44,6 @@ pub(crate) const RECORD_KINDS: [&str; 17] = [
     "marks",
     "aside",
     "kept",
-    "from-log",
     "written",
     "volume",
     "medium",
@@ -137,12 +134,6 @@ pub(crate) enum Record {
     },
     /// The step must wait for a later start.
     Kept(usize),
-    /// The log that this log was written from, which a start removes unread when a kill left it
-    /// beside this one in the folder of the job logs. A start removes no other path that it
-    /// names: one in a folder of Glimt 0.92 or older, which Glimt 0.93 and 0.94 wrote, is no
-    /// longer read. The steps of a log written from such an old log are read as its own: each
-    /// has a `done` record, as an old log's name meant a file that may have gone.
-    FromLog(PathBuf),
     /// Glimt wrote the step's file anew in its place (a turn saved, a copy saved over it) after
     /// the step's record was written, and the file now has this fingerprint. A later record of
     /// a step takes the place of the fingerprint of an earlier one, so that a start does not
@@ -221,7 +212,6 @@ impl Record {
                 hidden,
             } => ("aside", vec![text(number), path(sidecar), path(hidden)]),
             Record::Kept(number) => ("kept", vec![text(number)]),
-            Record::FromLog(log) => ("from-log", vec![path(log)]),
             Record::Written {
                 number,
                 fingerprint,
@@ -290,7 +280,6 @@ impl Record {
                 hidden: absolute(hidden)?,
             },
             (b"kept", [n]) => Record::Kept(number(n)?),
-            (b"from-log", [p]) => Record::FromLog(absolute(p)?),
             (b"written", [n, known]) => Record::Written {
                 number: number(n)?,
                 fingerprint: crate::files::journal::parse_known_line(
@@ -328,7 +317,6 @@ impl Record {
             | Record::Shown(_)
             | Record::Tree { .. }
             | Record::Via { .. }
-            | Record::FromLog(_)
             | Record::Left(_) => None,
         }
     }
@@ -442,22 +430,9 @@ pub(crate) struct JobLog {
 }
 
 impl JobLog {
-    /// Makes a new log of a job of kind `job`, as `start` does, with the time now as the time its
-    /// job began.
+    /// Makes a new log of a job of kind `job`, as `start` does.
     pub(crate) fn start_new(dir: &Path, job: &str, first: &[Record]) -> std::io::Result<JobLog> {
-        JobLog::start(dir, job, first, Began::now())
-    }
-
-    /// Makes a log written anew in the place of another, as `start` does, with the time its job
-    /// `began`, which only a read of the other log gives (`LogRead::Log`, `LogTimes::began`). So
-    /// a log written anew never moves the time a start looks in the trash from later.
-    pub(crate) fn start_anew(
-        dir: &Path,
-        job: &str,
-        first: &[Record],
-        began: Began,
-    ) -> std::io::Result<JobLog> {
-        JobLog::start(dir, job, first, began)
+        JobLog::start(dir, job, first)
     }
 
     /// Makes a new log of a job of kind `job` (one of `JOB_KINDS`) in `dir`, locked, with its
@@ -471,10 +446,9 @@ impl JobLog {
     /// so another window's start never sees a log that is not locked yet. Before, a start could
     /// open and lock a log made a moment ago, and its job then could not lock it.
     ///
-    /// Its header holds the time its job `began`. A start that looks in the trash for what the
-    /// job sent there looks from that time on (`LogTimes::began`). Only `start_new` and
-    /// `start_anew` call it, so the time is now for a new job, or one read from a log.
-    fn start(dir: &Path, job: &str, first: &[Record], began: Began) -> std::io::Result<JobLog> {
+    /// Its header holds the time now, as the time its job began. Only `start_new` calls it.
+    fn start(dir: &Path, job: &str, first: &[Record]) -> std::io::Result<JobLog> {
+        let began = Began::now();
         use crate::files::file_io::sync_folder_of;
         let job = (JOB_KINDS.iter().find(|kind| **kind == job))
             .ok_or_else(|| std::io::Error::other(format!("no job of kind {job}")))?;
@@ -613,11 +587,6 @@ impl JobLog {
         &self.path
     }
 
-    /// Returns the log's file, open and locked.
-    pub(crate) fn file(&self) -> &File {
-        &self.file
-    }
-
     /// Returns the log's path and its file, which holds its lock while it stays open.
     pub(crate) fn into_path_and_file(self) -> (JobLogPath, File) {
         (self.path, self.file)
@@ -625,32 +594,16 @@ impl JobLog {
 }
 
 /// A job log that no running window holds locked, which a kill cut short: the log, held locked,
-/// the kind of its job, how the start reads it, when its job began, and its records.
+/// the kind of its job, how the start reads it, and its records.
 pub(crate) struct FoundLog {
     pub(crate) log: JobLog,
     pub(crate) job: &'static str,
     pub(crate) read_as: crate::files::journal::ReadAtStart,
-    /// When its job began, by its header alone. It is read only through `times`, which takes
-    /// the log's last write when that is earlier.
-    began: Began,
     pub(crate) records: Vec<Record>,
 }
 
-impl FoundLog {
-    /// Returns when the log's job began and when the log was last written, by a look at the
-    /// open log. The last write is `None` when that look fails.
-    pub(crate) fn times(&self) -> LogTimes {
-        let opened = crate::files::file_io::look_at_open(self.log.file());
-        LogTimes {
-            began: self.began,
-            last_written: opened.metadata().and_then(|m| m.modified()).ok(),
-        }
-    }
-}
-
 /// The time a log's job began, as the log's header holds it, in nanoseconds since 1970. Only a
-/// new log (`JobLog::start_new`) and a read of a log make one, so a log written anew keeps the
-/// time its job began (`JobLog::start_anew`), never the time it was written anew.
+/// new log (`JobLog::start_new`) and a read of a log make one.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Began(u128);
 
@@ -659,44 +612,6 @@ impl Began {
     fn now() -> Began {
         let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
         Began(now.map_or(0, |d| d.as_nanos()))
-    }
-
-    /// Returns the time as a `SystemTime`, for a test to compare.
-    #[cfg(test)]
-    pub(crate) fn time(self) -> std::time::SystemTime {
-        let (secs, nanos) = (self.0 / 1_000_000_000, self.0 % 1_000_000_000);
-        let secs = u64::try_from(secs).unwrap_or(u64::MAX);
-        std::time::UNIX_EPOCH + std::time::Duration::new(secs, nanos as u32)
-    }
-}
-
-/// When the job of a log found at the start began, and when the log was last written. A start
-/// looks in the trash for what the job sent there between the two. The job may write to its
-/// log long after a file went, at its later chunks, so the last write is no lower bound.
-#[derive(Clone, Copy, Debug)]
-pub(crate) struct LogTimes {
-    began: Began,
-    last_written: Option<std::time::SystemTime>,
-}
-
-impl LogTimes {
-    /// Returns when the job began: the time in the log's header, or the log's last write when
-    /// that is earlier. Glimt 0.117 wrote a log anew at a start with that start's time in its
-    /// header and the job's last write as its time on disk, so such a log is read as 0.117 read
-    /// it.
-    pub(crate) fn began(&self) -> Began {
-        let written = (self.last_written)
-            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-            .map(|d| d.as_nanos());
-        match written {
-            Some(written) if written < self.began.0 => Began(written),
-            _ => self.began,
-        }
-    }
-
-    /// Returns when the log was last written, and `None` when the look at it failed.
-    pub(crate) fn last_written(&self) -> Option<std::time::SystemTime> {
-        self.last_written
     }
 }
 
@@ -776,10 +691,8 @@ pub(crate) fn logs_left_by_a_kill(dir: &JobsFolder) -> Vec<FoundLog> {
             Look::Gone(_) | Look::CannotTell(..) => continue,
         };
         // The hidden folder of a log that `JobLog::start` was making when a kill came. Its log
-        // names no step yet, or it is a log written anew from one that is still beside it, as
-        // that one is removed only after the new one is renamed in. So nothing is lost with the
-        // folder, which goes once it is old enough that no start is still making it. A link is
-        // not followed.
+        // names no step yet, so nothing is lost with the folder, which goes once it is old
+        // enough that no start is still making it. A link is not followed.
         if kind.is_dir()
             && entry
                 .file_name()
@@ -808,17 +721,11 @@ pub(crate) fn logs_left_by_a_kill(dir: &JobsFolder) -> Vec<FoundLog> {
             continue;
         };
         match read {
-            LogRead::Log {
-                job,
-                started,
-                records,
-                ..
-            } => match crate::files::journal::read_at_start(job) {
+            LogRead::Log { job, records, .. } => match crate::files::journal::read_at_start(job) {
                 Some(read_as) => found.push(FoundLog {
                     log: JobLog::found(path, file),
                     job,
                     read_as,
-                    began: started,
                     records,
                 }),
                 None => left_alone += 1,
@@ -1053,7 +960,6 @@ mod tests {
                 from: p("/photos/new"),
                 to: Some(p("/photos/newer")),
             },
-            Record::FromLog(p("/state/glimt/jobs/1-2")),
             Record::Written {
                 number: 0,
                 fingerprint: (None, 99, (1_700_000_001, 0)),
@@ -1176,7 +1082,6 @@ mod tests {
             b"tree\0/photos/old\0../x\0\0",
             b"step\x001\0/photos/a.jpg\0photos/b.jpg\0-\0\0",
             b"aside\x000\0/p/a.xmp\0/p/../q/.h\0\0",
-            b"from-log\0../deletes/1-2\0\0",
             b"volume\0/card\0../1234-ABCD\0\0",
         ] {
             let mut bytes = good.clone();

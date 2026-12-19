@@ -25,9 +25,7 @@ use crate::files::job_decisions::{
     DeleteRecords, DeleteSorted, DiskNow, FolderNoted, FolderSeen, KeySeen, Observations, Seen,
     delete_records, folders_noted,
 };
-use crate::files::job_log::{
-    AtStart, CannotTell, JobLog, JobLogPath, JobsFolder, LogTimes, Record, Sure,
-};
+use crate::files::job_log::{AtStart, CannotTell, JobLog, JobLogPath, JobsFolder, Record, Sure};
 use crate::files::rename_plan::{RenamePlan, middle_of_swap, names_of_each_file, pairs};
 use crate::files::transfer_plan::StepFailed;
 use crate::images::save::same_file;
@@ -173,8 +171,8 @@ pub(crate) enum ReadAtStart {
 
 /// What a start left of a job log that a kill cut short, with the names that stay held back for
 /// the rest of the session (`jobs_cut_short_holding_their_names`). The names are those that the
-/// log still holds for a later start: every name of a log that stays as it was found, and only
-/// the steps left in a delete's log written anew (`put_right_a_delete`).
+/// log still holds for a later start: every name of a log that stays as it was found, and of a
+/// delete's log only the names the start could not tell about (`put_right_a_delete`).
 #[derive(Debug, PartialEq)]
 enum LogAfterTheStart {
     /// The start is done with the log: it decided it, or the log is a plan of Rename Many, which
@@ -850,11 +848,6 @@ pub struct DeleteLog {
     /// Whether the log stays on disk for a later start: it names a file that the start could not
     /// tell went or stayed, or a sidecar that may still be under its hidden name.
     has_names_left: bool,
-    /// For a log found at the start, the log that is written in its place when it stays for a
-    /// later start: the folder of the job logs, the times of the log, which the new one keeps,
-    /// and the records of the steps left. A later start then does not look again at every file
-    /// that this one could tell about.
-    written_anew: Option<(PathBuf, LogTimes, Vec<Record>)>,
 }
 
 impl DeleteLog {
@@ -990,27 +983,12 @@ impl DeleteLog {
     /// Removes the log once the marks and stars of its files that went are forgotten. The window
     /// sent their edit before, to the thread of Glimt's own files, and the log goes after it. A
     /// log that is dropped instead stays on disk, and the next start forgets them. A log found
-    /// at the start that names a file the start could not tell about is written anew in
-    /// `jobs/` with only those steps, and goes once the new one is on disk (`write_anew`).
+    /// at the start that names a file the start could not tell about stays as it was found, and
+    /// a later start reads it whole.
     pub fn remove_once_forgotten(self) {
         if !self.has_names_left {
             remove_after_the_writes(self.log);
-            return;
         }
-        let Some((dir, times, records)) = self.written_anew else {
-            return;
-        };
-        let (path, file) = self.log.into_path_and_file();
-        crate::files::file_io::write_later(move || {
-            if let Err(e) = write_anew(&dir, "delete", times, &records, &path) {
-                crate::files::file_io::save_failed(crate::tf!(
-                    "{name}: {e}",
-                    name = escaped_name(dir),
-                    e
-                ));
-            }
-            drop(file);
-        });
     }
 }
 
@@ -1028,7 +1006,6 @@ pub fn start_delete_log(dir: &Path, collection: Option<&Path>) -> std::io::Resul
         folders: HashSet::new(),
         failure: None,
         has_names_left: false,
-        written_anew: None,
     })
 }
 
@@ -1126,24 +1103,12 @@ fn remove_after_the_writes(mut log: JobLog) {
     });
 }
 
-/// Gives `file`, one of a delete log's own, the time `time` that its delete wrote it last, on
-/// disk.
-fn keep_time(file: &File, time: std::time::SystemTime) -> std::io::Result<()> {
-    #[allow(clippy::disallowed_methods)] // a delete log's own file, which keeps its delete's time
-    file.set_modified(time)?;
-    file.sync_all()
-}
-
 /// The job logs in `dir` that Glimt was killed during, which are those no running window holds
 /// locked: the deletes (as `put_right_a_delete` gives them). A Rename Folder's log is put right
 /// and removed here (`folder_job_done`), and a Rename Many's plan is followed or asked about. A
 /// log of a job
 /// whose logs this Glimt no longer keeps, as a Move or a Move to Trash, is removed unread
-/// (`job_log::DROPPED_JOB_KINDS`). A log in
-/// `dir` that another log there names in its `from-log` record was written anew as that one,
-/// which a kill left beside it, and is removed unread. A path that such a record names anywhere
-/// else is no log, and nothing is done to it: the folders of Glimt 0.92 and older are no longer
-/// read or removed.
+/// (`job_log::DROPPED_JOB_KINDS`). A log that the start cannot finish stays as it was found.
 ///
 /// Before it looks at any of the logs, it gives `hold` the names that they hold
 /// (`names_held`), so that the window holds them back while it looks, which on a share that
@@ -1151,8 +1116,7 @@ fn keep_time(file: &File, time: std::time::SystemTime) -> std::io::Result<()> {
 /// would leave its marks at its old name. Returns also the plans of Rename Many whose renames are
 /// all done, which the window follows (`RenamesDone`), and the names that the logs which stay for
 /// a later start still hold, which the window holds back for the rest of the session: every name
-/// of a log it kept as it was, and the names left in a delete's log written anew
-/// (`LogAfterTheStart`).
+/// of a log it kept (`LogAfterTheStart`).
 pub fn jobs_cut_short_holding_their_names(
     dir: &JobsFolder,
     hold: impl FnOnce(Vec<PathBuf>),
@@ -1164,31 +1128,21 @@ pub fn jobs_cut_short_holding_their_names(
         .map(|found| names_held(&found.records))
         .collect();
     hold(names.concat());
-    let written_anew: HashSet<PathBuf> = (found.iter())
-        .flat_map(|found| &found.records)
-        .filter_map(|record| match record {
-            Record::FromLog(path) => Some(path.clone()),
-            _ => None,
-        })
-        .collect();
     let mut deletes = Vec::new();
     let mut renamed = Vec::new();
     // The names that the logs which stay for a later start still hold, and whether this start
     // could not tell what the job of any of them had done.
     let (mut kept, mut is_any_kept) = (Vec::new(), false);
     for (found, names) in found.into_iter().zip(names) {
-        if let Some(sure) = Sure::of(&is_named_anew(&written_anew, found.log.path())) {
-            remove_job_log(found.log.path(), sure);
-            continue;
-        }
         let left = match found.read_as {
             ReadAtStart::Delete => {
-                let times = found.times();
                 let records = delete_records(&found.records);
-                let jobs = dir.to_path_buf();
-                let (log, gone, left) = put_right_a_delete(found.log, records, times, jobs);
+                let (log, gone, untold) = put_right_a_delete(found.log, records);
                 deletes.push((log, gone));
-                left
+                match untold.is_empty() {
+                    true => LogAfterTheStart::Done,
+                    false => LogAfterTheStart::Kept(untold),
+                }
             }
             // A log whose folder cannot be looked at now stays for a later start.
             ReadAtStart::Folder => match Sure::of(&folder_job_done(&found.records)) {
@@ -1355,19 +1309,12 @@ pub fn delete_jobs_cut_short(dir: &Path) -> JobsCutShort {
     jobs_cut_short_holding_their_names(&JobsFolder::in_a_test(dir), |_| {}).0
 }
 
-/// Returns whether a job log in `written_anew` names the log at `path` in its `from-log` record:
-/// it was written anew as that one, whole, before it named it, so it may go unread.
-fn is_named_anew(written_anew: &HashSet<PathBuf>, path: &Path) -> AtStart<()> {
-    written_anew.contains(path).then_some(()).ok_or(CannotTell)
-}
-
-/// Puts right the delete whose log `log` says `records`, found at the start, begun and last written
-/// at `times`. Returns the log, held locked until it is removed or written anew in `jobs`, with the
-/// files whose marks and stars are to be forgotten: those whose name is surely not there any more
-/// in a folder that surely is, and whose step is `done` (`job_decisions::sort_deleted`). Returns
-/// also what the start left of the log (`LogAfterTheStart`): done with it, or kept for a name that
-/// this start could not tell about. A log kept comes with the names it still holds, which are
-/// those of the steps left in the log written anew.
+/// Puts right the delete whose log `log` says `records`, found at the start. Returns the log,
+/// held locked until it is removed, or dropped to stay as it was found for a later start when it
+/// names a file that this start could not tell about, with the files whose marks and stars are to
+/// be forgotten: those whose name is surely not there any more in a folder that surely is, and
+/// whose step is `done` (`job_decisions::sort_deleted`), and the names, in the log's order, that
+/// this start could not tell about, which stay held.
 ///
 /// A file that had not gone yet is still at its name, and keeps them. A file still there as
 /// the log knew it takes back its sidecars from a hidden name that the delete put them aside
@@ -1382,9 +1329,7 @@ fn is_named_anew(written_anew: &HashSet<PathBuf>, path: &Path) -> AtStart<()> {
 fn put_right_a_delete(
     log: JobLog,
     records: DeleteRecords,
-    times: LogTimes,
-    jobs: PathBuf,
-) -> (DeleteLog, Vec<PathBuf>, LogAfterTheStart) {
+) -> (DeleteLog, Vec<PathBuf>, Vec<PathBuf>) {
     let r = &records;
     let names: Vec<&Path> = r.names.iter().map(PathBuf::as_path).collect();
     let obs = observe(r.folders.clone(), &names, &[]);
@@ -1401,14 +1346,6 @@ fn put_right_a_delete(
     }
     let (still_hidden, unseen) = sidecars_back_from_hiding(&r.aside, &gone, &stayed, &not_as_left);
     untold.extend(still_hidden.iter().chain(&unseen).cloned());
-    let kept: HashSet<&PathBuf> = r.kept.iter().chain(&still_hidden).collect();
-    let records_left = steps_left(r, &untold, &kept, log.path());
-    // The names that the start decided are free: only those of the log written anew stay held.
-    let held = names_held(&records_left);
-    let left = match untold.is_empty() {
-        true => LogAfterTheStart::Done,
-        false => LogAfterTheStart::Kept(held),
-    };
     // A log whose every name the start could tell about goes once the marks are forgotten.
     let is_told = untold.is_empty().then_some(()).ok_or(CannotTell);
     let log = match Sure::of(&is_told) {
@@ -1421,105 +1358,9 @@ fn put_right_a_delete(
         folders: HashSet::new(),
         failure: None,
         has_names_left: !untold.is_empty(),
-        written_anew: Some((jobs, times, records_left)),
     };
-    (log, gone, left)
-}
-
-/// Returns the records of the log written anew for the steps of `r` that are `untold`, numbered
-/// anew: each step with its fingerprint, its sidecars put aside, and whether it is `kept` or
-/// `done`. They come after the collection shown and before the `from-log` records:
-/// those of `r`, and the one that names the log at `old`, which a kill may leave beside the new
-/// one.
-fn steps_left(
-    r: &DeleteRecords,
-    untold: &HashSet<PathBuf>,
-    kept: &HashSet<&PathBuf>,
-    old: &Path,
-) -> Vec<Record> {
-    let mut records: Vec<Record> = r
-        .collection
-        .clone()
-        .map(Record::Shown)
-        .into_iter()
-        .collect();
-    let left = (r.names.iter().zip(&r.known)).filter(|(name, _)| untold.contains(*name));
-    let folders_left: HashSet<&Path> = left.clone().filter_map(|(n, _)| n.parent()).collect();
-    for (path, noted) in &r.folders {
-        if folders_left.contains(path.as_path()) {
-            records.push(Record::Folder {
-                path: path.clone(),
-                device: noted.noted_device,
-                inode: noted.noted_inode,
-            });
-            records.extend(noted.noted_volume.clone().map(|volume| Record::Volume {
-                path: path.clone(),
-                volume,
-            }));
-            records.extend(noted.noted_medium.clone().map(|medium| Record::Medium {
-                path: path.clone(),
-                medium,
-            }));
-            let place = noted.noted_in_file_system.clone();
-            records.extend(place.map(|in_file_system| Record::InFileSystem {
-                path: path.clone(),
-                in_file_system,
-            }));
-        }
-    }
-    for (number, (name, known)) in left.enumerate() {
-        records.push(Record::Step {
-            number,
-            from: name.clone(),
-            to: None,
-            fingerprint: *known,
-        });
-        for [_, sidecar, hidden] in r.aside.iter().filter(|[photo, ..]| photo == name) {
-            records.push(Record::Aside {
-                number,
-                sidecar: sidecar.clone(),
-                hidden: hidden.clone(),
-            });
-        }
-        let marks = [
-            (kept.contains(name), Record::Kept(number)),
-            (r.done.contains(name), Record::Done(number)),
-        ];
-        records.extend(marks.into_iter().filter(|(is, _)| *is).map(|(_, r)| r));
-    }
-    // The logs that the old log names stay named while they are there, as the start may have
-    // failed to remove one, which would then be read again as a log of its own. One surely gone
-    // is named no more, so a log that stays for many starts does not grow at each (#302).
-    let still_there = (r.from_logs.iter()).filter(|log| !is_surely_gone(log));
-    records.extend(still_there.cloned().map(Record::FromLog));
-    // The `from-log` record of the old log comes last, so that a new log cut off by a kill while
-    // it is written never names the old log, which then stays and is read again.
-    records.push(Record::FromLog(old.to_path_buf()));
-    records
-}
-
-/// Writes the log of a delete's steps left, `records`, anew in the folder of the job logs
-/// `dir` as a job of kind `job`, with the times `times` of the log at `old` that it takes the
-/// place of: the time its job began in its header, and its last write on disk, or now where
-/// that could not be read. Then it removes the old one. A kill in between leaves both, and
-/// the next start removes the old one unread, as the new one names it (`jobs_cut_short`).
-fn write_anew(
-    dir: &Path,
-    job: &str,
-    times: LogTimes,
-    records: &[Record],
-    old: &JobLogPath,
-) -> std::io::Result<()> {
-    let new = JobLog::start_anew(dir, job, records, times.began())?;
-    let (_path, file) = new.into_path_and_file();
-    // The old log goes only once the new one is whole on disk, with its time.
-    let written = (times.last_written()).unwrap_or_else(std::time::SystemTime::now);
-    let written = keep_time(&file, written);
-    if let Some(sure) = Sure::of(&written) {
-        remove_job_log(old, sure);
-    }
-    drop(file);
-    written
+    let untold = (r.names.iter()).filter(|name| untold.contains(*name));
+    (log, gone, untold.cloned().collect())
 }
 
 /// Takes the files `gone` out of the `collection` that was shown during a delete, as the delete
@@ -5004,141 +4845,6 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// Risk: a start reads a log that Glimt 0.117 wrote anew at a start, with that start's time
-    /// in its header and the job's last write as its time on disk, from its header, after the
-    /// photos went to the trash, and does not find them there.
-    #[test]
-    fn a_log_whose_header_is_later_than_its_last_write_is_read_from_that_write() {
-        use crate::files::job_log::{JobsFolder, LogRead, logs_left_by_a_kill};
-        let dir = crate::support::test_support::contract_folder("start-header-later");
-        let logs = dir.join("logs");
-        drop(super::start_delete_log(&logs, None).unwrap());
-        let old = the_log_in(&logs);
-        let written = std::time::SystemTime::now() - std::time::Duration::from_secs(10);
-        let file = std::fs::File::options().write(true).open(&old).unwrap();
-        file.set_modified(written).unwrap();
-        drop(file);
-        let found = logs_left_by_a_kill(&JobsFolder::in_a_test(&logs));
-        let times = found[0].times();
-        assert_eq!(times.began().time(), written);
-        super::write_anew(&logs, "delete", times, &[], found[0].log.path()).unwrap();
-        drop(found);
-        let new = the_log_in(&logs);
-        assert_ne!(new, old);
-        let read = crate::files::job_log::read_job_log_without_lock(&new).unwrap();
-        let LogRead::Log { started, .. } = read else {
-            panic!("not a log: {read:?}");
-        };
-        assert_eq!(started.time(), written);
-        std::fs::remove_dir_all(&dir).unwrap();
-    }
-
-    /// A log let go for a later start is written anew in the folder of the job logs with only
-    /// the steps that the start could not tell about, each with its fingerprint, and keeps its
-    /// time. Before, every later start looked again at every name of the log, three looks for
-    /// each of the 500,000 files of a killed delete. A kill after the new log is on disk and
-    /// before the old one went leaves both, and the next start removes the old one unread.
-    #[test]
-    fn a_log_let_go_for_a_later_start_keeps_only_the_names_left() {
-        use crate::files::job_log::{LogRead, Record};
-        let dir = crate::support::test_support::contract_folder("start-names-left");
-        let logs = dir.join("logs");
-        let (a, b) = (dir.join("a.png"), dir.join("b.png"));
-        let stick = dir.join("stick");
-        std::fs::create_dir(&stick).unwrap();
-        let on_stick = stick.join("c.png");
-        std::fs::write(&on_stick, "c").unwrap();
-        let known = crate::files::file_io::fingerprint(&on_stick);
-        let (device, inode) = crate::files::file_io::fingerprint(&stick)
-            .unwrap()
-            .0
-            .unwrap();
-        let mut log = super::start_delete_log(&logs, None).unwrap();
-        log.note(&[a.clone(), b.clone(), on_stick.clone()]);
-        log.note_done(&[a.clone(), b.clone(), on_stick.clone()]);
-        drop(log);
-        std::fs::remove_file(&b).unwrap();
-        // The stick is not plugged in at the start: its mount point is an empty folder on
-        // another device.
-        std::fs::rename(&stick, dir.join("stick-away")).unwrap();
-        std::fs::create_dir(&stick).unwrap();
-        super::ON_ANOTHER_DEVICE.with_borrow_mut(|folders| folders.push(stick.clone()));
-        let old = the_log_in(&logs);
-        let old_bytes = std::fs::read(&old).unwrap();
-        let written = std::fs::metadata(&old).unwrap().modified().unwrap();
-        let LogRead::Log { started: began, .. } =
-            crate::files::job_log::read_job_log_without_lock(&old).unwrap()
-        else {
-            panic!("not a log");
-        };
-        std::thread::sleep(std::time::Duration::from_millis(20));
-        let found = super::delete_jobs_cut_short(&logs);
-        assert_eq!(found[0].1, std::slice::from_ref(&b));
-        assert_eq!(let_go(found), 1);
-        let new = the_log_in(&logs);
-        assert_ne!(new, old);
-        assert!(std::fs::metadata(&new).unwrap().modified().unwrap() <= written);
-        let (held, read) = crate::files::job_log::read_job_log(&new).unwrap();
-        drop(held);
-        let LogRead::Log {
-            job,
-            started,
-            records,
-            ..
-        } = read
-        else {
-            panic!("not a log: {read:?}");
-        };
-        assert_eq!(job, "delete");
-        // The time the job began, from which the next start looks in the trash, is kept.
-        assert_eq!(started, began);
-        let step = Record::Step {
-            number: 0,
-            from: on_stick.clone(),
-            to: None,
-            fingerprint: known,
-        };
-        let folder = Record::Folder {
-            path: stick.clone(),
-            device,
-            inode,
-        };
-        assert_eq!(
-            records,
-            [folder, step, Record::Done(0), Record::FromLog(old.clone())]
-        );
-        // A kill cut the new log off while it was written: it does not name the old one, which
-        // the next start then reads again instead of removing it unread.
-        let new_bytes = std::fs::read(&new).unwrap();
-        let cut = dir.join("cut-off");
-        std::fs::write(&cut, &new_bytes[..new_bytes.len() - 1]).unwrap();
-        let (held, read) = crate::files::job_log::read_job_log(&cut).unwrap();
-        drop(held);
-        let LogRead::Log { records, .. } = read else {
-            panic!("not a log: {read:?}");
-        };
-        assert!(!records.contains(&Record::FromLog(old.clone())));
-        std::fs::remove_file(&cut).unwrap();
-        // A kill came before the old log went: the next start removes it unread.
-        std::fs::write(&old, &old_bytes).unwrap();
-        let found = super::delete_jobs_cut_short(&logs);
-        assert_eq!(found.len(), 1);
-        assert!(found[0].1.is_empty(), "{:?}", found[0].1);
-        assert!(!old.exists(), "the old log was read again");
-        assert_eq!(let_go(found), 1);
-        // The stick is back, without c.png, which went before the kill: the log goes.
-        super::ON_ANOTHER_DEVICE.with_borrow_mut(Vec::clear);
-        std::fs::remove_dir(&stick).unwrap();
-        std::fs::rename(dir.join("stick-away"), &stick).unwrap();
-        std::fs::remove_file(&on_stick).unwrap();
-        let found = super::delete_jobs_cut_short(&logs);
-        assert_eq!(found[0].1, std::slice::from_ref(&on_stick));
-        assert_eq!(let_go(found), 1);
-        let left = std::fs::read_dir(&logs).unwrap().flatten();
-        assert_eq!(left.filter(|e| e.path().is_file()).count(), 0);
-        std::fs::remove_dir_all(&dir).unwrap();
-    }
-
     /// Returns the path of the one log in the folder of logs `logs`.
     fn the_log_in(logs: &std::path::Path) -> std::path::PathBuf {
         (std::fs::read_dir(logs).unwrap().flatten())
@@ -5324,81 +5030,6 @@ mod tests {
             "the log stayed to tell it again"
         );
         std::fs::remove_dir_all(&dir).unwrap();
-    }
-
-    /// A planted job log whose `from-log` record names a file outside the folder of the job logs
-    /// does not get that file removed, a photo, also by a path through `..`. The start removes
-    /// only a log of the job logs' own folder that such a record names, as a kill leaves one
-    /// beside the log written from it.
-    #[test]
-    fn a_from_log_record_removes_nothing_outside_the_folder_of_the_logs() {
-        let dir =
-            std::env::temp_dir().join(format!("glimt-test-old-log-out-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        let (jobs, photo) = (dir.join("jobs"), dir.join("a.jpg"));
-        std::fs::create_dir_all(&jobs).unwrap();
-        std::fs::write(&photo, "a").unwrap();
-        let through_parent = jobs.join("..").join("a.jpg");
-        let (written_from, _) = super::JobLog::start_new(&jobs, "delete", &[])
-            .unwrap()
-            .into_path_and_file();
-        let written_from = written_from.to_path_buf();
-        for job in ["rename", "delete", "rename-folder"] {
-            for named in [&photo, &through_parent, &written_from] {
-                let planted = [super::Record::FromLog(named.clone())];
-                drop(super::JobLog::start_new(&jobs, job, &planted).unwrap());
-            }
-        }
-        drop(super::delete_jobs_cut_short(&jobs));
-        drop(super::cut_short_parts(&jobs));
-        assert!(photo.exists());
-        assert!(
-            !written_from.exists(),
-            "the log named in jobs/ was not removed"
-        );
-        std::fs::remove_dir_all(dir).unwrap();
-    }
-
-    /// A delete's log that a start writes anew for the names it could not tell about still names
-    /// the logs that it was itself written anew from, before the one it takes the place of, as
-    /// the start may have failed to remove them (#279). A log that is gone is named no more.
-    #[test]
-    fn a_delete_log_written_anew_keeps_naming_its_older_logs() {
-        use super::Record;
-        let p = std::path::PathBuf::from;
-        let dir =
-            std::env::temp_dir().join(format!("glimt-test-older-logs-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let (older, gone) = (dir.join("older"), dir.join("gone"));
-        std::fs::write(&older, "").unwrap();
-        let records = || {
-            vec![
-                Record::Step {
-                    number: 0,
-                    from: p("/x/a.jpg"),
-                    to: None,
-                    fingerprint: None,
-                },
-                Record::FromLog(older.clone()),
-                Record::FromLog(gone.clone()),
-            ]
-        };
-        let named = |records: Vec<Record>| -> Vec<std::path::PathBuf> {
-            (records.into_iter())
-                .filter_map(|r| match r {
-                    Record::FromLog(log) => Some(log),
-                    _ => None,
-                })
-                .collect()
-        };
-        let read = super::delete_records(&records());
-        let untold = [p("/x/a.jpg")].into_iter().collect();
-        let none = Default::default();
-        let left = super::steps_left(&read, &untold, &none, &p("/jobs/old"));
-        // A log that the start removed is named no more, so a log that stays for many starts
-        // does not grow by one record at each (#302).
-        assert_eq!(named(left), [older.clone(), p("/jobs/old")]);
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// An Undo again of a file whose rename out of the trash may have been done counts it as

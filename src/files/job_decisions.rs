@@ -260,14 +260,10 @@ pub(crate) struct DeleteRecords {
     pub(crate) aside: Vec<[PathBuf; 3]>,
     /// The photos kept while their sidecar may still be hidden.
     pub(crate) kept: HashSet<PathBuf>,
-    /// The files written down as gone (`done`). A log written anew from one of Glimt 0.92 or
-    /// older has a `done` for each name, as the old logs read a name that is gone as a file that
-    /// went.
+    /// The files written down as gone (`done`).
     pub(crate) done: HashSet<PathBuf>,
     /// The folders of the files, each as the log noted it.
     pub(crate) folders: HashMap<PathBuf, FolderNoted>,
-    /// The logs that the log's `from-log` records name, which it was written anew from.
-    pub(crate) from_logs: Vec<PathBuf>,
 }
 
 /// How a start sorts the files of a delete's log (`sort_deleted`).
@@ -481,8 +477,7 @@ pub(crate) fn is_another_folder(obs: &Observations, path: &Path) -> Decided<bool
 /// disk the log noted (`removed_from_its_device`). Returns why not when the looks cannot tell:
 /// the folder is not there, as on a stick or a share not back yet at this start, or it is not
 /// surely on the disk the log noted, or the log noted none of it, or a look failed. A log that
-/// noted no folder at all is of Glimt 0.92, or written anew from one, and only the folder's
-/// being there is asked of it.
+/// noted no folder at all is of Glimt 0.92, and only the folder's being there is asked of it.
 ///
 /// The folder is looked at before the name and again after it (`Observations::look`), so that a
 /// stick mounted or pulled out between the looks counts as not there.
@@ -595,7 +590,6 @@ pub(crate) fn delete_records(records: &[Record]) -> DeleteRecords {
             Record::Done(number) => {
                 read.done.insert(read.names[*number].clone());
             }
-            Record::FromLog(path) => read.from_logs.push(path.clone()),
             _ => {}
         }
     }
