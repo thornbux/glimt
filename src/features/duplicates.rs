@@ -17,7 +17,7 @@ use std::hash::Hasher;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
 
 pub const ALL: [(By, &str); 7] = [
     (By::Checksum, "Checksum (identical files)"),
@@ -43,12 +43,71 @@ pub enum By {
     Similar(u8),
 }
 
+/// A pass of a search, which counts its files from 0 to its own total. `steps` says which
+/// passes each way to compare makes.
+#[derive(Clone, Copy, PartialEq, Debug, Default)]
+enum Step {
+    /// The same file reached twice, found by its disk identity. Every search starts with it.
+    #[default]
+    Identity,
+    Sizes,
+    Dimensions,
+    /// The files of the same size, looked at before their bytes are read.
+    Candidates,
+    Checksums,
+    /// The files of one checksum, compared byte by byte.
+    Bytes,
+    /// The small pictures that pictures are compared by.
+    Signatures,
+    Likeness,
+}
+
+impl Step {
+    /// What the window says while this pass runs.
+    fn label(self, done: usize, total: usize) -> ShownText {
+        let (done, total) = (thousands(done), thousands(total));
+        match self {
+            Step::Identity => tf!(
+                "Looking for files reached twice… {done} of {total}",
+                done,
+                total
+            ),
+            Step::Sizes => tf!("Reading sizes… {done} of {total}", done, total),
+            Step::Dimensions => tf!("Reading dimensions… {done} of {total}", done, total),
+            Step::Candidates => tf!("Looking at the candidates… {done} of {total}", done, total),
+            Step::Checksums => tf!("Reading checksums… {done} of {total}", done, total),
+            Step::Bytes => tf!("Comparing byte by byte… {done} of {total}", done, total),
+            Step::Signatures => tf!("Reading the pictures… {done} of {total}", done, total),
+            Step::Likeness => tf!("Comparing the pictures… {done} of {total}", done, total),
+        }
+    }
+
+    fn bit(self) -> u32 {
+        1 << self as u32
+    }
+}
+
 /// How far a search is, and a way to stop it.
 #[derive(Default)]
 pub struct Progress {
     pub done: AtomicUsize,
     pub total: AtomicUsize,
+    /// The pass running.
+    step: std::sync::Mutex<Step>,
+    /// A bit for each `Step` begun.
+    begun: AtomicU32,
     pub is_cancelled: AtomicBool,
+}
+
+impl Progress {
+    /// Starts the pass `step` of `total` files. This is the one place where a pass begins, so
+    /// that the pass shown and its count always belong together.
+    fn begin(&self, step: Step, total: usize) {
+        self.total.store(total, Ordering::Relaxed);
+        self.done.store(0, Ordering::Relaxed);
+        *threads::lock_even_if_poisoned(&self.step) = step;
+        self.begun.fetch_or(step.bit(), Ordering::Relaxed);
+    }
 }
 
 /// A picture to compare.
@@ -342,15 +401,7 @@ impl crate::App {
                 });
                 self.file_job_line(ctx, ui);
                 if find_duplicates.groups_rx.is_some() {
-                    let (done, total) = (
-                        find_duplicates.progress.done.load(Ordering::Relaxed),
-                        find_duplicates.progress.total.load(Ordering::Relaxed),
-                    );
-                    ui.show_label(tf!(
-                        "Comparing… {done} of {total}",
-                        done = thousands(done),
-                        total = thousands(total)
-                    ));
+                    step_boxes(ui, find_duplicates.found_by, &find_duplicates.progress);
                     ctx.request_repaint_after(std::time::Duration::from_millis(100));
                     return;
                 }
@@ -504,7 +555,12 @@ pub(crate) fn find(
     // The same file reached twice, by a link to it, through a linked folder or through a bind
     // mount, would be its own "duplicate", and checked and trashed the only copy would go: each
     // file once. Hard links of one file are one file too, since trashing one frees nothing.
-    let ids = on_all_cores(&paths, progress, crate::images::save::disk_identity);
+    let ids = on_all_cores(
+        &paths,
+        progress,
+        Step::Identity,
+        crate::images::save::disk_identity,
+    );
     let mut seen = std::collections::HashSet::new();
     let paths: Vec<PathBuf> = (paths.into_iter().zip(ids))
         .filter_map(|(path, id)| {
@@ -521,39 +577,43 @@ pub(crate) fn find(
             groups(paths, names)
         }
         By::Size => {
-            let sizes = on_all_cores(&paths, progress, size);
+            let sizes = on_all_cores(&paths, progress, Step::Sizes, size);
             groups(paths, sizes)
         }
         By::Checksum => {
             // Only files of the same size can be the same; most are never read.
-            let sizes = on_all_cores(&paths, progress, size);
+            let sizes = on_all_cores(&paths, progress, Step::Sizes, size);
             let candidates: Vec<PathBuf> = groups(paths, sizes).into_iter().flatten().collect();
-            let looked = on_all_cores(&candidates, progress, seen_as);
+            let looked = on_all_cores(&candidates, progress, Step::Candidates, seen_as);
             read_as = Some(
                 (candidates.iter().zip(looked))
                     .filter_map(|(path, seen)| Some((path.clone(), seen?)))
                     .collect(),
             );
-            let sums = on_all_cores(&candidates, progress, |path| checksum(path, progress));
+            let sums = on_all_cores(&candidates, progress, Step::Checksums, |path| {
+                checksum(path, progress)
+            });
             // The hash only finds them: the files of a group are compared byte by byte, as two
             // that differ could share a 64-bit hash, and these are offered for the trash.
             // A second reading of each file: counted in the progress, and stopped by Cancel.
             let found = groups(candidates, sums);
-            progress
-                .total
-                .store(found.iter().map(Vec::len).sum(), Ordering::Relaxed);
-            progress.done.store(0, Ordering::Relaxed);
+            progress.begin(Step::Bytes, found.iter().map(Vec::len).sum());
             (found.into_iter())
                 .take_while(|_| !progress.is_cancelled.load(Ordering::Relaxed))
                 .flat_map(|group| same_contents(group, progress))
                 .collect()
         }
         By::Dimensions => {
-            let dims = on_all_cores(&paths, progress, crate::images::decode::dimensions);
+            let dims = on_all_cores(
+                &paths,
+                progress,
+                Step::Dimensions,
+                crate::images::decode::dimensions,
+            );
             groups(paths, dims)
         }
         By::Similar(percent) => {
-            let signatures = on_all_cores(&paths, progress, |path| {
+            let signatures = on_all_cores(&paths, progress, Step::Signatures, |path| {
                 let thumb = crate::images::thumbs::thumbnail(path, rotate, save, false).ok()?;
                 Some(signature(&thumb))
             });
@@ -579,9 +639,67 @@ pub(crate) fn find(
     (groups, seen)
 }
 
+/// The passes a search by `by` makes, in order. `find` begins each of them, also one with
+/// nothing to do, and the window draws a box for each.
+fn steps(by: By) -> &'static [Step] {
+    match by {
+        By::Name => &[Step::Identity],
+        By::Size => &[Step::Identity, Step::Sizes],
+        By::Dimensions => &[Step::Identity, Step::Dimensions],
+        By::Checksum => &[
+            Step::Identity,
+            Step::Sizes,
+            Step::Candidates,
+            Step::Checksums,
+            Step::Bytes,
+        ],
+        By::Similar(_) => &[Step::Identity, Step::Signatures, Step::Likeness],
+    }
+}
+
 /// The name of the way `by` to compare, in English as `ALL` has it.
 fn label_of(by: By) -> &'static str {
     ALL.iter().find(|a| a.0 == by).map_or("", |a| a.1)
+}
+
+/// A box for each pass of a search by `by`: green when done, outlined when running, empty
+/// when still to come. Then the running pass and its count.
+fn step_boxes(ui: &mut egui::Ui, by: By, progress: &Progress) {
+    // egui's visuals have no colour for "done", so the green is fixed, one for each kind of
+    // theme. Each stands out at least 3:1 against the window of the dark and the light themes.
+    const GREEN_ON_DARK: egui::Color32 = egui::Color32::from_rgb(0x4c, 0xaf, 0x50);
+    const GREEN_ON_LIGHT: egui::Color32 = egui::Color32::from_rgb(0x2e, 0x7d, 0x32);
+    let running = *threads::lock_even_if_poisoned(&progress.step);
+    let begun = progress.begun.load(Ordering::Relaxed);
+    let visuals = ui.visuals();
+    let green = match visuals.dark_mode {
+        true => GREEN_ON_DARK,
+        false => GREEN_ON_LIGHT,
+    };
+    let current = egui::Stroke::new(2.0, visuals.strong_text_color());
+    let (faint, empty) = (
+        visuals.faint_bg_color,
+        visuals.widgets.noninteractive.bg_stroke,
+    );
+    ui.horizontal(|ui| {
+        for &step in steps(by) {
+            let (rect, _) = ui.allocate_exact_size(egui::vec2(14.0, 14.0), egui::Sense::hover());
+            let painter = ui.painter();
+            if step == running {
+                painter.rect_filled(rect, 2.0, faint);
+                painter.rect_stroke(rect, 2.0, current, egui::StrokeKind::Inside);
+            } else if begun & step.bit() != 0 {
+                painter.rect_filled(rect, 2.0, green);
+            } else {
+                painter.rect_stroke(rect, 2.0, empty, egui::StrokeKind::Inside);
+            }
+        }
+    });
+    let (done, total) = (
+        progress.done.load(Ordering::Relaxed),
+        progress.total.load(Ordering::Relaxed),
+    );
+    ui.show_label(running.label(done, total));
 }
 
 fn size(path: &Path) -> Option<u64> {
@@ -602,15 +720,15 @@ fn groups<K: std::hash::Hash + Eq>(paths: Vec<PathBuf>, keys: Vec<Option<K>>) ->
     by_key.into_values().filter(|g| g.len() > 1).collect()
 }
 
-/// Runs `f` on every path, on all cores, counting in `progress`. Returns `None` for all once
-/// cancelled.
+/// Runs `f` on every path, on all cores, as the pass `step` counted in `progress`. Returns
+/// `None` for all once cancelled.
 fn on_all_cores<T: Send>(
     paths: &[PathBuf],
     progress: &Progress,
+    step: Step,
     f: impl Fn(&Path) -> Option<T> + Sync,
 ) -> Vec<Option<T>> {
-    progress.total.store(paths.len(), Ordering::Relaxed);
-    progress.done.store(0, Ordering::Relaxed);
+    progress.begin(step, paths.len());
     let next = AtomicUsize::new(0);
     let threads = crate::support::threads::background_threads();
     let worker = || {
@@ -805,8 +923,7 @@ fn similar(
         }
         out
     };
-    progress.total.store(pictures.len(), Ordering::Relaxed);
-    progress.done.store(0, Ordering::Relaxed);
+    progress.begin(Step::Likeness, pictures.len());
     let mut grouped = vec![false; pictures.len()];
     let mut found = Vec::new();
     let threads = crate::support::threads::background_threads();
@@ -1127,9 +1244,11 @@ mod tests {
     fn a_broken_file_costs_only_itself() {
         let paths: Vec<std::path::PathBuf> = (0..40).map(|i| format!("/p/{i}").into()).collect();
         let p = super::Progress::default();
-        let got = super::on_all_cores(&paths, &p, |path| match path.ends_with("7") {
-            true => panic!("a reader that breaks"),
-            false => Some(1),
+        let got = super::on_all_cores(&paths, &p, super::Step::Sizes, |path| {
+            match path.ends_with("7") {
+                true => panic!("a reader that breaks"),
+                false => Some(1),
+            }
         });
         assert_eq!(got.len(), 40);
         assert_eq!(got.iter().filter(|g| g.is_none()).count(), 1);
@@ -1462,6 +1581,30 @@ mod tests {
             }
         }
         out
+    }
+
+    /// Every search begins each pass that the window draws a box for, and no other, and ends
+    /// in the last of them.
+    #[test]
+    fn a_search_makes_the_passes_the_window_shows() {
+        let dir = std::env::temp_dir().join(format!("glimt-test-steps-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let files: Vec<PathBuf> = ["a.png", "b.png"].iter().map(|n| dir.join(n)).collect();
+        image::RgbaImage::from_pixel(8, 8, image::Rgba([9, 0, 0, 255]))
+            .save(&files[0])
+            .unwrap();
+        std::fs::copy(&files[0], &files[1]).unwrap();
+        for (by, _) in ALL {
+            let p = Progress::default();
+            find(files.clone(), by, false, false, &p);
+            let all = steps(by).iter().fold(0, |bits, s| bits | s.bit());
+            assert_eq!(p.begun.load(Ordering::Relaxed), all, "{:?}", steps(by));
+            assert_eq!(
+                Some(&*threads::lock_even_if_poisoned(&p.step)),
+                steps(by).last()
+            );
+        }
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

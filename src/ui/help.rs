@@ -594,6 +594,8 @@ pub(crate) const MANUAL: &[(&str, &str)] = &[
          - dimensions\n\
          - how alike they look (95, 90 or 85%, from the thumbnails).\n\n\
          Turn on View → Include Subfolders This Session first to search a whole tree.\n\n\
+         A row of boxes shows the steps of the search, and the line below it the step running \
+         and its count.\n\n\
          Each file is compared once. Two names of one file, by a hard link or a path through a \
          link or a bind mount, are no duplicates of each other: trashing one would free no space, \
          or lose the only copy.\n\n\

@@ -607,7 +607,35 @@ msgid "Checksum (identical files)"
 msgstr ""
 
 #: src/features/duplicates.rs
-msgid "Comparing… {done} of {total}"
+msgid "Looking for files reached twice… {done} of {total}"
+msgstr ""
+
+#: src/features/duplicates.rs
+msgid "Reading sizes… {done} of {total}"
+msgstr ""
+
+#: src/features/duplicates.rs
+msgid "Reading dimensions… {done} of {total}"
+msgstr ""
+
+#: src/features/duplicates.rs
+msgid "Looking at the candidates… {done} of {total}"
+msgstr ""
+
+#: src/features/duplicates.rs
+msgid "Reading checksums… {done} of {total}"
+msgstr ""
+
+#: src/features/duplicates.rs
+msgid "Comparing byte by byte… {done} of {total}"
+msgstr ""
+
+#: src/features/duplicates.rs
+msgid "Reading the pictures… {done} of {total}"
+msgstr ""
+
+#: src/features/duplicates.rs
+msgid "Comparing the pictures… {done} of {total}"
 msgstr ""
 
 #: src/features/duplicates.rs

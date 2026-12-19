@@ -630,8 +630,43 @@ msgstr "Tarkistussumma (identtiset tiedostot)"
 
 #: src/features/duplicates.rs
 #, fuzzy
-msgid "Comparing… {done} of {total}"
-msgstr "Verrataan… {done}/{total}"
+msgid "Looking for files reached twice… {done} of {total}"
+msgstr "Etsitään kahdesti tavoitettuja tiedostoja… {done}/{total}"
+
+#: src/features/duplicates.rs
+#, fuzzy
+msgid "Reading sizes… {done} of {total}"
+msgstr "Luetaan kokoja… {done}/{total}"
+
+#: src/features/duplicates.rs
+#, fuzzy
+msgid "Reading dimensions… {done} of {total}"
+msgstr "Luetaan mittoja… {done}/{total}"
+
+#: src/features/duplicates.rs
+#, fuzzy
+msgid "Looking at the candidates… {done} of {total}"
+msgstr "Tarkastellaan ehdokkaita… {done}/{total}"
+
+#: src/features/duplicates.rs
+#, fuzzy
+msgid "Reading checksums… {done} of {total}"
+msgstr "Luetaan tarkistussummia… {done}/{total}"
+
+#: src/features/duplicates.rs
+#, fuzzy
+msgid "Comparing byte by byte… {done} of {total}"
+msgstr "Verrataan tavu tavulta… {done}/{total}"
+
+#: src/features/duplicates.rs
+#, fuzzy
+msgid "Reading the pictures… {done} of {total}"
+msgstr "Luetaan kuvia… {done}/{total}"
+
+#: src/features/duplicates.rs
+#, fuzzy
+msgid "Comparing the pictures… {done} of {total}"
+msgstr "Verrataan kuvia… {done}/{total}"
 
 #: src/features/duplicates.rs
 #, fuzzy
