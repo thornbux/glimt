@@ -148,7 +148,8 @@ every language but `no_nb.po`. How, and what the tests of `lang` hold, is in
   `glimt/formats`. They were once plugins and decoder plugins, whose old folders 0.96.0 no
   longer reads.
 - **A file operation** (one that starts a job or background work) joins the contract in
-  file_ops.rs's tests and keeps a job log: src/files/AGENTS.md, *A file operation*.
+  file_ops.rs's tests, and one that leaves a photo or a sidecar under a hidden name between two
+  steps keeps a job log: src/files/AGENTS.md, *A file operation*.
 - **State for a feature, background work, a new way to show the list, state indexed into the
   file list, a notice and an XMP property** each follow what docs/ARCHITECTURE.md says under
   its name: the part that owns the state, `threads::spawn` with a `Receiving<T>`, what every

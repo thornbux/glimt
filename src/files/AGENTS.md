@@ -220,12 +220,10 @@ says.
   while other work changes its files), and its function is listed under that entry's name in
   `IN_CONTRACT`. `every_file_operation_is_in_the_contract` fails until the function is there,
   or in `OUTSIDE` with the reason it is not, and also when a name in `IN_CONTRACT` has no entry
-  in `contract_ops()`. Its function starts a job log (`JobLog::start`, through one of the
-  `start_…` functions of `journal`), so that a kill halfway leaves no marks, stars or collection
-  entries at the old names, or `KEEPS_NO_JOB_LOG` says why it needs none
-  (`every_operation_in_the_contract_keeps_a_job_log`). What the log keeps of marks, stars and
-  collection entries is best effort after a sudden end
-  ([0011](../../docs/adr/0011-after-a-sudden-end.md)); the tests still check it. An operation
+  in `contract_ops()`. A file operation that leaves a photo or a sidecar under a hidden name
+  between two steps keeps a job log (`JobLog::start`, through one of the `start_…` functions of
+  `journal`), so that the next start after a kill puts it right. Marks, stars and collection
+  entries are best effort after a sudden end ([0011](../../docs/adr/0011-after-a-sudden-end.md)). An operation
   that leaves an Undo takes `undo_on_the_way` when it starts and hands the token on with its
   Undo (`ReportedUndo::New`, `RenameOutcome`), and the window sets a new Undo only through `FileOperations::set_new_undo`,
   which takes the token. So Ctrl+Z waits until the Undo is in place, and the types hold it. The
