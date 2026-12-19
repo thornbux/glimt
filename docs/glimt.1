@@ -597,19 +597,20 @@ Tools (Edit \(-> Tools): desktop files whose command runs on the selected files 
 .IR ~/.local/share/glimt/tools ).
 .TP
 .I $XDG_STATE_HOME/glimt/jobs
-One log for each job that changes files while it runs (Rename Many, a Move, a Delete, a Move to
-Trash, an Undo, Rename Folder, Move Folder to Trash, and Save As's sidecar set aside): a header
-with its version, and a record before and after each step, with the fingerprint (device, inode,
-size and time) of each file, of which size and time are compared. A job cut short by a crash or
-a kill is put right at the next start: the start offers to put a Rename Many right, so that only
-a photo that is still the one planned is renamed, the marks, stars and collection entries of the
-files moved follow them, those of the files deleted are forgotten, and a sidecar put aside goes
-back beside a photo that is still there. A log written again at a start names the log it was
-written from in its
+One log for each job that changes files while it runs (Rename, Rename Many and the Undo of
+either, a Delete for good, a Rename Folder to another case of its name, and Save As's sidecar set
+aside): a header with its version, and a record before and after each step, with the fingerprint
+(device, inode, size and time) of each file, of which size and time are compared. A job cut short
+by a crash or a kill is put right at the next start: the start offers to put a Rename Many right,
+so that only a photo that is still the one planned is renamed, the marks, stars and collection
+entries of the files renamed follow them, those of the files deleted are forgotten, a sidecar put
+aside goes back beside a photo that is still there, and a Rename Folder stopped between its two
+renames gets its new name, or its old one back when the new one is taken (and the log stays for a
+later start when neither is free). No marks follow a Move,
+a Move to Trash, a Move Folder to Trash, a Rename Folder, or the Undo of a Move or from the trash
+cut short. A log written again at a start names the log it was written from in its
 .B from\-log
-record (Glimt 0.106 and older wrote
-.BR old\-log ,
-which is read too), which is a log of this folder, not one of the old logs below.
+record, which is a log of this folder, not one of the old folders below.
 Only a name that is surely gone from a folder that is there counts as gone: a file at the name
 keeps its marks, and a name whose folder is not there, as on a stick not plugged in yet, keeps
 them too, and the log stays for a later start.
@@ -624,9 +625,8 @@ A folder opened again shows it at once while it is read again; actions on its fi
 listing. Clear saved lists in Preferences removes them, and so does turning the setting off.
 .TP
 .IR $XDG_STATE_HOME/glimt/renames ", " moves " and " deletes
-Where Glimt 0.92 and older kept these logs. Glimt 0.93 and 0.94 put each log there right once,
-and this Glimt no longer reads them. The start removes such a folder when it holds no log, and
-otherwise leaves it as it is and says so: start Glimt 0.94 once to put its logs right.
+Where Glimt 0.92 and older kept these logs. Glimt 0.93 and 0.94 put each log there right once.
+This Glimt neither reads, removes nor tells them, and a backup leaves them out.
 .TP
 .IR .config.lock ", " .keywords.lock ", " .sort\-folders.lock ", " .recent.lock ", " .sharing.lock ", " .marks.lock
 The locks beside the files of the same name above, which every window holds while it reads and
