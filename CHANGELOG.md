@@ -5,6 +5,13 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed
+
+- After a sudden end of Glimt in the middle of a Delete for good (a power cut, a crash), the
+  next start no longer forgets the stars and marks of the photos that went, nor takes them out of
+  the collection shown; they may stay at their names, as after a Move (ADR 0011). In ordinary use
+  they go with the photos as before.
+
 ## [0.124.0] - 2026-12-19
 
 ### Changed
