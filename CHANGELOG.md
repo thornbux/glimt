@@ -15,15 +15,15 @@ and versions follow [Semantic Versioning](https://semver.org/).
   these was answered or told.
 - A job log or a plan of Rename Many in Glimt's state folder that cannot be opened or read, as
   after an I/O error or a permission refused, is now told by its name, once at each start, and
-  kept for a later start; such a plan is not asked about at that start. A plan that could be
-  opened when the start asked about it, but not when the question is answered, is told by its
-  name, nothing is renamed, and it is asked about again. A turn or a copy saved over a photo
-  tells as not saved a plan that it cannot read, and one that renames the photo but cannot be
-  opened. Finish the renaming, Put the old names back and Leave the names as they are tell a
-  plan whose marks at the new names cannot be read, and those marks then follow as for a plan
-  of Glimt 0.98. Before, each of these took the error for another window's work and said nothing. A plan or
-  log that another window holds, or has put right and removed, is passed over without a word,
-  as before.
+  kept for a later start; such a plan is not asked about at that start. When the start's
+  question about a Rename Many cut short is answered, a plan that cannot be opened or read by
+  then is told: Finish the renaming and Put the old names back tell it by its name, rename
+  nothing and ask about it again, and Leave the names as they are says that it could not leave
+  the names, which are asked about again. A turn or a copy saved over a photo tells as not saved
+  a job log that it cannot read, and a plan that renames the photo but cannot be opened. Before,
+  each of these took the error for another window's work, or for no plan, and said nothing. A
+  plan or log that another window holds, or has put right and removed, is passed over without a
+  word, as before.
 
 ## [0.125.0] - 2026-12-20
 
