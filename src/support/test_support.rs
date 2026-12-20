@@ -150,6 +150,9 @@ pub(crate) enum RawCall {
     /// An open of the file at the name to read it (`decode::open_regular`) or to lock it
     /// (`file_io::open_if_unlocked`, `open_and_lock`).
     Open,
+    /// The open of the file at the name to lock it, which opens it for writing too
+    /// (`file_io::open_if_unlocked`, `open_and_lock`), right after its `Open`.
+    OpenToLock,
     /// The look by which a copy finds the file at the name still the one shown
     /// (`save::CopyAs::is_still_the_file_shown`), right after it.
     LookedAtTheFileShown,
@@ -236,6 +239,12 @@ impl SimulatedShare {
     /// one that stopped answering while the file keeps its inode and time (EIO).
     pub(crate) fn opens_fail(&self, name: &std::path::Path, errno: i32) {
         self.add(Names::these(&[name]), None, Answer::OpensFail(errno));
+    }
+
+    /// Makes each open of the file at the name `name` to lock it fail with the error number
+    /// `errno`, while it can still be read, as on a mount that went read-only (EROFS).
+    pub(crate) fn lock_opens_fail(&self, name: &std::path::Path, errno: i32) {
+        self.add(Names::these(&[name]), None, Answer::LockOpensFail(errno));
     }
 
     /// Makes the looks at the names `names` fail with the error number `errno` from the moment a
@@ -863,6 +872,8 @@ enum Answer {
     SameFileLookFails(i32),
     /// The opens to read the file fail with this error number.
     OpensFail(i32),
+    /// The opens to lock the file fail with this error number.
+    LockOpensFail(i32),
     /// A step from the name is done, and then answers this error number.
     LosesAnswers(i32),
     /// The unlink fails with this error number, and the name stays.
@@ -915,6 +926,7 @@ impl Answer {
                 | (Answer::OneLookFails(_), RawCall::Look)
                 | (Answer::SameFileLookFails(_), RawCall::LookToTellOneFile)
                 | (Answer::OpensFail(_), RawCall::Open)
+                | (Answer::LockOpensFail(_), RawCall::OpenToLock)
                 | (Answer::UnlinkFails(_), RawCall::Unlink)
                 | (Answer::ReplaceFails(_), RawCall::Replace)
                 | (Answer::NoRenameInOneStep, RawCall::RenameInOneStep)
@@ -1673,6 +1685,7 @@ pub(crate) fn simulated_share_before(call: RawCall, path: &std::path::Path) -> s
         Answer::LooksFail(errno)
         | Answer::SameFileLookFails(errno)
         | Answer::OpensFail(errno)
+        | Answer::LockOpensFail(errno)
         | Answer::LosesAnswers(errno)
         | Answer::UnlinkFails(errno)
         | Answer::ReplaceFails(errno)

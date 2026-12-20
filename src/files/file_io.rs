@@ -4220,6 +4220,8 @@ fn open_to_lock(path: &Path, options: &mut std::fs::OpenOptions) -> std::io::Res
     // In a test, the simulated share over `path` may fail the open (`SimulatedShare::opens_fail`).
     #[cfg(test)]
     simulated_share_before(RawCall::Open, path)?;
+    #[cfg(test)]
+    simulated_share_before(RawCall::OpenToLock, path)?;
     #[allow(clippy::disallowed_methods)] // a file to lock, never truncated and never a link
     let file = (options.read(true).append(true))
         .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)

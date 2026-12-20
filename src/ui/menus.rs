@@ -1648,6 +1648,29 @@ mod tests {
         std::fs::remove_dir_all(dir).unwrap();
     }
 
+    /// Risk: a panic while a colour profile is read and set told nowhere, as its answer comes
+    /// through the sender the window keeps (#395).
+    #[test]
+    fn a_profile_change_that_breaks_is_told() {
+        use crate::support::test_support::{app_on, contract_folder};
+        let dir = contract_folder("profile-breaks");
+        let (mut app, ctx) = app_on(&dir);
+        let before = app.config.input_profile.clone();
+        let broke = crate::support::threads::Answered {
+            asked: ProfileAsked::Input {
+                name: "adobe".into(),
+            },
+            done: Err(Broke),
+        };
+        let busy = app.busy.clone();
+        app.decoding.profile_changes().send_in_a_test(&busy, broke);
+        app.receive_profile_changes(&ctx);
+        let shown = app.notice.text().unwrap_or_default();
+        assert!(shown.contains("Glimt met an error"), "{shown}");
+        assert_eq!(app.config.input_profile, before);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
     /// The keys of a menu row that is on stand out from the accent as much as the row's label,
     /// and those of any other row are in the dim text's colour, in every built-in theme on a
     /// dark and on a light desktop.

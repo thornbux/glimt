@@ -175,6 +175,18 @@ impl ProfileChanges {
         });
     }
 
+    /// Sends `set` as the work's answer, for a test of how the window takes a panic's answer,
+    /// as no profile a test can choose makes the reading panic.
+    #[cfg(test)]
+    pub(crate) fn send_in_a_test(&mut self, busy: &Arc<AtomicUsize>, set: ProfileSet) {
+        let sender = self.sender.get_or_insert_with(|| {
+            let (sender, answers) = kept_answer_channel(busy);
+            self.answers = Receiving::of(answers);
+            sender
+        });
+        assert!(sender.send(set).is_ok());
+    }
+
     /// Returns the next profile set, with the busy pointer it holds until it is handled, or
     /// `None` while none has come.
     pub(crate) fn next(&mut self) -> Option<(ProfileSet, Working)> {

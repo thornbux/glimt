@@ -4154,8 +4154,9 @@ mod tests {
         std::fs::remove_dir_all(dir).unwrap();
     }
 
-    /// A save over a photo while a plan cut short cannot be read tells the plan as not saved,
-    /// once for the save, and a read of the plan's marks at the new names tells it too.
+    /// A save over a photo while a plan cut short cannot be read, or opened to be locked, tells
+    /// the plan as not saved, once for the save. A read of the plan's marks at the new names
+    /// tells a plan that cannot be read too.
     /// Risk: the plan's error taken for another window's work, so that it lacks the photo's new
     /// fingerprint untold, and the repair refuses the photo as another file.
     #[test]
@@ -4190,6 +4191,12 @@ mod tests {
         drop(share);
         let told = crate::files::file_io::take_saves_failed();
         assert_eq!(told.iter().filter(|t| t.contains(&name)).count(), 1);
+        // The plan can be read, but not opened to be locked, which opens it for writing too.
+        let share = crate::support::test_support::SimulatedShare::over(&plans);
+        share.lock_opens_fail(&path, libc::EROFS);
+        super::note_written_anew_in_job_logs(&folder, &p("a.jpg"), before);
+        drop(share);
+        assert_eq!(told_of_it(), 1, "a plan that cannot be opened to be locked");
         std::fs::remove_dir_all(dir).unwrap();
     }
 

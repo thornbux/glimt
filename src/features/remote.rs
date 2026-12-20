@@ -2701,7 +2701,8 @@ mod tests {
     }
 
     /// Risk: a naming that panics told nowhere: the start's never answered, and the client of
-    /// `--remote name` given the end of its stream rather than a refusal (#395).
+    /// `--remote name` given the end of its stream rather than a refusal, and Set Window Name…
+    /// told nothing (#395).
     #[test]
     fn a_naming_that_panics_is_refused() {
         let busy = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
@@ -2737,6 +2738,15 @@ mod tests {
         app.receive_remote(&ctx);
         let refused = super::not_done_answer(super::NAMING_BROKE);
         assert_eq!(answer.try_recv().unwrap(), refused);
+        // Window → Set Window Name… tells it in a notice.
+        let broke = super::NameAnswer {
+            asked: super::NameAskedBy::Dialog,
+            done: Err(super::Broke),
+        };
+        assert!(app.remote.name_sender.send(broke).is_ok());
+        app.receive_remote(&ctx);
+        let shown = app.notice.text().unwrap_or_default();
+        assert!(shown.contains(super::NAMING_BROKE), "{shown}");
         std::fs::remove_dir_all(dir).unwrap();
     }
 
