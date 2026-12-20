@@ -6234,30 +6234,25 @@ PY
     done
 done
 
-section "The last release killed (kill -9) during a Delete for good and during a Rename Folder to another case on rclone that ignores case: a start of this one keeps every photo and sidecar, none hidden, no log left; a Rename Folder goes through where no log can be written"
-# Cleanup 3: this release no longer reads the logs of Glimt 0.106 and older, and a Rename Folder
-# keeps a log only for a rename to another case of its name, of its hidden name (`via`). Run as
-# "new" with the last release (run.sh's OLD, the tag before) killed and this release started,
-# and as "old" with the last release for both, to compare. Written for 0.123, it runs against
-# 0.124 since 0.125. The Delete for good waits at a sidecar lock held from outside, as by another window,
-# so the kill comes with the chunk that needs it noted in its log. The Rename Folder album to
-# Album on rclone mount --vfs-case-insensitive goes through a hidden name; the marks lock is held
-# from outside, so the last release keeps its log after both renames until the kill, and this
-# start reads a `via` log whose hidden name is free. Its log is set aside while the Rename Folder
-# runs, so that the last release's start for it does not put the delete's log right first. These
-# kill checks cannot fail on the last release: it keeps every photo and removes both logs too, so
-# they are strict on the new run alone. The last check failed on 0.123, which refused a Rename
-# Folder whose log it could not write where a file is at the folder of the logs; since 0.124,
-# which keeps no log for a rename in one step and renames the folder, it cannot fail on the last
-# release either.
-fuse=yes
+section "The last release killed (kill -9) during a Delete for good: a start of this one keeps every photo and sidecar, none hidden, no log left; a Rename Folder goes through where no log can be written"
+# Cleanup 3: a start reads the delete log of the last release. Run as "new" with the last
+# release (run.sh's OLD, the tag before) killed and this release started, and as "old" with the
+# last release for both, to compare. The Delete for good waits at a sidecar lock held from
+# outside, as by another window, so the kill comes with the chunk that needs it noted in its
+# log. Written for 0.123, it runs against 0.124 since 0.125; its Rename Folder half (a `via` log
+# left by 0.123 while its marks waited) went then, as 0.124 removes that log right after both
+# renames and so leaves none at that kill (maintainer's yes, 2026-12-20; the start's reading of a
+# `via` log is held by unit tests). These checks cannot fail on the last release: it keeps every
+# photo and removes the log too, so they are strict on the new run alone. The last check failed
+# on 0.123, which refused a Rename Folder whose log it could not write where a file is at the
+# folder of the logs; since 0.124 it cannot fail on the last release either.
 for v in new old; do
     as_version new
     second=$BIN
     [ $v = old ] && second=/opt/glimt-old
-    jobs=$XDG_STATE_HOME/glimt/jobs aside=/tmp/upgrade-logs-$v
-    d=/tmp/upgrade-delete-$v b=/tmp/upgrade-fold-back-$v m=/tmp/upgrade-fold-$v
-    rm -rf $jobs $aside $d $b; mkdir -p $jobs $aside $d $b $m
+    jobs=$XDG_STATE_HOME/glimt/jobs
+    d=/tmp/upgrade-delete-$v
+    rm -rf $jobs $d; mkdir -p $jobs $d
     # A Delete for good of 1,000 photos with sidecars, killed while it waits at a sidecar lock.
     convert -size 32x32 xc:blue $d/0001.jpg
     for i in $(seq -w 2 1000); do ln $d/0001.jpg $d/$i.jpg; done
@@ -6305,40 +6300,11 @@ while time.time() < end and not (has_done() and waits_at_lock()):
     kill $upgrade_locker 2>/dev/null; wait $upgrade_locker 2>/dev/null
     deleted=$((1000 - $(ls $d | grep -c 'jpg$')))
     delete_logs=$(find $jobs -maxdepth 1 -type f | wc -l | tr -d ' ')
-    mv $jobs/* $aside/ 2>/dev/null
-    # A Rename Folder album to Album on rclone that ignores case, killed after both renames,
-    # while its marks wait for the lock held from outside.
-    rclone mount --daemon --vfs-case-insensitive $b $m 2>/dev/null
-    if ! grep -q " $m fuse.rclone " /proc/mounts; then
-        fail "no rclone mount: run.sh's containers need --privileged for /dev/fuse"
-        continue
-    fi
-    mkdir -p $m/album; blue_photo 64x64 $m/album/p.jpg
-    mkdir -p $(dirname $MARKS); printf '0\t3\t%s\n' $m/album/p.jpg >$MARKS
-    start $m
-    rm -f /tmp/upgrade-lock-held
-    python3 -c "
-import fcntl, os, sys, time
-held = open(sys.argv[1], 'w')
-fcntl.flock(held, fcntl.LOCK_EX)
-open('/tmp/upgrade-lock-held', 'w').close()
-time.sleep(120)" "$(dirname $MARKS)/.marks.lock" &
-    upgrade_locker=$!
-    until_file /tmp/upgrade-lock-held
-    rclick album; until_drawn "Rename Folder…"
-    menu "Rename Folder…"; until_drawn "OK (Enter)"; key ctrl+a
-    xdotool type --delay 30 Album; frame_drawn; xdotool key Return
-    until_ok "[ -d $b/Album ] && [ ! -d $b/album ] && [ -z \"\$(ls -A $b | grep '^\.glimt-rename')\" ]" 20
-    kill -9 $GPID 2>/dev/null; wait $GPID 2>/dev/null
-    kill $upgrade_locker 2>/dev/null; wait $upgrade_locker 2>/dev/null
-    folder_logs=$(find $jobs -maxdepth 1 -type f | wc -l | tr -d ' ')
-    mv $aside/* $jobs/ 2>/dev/null
     # The start of this release (new), or of the last release again (old).
     BIN=$second
-    start $m; until_at_rest; quit
+    start $d; until_at_rest; quit
     # Photos left, photos without their sidecar, hidden names, logs left.
-    got="$(ls $d | grep -c 'jpg$') $(for p in $d/*.jpg; do [ -e "$p.xmp" ] || echo $p; done | wc -l | tr -d ' ') $(ls -A $d $b | grep -c '^\.glimt') $(find $jobs -maxdepth 1 -type f | wc -l | tr -d ' ') $(ls $b | tr '\n' ' ')$(ls $b/Album 2>/dev/null)"
-    fusermount3 -uz $m
+    got="$(ls $d | grep -c 'jpg$') $(for p in $d/*.jpg; do [ -e "$p.xmp" ] || echo $p; done | wc -l | tr -d ' ') $(ls -A $d | grep -c '^\.glimt') $(find $jobs -maxdepth 1 -type f | wc -l | tr -d ' ')"
     # A Rename Folder where no log can be written: a file at the name of the folder of the logs.
     c=/tmp/upgrade-no-log-$v
     rm -rf $c $jobs; mkdir -p $c/sub; blue_photo 64x64 $c/sub/p.jpg
@@ -6350,16 +6316,15 @@ time.sleep(120)" "$(dirname $MARKS)/.marks.lock" &
     until_ok "[ -d $c/renamed ]" 10
     until_at_rest; quit
     no_log="$(ls $c | tr '\n' ' ')"
-    rm -rf $c $jobs $d $b $m $aside
+    rm -rf $c $jobs $d
     if [ $v = new ]; then
         expect "the last release killed in the middle of the Delete, its log left" \
             "$([ $deleted -gt 0 ] && [ $deleted -lt 1000 ] && echo yes) $delete_logs" "yes 1"
-        expect "the last release killed after the Rename Folder's renames, its log left" "$folder_logs" 1
-        expect "a start of this release: each photo left with its sidecar, none hidden, no log, the folder at Album with its photo" \
-            "$got" "$((1000 - deleted)) 0 0 0 Album p.jpg"
+        expect "a start of this release: each photo left with its sidecar, none hidden, no log" \
+            "$got" "$((1000 - deleted)) 0 0 0"
         expect "a Rename Folder where no log can be written: the folder renamed" "$no_log" "renamed "
     else
-        note "old: photos left, without a sidecar, hidden, logs, folder: $got ($deleted deleted, logs $delete_logs $folder_logs)"
+        note "old: photos left, without a sidecar, hidden, logs: $got ($deleted deleted, logs $delete_logs)"
         note "old: a Rename Folder where no log can be written: $no_log"
     fi
 done
