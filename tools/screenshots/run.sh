@@ -16,6 +16,15 @@ cp "$work/new/tools/release-tests/tests.sh" "$work/new/tools/screenshots/shots.s
 docker run --rm --shm-size=1g -e SHOTS=1 -v "$work:/t" \
     -v glimt-target:/work-target -v glimt-cargo:/usr/local/cargo/registry \
     rust:1 bash /t/tests.sh
+# The shots are at scale 2, and as full-colour PNGs they took 4-6 MB each (100 MB in all), which
+# every retake adds to git's history again. pngquant (Debian's, in a container of its own) makes
+# them 256-colour PNGs with dithering: a fraction of the size, and alike on the screen. A shot it
+# cannot make within the quality is kept as it was.
+docker run --rm -v "$work/out:/out" debian:stable-slim sh -c '
+    apt-get update -qq >/dev/null && apt-get install -y -qq pngquant >/dev/null || exit 1
+    for f in /out/*.png; do
+        pngquant --quality=70-95 --speed 1 --strip --force --ext .png "$f" || echo "pngquant kept $f"
+    done'
 n=0
 for f in "$work"/out/*.png; do
     case ${f##*/} in x-*) continue ;; esac
