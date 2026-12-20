@@ -3539,3 +3539,7 @@ msgstr ""
 #: src/ui/menus.rs
 msgid "Could not change the colour profile, because Glimt met an error"
 msgstr ""
+
+#: src/ui/menus.rs
+msgid "{name}: Glimt met an error while it ran the tool"
+msgstr ""

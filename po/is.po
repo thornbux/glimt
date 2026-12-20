@@ -4392,3 +4392,8 @@ msgstr "Ekki sýnd í fullri upplausn: {cause}"
 #, fuzzy
 msgid "Could not change the colour profile, because Glimt met an error"
 msgstr "Ekki tókst að skipta um litasnið, því Glimt lenti í villu"
+
+#: src/ui/menus.rs
+#, fuzzy
+msgid "{name}: Glimt met an error while it ran the tool"
+msgstr "{name}: Glimt lenti í villu við að keyra tólið"

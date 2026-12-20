@@ -4392,3 +4392,8 @@ msgstr "Visas inte i full upplösning: {cause}"
 #, fuzzy
 msgid "Could not change the colour profile, because Glimt met an error"
 msgstr "Färgprofilen kunde inte bytas, eftersom Glimt stötte på ett fel"
+
+#: src/ui/menus.rs
+#, fuzzy
+msgid "{name}: Glimt met an error while it ran the tool"
+msgstr "{name}: Glimt stötte på ett fel när verktyget kördes"

@@ -4404,3 +4404,8 @@ msgstr "Nie pokazano w pełnej rozdzielczości: {cause}"
 #, fuzzy
 msgid "Could not change the colour profile, because Glimt met an error"
 msgstr "Nie można zmienić profilu kolorów, ponieważ Glimt napotkał błąd"
+
+#: src/ui/menus.rs
+#, fuzzy
+msgid "{name}: Glimt met an error while it ran the tool"
+msgstr "{name}: Glimt napotkał błąd podczas uruchamiania narzędzia"

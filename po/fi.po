@@ -4392,3 +4392,8 @@ msgstr "Ei näytetä täydellä tarkkuudella: {cause}"
 #, fuzzy
 msgid "Could not change the colour profile, because Glimt met an error"
 msgstr "Väriprofiilia ei voitu vaihtaa, koska Glimt kohtasi virheen"
+
+#: src/ui/menus.rs
+#, fuzzy
+msgid "{name}: Glimt met an error while it ran the tool"
+msgstr "{name}: Glimt kohtasi virheen työkalua ajaessaan"

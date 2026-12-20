@@ -942,45 +942,58 @@ impl crate::App {
         let (tx, ctx) = (self.notice_sender.clone(), ctx.clone());
         let awaited = self.decoding.images_awaited().clone();
         threads::spawn(Busy::NoPointer(Unwaited::ProgramLeftOpen), move || {
-            // Each file is looked at on a share only after the images the window waits
-            // for, as every other look in the background is (#294).
-            let mut gate = crate::model::listing::ReadsFirst::for_files_anywhere(&awaited);
-            for file in &listed {
-                gate.before_a_look(file.path());
-            }
-            // A file whose name another file has taken since the list was read is not given
-            // to the tool, which may change it.
-            let (targets, refused) = crate::files::file_io::still_listed(listed);
-            if let Some(first) = refused.into_iter().next() {
-                tx.send_failed_write(first);
-            }
-            // The types a tool takes are looked up in the system's files of file types, the
-            // first time, so the files are sorted here and not in the window's thread.
-            let (files, left): (Vec<PathBuf>, Vec<PathBuf>) =
-                targets.into_iter().partition(|p| tool.accepts(p));
-            held_back.hold_only(&files);
-            let name = ShownText::from_file_text_on_one_line(&tool.name);
-            if files.is_empty() {
-                let _ = tx.send_error(tf!("{name} takes none of these files", name));
-                return;
-            }
-            if !left.is_empty() {
-                let files = count(left.len(), "file");
-                let _ = tx.send(tf!(
-                    "{name} leaves out {files} of a type it does not take",
-                    name,
-                    files
-                ));
-            }
-            let result = tool.run(&files, &dir, &running);
-            drop(held_back);
-            let _ = report_tx.send(OperationReport {
-                read_folder_again: true,
-                changed: files,
-                ..Default::default()
+            // A panic here is told, as no answer would come of the report sent through
+            // `report_tx`, which the window keeps (#395).
+            let ran = threads::catch_panic(|| {
+                // Each file is looked at on a share only after the images the window waits
+                // for, as every other look in the background is (#294).
+                let mut gate = crate::model::listing::ReadsFirst::for_files_anywhere(&awaited);
+                for file in &listed {
+                    gate.before_a_look(file.path());
+                    #[cfg(test)]
+                    crate::support::threads::panic_in_a_test_at(file.path());
+                }
+                // A file whose name another file has taken since the list was read is not given
+                // to the tool, which may change it.
+                let (targets, refused) = crate::files::file_io::still_listed(listed);
+                if let Some(first) = refused.into_iter().next() {
+                    tx.send_failed_write(first);
+                }
+                // The types a tool takes are looked up in the system's files of file types, the
+                // first time, so the files are sorted here and not in the window's thread.
+                let (files, left): (Vec<PathBuf>, Vec<PathBuf>) =
+                    targets.into_iter().partition(|p| tool.accepts(p));
+                held_back.hold_only(&files);
+                let name = ShownText::from_file_text_on_one_line(&tool.name);
+                if files.is_empty() {
+                    let _ = tx.send_error(tf!("{name} takes none of these files", name));
+                    return;
+                }
+                if !left.is_empty() {
+                    let files = count(left.len(), "file");
+                    let _ = tx.send(tf!(
+                        "{name} leaves out {files} of a type it does not take",
+                        name,
+                        files
+                    ));
+                }
+                let result = tool.run(&files, &dir, &running);
+                drop(held_back);
+                let _ = report_tx.send(OperationReport {
+                    read_folder_again: true,
+                    changed: files,
+                    ..Default::default()
+                });
+                if let Err(e) = result {
+                    let _ = tx.send_error(tf!("{name}: {e}", name = tool.shown_name(), e));
+                }
             });
-            if let Err(e) = result {
-                let _ = tx.send_error(tf!("{name}: {e}", name = tool.shown_name(), e));
+            if ran.is_none() {
+                let name = tool.shown_name();
+                let _ = tx.send_error(tf!(
+                    "{name}: Glimt met an error while it ran the tool",
+                    name
+                ));
             }
             ctx.request_repaint();
         });
@@ -1613,6 +1626,26 @@ mod tests {
             std::thread::sleep(std::time::Duration::from_millis(1));
         }
         panic!("no answer for {key}");
+    }
+
+    /// Risk: a panic in a tool's thread told nowhere, as its report goes through the
+    /// `report_tx` the window keeps and never ends its channel (#395).
+    #[test]
+    fn a_tool_whose_thread_breaks_is_told() {
+        use crate::support::test_support::{app_on, contract_folder, run_background_until};
+        use crate::support::threads::{BREAKING_FILES, lock_even_if_poisoned};
+        let dir = contract_folder("tool-breaks");
+        let breaking = [dir.join("a.png"), dir.join("b.png")];
+        let (mut app, ctx) = app_on(&dir);
+        lock_even_if_poisoned(&BREAKING_FILES).extend(breaking.clone());
+        let targets = app.targets().unwrap();
+        app.run_tool(&ctx, tools::Tool::in_a_test("Stamp"), targets);
+        let told = run_background_until(&mut app, &ctx, |app| {
+            (app.notice.text()).is_some_and(|t| t.contains("Glimt met an error"))
+        });
+        lock_even_if_poisoned(&BREAKING_FILES).retain(|p| !breaking.contains(p));
+        assert!(told, "{:?}", app.notice.text());
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// The keys of a menu row that is on stand out from the accent as much as the row's label,

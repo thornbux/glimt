@@ -64,6 +64,17 @@ pub struct Tool {
 }
 
 impl Tool {
+    /// Returns a tool named `name` that takes every file, for a test.
+    #[cfg(test)]
+    pub(crate) fn in_a_test(name: &str) -> Tool {
+        Tool {
+            name: name.to_owned(),
+            exec: "true %F".to_owned(),
+            dir: PathBuf::from("/"),
+            types: Vec::new(),
+        }
+    }
+
     /// Returns the tool's name, from its desktop file, as the menu shows it: on one line.
     pub fn shown_name(&self) -> crate::support::format::ShownText {
         crate::support::format::ShownText::from_file_text_on_one_line(&self.name)

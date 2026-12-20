@@ -4416,3 +4416,8 @@ msgstr "Nezobrazeno v plném rozlišení: {cause}"
 #, fuzzy
 msgid "Could not change the colour profile, because Glimt met an error"
 msgstr "Barevný profil nelze změnit, protože Glimt narazil na chybu"
+
+#: src/ui/menus.rs
+#, fuzzy
+msgid "{name}: Glimt met an error while it ran the tool"
+msgstr "{name}: Glimt při spouštění nástroje narazil na chybu"
