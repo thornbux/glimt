@@ -313,8 +313,9 @@ pub(crate) const MANUAL: &[(&str, &str)] = &[
          When Glimt was stopped in the middle of a rename or Rename Many (a crash, kill -9, a \
          power cut), the next start puts it right: the marks and stars follow the files \
          renamed, and those files wait until it has. A sidecar that a delete for good had put \
-         aside under a hidden name goes back beside its photo, or goes when the photo went, but \
-         the marks and stars of the photos deleted may stay at their names. A Rename Folder to another case of its name that was stopped between its \
+         aside under a hidden name goes back beside its photo's name, also when the photo went \
+         just as Glimt stopped, and goes only with a photo whose delete was finished; the marks \
+         and stars of the photos deleted may stay at their names. A Rename Folder to another case of its name that was stopped between its \
          two renames gets its new name at the next start, or its old name back when another \
          folder has taken the new one by then; when neither name is free, the start keeps the \
          job for a later one and says so. After a Move, a Move to Trash, a Move \
