@@ -2,7 +2,7 @@
 //! stars, collections, tools and added formats, copied into a new folder.
 
 use crate::files::config::xdg_dir;
-use crate::files::file_io::{Stepped, is_surely_dir, is_surely_gone};
+use crate::files::file_io::{StepOutcome, is_surely_dir, is_surely_gone};
 use crate::images::save::{DiskIdentity, disk_identity};
 use crate::support::format::{count, escaped_name, local_time};
 use crate::support::lang::tr;
@@ -97,9 +97,9 @@ fn copy_into(
             // Named, as the files after it are not copied. The copy's folder is synced below,
             // with the names of the files after it.
             // A copy that may have been made is told as one that was not, as the backup stops.
-            match crate::files::file_io::copy_never_over(&source, &dest) {
-                Stepped::Done(_) => files += 1,
-                Stepped::NotDone(e) | Stepped::MaybeDone(e) => {
+            match crate::files::file_io::copy_never_over(&source, &dest).outcome() {
+                StepOutcome::Done(_) => files += 1,
+                StepOutcome::NotDone(e) | StepOutcome::MaybeDone(e) => {
                     return Err(std::io::Error::other(crate::untranslated!(
                         "{name}: {e}",
                         name = escaped_name(source),

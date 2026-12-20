@@ -7188,8 +7188,8 @@ fn steps_judged_by_looks(
 
 /// Returns the line of `code`, a file's `code_lines`, from which the function on its lines
 /// `start..=last` has a step's failure in hand: its first line when it is handed one (an
-/// `std::io::Error` or `std::io::Result`, a `StepError`, a `Stepped`, a `Restoring` or a
-/// `StepLeft`), and
+/// `std::io::Error` or `std::io::Result`, a `StepError`, a `Stepped` or its `StepOutcome`, a
+/// `Restoring` or a `StepLeft`), and
 /// else the first line of its body that calls a step or names one of those types, or a
 /// `trash::Restored`, the outcome of a put back from the trash. Returns
 /// `None` when it has none. A step is found by its name alone, however it is imported.
@@ -7216,9 +7216,16 @@ fn failure_in_hand_from(code: &[String], start: usize, last: usize) -> Option<us
         .map_or(&signature[..], |at| &signature[..at]);
     let carries_failure = |l: &String| {
         STEPS.iter().any(|s| calls_by_name(l, s))
-            || ["StepError", "Stepped", "Restoring", "Restored", "StepLeft"]
-                .iter()
-                .any(|t| names_word(l, t))
+            || [
+                "StepError",
+                "Stepped",
+                "StepOutcome",
+                "Restoring",
+                "Restored",
+                "StepLeft",
+            ]
+            .iter()
+            .any(|t| names_word(l, t))
     };
     // A parameter that is a failure, not a function that is given one or gives one back
     // (`on_back: &mut dyn FnMut(Restoring)`).
@@ -7227,6 +7234,7 @@ fn failure_in_hand_from(code: &[String], start: usize, last: usize) -> Option<us
         "io::Result",
         "StepError",
         "Stepped",
+        "StepOutcome",
         "Restoring",
         "StepLeft",
     ];

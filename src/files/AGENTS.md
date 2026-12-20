@@ -47,12 +47,15 @@ says.
     - a file that several windows share with `file_io::edit_shared`, which locks, reads,
       changes and writes it as one step (clippy refuses `file_lock` elsewhere);
   - open a lock file and wait for its lock with `file_io::open_and_lock`, and lock a file
-    without waiting (a plan of Rename Many, a delete's log) with `open_if_unlocked`. Both open
+    without waiting (a plan of Rename Many, a delete's log) with `open_if_unlocked`, whose
+    `file_io::NotLocked` tells another window's lock (`HeldByAnother`) and a removed file
+    (`Gone`) from an error, which is told, never taken for another window's work. Both open
     it for writing, which a flock on NFS needs, and never truncate it, follow a link or wait on
     a pipe planted in its place (clippy refuses `File`'s `lock`, `try_lock` and their shared
     forms, and `libc::flock`, `lockf` and `fcntl`);
   - work in a folder that other users can write (a trash at a disk's top) through the folder
-    opened, with `file_io::open_folder_not_through_link` and `path_through`. Such a path,
+    opened, with `file_io::open_folder_not_through_link` and `path_through`, and read the folder
+    of the job logs, where a link may be planted, with `entries_not_through_link`. Such a path,
     `/proc/self/fd/N/…`, is used only in file_io and the trash, which show every path with
     `file_io::shown_path`, by the folder's own name, and the mount table is asked about it by
     that name too (`source_rules::paths_through_a_descriptor_are_shown_by_their_names`);
@@ -99,7 +102,7 @@ says.
     stands alone outside the type: the ways that hand their `Renamed` to their callers, and the
     thumbnail's raw rename. A name is never removed on the belief that another name still
     holds the file, as a share that lost its answer still shows a removed name from its cache:
-    a step that failed is undone only when its outcome is `Stepped::NotDone`, a
+    a step that failed is undone only when its outcome is `StepOutcome::NotDone`, a
     name linked by `rename_never_over` is taken back only when `unlink_was_refused` says the
     unlink surely removed nothing (an unknown error keeps both names), and a second name goes
     only through the `file_io::SameFile` that `file_io::same_file_by_opening` returns
@@ -111,8 +114,10 @@ says.
     `copy_never_over_until_stopped` with the `take_its_name` and `take_back` of the
     `file_io::CopyMade` it returns, `put_file_back`, `put_aside`, `remove_checked`, and
     `journal::rename_step`) return a `file_io::Stepped`, judged once where the step is made:
-    `Done`, `NotDone` or `MaybeDone`, which a match names each of, never with `_`. A job's log
-    takes the judgement as a `transfer_plan::StepFailed`. The `file_io::StepError` a failure
+    `Done`, `NotDone` or `MaybeDone`, which a match of its `outcome()` (a `file_io::StepOutcome`)
+    names each of, never with `_`. Its field is file_io's own, so no other module makes one or
+    makes one outcome into another: `map` and `map_err` keep the judgement. A job's log takes the
+    judgement as a `transfer_plan::StepFailed`, which the caller's match names. The `file_io::StepError` a failure
     carries keeps its number and kind inside file_io: a caller asks it (`found_nothing`,
     `is_name_taken`, `crosses_devices`, `is_interrupted`, `is_name_too_long`, and
     `where_the_file_is`, which looks at both names), and a new question is a new method there.

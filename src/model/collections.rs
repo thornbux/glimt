@@ -763,7 +763,7 @@ pub fn rename(
     // rename. A new name that differs only in case is the collection itself on a disk that
     // ignores case, so it goes through a hidden name, as a folder does. A collection left
     // there is listed under that name, as the list shows every .gqv in the folder.
-    use crate::files::file_io::{Stepped, Through};
+    use crate::files::file_io::{StepOutcome, Through};
     let renamed = match crate::images::save::names_fold_together(file, &new) {
         false => crate::files::file_io::rename_never_over(checked, &new),
         true => {
@@ -774,24 +774,23 @@ pub fn rename(
                 &file.with_file_name(hidden_name),
                 &new,
             ) {
-                Through::Done(renamed) => renamed,
-                Through::PutBack(e) => Stepped::NotDone(e),
+                Through::Ended(renamed) => renamed,
                 Through::LeftHidden(e) => {
                     return Err(tf!("Could not rename the collection: {e}", e));
                 }
             }
         }
     };
-    match renamed {
-        Stepped::Done(renamed) => {
+    match renamed.outcome() {
+        StepOutcome::Done(renamed) => {
             renamed.stands_alone(crate::files::file_io::StandsAlone::CollectionRenamed);
             Ok(new)
         }
-        Stepped::NotDone(e) if e.is_name_taken() => Err(tf!(
+        StepOutcome::NotDone(e) if e.is_name_taken() => Err(tf!(
             "There is a collection called \"{name}\" already",
             name = escaped_name(name)
         )),
-        Stepped::NotDone(e) | Stepped::MaybeDone(e) => {
+        StepOutcome::NotDone(e) | StepOutcome::MaybeDone(e) => {
             Err(tf!("Could not rename the collection: {e}", e))
         }
     }

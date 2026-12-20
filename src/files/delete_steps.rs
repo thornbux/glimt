@@ -7,8 +7,8 @@ use crate::files::delete_plan::{
     after_the_delete, kept_after_a_failed_give_back, kept_after_a_failed_put_aside,
 };
 use crate::files::file_io::{
-    Checked, PendingSync, PickedFingerprints, RemoveAnswered, Stepped, Transfer, is_surely_gone,
-    rename_never_over,
+    Checked, PendingSync, PickedFingerprints, RemoveAnswered, StepOutcome, Transfer,
+    is_surely_gone, rename_never_over,
 };
 use crate::files::file_ops::{Job, PickedAs, Removal, broke_here};
 use crate::files::transfer_plan::{Leaving, StepFailed};
@@ -354,14 +354,14 @@ fn delete_for_good(
             let side = side.into_path();
             // A share may have hidden it and lost its answer. Nothing guesses, so the user is
             // told both names, and the log stays for the next start to give it back.
-            let (step, e) = match put_aside {
-                Stepped::Done((renamed, made)) => {
+            let (step, e) = match put_aside.outcome() {
+                StepOutcome::Done((renamed, made)) => {
                     pending.add(renamed);
                     aside.push((side, made));
                     continue;
                 }
-                Stepped::NotDone(e) => (StepFailed::SurelyNot, e.into()),
-                Stepped::MaybeDone(e) => {
+                StepOutcome::NotDone(e) => (StepFailed::SurelyNot, e.into()),
+                StepOutcome::MaybeDone(e) => {
                     let e = journal::may_be_hidden(e, p, &hidden);
                     (StepFailed::MayHaveBeenDone, e)
                 }
@@ -386,12 +386,12 @@ fn delete_for_good(
             Ok(()) => {
                 // Delete without the trash, the one place. A delete that a share did and lost
                 // the answer of is done, its sidecars kept.
-                match crate::files::file_io::remove_checked(checked) {
-                    Stepped::Done(RemoveAnswered::Done) => Removed::Answered,
-                    Stepped::Done(RemoveAnswered::AfterAnError) => Removed::AfterAnError,
+                match crate::files::file_io::remove_checked(checked).outcome() {
+                    StepOutcome::Done(RemoveAnswered::Done) => Removed::Answered,
+                    StepOutcome::Done(RemoveAnswered::AfterAnError) => Removed::AfterAnError,
                     // A delete that may have been done keeps the photo's sidecars, given back,
                     // and its marks after a sudden end are best effort (docs/adr/0011).
-                    Stepped::NotDone(e) | Stepped::MaybeDone(e) => {
+                    StepOutcome::NotDone(e) | StepOutcome::MaybeDone(e) => {
                         failed(p, e.into());
                         Removed::No
                     }
@@ -442,9 +442,9 @@ fn remove_hidden_sidecars(
         // The sidecar of a file deleted for good, under the hidden name it was put aside at.
         // A removal that a share did and lost the answer of is done. Before, the user was
         // told that the sidecar could not be deleted when it was gone.
-        match crate::files::file_io::remove_checked(Checked::put_aside(&made)) {
-            Stepped::Done(_) => sides.push(TrashedSidecar::new(p.to_path_buf(), side, None)),
-            Stepped::NotDone(e) | Stepped::MaybeDone(e) => failed(&side, e.into()),
+        match crate::files::file_io::remove_checked(Checked::put_aside(&made)).outcome() {
+            StepOutcome::Done(_) => sides.push(TrashedSidecar::new(p.to_path_buf(), side, None)),
+            StepOutcome::NotDone(e) | StepOutcome::MaybeDone(e) => failed(&side, e.into()),
         }
     }
     sides
@@ -466,12 +466,12 @@ fn give_back_put_aside(
     let mut pending = PendingSync::new();
     for (side, made) in aside.into_iter().rev() {
         // The sidecar this delete put aside under a hidden name, given back.
-        let e = match rename_never_over(Checked::put_aside(&made), &side) {
-            Stepped::Done(renamed) => {
+        let e = match rename_never_over(Checked::put_aside(&made), &side).outcome() {
+            StepOutcome::Done(renamed) => {
                 pending.add(renamed);
                 continue;
             }
-            Stepped::NotDone(e) | Stepped::MaybeDone(e) => e,
+            StepOutcome::NotDone(e) | StepOutcome::MaybeDone(e) => e,
         };
         // A photo deleted all the same is not written down as kept, so that the next start,
         // which finds it gone without its `done`, gives the sidecar back beside its name, as a

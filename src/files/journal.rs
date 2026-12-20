@@ -15,10 +15,10 @@
 //! photo's old name (docs/adr/0011).
 
 use crate::files::file_io::{
-    Checked, FileFingerprint, Spelt, StandsAlone, Stepped, is_surely_dir, is_surely_gone,
-    is_surely_there,
+    Checked, FileFingerprint, Spelt, StandsAlone, StepOutcome, Stepped, is_surely_dir,
+    is_surely_gone, is_surely_there,
 };
-use crate::files::file_io::{remove_job_log, same_file_by_opening};
+use crate::files::file_io::{NotLocked, remove_job_log, same_file_by_opening};
 use crate::files::job_decisions;
 use crate::files::job_decisions::{
     DeleteRecords, DeleteSorted, DiskNow, FolderNoted, FolderSeen, KeySeen, Observations, Seen,
@@ -439,7 +439,7 @@ impl Journal {
             }
         };
         let stepped = rename_step(checked, to);
-        if let Stepped::Done(_) = &stepped {
+        if let StepOutcome::Done(_) = stepped.outcome_ref() {
             self.stepped = self.stepped.max(k + 1);
         }
         stepped
@@ -1062,13 +1062,15 @@ fn folder_job_done(records: &[Record]) -> AtStart<()> {
 fn finished_through(hidden: &Path, from: &Path, to: &Path) -> AtStart<()> {
     use crate::files::file_io::rename_never_over;
     let noted = || Checked::noted_aside(NotedAside(hidden));
-    let (renamed, at) = match rename_never_over(noted(), to) {
-        Stepped::Done(renamed) => (renamed, to),
-        Stepped::NotDone(e) if e.is_name_taken() => match rename_never_over(noted(), from) {
-            Stepped::Done(back) => (back, from),
-            Stepped::NotDone(_) | Stepped::MaybeDone(_) => return Err(CannotTell),
-        },
-        Stepped::NotDone(_) | Stepped::MaybeDone(_) => return Err(CannotTell),
+    let (renamed, at) = match rename_never_over(noted(), to).outcome() {
+        StepOutcome::Done(renamed) => (renamed, to),
+        StepOutcome::NotDone(e) if e.is_name_taken() => {
+            match rename_never_over(noted(), from).outcome() {
+                StepOutcome::Done(back) => (back, from),
+                StepOutcome::NotDone(_) | StepOutcome::MaybeDone(_) => return Err(CannotTell),
+            }
+        }
+        StepOutcome::NotDone(_) | StepOutcome::MaybeDone(_) => return Err(CannotTell),
     };
     // The log goes once the name is on disk.
     renamed.sync_folder_of(at).map_err(|_| CannotTell)
@@ -1379,10 +1381,7 @@ fn sidecars_back_from_hiding(
         } else if gone.contains(photo) {
             // The sidecar put aside of a photo deleted, as the log notes it. One that may still
             // be there is told, and stays under its hidden name, which no file takes.
-            let aside = Checked::noted_aside(NotedAside(hidden));
-            (crate::files::file_io::remove_checked(aside).into_result())
-                .map(drop)
-                .map_err(|(e, _)| e)
+            remove_noted_aside(hidden)
         } else if not_as_left.contains(photo) {
             save_failed(crate::tf!(
                 "{photo} is not there as the delete left it, so its sidecar {sidecar} stays under the hidden name {hidden}",
@@ -1401,6 +1400,17 @@ fn sidecars_back_from_hiding(
     (still_hidden, unseen)
 }
 
+/// Removes the sidecar that a delete for good put aside under the name `hidden`, as the log
+/// notes it, of a photo that went. A remove that may have been done is given as one that was not,
+/// so that its caller tells it by the sidecar's own name, and the log goes all the same.
+fn remove_noted_aside(hidden: &Path) -> Result<(), crate::files::file_io::StepError> {
+    let aside = Checked::noted_aside(NotedAside(hidden));
+    match crate::files::file_io::remove_checked(aside).outcome() {
+        StepOutcome::Done(_) => Ok(()),
+        StepOutcome::NotDone(e) | StepOutcome::MaybeDone(e) => Err(e),
+    }
+}
+
 /// Gives the sidecar `side` of `photo`, a photo that stayed, back its own name from the name
 /// `hidden` that a delete for good put it aside under, never over a file. It is on disk before
 /// the log goes, as a power cut would otherwise leave it hidden. A sidecar under both names,
@@ -1408,30 +1418,30 @@ fn sidecars_back_from_hiding(
 /// One whose own name another file has taken since, such as a sidecar written for the photo
 /// after the delete, stays hidden, and both names are told. Returns whether the sidecar may
 /// still be hidden after an error that a later start may not meet, such as a share that did not
-/// answer (`Stepped::MaybeDone`), so that the log stays for it. A lasting refusal, such as a
+/// answer (`StepOutcome::MaybeDone`), so that the log stays for it. A lasting refusal, such as a
 /// disk mounted read-only, is told once with the hidden name, as every later start would only
 /// tell it again until the user gives the sidecar back by hand. Each failure is told.
 fn give_back_from_hiding(photo: &Path, side: &Path, hidden: &Path) -> bool {
     use crate::files::file_io::{rename_never_over, save_failed};
     let noted = || Checked::noted_aside(NotedAside(hidden));
     // The sidecar that the log notes put aside under a hidden name, given back.
-    let given_back = match rename_never_over(noted(), side) {
-        Stepped::Done(renamed) => renamed.sync_folder_of(side),
+    let given_back = match rename_never_over(noted(), side).outcome() {
+        StepOutcome::Done(renamed) => renamed.sync_folder_of(side),
         // A second name of the sidecar, which `rename_step` takes away as Rename Many's does.
-        Stepped::NotDone(e)
+        StepOutcome::NotDone(e)
             if e.is_name_taken() && same_file_by_opening(hidden, side).is_some() =>
         {
-            match rename_step(noted(), side) {
-                Stepped::Done(renamed) => {
+            match rename_step(noted(), side).outcome() {
+                StepOutcome::Done(renamed) => {
                     renamed.stands_alone(StandsAlone::SecondNameRemoved);
                     Ok(())
                 }
                 // A second name that may still be there is told, and the sidecar is under its
                 // own name all the same.
-                Stepped::NotDone(e) | Stepped::MaybeDone(e) => Err(std::io::Error::from(e)),
+                StepOutcome::NotDone(e) | StepOutcome::MaybeDone(e) => Err(std::io::Error::from(e)),
             }
         }
-        Stepped::NotDone(e) if e.is_name_taken() => {
+        StepOutcome::NotDone(e) if e.is_name_taken() => {
             save_failed(crate::tf!(
                 "The name {sidecar} is taken by another file now, so the sidecar put aside stays under the hidden name {hidden}",
                 sidecar = escaped_name(side),
@@ -1439,12 +1449,12 @@ fn give_back_from_hiding(photo: &Path, side: &Path, hidden: &Path) -> bool {
             ));
             return false;
         }
-        Stepped::NotDone(e) => {
+        StepOutcome::NotDone(e) => {
             let e = may_be_hidden(e, photo, hidden);
             save_failed(crate::tf!("{name}: {e}", name = escaped_name(side), e));
             return false;
         }
-        Stepped::MaybeDone(e) => {
+        StepOutcome::MaybeDone(e) => {
             let e = may_be_hidden(e, photo, hidden);
             save_failed(crate::tf!("{name}: {e}", name = escaped_name(side), e));
             return true;
@@ -1879,12 +1889,22 @@ fn note_written_anew_in_job_logs(dir: &JobsFolder, path: &Path, before: FileFing
                 fingerprint,
             })
             .collect();
-        // A plan that a window holds now, running or being put right, is passed over.
-        let Ok(file) = crate::files::file_io::open_if_unlocked(
+        // A plan that a window holds now, running or being put right, is passed over, and so
+        // is one put right and removed since. One that cannot be opened is told.
+        let file = match crate::files::file_io::open_if_unlocked(
             &plan,
             crate::files::file_io::Opening::Existing,
-        ) else {
-            continue;
+        ) {
+            Ok(file) => file,
+            Err(NotLocked::HeldByAnother | NotLocked::Gone) => continue,
+            Err(NotLocked::Failed(e)) => {
+                crate::files::file_io::save_failed(crate::tf!(
+                    "Could not save {name}: {e}",
+                    name = escaped_name(&*plan),
+                    e
+                ));
+                continue;
+            }
         };
         if let Err(e) = JobLog::found(plan.clone(), file).add_records(&written) {
             crate::files::file_io::save_failed(crate::tf!(
@@ -2045,8 +2065,15 @@ pub fn cut_short_plans_in(dir: &JobsFolder) -> Vec<CutShort> {
     // (`JobsFolder::log_files`).
     (dir.log_files().into_iter())
         .filter_map(|plan| {
-            // It reads no more than a decode would.
-            let (file, read) = read_job_log(&plan).ok()?;
+            // It reads no more than a decode would. A plan that a window holds, or that one put
+            // right and removed, is passed over. So is one that cannot be read, which
+            // `logs_left_by_a_kill` told a moment before at this start, as it reads every log.
+            let (file, read) = match read_job_log(&plan) {
+                Ok(read) => read,
+                Err(NotLocked::HeldByAnother | NotLocked::Gone | NotLocked::Failed(_)) => {
+                    return None;
+                }
+            };
             // A plan another window was finishing is skipped. That window deletes the plan
             // before it lets go of the lock, so a file opened just before then is no longer linked.
             is_linked(&file).ok().filter(|is_linked| *is_linked)?;
@@ -2117,12 +2144,12 @@ pub fn finish_step(
     // A step that failed again, also one that may have been done, is judged by sure looks at
     // both names (`StepError::where_the_file_is`), because a share may lose the file in a
     // failed rename.
-    match rename_step(checked, b) {
-        Stepped::Done(renamed) => {
+    match rename_step(checked, b).outcome() {
+        StepOutcome::Done(renamed) => {
             pending.add(renamed);
             crate::files::file_io::StepLeft::AtNewName
         }
-        Stepped::NotDone(e) | Stepped::MaybeDone(e) => e.where_the_file_is(),
+        StepOutcome::NotDone(e) | StepOutcome::MaybeDone(e) => e.where_the_file_is(),
     }
 }
 
@@ -2198,12 +2225,12 @@ fn repair_step(a: &Path, b: &Path) -> Option<bool> {
         Err(_) => Some(false),
         // A step that failed, also one that may have been done, counts as not done, which keeps
         // the plan for the next start, so its error is not needed.
-        Ok(_) => match rename_step(Checked::step_of_a_plan(PlanStep(a)), b) {
-            Stepped::Done(renamed) => {
+        Ok(_) => match rename_step(Checked::step_of_a_plan(PlanStep(a)), b).outcome() {
+            StepOutcome::Done(renamed) => {
                 renamed.stands_alone(StandsAlone::SyncedByItsCaller);
                 Some(true)
             }
-            Stepped::NotDone(_) | Stepped::MaybeDone(_) => Some(false),
+            StepOutcome::NotDone(_) | StepOutcome::MaybeDone(_) => Some(false),
         },
     }
 }
@@ -2298,12 +2325,12 @@ pub fn unplanned_sidecar_follows(
     let Some((side, to)) = sides.into_iter().find(|(side, _)| side.path() == own) else {
         return Ok(());
     };
-    match rename_step(Checked::sidecar_found(&side), &to) {
-        Stepped::Done(renamed) => {
+    match rename_step(Checked::sidecar_found(&side), &to).outcome() {
+        StepOutcome::Done(renamed) => {
             renamed.stands_alone(StandsAlone::SyncedByItsCaller);
             Ok(())
         }
-        Stepped::NotDone(e) | Stepped::MaybeDone(e) => match e.where_the_file_is() {
+        StepOutcome::NotDone(e) | StepOutcome::MaybeDone(e) => match e.where_the_file_is() {
             crate::files::file_io::StepLeft::AtNewName => Ok(()),
             crate::files::file_io::StepLeft::AtOldName
             | crate::files::file_io::StepLeft::CannotTell => Err((side.into_path(), e)),
@@ -2337,10 +2364,26 @@ pub fn repair_cut_short(
     // that asked about it too would do the same steps again, on files already put right. That
     // also holds for one that opened it just before the first deleted it, and got the lock once
     // that one let go.
-    let held =
-        crate::files::file_io::open_if_unlocked(plan, crate::files::file_io::Opening::Existing)
-            .ok()
-            .filter(|file| is_linked(file).unwrap_or(false))?;
+    // Only the lock's answer means another window. A plan that cannot be opened, or whose open
+    // file cannot be looked at, is told and left, and asked about again (#371).
+    let tell = |e: std::io::Error| {
+        let name = escaped_name(&**plan);
+        crate::files::file_io::save_failed(crate::tf!("{name}: {e}", name, e));
+        Some(Repaired::left_alone())
+    };
+    let held = match crate::files::file_io::open_if_unlocked(
+        plan,
+        crate::files::file_io::Opening::Existing,
+    ) {
+        Ok(held) => held,
+        Err(NotLocked::HeldByAnother | NotLocked::Gone) => return None,
+        Err(NotLocked::Failed(e)) => return tell(e),
+    };
+    match is_linked(&held) {
+        Ok(true) => {}
+        Ok(false) => return None,
+        Err(e) => return tell(e),
+    }
     let done = done.map(|d| done_by_names(moves, d));
     // A step whose photo's name another file has taken since the plan was made (while the
     // question waited for "Later") is not taken. Nothing is renamed then, so that a photo and its
@@ -2551,12 +2594,12 @@ pub fn leave_names(
     // Only one window at a time, and only while the plan is there, as `repair_cut_short`.
     let held =
         crate::files::file_io::open_if_unlocked(plan, crate::files::file_io::Opening::Existing)
-            .map_err(|e| match e.kind() {
-                std::io::ErrorKind::NotFound => NotLeft::PutRightElsewhere,
-                std::io::ErrorKind::WouldBlock => NotLeft::Untouched(std::io::Error::other(
+            .map_err(|e| match e {
+                NotLocked::Gone => NotLeft::PutRightElsewhere,
+                NotLocked::HeldByAnother => NotLeft::Untouched(std::io::Error::other(
                     crate::support::lang::tr("another window has them open"),
                 )),
-                _ => NotLeft::Untouched(e),
+                NotLocked::Failed(e) => NotLeft::Untouched(e),
             })?;
     if !is_linked(&held).map_err(NotLeft::Untouched)? {
         return Err(NotLeft::PutRightElsewhere);
@@ -4042,6 +4085,46 @@ mod tests {
         assert!(told.iter().any(|t| t.contains(&name)), "{told:?}");
         assert!(super::cut_short_plans(&plans).is_empty());
         assert!(path.exists());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// A plan of Rename Many that cannot be opened is told and left, never taken for one that
+    /// another window has: once by a start, which goes on, and again when it is put right, which
+    /// renames nothing and asks about it again. Only the lock's answer means another window.
+    /// Risk: an EIO or EACCES on Glimt's own folder leaves a plan cut short without a word (#371).
+    #[test]
+    fn a_plan_that_cannot_be_opened_is_told() {
+        let dir =
+            std::env::temp_dir().join(format!("glimt-test-plan-unopened-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let (plans, p) = (dir.join("plans"), |n: &str| dir.join(n));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(p("a.jpg"), "a").unwrap();
+        let moves = vec![(p("a.jpg"), p("c.jpg"))];
+        let plan = super::start_journal(&plans, &moves).unwrap();
+        let path = plan.path().clone();
+        plan.keep_on_disk();
+        let [cut_short] = &super::cut_short_plans(&plans)[..] else {
+            panic!("not one plan cut short");
+        };
+        let name = path.file_name().unwrap().to_string_lossy().into_owned();
+        let told_of_it = || {
+            let told = crate::files::file_io::take_saves_failed();
+            told.iter().filter(|t| t.contains(&name)).count()
+        };
+        let _ = crate::files::file_io::take_saves_failed();
+        let share = crate::support::test_support::SimulatedShare::over(&plans);
+        share.opens_fail(&path, libc::EIO);
+        let folder = super::JobsFolder::in_a_test(&plans);
+        let _ = super::jobs_cut_short_holding_their_names(&folder, |_| {});
+        assert!(super::cut_short_plans(&plans).is_empty());
+        assert_eq!(told_of_it(), 1, "told other than once at the start");
+        let repaired = super::repair_cut_short(cut_short, true, &super::MarksAtOldNames::new());
+        drop(share);
+        let repaired = repaired.expect("taken for a plan that another window has");
+        assert_eq!((repaired.renamed, repaired.left), (0, 1));
+        assert_eq!(told_of_it(), 1, "the repair did not tell it");
+        assert!(path.exists() && p("a.jpg").exists());
         std::fs::remove_dir_all(dir).unwrap();
     }
 

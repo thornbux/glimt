@@ -1004,10 +1004,9 @@ enum Probed {
 
 /// How the two renames of a folder through a hidden name ended (`rename_through`).
 pub(crate) enum Through {
-    /// At its new name, or the outcome of its first rename, which failed.
-    Done(Stepped<Renamed>),
-    /// Back at its old name, after the second rename failed with this error.
-    PutBack(StepError),
+    /// At its new name, or at its old one: the outcome of its first rename, which failed, or a
+    /// second rename that failed with the folder put back, which is surely not done.
+    Ended(Stepped<Renamed>),
     /// At the hidden name, after the second rename failed with this error and the way back
     /// failed too, or its name may not be on disk yet.
     LeftHidden(StepError),
@@ -1322,12 +1321,18 @@ pub(crate) enum RemoveAnswered {
 /// The steps of file_io return it, judged once where the step is made (`Stepped::judged`), so
 /// that no caller takes a failure for "not done" by forgetting to ask. Before, the steps
 /// returned a `Result` whose error had to be asked, and a caller that did not ask (0.118) undid
-/// a step that may have been done. A match on it names each outcome, never `_`. `F` is what a
-/// failure carries: the step's error, and anything its caller needs back with it
+/// a step that may have been done. A match on its outcome (`outcome`) names each, never `_`.
+/// `F` is what a failure carries: the step's error, and anything its caller needs back with it
 /// (`CopyMade::take_its_name`).
 #[must_use = "a step that may have been done keeps every name it may still need"]
 #[derive(Debug)]
-pub(crate) enum Stepped<T, F = StepError> {
+pub(crate) struct Stepped<T, F = StepError>(StepOutcome<T, F>);
+
+/// The outcome of a step, which a caller matches (`Stepped::outcome`). It is no `Stepped`, and
+/// none is made of it again, as `Stepped`'s field is file_io's own: so no other module makes a
+/// step's judgement up, or gives one outcome as another (#397).
+#[derive(Debug)]
+pub(crate) enum StepOutcome<T, F = StepError> {
     /// The step was done.
     Done(T),
     /// The file system answered that it did nothing.
@@ -1337,14 +1342,48 @@ pub(crate) enum Stepped<T, F = StepError> {
     MaybeDone(F),
 }
 
+impl<T, F> Stepped<T, F> {
+    /// Returns the outcome of the step, to be matched.
+    pub(crate) fn outcome(self) -> StepOutcome<T, F> {
+        self.0
+    }
+
+    /// Returns the outcome of the step by reference, to be matched.
+    pub(crate) fn outcome_ref(&self) -> StepOutcome<&T, &F> {
+        match &self.0 {
+            StepOutcome::Done(done) => StepOutcome::Done(done),
+            StepOutcome::NotDone(e) => StepOutcome::NotDone(e),
+            StepOutcome::MaybeDone(e) => StepOutcome::MaybeDone(e),
+        }
+    }
+
+    /// Returns the step with `f` of what it made, judged as it was.
+    pub(crate) fn map<U>(self, f: impl FnOnce(T) -> U) -> Stepped<U, F> {
+        Stepped(match self.0 {
+            StepOutcome::Done(done) => StepOutcome::Done(f(done)),
+            StepOutcome::NotDone(e) => StepOutcome::NotDone(e),
+            StepOutcome::MaybeDone(e) => StepOutcome::MaybeDone(e),
+        })
+    }
+
+    /// Returns the step with `f` of what its failure carries, judged as it was.
+    pub(crate) fn map_err<G>(self, f: impl FnOnce(F) -> G) -> Stepped<T, G> {
+        Stepped(match self.0 {
+            StepOutcome::Done(done) => StepOutcome::Done(done),
+            StepOutcome::NotDone(e) => StepOutcome::NotDone(f(e)),
+            StepOutcome::MaybeDone(e) => StepOutcome::MaybeDone(f(e)),
+        })
+    }
+}
+
 impl<T> Stepped<T> {
     /// Judges the result of a step of the files folder. An error that may have been done
     /// (`may_have_been_done`) is `MaybeDone`, and any other error is `NotDone`.
     pub(in crate::files) fn judged(result: Result<T, StepError>) -> Stepped<T> {
         match result {
-            Ok(done) => Stepped::Done(done),
-            Err(e) if e.may_have_been_done() => Stepped::MaybeDone(e),
-            Err(e) => Stepped::NotDone(e),
+            Ok(done) => Stepped(StepOutcome::Done(done)),
+            Err(e) if e.may_have_been_done() => Stepped(StepOutcome::MaybeDone(e)),
+            Err(e) => Stepped(StepOutcome::NotDone(e)),
         }
     }
 
@@ -1361,14 +1400,20 @@ impl<T> Stepped<T> {
         Stepped::judged(result)
     }
 
+    /// Returns a step that a test made fail with `e`, as surely not done (the marks file's move).
+    #[cfg(all(test, feature = "marks"))]
+    pub(crate) fn not_done_in_a_test(e: StepError) -> Stepped<T> {
+        Stepped(StepOutcome::NotDone(e))
+    }
+
     /// Returns what a step that was done gave, for a test, and panics otherwise.
     #[cfg(test)]
     #[track_caller]
     pub(crate) fn done_in_a_test(self) -> T {
-        match self {
-            Stepped::Done(done) => done,
-            Stepped::NotDone(e) => panic!("not done: {e}"),
-            Stepped::MaybeDone(e) => panic!("may have been done: {e}"),
+        match self.0 {
+            StepOutcome::Done(done) => done,
+            StepOutcome::NotDone(e) => panic!("not done: {e}"),
+            StepOutcome::MaybeDone(e) => panic!("may have been done: {e}"),
         }
     }
 
@@ -1377,29 +1422,18 @@ impl<T> Stepped<T> {
     #[cfg(test)]
     #[track_caller]
     pub(crate) fn failed_in_a_test(self) -> StepError {
-        match self {
-            Stepped::Done(_) => panic!("done"),
-            Stepped::NotDone(e) | Stepped::MaybeDone(e) => e,
+        match self.0 {
+            StepOutcome::Done(_) => panic!("done"),
+            StepOutcome::NotDone(e) | StepOutcome::MaybeDone(e) => e,
         }
     }
 
     /// Returns whether the step failed, for a test.
     #[cfg(test)]
     pub(crate) fn has_failed_in_a_test(&self) -> bool {
-        match self {
-            Stepped::Done(_) => false,
-            Stepped::NotDone(_) | Stepped::MaybeDone(_) => true,
-        }
-    }
-}
-
-impl<T, F> Stepped<T, F> {
-    /// Returns what the step made, or its error with how it failed.
-    pub(crate) fn into_result(self) -> Result<T, (F, StepFailed)> {
-        match self {
-            Stepped::Done(done) => Ok(done),
-            Stepped::NotDone(e) => Err((e, StepFailed::SurelyNot)),
-            Stepped::MaybeDone(e) => Err((e, StepFailed::MayHaveBeenDone)),
+        match self.0 {
+            StepOutcome::Done(_) => false,
+            StepOutcome::NotDone(_) | StepOutcome::MaybeDone(_) => true,
         }
     }
 }
@@ -1408,10 +1442,19 @@ impl Stepped<std::convert::Infallible> {
     /// Returns the error of a step that cannot have been done without a failure, such as one
     /// file of a trash's batch (`trash::trash`), with how it failed.
     pub(crate) fn failure(&self) -> (&StepError, StepFailed) {
-        match self {
-            Stepped::Done(never) => match *never {},
-            Stepped::NotDone(e) => (e, StepFailed::SurelyNot),
-            Stepped::MaybeDone(e) => (e, StepFailed::MayHaveBeenDone),
+        match &self.0 {
+            StepOutcome::Done(never) => match *never {},
+            StepOutcome::NotDone(e) => (e, StepFailed::SurelyNot),
+            StepOutcome::MaybeDone(e) => (e, StepFailed::MayHaveBeenDone),
+        }
+    }
+
+    /// Returns the error of such a step, as `failure` does, as its own.
+    pub(crate) fn into_failure(self) -> (StepError, StepFailed) {
+        match self.0 {
+            StepOutcome::Done(never) => match never {},
+            StepOutcome::NotDone(e) => (e, StepFailed::SurelyNot),
+            StepOutcome::MaybeDone(e) => (e, StepFailed::MayHaveBeenDone),
         }
     }
 }
@@ -1655,6 +1698,20 @@ pub(crate) enum IfMissing {
     Create,
     /// The file is not made. Each function that takes this says what it returns then.
     LeaveMissing,
+}
+
+/// Why `open_if_unlocked` gave no file. Only the lock's own answer means that another window has
+/// the file, so that an error opening a plan or a log of Glimt's own is told, and never taken for
+/// another window's work (#371).
+#[derive(Debug)]
+pub(crate) enum NotLocked {
+    /// Another window holds its lock.
+    HeldByAnother,
+    /// A file that is there (`Opening::Existing`) is not at its name any more, as a window that
+    /// put it right removes it.
+    Gone,
+    /// It could not be opened or locked, with this error.
+    Failed(std::io::Error),
 }
 
 /// Whether `open_if_unlocked` makes the file it locks or opens one that is there.
@@ -1910,12 +1967,12 @@ impl CopyMade {
             copied,
         } = self;
         let e = match name_the_copy(&part, &to, copied) {
-            Ok(fingerprint) => return Stepped::Done(fingerprint),
+            Ok(fingerprint) => return Stepped(StepOutcome::Done(fingerprint)),
             Err(e) => StepError::new(e, &from, &to),
         };
         match e.may_have_been_done() {
-            true => Stepped::MaybeDone((e, CopyTakenBack(part))),
-            false => Stepped::NotDone((e, CopyTakenBack(part))),
+            true => Stepped(StepOutcome::MaybeDone((e, CopyTakenBack(part)))),
+            false => Stepped(StepOutcome::NotDone((e, CopyTakenBack(part)))),
         }
     }
 
@@ -1927,14 +1984,14 @@ impl CopyMade {
     /// or why the copy could not take its name, and then it stays under its hidden one.
     pub(crate) fn take_back(self) -> Stepped<CopyTakenBack> {
         if is_surely_there(&self.from) {
-            return Stepped::Done(CopyTakenBack(self.part));
+            return Stepped(StepOutcome::Done(CopyTakenBack(self.part)));
         }
         let (from, to) = (self.from.clone(), self.to.clone());
         // A copy that cannot take its name stays under its hidden one, as it may be the only one.
-        match self.take_its_name() {
-            Stepped::Done(_) => {}
-            Stepped::NotDone((e, _kept)) => return Stepped::NotDone(e),
-            Stepped::MaybeDone((e, _kept)) => return Stepped::MaybeDone(e),
+        match self.take_its_name().0 {
+            StepOutcome::Done(_) => {}
+            StepOutcome::NotDone((e, _kept)) => return Stepped(StepOutcome::NotDone(e)),
+            StepOutcome::MaybeDone((e, _kept)) => return Stepped(StepOutcome::MaybeDone(e)),
         }
         // The original that is not there is told as the other steps tell it, in the user's
         // language, and of no kind that `found_nothing` reads, as the copy at `to` is still there.
@@ -2574,28 +2631,28 @@ pub(crate) fn put_aside(sidecar: Checked<'_>, hidden: &Path) -> Stepped<(Renamed
 /// free name never over another folder. When the second rename fails, the folder is put back.
 pub(crate) fn rename_through(checked: Checked<'_>, hidden: &Path, new: &Path) -> Through {
     let old = checked.path.to_path_buf();
-    let (aside, put_aside) = match put_aside(checked, hidden) {
-        Stepped::Done(put) => put,
-        Stepped::NotDone(e) => return Through::Done(Stepped::NotDone(e)),
-        Stepped::MaybeDone(e) => return Through::Done(Stepped::MaybeDone(e)),
+    let (aside, put_aside) = match put_aside(checked, hidden).0 {
+        StepOutcome::Done(put) => put,
+        StepOutcome::NotDone(e) => return Through::Ended(Stepped(StepOutcome::NotDone(e))),
+        StepOutcome::MaybeDone(e) => return Through::Ended(Stepped(StepOutcome::MaybeDone(e))),
     };
     // The folder of `new` is `hidden`'s, which the caller syncs after the second rename.
     aside.stands_alone(StandsAlone::SyncedByItsCaller);
-    let e = match rename_never_over(Checked::put_aside(&put_aside), new) {
-        Stepped::Done(renamed) => return Through::Done(Stepped::Done(renamed)),
-        Stepped::NotDone(e) | Stepped::MaybeDone(e) => e,
+    let e = match rename_never_over(Checked::put_aside(&put_aside), new).0 {
+        StepOutcome::Done(renamed) => return Through::Ended(Stepped(StepOutcome::Done(renamed))),
+        StepOutcome::NotDone(e) | StepOutcome::MaybeDone(e) => e,
     };
     // A second rename whose answer was lost may have been done, also one that a share answered
     // with a name taken after it did it. Only the listing tells, as on a file system that
     // ignores case a look at `old` finds the folder at `new` too.
     if spelt_in_folder(hidden) == Spelt::NotListed && spelt_in_folder(new) == Spelt::Exactly {
-        return Through::Done(Stepped::Done(Renamed(())));
+        return Through::Ended(Stepped(StepOutcome::Done(Renamed(()))));
     }
     // The log goes once the failure is told, so the old name is on disk first.
     let back = rename_unjudged(Checked::put_aside(&put_aside), &old);
     let back = back.map_err(std::io::Error::from);
     match back.and_then(|back| back.sync_folder_of(&old)) {
-        Ok(()) => Through::PutBack(e),
+        Ok(()) => Through::Ended(Stepped(StepOutcome::NotDone(e))),
         // The name may not be on disk yet, so the log stays for the next start.
         Err(_) => Through::LeftHidden(e),
     }
@@ -3352,11 +3409,11 @@ fn put_file_back_unjudged(from: &Path, at: Checked<'_>, was: Transfer) -> Result
 pub(crate) fn remove_checked(checked: Checked<'_>) -> Stepped<RemoveAnswered> {
     let path = checked.path;
     let e = match remove_unsettled(checked) {
-        Ok(()) => return Stepped::Done(RemoveAnswered::Done),
+        Ok(()) => return Stepped(StepOutcome::Done(RemoveAnswered::Done)),
         Err(e) => e,
     };
     match done_after_all(Err(e), path, None) {
-        Ok(()) => Stepped::Done(RemoveAnswered::AfterAnError),
+        Ok(()) => Stepped(StepOutcome::Done(RemoveAnswered::AfterAnError)),
         Err(e) => Stepped::judged(Err(StepError::new(e, path, path))),
     }
 }
@@ -4107,33 +4164,47 @@ pub fn open_and_lock(path: &Path) -> std::io::Result<std::fs::File> {
 /// Opens `path` as `open_to_lock` says, and takes its lock if no other window holds it. A plan
 /// of Rename Many and a log of Move are each locked as the file itself this way. `opening` says
 /// whether the file is made new or is there (`Opening`). Returns the file, whose lock is held
-/// while it stays open, or the error `WouldBlock` when another window holds the lock. The lock
-/// is tried for a moment, because a program that another thread starts holds a copy of the
-/// descriptor, and its lock, until it runs.
-pub fn open_if_unlocked(path: &Path, opening: Opening) -> std::io::Result<std::fs::File> {
+/// while it stays open, or why it gave none (`NotLocked`). The lock is tried for a moment,
+/// because a program that another thread starts holds a copy of the descriptor, and its lock,
+/// until it runs.
+pub fn open_if_unlocked(path: &Path, opening: Opening) -> Result<std::fs::File, NotLocked> {
     let is_new = opening == Opening::New;
-    let file = open_to_lock(path, std::fs::OpenOptions::new().create_new(is_new))?;
+    let file = match open_to_lock(path, std::fs::OpenOptions::new().create_new(is_new)) {
+        Ok(file) => file,
+        Err(e) if !is_new && e.kind() == std::io::ErrorKind::NotFound => {
+            return Err(NotLocked::Gone);
+        }
+        Err(e) => return Err(NotLocked::Failed(e)),
+    };
     // In a test, another window may act in the moment before the lock.
     #[cfg(test)]
     if is_new {
-        simulated_share_before(RawCall::LockNewFile, path)?;
+        simulated_share_before(RawCall::LockNewFile, path).map_err(NotLocked::Failed)?;
     }
     let mut tries = 1;
     loop {
         #[allow(clippy::disallowed_methods)] // the one try of a file's lock, without a wait
         let tried = file.try_lock();
-        match tried {
+        let not_locked = match tried {
             Ok(()) => return Ok(file),
-            Err(std::fs::TryLockError::WouldBlock) if tries < 10 => tries += 1,
-            Err(e) => {
-                let e = std::io::Error::from(e);
-                if is_new && let Err(left) = remove_own_path(path, OwnName::FileOrFolder) {
-                    return Err(std::io::Error::other(format!("{e}, and {left}")));
-                }
-                return Err(e);
+            Err(std::fs::TryLockError::WouldBlock) if tries < 10 => {
+                tries += 1;
+                std::thread::sleep(std::time::Duration::from_millis(10));
+                continue;
             }
+            Err(std::fs::TryLockError::WouldBlock) => NotLocked::HeldByAnother,
+            Err(std::fs::TryLockError::Error(e)) => NotLocked::Failed(e),
+        };
+        if is_new && let Err(left) = remove_own_path(path, OwnName::FileOrFolder) {
+            let e = match not_locked {
+                NotLocked::HeldByAnother => std::io::Error::from(std::io::ErrorKind::WouldBlock),
+                NotLocked::Gone => std::io::Error::from(std::io::ErrorKind::NotFound),
+                NotLocked::Failed(e) => e,
+            };
+            let e = std::io::Error::other(format!("{e}, and {left}"));
+            return Err(NotLocked::Failed(e));
         }
-        std::thread::sleep(std::time::Duration::from_millis(10));
+        return Err(not_locked);
     }
 }
 
@@ -4146,6 +4217,9 @@ pub fn open_if_unlocked(path: &Path, opening: Opening) -> std::io::Result<std::f
 /// was opened must be a regular file.
 fn open_to_lock(path: &Path, options: &mut std::fs::OpenOptions) -> std::io::Result<std::fs::File> {
     use std::os::unix::fs::OpenOptionsExt;
+    // In a test, the simulated share over `path` may fail the open (`SimulatedShare::opens_fail`).
+    #[cfg(test)]
+    simulated_share_before(RawCall::Open, path)?;
     #[allow(clippy::disallowed_methods)] // a file to lock, never truncated and never a link
     let file = (options.read(true).append(true))
         .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
@@ -4170,6 +4244,23 @@ pub(crate) fn open_folder_not_through_link(dir: &Path) -> std::io::Result<std::f
         .read(true)
         .custom_flags(libc::O_NOFOLLOW | libc::O_DIRECTORY)
         .open(dir)
+}
+
+/// Returns the entries of the folder `dir`, each with its path by `dir`'s own name, read through
+/// the folder opened, never through a link at its name (`open_folder_not_through_link`). So a
+/// link planted at `dir` gives no entries, and a look at an entry (`entry_kind`, `look_at_entry`)
+/// is made in the folder read. An entry that cannot be read is passed over.
+pub(crate) fn entries_not_through_link(
+    dir: &Path,
+) -> std::io::Result<Vec<(std::fs::DirEntry, PathBuf)>> {
+    let opened = open_folder_not_through_link(dir)?;
+    let entries = std::fs::read_dir(path_through(&opened))?;
+    Ok((entries.flatten())
+        .map(|entry| {
+            let path = dir.join(entry.file_name());
+            (entry, path)
+        })
+        .collect())
 }
 
 /// Returns a path that reaches the folder `opened` itself, whatever its name is now: the
@@ -5915,10 +6006,16 @@ mod tests {
         share.fails_after_step(&a, &[&a, &b], libc::EIO);
         let lost = super::rename_never_over(super::Checked::in_a_test(&a), &b);
         drop(share);
-        assert!(matches!(lost, super::Stepped::MaybeDone(_)), "{lost:?}");
+        assert!(
+            matches!(lost.outcome_ref(), super::StepOutcome::MaybeDone(_)),
+            "{lost:?}"
+        );
         // A name taken is the file system's answer that nothing was done.
         let taken = super::rename_never_over(super::Checked::in_a_test(&c), &b);
-        assert!(matches!(taken, super::Stepped::NotDone(_)), "{taken:?}");
+        assert!(
+            matches!(taken.outcome_ref(), super::StepOutcome::NotDone(_)),
+            "{taken:?}"
+        );
         std::fs::remove_dir_all(dir).unwrap();
     }
 
@@ -6803,7 +6900,7 @@ mod tests {
             let renamed = super::rename_never_over(super::Checked::in_a_test(&b), &new);
             share.take_rules_not_reached();
             drop(share);
-            matches!(renamed, super::Stepped::Done(_))
+            matches!(renamed.outcome(), super::StepOutcome::Done(_))
         };
         assert!(
             renamed("\u{c6}r\u{f8}.jpg", "c.jpg"),
@@ -7909,9 +8006,12 @@ mod tests {
         held.set_len(5).expect("the file is not open for writing");
         assert_eq!(std::fs::read(&plan).unwrap(), b"steps");
         let again = super::open_if_unlocked(&plan, super::Opening::Existing).map(|_| ());
-        assert_eq!(again.unwrap_err().kind(), std::io::ErrorKind::WouldBlock);
+        assert!(
+            matches!(again, Err(super::NotLocked::HeldByAnother)),
+            "{again:?}"
+        );
         let gone = super::open_if_unlocked(&dir.join("gone"), super::Opening::Existing).map(|_| ());
-        assert_eq!(gone.unwrap_err().kind(), std::io::ErrorKind::NotFound);
+        assert!(matches!(gone, Err(super::NotLocked::Gone)), "{gone:?}");
         assert!(!dir.join("gone").exists());
         drop(held);
         std::fs::remove_dir_all(dir).unwrap();

@@ -13,6 +13,13 @@ and versions follow [Semantic Versioning](https://semver.org/).
   was not taken, and Window → Set Window Name… tells it in a notice. A tool shows "{name}: Glimt
   met an error while it ran the tool". The window's start prints it, as it prints a failed
   listen. Before, none of these was answered or told.
+- A job log or a plan of Rename Many in Glimt's state folder that cannot be opened or read, as
+  after an I/O error or a permission refused, is now told by its name, once at each start, and
+  kept for a later start. When the start's question about a Rename Many cut short is answered,
+  such a plan is told again, nothing is renamed, and it is asked about again. A turn or a copy
+  saved over a photo that such a plan renames tells it as not saved. Before, each of these took
+  the error for another window's work and said nothing. A plan or log that another window holds,
+  or has put right and removed, is passed over without a word, as before.
 
 ## [0.125.0] - 2026-12-20
 

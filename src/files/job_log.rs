@@ -5,7 +5,7 @@
 //! format's version, so that a later Glimt can add kinds of record, and an older one leaves a
 //! log of a higher version alone.
 
-use crate::files::file_io::{FileFingerprint, Look, TMP_PREFIX, remove_job_log};
+use crate::files::file_io::{FileFingerprint, Look, NotLocked, TMP_PREFIX, remove_job_log};
 use crate::files::transfer_plan::StepFailed;
 use crate::support::format::escaped_name;
 use std::fs::File;
@@ -358,9 +358,21 @@ impl JobsFolder {
     /// order. An entry whose kind cannot be told is passed over, and so is a link or a pipe
     /// planted there, which no reader opens. A folder that cannot be read has none.
     pub(crate) fn log_files(&self) -> Vec<JobLogPath> {
-        (std::fs::read_dir(&self.0).into_iter().flatten().flatten())
-            .filter(|entry| crate::files::file_io::entry_kind(entry).is_surely_file())
-            .map(|entry| JobLogPath(entry.path()))
+        (self.entries().into_iter())
+            .filter(|(entry, _)| crate::files::file_io::entry_kind(entry).is_surely_file())
+            .map(|(_, path)| path)
+            .collect()
+    }
+
+    /// Returns the entries of the folder, each with its path, in no order. The folder is read
+    /// through the folder opened, so a `jobs/` that is itself a link has none, and no start
+    /// removes a file in the folder it leads to (#354). Neither has a folder that cannot be read,
+    /// and neither is told. A link put at `jobs/` after the read, by another program of the user,
+    /// is still followed by the steps on the paths given.
+    fn entries(&self) -> Vec<(std::fs::DirEntry, JobLogPath)> {
+        let entries = crate::files::file_io::entries_not_through_link(&self.0);
+        (entries.into_iter().flatten())
+            .map(|(entry, path)| (entry, JobLogPath(path)))
             .collect()
     }
 }
@@ -458,7 +470,15 @@ impl JobLog {
         let mut bytes = header_bytes(job, began.0, crate::features::remote::instance_id());
         bytes.extend(records_bytes(first));
         let new = crate::files::file_io::Opening::New;
-        let renamed = crate::files::file_io::open_if_unlocked(&made, new).and_then(|mut file| {
+        // A log made new in a hidden folder of this window's own is held by no other window
+        // unless one locked it in the moment before the lock, which is told as the error.
+        let locked = match crate::files::file_io::open_if_unlocked(&made, new) {
+            Ok(file) => Ok(file),
+            Err(NotLocked::HeldByAnother) => Err(std::io::ErrorKind::WouldBlock.into()),
+            Err(NotLocked::Gone) => Err(std::io::ErrorKind::NotFound.into()),
+            Err(NotLocked::Failed(e)) => Err(e),
+        };
+        let renamed = locked.and_then(|mut file: File| {
             file.write_all(&bytes)?;
             file.sync_all()?;
             // In a test, a simulated share that plays a power cut notes these bytes as on disk,
@@ -649,12 +669,15 @@ pub(crate) fn jobs_dir() -> Option<JobsFolder> {
 /// Opens the job log at `path` and reads it, when no running window holds it locked. Returns the
 /// log opened, which holds its lock while it stays open, and what was read. Only a regular file
 /// is opened, never through a link, and it is read as a stream of at most `MAX_DECODE_BYTES`.
-pub(crate) fn read_job_log(path: &Path) -> std::io::Result<(File, LogRead)> {
-    let file =
-        crate::files::file_io::open_if_unlocked(path, crate::files::file_io::Opening::Existing)?;
+/// Returns otherwise why it gave none (`NotLocked`), a read that failed among them.
+pub(crate) fn read_job_log(
+    path: &Path,
+) -> Result<(File, LogRead), crate::files::file_io::NotLocked> {
+    use crate::files::file_io::{Opening, open_if_unlocked};
+    let file = open_if_unlocked(path, Opening::Existing)?;
     let bounded = std::io::Read::take(&file, crate::images::decode::MAX_DECODE_BYTES);
     // The parser is fed broken logs in survives_broken_job_logs.
-    let read = parse_job_log(&mut std::io::BufReader::new(bounded))?;
+    let read = parse_job_log(&mut std::io::BufReader::new(bounded)).map_err(NotLocked::Failed)?;
     Ok((file, read))
 }
 
@@ -678,8 +701,7 @@ pub(crate) fn read_job_log_without_lock(path: &Path) -> std::io::Result<LogRead>
 /// inside `JobLog::start`, once it is as old.
 pub(crate) fn logs_left_by_a_kill(dir: &JobsFolder) -> Vec<FoundLog> {
     let (mut found, mut left_alone) = (Vec::new(), 0);
-    for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
-        let path = JobLogPath(entry.path());
+    for (entry, path) in dir.entries() {
         // An entry whose kind cannot be told is left for a later start.
         let kind = match crate::files::file_io::entry_kind(&entry) {
             Look::There(kind, _) => kind,
@@ -707,8 +729,21 @@ pub(crate) fn logs_left_by_a_kill(dir: &JobsFolder) -> Vec<FoundLog> {
         if !kind.is_file() {
             continue;
         }
-        let Ok((file, read)) = read_job_log(&path) else {
-            continue;
+        // A log that a running window holds, or that another window put right and removed
+        // since the folder was read, is passed over. One that cannot be opened or read is told,
+        // once at each start, and left for a later one (`journal::cut_short_plans_in`, which
+        // reads the plans after this, tells it no second time).
+        let (file, read) = match read_job_log(&path) {
+            Ok(read) => read,
+            Err(NotLocked::HeldByAnother | NotLocked::Gone) => continue,
+            Err(NotLocked::Failed(e)) => {
+                crate::files::file_io::save_failed(crate::tf!(
+                    "{name}: {e}",
+                    name = escaped_name(&*path),
+                    e
+                ));
+                continue;
+            }
         };
         // A log that another window put right and removed has no name any more. A failed look
         // at the open file says nothing, and the log is left for a later start.
@@ -910,7 +945,7 @@ fn number<T: std::str::FromStr>(field: &[u8]) -> Option<T> {
 
 #[cfg(test)]
 mod tests {
-    use super::{LogRead, Record};
+    use super::{LogRead, NotLocked, Record};
     use std::path::PathBuf;
 
     /// Returns one record of every kind, with the steps their numbers name before them.
@@ -1020,8 +1055,11 @@ mod tests {
         log.add_records(steps).unwrap();
         log.add_records_synced(synced).unwrap();
         let path = log.path.clone();
-        let refused = super::read_job_log(&path).unwrap_err();
-        assert_eq!(refused.kind(), std::io::ErrorKind::WouldBlock);
+        let refused = super::read_job_log(&path).map(|_| ());
+        assert!(
+            matches!(refused, Err(NotLocked::HeldByAnother)),
+            "{refused:?}"
+        );
         drop(log);
         let (held, read) = super::read_job_log(&path).unwrap();
         let LogRead::Log {
@@ -1241,6 +1279,41 @@ mod tests {
         std::fs::remove_dir_all(dir).unwrap();
     }
 
+    /// A start reads `jobs/` through the folder opened, so a `jobs/` that is a link leads it
+    /// nowhere: an old empty file and an old hidden folder in the folder it points to stay, and
+    /// nothing is told.
+    /// Risk: a link planted at `jobs/` makes a start remove files in another folder (#354).
+    #[test]
+    fn a_start_does_not_follow_jobs_through_a_link() {
+        let dir = std::env::temp_dir().join(format!("glimt-test-jobs-link-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let (elsewhere, jobs) = (dir.join("elsewhere"), dir.join("jobs"));
+        std::fs::create_dir_all(&elsewhere).unwrap();
+        std::os::unix::fs::symlink(&elsewhere, &jobs).unwrap();
+        let (empty, hidden) = (elsewhere.join("empty"), elsewhere.join(".glimt-tmp-killed"));
+        let hour_ago = std::time::SystemTime::now() - std::time::Duration::from_secs(3600);
+        std::fs::create_dir(&hidden).unwrap();
+        for made in [
+            std::fs::File::create(&empty).unwrap(),
+            std::fs::File::open(&hidden).unwrap(),
+        ] {
+            made.set_modified(hour_ago).unwrap();
+        }
+        let _ = crate::files::file_io::take_saves_failed();
+        let folder = super::JobsFolder::in_a_test(&jobs);
+        assert!(super::logs_left_by_a_kill(&folder).is_empty());
+        assert!(folder.log_files().is_empty());
+        assert!(
+            empty.exists() && hidden.exists(),
+            "removed through the link"
+        );
+        assert_eq!(
+            crate::files::file_io::take_saves_failed(),
+            Vec::<String>::new()
+        );
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
     /// Another window's start that opens and locks every file in the folder of the logs (as
     /// `read_job_log` does) in the moment between the making of a new log and its lock finds no
     /// new log there, and the job gets its log, locked, under its own name. Before, the start
@@ -1269,8 +1342,11 @@ mod tests {
         let log = log.unwrap();
         assert!(held.is_empty(), "the start locked {} new log", held.len());
         assert_eq!(log.path().parent(), Some(dir.as_path()));
-        let refused = super::read_job_log(log.path()).unwrap_err();
-        assert_eq!(refused.kind(), std::io::ErrorKind::WouldBlock);
+        let refused = super::read_job_log(log.path()).map(|_| ());
+        assert!(
+            matches!(refused, Err(NotLocked::HeldByAnother)),
+            "{refused:?}"
+        );
         assert_eq!(
             std::fs::read_dir(&dir).unwrap().count(),
             1,

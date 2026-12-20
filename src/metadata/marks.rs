@@ -695,7 +695,7 @@ fn old_file_left_beside(old: &Path, new: &Path) -> Option<ShownText> {
 /// under both names.
 fn move_own_file(old: &OwnPath, new: &Path) -> std::io::Result<()> {
     use crate::files::file_io::{
-        Stepped, copy_never_over, remove_own, rename_never_over, sync_folder_of,
+        StepOutcome, copy_never_over, remove_own, rename_never_over, sync_folder_of,
     };
     // In a test, the simulated share over `old` may make the move cross to another disk.
     #[cfg(test)]
@@ -705,20 +705,23 @@ fn move_own_file(old: &OwnPath, new: &Path) -> std::io::Result<()> {
     ) {
         // Glimt's own: the marks file, under the locks of both places.
         Ok(()) => rename_never_over(Checked::old_marks_file(OldMarksFile(old)), new),
-        Err(e) => Stepped::NotDone(crate::files::file_io::StepError::in_a_test(e, old, new)),
+        Err(e) => crate::files::file_io::Stepped::not_done_in_a_test(
+            crate::files::file_io::StepError::in_a_test(e, old, new),
+        ),
     };
     // Glimt's own: the marks file, under the locks of both places.
     #[cfg(not(test))]
     let renamed = rename_never_over(Checked::old_marks_file(OldMarksFile(old)), new);
     // A step that may have been done leaves the file at `old` or under both names, which the
     // error tells.
-    match renamed {
-        Stepped::Done(renamed) => renamed.sync_folder_of(new),
-        Stepped::NotDone(e) if e.crosses_devices() => match copy_never_over(old, new) {
-            Stepped::Done(_) => sync_folder_of(new).and_then(|()| remove_own(old)),
-            Stepped::NotDone(e) | Stepped::MaybeDone(e) => Err(e.into()),
+    match renamed.outcome() {
+        StepOutcome::Done(renamed) => renamed.sync_folder_of(new),
+        StepOutcome::NotDone(e) if e.crosses_devices() => match copy_never_over(old, new).outcome()
+        {
+            StepOutcome::Done(_) => sync_folder_of(new).and_then(|()| remove_own(old)),
+            StepOutcome::NotDone(e) | StepOutcome::MaybeDone(e) => Err(e.into()),
         },
-        Stepped::NotDone(e) | Stepped::MaybeDone(e) => Err(e.into()),
+        StepOutcome::NotDone(e) | StepOutcome::MaybeDone(e) => Err(e.into()),
     }
 }
 

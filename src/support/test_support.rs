@@ -147,7 +147,8 @@ pub(crate) enum RawCall {
     LookAtPicked,
     /// The look at the name by which two names are told one file or two (`save::same_file`).
     LookToTellOneFile,
-    /// An open of the file at the name to read it (`decode::open_regular`).
+    /// An open of the file at the name to read it (`decode::open_regular`) or to lock it
+    /// (`file_io::open_if_unlocked`, `open_and_lock`).
     Open,
     /// The look by which a copy finds the file at the name still the one shown
     /// (`save::CopyAs::is_still_the_file_shown`), right after it.
@@ -229,10 +230,10 @@ impl SimulatedShare {
         self.add(Names::these(&[name]), None, answer);
     }
 
-    /// Makes each open of the file at the name `name` to read it (`decode::open_regular`) fail
-    /// with the error number `errno`, while a look at it still answers, as a share whose cache
-    /// still shows a name that the server removed (ENOENT), or one that stopped answering while
-    /// the file keeps its inode and time (EIO).
+    /// Makes each open of the file at the name `name` to read or lock it (`decode::open_regular`,
+    /// `file_io::open_if_unlocked`) fail with the error number `errno`, while a look at it still
+    /// answers, as a share whose cache still shows a name that the server removed (ENOENT), or
+    /// one that stopped answering while the file keeps its inode and time (EIO).
     pub(crate) fn opens_fail(&self, name: &std::path::Path, errno: i32) {
         self.add(Names::these(&[name]), None, Answer::OpensFail(errno));
     }
