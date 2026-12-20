@@ -7402,8 +7402,9 @@ fn an_error_number_is_found_where_a_step_is_judged() {
 /// error passed on as an `std::io::Result` or a `Restoring::Failed`, a look at the old name
 /// alone, at the new name alone and at both, on the call's own line, and in a function given a
 /// `StepError`; and, since 0.99, a look two calls down and a step imported by its bare name
-/// (`trash(`). It leaves alone a look in a function that has no failure of a step in hand, one
-/// that returns an `std::io::Result`, and the tests.
+/// (`trash(`); and, since 0.126, a function handed a `StepOutcome` and one that names it. It
+/// leaves alone a look in a function that has no failure of a step in hand, one that returns an
+/// `std::io::Result`, and the tests.
 #[test]
 fn finds_a_step_judged_by_a_look_at_its_names() {
     let text = "fn split_guard(a: &Path, b: &Path) -> bool {
@@ -7470,6 +7471,13 @@ fn looked_again(a: &Path, b: &Path) -> bool {
     let failed = rename_step(a, b).is_err();
     failed && matches!(file_io::look_at(a), file_io::Look::Gone(_))
 }
+fn handed_outcome(outcome: StepOutcome, a: &Path) -> bool {
+    is_surely_gone(a)
+}
+fn named_outcome(a: &Path) -> bool {
+    let outcome: Option<StepOutcome> = None;
+    outcome.is_some() && is_surely_gone(a)
+}
 #[cfg(test)]
 mod tests {
     fn t() {
@@ -7493,6 +7501,8 @@ mod tests {
             "a.rs:55 (two_down through deeper)",
             "a.rs:59 (trashed)",
             "a.rs:63 (looked_again)",
+            "a.rs:66 (handed_outcome)",
+            "a.rs:70 (named_outcome)",
         ]
     );
     // An excuse holds for the helper of its file only.
