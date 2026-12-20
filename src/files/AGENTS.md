@@ -54,7 +54,8 @@ says.
     a pipe planted in its place (clippy refuses `File`'s `lock`, `try_lock` and their shared
     forms, and `libc::flock`, `lockf` and `fcntl`);
   - work in a folder that other users can write (a trash at a disk's top) through the folder
-    opened, with `file_io::open_folder_not_through_link` and `path_through`. Such a path,
+    opened, with `file_io::open_folder_not_through_link` and `path_through`, and read the folder
+    of the job logs, where a link may be planted, with `entries_not_through_link`. Such a path,
     `/proc/self/fd/N/…`, is used only in file_io and the trash, which show every path with
     `file_io::shown_path`, by the folder's own name, and the mount table is asked about it by
     that name too (`source_rules::paths_through_a_descriptor_are_shown_by_their_names`);

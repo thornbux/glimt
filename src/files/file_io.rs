@@ -4246,6 +4246,23 @@ pub(crate) fn open_folder_not_through_link(dir: &Path) -> std::io::Result<std::f
         .open(dir)
 }
 
+/// Returns the entries of the folder `dir`, each with its path by `dir`'s own name, read through
+/// the folder opened, never through a link at its name (`open_folder_not_through_link`). So a
+/// link planted at `dir` gives no entries, and a look at an entry (`entry_kind`, `look_at_entry`)
+/// is made in the folder read. An entry that cannot be read is passed over.
+pub(crate) fn entries_not_through_link(
+    dir: &Path,
+) -> std::io::Result<Vec<(std::fs::DirEntry, PathBuf)>> {
+    let opened = open_folder_not_through_link(dir)?;
+    let entries = std::fs::read_dir(path_through(&opened))?;
+    Ok((entries.flatten())
+        .map(|entry| {
+            let path = dir.join(entry.file_name());
+            (entry, path)
+        })
+        .collect())
+}
+
 /// Returns a path that reaches the folder `opened` itself, whatever its name is now: the
 /// kernel's link to the open descriptor in /proc. Every step taken through this path (a folder
 /// made in it, a file written or renamed into it) acts in the folder that was opened and

@@ -358,9 +358,21 @@ impl JobsFolder {
     /// order. An entry whose kind cannot be told is passed over, and so is a link or a pipe
     /// planted there, which no reader opens. A folder that cannot be read has none.
     pub(crate) fn log_files(&self) -> Vec<JobLogPath> {
-        (std::fs::read_dir(&self.0).into_iter().flatten().flatten())
-            .filter(|entry| crate::files::file_io::entry_kind(entry).is_surely_file())
-            .map(|entry| JobLogPath(entry.path()))
+        (self.entries().into_iter())
+            .filter(|(entry, _)| crate::files::file_io::entry_kind(entry).is_surely_file())
+            .map(|(_, path)| path)
+            .collect()
+    }
+
+    /// Returns the entries of the folder, each with its path, in no order. The folder is read
+    /// through the folder opened, so a `jobs/` that is itself a link has none, and no start
+    /// removes a file in the folder it leads to (#354). Neither has a folder that cannot be read,
+    /// and neither is told. A link put at `jobs/` after the read, by another program of the user,
+    /// is still followed by the steps on the paths given.
+    fn entries(&self) -> Vec<(std::fs::DirEntry, JobLogPath)> {
+        let entries = crate::files::file_io::entries_not_through_link(&self.0);
+        (entries.into_iter().flatten())
+            .map(|(entry, path)| (entry, JobLogPath(path)))
             .collect()
     }
 }
@@ -689,8 +701,7 @@ pub(crate) fn read_job_log_without_lock(path: &Path) -> std::io::Result<LogRead>
 /// inside `JobLog::start`, once it is as old.
 pub(crate) fn logs_left_by_a_kill(dir: &JobsFolder) -> Vec<FoundLog> {
     let (mut found, mut left_alone) = (Vec::new(), 0);
-    for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
-        let path = JobLogPath(entry.path());
+    for (entry, path) in dir.entries() {
         // An entry whose kind cannot be told is left for a later start.
         let kind = match crate::files::file_io::entry_kind(&entry) {
             Look::There(kind, _) => kind,
@@ -1265,6 +1276,41 @@ mod tests {
         assert!(newer.exists() && unknown.exists() && !empty.exists());
         assert!(!killed.exists() && making.join("log").exists());
         drop((found, held));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// A start reads `jobs/` through the folder opened, so a `jobs/` that is a link leads it
+    /// nowhere: an old empty file and an old hidden folder in the folder it points to stay, and
+    /// nothing is told.
+    /// Risk: a link planted at `jobs/` makes a start remove files in another folder (#354).
+    #[test]
+    fn a_start_does_not_follow_jobs_through_a_link() {
+        let dir = std::env::temp_dir().join(format!("glimt-test-jobs-link-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let (elsewhere, jobs) = (dir.join("elsewhere"), dir.join("jobs"));
+        std::fs::create_dir_all(&elsewhere).unwrap();
+        std::os::unix::fs::symlink(&elsewhere, &jobs).unwrap();
+        let (empty, hidden) = (elsewhere.join("empty"), elsewhere.join(".glimt-tmp-killed"));
+        let hour_ago = std::time::SystemTime::now() - std::time::Duration::from_secs(3600);
+        std::fs::create_dir(&hidden).unwrap();
+        for made in [
+            std::fs::File::create(&empty).unwrap(),
+            std::fs::File::open(&hidden).unwrap(),
+        ] {
+            made.set_modified(hour_ago).unwrap();
+        }
+        let _ = crate::files::file_io::take_saves_failed();
+        let folder = super::JobsFolder::in_a_test(&jobs);
+        assert!(super::logs_left_by_a_kill(&folder).is_empty());
+        assert!(folder.log_files().is_empty());
+        assert!(
+            empty.exists() && hidden.exists(),
+            "removed through the link"
+        );
+        assert_eq!(
+            crate::files::file_io::take_saves_failed(),
+            Vec::<String>::new()
+        );
         std::fs::remove_dir_all(dir).unwrap();
     }
 
