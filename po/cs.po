@@ -4411,3 +4411,8 @@ msgstr "{old} nešlo přejmenovat na {new} ({e}) a je pod skrytým názvem {hidd
 #, fuzzy
 msgid "Not shown at full resolution: {cause}"
 msgstr "Nezobrazeno v plném rozlišení: {cause}"
+
+#: src/ui/menus.rs
+#, fuzzy
+msgid "Could not change the colour profile, because Glimt met an error"
+msgstr "Barevný profil nelze změnit, protože Glimt narazil na chybu"

@@ -153,7 +153,10 @@ Each of these is how a part of the code is added to, or what a change there must
   it, so the window never sees no work running in between. Work whose one answer the user waits
   for starts with `threads::spawn_answering`, which makes that pointer before the thread starts
   and hands it to the answer
-  (`source_rules::answers_keep_the_busy_pointer`). egui takes clipboard and
+  (`source_rules::answers_keep_the_busy_pointer`). Its `AnswerSender` cannot be cloned, so a
+  panic ends the channel and the window takes `Took::Gone`. A sender the window keeps is a
+  `KeptAnswerSender`, whose channel a panic does not end: its work runs through
+  `threads::spawn_answering_to`, which answers a panic with `Broke`, or through `told_work`. egui takes clipboard and
   other output only during a frame, so hand results to the UI thread instead of calling the
   context from a worker. A mutex is locked only with `threads::lock_even_if_poisoned` (clippy
   refuses `Mutex::lock`), because a panic that `catch_panic` caught may have poisoned it. Do

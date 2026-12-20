@@ -3535,3 +3535,7 @@ msgstr ""
 #: src/viewer/view.rs
 msgid "Not shown at full resolution: {cause}"
 msgstr ""
+
+#: src/ui/menus.rs
+msgid "Could not change the colour profile, because Glimt met an error"
+msgstr ""

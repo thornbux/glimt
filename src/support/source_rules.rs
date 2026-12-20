@@ -881,6 +881,7 @@ const OUTSIDE_TEXT_READS: &[&str] = &[
 const HANDED_TO_A_THREAD: &[&str] = &[
     "spawn(",
     "spawn_answering(",
+    "spawn_answering_to(",
     "apps_for_type(",
     "write_later(",
     "write_later_in_user_folders(",
@@ -10996,9 +10997,15 @@ fn comment_above(code: &[String], comments: &[String], i: usize) -> String {
 
 /// Returns the names, in `sources` outside the tests, of the fields, arguments and functions
 /// that hold or give a sender whose message keeps the busy pointer, or needs none: an
-/// `AnswerSender`, a `NoticeSender`, and the sidecar writer's `Sender<QueuedWrite>`.
+/// `AnswerSender` or `KeptAnswerSender`, a `NoticeSender`, and the sidecar writer's
+/// `Sender<QueuedWrite>`.
 fn senders_that_keep_the_pointer(sources: &[(String, String)]) -> HashSet<String> {
-    const TYPES: [&str; 3] = ["AnswerSender<", "NoticeSender", "Sender<QueuedWrite>"];
+    const TYPES: [&str; 4] = [
+        "AnswerSender<",
+        "KeptAnswerSender<",
+        "NoticeSender",
+        "Sender<QueuedWrite>",
+    ];
     let mut names = HashSet::new();
     for (_, text) in sources {
         let lines = code_lines(text);
@@ -11204,11 +11211,11 @@ fn let_bindings(text: &str) -> Vec<(String, String)> {
 /// pointer that an `AnswerSender` made (`AnswerSender::pointer`). A send that rustfmt put on the
 /// line after its sender is read with that sender: a notice so passes, and a plain channel is
 /// found. It
-/// passes an `AnswerSender` and a notice, however they are bound, and a function without the
-/// busy pointer.
+/// passes an `AnswerSender`, a `KeptAnswerSender` and a notice, however they are bound, and a
+/// function without the busy pointer.
 #[test]
 fn finds_an_answer_sent_without_its_pointer() {
-    let text = "struct S {\n    report_tx: AnswerSender<u8>,\n}\n\
+    let text = "struct S {\n    report_tx: KeptAnswerSender<u8>,\n}\n\
         fn a(&self) {\n    let (tx, rx) = mpsc::channel();\n    \
         let pointer = Working::new(&self.busy);\n    spawn(move || drop(tx.send(1)));\n}\n\
         fn b(&self) {\n    let (tx, ctx) = (self.notice_sender.clone(), c.clone());\n    \

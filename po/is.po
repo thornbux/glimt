@@ -4387,3 +4387,8 @@ msgstr "Ekki tókst að endurnefna {old} í {new} ({e}) og það er undir falda 
 #, fuzzy
 msgid "Not shown at full resolution: {cause}"
 msgstr "Ekki sýnd í fullri upplausn: {cause}"
+
+#: src/ui/menus.rs
+#, fuzzy
+msgid "Could not change the colour profile, because Glimt met an error"
+msgstr "Ekki tókst að skipta um litasnið, því Glimt lenti í villu"

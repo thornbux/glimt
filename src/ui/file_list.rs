@@ -13,7 +13,7 @@ use crate::support::format::{
 use crate::support::lang::tr;
 use crate::support::threads::lock_even_if_poisoned;
 use crate::support::threads::{self, Busy, Unwaited};
-use crate::support::threads::{AnswerSender, Receiving, Took, Working, answer_channel};
+use crate::support::threads::{KeptAnswerSender, Receiving, Took, Working, kept_answer_channel};
 use crate::ui::actions::Action;
 use crate::ui::dialogs::{Pick, entered};
 use crate::ui::menus::{DrawShown, PaintShown, ShownTip};
@@ -467,7 +467,7 @@ pub(crate) struct StatusBar {
     /// The partial sums from the background. It is `None` once all have arrived.
     folder_sums: Receiving<u64>,
     /// Bytes freed by deletions in the background.
-    freed_sender: AnswerSender<u64>,
+    freed_sender: KeptAnswerSender<u64>,
     freed_bytes: mpsc::Receiver<(u64, Working)>,
     /// The size of the selected files. It is worked out in the background when the selection
     /// changes.
@@ -518,7 +518,7 @@ impl StatusBar {
     /// A status bar with nothing counted yet, whose bytes freed keep the busy pointer `busy` on
     /// until it has taken them.
     pub(crate) fn new(busy: &Arc<AtomicUsize>) -> Self {
-        let (freed_tx, freed_rx) = answer_channel(busy);
+        let (freed_tx, freed_rx) = kept_answer_channel(busy);
         StatusBar {
             sizes_and_dates_asked: None,
             sizes_and_dates_found: Receiving::none(),
@@ -538,7 +538,7 @@ impl StatusBar {
     }
 
     /// Where the background tells of bytes freed by a delete.
-    pub(crate) fn freed_sender(&self) -> AnswerSender<u64> {
+    pub(crate) fn freed_sender(&self) -> KeptAnswerSender<u64> {
         self.freed_sender.clone()
     }
 

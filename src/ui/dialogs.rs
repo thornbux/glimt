@@ -15,7 +15,7 @@ use crate::model::listing::pattern_name;
 use crate::support::format::{ShownText, count, escaped_file_name, escaped_name};
 use crate::support::lang::tr;
 use crate::support::threads::{self, Busy, ShownBy, Unwaited};
-use crate::support::threads::{AnswerSender, Receiving, Told, Took, Working, answer_channel};
+use crate::support::threads::{KeptAnswerSender, Receiving, Told, Took, Working, answer_channel};
 use crate::ui::menus::DrawShown;
 use crate::{files::journal, images::save, model::collections, tf, ui::theme};
 use eframe::egui;
@@ -1407,7 +1407,7 @@ impl crate::App {
 fn put_cut_short_right(
     plans: Vec<journal::CutShort>,
     (undo, marks_now): (bool, &journal::MarksAtOldNames),
-    report_tx: &AnswerSender<OperationReport>,
+    report_tx: &KeptAnswerSender<OperationReport>,
 ) -> Option<Told> {
     let (mut renamed, mut left) = (0, 0);
     let (mut moved, mut left_plans, mut names_left) = (Vec::new(), Vec::new(), String::new());
@@ -1478,7 +1478,7 @@ fn put_cut_short_right(
 fn leave_names_as_they_are(
     (plans, list): (Vec<journal::CutShort>, String),
     marks_now: &journal::MarksAtOldNames,
-    report_tx: &AnswerSender<OperationReport>,
+    report_tx: &KeptAnswerSender<OperationReport>,
 ) -> Option<Told> {
     use journal::NotLeft;
     let (mut left, mut failed, mut renames_done) = (Vec::new(), Vec::new(), Vec::new());

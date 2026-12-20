@@ -4399,3 +4399,8 @@ msgstr "Nie można było zmienić nazwy {old} na {new} ({e}); jest pod ukrytą n
 #, fuzzy
 msgid "Not shown at full resolution: {cause}"
 msgstr "Nie pokazano w pełnej rozdzielczości: {cause}"
+
+#: src/ui/menus.rs
+#, fuzzy
+msgid "Could not change the colour profile, because Glimt met an error"
+msgstr "Nie można zmienić profilu kolorów, ponieważ Glimt napotkał błąd"

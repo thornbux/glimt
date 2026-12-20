@@ -3525,3 +3525,7 @@ msgstr "{old} kunne ikke gis navnet {new} ({e}) og ligger under det skjulte navn
 #: src/viewer/view.rs
 msgid "Not shown at full resolution: {cause}"
 msgstr "Ikke vist i full oppløsning: {cause}"
+
+#: src/ui/menus.rs
+msgid "Could not change the colour profile, because Glimt met an error"
+msgstr "Kunne ikke bytte fargeprofil, fordi Glimt fikk en feil"

@@ -24,8 +24,8 @@ use crate::support::format::{ShownText, count, escaped_name, thousands};
 use crate::support::lang::tr;
 use crate::support::threads::{self, Busy, Unwaited};
 use crate::support::threads::{
-    AnswerSender, Receiving, Tellings, Told, Took, Working, answer_channel, catch_panic,
-    lock_even_if_poisoned, told_work,
+    KeptAnswerSender, Receiving, Tellings, Told, Took, Working, answer_channel, catch_panic,
+    kept_answer_channel, lock_even_if_poisoned, told_work,
 };
 use crate::ui::actions::Action;
 use crate::ui::dialogs::Pick;
@@ -371,7 +371,7 @@ impl JobAfterLookUp {
 /// there is nothing to undo.
 struct UndoUntilStarted {
     undo: Option<(Undo, UndoTaken)>,
-    report_tx: AnswerSender<OperationReport>,
+    report_tx: KeptAnswerSender<OperationReport>,
 }
 
 impl UndoUntilStarted {
@@ -616,13 +616,13 @@ pub(crate) struct FileOperations {
     deleting: HashSet<OsString>,
     /// What deletes, moves and copies report (`OperationReport`). A tool and Move Folder to Trash
     /// send it too, only for the list to be read again.
-    report_tx: AnswerSender<OperationReport>,
+    report_tx: KeptAnswerSender<OperationReport>,
     report_rx: mpsc::Receiver<(OperationReport, Working)>,
     /// Those still being saved.
     saving: HashSet<PathBuf>,
     /// The PNG and WebP files saved turned in the background. A tool sends its files here
     /// too, because it may have changed them, so they are decoded again.
-    saved_tx: AnswerSender<SavedFile>,
+    saved_tx: KeptAnswerSender<SavedFile>,
     saved_rx: mpsc::Receiver<(SavedFile, Working)>,
     /// What Edit → Undo puts back. It is the last move to the trash, move or rename.
     undo: Option<Undo>,
@@ -651,7 +651,7 @@ pub(crate) struct FileOperations {
     /// What waits for a look at a folder, sent once the look has answered or been given up
     /// (`wait_for_look_up_before_the_job`). The sender is kept, so the receiver lasts as long as
     /// the window.
-    real_folder_tx: AnswerSender<WithRealFolder>,
+    real_folder_tx: KeptAnswerSender<WithRealFolder>,
     real_folder_found: Receiving<(WithRealFolder, Working)>,
     /// How many of those wait. Each starts a file operation (a Copy, say), so a close waits for
     /// them as for the files being written.
@@ -682,10 +682,10 @@ impl FileOperations {
     /// while, its job left for a later start, would free them, if users meet a stalled share at
     /// start.
     pub(crate) fn new(ctx: &egui::Context, busy: &Arc<AtomicUsize>) -> Self {
-        let (report_tx, report_rx) = answer_channel(busy);
-        let (saved_tx, saved_rx) = answer_channel(busy);
+        let (report_tx, report_rx) = kept_answer_channel(busy);
+        let (saved_tx, saved_rx) = kept_answer_channel(busy);
         let (plans_tx, cut_short_rx) = answer_channel(busy);
-        let (real_folder_tx, real_folder_found) = answer_channel(busy);
+        let (real_folder_tx, real_folder_found) = kept_answer_channel(busy);
         let moves_tx = report_tx.clone();
         // "/" holds back every file until the look has read the logs and named what they hold.
         let looked_at = Arc::new(Mutex::new(vec![PathBuf::from("/")]));
@@ -800,7 +800,7 @@ impl FileOperations {
     }
 
     /// Where deletes, moves and copies report what they did.
-    pub(crate) fn report_sender(&self) -> AnswerSender<OperationReport> {
+    pub(crate) fn report_sender(&self) -> KeptAnswerSender<OperationReport> {
         self.report_tx.clone()
     }
 
@@ -3636,7 +3636,7 @@ pub(crate) fn name_in_the_way_told(
 /// nothing.
 /// `held` holds back the names that the logs hold while they are looked at, and is sent last,
 /// so that they are let go only once the window has followed every log decided before it.
-fn send_jobs_cut_short(report_tx: &AnswerSender<OperationReport>, held: HeldBackFiles) {
+fn send_jobs_cut_short(report_tx: &KeptAnswerSender<OperationReport>, held: HeldBackFiles) {
     // The tests share one test home, so a test's window would otherwise find the job logs that
     // another test left there, and act on them.
     let jobs_dir = crate::files::job_log::jobs_dir().filter(|_| !cfg!(test));

@@ -4387,3 +4387,8 @@ msgstr "{old} kon niet worden hernoemd naar {new} ({e}) en staat onder de verbor
 #, fuzzy
 msgid "Not shown at full resolution: {cause}"
 msgstr "Niet op volledige resolutie getoond: {cause}"
+
+#: src/ui/menus.rs
+#, fuzzy
+msgid "Could not change the colour profile, because Glimt met an error"
+msgstr "Het kleurprofiel kon niet worden gewijzigd, omdat Glimt op een fout stuitte"

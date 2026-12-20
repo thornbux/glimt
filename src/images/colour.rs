@@ -8,7 +8,9 @@ use crate::support::format::ShownText;
 use crate::support::lang::tr;
 use crate::support::threads::lock_even_if_poisoned;
 use crate::support::threads::{self, Busy, Unwaited};
-use crate::support::threads::{AnswerSender, Receiving, Took, Working, answer_channel};
+use crate::support::threads::{
+    Answered, KeptAnswerSender, Receiving, Took, Working, kept_answer_channel,
+};
 use eframe::egui;
 use std::collections::HashMap;
 use std::path::Path;
@@ -136,26 +138,17 @@ pub(crate) enum ProfileAsked {
     Input { name: String },
 }
 
-/// A colour profile read and set in the background, with what `set_screen` or `set_input`
-/// answered.
-pub(crate) enum ProfileSet {
-    Screen {
-        path: String,
-        chosen: bool,
-        answer: Result<bool, ShownText>,
-    },
-    Input {
-        name: String,
-        answer: Result<(), ShownText>,
-    },
-}
+/// A colour profile read and set in the background, with what `set_screen` answered (whether
+/// the screen's transform changed), or `set_input` (always true), or `Broke` when the work
+/// panicked.
+pub(crate) type ProfileSet = Answered<ProfileAsked, Result<bool, ShownText>>;
 
 /// The colour profiles chosen, read and set in threads of their own, because a profile's file
 /// may be on a share that stopped answering. Their answers keep the busy pointer until the
 /// window has taken them.
 #[derive(Default)]
 pub(crate) struct ProfileChanges {
-    sender: Option<AnswerSender<ProfileSet>>,
+    sender: Option<KeptAnswerSender<ProfileSet>>,
     answers: Receiving<(ProfileSet, Working)>,
 }
 
@@ -167,30 +160,17 @@ impl ProfileChanges {
         ctx: &egui::Context,
         asked: ProfileAsked,
     ) {
-        let sender = match &self.sender {
-            Some(sender) => sender.clone(),
-            None => {
-                let (sender, answers) = answer_channel(busy);
-                self.answers = Receiving::of(answers);
-                self.sender.insert(sender).clone()
-            }
-        };
-        threads::spawn_answering(sender, ctx, move || {
+        let sender = self.sender.get_or_insert_with(|| {
+            let (sender, answers) = kept_answer_channel(busy);
+            self.answers = Receiving::of(answers);
+            sender
+        });
+        threads::spawn_answering_to(sender, ctx, asked, |asked| {
             // The lock goes when the work returns, before its answer is sent.
             let _one_at_a_time = lock_even_if_poisoned(&PROFILE_CHANGES);
             match asked {
-                ProfileAsked::Screen { path, chosen } => {
-                    let answer = set_screen(&path);
-                    ProfileSet::Screen {
-                        path,
-                        chosen,
-                        answer,
-                    }
-                }
-                ProfileAsked::Input { name } => {
-                    let answer = set_input(&name);
-                    ProfileSet::Input { name, answer }
-                }
+                ProfileAsked::Screen { path, .. } => set_screen(path),
+                ProfileAsked::Input { name } => set_input(name).map(|()| true),
             }
         });
     }
@@ -790,10 +770,14 @@ mod tests {
         let took = std::time::Instant::now();
         while answers.len() < 2 && took.elapsed().as_secs() < 5 {
             match changes.next() {
-                Some((super::ProfileSet::Input { name, answer }, _pointer)) => {
-                    answers.push((name, answer.is_ok()));
-                }
-                Some(_) => panic!("a screen profile was not asked for"),
+                Some((
+                    super::Answered {
+                        asked: super::ProfileAsked::Input { name },
+                        done: Ok(answer),
+                    },
+                    _pointer,
+                )) => answers.push((name, answer.is_ok())),
+                Some(_) => panic!("a screen profile was not asked for, or the work broke"),
                 None => std::thread::sleep(std::time::Duration::from_millis(10)),
             }
         }

@@ -4399,3 +4399,8 @@ msgstr "{old} kunne ikkje få namnet {new} ({e}) og ligg under det skjulte namne
 #, fuzzy
 msgid "Not shown at full resolution: {cause}"
 msgstr "Ikkje vist i full oppløysing: {cause}"
+
+#: src/ui/menus.rs
+#, fuzzy
+msgid "Could not change the colour profile, because Glimt met an error"
+msgstr "Kunne ikkje byte fargeprofil, fordi Glimt fekk ein feil"

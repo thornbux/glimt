@@ -1,7 +1,8 @@
 //! Threads: starting one (`spawn`, which says what it does for the busy pointer), how many for
 //! each kind of work (the CPU use level), work split over them (`in_parts`, `at_once`), a
 //! background thread's answer (`Receiving`), and work counted while it runs
-//! (`Working`) and until the window has handled its answer (`AnswerSender`).
+//! (`Working`) and until the window has handled its answer (`AnswerSender`,
+//! `KeptAnswerSender`).
 
 use crate::viewer::view::Failure;
 use std::path::{Path, PathBuf};
@@ -42,7 +43,8 @@ thread_local! {
 
 #[cfg(test)]
 thread_local! {
-    /// In a test, the starts of `spawn_answering` and `spawn_told` that this thread made while
+    /// In a test, the starts of `spawn_answering`, `spawn_answering_to` and `spawn_told` that this
+    /// thread made while
     /// it holds them (`HeldStarts`), in order, or `None` while it holds none.
     static HELD_STARTS: std::cell::RefCell<Option<std::collections::VecDeque<HeldStart>>> =
         const { std::cell::RefCell::new(None) };
@@ -321,19 +323,47 @@ impl Drop for Working {
 /// pointer, and the window drops it after it has handled the answer. So the window never sees
 /// no work running while an answer still waits in the channel. Before, a close in that moment
 /// dropped a Copy that waited for its folder, and a test that waited for no work missed it.
+/// It is the one sender of its channel and cannot be cloned, so when its work panics the
+/// channel ends and the window's `Receiving` gives `Took::Gone`. A channel the window keeps a
+/// sender of has a `KeptAnswerSender` instead.
 pub(crate) struct AnswerSender<T> {
     tx: mpsc::Sender<(T, Working)>,
     busy: Arc<AtomicUsize>,
 }
 
-impl<T> Clone for AnswerSender<T> {
+/// A sender of answers that the window keeps and hands out clones of
+/// (`kept_answer_channel`), so its channel never ends when one piece of work panics. Work
+/// whose answer comes through it runs through `spawn_answering_to`, whose answer carries a
+/// panic (`Answered`), or through `told_work`, which tells one. Before, a panic in such work
+/// was told nowhere: a colour profile changed and a window's name were never answered (#395).
+pub(crate) struct KeptAnswerSender<T>(AnswerSender<T>);
+
+impl<T> Clone for KeptAnswerSender<T> {
     fn clone(&self) -> Self {
-        AnswerSender {
-            tx: self.tx.clone(),
-            busy: self.busy.clone(),
-        }
+        KeptAnswerSender(AnswerSender {
+            tx: self.0.tx.clone(),
+            busy: self.0.busy.clone(),
+        })
     }
 }
+
+impl<T> KeptAnswerSender<T> {
+    /// Sends `answer` with a busy pointer of its own, as `AnswerSender::send` does.
+    pub(crate) fn send(&self, answer: T) -> Result<(), mpsc::SendError<(T, Working)>> {
+        self.0.send(answer)
+    }
+}
+
+/// What a piece of work through a `KeptAnswerSender` was asked, and what it gave, or `Broke`
+/// when it panicked (`spawn_answering_to`).
+pub(crate) struct Answered<A, R> {
+    pub(crate) asked: A,
+    pub(crate) done: Result<R, Broke>,
+}
+
+/// The work panicked, and gave no answer of its own.
+#[derive(Debug, PartialEq)]
+pub(crate) struct Broke;
 
 impl<T> AnswerSender<T> {
     /// Sends `answer` with a busy pointer of its own. Returns an error only when the window no
@@ -749,7 +779,8 @@ impl Drop for TestClock {
     }
 }
 
-/// While it is held, the starts of `spawn_answering` and `spawn_told` that the test's thread
+/// While it is held, the starts of `spawn_answering`, `spawn_answering_to` and `spawn_told`
+/// that the test's thread
 /// makes wait in a queue until the test runs them (`next`, `HeldStart::run`), as work on a slow
 /// disk would. Each runs on a thread of its own, never on the test's, so a race with the window
 /// is not hidden. Starts that other threads make are not held. Dropping it runs what is left,
@@ -807,6 +838,15 @@ pub(crate) fn answer_channel<T>(
     let (tx, rx) = mpsc::channel();
     let busy = busy.clone();
     (AnswerSender { tx, busy }, rx)
+}
+
+/// Returns a channel as `answer_channel` does, whose sender the window keeps and clones for each
+/// piece of work (`KeptAnswerSender`).
+pub(crate) fn kept_answer_channel<T>(
+    busy: &Arc<AtomicUsize>,
+) -> (KeptAnswerSender<T>, mpsc::Receiver<(T, Working)>) {
+    let (sender, rx) = answer_channel(busy);
+    (KeptAnswerSender(sender), rx)
 }
 
 /// Starts `places` workers that take the jobs of `jobs` and do each with `work`, until the
@@ -1150,8 +1190,8 @@ pub(crate) fn spawn<R: Send + 'static>(
 /// so the pointer shows from the start until the window has handled the answer, with no moment
 /// between, and the window `ctx` is asked for a frame when it is sent. This is the one way work
 /// whose one answer the user waits for is started. A panic in `work` sends nothing, and the
-/// pointer goes with it: the window's `Receiving` then gives `Took::Gone`, unless the window
-/// keeps another sender of the same channel.
+/// pointer goes with it: `answers` is its channel's one sender, so the window's `Receiving`
+/// then gives `Took::Gone`.
 pub(crate) fn spawn_answering<T: Send + 'static>(
     answers: AnswerSender<T>,
     ctx: &eframe::egui::Context,
@@ -1161,6 +1201,24 @@ pub(crate) fn spawn_answering<T: Send + 'static>(
     start_or_hold(Busy::ShownBy(ShownBy::TheAnswer), move || {
         // A window that is gone has no use for the answer.
         let _ = answers.send_with_pointer(work(), pointer);
+        ctx.request_repaint();
+    });
+}
+
+/// Starts a thread that does `work` on `asked`, as `spawn_answering` does, for a channel whose
+/// sender the window keeps (`KeptAnswerSender`). That channel does not end when the work
+/// panics, so the panic is caught here and answered: the answer is `asked` with `Broke`.
+pub(crate) fn spawn_answering_to<A: Send + 'static, R: Send + 'static>(
+    answers: &KeptAnswerSender<Answered<A, R>>,
+    ctx: &eframe::egui::Context,
+    asked: A,
+    work: impl FnOnce(&A) -> R + Send + 'static,
+) {
+    let (answers, pointer, ctx) = (answers.clone(), answers.0.pointer(), ctx.clone());
+    start_or_hold(Busy::ShownBy(ShownBy::TheAnswer), move || {
+        let done = catch_panic(|| work(&asked)).ok_or(Broke);
+        // A window that is gone has no use for the answer.
+        let _ = (answers.0).send_with_pointer(Answered { asked, done }, pointer);
         ctx.request_repaint();
     });
 }
@@ -1701,6 +1759,32 @@ mod tests {
         );
         drop(pointer);
         assert_eq!(count.load(Ordering::SeqCst), 0);
+    }
+
+    /// Risk: a panic in work answered through a sender the window keeps, which ends no channel,
+    /// told nowhere: no answer, and none of the later work's answers lost either (#395).
+    #[test]
+    fn a_panic_in_work_for_a_kept_sender_is_answered() {
+        use std::sync::{Arc, atomic::AtomicUsize, atomic::Ordering};
+        let ctx = eframe::egui::Context::default();
+        let count = Arc::new(AtomicUsize::new(0));
+        let (answers, rx) = super::kept_answer_channel(&count);
+        let mut rx = super::Receiving::of(rx);
+        super::spawn_answering_to(&answers, &ctx, 1, |_| -> u8 { panic!("a broken profile") });
+        super::spawn_answering_to(&answers, &ctx, 2, |&asked| asked * 10);
+        let mut answered = Vec::new();
+        while answered.len() < 2 {
+            match rx.wait_next(std::time::Duration::from_secs(10)) {
+                super::Took::Answer((answer, _pointer)) => {
+                    answered.push((answer.asked, answer.done))
+                }
+                super::Took::Nothing | super::Took::Gone => break,
+            }
+        }
+        answered.sort_by_key(|a| a.0);
+        assert_eq!(answered, [(1, Err(super::Broke)), (2, Ok(20))]);
+        assert_eq!(count.load(Ordering::SeqCst), 0, "a pointer stayed");
+        assert!(rx.is_some(), "the channel ended with a kept sender");
     }
 
     /// Risk: a test that holds work (`HeldStarts`) seeing it run before it lets it go, or

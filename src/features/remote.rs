@@ -16,7 +16,9 @@ use crate::support::lang::tr;
 use crate::support::test_hooks;
 use crate::support::threads::lock_even_if_poisoned;
 use crate::support::threads::{self, Busy, Unwaited};
-use crate::support::threads::{AnswerSender, Receiving, Took, Working, answer_channel};
+use crate::support::threads::{
+    Answered, Broke, KeptAnswerSender, Receiving, Took, Working, kept_answer_channel,
+};
 use crate::tf;
 use crate::ui::actions::Action;
 use eframe::egui;
@@ -139,6 +141,10 @@ const OUTCOME_WAIT: std::time::Duration = std::time::Duration::from_secs(60);
 /// Why a name cannot be a window's, as `--remote name` prints it.
 const NOT_A_NAME: &str =
     "a name holds letters, digits, - and _, not only digits, and at most 64 bytes";
+
+/// Why a window was not named when its naming panicked (`NameAnswer`), as `--remote name`
+/// prints it.
+const NAMING_BROKE: &str = "Glimt met an error while it named the window";
 
 /// The keys of `--remote info`'s answer before the EXIF rows, in their order. Scripts read
 /// them, so they stay as they are, and a new one goes at the end, before the EXIF rows.
@@ -288,13 +294,10 @@ pub(crate) enum NameAskedBy {
     Start,
 }
 
-/// A window name taken or refused in the background (`App::set_window_name`).
-pub(crate) struct NameAnswer {
-    asked_by: NameAskedBy,
-    /// `Err(None)` for a name that a window cannot take (`can_be_window_name`), and
-    /// `Err(Some(why))` for one refused for another reason.
-    taken: Result<(), Option<ShownText>>,
-}
+/// A window name taken or refused in the background (`App::set_window_name`): who asked, and
+/// `Err(None)` for a name that a window cannot take (`can_be_window_name`), `Err(Some(why))`
+/// for one refused for another reason, or `Broke` when the naming panicked.
+pub(crate) type NameAnswer = Answered<NameAskedBy, Result<(), Option<ShownText>>>;
 
 /// One of `UNFINISHED_ANSWERS` while it lives.
 struct UnfinishedAnswer;
@@ -417,7 +420,7 @@ pub(crate) struct Listener {
     listens_without_name: bool,
     /// The names given to the window, taken or refused in the background, because the socket
     /// is renamed for them.
-    name_sender: AnswerSender<NameAnswer>,
+    name_sender: KeptAnswerSender<NameAnswer>,
     name_answers: Receiving<(NameAnswer, Working)>,
     /// The commands sent with `--wait` that were taken, until their outcome is answered.
     awaiting_outcome: Vec<AwaitedOutcome>,
@@ -450,10 +453,10 @@ impl Listener {
         >,
     ) -> Self {
         let (tx, rx) = mpsc::channel();
-        let (name_sender, name_answers) = answer_channel(busy);
+        let (name_sender, name_answers) = kept_answer_channel(busy);
         if let Some(start_listening) = start_listening {
             let (tx, listener_ctx) = (tx.clone(), ctx.clone());
-            threads::spawn_answering(name_sender.clone(), ctx, move || {
+            threads::spawn_answering_to(&name_sender, ctx, NameAskedBy::Start, move |_| {
                 let taken = {
                     let _one_at_a_time = lock_even_if_poisoned(&NAMING);
                     start_listening(tx, listener_ctx)
@@ -461,10 +464,7 @@ impl Listener {
                 if let Err(why) = &taken {
                     eprintln!("{why}");
                 }
-                NameAnswer {
-                    asked_by: NameAskedBy::Start,
-                    taken: taken.map_err(Some),
-                }
+                taken.map_err(Some)
             });
         }
         Listener {
@@ -848,12 +848,9 @@ impl crate::App {
         let name = Some(name.to_owned()).filter(|n| !n.is_empty());
         let (commands, naming_ctx) = (self.remote.tx.clone(), ctx.clone());
         let listens_without_name = self.remote.listens_without_name;
-        threads::spawn_answering(self.remote.name_sender.clone(), ctx, move || {
-            let taken = {
-                let _one_at_a_time = lock_even_if_poisoned(&NAMING);
-                name_this_window(name.as_deref(), listens_without_name, commands, &naming_ctx)
-            };
-            NameAnswer { asked_by, taken }
+        threads::spawn_answering_to(&self.remote.name_sender, ctx, asked_by, move |_| {
+            let _one_at_a_time = lock_even_if_poisoned(&NAMING);
+            name_this_window(name.as_deref(), listens_without_name, commands, &naming_ctx)
         });
     }
 
@@ -861,10 +858,13 @@ impl crate::App {
     /// whoever asked is answered.
     pub(crate) fn receive_window_name(&mut self, ctx: &egui::Context) {
         while let Took::Answer((answer, _pointer)) = self.remote.name_answers.next() {
-            if answer.taken.is_ok() {
+            // A naming that panicked is refused as one the system refused.
+            let taken = (answer.done)
+                .unwrap_or_else(|Broke| Err(Some(ShownText::untranslated(NAMING_BROKE))));
+            if taken.is_ok() {
                 self.update_window_title(ctx);
             }
-            match (answer.asked_by, answer.taken) {
+            match (answer.asked, taken) {
                 (NameAskedBy::Remote(Some(reply)), Ok(())) => drop(reply.send(Vec::new())),
                 (NameAskedBy::Remote(Some(reply)), Err(why)) => {
                     let why = why.unwrap_or(ShownText::untranslated(NOT_A_NAME));
@@ -2690,14 +2690,54 @@ mod tests {
                 listener.name_answers.next(),
                 crate::support::threads::Took::Answer((
                     super::NameAnswer {
-                        asked_by: super::NameAskedBy::Start,
-                        taken: Ok(())
+                        asked: super::NameAskedBy::Start,
+                        done: Ok(Ok(()))
                     },
                     _
                 ))
             )
         });
         assert!(answered);
+    }
+
+    /// Risk: a naming that panics told nowhere: the start's never answered, and the client of
+    /// `--remote name` given the end of its stream rather than a refusal (#395).
+    #[test]
+    fn a_naming_that_panics_is_refused() {
+        let busy = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let ctx = eframe::egui::Context::default();
+        let mut listener = super::Listener::start(
+            &ctx,
+            &busy,
+            false,
+            Some(|_, _| -> Result<(), crate::support::format::ShownText> {
+                panic!("a broken socket")
+            }),
+        );
+        let answer = listener
+            .name_answers
+            .wait(std::time::Duration::from_secs(20));
+        let crate::support::threads::Took::Answer((answer, pointer)) = answer else {
+            panic!("the start's naming was not answered");
+        };
+        assert!(matches!(answer.asked, super::NameAskedBy::Start));
+        assert_eq!(answer.done.err(), Some(super::Broke));
+        drop(pointer);
+        assert_eq!(busy.load(std::sync::atomic::Ordering::Acquire), 0);
+        let dir =
+            std::env::temp_dir().join(format!("glimt-test-name-broke-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (mut app, ctx) = app_on(&dir);
+        let (reply, answer) = std::sync::mpsc::channel();
+        let broke = super::NameAnswer {
+            asked: super::NameAskedBy::Remote(Some(reply)),
+            done: Err(super::Broke),
+        };
+        assert!(app.remote.name_sender.send(broke).is_ok());
+        app.receive_remote(&ctx);
+        let refused = super::not_done_answer(super::NAMING_BROKE);
+        assert_eq!(answer.try_recv().unwrap(), refused);
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// A window's socket is linked to its new name, so it answers there, but never over the
@@ -3403,11 +3443,11 @@ mod tests {
         assert_eq!(app.list.files(), [std::ffi::OsString::from("b.png")]);
         let (reply, answer) = std::sync::mpsc::channel();
         let asked_by = super::NameAskedBy::Remote(Some(reply));
-        let taken = Ok(());
-        let sent = app
-            .remote
-            .name_sender
-            .send(super::NameAnswer { asked_by, taken });
+        let done = Ok(Ok(()));
+        let sent = (app.remote.name_sender).send(super::NameAnswer {
+            asked: asked_by,
+            done,
+        });
         assert!(sent.is_ok());
         app.receive_remote(&ctx);
         assert_eq!(answer.try_recv().unwrap(), Vec::<u8>::new());

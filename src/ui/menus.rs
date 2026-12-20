@@ -4,13 +4,13 @@
 use crate::files::config::xdg_dir;
 use crate::files::external::{apps_for, command, open_own_folder, open_url};
 use crate::files::file_ops::OperationReport;
-use crate::images::colour::{FILTERS, ProfileAsked, ProfileSet, set_colour, set_intent};
+use crate::images::colour::{FILTERS, ProfileAsked, set_colour, set_intent};
 use crate::model::selection::Targets;
 use crate::support::format::{ShownText, count, escaped_name};
 use crate::support::lang::tr;
 use crate::support::test_hooks::noted;
 use crate::support::threads::lock_even_if_poisoned;
-use crate::support::threads::{self, Busy, Unwaited};
+use crate::support::threads::{self, Broke, Busy, Unwaited};
 use crate::support::threads::{Receiving, Took};
 use crate::ui::actions::{Action, shortcut_text};
 use crate::{features::tools, files::config, files::external, tf, ui::theme};
@@ -514,23 +514,20 @@ impl crate::App {
     /// that is not an RGB profile is told, and the profile before it stays.
     pub(crate) fn receive_profile_changes(&mut self, ctx: &egui::Context) {
         while let Some((set, _pointer)) = self.decoding.profile_changes().next() {
-            match set {
-                ProfileSet::Screen { answer: Err(e), .. }
-                | ProfileSet::Input { answer: Err(e), .. } => {
-                    self.notice.give_error(e);
-                }
-                ProfileSet::Screen {
-                    path, chosen: true, ..
-                } => {
+            match (set.asked, set.done) {
+                // The profile before it stays, as when its file could not be read.
+                (_, Err(Broke)) => self.notice.give_error(tr(
+                    "Could not change the colour profile, because Glimt met an error",
+                )),
+                (_, Ok(Err(e))) => self.notice.give_error(e),
+                (ProfileAsked::Screen { path, chosen: true }, Ok(Ok(_))) => {
                     self.config.screen_profile = path;
                     self.config.save();
                     self.choose_screen_profile(ctx);
                 }
-                ProfileSet::Screen {
-                    answer: Ok(true), ..
-                } => self.redecode(),
-                ProfileSet::Screen { .. } => {}
-                ProfileSet::Input { name, .. } => {
+                (ProfileAsked::Screen { .. }, Ok(Ok(true))) => self.redecode(),
+                (ProfileAsked::Screen { .. }, Ok(Ok(false))) => {}
+                (ProfileAsked::Input { name }, Ok(Ok(_))) => {
                     self.config.input_profile = name;
                     self.config.save();
                     self.redecode();

@@ -4387,3 +4387,8 @@ msgstr "Kohdetta {old} ei voitu nimetä uudelleen nimelle {new} ({e}), ja se on 
 #, fuzzy
 msgid "Not shown at full resolution: {cause}"
 msgstr "Ei näytetä täydellä tarkkuudella: {cause}"
+
+#: src/ui/menus.rs
+#, fuzzy
+msgid "Could not change the colour profile, because Glimt met an error"
+msgstr "Väriprofiilia ei voitu vaihtaa, koska Glimt kohtasi virheen"

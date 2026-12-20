@@ -4387,3 +4387,8 @@ msgstr "{old} kunne ikke omdøbes til {new} ({e}) og ligger under det skjulte na
 #, fuzzy
 msgid "Not shown at full resolution: {cause}"
 msgstr "Ikke vist i fuld opløsning: {cause}"
+
+#: src/ui/menus.rs
+#, fuzzy
+msgid "Could not change the colour profile, because Glimt met an error"
+msgstr "Farveprofilen kunne ikke skiftes, fordi Glimt fik en fejl"
