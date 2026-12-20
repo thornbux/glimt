@@ -9,17 +9,21 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 - An error inside Glimt (a panic) while it changed the colour profile, named the window or ran
   a tool is now told. A colour profile shows "Could not change the colour profile, because
-  Glimt met an error", and the profile before it stays. `--remote name` answers that the name
-  was not taken, and Window → Set Window Name… tells it in a notice. A tool shows "{name}: Glimt
-  met an error while it ran the tool". The window's start prints it, as it prints a failed
-  listen. Before, none of these was answered or told.
+  Glimt met an error", and the profile before it stays. `--remote name` answers "not done:
+  Glimt met an error while it named the window", and Window → Set Window Name… tells the same
+  in a notice. A tool shows "{name}: Glimt met an error while it ran the tool". Before, none of
+  these was answered or told.
 - A job log or a plan of Rename Many in Glimt's state folder that cannot be opened or read, as
   after an I/O error or a permission refused, is now told by its name, once at each start, and
-  kept for a later start. When the start's question about a Rename Many cut short is answered,
-  such a plan is told again, nothing is renamed, and it is asked about again. A turn or a copy
-  saved over a photo that such a plan renames tells it as not saved. Before, each of these took
-  the error for another window's work and said nothing. A plan or log that another window holds,
-  or has put right and removed, is passed over without a word, as before.
+  kept for a later start; such a plan is not asked about at that start. A plan that could be
+  opened when the start asked about it, but not when the question is answered, is told by its
+  name, nothing is renamed, and it is asked about again. A turn or a copy saved over a photo
+  tells as not saved a plan that it cannot read, and one that renames the photo but cannot be
+  opened. Finish the renaming, Put the old names back and Leave the names as they are tell a
+  plan whose marks at the new names cannot be read, and those marks then follow as for a plan
+  of Glimt 0.98. Before, each of these took the error for another window's work and said nothing. A plan or
+  log that another window holds, or has put right and removed, is passed over without a word,
+  as before.
 
 ## [0.125.0] - 2026-12-20
 
