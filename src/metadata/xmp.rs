@@ -7,7 +7,7 @@
 
 use crate::files::config::fits_on_a_line;
 use crate::files::file_io::{
-    Checked, IfMissing, ListedFile, StandsAlone, Stepped, Transfer, copy_never_over,
+    Checked, IfMissing, ListedFile, StandsAlone, StepOutcome, Stepped, Transfer, copy_never_over,
     move_never_over,
 };
 use crate::files::transfer_plan::{self, AfterSidecarStep, SidecarStep, StepFailed};
@@ -1498,7 +1498,7 @@ pub fn follow(
         // told as the sidecar's, judged as its step's own error.
         let is_link = crate::files::file_io::is_link(side.path()).map_err(|e| {
             let looked = Stepped::<std::convert::Infallible>::of_a_look_before(e, side.path(), to);
-            let Err((e, how)) = looked.into_result();
+            let (e, how) = looked.into_failure();
             (e.into(), how)
         })?;
         let step = transfer_plan::sidecar_step(is_link, transfer);
@@ -1509,29 +1509,31 @@ pub fn follow(
         // A copy leaves its sidecar, so it renames nothing that a later step counts on.
         let put = match step {
             SidecarStep::LinkStays => return Ok(None),
-            SidecarStep::LinkMoved => crate::files::file_io::rename_never_over(sidecar(), to),
-            SidecarStep::Put(Transfer::Move) => move_never_over(sidecar(), to),
-            SidecarStep::Put(Transfer::Copy) => match copy_never_over(side.path(), to) {
-                Stepped::Done(_) => return Ok(Some((transfer, None))),
-                Stepped::NotDone(e) => Stepped::NotDone(e),
-                Stepped::MaybeDone(e) => Stepped::MaybeDone(e),
+            SidecarStep::LinkMoved => {
+                crate::files::file_io::rename_never_over(sidecar(), to).outcome()
+            }
+            SidecarStep::Put(Transfer::Move) => move_never_over(sidecar(), to).outcome(),
+            SidecarStep::Put(Transfer::Copy) => match copy_never_over(side.path(), to).outcome() {
+                StepOutcome::Done(_) => return Ok(Some((transfer, None))),
+                StepOutcome::NotDone(e) => StepOutcome::NotDone(e),
+                StepOutcome::MaybeDone(e) => StepOutcome::MaybeDone(e),
             },
         };
         let (error, failed) = match put {
-            Stepped::Done(renamed) => {
+            StepOutcome::Done(renamed) => {
                 renamed.stands_alone(StandsAlone::SyncedByItsCaller);
                 return Ok(Some((transfer, None)));
             }
-            Stepped::NotDone(error) => (error, StepFailed::SurelyNot),
-            Stepped::MaybeDone(error) => (error, StepFailed::MayHaveBeenDone),
+            StepOutcome::NotDone(error) => (error, StepFailed::SurelyNot),
+            StepOutcome::MaybeDone(error) => (error, StepFailed::MayHaveBeenDone),
         };
         match transfer_plan::after_sidecar_step_failed(step, transfer, failed) {
             AfterSidecarStep::CouldNotFollow => Err((error.into(), failed)),
             AfterSidecarStep::LinkLeftBehind => Ok(Some((Transfer::Move, Some(error.into())))),
-            AfterSidecarStep::CopiedInstead => match copy_never_over(side.path(), to) {
-                Stepped::Done(_) => Ok(Some((Transfer::Copy, Some(error.into())))),
-                Stepped::NotDone(e) => Err((e.into(), StepFailed::SurelyNot)),
-                Stepped::MaybeDone(e) => Err((e.into(), StepFailed::MayHaveBeenDone)),
+            AfterSidecarStep::CopiedInstead => match copy_never_over(side.path(), to).outcome() {
+                StepOutcome::Done(_) => Ok(Some((Transfer::Copy, Some(error.into())))),
+                StepOutcome::NotDone(e) => Err((e.into(), StepFailed::SurelyNot)),
+                StepOutcome::MaybeDone(e) => Err((e.into(), StepFailed::MayHaveBeenDone)),
             },
         }
     };

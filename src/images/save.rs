@@ -2,7 +2,7 @@
 //! XMP is kept, all in the same format. (A lossy WebP gets them back in RIFF chunks.)
 
 use crate::files::file_io::{
-    Checked, FileFingerprint, RenameFailed, StandsAlone, Stepped, rename_never_over,
+    Checked, FileFingerprint, RenameFailed, StandsAlone, StepOutcome, Stepped, rename_never_over,
 };
 use crate::images::decode::{ImageBytes, Source, load_icc, start_decode_job};
 use crate::metadata::exif;
@@ -936,28 +936,24 @@ pub(crate) fn save_copy_with_sidecar(
                     let found = crate::metadata::xmp::sidecar_found(still_the_file);
                     let set_aside =
                         crate::files::file_io::put_aside(Checked::sidecar_found(&found), &aside);
-                    let set_aside = match set_aside {
-                        Stepped::Done((renamed, made)) => {
-                            renamed.stands_alone(StandsAlone::SyncedByWriteBeside);
-                            Stepped::Done(made)
-                        }
-                        Stepped::NotDone(e) => Stepped::NotDone(e),
-                        Stepped::MaybeDone(e) => Stepped::MaybeDone(e),
-                    };
+                    let set_aside = set_aside.map(|(renamed, made)| {
+                        renamed.stands_alone(StandsAlone::SyncedByWriteBeside);
+                        made
+                    });
                     let made = is_set_aside(set_aside, &side, &aside, needs_no_sidecar_there)?;
                     set_aside_at = made.clone();
                     let (aside, side) = (&aside, &side);
                     // The sidecar is put back, never over one another program wrote meanwhile.
                     Ok(move |failed| match (made, failed) {
                         (Some(made), RenameFailed::NotDone) => {
-                            match rename_never_over(Checked::put_aside(&made), side) {
-                                Stepped::Done(renamed) => {
+                            match rename_never_over(Checked::put_aside(&made), side).outcome() {
+                                StepOutcome::Done(renamed) => {
                                     renamed.stands_alone(StandsAlone::TakenBack);
                                     Ok(())
                                 }
                                 // A way back that may have been done is told as one not done,
                                 // with the hidden name, where the user looks first.
-                                Stepped::NotDone(e) | Stepped::MaybeDone(e) => {
+                                StepOutcome::NotDone(e) | StepOutcome::MaybeDone(e) => {
                                     let e = crate::untranslated!(
                                         "{name}: {e}",
                                         name = escaped_name(aside),
@@ -1026,12 +1022,12 @@ fn write_new_copy(
             crate::metadata::xmp::check_no_sidecar(new, has_source, sidecar_lock)?;
             // Glimt's own: the copy under its temporary name, given its name never over a file.
             // One that may have taken it is told as a failed save, as `write_beside` tells it.
-            match rename_never_over(tmp, new) {
-                Stepped::Done(renamed) => {
+            match rename_never_over(tmp, new).outcome() {
+                StepOutcome::Done(renamed) => {
                     renamed.stands_alone(StandsAlone::SyncedByWriteBeside);
                     Ok(())
                 }
-                Stepped::NotDone(e) | Stepped::MaybeDone(e) => Err(std::io::Error::from(e)),
+                StepOutcome::NotDone(e) | StepOutcome::MaybeDone(e) => Err(std::io::Error::from(e)),
             }
         },
     );
@@ -1151,16 +1147,18 @@ fn is_set_aside(
     aside: &Path,
     needs_no_sidecar_there: impl Fn(&crate::files::file_io::StepError) -> bool,
 ) -> std::io::Result<Option<crate::files::file_io::PutAside>> {
-    match set_aside {
-        Stepped::Done(made) => Ok(Some(made)),
-        Stepped::NotDone(e) | Stepped::MaybeDone(e) if needs_no_sidecar_there(&e) => Ok(None),
+    match set_aside.outcome() {
+        StepOutcome::Done(made) => Ok(Some(made)),
+        StepOutcome::NotDone(e) | StepOutcome::MaybeDone(e) if needs_no_sidecar_there(&e) => {
+            Ok(None)
+        }
         // A share may have set the sidecar aside and lost its answer, which
         // `rename_never_over` could not tell from the names. Nothing is put back on a guess, so
         // the user is told both of its names.
-        Stepped::MaybeDone(e) => Err(may_be_set_aside(e, side, aside)),
+        StepOutcome::MaybeDone(e) => Err(may_be_set_aside(e, side, aside)),
         // The rename surely did nothing, and nothing is at the sidecar's name.
-        Stepped::NotDone(e) if e.found_nothing() => Ok(None),
-        Stepped::NotDone(e) => Err(std::io::Error::other(format!(
+        StepOutcome::NotDone(e) if e.found_nothing() => Ok(None),
+        StepOutcome::NotDone(e) => Err(std::io::Error::other(format!(
             "{}: {e}",
             escaped_name(side)
         ))),
@@ -4819,14 +4817,11 @@ mod tests {
         let none = |_: &crate::files::file_io::StepError| false;
         let share = crate::support::test_support::SimulatedShare::over(&dir);
         share.mounts_nfs_at(&dir);
-        let not_there = match crate::files::file_io::put_aside(
+        let not_there = crate::files::file_io::put_aside(
             crate::files::file_io::Checked::in_a_test(&side),
             &aside,
-        ) {
-            super::Stepped::Done(_) => panic!("there is no sidecar to put aside"),
-            super::Stepped::NotDone(e) => super::Stepped::NotDone(e),
-            super::Stepped::MaybeDone(e) => super::Stepped::MaybeDone(e),
-        };
+        )
+        .map(|_| panic!("there is no sidecar to put aside"));
         let told = super::is_set_aside(enoent(), &side, &aside, none);
         let no_sidecar = super::is_set_aside(not_there, &side, &aside, none);
         drop(share);

@@ -15,8 +15,8 @@
 //! photo's old name (docs/adr/0011).
 
 use crate::files::file_io::{
-    Checked, FileFingerprint, Spelt, StandsAlone, Stepped, is_surely_dir, is_surely_gone,
-    is_surely_there,
+    Checked, FileFingerprint, Spelt, StandsAlone, StepOutcome, Stepped, is_surely_dir,
+    is_surely_gone, is_surely_there,
 };
 use crate::files::file_io::{remove_job_log, same_file_by_opening};
 use crate::files::job_decisions;
@@ -439,7 +439,7 @@ impl Journal {
             }
         };
         let stepped = rename_step(checked, to);
-        if let Stepped::Done(_) = &stepped {
+        if let StepOutcome::Done(_) = stepped.outcome_ref() {
             self.stepped = self.stepped.max(k + 1);
         }
         stepped
@@ -1062,13 +1062,15 @@ fn folder_job_done(records: &[Record]) -> AtStart<()> {
 fn finished_through(hidden: &Path, from: &Path, to: &Path) -> AtStart<()> {
     use crate::files::file_io::rename_never_over;
     let noted = || Checked::noted_aside(NotedAside(hidden));
-    let (renamed, at) = match rename_never_over(noted(), to) {
-        Stepped::Done(renamed) => (renamed, to),
-        Stepped::NotDone(e) if e.is_name_taken() => match rename_never_over(noted(), from) {
-            Stepped::Done(back) => (back, from),
-            Stepped::NotDone(_) | Stepped::MaybeDone(_) => return Err(CannotTell),
-        },
-        Stepped::NotDone(_) | Stepped::MaybeDone(_) => return Err(CannotTell),
+    let (renamed, at) = match rename_never_over(noted(), to).outcome() {
+        StepOutcome::Done(renamed) => (renamed, to),
+        StepOutcome::NotDone(e) if e.is_name_taken() => {
+            match rename_never_over(noted(), from).outcome() {
+                StepOutcome::Done(back) => (back, from),
+                StepOutcome::NotDone(_) | StepOutcome::MaybeDone(_) => return Err(CannotTell),
+            }
+        }
+        StepOutcome::NotDone(_) | StepOutcome::MaybeDone(_) => return Err(CannotTell),
     };
     // The log goes once the name is on disk.
     renamed.sync_folder_of(at).map_err(|_| CannotTell)
@@ -1379,10 +1381,7 @@ fn sidecars_back_from_hiding(
         } else if gone.contains(photo) {
             // The sidecar put aside of a photo deleted, as the log notes it. One that may still
             // be there is told, and stays under its hidden name, which no file takes.
-            let aside = Checked::noted_aside(NotedAside(hidden));
-            (crate::files::file_io::remove_checked(aside).into_result())
-                .map(drop)
-                .map_err(|(e, _)| e)
+            remove_noted_aside(hidden)
         } else if not_as_left.contains(photo) {
             save_failed(crate::tf!(
                 "{photo} is not there as the delete left it, so its sidecar {sidecar} stays under the hidden name {hidden}",
@@ -1401,6 +1400,17 @@ fn sidecars_back_from_hiding(
     (still_hidden, unseen)
 }
 
+/// Removes the sidecar that a delete for good put aside under the name `hidden`, as the log
+/// notes it, of a photo that went. A remove that may have been done is given as one that was not,
+/// so that its caller tells it by the sidecar's own name, and the log goes all the same.
+fn remove_noted_aside(hidden: &Path) -> Result<(), crate::files::file_io::StepError> {
+    let aside = Checked::noted_aside(NotedAside(hidden));
+    match crate::files::file_io::remove_checked(aside).outcome() {
+        StepOutcome::Done(_) => Ok(()),
+        StepOutcome::NotDone(e) | StepOutcome::MaybeDone(e) => Err(e),
+    }
+}
+
 /// Gives the sidecar `side` of `photo`, a photo that stayed, back its own name from the name
 /// `hidden` that a delete for good put it aside under, never over a file. It is on disk before
 /// the log goes, as a power cut would otherwise leave it hidden. A sidecar under both names,
@@ -1408,30 +1418,30 @@ fn sidecars_back_from_hiding(
 /// One whose own name another file has taken since, such as a sidecar written for the photo
 /// after the delete, stays hidden, and both names are told. Returns whether the sidecar may
 /// still be hidden after an error that a later start may not meet, such as a share that did not
-/// answer (`Stepped::MaybeDone`), so that the log stays for it. A lasting refusal, such as a
+/// answer (`StepOutcome::MaybeDone`), so that the log stays for it. A lasting refusal, such as a
 /// disk mounted read-only, is told once with the hidden name, as every later start would only
 /// tell it again until the user gives the sidecar back by hand. Each failure is told.
 fn give_back_from_hiding(photo: &Path, side: &Path, hidden: &Path) -> bool {
     use crate::files::file_io::{rename_never_over, save_failed};
     let noted = || Checked::noted_aside(NotedAside(hidden));
     // The sidecar that the log notes put aside under a hidden name, given back.
-    let given_back = match rename_never_over(noted(), side) {
-        Stepped::Done(renamed) => renamed.sync_folder_of(side),
+    let given_back = match rename_never_over(noted(), side).outcome() {
+        StepOutcome::Done(renamed) => renamed.sync_folder_of(side),
         // A second name of the sidecar, which `rename_step` takes away as Rename Many's does.
-        Stepped::NotDone(e)
+        StepOutcome::NotDone(e)
             if e.is_name_taken() && same_file_by_opening(hidden, side).is_some() =>
         {
-            match rename_step(noted(), side) {
-                Stepped::Done(renamed) => {
+            match rename_step(noted(), side).outcome() {
+                StepOutcome::Done(renamed) => {
                     renamed.stands_alone(StandsAlone::SecondNameRemoved);
                     Ok(())
                 }
                 // A second name that may still be there is told, and the sidecar is under its
                 // own name all the same.
-                Stepped::NotDone(e) | Stepped::MaybeDone(e) => Err(std::io::Error::from(e)),
+                StepOutcome::NotDone(e) | StepOutcome::MaybeDone(e) => Err(std::io::Error::from(e)),
             }
         }
-        Stepped::NotDone(e) if e.is_name_taken() => {
+        StepOutcome::NotDone(e) if e.is_name_taken() => {
             save_failed(crate::tf!(
                 "The name {sidecar} is taken by another file now, so the sidecar put aside stays under the hidden name {hidden}",
                 sidecar = escaped_name(side),
@@ -1439,12 +1449,12 @@ fn give_back_from_hiding(photo: &Path, side: &Path, hidden: &Path) -> bool {
             ));
             return false;
         }
-        Stepped::NotDone(e) => {
+        StepOutcome::NotDone(e) => {
             let e = may_be_hidden(e, photo, hidden);
             save_failed(crate::tf!("{name}: {e}", name = escaped_name(side), e));
             return false;
         }
-        Stepped::MaybeDone(e) => {
+        StepOutcome::MaybeDone(e) => {
             let e = may_be_hidden(e, photo, hidden);
             save_failed(crate::tf!("{name}: {e}", name = escaped_name(side), e));
             return true;
@@ -2117,12 +2127,12 @@ pub fn finish_step(
     // A step that failed again, also one that may have been done, is judged by sure looks at
     // both names (`StepError::where_the_file_is`), because a share may lose the file in a
     // failed rename.
-    match rename_step(checked, b) {
-        Stepped::Done(renamed) => {
+    match rename_step(checked, b).outcome() {
+        StepOutcome::Done(renamed) => {
             pending.add(renamed);
             crate::files::file_io::StepLeft::AtNewName
         }
-        Stepped::NotDone(e) | Stepped::MaybeDone(e) => e.where_the_file_is(),
+        StepOutcome::NotDone(e) | StepOutcome::MaybeDone(e) => e.where_the_file_is(),
     }
 }
 
@@ -2198,12 +2208,12 @@ fn repair_step(a: &Path, b: &Path) -> Option<bool> {
         Err(_) => Some(false),
         // A step that failed, also one that may have been done, counts as not done, which keeps
         // the plan for the next start, so its error is not needed.
-        Ok(_) => match rename_step(Checked::step_of_a_plan(PlanStep(a)), b) {
-            Stepped::Done(renamed) => {
+        Ok(_) => match rename_step(Checked::step_of_a_plan(PlanStep(a)), b).outcome() {
+            StepOutcome::Done(renamed) => {
                 renamed.stands_alone(StandsAlone::SyncedByItsCaller);
                 Some(true)
             }
-            Stepped::NotDone(_) | Stepped::MaybeDone(_) => Some(false),
+            StepOutcome::NotDone(_) | StepOutcome::MaybeDone(_) => Some(false),
         },
     }
 }
@@ -2298,12 +2308,12 @@ pub fn unplanned_sidecar_follows(
     let Some((side, to)) = sides.into_iter().find(|(side, _)| side.path() == own) else {
         return Ok(());
     };
-    match rename_step(Checked::sidecar_found(&side), &to) {
-        Stepped::Done(renamed) => {
+    match rename_step(Checked::sidecar_found(&side), &to).outcome() {
+        StepOutcome::Done(renamed) => {
             renamed.stands_alone(StandsAlone::SyncedByItsCaller);
             Ok(())
         }
-        Stepped::NotDone(e) | Stepped::MaybeDone(e) => match e.where_the_file_is() {
+        StepOutcome::NotDone(e) | StepOutcome::MaybeDone(e) => match e.where_the_file_is() {
             crate::files::file_io::StepLeft::AtNewName => Ok(()),
             crate::files::file_io::StepLeft::AtOldName
             | crate::files::file_io::StepLeft::CannotTell => Err((side.into_path(), e)),

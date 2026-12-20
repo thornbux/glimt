@@ -2,7 +2,9 @@
 //! sidecars, each photo under its sidecar locks, the plan on disk while they run, and the steps
 //! done put back after a failure or a Stop, each step through file_io and the plan (`journal`).
 
-use crate::files::file_io::{Checked, ListedFile, PickedFingerprints, Spelt, StandsAlone, Stepped};
+use crate::files::file_io::{
+    Checked, ListedFile, PickedFingerprints, Spelt, StandsAlone, StepOutcome,
+};
 use crate::files::file_ops::{
     Job, Moved, NamesAfterAFailure, RenameFailed, RenameOutcome, ReportedUndo, Undo, UndoOnTheWay,
     UndoTaken, name_in_the_way_told, with_fingerprint,
@@ -193,13 +195,15 @@ fn do_a_step(
     k: usize,
     proof: StepProof<'_>,
 ) -> Result<(), (StepEnded, std::io::Error)> {
-    match journal.rename_step(k, proof) {
-        Stepped::Done(renamed) => {
+    match journal.rename_step(k, proof).outcome() {
+        StepOutcome::Done(renamed) => {
             renamed.stands_alone(StandsAlone::SyncedByItsCaller);
             (journal.count_rename_done()).map_err(|e| (StepEnded::NotCounted, e))
         }
-        Stepped::NotDone(e) => Err((StepEnded::Failed(StepFailed::SurelyNot), e.into())),
-        Stepped::MaybeDone(e) => Err((StepEnded::Failed(StepFailed::MayHaveBeenDone), e.into())),
+        StepOutcome::NotDone(e) => Err((StepEnded::Failed(StepFailed::SurelyNot), e.into())),
+        StepOutcome::MaybeDone(e) => {
+            Err((StepEnded::Failed(StepFailed::MayHaveBeenDone), e.into()))
+        }
     }
 }
 
