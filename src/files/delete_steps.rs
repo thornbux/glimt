@@ -473,8 +473,9 @@ fn give_back_put_aside(
             }
             Stepped::NotDone(e) | Stepped::MaybeDone(e) => e,
         };
-        // A photo deleted all the same is not kept, so the next start, which finds it gone,
-        // deletes its hidden sidecar and forgets its marks.
+        // A photo deleted all the same is not written down as kept, so that the next start,
+        // which finds it gone without its `done`, gives the sidecar back beside its name, as a
+        // kept photo moved away keeps it hidden.
         let keep = kept_after_a_failed_give_back(removed);
         keep_the_log(log.as_deref_mut(), keep, p);
         failed(&side, journal::may_be_hidden(e, p, made.hidden()));

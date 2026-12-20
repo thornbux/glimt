@@ -153,7 +153,8 @@ impl VolumesNow {
 /// or the build fails.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum ReadAtStart {
-    /// A delete for good: the marks of the files that went are forgotten.
+    /// A delete for good, or a Save As over a file: the sidecars it put aside under hidden names
+    /// are given back or deleted (`put_right_a_delete`).
     Delete,
     /// A Rename Folder to another case of its name: a folder left at its hidden name is renamed
     /// on to its new name (`folder_job_done`).
@@ -165,8 +166,8 @@ pub(crate) enum ReadAtStart {
 
 /// What a start left of a job log that a kill cut short, with the names that stay held back for
 /// the rest of the session (`jobs_cut_short_holding_their_names`). The names are those that the
-/// log still holds for a later start: every name of a log that stays as it was found, and of a
-/// delete's log only the names the start could not tell about (`put_right_a_delete`).
+/// log still holds for a later start: every name of a plan of Rename Many that stays as it was
+/// found. A delete's and a Rename Folder's log hold none.
 #[derive(Debug, PartialEq)]
 enum LogAfterTheStart {
     /// The start is done with the log: it decided it, or the log is a plan of Rename Many, which
@@ -943,7 +944,7 @@ impl DeleteLog {
     /// The next start gives it back when the photo is still there as the log knew it. The photo
     /// is written down as kept, synced, so that a later start does not take it for one that the
     /// delete deleted when the user has moved it away since, and does not delete its hidden
-    /// sidecar. A write that fails is kept, as in `note`.
+    /// sidecar. A write that fails is kept, as in `note_aside`.
     pub fn keep_for_a_later_start(&mut self, photo: &Path) {
         self.keep_log_for_a_later_start();
         if let Some(&number) = self.steps.get(photo) {
@@ -953,7 +954,7 @@ impl DeleteLog {
 
     /// Writes down `photo`, which the log names, as kept, synced, without keeping the log after
     /// the job: its sidecars stay under their hidden names, and a start after a kill tells them
-    /// rather than delete them. A write that fails is kept, as in `note`.
+    /// rather than delete them. A write that fails is kept, as in `note_aside`.
     pub fn note_kept(&mut self, photo: &Path) {
         if let Some(&number) = self.steps.get(photo) {
             self.write_records(&[Record::Kept(number)], true);

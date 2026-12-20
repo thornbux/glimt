@@ -267,7 +267,7 @@ pub(crate) struct DeleteRecords {
 /// How a start sorts the files of a delete's log (`sort_deleted`).
 #[derive(Debug, Default, PartialEq)]
 pub(crate) struct DeleteSorted {
-    /// The files that went: their marks are forgotten.
+    /// The files that went with their `done`: their sidecars put aside are deleted.
     pub(crate) gone: Vec<PathBuf>,
     /// The files still there as the log knew them, and those gone whose step has no `done`:
     /// they take back their sidecars, beside the photo's name.

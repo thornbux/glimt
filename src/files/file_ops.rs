@@ -6903,10 +6903,8 @@ mod tests {
 
     /// A delete for good of photos with their sidecars, killed, and cut off by a power cut, at
     /// each moment of its job and after its end, and the next starts.
-    /// Risk: a power cut keeps the delete of a file and loses the line of the delete's log about
-    /// it, so that its marks and stars stay at its name, where the next file of that name shows
-    /// them; or a kill leaves a photo that stays without its sidecar, or a sidecar without its
-    /// photo.
+    /// Risk: a kill or a power cut leaves a sidecar under its hidden name, or loses the sidecar of
+    /// a photo that stays.
     #[test]
     fn a_delete_for_good_killed_at_any_moment_is_put_right_at_the_next_start() {
         use crate::support::test_support::{CaseJob, EVERY_STOP, KilledJob};
@@ -7437,8 +7435,8 @@ mod tests {
     /// of files that the next start reads with it, were not synced, so a power cut there could
     /// leave the sidecar hidden for good with no note of it on disk. They are now on disk, with
     /// their folders, by the time the sidecar is put aside. The test reads what was synced at
-    /// the rename itself, as its kill comes only after it. The delete of a photo without a
-    /// sidecar costs no sync of the log after the one of its step.
+    /// the rename itself, as its kill comes only after it. A photo without a sidecar makes no
+    /// log and costs no sync.
     #[test]
     fn a_delete_for_good_has_its_note_of_a_sidecar_on_disk_before_it_puts_it_aside() {
         use super::journal::{LOG_FILES_SYNCED, SYNCED_AT_PUT_ASIDE};
@@ -7492,7 +7490,6 @@ mod tests {
             .find(|(put_aside, _)| *put_aside == side)
             .map(|(_, synced)| synced.clone())
             .unwrap_or_default();
-        // The log's folder was synced with its header, when the log was made.
         assert!(synced.contains(&log_path), "the log not synced: {synced:?}");
         drop(log);
         std::fs::remove_dir_all(&dir).unwrap();

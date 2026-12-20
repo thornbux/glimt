@@ -262,8 +262,8 @@ pub(crate) fn kept_after_a_failed_put_aside(failed: StepFailed) -> KeepLog {
 
 /// Returns what a delete for good keeps of its log after a sidecar put aside could not get its
 /// name back, by what its photo's delete answered (`removed`). A photo deleted all the same is
-/// not kept, so that the next start, which finds it gone, deletes its hidden sidecar and forgets
-/// its marks.
+/// not written down as kept, so that the next start, which finds it gone without its `done`,
+/// gives the sidecar back beside its name, as a kept photo moved away keeps it hidden.
 pub(crate) fn kept_after_a_failed_give_back(removed: Removed) -> KeepLog {
     match removed {
         Removed::Answered | Removed::AfterAnError => KeepLog::WithoutThePhoto,

@@ -2243,16 +2243,16 @@ pub(crate) fn marks_followed(
     after
 }
 
-/// Checks what must hold of the folder of `case` once the next start after a kill of its job
-/// has put it right, with the marks and stars `marks` that the window then has. `when` says
-/// which run it is. Each file of the case is still there, but one that a delete took, whose
-/// marks went with it (`is_taken_by_a_delete`), or one in the tests' own trash after a job that
-/// moves files into it or out of it. A Copy leaves each where it was made,
-/// and puts only whole copies in its folder. Any other job leaves each under one name, or under
-/// two that are one file, or two whole copies after a move to another disk cut short between
-/// its copy and its unlink. Each file's marks are at one of its names, and no name holds a file
-/// with the marks of another. Unless the start left the `names` of a Rename Many as they are, no
-/// file is left under a hidden name of Rename Many, and each sidecar is beside one name of a
+/// Checks what must hold of the folder of `case` once the next start after a kill of its job has
+/// put it right, with the marks and stars `marks` that the window then has. `when` says which run
+/// it is. Each file of the case is still there, but one that a delete took
+/// (`is_taken_by_a_delete`), or one in the tests' own trash after a job that moves files into it or
+/// out of it. A Copy leaves each where it was made, and puts only whole copies in its folder. Any
+/// other job leaves each under one name, or under two that are one file, or two whole copies after
+/// a move to another disk cut short between its copy and its unlink. Each file's marks are at one
+/// of its names (not checked for a Delete for good, `may_leave_marks_behind`), and no name holds a
+/// file with the marks of another. Unless the start left the `names` of a Rename Many as they are,
+/// no file is left under a hidden name of Rename Many, and each sidecar is beside one name of a
 /// photo it belongs to.
 pub(crate) fn assert_put_right(
     case: &Case,
