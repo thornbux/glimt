@@ -347,7 +347,9 @@ PY
     # -noreset: an X server starts over when its last client closes, and refuses every client
     # that comes in that moment. Each check starts and quits Glimt, so a window now and then got
     # XOpenDisplayFailed.
-    su tester -c "Xvfb :98 -screen 0 1600x1000x24 -noreset >/tmp/xvfb.log 2>&1 &"
+    # The screenshots are at scale 2, so the 1280×800 window is 2560×1600 pixels.
+    screen=1600x1000x24; [ -n "$SHOTS" ] && screen=2700x1700x24
+    su tester -c "Xvfb :98 -screen 0 $screen -noreset >/tmp/xvfb.log 2>&1 &"
     sleep 2
     su tester -c "QUICK=$QUICK SHOTS=$SHOTS bash ${SCRIPT:-/t/tests.sh}"
     status=$?

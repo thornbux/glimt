@@ -1,6 +1,21 @@
 # Sourced by tests.sh with SHOTS=1 (tools/screenshots/run.sh), after its setup: makes generated
 # pictures with pictures.sh (never anyone's own), and saves each view of Glimt as
 # /t/out/NAME.png, the names in docs/screenshots. Clicks assume the 1280×800 window of tests.sh.
+# The window is drawn at scale 2 (2560×1600 pixels), so the shots are sharp on a 2x screen: the
+# places below are in the window's points, and these helpers double them.
+export WINIT_X11_SCALE_FACTOR=2
+move() { xdotool mousemove $(($1 * 2)) $(($2 * 2)) 2>/dev/null; }
+click() { move $1 $2; xdotool click 1 2>/dev/null; sleep ${3:-1}; }
+# As tests.sh's, but `where` answers in points.
+click_text() {
+    local at
+    until_drawn "$2"
+    at=$(where "$2")
+    case $at in
+        [0-9]*) move ${at% *} ${at#* }; xdotool click $1 2>/dev/null ;;
+        *) fail "new: $2 is not on the screen" ;;
+    esac
+}
 
 echo "-- screenshots"
 P=/tmp/glimt-demo/Pictures
@@ -42,10 +57,10 @@ SQL
 # diff showed pictures changed that were not.
 cshot() {
     local i
-    import -window root -crop 1280x800+0+0 +repage /t/out/$1.png
+    import -window root -crop 2560x1600+0+0 +repage /t/out/$1.png
     for i in $(seq 20); do
         sleep 0.5
-        import -window root -crop 1280x800+0+0 +repage /t/out/$1-next.png
+        import -window root -crop 2560x1600+0+0 +repage /t/out/$1-next.png
         [ "$(compare -metric AE /t/out/$1.png /t/out/$1-next.png null: 2>&1 | cut -d' ' -f1)" = 0 ] \
             && break
         mv /t/out/$1-next.png /t/out/$1.png
@@ -60,12 +75,19 @@ cshot main
 # The View menu open: the icons before every item, and the submenus.
 click 173 11; sleep 1; cshot view-menu; click 173 11; sleep 1   # closed by a second click
 # Off the menu bar, or View stays highlighted in the shots after it.
-xdotool mousemove 700 400; sleep 1
+move 700 400; sleep 1
 key ctrl+o; sleep 2; cshot preferences; key Escape; sleep 1
+# Preferences found by a search: "fuzzy" is only in the File list settings. Esc clears the search, then closes.
+key ctrl+o; sleep 2; xdotool type fuzzy; sleep 1; cshot preferences-file-list
+key Escape; key Escape; sleep 1
+# The crop bar (Shift+C) over a part dragged over the image.
+key shift+c; sleep 1
+move 800 200; xdotool mousedown 1; sleep 0.3; move 1000 400; sleep 0.3; move 1200 600; sleep 0.3
+xdotool mouseup 1; move 700 790; sleep 1; cshot crop-bar; key Escape; sleep 1
 key ctrl+i; sleep 2; cshot icon-grid; key ctrl+i
 # The thumbnails in the image area (G), with time for every thumbnail to come.
-key g; sleep 4; xdotool mousemove 700 790; sleep 1; cshot thumbnail-grid; key g
-xdotool mousemove 700 400
+key g; sleep 4; move 700 790; sleep 1; cshot thumbnail-grid; key g
+move 700 400
 key ctrl+t; sleep 1; cshot folder-tree; key ctrl+t
 key e; sleep 2; cshot compare; key e
 key k; sleep 1; cshot histogram; key k; key k
@@ -74,17 +96,17 @@ key ctrl+k; sleep 2
 # then Places and Norway under it, below the alt text and description fields. Nature stays
 # closed, so all of it fits in the window.
 click 1029 636; click 1029 612; click 1047 636
-xdotool mousemove 700 400; sleep 1; cshot keyword-tree; key ctrl+k
+move 700 400; sleep 1; cshot keyword-tree; key ctrl+k
 key f; sleep 2; cshot full-screen-info
 # The film strip: the pointer at the bottom of the full screen, with time for its thumbnails.
-xdotool mousemove 640 790; sleep 3; cshot film-strip; key Escape
+move 640 790; sleep 3; cshot film-strip; key Escape
 # Fuzzy search: "sun" in the field above the file list.
 click 120 284; xdotool type sun; sleep 2; cshot fuzzy-search; key ctrl+a; key BackSpace; key Escape
 # A contact sheet: the first page of the PDF, as a picture.
 answer /tmp/sheet.pdf
 key ctrl+a; key ctrl+p; sleep 1; key Return
 for i in $(seq 60); do [ -s /tmp/sheet.pdf ] && sleep 2 && break; sleep 1; done
-pdftoppm -png -r 50 -f 1 -l 1 -singlefile /tmp/sheet.pdf /t/out/contact-sheet
+pdftoppm -png -r 100 -f 1 -l 1 -singlefile /tmp/sheet.pdf /t/out/contact-sheet
 quit
 
 # Other stars in Glimt than in the catalog, for the import to ask about.
@@ -98,7 +120,7 @@ answer /tmp/glimt-demo/Lightroom.lrcat
 menu File "Import Lightroom Catalog…"; sleep 3
 menu /Volumes/Photos/; xdotool type /tmp/glimt-demo/Pictures/; sleep 1
 menu Next; sleep 2
-xdotool mousemove 700 650; sleep 1
+move 700 650; sleep 1
 cshot lightroom-import
 quit
 
@@ -120,8 +142,35 @@ start $P/Summer
 sleep 3
 # Find Duplicates (D) by similarity, 95 %: only the near copies.
 key d; sleep 1; click 402 82; click 372 218; click 505 82 4   # Find, beside the method
-xdotool mousemove 900 600; sleep 1
+move 900 600; sleep 1
 cshot duplicates
+quit
+
+# Find Duplicates while it runs: a box for each step, the first ones done. 800 copies of the
+# pictures, so the search by similarity takes some seconds. Each copy has a byte of its own at
+# its end: with hard links to the same 16 pictures the search was over before the shot.
+A=$P/Archive
+mkdir -p $A
+for i in $(seq -w 1 50); do
+    for f in $P/Summer/*.jpg; do b=${f##*/}; { cat $f; echo $i; } >$A/${b%.jpg}_$i.jpg; done
+done
+config
+start $A
+sleep 3
+key d; sleep 1; click 402 82; click 372 218; click 505 82 0
+move 900 600; sleep 0.5
+import -window root -crop 2560x1600+0+0 +repage /t/out/duplicates-running.png
+until_at_rest
+quit
+rm -rf $A
+
+# The start's question about a Rename Many cut short, from a plan of two renames not begun.
+plan_in_jobs $XDG_STATE_HOME/glimt/jobs/crashed 0 $P/Summer/lake_mirror.jpg \
+    $P/Summer/lake_mirror_2025.jpg $P/Summer/red_cliffs.jpg $P/Summer/red_cliffs_2025.jpg
+start $P/Summer/alpine_lake.jpg
+until_drawn "Put the old names back" 30
+move 900 700; sleep 1; cshot rename-many-question
+menu "Put the old names back"; until_at_rest
 quit
 
 config theme=Light
