@@ -6130,24 +6130,37 @@ time.sleep(120)" &
         until_listed $d/1000.jpg
         key ctrl+a
         if [ $how = trash ]; then key Delete; else key shift+Delete; fi
-        # Killed once 30 photos went, while the gio of a chunk runs, or for the delete once
-        # the count has stood still for a second at the held lock.
+        # Killed once 30 photos went, while the gio of a chunk runs, or for the delete once its
+        # log holds a `done` record, so a photo went, and it waits for the held lock (a blocked
+        # flock on its file in /proc/locks), up to 60 s.
         stalled=$(python3 -c "
-import os, signal, sys, time
-d, pid, wait = sys.argv[1], int(sys.argv[2]), sys.argv[3] == 'delete'
+import glob, os, signal, sys, time
+d, pid, how, jobs, lock = sys.argv[1], int(sys.argv[2]), *sys.argv[3:]
 gone = lambda: 1000 - sum(n.endswith('.jpg') for n in os.listdir(d))
-end, last, still = time.time() + 60, -1, 0
-while time.time() < end:
-    now = gone()
-    if now >= 30 and not wait:
-        break
-    still = still + 1 if now == last else 0
-    last = now
-    if now >= 30 and still >= 10:
-        break
-    time.sleep(0.1 if wait else 0.01)
-print('yes' if still >= 10 else 'no')
-os.kill(pid, signal.SIGKILL)" $d $GPID $how)
+def has_done():
+    for log in glob.glob(jobs + '/*'):
+        try:
+            if b'\\0done\\0' in open(log, 'rb').read():
+                return True
+        except OSError:
+            pass
+    return False
+def waits_at_lock():
+    held = ':%d' % os.stat(lock).st_ino
+    for line in open('/proc/locks'):
+        f = line.split()
+        if len(f) > 6 and f[1] == '->' and f[6].endswith(held):
+            return True
+    return False
+end = time.time() + 60
+if how == 'trash':
+    while time.time() < end and gone() < 30:
+        time.sleep(0.01)
+else:
+    while time.time() < end and not (has_done() and waits_at_lock()):
+        time.sleep(0.1)
+print('yes' if how == 'delete' and has_done() and waits_at_lock() else 'no')
+os.kill(pid, signal.SIGKILL)" $d $GPID $how $XDG_STATE_HOME/glimt/jobs "$XDG_RUNTIME_DIR/glimt/sidecar-locks/32")
         wait $GPID 2>/dev/null
         pkill -9 -f /tmp/stub/gio
         [ -n "$locker" ] && { kill $locker; wait $locker 2>/dev/null; }
@@ -6221,20 +6234,22 @@ PY
     done
 done
 
-section "Glimt 0.123 killed (kill -9) during a Delete for good and during a Rename Folder to another case on rclone that ignores case: a start of this one keeps every photo and sidecar, none hidden, no log left; a Rename Folder goes through where no log can be written"
+section "The last release killed (kill -9) during a Delete for good and during a Rename Folder to another case on rclone that ignores case: a start of this one keeps every photo and sidecar, none hidden, no log left; a Rename Folder goes through where no log can be written"
 # Cleanup 3: this release no longer reads the logs of Glimt 0.106 and older, and a Rename Folder
 # keeps a log only for a rename to another case of its name, of its hidden name (`via`). Run as
-# "new" with 0.123 killed and this release started, and as "old" with 0.123 for both, to
-# compare. The Delete for good waits at a sidecar lock held from outside, as by another window,
+# "new" with the last release (run.sh's OLD, the tag before) killed and this release started,
+# and as "old" with the last release for both, to compare. Written for 0.123, it runs against
+# 0.124 since 0.125. The Delete for good waits at a sidecar lock held from outside, as by another window,
 # so the kill comes with the chunk that needs it noted in its log. The Rename Folder album to
 # Album on rclone mount --vfs-case-insensitive goes through a hidden name; the marks lock is held
-# from outside, so 0.123 keeps its log after both renames until the kill, and this start reads
-# a `via` log whose hidden name is free. Its log is set aside while the Rename Folder runs, so
-# that the start of 0.123 for it does not put the delete's log right first. These kill checks
-# cannot fail on 0.123: it keeps every photo and removes both logs too, so they are strict on
-# the new run alone. The last check does fail on 0.123: with a file where the folder of the
-# logs goes, 0.123 refuses a Rename Folder whose log it cannot write, and this release, which
-# keeps no log for a rename in one step, renames the folder.
+# from outside, so the last release keeps its log after both renames until the kill, and this
+# start reads a `via` log whose hidden name is free. Its log is set aside while the Rename Folder
+# runs, so that the last release's start for it does not put the delete's log right first. These
+# kill checks cannot fail on the last release: it keeps every photo and removes both logs too, so
+# they are strict on the new run alone. The last check failed on 0.123, which refused a Rename
+# Folder whose log it could not write where a file is at the folder of the logs; since 0.124,
+# which keeps no log for a rename in one step and renames the folder, it cannot fail on the last
+# release either.
 fuse=yes
 for v in new old; do
     as_version new
@@ -6318,7 +6333,7 @@ time.sleep(120)" "$(dirname $MARKS)/.marks.lock" &
     kill $upgrade_locker 2>/dev/null; wait $upgrade_locker 2>/dev/null
     folder_logs=$(find $jobs -maxdepth 1 -type f | wc -l | tr -d ' ')
     mv $aside/* $jobs/ 2>/dev/null
-    # The start of this release (new), or of 0.123 again (old).
+    # The start of this release (new), or of the last release again (old).
     BIN=$second
     start $m; until_at_rest; quit
     # Photos left, photos without their sidecar, hidden names, logs left.
@@ -6337,9 +6352,9 @@ time.sleep(120)" "$(dirname $MARKS)/.marks.lock" &
     no_log="$(ls $c | tr '\n' ' ')"
     rm -rf $c $jobs $d $b $m $aside
     if [ $v = new ]; then
-        expect "0.123 killed in the middle of the Delete, its log left" \
+        expect "the last release killed in the middle of the Delete, its log left" \
             "$([ $deleted -gt 0 ] && [ $deleted -lt 1000 ] && echo yes) $delete_logs" "yes 1"
-        expect "0.123 killed after the Rename Folder's renames, its log left" "$folder_logs" 1
+        expect "the last release killed after the Rename Folder's renames, its log left" "$folder_logs" 1
         expect "a start of this release: each photo left with its sidecar, none hidden, no log, the folder at Album with its photo" \
             "$got" "$((1000 - deleted)) 0 0 0 Album p.jpg"
         expect "a Rename Folder where no log can be written: the folder renamed" "$no_log" "renamed "
