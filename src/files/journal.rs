@@ -4661,11 +4661,14 @@ mod tests {
     }
 
     /// Leaves in `logs` the log of a Delete for good of `photos` that Glimt was killed during,
-    /// after each photo went and before its sidecar, put aside under a hidden name, was deleted.
-    /// The photos are not removed here. Returns the hidden names, each holding "hidden".
+    /// after each photo's sidecar was put aside under a hidden name, and before it was deleted.
+    /// The photos in `went` have their `done`, as photos the delete took; the others have none,
+    /// as photos that stayed. The photos are not removed here. Returns the hidden names, each
+    /// holding "hidden".
     fn leave_hidden_sidecars(
         logs: &std::path::Path,
         photos: &[std::path::PathBuf],
+        went: &[std::path::PathBuf],
     ) -> Vec<std::path::PathBuf> {
         let mut log = super::delete_log_in(logs);
         let mut hidden_names = Vec::new();
@@ -4676,7 +4679,9 @@ mod tests {
             let _ = std::fs::remove_file(&side);
             std::fs::write(&hidden, "hidden").unwrap();
             log.note_aside(photo, &[(side, hidden.clone())]);
-            log.note_done(std::slice::from_ref(photo));
+            if went.contains(photo) {
+                log.note_done(std::slice::from_ref(photo));
+            }
             hidden_names.push(hidden);
         }
         drop(log);
@@ -4783,7 +4788,8 @@ mod tests {
         let (card, card_a) = (dir.join("card"), dir.join("card-a"));
         std::fs::create_dir(&card).unwrap();
         let a = card.join("a.png");
-        let hidden = leave_hidden_sidecars(&logs, std::slice::from_ref(&a));
+        let hidden =
+            leave_hidden_sidecars(&logs, std::slice::from_ref(&a), std::slice::from_ref(&a));
         // Card A comes out, and card B, with a file at a.png's hidden name, is mounted at the
         // same path.
         std::fs::rename(&card, &card_a).unwrap();
@@ -5057,6 +5063,26 @@ mod tests {
         })
     }
 
+    /// Asserts that a start put right a delete's log on the card: the hidden sidecar of `a`, the
+    /// photo that went with its `done`, is deleted with no sidecar at its name, and the one of
+    /// `b`, a photo still on the card, is back at its name. `hidden` holds both hidden names.
+    fn assert_put_right_on_the_card(
+        a: &std::path::Path,
+        b: &std::path::Path,
+        hidden: &[std::path::PathBuf],
+    ) {
+        assert!(
+            hidden.iter().all(|h| !h.exists()),
+            "a hidden sidecar stayed"
+        );
+        assert!(
+            !crate::metadata::xmp::sidecar(a).exists(),
+            "a's sidecar came back"
+        );
+        let side = std::fs::read_to_string(crate::metadata::xmp::sidecar(b));
+        assert_eq!(side.ok().as_deref(), Some("hidden"), "b's sidecar went");
+    }
+
     /// Takes the test's card and its folder away.
     fn remove_fat_card(dir: &std::path::Path, card: &std::path::Path) {
         card_volume(card, None);
@@ -5077,7 +5103,8 @@ mod tests {
         let (a, b) = (card.join("a.png"), card.join("b.png"));
         std::fs::write(&b, "b").unwrap();
         card_volume(&card, Some("1111-AAAA"));
-        let hidden = leave_hidden_sidecars(&logs, &[a.clone(), b.clone()]);
+        let hidden =
+            leave_hidden_sidecars(&logs, &[a.clone(), b.clone()], std::slice::from_ref(&a));
         for volume in [Some("2222-BBBB"), None] {
             card_volume(&card, volume);
             let found = start_counting(&logs);
@@ -5086,10 +5113,7 @@ mod tests {
         }
         card_volume(&card, Some("1111-AAAA"));
         let found = start_counting(&logs);
-        assert!(
-            hidden.iter().all(|h| !h.exists()),
-            "a hidden sidecar stayed"
-        );
+        assert_put_right_on_the_card(&a, &b, &hidden);
         assert_eq!(found, 1);
         assert_eq!(logs_in(&logs), 0);
         remove_fat_card(&dir, &card);
@@ -5108,7 +5132,7 @@ mod tests {
         std::fs::write(&a, "a").unwrap();
         std::fs::write(&b, "b").unwrap();
         card_volume(&card, Some("1111-AAAA"));
-        let hidden = leave_hidden_sidecars(&logs, &[a.clone(), b.clone()]);
+        let hidden = leave_hidden_sidecars(&logs, &[a.clone(), b.clone()], &[a.clone(), b.clone()]);
         let pulled = card.clone();
         super::BEFORE_THE_NAMES.set(Some(Box::new(move || {
             std::fs::remove_file(pulled.join("a.png")).unwrap();
@@ -5159,7 +5183,7 @@ mod tests {
         // A medium of this boot not known at the start, so that the log stays where no volume
         // can be read.
         card_medium(&card, Some("b007:1"));
-        let hidden = leave_hidden_sidecars(&logs, &files);
+        let hidden = leave_hidden_sidecars(&logs, &files, &files);
         card_medium(&card, None);
         for (volume, unreadable) in [(None, false), (Some("1111-AAAA"), true)] {
             card_volume(&card, volume);
@@ -5193,7 +5217,8 @@ mod tests {
         let (a, b) = (card.join("a.png"), card.join("b.png"));
         std::fs::write(&b, "b").unwrap();
         card_volume(&card, Some("1111-AAAA"));
-        let hidden = leave_hidden_sidecars(&logs, &[a.clone(), b.clone()]);
+        let hidden =
+            leave_hidden_sidecars(&logs, &[a.clone(), b.clone()], std::slice::from_ref(&a));
         card_volume(&card, Some("2222-BBBB"));
         let found = start_counting(&logs);
         assert!(hidden.iter().all(|h| h.exists()), "a hidden sidecar went");
@@ -5202,10 +5227,7 @@ mod tests {
         super::ON_ANOTHER_DEVICE.with_borrow_mut(|folders| folders.push(card.clone()));
         let found = start_counting(&logs);
         super::ON_ANOTHER_DEVICE.with_borrow_mut(Vec::clear);
-        assert!(
-            hidden.iter().all(|h| !h.exists()),
-            "a hidden sidecar stayed"
-        );
+        assert_put_right_on_the_card(&a, &b, &hidden);
         assert_eq!(found, 1);
         assert_eq!(logs_in(&logs), 0);
         remove_fat_card(&dir, &card);
@@ -5222,7 +5244,7 @@ mod tests {
         std::fs::create_dir(&sub).unwrap();
         let a = sub.join("a.png");
         card_volume(&card, Some("1111-AAAA"));
-        leave_hidden_sidecars(&logs, std::slice::from_ref(&a));
+        leave_hidden_sidecars(&logs, std::slice::from_ref(&a), std::slice::from_ref(&a));
         std::fs::remove_dir_all(&sub).unwrap();
         card_volume(&card, Some("2222-BBBB"));
         assert_eq!(start_counting(&logs), 1);
@@ -5247,7 +5269,11 @@ mod tests {
         let (dir, card, logs) = fat_card("start-fat-card-no-volume");
         let deleted = card.join("b.jpg");
         card_volume(&card, Some("1111-AAAA"));
-        let hidden = leave_hidden_sidecars(&logs, std::slice::from_ref(&deleted));
+        let hidden = leave_hidden_sidecars(
+            &logs,
+            std::slice::from_ref(&deleted),
+            std::slice::from_ref(&deleted),
+        );
         card_volume(&card, None);
         std::fs::write(&deleted, "another card's").unwrap();
         assert_eq!(start_counting(&logs), 1);
@@ -5298,7 +5324,8 @@ mod tests {
         crate::files::file_ops::test_mount(&card, Some("ext4"));
         let a = card.join("a.png");
         card_volume(&card, Some("aaaa-1111"));
-        let hidden = leave_hidden_sidecars(&logs, std::slice::from_ref(&a));
+        let hidden =
+            leave_hidden_sidecars(&logs, std::slice::from_ref(&a), std::slice::from_ref(&a));
         super::ON_ANOTHER_DEVICE.with_borrow_mut(|folders| folders.push(card.clone()));
         let found = start_counting(&logs);
         super::ON_ANOTHER_DEVICE.with_borrow_mut(Vec::clear);
@@ -5319,7 +5346,8 @@ mod tests {
         crate::files::file_ops::test_mount(&card, Some("ext4"));
         let a = card.join("a.png");
         card_volume(&card, Some("aaaa-1111"));
-        let hidden = leave_hidden_sidecars(&logs, std::slice::from_ref(&a));
+        let hidden =
+            leave_hidden_sidecars(&logs, std::slice::from_ref(&a), std::slice::from_ref(&a));
         card_volume(&card, Some("bbbb-2222"));
         let found = start_counting(&logs);
         assert!(hidden.iter().all(|h| h.exists()), "a hidden sidecar went");
@@ -5341,7 +5369,11 @@ mod tests {
         std::fs::create_dir(&sub).unwrap();
         std::fs::write(&b, "b").unwrap();
         let (a, c) = (card.join("a.png"), sub.join("c.png"));
-        let hidden = leave_hidden_sidecars(&logs, &[a.clone(), b.clone(), c.clone()]);
+        let hidden = leave_hidden_sidecars(
+            &logs,
+            &[a.clone(), b.clone(), c.clone()],
+            &[a.clone(), b.clone(), c.clone()],
+        );
         std::fs::remove_dir_all(&sub).unwrap();
         super::ON_A_BLOCK_DEVICE.with_borrow_mut(|on| on.push(card.clone()));
         let found = start_counting(&logs);
@@ -5383,7 +5415,8 @@ mod tests {
             std::fs::create_dir(folder).unwrap();
         }
         let (b, c) = (card.join("b.png"), sub.join("c.png"));
-        let sidecars = leave_hidden_sidecars(&logs, &[b.clone(), c.clone()]);
+        let sidecars =
+            leave_hidden_sidecars(&logs, &[b.clone(), c.clone()], &[b.clone(), c.clone()]);
         let (renamed, hidden) = (card.join("Album"), card.join(".glimt-rename-t-folder"));
         drop(super::start_folder_log(&logs, &album, &renamed, &hidden).unwrap());
         std::fs::remove_dir_all(&sub).unwrap();
@@ -5419,7 +5452,8 @@ mod tests {
         for volume_at_the_job in [None, Some("1111-AAAA")] {
             card_volume(&card, volume_at_the_job);
             card_medium(&card, Some("b007:1"));
-            let hidden = leave_hidden_sidecars(&logs, &[a.clone(), b.clone()]);
+            let hidden =
+                leave_hidden_sidecars(&logs, &[a.clone(), b.clone()], std::slice::from_ref(&a));
             super::VOLUMES_UNREADABLE.set(true);
             for medium in [Some("b007:2"), None] {
                 card_medium(&card, medium);
@@ -5430,10 +5464,7 @@ mod tests {
             card_medium(&card, Some("b007:1"));
             let found = start_counting(&logs);
             super::VOLUMES_UNREADABLE.set(false);
-            assert!(
-                hidden.iter().all(|h| !h.exists()),
-                "a hidden sidecar stayed"
-            );
+            assert_put_right_on_the_card(&a, &b, &hidden);
             assert_eq!(found, 1);
             assert_eq!(logs_in(&logs), 0);
         }
@@ -5456,14 +5487,12 @@ mod tests {
         for medium_at_the_job in [Some("0ld-b007:1"), None] {
             for medium_now in [Some("b007:1"), None] {
                 card_medium(&card, medium_at_the_job);
-                let hidden = leave_hidden_sidecars(&logs, &[a.clone(), b.clone()]);
+                let hidden =
+                    leave_hidden_sidecars(&logs, &[a.clone(), b.clone()], std::slice::from_ref(&a));
                 card_medium(&card, medium_now);
                 let found = start_counting(&logs);
                 let what = format!("{medium_at_the_job:?} {medium_now:?}");
-                assert!(
-                    hidden.iter().all(|h| !h.exists()),
-                    "a hidden sidecar stayed"
-                );
+                assert_put_right_on_the_card(&a, &b, &hidden);
                 assert_eq!(found, 1);
                 assert_eq!(logs_in(&logs), 0, "{what}");
             }
@@ -5485,7 +5514,7 @@ mod tests {
         let (dir, card, logs) = fat_card("start-kept-told");
         let (a, c) = (card.join("a.png"), dir.join("c.png"));
         for _ in 0..2 {
-            leave_hidden_sidecars(&logs, &[a.clone(), c.clone()]);
+            leave_hidden_sidecars(&logs, &[a.clone(), c.clone()], &[a.clone(), c.clone()]);
         }
         crate::files::file_io::take_saves_failed();
         super::ON_A_BLOCK_DEVICE.with_borrow_mut(|on| on.push(card.clone()));
@@ -5572,17 +5601,15 @@ mod tests {
             super::VOLUMES_UNREADABLE.set(volume.is_none());
             card_volume(&card, volume);
             card_medium(&card, Some("b007:1"));
-            let hidden = leave_hidden_sidecars(&logs, &[a.clone(), b.clone()]);
+            let hidden =
+                leave_hidden_sidecars(&logs, &[a.clone(), b.clone()], std::slice::from_ref(&a));
             card_medium(&card, Some("b007:2"));
             let found = start_counting(&logs);
             assert!(hidden.iter().all(|h| h.exists()), "a hidden sidecar went");
             assert_eq!(found, 1);
             card_medium(&card, Some("b007:1"));
             let found = start_counting(&logs);
-            assert!(
-                hidden.iter().all(|h| !h.exists()),
-                "a hidden sidecar stayed"
-            );
+            assert_put_right_on_the_card(&a, &b, &hidden);
             assert_eq!(found, 1);
             assert_eq!(logs_in(&logs), 0, "{kind}");
         }
@@ -5605,16 +5632,14 @@ mod tests {
         for medium_at_the_job in [Some("0ld-b007:1"), None] {
             card_volume(&card, Some("1111-AAAA"));
             card_medium(&card, medium_at_the_job);
-            let hidden = leave_hidden_sidecars(&logs, &[a.clone(), b.clone()]);
+            let hidden =
+                leave_hidden_sidecars(&logs, &[a.clone(), b.clone()], std::slice::from_ref(&a));
             card_volume(&card, None);
             card_medium(&card, Some("b007:1"));
             super::VOLUMES_UNREADABLE.set(true);
             let found = start_counting(&logs);
             super::VOLUMES_UNREADABLE.set(false);
-            assert!(
-                hidden.iter().all(|h| !h.exists()),
-                "a hidden sidecar stayed"
-            );
+            assert_put_right_on_the_card(&a, &b, &hidden);
             assert_eq!(found, 1);
             assert_eq!(logs_in(&logs), 0);
         }
@@ -5646,7 +5671,7 @@ mod tests {
             })
         };
         showing("/srv/photos");
-        leave_hidden_sidecars(&logs, std::slice::from_ref(&a));
+        leave_hidden_sidecars(&logs, std::slice::from_ref(&a), std::slice::from_ref(&a));
         std::fs::remove_dir_all(&folder).unwrap();
         // The bind is not mounted: its mount point shows itself on the disk above.
         showing("/home/u/photos");
