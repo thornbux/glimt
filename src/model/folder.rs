@@ -6491,7 +6491,7 @@ mod tests {
         let (mut app, ctx) = app_on(&dir);
         app.config.auto_refresh = false;
         assert!(run_background_until(&mut app, &ctx, |a| !a.working()));
-        // The decode is on its way: its answer comes after the listing below, as on a slow
+        // A decode is on its way and its answer has not come (none is sent here), as on a slow
         // share or a busy computer.
         app.list.forget_loaded_image(0);
         let job = (u64::MAX, dir.join("b.png"), [2, 2]);
