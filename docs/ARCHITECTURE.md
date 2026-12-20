@@ -156,9 +156,12 @@ Each of these is how a part of the code is added to, or what a change there must
   (`source_rules::answers_keep_the_busy_pointer`). Its `AnswerSender` cannot be cloned, so a
   panic ends the channel and the window takes `Took::Gone`. A sender the window keeps is a
   `KeptAnswerSender`, whose channel a panic does not end: its work runs through
-  `threads::spawn_answering_to`, which answers a panic with `Broke`, or through `told_work`. egui takes clipboard and
-  other output only during a frame, so hand results to the UI thread instead of calling the
-  context from a worker. A mutex is locked only with `threads::lock_even_if_poisoned` (clippy
+  `threads::spawn_answering_to`, which answers a panic with `Broke`, through `told_work`
+  (`spawn_told`, `run_in_background`) or `file_io::write_later_in_user_folders`, which tell
+  one, inside a `spawn_answering` whose own channel a panic ends (the jobs cut short at a
+  start), or in a tool's thread, which catches a panic itself and tells it. egui takes
+  clipboard and other output only during a frame, so hand results to the UI thread instead of
+  calling the context from a worker. A mutex is locked only with `threads::lock_even_if_poisoned` (clippy
   refuses `Mutex::lock`), because a panic that `catch_panic` caught may have poisoned it. Do
   not hold a lock across a `catch_panic`, a channel send or a wait
   (`source_rules::locks_are_never_held_across_a_wait`). Two windows share only the files that

@@ -334,8 +334,12 @@ pub(crate) struct AnswerSender<T> {
 /// A sender of answers that the window keeps and hands out clones of
 /// (`kept_answer_channel`), so its channel never ends when one piece of work panics. Work
 /// whose answer comes through it runs through `spawn_answering_to`, whose answer carries a
-/// panic (`Answered`), or through `told_work`, which tells one. Before, a panic in such work
-/// was told nowhere: a colour profile changed and a window's name were never answered (#395).
+/// panic (`Answered`), or through a runner that tells one: `told_work` (`spawn_told`,
+/// `run_in_background`) or `file_io::write_later_in_user_folders`. The jobs cut short at a
+/// start are sent inside `spawn_answering`, whose own channel a panic ends, so the window tells
+/// that the work stopped, and a tool's thread catches a panic itself and tells it in a notice.
+/// Before, a panic in such work was told nowhere: a colour profile changed and a window's name
+/// were never answered (#395).
 pub(crate) struct KeptAnswerSender<T>(AnswerSender<T>);
 
 impl<T> Clone for KeptAnswerSender<T> {
