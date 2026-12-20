@@ -5,6 +5,15 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed
+
+- An error inside Glimt (a panic) while it changed the colour profile, named the window or ran
+  a tool is now told. A colour profile shows "Could not change the colour profile, because
+  Glimt met an error", and the profile before it stays. `--remote name` answers that the name
+  was not taken, and Window → Set Window Name… tells it in a notice. A tool shows "{name}: Glimt
+  met an error while it ran the tool". The window's start prints it, as it prints a failed
+  listen. Before, none of these was answered or told.
+
 ## [0.125.0] - 2026-12-20
 
 ### Changed
