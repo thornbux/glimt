@@ -2852,7 +2852,8 @@ impl crate::App {
     /// order again by the rows' own comparison (`Rows::rename`), with no look at a file, and the
     /// image shown, the selection and what else is held by place follow the files by name. The
     /// list's version goes up and the search runs again, so the matches follow the new names.
-    /// The listing that follows finds the same names and would change nothing.
+    /// The listing that follows finds the same names and would change nothing. A renamed file's
+    /// decode on the way is asked for again under its new name.
     pub(crate) fn rename_in_list(&mut self, ctx: &egui::Context, names: Vec<(usize, OsString)>) {
         if names.is_empty() {
             return;
@@ -2874,6 +2875,7 @@ impl crate::App {
         }
         self.update_search(ctx);
         self.follow_list_in_slideshow();
+        self.refill_preload();
     }
 
     /// Returns the place of `file` in the list when its folder, `dir` by its real path, is the
@@ -6472,6 +6474,35 @@ mod tests {
         );
         crate::files::file_ops::test_mount(&dir, None);
         awaited.set(Vec::new());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// A rename of the shown image while its decode is on the way asks for it again under its
+    /// new name. Before, a rename that kept the list's order left the decode waited for under
+    /// the old name, so the listing after it asked for nothing, the late answer was dropped as
+    /// another file's, and the image stayed blank and the window busy.
+    #[test]
+    fn a_rename_asks_again_for_a_decode_on_the_way() {
+        let dir =
+            std::env::temp_dir().join(format!("glimt-test-rename-decode-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        image::RgbImage::new(2, 2).save(dir.join("b.png")).unwrap();
+        let (mut app, ctx) = app_on(&dir);
+        app.config.auto_refresh = false;
+        assert!(run_background_until(&mut app, &ctx, |a| !a.working()));
+        // The decode is on its way: its answer comes after the listing below, as on a slow
+        // share or a busy computer.
+        app.list.forget_loaded_image(0);
+        let job = (u64::MAX, dir.join("b.png"), [2, 2]);
+        app.list.ask_decode((0, false), job);
+        std::fs::rename(dir.join("b.png"), dir.join("c.png")).unwrap();
+        app.rename_in_list(&ctx, vec![(0, "c.png".into())]);
+        // A finished rename reads the folder again, as `finish_rename_many` does.
+        app.start_listing(&ctx);
+        assert!(run_background_until(&mut app, &ctx, |a| !a.working()));
+        let loaded = app.list.loaded_images().get(&0).map(|s| s.path.clone());
+        assert_eq!(loaded, Some(dir.join("c.png")));
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

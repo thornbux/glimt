@@ -665,8 +665,13 @@ impl List {
 
     /// Gives the file at place `i` the name `name`, because it was renamed or moved within the
     /// list. It keeps its identity, as a rename keeps the inode, and an identity forgotten since
-    /// the listing stays forgotten under its new name. A file not listed yet stays so too.
+    /// the listing stays forgotten under its new name. A file not listed yet stays so too. Its
+    /// decodes on the way go, as their answers come under the old name and are dropped, and the
+    /// window asks for it again under the new one (`refill_preload`).
     pub(in crate::model) fn rename(&mut self, renames: &[(usize, OsString)]) -> Option<Rows> {
+        for (i, _) in renames {
+            self.forget_decodes_of(*i);
+        }
         // All the old names go before the new ones come, as a swap gives each the other's.
         let mut followed = Vec::new();
         for (i, name) in renames {
