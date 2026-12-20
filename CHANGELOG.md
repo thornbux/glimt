@@ -5,6 +5,16 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed
+
+- A job log or a plan of Rename Many in Glimt's state folder that cannot be opened or read, as
+  after an I/O error or a permission refused, is now told by its name, once at each start, and
+  kept for a later start. When the start's question about a Rename Many cut short is answered,
+  such a plan is told again, nothing is renamed, and it is asked about again. A turn or a copy
+  saved over a photo that such a plan renames tells it as not saved. Before, each of these took
+  the error for another window's work and said nothing. A plan or log that another window holds,
+  or has put right and removed, is passed over without a word, as before.
+
 ## [0.125.0] - 2026-12-20
 
 ### Changed
