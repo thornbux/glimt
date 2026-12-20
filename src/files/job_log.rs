@@ -649,6 +649,17 @@ pub(crate) enum LogRead {
     NotALog,
 }
 
+/// Why `read_job_log_without_lock` read no log. A read without the lock meets no other
+/// window's lock, so only a log gone from its name is another window's work. An error is told
+/// by each caller, and never taken for that (#371).
+#[derive(Debug)]
+pub(crate) enum NotRead {
+    /// The log is not at its name any more, as a window that put it right removes it.
+    Gone,
+    /// It could not be opened or read, with this error.
+    Failed(std::io::Error),
+}
+
 /// Returns the names, `from` and `to`, of the last `step` or `tree` record of `records`, and
 /// `None` when they have none.
 fn last_step_in(records: &[Record]) -> Option<(PathBuf, Option<PathBuf>)> {
@@ -683,11 +694,14 @@ pub(crate) fn read_job_log(
 
 /// Reads the job log at `path` as `read_job_log` does, but without taking its lock: for a
 /// caller that holds the lock already through a file of its own, or that only looks.
-pub(crate) fn read_job_log_without_lock(path: &Path) -> std::io::Result<LogRead> {
-    let file = crate::images::decode::open_regular(path)?;
+pub(crate) fn read_job_log_without_lock(path: &Path) -> Result<LogRead, NotRead> {
+    let file = crate::images::decode::open_regular(path).map_err(|e| match e.kind() {
+        std::io::ErrorKind::NotFound => NotRead::Gone,
+        _ => NotRead::Failed(e),
+    })?;
     let bounded = std::io::Read::take(file, crate::images::decode::MAX_DECODE_BYTES);
     // The parser is fed broken logs in survives_broken_job_logs.
-    parse_job_log(&mut std::io::BufReader::new(bounded))
+    parse_job_log(&mut std::io::BufReader::new(bounded)).map_err(NotRead::Failed)
 }
 
 /// Returns the logs in `dir` that no running window holds locked, left by a Glimt that was

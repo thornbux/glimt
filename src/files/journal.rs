@@ -1857,14 +1857,30 @@ pub fn note_written_anew(path: &Path, before: FileFingerprint) {
 /// took its fingerprints after the save, which held the photo's sidecar lock that Rename Many
 /// waits for, and one being put right has read them already. A failed write is told.
 fn note_written_anew_in_job_logs(dir: &JobsFolder, path: &Path, before: FileFingerprint) {
-    use crate::files::job_log::{LogRead, read_job_log_without_lock};
+    use crate::files::job_log::{LogRead, NotRead, read_job_log_without_lock};
     let mut now = None;
+    let tell = |plan: &Path, e: std::io::Error| {
+        crate::files::file_io::save_failed(crate::tf!(
+            "Could not save {name}: {e}",
+            name = escaped_name(plan),
+            e
+        ));
+    };
     // A pipe or a link planted in the state folder is no plan, nor is an entry whose kind
     // cannot be told (`JobsFolder::log_files`).
     for plan in dir.log_files() {
         // It is looked at without its lock first, so that a save waits for no running job's.
-        let Ok(LogRead::Log { job, records, .. }) = read_job_log_without_lock(&plan) else {
-            continue;
+        // One put right and removed since is passed over. One that cannot be read is told, as
+        // it may rename the photo, and would then lack the photo's new fingerprint.
+        let (job, records) = match read_job_log_without_lock(&plan) {
+            Ok(LogRead::Log { job, records, .. }) => (job, records),
+            Ok(LogRead::Newer(_) | LogRead::Dropped | LogRead::NotALog) | Err(NotRead::Gone) => {
+                continue;
+            }
+            Err(NotRead::Failed(e)) => {
+                tell(&plan, e);
+                continue;
+            }
         };
         let Some((moves, _, known)) = rename_records(job, &records) else {
             continue;
@@ -1898,11 +1914,7 @@ fn note_written_anew_in_job_logs(dir: &JobsFolder, path: &Path, before: FileFing
             Ok(file) => file,
             Err(NotLocked::HeldByAnother | NotLocked::Gone) => continue,
             Err(NotLocked::Failed(e)) => {
-                crate::files::file_io::save_failed(crate::tf!(
-                    "Could not save {name}: {e}",
-                    name = escaped_name(&*plan),
-                    e
-                ));
+                tell(&plan, e);
                 continue;
             }
         };
@@ -1956,12 +1968,21 @@ fn rename_records(
 }
 
 /// Returns the marks and stars that the window knew at the new names of the plan `plan` when its
-/// Rename Many began (`MarksAtNewNames`). Returns none for a plan that cannot be read, and for
-/// one of Glimt 0.98 or older, which did not write them down: its marks then follow as they did.
+/// Rename Many began (`MarksAtNewNames`). Returns none for a plan that is gone or cannot be
+/// read, and for one of Glimt 0.98 or older, which did not write them down: its marks then
+/// follow as they did. A plan that cannot be read is told.
 pub fn read_marks_at_new_names(plan: &Path) -> MarksAtNewNames {
-    use crate::files::job_log::{LogRead, read_job_log_without_lock};
-    let Ok(LogRead::Log { job, records, .. }) = read_job_log_without_lock(plan) else {
-        return MarksAtNewNames::new();
+    use crate::files::job_log::{LogRead, NotRead, read_job_log_without_lock};
+    let (job, records) = match read_job_log_without_lock(plan) {
+        Ok(LogRead::Log { job, records, .. }) => (job, records),
+        Ok(LogRead::Newer(_) | LogRead::Dropped | LogRead::NotALog) | Err(NotRead::Gone) => {
+            return MarksAtNewNames::new();
+        }
+        Err(NotRead::Failed(e)) => {
+            let name = escaped_name(plan);
+            crate::files::file_io::save_failed(crate::tf!("{name}: {e}", name, e));
+            return MarksAtNewNames::new();
+        }
     };
     let Some((moves, ..)) = rename_records(job, &records) else {
         return MarksAtNewNames::new();
@@ -2020,8 +2041,13 @@ fn another_file_at<'a>(
 /// one of `steps` renames. A plan that a share could not read is no reason to rename by the
 /// names alone, without the check of each file.
 fn read_plan_known(plan: &Path, steps: usize) -> std::io::Result<PlanKnown> {
-    use crate::files::job_log::{LogRead, read_job_log_without_lock};
-    let LogRead::Log { job, records, .. } = read_job_log_without_lock(plan)? else {
+    use crate::files::job_log::{LogRead, NotRead, read_job_log_without_lock};
+    // The caller holds the plan's lock or only looks, and tells the error as it tells others.
+    let read = read_job_log_without_lock(plan).map_err(|not_read| match not_read {
+        NotRead::Gone => std::io::Error::from(std::io::ErrorKind::NotFound),
+        NotRead::Failed(e) => e,
+    });
+    let LogRead::Log { job, records, .. } = read? else {
         return Err(std::io::ErrorKind::InvalidData.into());
     };
     match rename_records(job, &records) {
@@ -4125,6 +4151,45 @@ mod tests {
         assert_eq!((repaired.renamed, repaired.left), (0, 1));
         assert_eq!(told_of_it(), 1, "the repair did not tell it");
         assert!(path.exists() && p("a.jpg").exists());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// A save over a photo while a plan cut short cannot be read tells the plan as not saved,
+    /// once for the save, and a read of the plan's marks at the new names tells it too.
+    /// Risk: the plan's error taken for another window's work, so that it lacks the photo's new
+    /// fingerprint untold, and the repair refuses the photo as another file.
+    #[test]
+    fn a_plan_a_save_cannot_note_in_is_told() {
+        let dir =
+            std::env::temp_dir().join(format!("glimt-test-plan-unnoted-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let (plans, p) = (dir.join("plans"), |n: &str| dir.join(n));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(p("a.jpg"), "a").unwrap();
+        let moves = vec![(p("a.jpg"), p("c.jpg"))];
+        let plan = super::start_journal(&plans, &moves).unwrap();
+        let path = plan.path().clone();
+        plan.keep_on_disk();
+        let before = crate::files::file_io::fingerprint(&p("a.jpg")).unwrap();
+        let name = path.file_name().unwrap().to_string_lossy().into_owned();
+        let told_of_it = || {
+            let told = crate::files::file_io::take_saves_failed();
+            told.iter()
+                .filter(|t| t.contains("Could not save") && t.contains(&name))
+                .count()
+        };
+        let _ = crate::files::file_io::take_saves_failed();
+        let folder = super::JobsFolder::in_a_test(&plans);
+        // The plan cannot be read.
+        let share = crate::support::test_support::SimulatedShare::over(&plans);
+        share.opens_fail(&path, libc::EIO);
+        super::note_written_anew_in_job_logs(&folder, &p("a.jpg"), before);
+        assert_eq!(told_of_it(), 1, "a plan that cannot be read");
+        // Nor can its marks at the new names, which are told too.
+        assert!(super::read_marks_at_new_names(&path).is_empty());
+        drop(share);
+        let told = crate::files::file_io::take_saves_failed();
+        assert_eq!(told.iter().filter(|t| t.contains(&name)).count(), 1);
         std::fs::remove_dir_all(dir).unwrap();
     }
 
