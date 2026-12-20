@@ -1700,6 +1700,20 @@ pub(crate) enum IfMissing {
     LeaveMissing,
 }
 
+/// Why `open_if_unlocked` gave no file. Only the lock's own answer means that another window has
+/// the file, so that an error opening a plan or a log of Glimt's own is told, and never taken for
+/// another window's work (#371).
+#[derive(Debug)]
+pub(crate) enum NotLocked {
+    /// Another window holds its lock.
+    HeldByAnother,
+    /// A file that is there (`Opening::Existing`) is not at its name any more, as a window that
+    /// put it right removes it.
+    Gone,
+    /// It could not be opened or locked, with this error.
+    Failed(std::io::Error),
+}
+
 /// Whether `open_if_unlocked` makes the file it locks or opens one that is there.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub(crate) enum Opening {
@@ -4150,33 +4164,47 @@ pub fn open_and_lock(path: &Path) -> std::io::Result<std::fs::File> {
 /// Opens `path` as `open_to_lock` says, and takes its lock if no other window holds it. A plan
 /// of Rename Many and a log of Move are each locked as the file itself this way. `opening` says
 /// whether the file is made new or is there (`Opening`). Returns the file, whose lock is held
-/// while it stays open, or the error `WouldBlock` when another window holds the lock. The lock
-/// is tried for a moment, because a program that another thread starts holds a copy of the
-/// descriptor, and its lock, until it runs.
-pub fn open_if_unlocked(path: &Path, opening: Opening) -> std::io::Result<std::fs::File> {
+/// while it stays open, or why it gave none (`NotLocked`). The lock is tried for a moment,
+/// because a program that another thread starts holds a copy of the descriptor, and its lock,
+/// until it runs.
+pub fn open_if_unlocked(path: &Path, opening: Opening) -> Result<std::fs::File, NotLocked> {
     let is_new = opening == Opening::New;
-    let file = open_to_lock(path, std::fs::OpenOptions::new().create_new(is_new))?;
+    let file = match open_to_lock(path, std::fs::OpenOptions::new().create_new(is_new)) {
+        Ok(file) => file,
+        Err(e) if !is_new && e.kind() == std::io::ErrorKind::NotFound => {
+            return Err(NotLocked::Gone);
+        }
+        Err(e) => return Err(NotLocked::Failed(e)),
+    };
     // In a test, another window may act in the moment before the lock.
     #[cfg(test)]
     if is_new {
-        simulated_share_before(RawCall::LockNewFile, path)?;
+        simulated_share_before(RawCall::LockNewFile, path).map_err(NotLocked::Failed)?;
     }
     let mut tries = 1;
     loop {
         #[allow(clippy::disallowed_methods)] // the one try of a file's lock, without a wait
         let tried = file.try_lock();
-        match tried {
+        let not_locked = match tried {
             Ok(()) => return Ok(file),
-            Err(std::fs::TryLockError::WouldBlock) if tries < 10 => tries += 1,
-            Err(e) => {
-                let e = std::io::Error::from(e);
-                if is_new && let Err(left) = remove_own_path(path, OwnName::FileOrFolder) {
-                    return Err(std::io::Error::other(format!("{e}, and {left}")));
-                }
-                return Err(e);
+            Err(std::fs::TryLockError::WouldBlock) if tries < 10 => {
+                tries += 1;
+                std::thread::sleep(std::time::Duration::from_millis(10));
+                continue;
             }
+            Err(std::fs::TryLockError::WouldBlock) => NotLocked::HeldByAnother,
+            Err(std::fs::TryLockError::Error(e)) => NotLocked::Failed(e),
+        };
+        if is_new && let Err(left) = remove_own_path(path, OwnName::FileOrFolder) {
+            let e = match not_locked {
+                NotLocked::HeldByAnother => std::io::Error::from(std::io::ErrorKind::WouldBlock),
+                NotLocked::Gone => std::io::Error::from(std::io::ErrorKind::NotFound),
+                NotLocked::Failed(e) => e,
+            };
+            let e = std::io::Error::other(format!("{e}, and {left}"));
+            return Err(NotLocked::Failed(e));
         }
-        std::thread::sleep(std::time::Duration::from_millis(10));
+        return Err(not_locked);
     }
 }
 
@@ -4189,6 +4217,9 @@ pub fn open_if_unlocked(path: &Path, opening: Opening) -> std::io::Result<std::f
 /// was opened must be a regular file.
 fn open_to_lock(path: &Path, options: &mut std::fs::OpenOptions) -> std::io::Result<std::fs::File> {
     use std::os::unix::fs::OpenOptionsExt;
+    // In a test, the simulated share over `path` may fail the open (`SimulatedShare::opens_fail`).
+    #[cfg(test)]
+    simulated_share_before(RawCall::Open, path)?;
     #[allow(clippy::disallowed_methods)] // a file to lock, never truncated and never a link
     let file = (options.read(true).append(true))
         .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
@@ -7958,9 +7989,12 @@ mod tests {
         held.set_len(5).expect("the file is not open for writing");
         assert_eq!(std::fs::read(&plan).unwrap(), b"steps");
         let again = super::open_if_unlocked(&plan, super::Opening::Existing).map(|_| ());
-        assert_eq!(again.unwrap_err().kind(), std::io::ErrorKind::WouldBlock);
+        assert!(
+            matches!(again, Err(super::NotLocked::HeldByAnother)),
+            "{again:?}"
+        );
         let gone = super::open_if_unlocked(&dir.join("gone"), super::Opening::Existing).map(|_| ());
-        assert_eq!(gone.unwrap_err().kind(), std::io::ErrorKind::NotFound);
+        assert!(matches!(gone, Err(super::NotLocked::Gone)), "{gone:?}");
         assert!(!dir.join("gone").exists());
         drop(held);
         std::fs::remove_dir_all(dir).unwrap();

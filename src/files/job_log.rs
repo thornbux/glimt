@@ -5,7 +5,7 @@
 //! format's version, so that a later Glimt can add kinds of record, and an older one leaves a
 //! log of a higher version alone.
 
-use crate::files::file_io::{FileFingerprint, Look, TMP_PREFIX, remove_job_log};
+use crate::files::file_io::{FileFingerprint, Look, NotLocked, TMP_PREFIX, remove_job_log};
 use crate::files::transfer_plan::StepFailed;
 use crate::support::format::escaped_name;
 use std::fs::File;
@@ -458,7 +458,15 @@ impl JobLog {
         let mut bytes = header_bytes(job, began.0, crate::features::remote::instance_id());
         bytes.extend(records_bytes(first));
         let new = crate::files::file_io::Opening::New;
-        let renamed = crate::files::file_io::open_if_unlocked(&made, new).and_then(|mut file| {
+        // A log made new in a hidden folder of this window's own is held by no other window
+        // unless one locked it in the moment before the lock, which is told as the error.
+        let locked = match crate::files::file_io::open_if_unlocked(&made, new) {
+            Ok(file) => Ok(file),
+            Err(NotLocked::HeldByAnother) => Err(std::io::ErrorKind::WouldBlock.into()),
+            Err(NotLocked::Gone) => Err(std::io::ErrorKind::NotFound.into()),
+            Err(NotLocked::Failed(e)) => Err(e),
+        };
+        let renamed = locked.and_then(|mut file: File| {
             file.write_all(&bytes)?;
             file.sync_all()?;
             // In a test, a simulated share that plays a power cut notes these bytes as on disk,
@@ -649,12 +657,15 @@ pub(crate) fn jobs_dir() -> Option<JobsFolder> {
 /// Opens the job log at `path` and reads it, when no running window holds it locked. Returns the
 /// log opened, which holds its lock while it stays open, and what was read. Only a regular file
 /// is opened, never through a link, and it is read as a stream of at most `MAX_DECODE_BYTES`.
-pub(crate) fn read_job_log(path: &Path) -> std::io::Result<(File, LogRead)> {
-    let file =
-        crate::files::file_io::open_if_unlocked(path, crate::files::file_io::Opening::Existing)?;
+/// Returns otherwise why it gave none (`NotLocked`), a read that failed among them.
+pub(crate) fn read_job_log(
+    path: &Path,
+) -> Result<(File, LogRead), crate::files::file_io::NotLocked> {
+    use crate::files::file_io::{Opening, open_if_unlocked};
+    let file = open_if_unlocked(path, Opening::Existing)?;
     let bounded = std::io::Read::take(&file, crate::images::decode::MAX_DECODE_BYTES);
     // The parser is fed broken logs in survives_broken_job_logs.
-    let read = parse_job_log(&mut std::io::BufReader::new(bounded))?;
+    let read = parse_job_log(&mut std::io::BufReader::new(bounded)).map_err(NotLocked::Failed)?;
     Ok((file, read))
 }
 
@@ -707,8 +718,21 @@ pub(crate) fn logs_left_by_a_kill(dir: &JobsFolder) -> Vec<FoundLog> {
         if !kind.is_file() {
             continue;
         }
-        let Ok((file, read)) = read_job_log(&path) else {
-            continue;
+        // A log that a running window holds, or that another window put right and removed
+        // since the folder was read, is passed over. One that cannot be opened or read is told,
+        // once at each start, and left for a later one (`journal::cut_short_plans_in`, which
+        // reads the plans after this, tells it no second time).
+        let (file, read) = match read_job_log(&path) {
+            Ok(read) => read,
+            Err(NotLocked::HeldByAnother | NotLocked::Gone) => continue,
+            Err(NotLocked::Failed(e)) => {
+                crate::files::file_io::save_failed(crate::tf!(
+                    "{name}: {e}",
+                    name = escaped_name(&*path),
+                    e
+                ));
+                continue;
+            }
         };
         // A log that another window put right and removed has no name any more. A failed look
         // at the open file says nothing, and the log is left for a later start.
@@ -910,7 +934,7 @@ fn number<T: std::str::FromStr>(field: &[u8]) -> Option<T> {
 
 #[cfg(test)]
 mod tests {
-    use super::{LogRead, Record};
+    use super::{LogRead, NotLocked, Record};
     use std::path::PathBuf;
 
     /// Returns one record of every kind, with the steps their numbers name before them.
@@ -1020,8 +1044,11 @@ mod tests {
         log.add_records(steps).unwrap();
         log.add_records_synced(synced).unwrap();
         let path = log.path.clone();
-        let refused = super::read_job_log(&path).unwrap_err();
-        assert_eq!(refused.kind(), std::io::ErrorKind::WouldBlock);
+        let refused = super::read_job_log(&path).map(|_| ());
+        assert!(
+            matches!(refused, Err(NotLocked::HeldByAnother)),
+            "{refused:?}"
+        );
         drop(log);
         let (held, read) = super::read_job_log(&path).unwrap();
         let LogRead::Log {
@@ -1269,8 +1296,11 @@ mod tests {
         let log = log.unwrap();
         assert!(held.is_empty(), "the start locked {} new log", held.len());
         assert_eq!(log.path().parent(), Some(dir.as_path()));
-        let refused = super::read_job_log(log.path()).unwrap_err();
-        assert_eq!(refused.kind(), std::io::ErrorKind::WouldBlock);
+        let refused = super::read_job_log(log.path()).map(|_| ());
+        assert!(
+            matches!(refused, Err(NotLocked::HeldByAnother)),
+            "{refused:?}"
+        );
         assert_eq!(
             std::fs::read_dir(&dir).unwrap().count(),
             1,

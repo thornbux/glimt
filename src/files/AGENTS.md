@@ -47,7 +47,9 @@ says.
     - a file that several windows share with `file_io::edit_shared`, which locks, reads,
       changes and writes it as one step (clippy refuses `file_lock` elsewhere);
   - open a lock file and wait for its lock with `file_io::open_and_lock`, and lock a file
-    without waiting (a plan of Rename Many, a delete's log) with `open_if_unlocked`. Both open
+    without waiting (a plan of Rename Many, a delete's log) with `open_if_unlocked`, whose
+    `file_io::NotLocked` tells another window's lock (`HeldByAnother`) and a removed file
+    (`Gone`) from an error, which is told, never taken for another window's work. Both open
     it for writing, which a flock on NFS needs, and never truncate it, follow a link or wait on
     a pipe planted in its place (clippy refuses `File`'s `lock`, `try_lock` and their shared
     forms, and `libc::flock`, `lockf` and `fcntl`);

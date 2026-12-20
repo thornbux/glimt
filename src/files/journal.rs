@@ -18,7 +18,7 @@ use crate::files::file_io::{
     Checked, FileFingerprint, Spelt, StandsAlone, StepOutcome, Stepped, is_surely_dir,
     is_surely_gone, is_surely_there,
 };
-use crate::files::file_io::{remove_job_log, same_file_by_opening};
+use crate::files::file_io::{NotLocked, remove_job_log, same_file_by_opening};
 use crate::files::job_decisions;
 use crate::files::job_decisions::{
     DeleteRecords, DeleteSorted, DiskNow, FolderNoted, FolderSeen, KeySeen, Observations, Seen,
@@ -1889,12 +1889,22 @@ fn note_written_anew_in_job_logs(dir: &JobsFolder, path: &Path, before: FileFing
                 fingerprint,
             })
             .collect();
-        // A plan that a window holds now, running or being put right, is passed over.
-        let Ok(file) = crate::files::file_io::open_if_unlocked(
+        // A plan that a window holds now, running or being put right, is passed over, and so
+        // is one put right and removed since. One that cannot be opened is told.
+        let file = match crate::files::file_io::open_if_unlocked(
             &plan,
             crate::files::file_io::Opening::Existing,
-        ) else {
-            continue;
+        ) {
+            Ok(file) => file,
+            Err(NotLocked::HeldByAnother | NotLocked::Gone) => continue,
+            Err(NotLocked::Failed(e)) => {
+                crate::files::file_io::save_failed(crate::tf!(
+                    "Could not save {name}: {e}",
+                    name = escaped_name(&*plan),
+                    e
+                ));
+                continue;
+            }
         };
         if let Err(e) = JobLog::found(plan.clone(), file).add_records(&written) {
             crate::files::file_io::save_failed(crate::tf!(
@@ -2055,8 +2065,15 @@ pub fn cut_short_plans_in(dir: &JobsFolder) -> Vec<CutShort> {
     // (`JobsFolder::log_files`).
     (dir.log_files().into_iter())
         .filter_map(|plan| {
-            // It reads no more than a decode would.
-            let (file, read) = read_job_log(&plan).ok()?;
+            // It reads no more than a decode would. A plan that a window holds, or that one put
+            // right and removed, is passed over. So is one that cannot be read, which
+            // `logs_left_by_a_kill` told a moment before at this start, as it reads every log.
+            let (file, read) = match read_job_log(&plan) {
+                Ok(read) => read,
+                Err(NotLocked::HeldByAnother | NotLocked::Gone | NotLocked::Failed(_)) => {
+                    return None;
+                }
+            };
             // A plan another window was finishing is skipped. That window deletes the plan
             // before it lets go of the lock, so a file opened just before then is no longer linked.
             is_linked(&file).ok().filter(|is_linked| *is_linked)?;
@@ -2347,10 +2364,26 @@ pub fn repair_cut_short(
     // that asked about it too would do the same steps again, on files already put right. That
     // also holds for one that opened it just before the first deleted it, and got the lock once
     // that one let go.
-    let held =
-        crate::files::file_io::open_if_unlocked(plan, crate::files::file_io::Opening::Existing)
-            .ok()
-            .filter(|file| is_linked(file).unwrap_or(false))?;
+    // Only the lock's answer means another window. A plan that cannot be opened, or whose open
+    // file cannot be looked at, is told and left, and asked about again (#371).
+    let tell = |e: std::io::Error| {
+        let name = escaped_name(&**plan);
+        crate::files::file_io::save_failed(crate::tf!("{name}: {e}", name, e));
+        Some(Repaired::left_alone())
+    };
+    let held = match crate::files::file_io::open_if_unlocked(
+        plan,
+        crate::files::file_io::Opening::Existing,
+    ) {
+        Ok(held) => held,
+        Err(NotLocked::HeldByAnother | NotLocked::Gone) => return None,
+        Err(NotLocked::Failed(e)) => return tell(e),
+    };
+    match is_linked(&held) {
+        Ok(true) => {}
+        Ok(false) => return None,
+        Err(e) => return tell(e),
+    }
     let done = done.map(|d| done_by_names(moves, d));
     // A step whose photo's name another file has taken since the plan was made (while the
     // question waited for "Later") is not taken. Nothing is renamed then, so that a photo and its
@@ -2561,12 +2594,12 @@ pub fn leave_names(
     // Only one window at a time, and only while the plan is there, as `repair_cut_short`.
     let held =
         crate::files::file_io::open_if_unlocked(plan, crate::files::file_io::Opening::Existing)
-            .map_err(|e| match e.kind() {
-                std::io::ErrorKind::NotFound => NotLeft::PutRightElsewhere,
-                std::io::ErrorKind::WouldBlock => NotLeft::Untouched(std::io::Error::other(
+            .map_err(|e| match e {
+                NotLocked::Gone => NotLeft::PutRightElsewhere,
+                NotLocked::HeldByAnother => NotLeft::Untouched(std::io::Error::other(
                     crate::support::lang::tr("another window has them open"),
                 )),
-                _ => NotLeft::Untouched(e),
+                NotLocked::Failed(e) => NotLeft::Untouched(e),
             })?;
     if !is_linked(&held).map_err(NotLeft::Untouched)? {
         return Err(NotLeft::PutRightElsewhere);
@@ -4052,6 +4085,46 @@ mod tests {
         assert!(told.iter().any(|t| t.contains(&name)), "{told:?}");
         assert!(super::cut_short_plans(&plans).is_empty());
         assert!(path.exists());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// A plan of Rename Many that cannot be opened is told and left, never taken for one that
+    /// another window has: once by a start, which goes on, and again when it is put right, which
+    /// renames nothing and asks about it again. Only the lock's answer means another window.
+    /// Risk: an EIO or EACCES on Glimt's own folder leaves a plan cut short without a word (#371).
+    #[test]
+    fn a_plan_that_cannot_be_opened_is_told() {
+        let dir =
+            std::env::temp_dir().join(format!("glimt-test-plan-unopened-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let (plans, p) = (dir.join("plans"), |n: &str| dir.join(n));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(p("a.jpg"), "a").unwrap();
+        let moves = vec![(p("a.jpg"), p("c.jpg"))];
+        let plan = super::start_journal(&plans, &moves).unwrap();
+        let path = plan.path().clone();
+        plan.keep_on_disk();
+        let [cut_short] = &super::cut_short_plans(&plans)[..] else {
+            panic!("not one plan cut short");
+        };
+        let name = path.file_name().unwrap().to_string_lossy().into_owned();
+        let told_of_it = || {
+            let told = crate::files::file_io::take_saves_failed();
+            told.iter().filter(|t| t.contains(&name)).count()
+        };
+        let _ = crate::files::file_io::take_saves_failed();
+        let share = crate::support::test_support::SimulatedShare::over(&plans);
+        share.opens_fail(&path, libc::EIO);
+        let folder = super::JobsFolder::in_a_test(&plans);
+        let _ = super::jobs_cut_short_holding_their_names(&folder, |_| {});
+        assert!(super::cut_short_plans(&plans).is_empty());
+        assert_eq!(told_of_it(), 1, "told other than once at the start");
+        let repaired = super::repair_cut_short(cut_short, true, &super::MarksAtOldNames::new());
+        drop(share);
+        let repaired = repaired.expect("taken for a plan that another window has");
+        assert_eq!((repaired.renamed, repaired.left), (0, 1));
+        assert_eq!(told_of_it(), 1, "the repair did not tell it");
+        assert!(path.exists() && p("a.jpg").exists());
         std::fs::remove_dir_all(dir).unwrap();
     }
 
