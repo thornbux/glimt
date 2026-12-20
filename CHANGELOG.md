@@ -31,8 +31,8 @@ and versions follow [Semantic Versioning](https://semver.org/).
 ### Fixed
 
 - After a rename (F2, Rename Many or its Undo) of the image shown before it had loaded, or a
-  Move of it within a collection, the image stayed blank and the busy pointer stayed until
-  another image was chosen.
+  Move of it or a Rename Folder of its folder while a collection was shown, the image stayed
+  blank and the busy pointer stayed until another image was chosen.
 
 ## [0.124.0] - 2026-12-19
 
