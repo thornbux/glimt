@@ -20,10 +20,9 @@ and versions follow [Semantic Versioning](https://semver.org/).
   the photo but cannot be opened. When the start's question about a Rename Many cut short is
   answered, Finish the renaming and Put the old names back now tell by its name a plan that
   cannot be opened by then, rename nothing and ask about it again, as they did for one that
-  cannot be read, and as Leave the names as they are did for both. Before, these took the error
-  for another window's work, or for no plan, and said nothing. At the start and in a save, a
-  plan or log that another window holds, or has put right and removed, is passed over without
-  a word, as before.
+  cannot be read. Before, these took the error for another window's work, or for no plan, and
+  said nothing. At the start and in a save, a plan or log that another window holds, or has put
+  right and removed, is passed over without a word, as before.
 
 ## [0.125.0] - 2026-12-20
 
