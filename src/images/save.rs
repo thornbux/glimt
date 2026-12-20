@@ -1071,10 +1071,11 @@ fn marks_left_at_the_name() -> crate::support::format::ShownText {
 /// Writes down in a delete's log, before it is done, that Save As sets `side`, the sidecar of
 /// the file at `new` that it replaces, aside under the hidden name `aside`. The next start
 /// gives it back when Glimt was killed while the file there is still as the log knew it
-/// (`journal::deletes_cut_short`). Returns the log, held until the sidecar is back or removed,
-/// and `None` when it could not be written, which is told, as the Save As goes on without it as
-/// a delete does. Returns `None` too when no sidecar is surely at `side`, as nothing is set
-/// aside then. A look that failed counts the sidecar as there.
+/// (`journal::put_right_a_delete`). Returns the log, held and locked until the sidecar is back
+/// or removed, also when a write of it failed, which is told, as the Save As goes on without
+/// its record as a delete does: a log made before its write failed stays locked, so that no
+/// other window's start reads it meanwhile. Returns `None` when no sidecar is surely at `side`,
+/// as nothing is set aside then. A look that failed counts the sidecar as there.
 fn log_set_aside(
     new: &Path,
     side: &Path,
@@ -1092,13 +1093,10 @@ fn log_set_aside(
     };
     let mut log = crate::files::journal::delete_log_in(&dir);
     log.note_aside(new, &[(side.to_path_buf(), aside.to_path_buf())]);
-    match log.take_failure() {
-        Some(e) => {
-            told(e);
-            None
-        }
-        None => Some(log),
+    if let Some(e) = log.take_failure() {
+        told(e);
     }
+    Some(log)
 }
 
 /// Writes `xmp`, the sidecar of the image a copy is made from, as `side`, the sidecar of the
