@@ -16,9 +16,10 @@ and versions follow [Semantic Versioning](https://semver.org/).
   the collection shown; they may stay at their names, as after a Move (ADR 0011). In ordinary use
   they go with the photos as before.
 - A sidecar that a Delete for good had put aside under a hidden name, when Glimt was stopped
-  before the delete took its photo or wrote that it had, goes back beside the photo's name at the
-  next start, also when the photo is gone, and the start says nothing. Before, it stayed hidden
-  until a later start, and the start told it.
+  after the delete took its photo but before it wrote that it had, now goes back beside the
+  photo's name at the next start, and the start says nothing. Before, that start kept it hidden
+  and told it, and a later start deleted it. A photo changed since keeps its sidecar hidden, and
+  the start tells it, as before.
 - A Delete for good of photos without sidecars writes no job log, and so is no longer told as
   a failed write on a full disk or where Glimt's state folder cannot be written. Its log holds only
   the sidecars it puts aside under hidden names, and a log that a start cannot finish stays as it
