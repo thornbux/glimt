@@ -9,47 +9,47 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
-- An error inside Glimt (a panic) while it changed the colour profile, named the window or ran
-  a tool is now told. A colour profile shows "Could not change the colour profile, because
-  Glimt met an error", and the profile before it stays. `--remote name` answers "not done:
-  Glimt met an error while it named the window", and Window → Set Window Name… tells the same
-  in a notice. A tool shows "{name}: Glimt met an error while it ran the tool". Before, none of
-  these was answered or told.
-- A job log or a plan of Rename Many in Glimt's state folder that cannot be opened or read, as
-  after an I/O error or a permission refused, is now told by its name, once at each start, and
-  kept for a later start; such a plan is not asked about at that start. A turn or a copy saved
-  over a photo now tells as not saved a job log that it cannot read, and a plan that renames
-  the photo but cannot be opened. When the start's question about a Rename Many cut short is
-  answered, Finish the renaming and Put the old names back now tell by its name a plan that
-  cannot be opened by then, rename nothing and ask about it again, as they did for one that
-  cannot be read. Before, these took the error for another window's work, or for no plan, and
-  said nothing. At the start and in a save, a plan or log that another window holds, or has put
-  right and removed, is passed over without a word, as before.
+- When Glimt meets an error of its own while it changes the colour profile, names the window or
+  runs a tool, it now says so; before, it said nothing. The colour profile shows "Could not
+  change the colour profile, because Glimt met an error" and keeps the profile it had.
+- `--remote name` answers "not done: Glimt met an error while it named the window", and
+  Window → Set Window Name… shows the same in a notice. A tool shows "{name}: Glimt met an error
+  while it ran the tool".
+- When Glimt cannot open or read one of the logs or Rename Many plans it keeps to finish a job
+  cut short (a disk error, a permission refused), a start now names the file, once at each start,
+  and keeps it for a later start. A Rename Many with such a plan is not asked about at that start.
+- Saving a turned photo, or a copy over a photo, now tells "not saved" when one of those logs
+  cannot be read, or when a Rename Many plan that renames the photo cannot be opened.
+- In the start's question about a Rename Many cut short, Finish the renaming and Put the old
+  names back now name a plan that cannot be opened by then, rename nothing and ask again, as they
+  did for one that cannot be read.
+- Before, Glimt took each of these for another window's work or for nothing left to do, and said
+  nothing. A log or plan that another Glimt window holds, or has finished and removed, is still
+  passed over without a word, at the start and when saving.
 
 ## [0.125.0] - 2026-12-20
 
 ### Changed
 
 - Find Duplicates shows a box for each step of its search, green when done, and names the step
-  running with its count, such as "Reading checksums… 12,400 of 18,000". Before, one
+  that runs with its count, such as "Reading checksums… 12,400 of 18,000". Before, one
   "Comparing…" count started again at each step. By name the search has one step, by size or
   dimensions two, by checksum five and by similarity three.
-- After a sudden end of Glimt in the middle of a Delete for good (a power cut, a crash), the
-  next start no longer forgets the stars and marks of the photos that went, nor takes them out of
-  the collection shown; they may stay at their names, as after a Move (ADR 0011). In ordinary use
-  they go with the photos as before.
-- A sidecar that a Delete for good had put aside under a hidden name, when Glimt was stopped
-  after the delete took its photo but before it wrote that it had, now goes back beside the
-  photo's name at the next start, and the start says nothing. Before, that start kept it hidden
-  and told it, and a later start deleted it. A photo changed since keeps its sidecar hidden, and
-  the start tells it, as before.
-- A Delete for good of photos without sidecars writes no job log, and so is no longer told as
-  a failed write on a full disk or where Glimt's state folder cannot be written. Its log holds only
-  the sidecars it puts aside under hidden names, and a log that a start cannot finish stays as it
-  was found.
-- A start after a sudden end holds back only the files of a Rename Many it puts right. The files
-  of a Delete for good or a Rename Folder that it could not finish yet, as on a card that is not
-  there, are no longer refused a rename, move, delete or mark for the rest of the session.
+- If Glimt ends suddenly (a power cut, a crash) in the middle of a Delete for good, the next start
+  no longer forgets the stars and marks of the photos that went, nor takes them out of the
+  collection shown; they may stay at their names, as after a Move. In ordinary use they go with
+  the photos as before.
+- If Glimt was stopped in a Delete for good just after a photo went but before it noted so, the
+  photo's sidecar, hidden for the moment, now gets its name back at the next start, without a
+  word. Before, that start kept it hidden and said so, and a later start deleted it.
+- A photo changed since keeps its sidecar hidden, and the start says so, as before.
+- A Delete for good of photos without sidecars no longer writes a log of the job, so it no longer
+  fails as not written on a full disk or where Glimt cannot write its own folder
+  (~/.local/state/glimt). With sidecars, the log holds only the sidecars it hides for the moment.
+- A log of a Delete for good that a start cannot finish is left as it was found.
+- After a sudden end, a start holds back only the files of a Rename Many it puts right. Files of
+  a Delete for good or a Rename Folder it could not finish yet, as on a card that is not there,
+  can again be renamed, moved, deleted and marked for the rest of the session.
 
 ### Fixed
 
@@ -62,21 +62,17 @@ and versions follow [Semantic Versioning](https://semver.org/).
 ### Changed
 
 - The crop bar's Save Copy and Cancel buttons have a background, as in windows and dialogs.
-- The logs and folders that Glimt 0.106 and older left after a sudden end are no longer read or
-  removed: a start no longer removes or tells the old folders `renames/`, `moves/` and
-  `deletes/` in Glimt's state folder, nor a log of Glimt 0.92 or older that a log written anew by
-  Glimt 0.93 or 0.94 names, and no longer reads the `old-log` record of Glimt 0.106. A backup
-  still leaves those folders out.
-- After a sudden end of Glimt in the middle of a Rename Folder (a power cut, a crash), the next
-  start no longer moves the stars, marks and collection entries of the files in the folder to its
-  new name; they may stay at the old path. A Rename Folder to another case of its name that was
-  stopped between its two renames still gets its new name at the next start, or its old name
-  back when another folder has taken the new one, also once a card or share that was not there
-  is back; when neither name is free, the start keeps the job for a later one and says so.
-  Photos are never lost (ADR 0011). A Rename Folder to
-  another name now goes through when Glimt's state folder cannot be written, where it kept its
-  name before. In ordinary use the stars, marks and collection entries follow the folder as
-  before.
+- Glimt 0.106 and older left files of their own behind after a sudden end; a start no longer
+  reads, removes or tells about them. A backup still leaves them out.
+- If Glimt ends suddenly (a power cut, a crash) in the middle of a Rename Folder, the next start
+  no longer moves the stars, marks and collection entries of its files to the new name; they may
+  stay at the old path. Photos are never lost. In ordinary use they follow the folder as before.
+- A Rename Folder to another case of its name, stopped between its two renames, still gets the
+  new name at the next start, or its old name back when another folder has taken the new one,
+  also once a card or share that was not there is back.
+- When neither name is free, the start keeps that Rename Folder for a later start and says so.
+- A Rename Folder to another name now goes through when Glimt cannot write its own folder
+  (~/.local/state/glimt); before, the folder kept its name.
 
 ## [0.123.0] - 2026-12-18
 
