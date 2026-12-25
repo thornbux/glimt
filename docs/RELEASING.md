@@ -22,8 +22,9 @@ standing authorization below covering it.
   maintainer on 2026-12-25:
   1. Round 1 reads all the release's own changes (everything since the last tag). What it finds
      that must or should be fixed (*What must be fixed, and when*) is fixed on the release branch.
-  2. Round 2 reads those fixes. After it, only a must fix holds the release back. A should fix
-     becomes an issue for the next minor release, and hardening an issue as always.
+  2. Round 2 reads those fixes, and all text of the release. After it, only a must fix holds the
+     release back. A should fix becomes an issue for the next minor release, except a wrong text,
+     which is corrected at once, and hardening an issue as always.
 
   A must fix found in round 2 or later is fixed, and its fix is read by one more round, until no
   must fix is left. A release is never tagged with a must fix known.
@@ -31,10 +32,12 @@ standing authorization below covering it.
   finds a fault that a fix of this release made, that fix is reverted and its finding becomes an
   issue, unless the finding is a must fix or the release would then be worse than the last one.
   Those are fixed at the root.
-- **Text has no round of its own.** The CHANGELOG, comments and documents are read once, in the
-  last round. A wrong line found there is corrected by the main session from the auditor's text.
+- **Text has no round of its own.** The CHANGELOG, comments and documents are read once, in
+  round 2. A wrong line found there is corrected by the main session from the auditor's text, and no
+  round follows for it.
 - **The tests start early.** Once the features are merged, the dry run, the release tests and the
-  tests under load run beside the audit, so that what they find is fixed with its findings.
+  tests under load (the unit tests of the modules it changes, again and again on a computer kept
+  busy) run beside the audit, so that what they find is fixed with its findings.
 - **The release tests run on the very commit that gets the tag**
   (`tools/release-tests/run.sh`). A change after the run means a new run, also for a release on
   the same day as the last one.
@@ -62,7 +65,8 @@ not spent polishing whatever the last one dug up.
     meant, a feature that does not do what it says;
   - a security hole with a realistic way in: a file or folder that came with a download,
     another user on the computer, a program that can reach Glimt's socket.
-- **Should fix** — goes into the next minor release: slowness at the scale in AGENTS.md's *Goals*
+- **Should fix** — fixed on the release branch when round 1 of a minor release finds it, and
+  otherwise in the next minor release: slowness at the scale in AGENTS.md's *Goals*
   (500,000 files), a risky piece of logic without its check, debt that makes the next bug of a known
   kind likely (see the classes in AGENTS.md's *How to add things*, src/files/AGENTS.md and
   docs/ARCHITECTURE.md).
