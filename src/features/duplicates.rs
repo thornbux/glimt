@@ -413,13 +413,28 @@ impl FindDuplicates {
         }
     }
 
-    /// Take out files that are gone; groups of one are no groups.
+    /// Takes the files `gone` out of the groups, and drops each group left with one file. This is
+    /// the one place that changes the groups shown, and afterwards only files in them are
+    /// checked, as a file in no row cannot be unchecked and has no kept file to look at. A group
+    /// that lost its last unchecked file is unchecked, as its checked files were picked to go
+    /// beside that one. A group checked in full stays so. A warning with nothing left to act on
+    /// goes.
     fn remove(&mut self, gone: &HashSet<&Path>) {
-        for g in &mut self.groups {
-            g.retain(|p| !gone.contains(p.as_path()));
+        for group in &mut self.groups {
+            let had_a_kept_file = group.iter().any(|p| !self.checked.contains(p));
+            group.retain(|p| !gone.contains(p.as_path()));
+            if had_a_kept_file && group.iter().all(|p| self.checked.contains(p)) {
+                group.iter().for_each(|p| {
+                    self.checked.remove(p);
+                });
+            }
         }
         self.groups.retain(|g| g.len() > 1);
-        self.checked.retain(|p| !gone.contains(p.as_path()));
+        let shown: HashSet<&PathBuf> = self.groups.iter().flatten().collect();
+        self.checked.retain(|p| shown.contains(p));
+        if self.checked.is_empty() {
+            self.warning_before = None;
+        }
         self.rows = (self.groups.iter().enumerate())
             .flat_map(|(g, files)| {
                 std::iter::once((g, usize::MAX)).chain((0..files.len()).map(move |f| (g, f)))
@@ -1482,27 +1497,85 @@ mod tests {
         std::fs::remove_dir_all(dir).unwrap();
     }
 
+    /// A file that is gone takes with it the checks that its group was made for: those of a group
+    /// left with one file, which is shown no more, and those of a group whose last unchecked file
+    /// it was. A group checked in full keeps its checks, as after a refusal of some of its files.
+    /// Risk: the permanent button deletes a file that is in no row, or every copy of an original,
+    /// though the user kept one (round 1 of the audit of 0.127.0).
+    #[test]
+    fn a_file_gone_unchecks_what_was_kept_beside_it() {
+        let paths = |names: &str| -> Vec<PathBuf> {
+            (names.chars())
+                .map(|n| PathBuf::from(format!("/dup/{n}")))
+                .collect()
+        };
+        let mut wrong = Vec::new();
+        // (the groups, the files checked, those gone, those checked afterwards)
+        for (groups, checked, gone, left) in [
+            // The kept file is deleted from the main list: its copy is in no row any more.
+            (&["ab", "cd"][..], "bd", "a", "d"),
+            // The trash took one of a group checked in full and refused the other.
+            (&["ab", "cd"], "abd", "a", "d"),
+            // The kept file of three goes, and both copies left were checked.
+            (&["abc", "de"], "bce", "a", "e"),
+            // One of a group checked in full goes, and the two left were picked to go too.
+            (&["abc"], "abc", "a", "bc"),
+            // A checked file goes, and the kept one is still there.
+            (&["abc"], "bc", "b", "c"),
+        ] {
+            let mut window = super::FindDuplicates::new();
+            window.groups = groups.iter().map(|g| paths(g)).collect();
+            window.checked = paths(checked).into_iter().collect();
+            window.warning_before = Some(Removal::ForGood);
+            window.follow_report(&[], &paths(gone), None, &[]);
+            let left: std::collections::HashSet<PathBuf> = paths(left).into_iter().collect();
+            if window.checked != left || window.warning_before.is_none() {
+                wrong.push(format!("{groups:?} {checked} {gone}: {:?}", window.checked));
+            }
+        }
+        assert!(wrong.is_empty(), "{wrong:#?}");
+        // The last checked file goes from the window, and the warning about it with it.
+        let mut window = super::FindDuplicates::new();
+        window.groups = vec![paths("ab")];
+        window.checked = paths("b").into_iter().collect();
+        window.warning_before = Some(Removal::ForGood);
+        window.follow_report(&[], &paths("a"), None, &[]);
+        assert_eq!(window.warning_before, None);
+    }
+
     /// Delete permanently leaves the checked copy alone when it was edited since the search,
-    /// before the question or while it was open, and when the file kept beside it was.
+    /// before the question or while it was open, and when the file kept beside it was, or was
+    /// deleted while the question was open.
     /// Risk: an edited photo, or the last copy of an original, is deleted for good (#422).
     #[test]
     fn the_permanent_button_leaves_a_changed_copy_alone() {
         use crate::support::test_support::run_background_until;
-        for (at, is_before) in [(0, true), (0, false), (1, true), (1, false)] {
-            let (mut app, ctx, found, files) =
-                copies_found(&format!("dup-changed-{at}{is_before}"));
+        // (the case, the file changed, whether before the question, its new bytes or deleted)
+        let changes = [
+            ("kept-before", 0, true, Some("edited")),
+            ("kept", 0, false, Some("edited")),
+            ("kept-deleted", 0, false, None),
+            ("before", 1, true, Some("edited")),
+            ("meanwhile", 1, false, Some("edited")),
+        ];
+        for (case, at, is_before, new_bytes) in changes {
+            let change = |file: &Path| match new_bytes {
+                Some(bytes) => std::fs::write(file, bytes),
+                None => std::fs::remove_file(file),
+            };
+            let (mut app, ctx, found, files) = copies_found(&format!("dup-changed-{case}"));
             if is_before {
-                std::fs::write(&files[at], "edited").unwrap();
+                change(&files[at]).unwrap();
             }
             app.delete_checked(&ctx, &found, Removal::ForGood);
             if !is_before {
-                std::fs::write(&files[at], "edited").unwrap();
+                change(&files[at]).unwrap();
             }
             let (targets, picked) = app.asked_targets().unwrap();
             app.delete_now(&ctx, Removal::ForGood, targets, picked);
             assert!(run_background_until(&mut app, &ctx, |app| !app.working()));
             let told = app.notice.text().unwrap_or_default();
-            assert!(files[1].exists(), "{at} {is_before}: {told}");
+            assert!(files[1].exists(), "{case}: {told}");
             assert!(told.contains("b.png") && told.contains("changed"), "{told}");
             let dir = files[0].parent().and_then(Path::parent).unwrap();
             std::fs::remove_dir_all(dir).unwrap();
