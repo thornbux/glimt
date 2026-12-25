@@ -130,9 +130,10 @@ struct Picture {
 /// had when the search saw it (`Seen`).
 type FoundGroups = (Vec<Vec<PathBuf>>, HashMap<PathBuf, u64>, Seen);
 
-/// What each file of the groups was when the search saw it. Move to Trash leaves out a file that
-/// is no longer so, as it may no longer be what the search found.
-type Seen = HashMap<PathBuf, SeenAs>;
+/// What each file of the groups was when the search saw it, or `None` for one that it could not
+/// look at. A delete leaves out a file that is no longer so, as it may no longer be what the
+/// search found.
+type Seen = HashMap<PathBuf, Option<SeenAs>>;
 
 /// A group's checked files, and its unchecked ones with their fingerprints as the search saw
 /// them (`FindDuplicates::kept_beside_checked`). An unchecked file has `None` when the search
@@ -189,7 +190,12 @@ impl FindDuplicates {
             let (checked, kept): (Vec<&PathBuf>, Vec<&PathBuf>) =
                 group.iter().partition(|p| self.checked.contains(*p));
             let kept = (kept.into_iter())
-                .map(|p| (p.clone(), self.seen.get(p).map(|seen| seen.read)))
+                .map(|p| {
+                    (
+                        p.clone(),
+                        self.seen.get(p).and_then(|seen| Some((*seen)?.read)),
+                    )
+                })
                 .collect::<Vec<_>>();
             (checked.into_iter().cloned().collect::<Vec<_>>(), kept)
         });
@@ -425,16 +431,16 @@ impl FindDuplicates {
         }
     }
 
-    /// Takes the files `gone` out of the groups, and drops each group left with one file. This is
-    /// the one place that changes the groups shown, and afterwards only files in them are
-    /// checked, as a file in no row cannot be unchecked and has no kept file to look at. A group
-    /// that lost its last unchecked file is unchecked, as its checked files were picked to go
-    /// beside that one. A group checked in full stays so. A warning with nothing left to act on
-    /// goes.
+    /// Takes the files `gone`, and those in the folders `gone`, out of the groups, and drops each
+    /// group left with one file. This is the one place that changes the groups shown, and
+    /// afterwards only files in them are checked, as a file in no row cannot be unchecked and has
+    /// no kept file to look at. A group that lost its last unchecked file is unchecked, as its
+    /// checked files were picked to go beside that one. A group checked in full stays so. A
+    /// warning with nothing left to act on goes.
     fn remove(&mut self, gone: &HashSet<&Path>) {
         for group in &mut self.groups {
             let had_a_kept_file = group.iter().any(|p| !self.checked.contains(p));
-            group.retain(|p| !gone.contains(p.as_path()));
+            group.retain(|p| !p.ancestors().any(|a| gone.contains(a)));
             if had_a_kept_file && group.iter().all(|p| self.checked.contains(p)) {
                 group.iter().for_each(|p| {
                     self.checked.remove(p);
@@ -619,7 +625,8 @@ impl crate::App {
         let Some(find_duplicates) = &self.find_duplicates else {
             return;
         };
-        let names = (find_duplicates.seen.iter()).map(|(path, seen)| (path.clone(), seen.name));
+        let names = (find_duplicates.seen.iter())
+            .filter_map(|(path, seen)| Some((path.clone(), (*seen)?.name)));
         let mut as_seen = AsSeen {
             names: names.collect(),
             kept_beside: HashMap::new(),
@@ -758,11 +765,7 @@ pub(crate) fn find(
             let sizes = on_all_cores(&paths, progress, Step::Sizes, size);
             let candidates: Vec<PathBuf> = groups(paths, sizes).into_iter().flatten().collect();
             let looked = on_all_cores(&candidates, progress, Step::Candidates, seen_as);
-            read_as = Some(
-                (candidates.iter().zip(looked))
-                    .filter_map(|(path, seen)| Some((path.clone(), seen?)))
-                    .collect(),
-            );
+            read_as = Some(candidates.iter().cloned().zip(looked).collect());
             let sums = on_all_cores(&candidates, progress, Step::Checksums, |path| {
                 checksum(path, progress)
             });
@@ -801,12 +804,12 @@ pub(crate) fn find(
     }
     groups.sort_by(|a, b| b.len().cmp(&a.len()).then_with(|| a.cmp(b)));
     let seen = (groups.iter().flatten())
-        .filter_map(|path| {
+        .map(|path| {
             let seen = match &mut read_as {
-                Some(read_as) => read_as.remove(path),
+                Some(read_as) => read_as.remove(path).flatten(),
                 None => seen_as(path),
             };
-            Some((path.clone(), seen?))
+            (path.clone(), seen)
         })
         .collect();
     (groups, seen)
@@ -1713,7 +1716,8 @@ mod tests {
                     name: print,
                     read: print,
                 };
-                (p(n), seen)
+                // The search could not look at "c".
+                (p(n), (n != "c").then_some(seen))
             })
             .into();
         let mut report = |removal, gone: &[&str], left: &[(&str, NotDeleted)], back: &[&str]| {
@@ -1755,6 +1759,13 @@ mod tests {
         assert_eq!(report(Removal::Trash, &[], &[], &["a"]), None);
         assert!(report(Removal::Trash, &["d"], &[], &[]).is_some());
         assert_eq!(report(Removal::Trash, &[], &[], &[""]), None);
+        // Move Folder to Trash takes the folder's files out of the groups (#426).
+        window.groups = vec![
+            vec![p("sub/a"), p("sub/b")],
+            vec![p("sub/a"), p("c"), p("d")],
+        ];
+        window.follow_report(&[p("sub")], &[p("sub")], None, &[]);
+        assert_eq!(window.groups, [[p("c"), p("d")]]);
     }
 
     /// A Move to Trash of checked files, and its Undo, reach the result in the window through
