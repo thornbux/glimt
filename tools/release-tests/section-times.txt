@@ -1,197 +1,219 @@
 24	saving turned: PNG, lossless WebP and lossy WebP with EXIF orientation 6
-38	a turned lossy WebP keeps its ICC profile and pixels, also with colour management off
-9	saves at once: a.png and a.webp of 6000x4000, turned one after the other
-13	a turn saved when another folder opens: to the turned image, not the new folder's
+17	a turned lossy WebP keeps its ICC profile and pixels, also with colour management off
+10	saves at once: a.png and a.webp of 6000x4000, turned one after the other
+5	a turn saved when another folder opens: to the turned image, not the new folder's
 5	a JPEG turned and left: its orientation field saved, in the background
-12	Copy to Folder, then Move to Folder while its dialog is open: the copy is done, not a move
-19	a turned image renamed before its turn is saved: the turn saved under the new name
-19	an empty folder: the turn keys leave Glimt running
-20	an image that could not be read, put right by another program: read again when shown again
-20	a turned image removed by another program: its turn goes to no other image
-13	subfolders, auto refresh off: copy and move to the folder and a subfolder
-14	Include Subfolders saved on: on at the next start, off again by --remote subfolders off
-61	no busy loop: zoomed panes, a random slideshow behind a search or in panes one at a time
-22	a delete that fails in a subfolder: the file comes back
-20	a delete that fails in a collection: the image stays in the collection
-24	a delete that fails while the same collection is opened again: the image comes back
-19	a slideshow one pane at a time, the folder read again: the second pane keeps its file
-16	a file of the same name opened in another folder: not at the zoom of the one before
-19	the folder read again while zoomed in: the zoom stays
-16	a refresh keeps the selection: a delete after it takes what was selected
-11	--remote current and selection: the paths, each ending in NUL, also with a line break
-7	--remote info: every key of the image shown and of a file named, with its EXIF, keywords and stars
-11	--remote to a minimized window: answered at once, the image changes once it is shown
-29	--remote quit to a minimized window while copying: it waits, and ends once the copies are whole
-26	SIGTERM while moving to another disk: it waits, ends when every file is moved, marks follow
-3	SIGHUP to a window at rest: it ends at once, and its state is written
-12	thumbnails in the image area (G): ↓ moves a row, Enter shows the image, Esc the grid
-7	the grid in the image area (G) with thumbnails and details on: the side panel has names
-19	View → Thumbnails in Image Area: ticked while the grid shows, not on an image opened from it
-17	View → Thumbnail Size → Large: the grid's thumbnails larger, and the size saved
-15	View → Show File Names Under Thumbnails off: no names under the grid's thumbnails
-15	Ctrl+ and Shift+double-click in the grid in the image area (G): open the file clicked
-9	Ctrl+ and Shift+double-click in the side panel's file list: open the file clicked
-18	--remote select while Delete asks: the answer deletes the file it asked about only
-10	--remote open with a line break in the name: refused, not read as a second command
-11	--remote slideshow on twice keeps it running, off twice keeps it stopped: a state, not a toggle
-8	--remote open of a folder whose name ends in a space: opened as named
-19	a selection the search hides part of: the status bar and the delete's question count the hidden files
-8	--remote run ACTION: an action for scripts runs, one that changes files is refused
-3	glimt --action-list: each action once with its label, and --remote run takes the first
-10	--remote run while a text field has the focus: not done, exit 3 and the reason
-8	--wait --remote run: done once the setting is written, exit 3 when its folder is read-only
-7	--remote previous and run Previous: each one image back
-11	--remote select while Preferences is open: answered at once
-8	--remote select through a linked folder: the files are found
-8	--remote select: right after open, files of the list selected, the others printed
-27	copying 240 files of 25 MB, closed halfway: counted in the status bar, every copy whole
-20	copying, closed twice: stopped after the file at hand, no hidden half copy left
-10	thumbnails with Auto Rotate off
-18	stars follow a renamed file, and go with a deleted one
-13	stars that cannot be saved (a folder that cannot be written): told, not lost silently
-13	a mark set by another window meanwhile: a mark's key here goes from it
-17	stars to XMP for two files, the first one's sidecar not writable: the second still gets them
-13	Rename answered after the folder was read again: the same file renamed
-18	Rename with one file selected by a right-click: that file renamed, not the one shown
-14	Rename answered after --remote next: the file asked about renamed, not the next image
-49	Rename Many of 20,000 in a collection, an image taken out while it runs: the others stay
-22	Rename Many, closed at once: the window waits, every file renamed, no plan left
-16	Rename Many failing halfway: names that swap, and one too long
-23	Rename Many on a FAT card: a change of case and a swap, through the hidden names; a Copy To the card, also through a link
-52	the usual operations on an rclone mount and on an sftp:// folder Glimt mounts with gio
-26	Rename Many with Include Subfolders: the view stays on the folder and its subfolders
-31	Find Duplicates: trash the checked files
-18	pan view: another sort order keeps each date's image
-13	pan view far from the file list's rows: its cells get thumbnails
-8	Escape closes the pan view
-18	pan view: a click selects as in the list, a Shift range in the view's order
-18	a video that is a playlist: ffmpeg opens no file it names
-18	a video opened with videos off, then Open Several Folders: the folders list no videos
-19	added formats: the examples show a .jp2 through ffmpeg and a .fits through astropy
-18	the ImageMagick fallbacks: a .fits and a .dcm without astropy or pydicom's decoders
-26	science formats: a NIfTI volume, an HDF5 dataset and a pathology slide shown
+5	Copy to Folder, then Move to Folder while its dialog is open: the copy is done, not a move
+5	a turned image renamed before its turn is saved: the turn saved under the new name
+9	an empty folder: the turn keys leave Glimt running
+13	an image that could not be read, put right by another program: read again when shown again
+10	a turned image removed by another program: its turn goes to no other image
+9	subfolders, auto refresh off: copy and move to the folder and a subfolder
+3	Include Subfolders saved on: on at the next start, off again by --remote subfolders off
+3	Include Subfolders This Session: on for this run, not kept at the next start
+29	no busy loop: zoomed panes, a random slideshow behind a search or in panes one at a time
+8	a delete that fails in a subfolder: the file comes back
+7	a delete that fails in a collection: the image stays in the collection
+8	a delete that fails while the same collection is opened again: the image comes back
+7	a slideshow one pane at a time, the folder read again: the second pane keeps its file
+9	a file of the same name opened in another folder: not at the zoom of the one before
+8	the folder read again while zoomed in: the zoom stays
+7	a JPEG too large for one decode at 1:1: sharp through djpeg, and told when djpeg fails (#369)
+7	a refresh keeps the selection: a delete after it takes what was selected
+5	--remote current and selection: the paths, each ending in NUL, also with a line break
+1	--remote info: every key of the image shown and of a file named, with its EXIF, keywords and stars
+5	--remote to a minimized window: answered at once, the image changes once it is shown
+36	--remote quit to a minimized window while copying: it waits, and ends once the copies are whole
+41	two jobs at once: a Stop in the list of jobs ends only its own
+47	SIGTERM while moving to another disk: it waits, ends when every file is moved, marks follow
+1	SIGHUP to a window at rest: it ends at once, and its state is written
+5	thumbnails in the image area (G): ↓ moves a row, Enter shows the image, Esc the grid
+4	the grid in the image area (G) with thumbnails and details on: the side panel has names
+9	View → Thumbnails in Image Area: ticked while the grid shows, not on an image opened from it
+8	View → Thumbnail Size → Large: the grid's thumbnails larger, and the size saved
+8	View → Show File Names Under Thumbnails off: no names under the grid's thumbnails
+6	Ctrl+ and Shift+double-click in the grid in the image area (G): open the file clicked
+4	Ctrl+ and Shift+double-click in the side panel's file list: open the file clicked
+5	--remote select while Delete asks: the answer deletes the file it asked about only
+3	--remote open with a line break in the name: refused, not read as a second command
+7	--remote slideshow on twice keeps it running, off twice keeps it stopped: a state, not a toggle
+3	--remote open of a folder whose name ends in a space: opened as named
+8	a selection the search hides part of: the status bar and the delete's question count the hidden files
+3	--remote run ACTION: an action for scripts runs, one that changes files is refused
+1	glimt --action-list: each action once with its label, and --remote run takes the first
+3	--remote run while a text field has the focus: not done, exit 3 and the reason
+3	--wait --remote run: done once the setting is written, exit 3 when its folder is read-only
+3	--remote previous and run Previous: each one image back
+1	--remote select while Preferences is open: answered at once
+3	--remote select through a linked folder: the files are found
+3	--remote select: right after open, files of the list selected, the others printed
+22	copying 240 files of 25 MB, closed halfway: counted in the status bar, every copy whole
+7	copying, closed twice: stopped after the file at hand, no hidden half copy left
+4	thumbnails with Auto Rotate off
+6	stars follow a renamed file, and go with a deleted one
+3	stars that cannot be saved (a folder that cannot be written): told, not lost silently
+3	a mark set by another window meanwhile: a mark's key here goes from it
+4	a mark the last release set is kept by the new build, which moves the marks file
+2	stars to XMP for two files, the first one's sidecar not writable: the second still gets them
+5	Rename answered after the folder was read again: the same file renamed
+4	Rename with one file selected by a right-click: that file renamed, not the one shown
+5	Rename answered after --remote next: the file asked about renamed, not the next image
+56	Rename Many of 20,000 in a collection, an image taken out while it runs: the others stay
+28	Rename Many, closed at once: the window waits, every file renamed, no plan left
+10	Rename Many failing halfway: names that swap, and one too long
+13	Rename Many on a FAT card: a change of case and a swap, through the hidden names; a Copy To the card, also through a link
+39	the usual operations on an rclone mount and on an sftp:// folder Glimt mounts with gio
+13	rclone with files of another user: a case-only Rename, a Move with its sidecar and its Undo, a Rename Many swap, all whole
+31	rclone that ignores case: a case-only Rename, a Move with its sidecar and its Undo, a Rename Many swap, all whole
+13	sshfs over ssh to localhost: a case-only Rename, a Move with its sidecar and its Undo, a Rename Many swap, all whole
+6	Rename Many with Include Subfolders: the view stays on the folder and its subfolders
+20	Find Duplicates: trash the checked files
+8	pan view: another sort order keeps each date's image
+6	pan view far from the file list's rows: its cells get thumbnails
+7	Escape closes the pan view
+9	pan view: a click selects as in the list, a Shift range in the view's order
+2	a video 8,000 wide and 8 high gets a thumbnail of its shape: ffmpeg is asked for no side of 0
+9	a video that is a playlist: ffmpeg opens no file it names
+5	a video opened with videos off, then Open Several Folders: the folders list no videos
+10	added formats: the examples show a .jp2 through ffmpeg and a .fits through astropy
+9	the ImageMagick fallbacks: a .fits and a .dcm without astropy or pydicom's decoders
+13	science formats: a NIfTI volume, an HDF5 dataset and a pathology slide shown
 1	the HDF5 format reads only what the file holds, not the files it names
 5	a NIfTI series in FSL's orientation (LAS, 4D): its first volume, the front at the top
-16	the Bio-Formats format: a microscope file (ICS) shown through bftools
-10	the MRC format: a cryo-EM map's middle section, its top at the top
-18	the DICOM format: an X-ray in the window it names, MONOCHROME1 the right way
-24	the ImageMagick formats: a Photoshop file and a TGA shown, a PNG named .tga not
-132	real files of each format (samples.txt): RAW of eight makes, science and graphics files
-17	a long error under the image: broken into lines inside the image area
-44	search terms combined: and, not (-), or (|) and groups ( )
-31	the .* button beside the search: regular expressions, saved, and the panel stays put
-13	a slideshow from a plain list: its order, relative paths, and the list never written
-20	the desktop asks for high contrast: Glimt takes its High Contrast theme, unless turned off
-30	the size of menus and lists: a setting, and GNOME's text scaling followed
-15	Back from a folder opened in a collection: the collection again
-15	a collection put in order with keys: one place earlier, then to the end
-15	a collection put in order by dragging: a, the first row, dropped below c
-15	a collection put in order in the grid in the image area (G): c dropped before a
-16	a collection put in order in the side panel while the grid shows (G): a dropped below c
-16	a drag in the side panel let go on the grid's empty space (G): the order stays
-10	a notice in the grid in the image area (G): shown over the thumbnails
-26	a rectangle dragged while the folder changes: the selection keeps its files
-31	a rectangle held at the grid's bottom edge: the grid scrolls, the rows passed stay selected
-24	an empty collection: the keys that move images in it leave Glimt running
-18	a collection played in random order: an image taken out of it keeps the others' order
-37	Check Images: a photo cut off in copying and a file that is no picture found and marked
-61	Check Images still running when another folder opens: nothing marked there
-13	a settings file with a byte that is not UTF-8: a menu toggle saves, and leaves the rest as it was
-8	Select by mark: the files with mark 1 selected
-16	Back Up Glimt's Data: settings, marks and collections copied to a dated folder
+10	the Bio-Formats format: a microscope file (ICS) shown through bftools
+5	the MRC format: a cryo-EM map's middle section, its top at the top
+9	the DICOM format: an X-ray in the window it names, MONOCHROME1 the right way
+12	the ImageMagick formats: a Photoshop file and a TGA shown, a PNG named .tga not
+49	real files of each format (samples.txt): RAW of eight makes, science and graphics files
+7	a long error under the image: broken into lines inside the image area
+20	search terms combined: and, not (-), or (|) and groups ( )
+14	the .* button beside the search: regular expressions, saved, and the panel stays put
+4	a slideshow from a plain list: its order, relative paths, and the list never written
+8	the desktop asks for high contrast: Glimt takes its High Contrast theme, unless turned off
+12	the size of menus and lists: a setting, and GNOME's text scaling followed
+7	Back from a folder opened in a collection: the collection again
+5	a collection put in order with keys: one place earlier, then to the end
+5	a collection put in order by dragging: a, the first row, dropped below c
+5	a collection put in order in the grid in the image area (G): c dropped before a
+5	a collection put in order in the side panel while the grid shows (G): a dropped below c
+5	a drag in the side panel let go on the grid's empty space (G): the order stays
+5	a notice in the grid in the image area (G): shown over the thumbnails
+7	a notice's card: a red stripe for an error, a blue one for an ordinary notice
+10	a rectangle dragged while the folder changes: the selection keeps its files
+13	a rectangle held at the grid's bottom edge: the grid scrolls, the rows passed stay selected
+9	an empty collection: the keys that move images in it leave Glimt running
+6	a collection played in random order: an image taken out of it keeps the others' order
+20	Check Images: a photo cut off in copying and a file that is no picture found and marked
+62	Check Images still running when another folder opens: nothing marked there
+5	a settings file with a byte that is not UTF-8: a menu toggle saves, and leaves the rest as it was
+4	Select by mark: the files with mark 1 selected
+7	Back Up Glimt's Data: settings, marks and collections copied to a dated folder
 0	glimt --back-up FOLDER: the same backup without a window, a second one beside the first
-0	glimt --back-up: a folder that is not there is refused, a running job's log left out
-6	Faster without a lock: the delay saved (so the two checks below test something)
-16	a kiosk: a visitor's keys change no saved setting
-15	a kiosk without a runtime folder: told, and Ctrl+Q is its way out; with one, Ctrl+Q is refused
-11	Edit → Tools from the menu: the tool runs on the shown file, Glimt answering meanwhile
-15	a tool with MimeType=: given only the selected files of its types
-15	zoom and fit keys, the wheel and a drag: 1:1 (z), fit (x), the width (h), the height (w), + and -
-5	several folders on the command line: one list, each image with its folder
-9	Open Folder Recursive: the folder with its subfolders, and Include Subfolders on
-8	New Folder (Ctrl+F): made in the folder shown
-8	Up and Home in the toolbar: the parent folder, then the home folder
-7	Mirror, Flip and Rotate 180 as shown: the quarters of the image change places
-7	Play Video (Enter) runs the player set in Preferences with the file
-12	Save This Frame and Export Frames of an animation, from the File menu
+1	glimt --back-up: a folder that is not there is refused, a running job's log left out
+4	Faster without a lock: the delay saved (so the two checks below test something)
+5	a kiosk: a visitor's keys change no saved setting
+12	a kiosk without a runtime folder: told, and Ctrl+Q is its way out; with one, Ctrl+Q is refused
+6	Edit → Tools from the menu: the tool runs on the shown file, Glimt answering meanwhile
+5	a tool with MimeType=: given only the selected files of its types
+16	zoom and fit keys, the wheel and a drag: 1:1 (z), fit (x), the width (h), the height (w), + and -
+1	several folders on the command line: one list, each image with its folder
+4	Open Folder Recursive: the folder with its subfolders, and Include Subfolders on
+5	New Folder (Ctrl+F): made in the folder shown
+7	Up and Home in the toolbar: the parent folder, then the home folder
+8	Mirror, Flip and Rotate 180 as shown: the quarters of the image change places
+4	Play Video (Enter) runs the player set in Preferences with the file
+6	Save This Frame and Export Frames of an animation, from the File menu
 7	the histogram (K, J) draws over the image, and goes away again
-9	full screen info (I): shown in full screen, and hidden by I
-20	Compare (E) and the layouts (L, U, Y, Alt+arrow): the next image beside, below, in a pane
-14	Compare (E): a click on the right half shows the compared image there
-13	Preferences → Keyboard shortcuts: Change gives the action the next key
+8	full screen info (I): shown in full screen, and hidden by I
+22	Compare (E) and the layouts (L, U, Y, Alt+arrow): the next image beside, below, in a pane
+4	Compare (E): a click on the right half shows the compared image there
+11	Preferences → Keyboard shortcuts: Change gives the action the next key
 22	the Help windows: Help Manual (F1), Keyboard Shortcuts, Keyboard Map and About open
-14	Open With: the default application and one from the Open With list, both through gio
-19	Copy Image copies the image as shown: turned by hand
-13	the clipboard: Copy Path and Copy Files from the Select menu, Copy Image from Edit, read back with xclip
-12	the interface in Norwegian in a real window: LANG changes the menu bar, the language setting rules
-21	--lock-settings, then New Window: the new window is locked too
-16	the keyboard focus shown: Tab to a toolbar button, a ring in the accent colour
-19	view filters: Shift+G shows a red image grey, then inverted, and the filter is kept
-19	Tab to a menu, then a click on that same menu: the shortcuts work again
-18	the projector shows the frame of an animation stepped to
-21	a projector larger than the main view: the image sharp there
+13	Open With: the default application and one from the Open With list, both through gio
+9	Copy Image copies the image as shown: turned by hand
+9	the clipboard: Copy Path and Copy Files from the Select menu, Copy Image from Edit, read back with xclip
+9	the interface in Norwegian in a real window: LANG changes the menu bar, the language setting rules
+9	--lock-settings, then New Window: the new window is locked too
+7	the keyboard focus shown: Tab to a toolbar button, a ring in the accent colour
+8	view filters: Shift+G shows a red image grey, then inverted, and the filter is kept
+6	Tab to a menu, then a click on that same menu: the shortcuts work again
+9	the projector shows the frame of an animation stepped to
+12	a projector larger than the main view: the image sharp there
 10	the keyword tree: a box sets the keyword, with its place in the tree
-47	two windows writing one sidecar at once: each waits for the other, both changes kept
-17	the keyword tree: removing an inner level takes the levels below it
-18	the keyword tree under --lock-settings: removed for the session, the file left as it was
-14	a Lightroom catalog: its collection, keyword tree, stars and image keywords imported
-11	a plain list (.m3u) is never renamed or trashed from the menu
-11	an image of a collection moved to another folder: the collection follows it
-46	a move refused where the sidecar's name is another file's, and undone where the source stays
-22	Lightroom's navn.xmp moved, trashed and put back with navn.cr2, not with navn.jpg
-17	a collection renamed by another program while shown: not made again under its old name
-11	a collection renamed, then moved to the trash: its images stay
-35	Ctrl+Z: a file back from the trash, a renamed one back to its old name
-7	File → Set as Wallpaper asks the desktop portal, with the file's URI
-20	File → Open Recent opens a folder of before, also after a restart
-20	Checkerboard behind transparent images: two greys in turn, off by default
-8	a lossy JPEG XL of 6000x4000, as a camera makes one: shown within its memory limit
-20	Shift+C crops: a part dragged over the image, saved beside it with Enter; Esc saves none
-26	a crop whose image is deleted meanwhile saves nothing, not the next image's part
-28	Auto Rotate switched during a crop ends it: the part was chosen on another view
-4	a playlist opened by its name in its own folder shows its images
-16	Ctrl+Shift+S saves as: JPEG at half the size, the extension added, the image kept
-24	File → Copy for Sharing… with Remove All: no place, camera or keywords; pixels and orientation kept
-21	File → Copy for Sharing… of real photos (samples.txt): no place, serial or keyword left; gain maps kept
-24	/ puts the cursor in the search field, without typing itself there
-9	a folder named like an image, a pipe and a link to /dev/zero: listed as they are
-27	printing to a PDF named as one of the images printed: refused, the image kept
-33	printing to a PDF when no image can be read: the file chosen is left as it was
-18	browsing past images writes nothing: a keyword with a comma, a comment with a newline
-20	an exif: search after a keyword was set finds it, without indexing all again
-11	Rename Many cut short by a crash: the old names put back at the next start
-9	Rename Many cut short, finished at the next start: the marks follow the files
-8	size and date columns with thumbnails: the list wide enough for the names
-17	thumbnails without columns: the list is never dragged narrower than a thumbnail
-12	the Pan view's calendar: a day with images shows its first one
-12	the image info template: one whose fields are all empty shows no box
-54	printing 80 images of 3000x2000 to a PDF
-6	printing a contact sheet on landscape paper, with image and page text from templates
-25	Enter in the print dialog's page text ends the typing, not the dialog
-50	closed while printing to a file: Glimt ends once the PDF is whole
-9	screen profile: Adobe RGB, so sRGB red is shown less red
-8	the desktop's screen profile: a stand-in gdbus answers for colord with Adobe RGB
-15	images without a profile, Adobe RGB from EXIF, and the image's own profile left out
-6	the window title: the template in Preferences, this window's own, and back
-33	two windows named left: identify in both, one renamed right by its process ID, next to right only
-36	a full disk during a Move, a Copy, a turned save and a sidecar write: every file kept, told
-16	a share that removes a file but answers its unlink with an error: a Move and a Rename keep the photo
-45	a JPEG still being written, turned with Save Orientation on: the photo whole at its name
-26	real photos (samples.txt) just copied in, turned with Save Orientation on: none called incomplete
-59	Glimt killed (kill -9) during a Move and a Rename Many: every photo and sidecar under a name, the renamed stars follow
-47	Glimt killed (kill -9) during a Move to Trash and a Delete: no sidecar at the name of a photo that went, nothing lost, and after a Delete stars only on a later photo there
-30	the last release killed (kill -9) during a Move: a start of this one removes its Move log
-28	the last release killed (kill -9) during a Rename Many: a start of this one puts its plan right once
-180	Glimt killed (kill -9) mid-job on a stick that is then taken out: each job log and the marks wait for it, and are put right once it is back
-62	a keyword save that fails, then Ctrl+Q at once: the failure shown, the window stays open
-35	the trash failing partway, its disk full or gio failing: each photo there or in the trash, told, Undo puts back what went
-41	Glimt's own files on a full disk: the marks file, a collection, Rename Many's plan; nothing lost, told
-20	a photo and its sidecar split by a full disk during a Move and a Copy: never one without the other
-19	a Move to another disk whose unlink of the source is refused: the photo kept, its stars on it, told
-54	a read that fails (EIO) during a Copy, a Move, Copy for Sharing and Save As: the photo kept, no part left, told
-29	a share that stops answering: the image after it is decoded, the info panel shows its own EXIF
-133	a Move to a share that stops answering: given up after a minute, the photo free again
-56	Copy for Sharing, Crop and Save As onto a full disk: no name written over, no part left, told
-94	Glimt killed (kill -9) during a turn's save, a sidecar write and a Lightroom import: each file whole
-67	the folder tree: 100,000 folders, opened at the folder shown, one opened by a click
-16	as a Flatpak: the host's programs asked of flatpak-spawn, the fallbacks taken on the host
+23	two windows writing one sidecar at once: each waits for the other, both changes kept
+8	the keyword tree: removing an inner level takes the levels below it
+8	the keyword tree under --lock-settings: removed for the session, the file left as it was
+7	a Lightroom catalog: its collection, keyword tree, stars and image keywords imported
+4	a plain list (.m3u) is never renamed or trashed from the menu
+3	an image of a collection moved to another folder: the collection follows it
+16	a move refused where the sidecar's name is another file's, and undone where the source stays
+8	Lightroom's navn.xmp moved, trashed and put back with navn.cr2, not with navn.jpg
+10	a collection renamed by another program while shown: not made again under its old name
+8	a collection renamed, then moved to the trash: its images stay
+29	Ctrl+Z: a file back from the trash, a renamed one back to its old name
+6	File → Set as Wallpaper asks the desktop portal, with the file's URI
+16	File → Open Recent opens a folder of before, also after a restart
+9	Checkerboard behind transparent images: two greys in turn, off by default
+11	a lossy JPEG XL of 6000x4000, as a camera makes one: shown within its memory limit
+19	Shift+C crops: a part dragged over the image, saved beside it with Enter; Esc saves none
+12	a crop whose image is deleted meanwhile saves nothing, not the next image's part
+13	Auto Rotate switched during a crop ends it: the part was chosen on another view
+1	a playlist opened by its name in its own folder shows its images
+12	Ctrl+Shift+S saves as: JPEG at half the size, the extension added, the image kept
+10	File → Copy for Sharing… with Remove All: no place, camera or keywords; pixels and orientation kept
+35	File → Copy for Sharing… of real photos (samples.txt): no place, serial or keyword left; gain maps kept
+15	/ puts the cursor in the search field, without typing itself there
+8	a folder named like an image, a pipe and a link to /dev/zero: listed as they are
+9	printing to a PDF named as one of the images printed: refused, the image kept
+11	printing to a PDF when no image can be read: the file chosen is left as it was
+6	browsing past images writes nothing: a keyword with a comma, a comment with a newline
+17	an exif: search after a keyword was set finds it, without indexing all again
+4	Rename Many cut short by a crash: the old names put back at the next start
+2	Rename Many cut short, finished at the next start: the marks follow the files
+3	size and date columns with thumbnails: the list wide enough for the names
+1	the folder path: a click on a folder in it opens that folder
+7	the folder path: a click after the folders types a path, Enter opens it, Esc goes back
+8	thumbnails without columns: the list is never dragged narrower than a thumbnail
+10	the Pan view's calendar: a day with images shows its first one
+9	the image info template: one whose fields are all empty shows no box
+93	printing 80 images of 3000x2000 to a PDF
+4	printing a contact sheet on landscape paper, with image and page text from templates
+10	Enter in the print dialog's page text ends the typing, not the dialog
+92	closed while printing to a file: Glimt ends once the PDF is whole
+6	screen profile: Adobe RGB, so sRGB red is shown less red
+6	the desktop's screen profile: a stand-in gdbus answers for colord with Adobe RGB
+10	images without a profile, Adobe RGB from EXIF, and the image's own profile left out
+5	the window title: the template in Preferences, this window's own, and back
+17	two windows named left: identify in both, one renamed right by its process ID, next to right only
+16	a full disk during a Move, a Copy, a turned save and a sidecar write: every file kept, told
+6	a share that removes a file but answers its unlink with an error: a Move and a Rename keep the photo
+23	a JPEG still being written, turned with Save Orientation on: the photo whole at its name
+27	real photos (samples.txt) just copied in, turned with Save Orientation on: none called incomplete
+24	Glimt killed (kill -9) during a Move and a Rename Many: every photo and sidecar under a name, the renamed stars follow
+23	Glimt killed (kill -9) during the Undo of a Move: every photo and sidecar under a name
+4	Glimt killed (kill -9) during an Undo from the trash: every photo and sidecar in the folder or in the trash, no log left
+11	Glimt killed (kill -9) during a Move to Trash and a Delete: no sidecar at the name of a photo that went, nothing lost
+23	The last release killed (kill -9) during a Delete for good: a start of this one keeps every photo and sidecar, none hidden, no log left; a Rename Folder goes through where no log can be written
+9	the last release killed (kill -9) during a Rename Many: a start of this one puts its plan right once
+9	Glimt killed (kill -9) mid-job on a stick that is then taken out: each job log and the marks wait for it, and are put right once it is back
+31	a keyword save that fails, then Ctrl+Q at once: the failure shown, the window stays open
+18	the trash failing partway, its disk full or gio failing: each photo there or in the trash, told, Undo puts back what went
+23	Glimt's own files on a full disk: the marks file, a collection, Rename Many's plan; nothing lost, told
+10	a photo and its sidecar split by a full disk during a Move and a Copy: never one without the other
+9	a Move to another disk whose unlink of the source is refused: the photo kept, its stars on it, told
+23	a read that fails (EIO) during a Copy, a Move, Copy for Sharing and Save As: the photo kept, no part left, told
+1	a tree listed: the status bar counts the folders and images read so far
+9	Include Subfolders on a share with a folder that cannot be read, whose time changes at each look: the tree is read once
+47	a tree on a share: changes in two folders read only those two, and none is read while a delete runs
+52	a tree listed: a thin line pulses at the bottom of the file list, and is gone after
+16	a share that stops answering: the image after it is decoded, the info panel shows its own EXIF
+37	a slideshow of a tree on a slow share: the subfolders' images while the tree is read
+22	a slideshow of a tree on a slow share: the end of a round never waits for the walk
+47	a slideshow of a tree on a slow share: R off during the walk goes on in name order at once, F5 keeps the round
+123	a slideshow of a tree on a share that serves one call at a time: the tree walked once, a slide every few seconds, Page Down at once
+93	a change in one subfolder of a tree on a share that serves one call at a time: that subfolder read again, not the tree
+67	a Move to a share that stops answering: given up after a minute, the photo free again
+22	Copy for Sharing, Crop and Save As onto a full disk: no name written over, no part left, told
+69	Glimt killed (kill -9) during a turn's save, a sidecar write and a Lightroom import: each file whole
+40	the folder tree: 100,000 folders, opened at the folder shown, one opened by a click
+14	as a Flatpak: the host's programs asked of flatpak-spawn, the fallbacks taken on the host

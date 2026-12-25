@@ -1520,6 +1520,7 @@ for v in new old; do
         jobs=$(printf '2 jobs \xee\x84\xbc')
         click_text 1 "$jobs"
         until_drawn "Stop, Copying"
+        shot two-jobs
         key Escape
         until_ok '[ -z "$(where "Stop, Copying")" ]' || fail "Esc did not close the list of jobs"
         click_text 1 "$jobs"
