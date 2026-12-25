@@ -8,7 +8,7 @@ use crate::files::file_io::{
     StepOutcome, Stepped, Transfer, copy_never_over_until_stopped, fingerprint,
     move_never_over_until_stopped,
 };
-use crate::files::file_ops::{Job, Moved, name_in_the_way, name_put_in};
+use crate::files::file_ops::{Job, Moved, StopReader, name_in_the_way, name_put_in};
 use crate::files::journal;
 use crate::files::transfer_plan::{FileIs, InTheUndo, Leaving, PhotoOutcome, Stayed, StepFailed};
 use crate::metadata::xmp;
@@ -140,7 +140,7 @@ pub(crate) fn put_files(
     paths: &[PathBuf],
     (picked, dest): (&PickedFingerprints, &Path),
     transfer: Transfer,
-    job: &Job,
+    job: (&Job, StopReader),
 ) -> (Vec<ShownText>, Vec<(PathBuf, PathBuf)>) {
     let to = paths.iter().map(|path| name_put_in(dest, path)).collect();
     let picked = Fingerprints::Picked(picked);
@@ -197,7 +197,7 @@ fn put_photos(
     (from, to): (&[PathBuf], Vec<PathBuf>),
     fingerprints: Fingerprints,
     transfer: Transfer,
-    job: Option<&Job>,
+    job: Option<(&Job, StopReader)>,
 ) -> (Vec<(PathBuf, PhotoOutcome)>, Vec<ShownText>) {
     // Each folder is read once for the whole job (`xmp::AdobeNames`).
     let mut names = xmp::AdobeNames::arriving(to.iter().cloned());
@@ -206,7 +206,7 @@ fn put_photos(
     // that could not go stays, so that its stem's sidecar stays beside it.
     let mut leaving = Leaving::new(from, transfer);
     let (mut folders, mut pending) = (xmp::FolderIds::new(), PendingSync::new());
-    let is_stopped = || job.is_some_and(Job::is_stopped);
+    let is_stopped = || job.as_ref().is_some_and(|(_, stop)| stop.is_stopped());
     let mut outcomes = Vec::with_capacity(from.len());
     let photos = from.iter().zip(&to).enumerate();
     for (i, (path, target)) in photos.take_while(|_| !is_stopped()) {
@@ -280,7 +280,7 @@ fn put_photos(
             crate::support::threads::panic_in_a_test_at(path);
             put_one()
         });
-        if let Some(job) = job {
+        if let Some((job, _)) = &job {
             job.count_done(1);
         }
         let left = || crate::files::file_io::where_a_step_left_the_file(path, target);
@@ -290,7 +290,7 @@ fn put_photos(
         }
         outcomes.push((target.clone(), outcome));
     }
-    job.inspect(|job| job.read_stop_the_last_time());
+    drop(job);
     let errors = sync_the_folders_of(from, &outcomes, transfer, pending.into_syncs());
     (outcomes, errors)
 }
@@ -596,7 +596,8 @@ mod tests {
             let paths = [from.join("a.cr2")];
             let picked = crate::files::file_io::PickedFiles::new(paths.to_vec());
             let (_, picked) = picked.wait_for_fingerprints();
-            let (errors, put) = super::put_files(&paths, (&picked, &to), transfer, &job);
+            let (errors, put) =
+                super::put_files(&paths, (&picked, &to), transfer, (&job, job.offer_stop()));
             drop(share);
             assert!(put.is_empty(), "{transfer:?}");
             assert_eq!(errors.len(), 1, "{transfer:?}");
@@ -665,7 +666,12 @@ mod tests {
         let share = crate::support::test_support::SimulatedShare::over(&dir);
         share.cannot_rename_in_one_step();
         share.unlink_fails(&from.join("a.cr2.xmp"), libc::EPERM);
-        let (errors, put) = super::put_files(&paths, (&picked, &to), super::Transfer::Move, &job);
+        let (errors, put) = super::put_files(
+            &paths,
+            (&picked, &to),
+            super::Transfer::Move,
+            (&job, job.offer_stop()),
+        );
         drop(share);
         assert_eq!(put, [(from.join("a.nef"), to.join("a.nef"))], "{errors:?}");
         assert!(errors[0].contains("stays where it was"), "{errors:?}");
@@ -746,7 +752,12 @@ mod tests {
         let picked = crate::files::file_io::PickedFiles::new(paths.clone());
         let (_, picked) = picked.wait_for_fingerprints();
         MOUNT_TABLES_PARSED.set(0);
-        let (errors, put) = super::put_files(&paths, (&picked, &to), super::Transfer::Move, &job);
+        let (errors, put) = super::put_files(
+            &paths,
+            (&picked, &to),
+            super::Transfer::Move,
+            (&job, job.offer_stop()),
+        );
         assert_eq!(put.len(), paths.len(), "{errors:?}");
         assert!(
             MOUNT_TABLES_PARSED.get() <= 2,
@@ -961,7 +972,7 @@ mod tests {
         share.unlink_fails(&from.join("a.jpg.xmp"), libc::EIO);
         STEPS_AND_SYNCS.take();
         let how = super::Transfer::Move;
-        let (errors, put) = super::put_files(&paths, (&picked, &to), how, &job);
+        let (errors, put) = super::put_files(&paths, (&picked, &to), how, (&job, job.offer_stop()));
         drop(share);
         let steps = STEPS_AND_SYNCS.take();
         assert!(put.is_empty(), "{errors:?}");
@@ -1029,7 +1040,8 @@ mod tests {
                 false => share.after_open_to_copy(&paths[0], swap),
             }
             let how = super::Transfer::Copy;
-            let (errors, put) = super::put_files(&paths, (&picked, &to), how, &job);
+            let (errors, put) =
+                super::put_files(&paths, (&picked, &to), how, (&job, job.offer_stop()));
             drop(share);
             let row = format!("{swapped_before_the_open}: {errors:?}");
             assert!(put.is_empty(), "{row}");
@@ -1062,7 +1074,7 @@ mod tests {
         let writes = crate::files::file_ops::JobWrites::TheFiles;
         let job = super::Job::new("Copying", 1, writes, Vec::new());
         let how = super::Transfer::Copy;
-        let (errors, put) = super::put_files(&paths, (&picked, &to), how, &job);
+        let (errors, put) = super::put_files(&paths, (&picked, &to), how, (&job, job.offer_stop()));
         assert_eq!(put.len(), 1, "{errors:?}");
         assert_eq!(std::fs::read_to_string(to.join("a.jpg")).unwrap(), "photo");
         std::fs::remove_dir_all(dir).unwrap();
@@ -1394,7 +1406,8 @@ mod tests {
                 let picked_now = crate::files::file_io::PickedFiles::new(paths.clone());
                 let (_, fingerprints) = picked_now.wait_for_fingerprints();
                 let how = transfer;
-                let (errors, put) = super::put_files(&paths, (&fingerprints, &to), how, &job);
+                let (errors, put) =
+                    super::put_files(&paths, (&fingerprints, &to), how, (&job, job.offer_stop()));
                 let case = format!("{transfer:?} of {picked:?} among {files:?}: {errors:?}");
                 assert!(errors.is_empty() && put.len() == paths.len(), "{case}");
                 let (went, stayed): (Vec<&str>, Vec<&str>) = match transfer {
@@ -1435,7 +1448,6 @@ mod tests {
     fn each_failed_step_ends_the_photo_and_its_sidecar_as_before() {
         use crate::support::test_support::SimulatedShare;
         use std::path::Path;
-        use std::sync::atomic::Ordering;
         #[derive(Clone, Copy, Debug, PartialEq)]
         enum Way {
             Move,
@@ -1608,7 +1620,7 @@ mod tests {
                 |source, _, job, share| {
                     share.moves_cross_devices();
                     let job = std::sync::Arc::clone(job);
-                    let stop = move || job.stop_requested.store(true, Ordering::Relaxed);
+                    let stop = move || job.ask_to_stop();
                     share.after_open_to_copy(source.join("a.jpg"), stop);
                 },
                 [
@@ -1668,7 +1680,12 @@ mod tests {
                         };
                         let paths = [photo.clone()];
                         let how = transfer;
-                        let (errors, put) = super::put_files(&paths, (&picked, target), how, &job);
+                        let (errors, put) = super::put_files(
+                            &paths,
+                            (&picked, target),
+                            how,
+                            (&job, job.offer_stop()),
+                        );
                         let counted_as = match &put[..] {
                             [] => "stays",
                             [pair] if *pair == (photo.clone(), put_at.clone()) => "put",
@@ -1906,7 +1923,7 @@ mod tests {
             std::slice::from_ref(&a),
             (&picked, &to),
             super::Transfer::Move,
-            &job,
+            (&job, job.offer_stop()),
         );
         drop(share);
         assert!(put.is_empty() && errors.len() == 1, "{errors:?}");
@@ -1989,7 +2006,12 @@ mod tests {
                 let job = super::Job::new("Moving", case.picked.len(), writes, Vec::new());
                 let picked = crate::files::file_io::PickedFiles::new(case.picked.clone());
                 let (_, picked) = picked.wait_for_fingerprints();
-                let (_errors, _put) = super::put_files(&case.picked, (&picked, to), transfer, &job);
+                let (_errors, _put) = super::put_files(
+                    &case.picked,
+                    (&picked, to),
+                    transfer,
+                    (&job, job.offer_stop()),
+                );
             }
             (to, job) => panic!("no transfer {job:?} to {to:?}"),
         }

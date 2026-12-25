@@ -6,8 +6,8 @@ use crate::files::file_io::{
     Checked, ListedFile, PickedFingerprints, Spelt, StandsAlone, StepOutcome,
 };
 use crate::files::file_ops::{
-    Job, Moved, NamesAfterAFailure, RenameFailed, RenameOutcome, ReportedUndo, Undo, UndoOnTheWay,
-    UndoTaken, name_in_the_way_told, with_fingerprint,
+    Job, Moved, NamesAfterAFailure, RenameFailed, RenameOutcome, ReportedUndo, StopReader, Undo,
+    UndoOnTheWay, UndoTaken, name_in_the_way_told, with_fingerprint,
 };
 use crate::files::journal::StepProof;
 use crate::files::rename_plan::{
@@ -32,7 +32,7 @@ pub(super) fn rename_undoable(
     plans: Option<PathBuf>,
     (listed, to): (Vec<ListedFile>, Vec<PathBuf>),
     (picked, undoing, undo_on_the_way): (&PickedFingerprints, Option<UndoTaken>, UndoOnTheWay),
-    job: &Job,
+    job: (&Job, StopReader),
     marks: &journal::MarksWhenBegun,
 ) -> RenameOutcome {
     let from: Vec<PathBuf> = listed.iter().map(|f| f.path().to_path_buf()).collect();
@@ -100,7 +100,7 @@ pub(super) fn rename_undoable(
 pub(super) fn rename_files_planned_in(
     plans: Option<PathBuf>,
     (photos_from, photos_to): (Vec<PathBuf>, Vec<PathBuf>),
-    job: &Job,
+    (job, stop): (&Job, StopReader),
     picked: &PickedFingerprints,
     marks: &journal::MarksWhenBegun,
 ) -> Result<Option<journal::RenamesDone>, RenameFailed> {
@@ -125,7 +125,7 @@ pub(super) fn rename_files_planned_in(
     let mut locks = Vec::new();
     for k in 0..plan.moves().len() {
         // On Stop, the names done so far go back, by the same steps a failure takes.
-        let stopped = job.is_stopped();
+        let stopped = stop.is_stopped();
         let p = plan.photos().photo_of_step(k);
         if plan.photos().is_first_step_of_photo(k) {
             // The locks of the photo before go first, as both may hold one lock.
@@ -148,8 +148,8 @@ pub(super) fn rename_files_planned_in(
             (false, Ok(proof)) => do_a_step(&mut journal, k, proof),
         };
         if let Err((ended, e)) = step {
-            // Nothing below reads Stop: the names go back whole.
-            job.read_stop_the_last_time();
+            // The names go back whole, whatever Stop says.
+            drop(stop);
             // Otherwise the renames are undone so that no file is left under a hidden
             // temporary name, by the same steps the next start would take.
             locks.clear();
@@ -180,7 +180,7 @@ pub(super) fn rename_files_planned_in(
             job.count_done(1);
         }
     }
-    job.read_stop_the_last_time();
+    drop(stop);
     drop(locks);
     // The plan stays until the window has followed the new names with the marks and
     // collections, so that a kill before their writes leaves it for the next start.

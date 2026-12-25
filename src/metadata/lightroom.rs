@@ -577,7 +577,7 @@ impl crate::App {
                     "Lightroom's stars or keywords not written to the sidecars of {count}",
                     count = count(failed, "image")
                 )),
-                _ if job.is_stopped() => Some(job.stopped_text()),
+                _ if job.was_stopped() => Some(job.stopped_text()),
                 _ => None,
             },
         );

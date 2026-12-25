@@ -723,7 +723,7 @@ impl crate::App {
                     "The keyword could not be saved for {count}",
                     count = count(failed, "file")
                 )),
-                _ if job.is_stopped() => Some(job.stopped_text()),
+                _ if job.was_stopped() => Some(job.stopped_text()),
                 // One sentence, so each language can put the words in its own order.
                 _ if n > 1 => Some(match on {
                     true => tf!(
@@ -921,7 +921,7 @@ impl crate::App {
                     "Keywords could not be saved for {count}",
                     count = count(failed, "file")
                 )),
-                _ if job.is_stopped() => Some(job.stopped_text()),
+                _ if job.was_stopped() => Some(job.stopped_text()),
                 _ => Some(tf!("Keywords added to {count}", count = count(n, "file"))),
             },
         );
