@@ -68,6 +68,7 @@ impl crate::App {
         if self.folder.wants_relist() && !self.folder.is_listing() {
             self.relist_changes(ctx);
         }
+        self.sum_folder_when_owed(ctx);
         self.slideshow_tick(ctx);
         self.look_for_updates(ctx);
         if let Some(all) = self.folder.take_together() {

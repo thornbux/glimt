@@ -52,7 +52,7 @@ const SHARE_LOOKS_A_SECOND: Duration = Duration::from_millis(100);
 /// that the watcher saw lists the folder again. A sync client that writes into a tree of
 /// 500,000 files every second then has it read at most a fifth of the time, while a small
 /// folder, listed in milliseconds, is read again at once.
-const REST_AFTER_LISTING: u32 = 4;
+pub(crate) const REST_AFTER_LISTING: u32 = 4;
 
 /// How many changed folders of a tree are kept to be read again on their own. When more have
 /// changed, the whole tree is read, so a tree that a sync client writes into every second does
@@ -1385,8 +1385,9 @@ impl Listing {
     /// of the folders and the identity it was found with. The list takes the parts in, which
     /// replace the folders' names with what they hold now, and keeps the rest of the tree as it
     /// is. The folders watched are those watched before, with the ones read again replaced by
-    /// what was read. As a whole listing does, it looks at what the names are sorted by, and sums
-    /// the folder's size anew. `before` is the list in an EXIF date order.
+    /// what was read. As a whole listing does, it looks at what the names are sorted by. The
+    /// folder's size is summed later (`App::sum_folder_when_owed`). `before` is the list in an EXIF
+    /// date order.
     fn send_folders_read_again(
         mut self,
         (folders, mut files, before): (Vec<PathBuf>, Vec<ListedName>, Option<Vec<ListedName>>),
@@ -1450,33 +1451,7 @@ impl Listing {
         };
         if self.tx.send(listed).is_ok() {
             self.ctx.request_repaint();
-            self.send_sizes();
         }
-    }
-
-    /// Reads the folder, or its tree, once more and sends the sizes of its images, summed from the
-    /// directory entries in chunks, so the status bar fills in gradually without a copy of the
-    /// whole list in memory. A tree is read a folder at a time, unsorted. On a share they are not
-    /// summed, as that is a look at each file and the tree read again.
-    fn send_sizes(self) {
-        let places = [self.dir.clone()];
-        if self.recursive {
-            let sizes = walk(&self.dir, self.types)
-                .flatten()
-                .flat_map(|(rel, _, files, _)| {
-                    let folder = self.dir.join(rel);
-                    (files.into_iter()).filter_map(move |f| file_size(&folder.join(f.0)))
-                });
-            return send_sizes_unless_on_a_share(&places, true, sizes, self.size_tx, &self.ctx);
-        }
-        let images = std::fs::read_dir(&self.dir)
-            .into_iter()
-            .flatten()
-            .flatten()
-            .filter(|e| listing::kind(e).0 && is_listed(&e.path(), self.types));
-        // Through a link, the size of the file it points to, as the list shows that.
-        let sizes = images.filter_map(|e| file_size(&e.path()));
-        send_sizes_unless_on_a_share(&places, false, sizes, self.size_tx, &self.ctx);
     }
 
     /// Lists a folder, or its tree, whose images it sends as they are read. `before` is the
@@ -1593,7 +1568,12 @@ impl Listing {
             saved_list::save(key, &plain, ticket);
         }
         // The sizes come afterwards.
-        self.send_sizes();
+        send_folder_sizes(
+            (&self.dir, self.recursive),
+            self.types,
+            self.size_tx,
+            &self.ctx,
+        );
     }
 }
 
@@ -2284,6 +2264,11 @@ impl crate::App {
         let c = &self.config;
         let (by, ascending, case) = (c.sort, c.sort_ascending, c.sort_case_sensitive);
         let recursive = self.folder.recursive;
+        // Only a whole read sums the folder itself, so a sum under way goes on beside the others.
+        match reads {
+            ListingReads::Whole => self.status_bar.sum_folder(size_rx),
+            ListingReads::Folders(_) => self.status_bar.folder_size().owe_a_sum(),
+        }
         let known = self.folder.known_for(&reads, &self.tree_listed_as());
         self.folder.tree_read_before =
             (self.folder.listed_as.as_ref()).map_or(ListRead::PartsLeftOut, |(_, read)| *read);
@@ -2388,7 +2373,6 @@ impl crate::App {
         );
         self.folder.listing_rx = Receiving::of(rx);
         self.folder.listing_version = self.list.version();
-        self.status_bar.sum_folder(size_rx);
         self.folder.listing_starts();
     }
 
@@ -2843,6 +2827,7 @@ impl crate::App {
         (read_in, listed_from): (Duration, Instant),
     ) {
         self.folder.last_listed = self.folder.listings_started;
+        self.status_bar.folder_size().listing_is_done();
         let read = match (&rows, left_out.is_empty(), tree_read) {
             (Some(_), true, ListRead::Whole) => ListRead::Whole,
             _ => ListRead::PartsLeftOut,
@@ -3437,6 +3422,26 @@ impl crate::App {
         }
     }
 
+    /// Sums the folder's size once more in the background when that is owed and due
+    /// (`FolderSize::is_sum_due`). The size of several folders or a collection is summed by
+    /// their listings alone.
+    pub(crate) fn sum_folder_when_owed(&mut self, ctx: &egui::Context) {
+        let files_leave = self.a_job_works_in_the_places_shown();
+        let is_one_place = self.folder.collection.is_none() && self.folder.folders.is_empty();
+        if !is_one_place || !self.status_bar.folder_size().is_sum_due(files_leave, ctx) {
+            return;
+        }
+        let (tx, rx) = mpsc::channel();
+        self.status_bar.folder_size().sum_again(rx);
+        let (dir, recursive) = (self.folder.dir.clone(), self.folder.recursive);
+        let (types, ctx) = (self.shown_types(), ctx.clone());
+        let mut gate = listing::ReadsFirst::for_files_anywhere(self.decoding.images_awaited());
+        threads::spawn(Busy::NoPointer(threads::Unwaited::LookUp), move || {
+            gate.before_a_look(&dir);
+            send_folder_sizes((&dir, recursive), types, tx, &ctx);
+        });
+    }
+
     pub(crate) fn receive_sizes(&mut self) {
         self.status_bar.receive_sizes();
         let mut size = self.list.match_size();
@@ -3777,6 +3782,34 @@ fn look_this_second(
         read[i].1 = now;
     }
     (changed, looked)
+}
+
+/// Reads the folder `dir`, with its tree when `recursive`, once more and sends the sizes of its
+/// images, summed from the directory entries in chunks, so the status bar fills in gradually
+/// without a copy of the whole list in memory. A tree is read a folder at a time, unsorted. On a
+/// share they are not summed, as that is a look at each file and the tree read again.
+fn send_folder_sizes(
+    (dir, recursive): (&Path, bool),
+    types: Types,
+    size_tx: mpsc::Sender<u64>,
+    ctx: &egui::Context,
+) {
+    let places = [dir.to_path_buf()];
+    if recursive {
+        let sizes = walk(dir, types).flatten().flat_map(|(rel, _, files, _)| {
+            let folder = dir.join(rel);
+            (files.into_iter()).filter_map(move |f| file_size(&folder.join(f.0)))
+        });
+        return send_sizes_unless_on_a_share(&places, true, sizes, size_tx, ctx);
+    }
+    let images = std::fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|e| listing::kind(e).0 && is_listed(&e.path(), types));
+    // Through a link, the size of the file it points to, as the list shows that.
+    let sizes = images.filter_map(|e| file_size(&e.path()));
+    send_sizes_unless_on_a_share(&places, false, sizes, size_tx, ctx);
 }
 
 /// Sends sizes as partial sums of 10,000 files, so the status bar fills in gradually. It stops
@@ -5034,6 +5067,118 @@ mod tests {
         let asked = super::ListingReads::Folders([dir.join("s2")].into());
         assert!(app.folder.read_again(asked).is_some());
         assert!(run_background_until(&mut app, &ctx, |a| total(a) == Some(sum)));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// Changes that come faster than the folder's size is summed do not start the sum anew. It
+    /// ends, one more is owed, which rests after it as long as a listing would, and the size known
+    /// stays meanwhile. Before, a photo written every second into one subfolder of a large tree
+    /// left the size unknown for good, and its files were looked at all the time.
+    #[test]
+    fn changes_faster_than_a_sum_leave_it_to_end() {
+        let clock = crate::support::threads::TestClock::on_this_thread();
+        let second = std::time::Duration::from_secs(1);
+        let (dir, mut app, ctx) = tree_shown("sum-ends", &["s1/a.png", "s2/b.png"], &[]);
+        assert!(run_background_until(&mut app, &ctx, |a| a
+            .status_bar
+            .folder_total()
+            .is_some()));
+        let mut want = app.status_bar.folder_total().unwrap();
+        // The sum under way is the test's, and takes ten changes.
+        let (sums, rx) = std::sync::mpsc::channel();
+        app.status_bar.folder_size().sum_again(rx);
+        let mut change = |app: &mut crate::App, n: usize| {
+            let new = dir.join(format!("s1/n{n}.png"));
+            want += std::fs::copy(dir.join("s1/a.png"), new).unwrap();
+            read_changes_once(app, &ctx, vec![dir.join("s1")]);
+            app.poll_background(&ctx);
+            clock.advance(second);
+            want
+        };
+        for n in 0..10 {
+            change(&mut app, n);
+            sums.send(1).expect("a change dropped the sum under way");
+        }
+        drop(sums);
+        app.poll_background(&ctx);
+        assert_eq!(app.status_bar.folder_total(), Some(10));
+        // It took ten seconds, so the next one starts after forty, whatever changes meanwhile.
+        for n in 10..49 {
+            change(&mut app, n);
+            assert!(!app.status_bar.is_summing_the_folder(), "after change {n}");
+            assert_eq!(app.status_bar.folder_total(), Some(10));
+        }
+        clock.advance(second);
+        let want = change(&mut app, 49);
+        assert!(run_background_until(&mut app, &ctx, |a| {
+            !a.status_bar.is_summing_the_folder() && a.status_bar.folder_total() == Some(want)
+        }));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// The folder's size is right in the end when a delete, or its Undo, runs beside a sum, which
+    /// may have counted the files or not: the folder is summed once more, after the work. A sum
+    /// that a whole read starts beside a delete is followed by another too.
+    #[test]
+    fn a_delete_and_its_undo_beside_a_sum_end_with_the_right_size() {
+        use crate::files::file_ops::JobWrites;
+        // The time stands still, so no sum owed rests, and only the delete holds it back.
+        let _clock = crate::support::threads::TestClock::on_this_thread();
+        let (dir, mut app, ctx) = tree_shown("sum-undo", &["s1/a.png", "s2/b.png"], &[]);
+        // Only what the operations ask for is read.
+        app.config.auto_refresh = false;
+        let ends = |app: &mut crate::App, want: u64| {
+            assert!(run_background_until(app, &ctx, |a| {
+                !a.status_bar.is_summing_the_folder() && a.status_bar.folder_total() == Some(want)
+            }));
+        };
+        let (a, away) = (dir.join("s1/a.png"), dir.with_extension("away"));
+        let one = std::fs::metadata(&a).unwrap().len();
+        ends(&mut app, 2 * one);
+        for (counted, is_job_seen) in [(2 * one, true), (one, true), (one, false)] {
+            // The delete starts, and tells what it frees, beside a sum of the test's. A short one
+            // is over before a frame sees its job.
+            let (sums, rx) = std::sync::mpsc::channel();
+            app.status_bar.folder_size().sum_again(rx);
+            let job = is_job_seen
+                .then(|| app.start_job_of("Deleting", 1, JobWrites::TheFiles, vec![a.clone()]));
+            app.status_bar.freed_sender().send(one).unwrap();
+            if job.is_none() {
+                std::fs::rename(&a, &away).unwrap();
+            }
+            app.poll_background(&ctx);
+            sums.send(counted).unwrap();
+            drop(sums);
+            if job.is_some() {
+                for _ in 0..3 {
+                    app.poll_background(&ctx);
+                    assert!(!app.status_bar.is_summing_the_folder(), "summed beside it");
+                }
+                assert_eq!(app.status_bar.folder_total(), Some(counted - one));
+                std::fs::rename(&a, &away).unwrap();
+            }
+            drop(job);
+            ends(&mut app, one);
+            // The Undo puts the file back beside a sum that has not counted it.
+            let (sums, rx) = std::sync::mpsc::channel();
+            app.status_bar.folder_size().sum_again(rx);
+            std::fs::rename(&away, &a).unwrap();
+            let undone = super::ListingReads::folders_of([&a]);
+            assert!(app.folder.read_again(undone).is_some());
+            assert!(run_background_until(&mut app, &ctx, |a| {
+                !a.folder.is_listing() && !a.folder.wants_relist()
+            }));
+            sums.send(one).unwrap();
+            drop(sums);
+            ends(&mut app, 2 * one);
+        }
+        // A whole read beside a delete, whose sum counts a file that then goes.
+        let job = app.start_job_of("Deleting", 1, JobWrites::TheFiles, vec![a.clone()]);
+        app.start_listing(&ctx);
+        ends(&mut app, 2 * one);
+        std::fs::remove_file(&a).unwrap();
+        drop(job);
+        ends(&mut app, one);
         std::fs::remove_dir_all(dir).unwrap();
     }
 

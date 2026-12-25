@@ -5,7 +5,7 @@ use crate::files::config::{sort_folders_from, sort_folders_path};
 use crate::files::external::is_video;
 use crate::files::file_io::{Identity, is_another_file};
 use crate::files::file_ops::StopButton;
-use crate::model::folder::add_sent_sizes;
+use crate::model::folder::{REST_AFTER_LISTING, add_sent_sizes};
 use crate::model::listing::{ImagesAwaited, ReadsFirst, SORTS, Types, list_folder};
 use crate::support::format::{
     NOT_COUNTED_ON_A_SHARE, ShownText, count, escaped_file_name, escaped_name, human_size,
@@ -462,11 +462,8 @@ pub(crate) struct StatusBar {
     panes_drawn: Option<PanesDrawn>,
     /// The position "[n/m]" of an image in another pane than the first, by image and list length.
     position_text: Option<(usize, usize, ShownText)>,
-    /// Total size of the images in the folder, summed in the background after listing.
-    /// Only sums are sent (no per-file table), so memory use does not grow with the folder.
-    total_size: u64,
-    /// The partial sums from the background. It is `None` once all have arrived.
-    folder_sums: Receiving<u64>,
+    /// The size of the images in the folder.
+    folder_size: FolderSize,
     /// Bytes freed by deletions in the background.
     freed_sender: KeptAnswerSender<u64>,
     freed_bytes: mpsc::Receiver<(u64, Working)>,
@@ -476,6 +473,87 @@ pub(crate) struct StatusBar {
     selection_sum: Receiving<u64>,
     /// When to work out that size, once the selection has stayed the same for a moment.
     selected_size_due: Option<Instant>,
+}
+
+/// The size of the images in the folder, summed in the background after a listing. Only sums are
+/// sent (no per-file table), so memory use does not grow with the folder. A sum looks at every
+/// file of a tree, so when only some of its folders were read again, the sum under way goes on, and
+/// one more is owed, which rests after it as a listing does after the one before
+/// (`REST_AFTER_LISTING`). Before, each such read started the sum anew, and with a change every
+/// second in a large tree none was ever done.
+#[derive(Default)]
+pub(crate) struct FolderSize {
+    /// The size, or `None` until the first sum after the folder was read whole is done.
+    total: Option<u64>,
+    /// The partial sums from the background. It is `None` once all have arrived.
+    sums: Receiving<u64>,
+    so_far: u64,
+    /// The bytes that deletes freed since the sum under way began. It may have counted their files
+    /// or not, so another sum is then owed.
+    freed_meanwhile: u64,
+    /// When the sum under way began, or `None` while its listing still reads the folder.
+    began: Option<Instant>,
+    /// Whether the folder changed since the sum began, so that it is summed once more.
+    is_sum_owed: bool,
+    /// Until when the sum owed rests from the one before.
+    rest_until: Option<Instant>,
+}
+
+impl FolderSize {
+    /// Notes that a listing has read the folder whole, after which its thread sums it.
+    pub(crate) fn listing_is_done(&mut self) {
+        self.began.get_or_insert_with(threads::now);
+    }
+
+    /// Has the folder summed once more, unless it is on a share, where no size is counted.
+    pub(crate) fn owe_a_sum(&mut self) {
+        self.is_sum_owed |= self.total != Some(NOT_COUNTED_ON_A_SHARE);
+    }
+
+    /// Returns whether the sum owed is to start now. It waits for the sum under way, for the rest
+    /// after it, at whose end it asks for a frame, and while `files_leave`: a delete, a move or a
+    /// rename takes files out of the folder. The bytes of a delete are subtracted at its start, so
+    /// a sum that runs beside it is not right, and one more is owed.
+    pub(crate) fn is_sum_due(&mut self, files_leave: bool, ctx: &egui::Context) -> bool {
+        if files_leave && self.sums.is_some() {
+            self.owe_a_sum();
+        }
+        if files_leave || self.sums.is_some() || !self.is_sum_owed {
+            return false;
+        }
+        let now = threads::now();
+        let rest = self.rest_until.filter(|&until| until > now);
+        if let Some(until) = rest {
+            ctx.request_repaint_after(until - now);
+        }
+        rest.is_none()
+    }
+
+    /// Takes the sum owed from `sums`, which starts now. The size known stays until it is done.
+    pub(crate) fn sum_again(&mut self, sums: mpsc::Receiver<u64>) {
+        *self = FolderSize {
+            total: self.total,
+            sums: Receiving::of(sums),
+            began: Some(threads::now()),
+            ..FolderSize::default()
+        };
+    }
+
+    /// Takes the partial sums that came, and the size when they are all there.
+    fn receive(&mut self) {
+        let was_summing = self.sums.is_some();
+        add_sent_sizes(&mut self.sums, &mut self.so_far);
+        if !was_summing || self.sums.is_some() {
+            return;
+        }
+        self.total = Some(match self.so_far {
+            NOT_COUNTED_ON_A_SHARE => NOT_COUNTED_ON_A_SHARE,
+            sum => sum.saturating_sub(self.freed_meanwhile),
+        });
+        let now = threads::now();
+        let took = now - self.began.unwrap_or(now);
+        self.rest_until = Some(now + took * REST_AFTER_LISTING);
+    }
 }
 
 /// A file's name in the list, its path, and its size and date, or `None` when the question
@@ -528,8 +606,10 @@ impl StatusBar {
             pane_layout: [1, 1],
             panes_drawn: None,
             position_text: None,
-            total_size: 0,
-            folder_sums: Receiving::none(),
+            folder_size: FolderSize {
+                total: Some(0),
+                ..FolderSize::default()
+            },
             freed_sender: freed_tx,
             freed_bytes: freed_rx,
             selected_size: None,
@@ -582,26 +662,42 @@ impl StatusBar {
         self.sizes_and_dates_found = Receiving::none();
     }
 
-    /// The folder's total, summed anew from `sums`.
+    /// The folder's total, summed anew from `sums` once its listing, which starts now, has read
+    /// it whole. It is not known until then.
     pub(crate) fn sum_folder(&mut self, sums: mpsc::Receiver<u64>) {
-        self.folder_sums = Receiving::of(sums);
-        self.total_size = 0;
+        self.folder_size = FolderSize {
+            sums: Receiving::of(sums),
+            ..FolderSize::default()
+        };
     }
 
-    /// The folder's total, once every sum has come.
+    /// The folder's size, to have it summed again.
+    pub(crate) fn folder_size(&mut self) -> &mut FolderSize {
+        &mut self.folder_size
+    }
+
+    /// Returns whether a sum of the folder is under way.
+    #[cfg(test)]
+    pub(crate) fn is_summing_the_folder(&self) -> bool {
+        self.folder_size.sums.is_some()
+    }
+
+    /// The folder's total, once it is known.
     pub(crate) fn folder_total(&self) -> Option<u64> {
-        self.folder_sums.is_none().then_some(self.total_size)
+        self.folder_size.total
     }
 
     /// Takes what the background sent: the bytes freed, the selection's size and the folder's
     /// sums.
     pub(crate) fn receive_sizes(&mut self) {
         while let Ok((freed, _pointer)) = self.freed_bytes.try_recv() {
-            // shortcut: a delete while the sum is still being computed can make it slightly off,
-            // which a figure in the status bar allows; sum the folder again after a delete if
-            // the figure must be exact.
-            if self.total_size != NOT_COUNTED_ON_A_SHARE {
-                self.total_size = self.total_size.saturating_sub(freed);
+            let size = &mut self.folder_size;
+            if size.sums.is_some() {
+                size.freed_meanwhile = size.freed_meanwhile.saturating_add(freed);
+                size.owe_a_sum();
+            }
+            if let Some(total) = (size.total.as_mut()).filter(|t| **t != NOT_COUNTED_ON_A_SHARE) {
+                *total = total.saturating_sub(freed);
             }
         }
         match self.selection_sum.take() {
@@ -611,7 +707,7 @@ impl StatusBar {
             Took::Gone => self.selected_size = Some(0),
             Took::Nothing => {}
         }
-        add_sent_sizes(&mut self.folder_sums, &mut self.total_size);
+        self.folder_size.receive();
     }
 
     /// The position "[n/m]" of image `idx` among `total`. `make` makes it only when another image
@@ -2081,12 +2177,7 @@ impl crate::App {
         egui::Panel::bottom("status").show(ui, |ui| {
             ui.horizontal(|ui| {
                 let n = self.list.files().len();
-                let size = size_text(
-                    self.status_bar
-                        .folder_sums
-                        .is_none()
-                        .then_some(self.status_bar.total_size),
-                );
+                let size = size_text(self.status_bar.folder_total());
                 let counts = self.folder.listing_counts();
                 // The counts of a listing move while it runs. A repaint a few times a second
                 // shows them, as the listing itself asks for none per file.
