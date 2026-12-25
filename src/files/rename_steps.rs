@@ -148,6 +148,8 @@ pub(super) fn rename_files_planned_in(
             (false, Ok(proof)) => do_a_step(&mut journal, k, proof),
         };
         if let Err((ended, e)) = step {
+            // Nothing below reads Stop: the names go back whole.
+            job.read_stop_the_last_time();
             // Otherwise the renames are undone so that no file is left under a hidden
             // temporary name, by the same steps the next start would take.
             locks.clear();
