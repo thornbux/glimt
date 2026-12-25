@@ -33,7 +33,10 @@ impl crate::App {
         if self.folder.take_list_is_old() {
             #[cfg(feature = "marks")]
             self.marks.read_again();
-            self.start_listing(ctx);
+            match self.a_job_works_in_the_places_shown() {
+                true => self.folder.read_whole_after_rest(),
+                false => self.start_listing(ctx),
+            }
         }
         self.sum_selection_size(ctx);
         self.sum_match_size(ctx);
@@ -52,8 +55,15 @@ impl crate::App {
             ctx.set_cursor_icon(egui::CursorIcon::Progress);
         }
         let changed = self.folder.changed_on_disk() && self.config.auto_refresh;
-        if let Some(left) = self.folder.relist_after_rest(changed) {
-            ctx.request_repaint_after(left);
+        // While a delete, a move or a rename takes files out of the folders shown, each file that
+        // goes is a change, and the list already follows the job. So the changes wait for its
+        // end, which draws a frame. F5, and what an operation asks for (`Folder::read_again`),
+        // read at once. Before, a long delete on a share had its tree read again and again, and
+        // each read made the delete slower (#418).
+        match self.folder.rest_of_the_change(changed) {
+            Some(left) if !left.is_zero() => ctx.request_repaint_after(left),
+            Some(_) if !self.a_job_works_in_the_places_shown() => self.folder.read_the_changes(),
+            _ => {}
         }
         if self.folder.wants_relist() && !self.folder.is_listing() {
             self.relist_changes(ctx);

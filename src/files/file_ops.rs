@@ -413,10 +413,10 @@ pub(crate) enum Waits {
     ForAnyWork,
     /// Only for what can take their names away or give them to other files: a job log or a
     /// plan of Rename Many that holds them (`are_free_of_jobs_cut_short`), a running job of
-    /// `JobWrites::TheFiles` that holds them (a Move, a delete, a rename by F2 or Rename Many,
-    /// the Undo of a rename, Export Frames), or running work that is not a job and moves their
-    /// names (`Names::Moved`). An add to a collection waits so, as it names the files and
-    /// changes none of them.
+    /// `JobWrites::TheFiles` or `JobWrites::NewFiles` that holds them (a Move, a delete, a rename
+    /// by F2 or Rename Many, the Undo of a rename, Export Frames), or running work that is not a
+    /// job and moves their names (`Names::Moved`). An add to a collection waits so, as it names
+    /// the files and changes none of them.
     ForTheirNames,
 }
 
@@ -528,6 +528,9 @@ pub(crate) enum JobWrites {
     /// New files made from the files it holds, which it only reads, so their names stay (a Copy,
     /// Copy for Sharing). An add to a collection does not wait for it (`Waits::ForTheirNames`).
     Copies,
+    /// New files that it holds the names of, made from nothing it holds (Export Frames). The
+    /// list shows them as they come.
+    NewFiles,
     /// The files must not be moved, renamed or deleted while it runs.
     TheirSidecars,
 }
@@ -1329,10 +1332,10 @@ impl crate::App {
     }
 
     /// Returns whether no job log holds a file of `paths` back (`are_free_of_jobs_cut_short`),
-    /// and no running job of `JobWrites::TheFiles` (a Move, a delete, a rename by F2 or Rename
-    /// Many, the Undo of a rename, Export Frames) or other running work that moves names
-    /// (`Names::Moved`) holds one of them, a folder above one or a file inside one. Otherwise it
-    /// shows a notice. This is what `Waits::ForTheirNames` waits for.
+    /// and no running job of `JobWrites::TheFiles` or `JobWrites::NewFiles` (a Move, a delete, a
+    /// rename by F2 or Rename Many, the Undo of a rename, Export Frames) or other running work
+    /// that moves names (`Names::Moved`) holds one of them, a folder above one or a file inside
+    /// one. Otherwise it shows a notice. This is what `Waits::ForTheirNames` waits for.
     fn are_their_names_free(&mut self, paths: &[PathBuf]) -> bool {
         if !self.are_free_of_jobs_cut_short(paths) {
             return false;
@@ -1342,7 +1345,8 @@ impl crate::App {
             .map(|(t, _)| lock_even_if_poisoned(t))
             .collect();
         let moving = (self.file_operations.jobs.iter())
-            .filter(|j| j.writes == JobWrites::TheFiles && Arc::strong_count(j) > 1)
+            .filter(|j| matches!(j.writes, JobWrites::TheFiles | JobWrites::NewFiles))
+            .filter(|j| Arc::strong_count(j) > 1)
             .flat_map(|j| &j.held_back_files)
             .chain(moving_work.iter().flat_map(|t| t.iter()));
         let is_moved = is_any_held(moving.map(PathBuf::as_path), paths);
@@ -1381,6 +1385,24 @@ impl crate::App {
             || (self.file_operations.real_folders_awaited).load(Ordering::Acquire) > 0;
         self.take_saves(ctx);
         is_writing
+    }
+
+    /// Returns whether a job or other work that runs takes files out of the folders shown, gives
+    /// them other names or puts them there: a delete, a move, a rename or their Undo. The new
+    /// files of a copy or of Export Frames are none of these, and show as they come. It ends at
+    /// the first such file, and so it is asked only when a change is to be read.
+    pub(crate) fn a_job_works_in_the_places_shown(&self) -> bool {
+        let is_shown = |f: &PathBuf| {
+            f.parent()
+                .is_some_and(|at| self.folder.takes_files_put_in(at))
+        };
+        let operations = &self.file_operations;
+        (operations.jobs.iter())
+            .filter(|j| j.writes == JobWrites::TheFiles && Arc::strong_count(j) > 1)
+            .any(|j| j.held_back_files.iter().any(is_shown))
+            || (operations.held_back_files.iter())
+                .filter(|(t, names)| *names == Names::Moved && Arc::strong_count(t) > 1)
+                .any(|(t, _)| lock_even_if_poisoned(t).iter().any(is_shown))
     }
 
     /// A file operation on `total` files that changes `held_back_files`, shown in the status bar
@@ -3282,7 +3304,7 @@ impl crate::App {
         let held_at_start = self.file_operations.names_held_at_start();
         let creates = names_frames_are_saved_at(&path, only, &to, &held_at_start);
         // A job, so closing waits for it (or stops it between frames), as for copies.
-        let Some(job) = self.start_job(tr("Exporting"), 1, creates) else {
+        let Some(job) = self.start_job_of(tr("Exporting"), 1, JobWrites::NewFiles, creates) else {
             return;
         };
         let report_tx = self.file_operations.report_tx.clone();
@@ -9278,6 +9300,87 @@ mod tests {
             elsewhere.is_empty(),
             "a copy to another folder: {elsewhere:?}"
         );
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// While a delete runs in the tree shown, the changes that the watcher tells wait, and so does
+    /// a list found old, and both are read when it ends. F5 reads at once, without the files that
+    /// are being deleted. A job in another folder, and Export Frames, hold nothing. Before, a long
+    /// delete on a share had the tree read again and again (#418).
+    #[test]
+    fn a_change_waits_for_the_delete_that_runs_in_the_tree() {
+        use super::{JobWrites, Names, Waits};
+        let dir = std::env::temp_dir().join(format!("glimt-test-held-read-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        for name in ["s1/a.png", "s2/b.png"] {
+            std::fs::create_dir_all(dir.join(name).parent().unwrap()).unwrap();
+            image::RgbImage::new(2, 2).save(dir.join(name)).unwrap();
+        }
+        let (mut app, ctx) = app_on(&dir);
+        app.folder.include_subfolders(true);
+        app.start_listing(&ctx);
+        let is_still = |a: &crate::App| !a.folder.is_listing() && !a.folder.wants_relist();
+        assert!(run_background_until(&mut app, &ctx, is_still));
+        let dir = app.folder.dir().to_path_buf();
+        let a = dir.join("s1/a.png");
+        // Tells that s2 changed, and returns whether the next frames read it.
+        let reads = |app: &mut crate::App| {
+            app.folder.tell_changed(vec![dir.join("s2")]);
+            (0..3).any(|_| {
+                app.poll_background(&ctx);
+                app.folder.is_listing()
+            })
+        };
+        let ends = |app: &mut crate::App| assert!(run_background_until(app, &ctx, is_still));
+        for (writes, file, held) in [
+            (JobWrites::TheFiles, a.clone(), true),
+            (JobWrites::NewFiles, dir.join("s1/f.png"), false),
+            (JobWrites::Copies, a.clone(), false),
+            (
+                JobWrites::TheFiles,
+                PathBuf::from("/elsewhere/a.png"),
+                false,
+            ),
+        ] {
+            let job = app.start_job_of("Working", 1, writes, vec![file]).unwrap();
+            assert_eq!(reads(&mut app), !held);
+            drop(job);
+            app.poll_background(&ctx);
+            ends(&mut app);
+        }
+        let undo = app.hold_back_for_work(vec![a.clone()], Waits::ForAnyWork, Names::Moved);
+        assert!(!reads(&mut app), "read during an Undo");
+        drop(undo);
+        app.poll_background(&ctx);
+        ends(&mut app);
+
+        // The delete of s1/a.png has not come to it yet.
+        let old = app.listed_file(1);
+        let job = app.start_job_of("Deleting", 1, JobWrites::TheFiles, vec![a.clone()]);
+        app.file_operations.deleting.insert("s1/a.png".into());
+        app.remove_indices(&ctx, &[0]);
+        image::RgbImage::new(2, 2)
+            .save(dir.join("s2/c.png"))
+            .unwrap();
+        assert!(!reads(&mut app));
+        assert_eq!(app.list.files(), ["s2/b.png"]);
+        app.run(&ctx, crate::ui::actions::Action::Refresh);
+        assert!(app.folder.is_listing(), "F5 waits for the delete");
+        ends(&mut app);
+        assert_eq!(app.list.files(), ["s2/b.png", "s2/c.png"]);
+        // Another file takes the name of a photo that a write picked.
+        std::fs::write(dir.join("s2/new"), "new").unwrap();
+        std::fs::rename(dir.join("s2/new"), dir.join("s2/b.png")).unwrap();
+        assert!(old.check().is_err());
+        std::fs::remove_file(dir.join("s2/c.png")).unwrap();
+        assert!(!reads(&mut app), "an old list is read during the delete");
+        std::fs::remove_file(&a).unwrap();
+        app.file_operations.deleting.clear();
+        drop(job);
+        app.poll_background(&ctx);
+        assert!(app.folder.is_listing(), "the change was forgotten");
+        ends(&mut app);
+        assert_eq!(app.list.files(), ["s2/b.png"]);
         std::fs::remove_dir_all(dir).unwrap();
     }
 

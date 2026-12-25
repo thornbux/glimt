@@ -115,8 +115,10 @@ if [ "$(id -u)" = 0 ]; then
     # half a second, and each read of a file there takes 0.3 s, as on a share far away. A link
     # or rename to a path that starts with a line of /tmp/lossy-slow-renames is done at once and
     # answered 0.3 s later, so that a process killed while it waits for the answer has made the
-    # step and nothing after it. It writes each EIO it gives, each call it holds (STALL and the
-    # path) and each slow read of a folder or a file or slow answer of a step (READDIR, READ or
+    # step and nothing after it. An unlink of a path that is a line of /tmp/lossy-hold-unlink is
+    # done at once and answered when that line is gone, as on a share where a delete takes long,
+    # and is logged (UNLINK and the path). It writes each EIO it gives, each call it holds (STALL
+    # and the path) and each slow read of a folder or a file or slow answer of a step (READDIR, READ or
     # RENAME, the path and the time) to /tmp/lossyfs.log, so that a check knows that the fault
     # did happen. A look at a path that is a line of /tmp/lossy-looked is logged (LOOK and the
     # path), and one at a path that is a line of /tmp/lossy-tick answers a new modification time
@@ -227,6 +229,12 @@ class Lossy(Operations):
             print("EIO", path, flush=True)
             raise FuseOSError(errno.EIO)
         os.unlink(self.r(path))
+        # The answer waits while the path is a line of /tmp/lossy-hold-unlink. The other calls
+        # are answered meanwhile, but for those that the kernel holds in the same folder.
+        if self.named(path, "/tmp/lossy-hold-unlink"):
+            print("UNLINK", path, flush=True)
+        while self.named(path, "/tmp/lossy-hold-unlink"):
+            time.sleep(0.1)
 
     def link(self, target, source):
         os.link(self.r(source), self.r(target))
@@ -7072,6 +7080,92 @@ else
             expect "the share answered a new time for the locked folder" "$([ $ticks -ge 1 ] && echo yes)" yes
             expect "the tree read once in ten seconds of the watcher" "$reads" 1
         else note "old: the tree read $reads times, $ticks new times of the locked folder"; fi
+    done
+fi
+
+section "a tree on a share: changes in two folders read only those two, and none is read while a delete runs"
+# #418. Changes in two subfolders read the deepest folder that held both, here the whole tree
+# with quiet, in which nothing changes, and a long delete had that done again and again.
+# $share's lossyfs logs each read of quiet and e (READDIR, as /tmp/lossy-slow names them) and
+# each look of the watcher at the folders of /tmp/lossy-looked (LOOK).
+# First the reading of a is held at a new folder a/hold (STALL) while c/d and e change, so that
+# both changes wait for the same next read. 0.126 then read the whole tree. Then the delete of
+# z/4.png is held after the file went (UNLINK), so that z has changed, and e changes too: the two
+# folders for which 0.126 read the whole tree again. The new version reads neither before the
+# delete is answered. 5.png, listed after that, shows that the change was kept and read.
+# Fifteen looks at the open folder are at least fifteen seconds, longer than the rest after the
+# short read before them.
+faults=yes
+changed_folders_looks() { grep -c "^LOOK $1\$" /tmp/sharefs.log; }
+changed_folders_reads() { grep -c "^READDIR $1 " /tmp/sharefs.log; }
+# changed_folders_seen TREE FOLDER...: waits until the watcher has looked at each folder since
+# now, and then twice at the tree, after which it has told the window what changed.
+changed_folders_seen() {
+    local tree=$1 folder before
+    shift
+    for folder in "$@"; do
+        before=$(changed_folders_looks $folder)
+        until_ok "[ \$(changed_folders_looks $folder) -gt $before ]" 60 ||
+            never_came "the watcher's look at $folder"
+    done
+    before=$(changed_folders_looks $tree)
+    until_ok "[ \$(changed_folders_looks $tree) -ge $((before + 2)) ]" 60 ||
+        never_came "the watcher's looks at $tree"
+}
+if ! grep -q " $share fuse.sshfs" /proc/mounts; then
+    fail "no FUSE share at $share: run.sh's containers need --privileged for /dev/fuse"
+else
+    for v in new old; do
+        as_version $v
+        t=/changed-$v back=/opt/lossy/changed-$v d=$share/changed-$v log=/tmp/sharefs.log
+        rm -rf $back; mkdir -p $back/a $back/c/d $back/e $back/quiet $back/z
+        for f in a/1 c/d/2 e/3 quiet/3 z/4; do convert -size 64x64 xc:red $back/$f.png; done
+        chown -R tester: $back 2>/dev/null
+        printf '%s\n' $t $t/a $t/c/d $t/e >/tmp/lossy-looked
+        printf '%s\n' $t/quiet $t/e >/tmp/lossy-slow
+        config show_subfolders=true thumbnails=false confirm_delete=false
+        start $d
+        until_listed $d/z/4.png 60 || never_came "the tree's list"
+        read_first=$(changed_folders_reads $t/quiet)
+
+        echo $t/a/hold >/tmp/lossy-stall
+        mkdir $back/a/hold
+        until_ok "grep -q '^STALL $t/a/hold' $log" 60 || never_came "the held read of a"
+        convert -size 64x64 xc:lime $back/c/d/6.png
+        convert -size 64x64 xc:lime $back/e/7.png
+        changed_folders_seen $t $t/c/d $t/e
+        rm -f /tmp/lossy-stall
+        until_listed $d/c/d/6.png 120 || never_came "c/d/6.png in the list"
+        until_listed $d/e/7.png 60 && two=listed || two=
+        two="$two, quiet read $(( $(changed_folders_reads $t/quiet) - read_first )) times"
+
+        until_listed $d/z/4.png 60
+        quiet_before=$(changed_folders_reads $t/quiet) e_before=$(changed_folders_reads $t/e)
+        echo $t/z/4.png >/tmp/lossy-hold-unlink
+        key shift+Delete
+        until_ok "grep -q '^UNLINK $t/z/4.png' $log" 30 || never_came "the held delete"
+        convert -size 64x64 xc:lime $back/e/5.png
+        changed_folders_seen $t $t/e
+        looks=$(changed_folders_looks $t)
+        until_ok "[ \$(changed_folders_looks $t) -ge $((looks + 15)) ]" 90 ||
+            never_came "fifteen looks during the delete"
+        during="e read $(( $(changed_folders_reads $t/e) - e_before )) times"
+        during="$during, quiet $(( $(changed_folders_reads $t/quiet) - quiet_before )) times"
+        rm -f /tmp/lossy-hold-unlink
+        until_listed $d/e/5.png 120 && after=listed || after=
+        after="$after, quiet read $(( $(changed_folders_reads $t/quiet) - quiet_before )) times"
+        quit
+        rm -f /tmp/lossy-looked /tmp/lossy-slow
+        gone="$([ -e $back/z/4.png ] || echo gone)"
+        rm -rf $back
+        if [ $v = new ]; then
+            expect "the tree was read through the share, quiet once" "$read_first" 1
+            expect "two folders changed during a read: both read, the rest not" "$two" \
+                "listed, quiet read 0 times"
+            expect "while the delete ran" "$during" "e read 0 times, quiet 0 times"
+            expect "after the delete" "$after" "listed, quiet read 0 times"
+            expect "the deleted file" "$gone" gone
+        else note "old: two folders: $two; during the delete: $during; after it: $after"; fi
     done
 fi
 

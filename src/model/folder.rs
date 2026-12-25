@@ -157,7 +157,7 @@ pub(crate) struct Folder {
     /// listing is done.
     relist_when_done: bool,
     /// The watcher saw the folder change, and the folder is read again once the window has
-    /// rested from the last listing (`relist_after_rest`).
+    /// rested from the last listing (`rest_of_the_change`).
     change_waits: bool,
     /// What changed since the last listing began, by the watcher and by the operations here.
     changes_seen: ChangesSeen,
@@ -548,22 +548,37 @@ impl Folder {
     }
 
     /// Notes, when `changed`, that the watcher saw the folder change. A change has the folder
-    /// read again once no listing runs and the window has rested from the last one
-    /// `REST_AFTER_LISTING` times as long as it took. Returns how long the change still waits
-    /// for that rest, when it waits for it.
-    pub(crate) fn relist_after_rest(&mut self, changed: bool) -> Option<std::time::Duration> {
+    /// read again (`read_the_changes`) once no listing runs and the window has rested from the
+    /// last one `REST_AFTER_LISTING` times as long as it took. Returns how long the change still
+    /// waits for that rest, zero when it is over, and `None` when no change waits for it.
+    pub(crate) fn rest_of_the_change(&mut self, changed: bool) -> Option<std::time::Duration> {
         self.change_waits |= changed;
         // A listing that runs sets a new rest when it is done.
         if !self.change_waits || self.listing_rx.is_some() {
             return None;
         }
-        let left = self.rest_until.saturating_duration_since(threads::now());
-        if !left.is_zero() {
-            return Some(left);
-        }
+        Some(self.rest_until.saturating_duration_since(threads::now()))
+    }
+
+    /// Has the changes that the watcher saw read.
+    pub(crate) fn read_the_changes(&mut self) {
         self.change_waits = false;
         self.relist_when_done = true;
-        None
+    }
+
+    /// Has the place shown read whole when the changes that the watcher sees are read.
+    pub(crate) fn read_whole_after_rest(&mut self) {
+        self.change_waits = true;
+        self.relist_whole = true;
+    }
+
+    /// Tells the window in a test that the folders `changed` changed, in place of the watcher,
+    /// which is stopped, and that the rest after the last listing is over.
+    #[cfg(test)]
+    pub(crate) fn tell_changed(&mut self, changed: Vec<PathBuf>) {
+        self.watcher_generation.fetch_add(1, Ordering::Relaxed);
+        self.changed_tx.send(changed).unwrap();
+        self.rest_until = threads::now();
     }
 
     /// Ends the folder watcher, which then watches nothing until the next listing.
@@ -4773,7 +4788,8 @@ mod tests {
     ///
     /// Told again when nothing has changed since, they never read some folders first and then the
     /// whole tree: the walk of the whole tree has noted what it was needed for. Without that, a
-    /// link or a mount that stays had a share's tree read twice at every change.
+    /// link or a mount that stays had a share's tree read twice at every change. The list stays as
+    /// it was too, so that a second read cannot hide a wrong list that the first one gave.
     fn read_changes(
         app: &mut crate::App,
         ctx: &eframe::egui::Context,
@@ -4787,8 +4803,10 @@ mod tests {
             .filter(|f| watched.contains(f))
             .collect();
         if !there.is_empty() {
+            let listed = app.list.files().to_vec();
             let again = read_changes_once(app, ctx, there.clone());
             assert_ne!(again, WasRead::SomeThenWhole, "{there:?}");
+            assert_eq!(app.list.files(), listed, "{there:?}");
         }
         read != WasRead::Some
     }
@@ -4904,6 +4922,22 @@ mod tests {
         std::fs::remove_dir_all(dir).unwrap();
     }
 
+    /// A folder told late that is not in the tree any more is read as the nearest one above it
+    /// that is, though it is still there. Read on its own, a hidden folder that no link leads to
+    /// any more brought its images into the list.
+    #[test]
+    fn a_folder_told_late_that_left_the_tree_stays_out_of_the_list() {
+        let files = ["s1/a.png", "s2/b.png", "s2/.hidden/c.png"];
+        let (dir, mut app, ctx) = tree_shown("told-late", &files, &[]);
+        image::RgbImage::new(2, 2)
+            .save(dir.join("s2/d.png"))
+            .unwrap();
+        let changed = vec![dir.join("s1"), dir.join("s2/.hidden")];
+        assert!(!read_changes(&mut app, &ctx, changed));
+        assert_eq!(app.list.files(), ["s1/a.png", "s2/b.png", "s2/d.png"]);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
     /// The folder's size is summed anew when two subfolders changed, as when the whole tree was
     /// read for them, and a change in one leaves it. Without it the status bar kept the old size.
     #[test]
@@ -4973,15 +5007,16 @@ mod tests {
             read("s2", None),
             read("s2", Some("nfs")),
         ];
-        // Another one is new, though it is of the same type, and the first one is still known.
+        // Another one is new, though it is of the same type and the first is gone, which is
+        // still known when it comes back.
         let two = [
-            read("s1", Some("nfs")),
             read("s2", None),
+            read("s1", Some("nfs")),
             read("s2", Some("nfs")),
         ];
         read("s2", None);
         read("s1", None);
-        assert_eq!((one, two), ([true, false, false], [true, false, false]));
+        assert_eq!((one, two), ([true, false, false], [false, true, false]));
         std::fs::remove_dir_all(dir).unwrap();
     }
 
