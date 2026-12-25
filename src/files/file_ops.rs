@@ -233,8 +233,8 @@ pub(crate) struct OperationReport {
     /// folder again.
     pub(crate) folder_made: Option<PathBuf>,
     /// The type of a network or cloud mount whose files the trash refused, and those files,
-    /// which are still there, each with the fingerprint it had when it was picked. The window
-    /// asks whether to delete them for good instead.
+    /// which are still there, each as it was picked. The window asks whether to delete them for
+    /// good instead.
     pub(crate) untrashable: Option<(ShownText, Vec<PickedAs>)>,
     /// The plans of Rename Many cut short that a repair could not put right, with the list of
     /// their files not under the names they were to get (`journal::names_left`). They are asked
@@ -284,8 +284,13 @@ pub(crate) type WithRealFolder = Box<dyn FnOnce(&mut crate::App, &egui::Context)
 /// failure is worded where the save failed, so the window can only tell it as a failure.
 type SavedFile = (PathBuf, Result<(), Failure>);
 
-/// A file with the fingerprint it had when it was picked.
-pub(crate) type PickedAs = (PathBuf, FileFingerprint);
+/// A file as it was picked, for a question about it after the act on it failed.
+pub(crate) struct PickedAs {
+    pub(crate) path: PathBuf,
+    pub(crate) fingerprint: FileFingerprint,
+    /// The files kept beside it, when a search found it (`file_io::AsSeen`).
+    pub(crate) kept_beside: Option<Arc<crate::files::file_io::KeptBeside>>,
+}
 
 /// What Edit → Undo puts back. It is the last files or folder moved to the trash, the last
 /// files moved, or the last files renamed, each `(from, to, fingerprint)`. The fingerprint
@@ -684,10 +689,10 @@ pub(crate) struct FileOperations {
     /// so they can be put right. They are read in the background, and their answer holds the
     /// search's busy pointer until it is taken.
     cut_short_rx: Receiving<(Vec<journal::CutShort>, Working)>,
-    /// The type of the mount and the files the trash refused there, with their fingerprints
-    /// when picked, to ask about once the folder is read again, and the count of listings
-    /// (`Folder::whole_listings`) when they came. The files left the list when the delete
-    /// started, and only a newer listing brings them back.
+    /// The type of the mount and the files the trash refused there, as they were picked, to ask
+    /// about once the folder is read again, and the count of listings (`Folder::whole_listings`)
+    /// when they came. The files left the list when the delete started, and only a newer listing
+    /// brings them back.
     untrashable: Option<(ShownText, Vec<PickedAs>, u64)>,
     /// Our own clipboard for file lists, kept so it can serve them (X11).
     clipboard: Option<arboard::Clipboard>,
@@ -1060,13 +1065,20 @@ impl FileOperations {
 
     /// Keeps the files `files` that the trash refused on a mount of type `kind`, to ask about
     /// once the list counted `now` listings is read again. The question names the mount of
-    /// the first refusal, and a file refused twice is asked about once, as it was first picked.
+    /// the first refusal, and a file refused twice is asked about once, as it was first picked,
+    /// with the files kept beside it when only the later pick came from a search.
     fn keep_untrashable(&mut self, kind: ShownText, files: Vec<PickedAs>, now: u64) {
         match &mut self.untrashable {
             Some((_, held, since)) => {
                 held.extend(files);
-                held.sort_by(|a, b| a.0.cmp(&b.0));
-                held.dedup_by(|later, first| later.0 == first.0);
+                held.sort_by(|a, b| a.path.cmp(&b.path));
+                held.dedup_by(|later, first| {
+                    let is_same = later.path == first.path;
+                    if is_same && first.kept_beside.is_none() {
+                        first.kept_beside = later.kept_beside.take();
+                    }
+                    is_same
+                });
                 *since = now;
             }
             none => *none = Some((kind, files, now)),
@@ -1647,15 +1659,14 @@ impl crate::App {
     /// Include Subfolders was turned off, or another program removed the file. So the notice
     /// names none of them. The delete acts only on a file that still has the fingerprint it had
     /// when it was first picked, and the identity the list knows it by now, as another program
-    /// may have given its name to another file since.
+    /// may have given its name to another file since. Nor does it act on a file of Find
+    /// Duplicates whose kept copy changed since the search.
     fn ask_delete_instead(&mut self, kind: ShownText, files: &[PickedAs]) {
         // Only files the list shows are asked about: a subfolder's file strips the folder's
         // prefix too, but is not in the list with Include Subfolders off.
         let dir = self.folder.dir().to_path_buf();
-        let as_picked: HashMap<&OsStr, (&PathBuf, &FileFingerprint)> = (files.iter())
-            .filter_map(|(p, picked_as)| {
-                Some((p.strip_prefix(&dir).ok()?.as_os_str(), (p, picked_as)))
-            })
+        let as_picked: HashMap<&OsStr, &PickedAs> = (files.iter())
+            .filter_map(|file| Some((file.path.strip_prefix(&dir).ok()?.as_os_str(), file)))
             .collect();
         let shown: Vec<usize> = (0..self.list.files().len())
             .filter(|&i| as_picked.contains_key(self.list.files()[i].as_os_str()))
@@ -1666,9 +1677,11 @@ impl crate::App {
             .collect();
         let seen = crate::files::file_io::AsSeen {
             names: (as_picked.values())
-                .map(|(p, picked_as)| ((*p).clone(), **picked_as))
+                .map(|file| (file.path.clone(), file.fingerprint))
                 .collect(),
-            kept_beside: HashMap::new(),
+            kept_beside: (as_picked.values())
+                .filter_map(|file| Some((file.path.clone(), file.kept_beside.clone()?)))
+                .collect(),
         };
         let left = files.len() - names.len();
         if left > 0 {
@@ -4265,6 +4278,39 @@ mod tests {
         std::fs::remove_dir_all(dir).unwrap();
     }
 
+    /// The file `path` as it was picked in the main list, with no file kept beside it.
+    fn picked_alone(
+        path: PathBuf,
+        fingerprint: crate::files::file_io::FileFingerprint,
+    ) -> super::PickedAs {
+        super::PickedAs {
+            path,
+            fingerprint,
+            kept_beside: None,
+        }
+    }
+
+    /// A file refused twice, first from the main list and then from Find Duplicates, is asked
+    /// about once and keeps the files kept beside it.
+    /// Risk: the last copy of an original is deleted for good.
+    #[test]
+    fn a_file_refused_twice_keeps_what_was_kept_beside_it() {
+        let dir = contract_folder("refused-twice");
+        let (mut app, _ctx) = app_on(&dir);
+        let a = dir.join("a.png");
+        let seen = crate::files::file_io::fingerprint(&a).unwrap();
+        let from_a_search = super::PickedAs {
+            kept_beside: Some(Default::default()),
+            ..picked_alone(a.clone(), seen)
+        };
+        let jobs = &mut app.file_operations;
+        jobs.keep_untrashable("cifs".into(), vec![picked_alone(a, seen)], 0);
+        jobs.keep_untrashable("cifs".into(), vec![from_a_search], 0);
+        let (_, held, _) = jobs.untrashable.as_ref().unwrap();
+        assert!(matches!(&held[..], [one] if one.kept_beside.is_some()));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
     /// A file the trash refused that the list no longer shows is told of without a cause the
     /// notice cannot know. Before, it said that another folder was open, also when the same
     /// folder was open and only Include Subfolders had been turned off. The text holds no "it",
@@ -4276,7 +4322,7 @@ mod tests {
         let hidden = dir.join("sub/x.png");
         std::fs::write(&hidden, b"refused").unwrap();
         let seen = crate::files::file_io::fingerprint(&hidden).unwrap();
-        app.ask_delete_instead("cifs".into(), &[(hidden, seen)]);
+        app.ask_delete_instead("cifs".into(), &[picked_alone(hidden, seen)]);
         let told = app.notice.text().unwrap_or_default().to_owned();
         assert!(
             told.contains("that the list no longer shows. Nothing was deleted."),
@@ -9028,7 +9074,10 @@ mod tests {
         let refused = super::OperationReport {
             requested: vec![dir.join("a.png")],
             any_failed: true,
-            untrashable: Some(("fuse.rclone".into(), vec![(dir.join("a.png"), picked_as)])),
+            untrashable: Some((
+                "fuse.rclone".into(),
+                vec![picked_alone(dir.join("a.png"), picked_as)],
+            )),
             ..Default::default()
         };
         app.file_operations.report_tx.send(refused).unwrap();
@@ -9252,7 +9301,9 @@ mod tests {
         let refused = |files: Vec<PathBuf>| super::OperationReport {
             untrashable: Some((
                 "fuse.rclone".into(),
-                files.into_iter().map(|f| (f, picked_as)).collect(),
+                (files.into_iter())
+                    .map(|f| picked_alone(f, picked_as))
+                    .collect(),
             )),
             ..Default::default()
         };

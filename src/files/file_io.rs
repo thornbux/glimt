@@ -839,6 +839,12 @@ impl PickedFingerprints {
         self.taken.get(path).map(|(picked, _)| picked.fingerprint())
     }
 
+    /// Returns the files kept beside the picked file at `path`, as the search saw them
+    /// (`AsSeen`), or `None` when it was not picked with any.
+    pub(crate) fn kept_beside(&self, path: &Path) -> Option<std::sync::Arc<KeptBeside>> {
+        self.kept_beside.get(path).cloned()
+    }
+
     /// Looks whether the file at `path` is still the one picked there, and the files kept
     /// beside it as the search saw them (`AsSeen`). Returns the error to tell when it is not:
     /// another file has its name, it was written since, it is gone, its fingerprint did not come
@@ -2751,7 +2757,7 @@ fn may_have_been_done(e: &std::io::Error, from: &Path) -> bool {
 /// Returns the type of the mount that holds `from`, the name a step took its file from, as
 /// `file_system_type` does, and in a test the type that the simulated share over `from` gives it
 /// (`SimulatedShare::mounts_nfs_at`).
-fn type_of_the_steps_mount(from: &Path) -> Option<String> {
+pub(crate) fn type_of_the_steps_mount(from: &Path) -> Option<String> {
     #[cfg(test)]
     if let Some(kind) = crate::support::test_support::simulated_share_mounted_as(from) {
         return Some(kind.to_owned());

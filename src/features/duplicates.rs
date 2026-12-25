@@ -1359,6 +1359,54 @@ mod tests {
         );
     }
 
+    /// The question that comes after the trash refused a checked copy, as on a network share,
+    /// carries the unchecked file as the search saw it, so that an edit of it while that question
+    /// is open keeps the copy.
+    /// Risk: the last copy of an original is deleted for good.
+    #[test]
+    fn a_copy_the_trash_refused_stays_when_its_original_was_edited() {
+        use crate::support::test_support::{SimulatedShare, app_on, run_background_until};
+        let dir =
+            std::env::temp_dir().join(format!("glimt-test-dup-refused-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let (a, b) = (dir.join("a.png"), dir.join("b.png"));
+        image::RgbImage::new(3, 3).save(&a).unwrap();
+        std::fs::copy(&a, &b).unwrap();
+        let (mut app, ctx) = app_on(&dir);
+        assert!(run_background_until(&mut app, &ctx, |a| !a
+            .folder
+            .is_listing()));
+        let progress = super::Progress::default();
+        let paths = vec![a.clone(), b.clone()];
+        let (groups, seen) = super::find(paths, super::By::Checksum, false, false, &progress);
+        let mut find_duplicates = super::FindDuplicates::new();
+        (find_duplicates.groups, find_duplicates.seen) = (groups, seen);
+        find_duplicates.checked = [b.clone()].into();
+        let share = SimulatedShare::over(&dir);
+        share.mounts_nfs_at(&dir);
+        // The trash cannot take the file: its rename is a link here, which fails.
+        share.cannot_rename_in_one_step();
+        share.link_fails(&b, libc::EIO);
+        app.config.confirm_trash = false;
+        app.trash_checked(&ctx, &find_duplicates);
+        assert!(
+            run_background_until(&mut app, &ctx, |app| app.modal_open()),
+            "no question: {:?}",
+            app.notice.text()
+        );
+        std::fs::write(&a, "edited").unwrap();
+        let (found, picked) = app.asked_targets().unwrap();
+        app.notice.clear();
+        app.delete_now(&ctx, Removal::ForGood, found, picked);
+        assert!(run_background_until(&mut app, &ctx, |app| !app.working()));
+        assert!(b.exists(), "the copy was deleted for good");
+        let told = app.notice.text().unwrap_or_default();
+        assert!(told.contains("another file of its group"), "{told}");
+        drop(share);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
     /// The result follows the reports of deletes of the files that the search found, whoever
     /// started them, and no other. Each step here is one report after the one before it.
     /// Risk: an old result stays beside a newer delete or an Undo, or "No duplicates left." is
