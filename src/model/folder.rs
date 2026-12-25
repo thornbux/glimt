@@ -2352,6 +2352,21 @@ impl crate::App {
         });
     }
 
+    /// Takes every part of a tree that came, each of the images found since the part before.
+    fn receive_parts(&mut self, ctx: &egui::Context) {
+        let began = Instant::now();
+        let mut took_parts = false;
+        while let Took::Answer(part) = self.folder.part_rx.next() {
+            let anew = part.list_sorted_anew;
+            self.take_listing(ctx, part.rows, false, (&part.read, anew));
+            took_parts = true;
+        }
+        if took_parts {
+            let took = u64::try_from(began.elapsed().as_micros()).unwrap_or(u64::MAX);
+            self.folder.part_taken_in.store(took, Ordering::Relaxed);
+        }
+    }
+
     /// Take the folder listing if it is ready, waiting up to `wait`.
     pub(crate) fn receive_listing(&mut self, ctx: &egui::Context, wait: std::time::Duration) {
         // The place to open comes first, as its listing starts when it is opened.
@@ -2371,18 +2386,7 @@ impl crate::App {
         }
         self.receive_resorted(ctx);
         self.receive_saved_list(ctx);
-        // Every part that came is taken, each of the images found since the part before.
-        let began = Instant::now();
-        let mut took_parts = false;
-        while let Took::Answer(part) = self.folder.part_rx.next() {
-            let anew = part.list_sorted_anew;
-            self.take_listing(ctx, part.rows, false, (&part.read, anew));
-            took_parts = true;
-        }
-        if took_parts {
-            let took = u64::try_from(began.elapsed().as_micros()).unwrap_or(u64::MAX);
-            self.folder.part_taken_in.store(took, Ordering::Relaxed);
-        }
+        self.receive_parts(ctx);
         let listed = match self.folder.listing_rx.wait(wait) {
             Took::Answer(listed) => listed,
             // When the listing thread broke, a notice says so once, and nothing (the busy
@@ -2401,6 +2405,13 @@ impl crate::App {
         // the list's version.
         if self.folder.collection.is_some() && self.list.version() != self.folder.listing_version {
             return self.start_listing(ctx);
+        }
+        // A part sent after the parts were taken above and before this answer is taken too, as
+        // only the parts bring the new names of what is read again (`ListedRows::InParts`).
+        // Before, the last part was then dropped, and its images were not in the list until the
+        // folder was read again.
+        if matches!(listed.files, Ok(ListedRows::InParts(_))) {
+            self.receive_parts(ctx);
         }
         self.folder.subdirs_rx.clear();
         self.folder.part_rx.clear();
@@ -4511,6 +4522,39 @@ mod tests {
         );
         assert_ne!(size(&app), Some([4, 4]), "s2/a.png shows the photo it held");
         assert!(run_background_until(&mut app, &ctx, |a| size(a) == Some([6, 6])));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// The last part of a subfolder read again is taken also when it is sent while the window
+    /// already waits for the end of the listing. Before, it was dropped with its channel when the
+    /// listing ended, and the new image was not in the list.
+    /// Risk: a new image in a subfolder never comes into the list.
+    #[test]
+    fn a_part_sent_while_the_window_waits_for_the_listing_is_taken() {
+        let dir = std::env::temp_dir().join(format!("glimt-test-late-part-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("s")).unwrap();
+        image::RgbImage::new(2, 2)
+            .save(dir.join("s/a.png"))
+            .unwrap();
+        let (mut app, ctx) = app_on(&dir);
+        app.folder.include_subfolders(true);
+        app.start_listing(&ctx);
+        assert!(run_background_until(&mut app, &ctx, |a| !a
+            .folder
+            .is_listing()));
+        // The test sends the change itself, so the real watcher is silenced.
+        (app.folder.watcher_generation).fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        image::RgbImage::new(2, 2)
+            .save(dir.join("s/b.png"))
+            .unwrap();
+        app.folder.changed_tx.send(vec![dir.join("s")]).unwrap();
+        assert!(app.folder.changed_on_disk());
+        app.relist_changes(&ctx);
+        // The thread sends the part and the end while the window waits here.
+        app.receive_listing(&ctx, std::time::Duration::from_secs(10));
+        assert!(!app.folder.is_listing());
+        assert_eq!(app.list.files(), ["s/a.png", "s/b.png"]);
         std::fs::remove_dir_all(dir).unwrap();
     }
 
