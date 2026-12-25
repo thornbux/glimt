@@ -4483,101 +4483,6 @@ fn finds_a_proof_taken_outside_the_end_of_a_job() {
     assert!(proofs_taken_outside_the_end_of_a_job("files/journal.rs", journal).is_empty());
 }
 
-/// A change on the disk made by the code of the jobs, a step or a step put back, keeps its
-/// error: its result is never folded into a `bool` with `.is_ok()`, `.is_err()` or `.ok()`. The
-/// outcome is what tells a step that may have been done (`file_io::Stepped`), which keeps the
-/// job's log (`JobLog::note_last_step_failed`) and every name the step may still need. A
-/// `Stepped` has no such methods, but the other changes listed and a raw change still give an
-/// `std::io::Result`, so this check stays.
-/// Before, Undo from the trash put a file back into the trash with `.is_ok()`, and when that
-/// rename lost its answer, the file's .trashinfo and the log went while the file may have been
-/// in the trash.
-#[test]
-fn changes_on_the_disk_in_jobs_keep_their_errors() {
-    // The files whose code runs the jobs that keep a log, and the steps those jobs take there.
-    const JOB_FILES: [&str; 9] = [
-        "files/file_ops.rs",
-        "files/delete_steps.rs",
-        "files/rename_steps.rs",
-        "files/transfer_steps.rs",
-        "files/trash.rs",
-        "images/save.rs",
-        "files/journal.rs",
-        "files/file_io.rs",
-        "metadata/xmp.rs",
-    ];
-    let wrong: Vec<String> = (rust_sources().iter())
-        .filter(|(file, _)| JOB_FILES.contains(&file.as_str()))
-        .flat_map(|(file, text)| changes_folded_into_a_bool(file, text))
-        .collect();
-    assert!(
-        wrong.is_empty(),
-        "a change on the disk whose error is dropped, so a step that may have been done is \
-         taken as not done:\n{}",
-        wrong.join("\n")
-    );
-}
-
-/// Returns the lines of `text`, the source of `file`, outside the tests, where a change on the
-/// disk has its result folded into a `bool`, also by a call on the next line.
-fn changes_folded_into_a_bool(file: &str, text: &str) -> Vec<String> {
-    // `put_aside` hides a sidecar by a rename, and `remove_checked` deletes a file for good,
-    // where a raw `rename_never_over` and `remove_file` once stood.
-    const CHANGES: [&str; 13] = [
-        "rename_never_over(",
-        "copy_never_over(",
-        "move_never_over(",
-        "put_file_back(",
-        "copy_never_over_until_stopped(",
-        "move_never_over_until_stopped(",
-        "take_its_name(",
-        "take_back(",
-        "remove_file(",
-        "remove_dir(",
-        "rename_step(",
-        "put_aside(",
-        "remove_checked(",
-    ];
-    const FOLDS: [&str; 3] = [".is_ok()", ".is_err()", ".ok()"];
-    let lines = code_lines(text);
-    let end = tests_start(&lines);
-    let mut wrong = Vec::new();
-    for (i, line) in lines[..end].iter().enumerate() {
-        if !CHANGES.iter().any(|call| mentions_call(line, call)) {
-            continue;
-        }
-        let next = lines.get(i + 1).map(|l| l.trim_start()).unwrap_or_default();
-        let statement = match next.starts_with('.') {
-            true => format!("{line}{next}"),
-            false => line.clone(),
-        };
-        if FOLDS.iter().any(|fold| statement.contains(fold)) {
-            wrong.push(format!("{file}:{}", i + 1));
-        }
-    }
-    wrong
-}
-
-/// A rename folded into a `bool` is found, also with the fold on the next line, and so are a
-/// sidecar put aside and a delete for good, while a rename whose error is kept is not.
-#[test]
-fn finds_a_change_folded_into_a_bool() {
-    let text = "fn a() {\n    while rename_never_over(a, b).is_ok() {}\n    \
-        let r = std::fs::remove_file(a)\n        .is_err();\n    \
-        let Err(e) = rename_never_over(a, b) else { return };\n    \
-        let hidden = put_aside(side, h).is_ok();\n    \
-        file_io::remove_checked(c)\n        .ok();\n}\n";
-    assert_eq!(
-        changes_folded_into_a_bool("files/trash.rs", text),
-        [
-            "files/trash.rs:2",
-            "files/trash.rs:3",
-            "files/trash.rs:6",
-            "files/trash.rs:7"
-        ]
-    );
-}
-
 /// A function in the files of the logs that looks at the disk answers with `job_log::AtStart`, or
 /// with anything else that can say "cannot tell", never with a plain `bool`, which folds a look
 /// that failed into a sure answer. Before, `is_another_folder` answered `false` for a card whose
@@ -8862,7 +8767,9 @@ fn is_dropped(statement: &str, writer: &str) -> bool {
 /// A write that fails is told, never dropped: the result of each of file_io's writers is
 /// handled, or passed on with `?`. A copy, a sidecar or one of Glimt's own files that was not
 /// written would otherwise look saved. `write_atomic` and `write_later` tell their failures
-/// themselves.
+/// themselves. A raw removal in the files of the jobs is not folded into a `bool` either, which
+/// cannot tell a removal that may have been done. The steps of a job answer with a
+/// `file_io::Stepped`, which has no such method.
 #[test]
 fn write_results_are_not_dropped() {
     let (mut wrong, sources) = (Vec::new(), rust_sources());
@@ -8874,11 +8781,39 @@ fn write_results_are_not_dropped() {
                 .map(|line| format!("{file}:{line}")),
         );
     }
+    for (file, text) in sources
+        .iter()
+        .filter(|(file, _)| file.starts_with("files/"))
+    {
+        let folded = removals_folded_into_a_bool(text);
+        wrong.extend(folded.iter().map(|line| format!("{file}:{line}")));
+    }
     assert!(
         wrong.is_empty(),
         "the result of a write dropped (handle it, or pass it on with ?):\n{}",
         wrong.join("\n")
     );
+}
+
+/// Returns the lines of `text`, outside the tests, where a raw removal ends in `.is_ok()`,
+/// `.is_err()` or `.ok()`, also on the next line.
+fn removals_folded_into_a_bool(text: &str) -> Vec<usize> {
+    let lines = code_lines(text);
+    let is_folded = |i: &usize| {
+        let next = lines.get(i + 1).map_or("", |l| l.trim_start());
+        let statement = lines[*i].clone() + if next.starts_with('.') { next } else { "" };
+        let is_removal = ["remove_file(", "remove_dir("]
+            .iter()
+            .any(|c| mentions_call(&lines[*i], c));
+        is_removal
+            && [".is_ok()", ".is_err()", ".ok()"]
+                .iter()
+                .any(|f| statement.contains(f))
+    };
+    (0..tests_start(&lines))
+        .filter(is_folded)
+        .map(|i| i + 1)
+        .collect()
 }
 
 /// The check above finds a dropped write in each of its forms, also over several lines, in a
@@ -8903,6 +8838,9 @@ fn finds_a_dropped_write() {
         dropped_writes_in(text, &[]),
         [2, 3, 4, 6, 14, 15, 20, 23, 26, 27]
     );
+    let folded = "fn a() {\n    let r = std::fs::remove_file(a)\n        .is_err();\n    \
+        while std::fs::remove_dir(b).is_ok() {}\n    let r = std::fs::remove_file(a);\n}\n";
+    assert_eq!(removals_folded_into_a_bool(folded), [2, 4]);
     // A removal of Glimt's own file, whose failure must be told too.
     let removals = "fn a() {\n    let _ = remove_own(plan);\n    remove_own_or_tell(plan);\n}\n";
     assert_eq!(dropped_writes_in(removals, &[]), [2]);
