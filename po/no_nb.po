@@ -3607,3 +3607,19 @@ msgstr "Slett {n} permanent …"
 #: src/features/duplicates.rs
 msgid "Delete Permanently Anyway"
 msgstr "Slett permanent likevel"
+
+#: src/features/duplicates.rs
+msgid "No copy is left of 1 group."
+msgstr "Ingen kopi blir igjen av 1 gruppe."
+
+#: src/features/duplicates.rs
+msgid "No copy is left of {n} groups."
+msgstr "Ingen kopi blir igjen av {n} grupper."
+
+#: src/features/duplicates.rs
+msgid "No file is left of 1 group."
+msgstr "Ingen fil blir igjen av 1 gruppe."
+
+#: src/features/duplicates.rs
+msgid "No file is left of {n} groups."
+msgstr "Ingen fil blir igjen av {n} grupper."

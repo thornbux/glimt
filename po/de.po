@@ -4488,3 +4488,23 @@ msgstr "{n} endgültig löschen …"
 #, fuzzy
 msgid "Delete Permanently Anyway"
 msgstr "Trotzdem endgültig löschen"
+
+#: src/features/duplicates.rs
+#, fuzzy
+msgid "No copy is left of 1 group."
+msgstr "Von 1 Gruppe bleibt keine Kopie übrig."
+
+#: src/features/duplicates.rs
+#, fuzzy
+msgid "No copy is left of {n} groups."
+msgstr "Von {n} Gruppen bleibt keine Kopie übrig."
+
+#: src/features/duplicates.rs
+#, fuzzy
+msgid "No file is left of 1 group."
+msgstr "Von 1 Gruppe bleibt keine Datei übrig."
+
+#: src/features/duplicates.rs
+#, fuzzy
+msgid "No file is left of {n} groups."
+msgstr "Von {n} Gruppen bleibt keine Datei übrig."

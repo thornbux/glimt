@@ -159,6 +159,8 @@ pub(crate) struct Asked {
     opened_folder_hash: u64,
     files: Vec<FileId>,
     left_out: Option<ShownText>,
+    /// How many groups of Find Duplicates lose every file (`Dialogs::tell_none_left`).
+    none_left: Option<ShownText>,
     picked: PickedFiles,
 }
 
@@ -176,6 +178,7 @@ impl Asked {
             opened_folder_hash,
             files,
             left_out,
+            none_left: None,
             picked,
         }
     }
@@ -318,6 +321,13 @@ impl Dialogs {
         self.confirm_delete = Some(removal);
         self.trash_refused = None;
         self.delete_dialog_opened_at = None;
+    }
+
+    /// Has the question just asked also say `none_left`: of how many groups no file is left.
+    pub(crate) fn tell_none_left(&mut self, none_left: Option<ShownText>) {
+        if let Some(asked) = &mut self.asked {
+            asked.none_left = none_left;
+        }
     }
 
     /// Asks whether to delete the files `asked` for good, because the trash refused them on a
@@ -1159,6 +1169,11 @@ impl crate::App {
         if let Some(removal) = self.dialogs.confirm_delete {
             let what = self.delete_dialog_subject();
             let left_out = self.dialogs.asked_left_out().cloned();
+            let none_left = self
+                .dialogs
+                .asked
+                .as_ref()
+                .and_then(|a| a.none_left.clone());
             let mut delete = false;
             let now = ctx.input(|i| i.time);
             let shown = *self.dialogs.delete_dialog_opened_at.get_or_insert(now);
@@ -1179,6 +1194,9 @@ impl crate::App {
                         ));
                     }
                     ui.show_label(tf!("Permanently delete {what}?", what));
+                    if let Some(none_left) = &none_left {
+                        ui.show_label(none_left);
+                    }
                     ui.show_weak(tr("This cannot be undone."));
                 }
                 if let Some(left_out) = &left_out {

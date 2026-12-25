@@ -608,7 +608,8 @@ pub(crate) const MANUAL: &[(&str, &str)] = &[
          by checksum, check all but the first of each group) and move them to the trash or delete \
          them permanently. The permanent delete cannot be undone, so it always asks first, also \
          with Confirm permanent file delete off in Preferences; with Use no trash at all on, it \
-         is the only one offered. Only the checksum finds copies, so in the other ways the \
+         is the only one offered. When every file of a group is checked, the question says that \
+         none is left. Only the checksum finds copies, so in the other ways the \
          window warns before either. A copy is left alone when it, or a file of its group that \
          is not checked, changed after the search. \
          Afterwards a line above the groups tells how many files went, how many are or may still \

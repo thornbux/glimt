@@ -11,6 +11,8 @@ and versions follow [Semantic Versioning](https://semver.org/).
   opens a list of them, each with its progress and a Stop of its own. Before, the one Stop ended
   them all.
 - After Stop, the status bar and Find Duplicates show "Stopping…" until the job has ended.
+- The question before Find Duplicates deletes files permanently says when every file of a group is
+  checked: "No copy is left of 2 groups."
 
 ### Changed
 
@@ -24,6 +26,8 @@ and versions follow [Semantic Versioning](https://semver.org/).
   from the trash, after the marks are saved, and during Back Up Glimt's Data.
 - Esc with a menu or a drop-down list open in the main window closes only that. Before, the
   menu stayed open, and Esc left full screen or stopped the slideshow instead.
+- Find Duplicates counts a file that the search could not look at when it tells how a delete went,
+  and Move Folder to Trash takes the folder's files out of the groups shown.
 
 ## [0.127.0] - 2026-12-25
 

@@ -4488,3 +4488,23 @@ msgstr "Radera {n} permanent …"
 #, fuzzy
 msgid "Delete Permanently Anyway"
 msgstr "Radera permanent ändå"
+
+#: src/features/duplicates.rs
+#, fuzzy
+msgid "No copy is left of 1 group."
+msgstr "Ingen kopia blir kvar av 1 grupp."
+
+#: src/features/duplicates.rs
+#, fuzzy
+msgid "No copy is left of {n} groups."
+msgstr "Ingen kopia blir kvar av {n} grupper."
+
+#: src/features/duplicates.rs
+#, fuzzy
+msgid "No file is left of 1 group."
+msgstr "Ingen fil blir kvar av 1 grupp."
+
+#: src/features/duplicates.rs
+#, fuzzy
+msgid "No file is left of {n} groups."
+msgstr "Ingen fil blir kvar av {n} grupper."

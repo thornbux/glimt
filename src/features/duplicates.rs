@@ -204,6 +204,20 @@ impl FindDuplicates {
             .collect()
     }
 
+    /// Returns the line that tells how many groups have every file checked, so that none of their
+    /// files is left, or `None` when each keeps one. Only Checksum's groups are of copies.
+    fn none_left(&self) -> Option<ShownText> {
+        let is_checked = |group: &&Vec<PathBuf>| group.iter().all(|p| self.checked.contains(p));
+        let n = self.groups.iter().filter(is_checked).count();
+        Some(match (n, self.found_by) {
+            (0, _) => return None,
+            (1, By::Checksum) => tr("No copy is left of 1 group."),
+            (_, By::Checksum) => tf!("No copy is left of {n} groups.", n = thousands(n)),
+            (1, _) => tr("No file is left of 1 group."),
+            (_, _) => tf!("No file is left of {n} groups.", n = thousands(n)),
+        })
+    }
+
     /// Shows the delete `job` in the window when any of `paths` was found by the search.
     pub(crate) fn follow_delete(&mut self, paths: &[PathBuf], job: &Arc<Job>) {
         if paths.iter().any(|p| self.seen.contains_key(p)) {
@@ -646,6 +660,7 @@ impl crate::App {
                 .notice
                 .give_error(tr("The checked files are no longer all in the list"));
         }
+        let none_left = find_duplicates.none_left();
         let Some(targets) = self.select_for_action(ctx, checked_rows) else {
             return;
         };
@@ -654,6 +669,9 @@ impl crate::App {
             Removal::ForGood => AsksFirst::Always,
         };
         self.request_delete_as_seen(ctx, (removal, asks), targets, Some(&as_seen));
+        if removal == Removal::ForGood {
+            self.dialogs.tell_none_left(none_left);
+        }
     }
 }
 
@@ -1815,6 +1833,34 @@ mod tests {
         assert!(run_background_until(&mut app, &ctx, |app| !app.working() && b.exists()));
         assert_eq!(result(&app), None);
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// The question before a delete for good says of how many groups no file is left.
+    /// Risk: every copy of a photo is deleted for good without a word that none stays.
+    #[test]
+    fn the_question_tells_of_groups_with_no_file_left() {
+        use crate::support::test_support::texts_drawn;
+        let (mut app, ctx, found, [a, b]) = copies_found("dup-none-left");
+        app.find_duplicates = Some(found);
+        let mut told = |checked: &[&PathBuf], by| {
+            let found = app.find_duplicates.as_mut().unwrap();
+            found.checked = checked.iter().map(|&p| p.clone()).collect();
+            found.found_by = by;
+            app.delete_checked(&ctx, Removal::ForGood);
+            let mut draw =
+                || texts_drawn(&ctx, Vec::new(), |ui| app.confirm_delete_dialog(ui.ctx()));
+            draw();
+            let texts = draw().into_iter().map(|(text, _)| text);
+            texts.filter(|t| t.starts_with("No ")).collect::<Vec<_>>()
+        };
+        assert!(told(&[&b], super::By::Checksum).is_empty());
+        let all = [&a, &b];
+        assert_eq!(
+            told(&all, super::By::Checksum),
+            ["No copy is left of 1 group."]
+        );
+        assert_eq!(told(&all, super::By::Size), ["No file is left of 1 group."]);
+        std::fs::remove_dir_all(a.parent().and_then(Path::parent).unwrap()).unwrap();
     }
 
     /// The window shows its own delete, whose Stop leaves a copy beside it alone, and only says
