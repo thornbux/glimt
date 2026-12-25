@@ -33,8 +33,8 @@ The rules live in these files, and each is read before the work it covers:
 8. The disk is touched and a program is started only through the one function for each
    (src/files/AGENTS.md: read it before any change that touches the disk or starts a program).
 9. A fix lands with a check that fails without it, in the same commit (*Tests*).
-10. A release is audited before its tag, until a round finds nothing (docs/RELEASING.md,
-    *The rules a release follows*).
+10. A release is audited before its tag, in two rounds, and in more only for a must fix
+    (docs/RELEASING.md, *The rules a release follows*).
 11. A branch may be pushed for CI at any time. `main`, a tag, a version bump and the website
     change only when the maintainer asks, or under the standing authorization in
     docs/RELEASING.md (*The rules a release follows*).

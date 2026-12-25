@@ -8,20 +8,33 @@ standing authorization below covering it.
 
 ## The rules a release follows
 
-- **A minor release (X.Y.0)** gathers new features and structural work: one or two features at
-  a time, each on its own branch, never a batch of them.
+- **A minor release (X.Y.0)** has one main thing, a feature or a piece of structural work, and small
+  fixes beside it. What else is ready waits for the next one: the time an audit takes grows faster
+  than the change it reads.
 - **A dot release (X.Y.Z)** fixes only *must fix* bugs of the release before it, nothing else: no
   hardening, no refactoring, no feature. What else is found waits: a should fix for the next minor,
   and hardening until it has a reason (*Hardening waits for a reason*). A must fix still closes its
   whole class at the root, as docs/CODE_STYLE.md, *Fix the root, once*, says: the should findings of
   the same class, which that one fix in the shared place also closes, go with it. Findings of other
   classes wait.
-- **Audited before the tag, not after.** A release is tagged only when an audit of its own
-  changes (everything since the last tag) finds nothing it must or should fix by the bar in
-  *What must be fixed, and when*. What the audit finds is fixed on the release branch, and those
-  fixes are audited again, until a round finds nothing. Hardening findings become issues
-  instead. The audit reads the diff without the author's conclusions (another agent, or another
-  session).
+- **Audited before the tag, not after.** The audit reads the diff without the author's
+  conclusions (another agent, or another session). It has two ordinary rounds, decided by the
+  maintainer on 2026-12-25:
+  1. Round 1 reads all the release's own changes (everything since the last tag). What it finds
+     that must or should be fixed (*What must be fixed, and when*) is fixed on the release branch.
+  2. Round 2 reads those fixes. After it, only a must fix holds the release back. A should fix
+     becomes an issue for the next minor release, and hardening an issue as always.
+
+  A must fix found in round 2 or later is fixed, and its fix is read by one more round, until no
+  must fix is left. A release is never tagged with a must fix known.
+- **A fix that brings a new fault is taken out, not patched.** When an audit, a test or a dry run
+  finds a fault that a fix of this release made, that fix is reverted and its finding becomes an
+  issue, unless the finding is a must fix or the release would then be worse than the last one.
+  Those are fixed at the root.
+- **Text has no round of its own.** The CHANGELOG, comments and documents are read once, in the
+  last round. A wrong line found there is corrected by the main session from the auditor's text.
+- **The tests start early.** Once the features are merged, the dry run, the release tests and the
+  tests under load run beside the audit, so that what they find is fixed with its findings.
 - **The release tests run on the very commit that gets the tag**
   (`tools/release-tests/run.sh`). A change after the run means a new run, also for a release on
   the same day as the last one.
@@ -61,7 +74,8 @@ not spent polishing whatever the last one dug up.
   waits (*Hardening waits for a reason*).
 
 An audit or review ranks each finding against this bar and says why; one it cannot place is
-should fix.
+should fix. A wrong number or text that leads to no wrong act on a file is a should fix, never a
+must fix.
 
 ### Hardening waits for a reason
 
@@ -130,9 +144,8 @@ branch made from it and merged back into it; `main` gets the release branch only
 2. **The Flatpak image.** Dependabot does not move a container's digest, so take the tag's
    current digest (the command is in `release.yml`), which brings the image's fixes. These two
    steps come first, so the audit covers them.
-3. **The audit.** An audit of everything since the last tag finds nothing it must or should
-   fix (*What must be fixed, and when*). Its fixes are audited again, until a round
-   finds nothing.
+3. **The audit.** Two rounds, and more only for a must fix (*The rules a release follows*). The dry
+   run, the release tests and the tests under load run once beside round 1, on the commit it reads.
 4. **The release tests.** `tools/release-tests/run.sh` on the very commit that gets the tag
    (below), a full run, never `QUICK=1`.
 5. **The dry run.** Start the Release workflow by hand on the release branch, which builds and
