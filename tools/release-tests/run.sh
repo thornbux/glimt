@@ -47,7 +47,7 @@ if [ -n "$free" ] && [ "$free" -lt 25 ]; then
     exit 1
 fi
 new=${1:-HEAD}
-old=${2:-$(git describe --tags --abbrev=0 "$new^")}
+old=${2:-$(git describe --tags --abbrev=0 --match "v*" "$new^")}
 # The fixed reference, the maintainer's choice: the timings and memory are held to 1.5 times
 # its numbers too, so that slowdowns that each stay within 1.5 times the release before cannot
 # add up past it.

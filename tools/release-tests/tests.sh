@@ -28,7 +28,7 @@ if [ "$(id -u)" = 0 ]; then
     # Bio-Formats for its format is no Debian package: its release, checked against the hash
     # it had when added.
     curl -sfL -o /tmp/bftools.zip \
-        https://downloads.openmicroscopy.org/bio-formats/8.5.0/artifacts/bftools.zip
+        https://github.com/ome/bioformats/releases/download/v8.5.0/bftools.zip
     echo "07a3bb1d3de84da3a709655a1008cb2d9b19becc5bad4ae4112633aec9380478  /tmp/bftools.zip" \
         | sha256sum -c --quiet && (cd /opt && unzip -q /tmp/bftools.zip) \
         || { echo "FAIL installing bftools"; [ "$STEP" = tools ] && exit 1; }
