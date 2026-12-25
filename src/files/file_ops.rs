@@ -432,19 +432,54 @@ pub(crate) enum Names {
     Moved,
 }
 
+/// The files that a job or other work holds back, with the folders they lie in, each once. The
+/// folders are worked out when the work starts, as every frame that draws while it runs may ask
+/// for them (`App::a_job_works_in_the_places_shown`), and a move holds up to a million names.
+#[derive(Default)]
+pub(crate) struct FilesHeld {
+    files: Vec<PathBuf>,
+    folders: HashSet<PathBuf>,
+}
+
+impl From<Vec<PathBuf>> for FilesHeld {
+    fn from(files: Vec<PathBuf>) -> Self {
+        let mut folders = HashSet::new();
+        // The files of a folder mostly come together, so it is looked up once for them. What comes
+        // before the last "/" is compared as bytes, which takes a third of the time of
+        // `Path::parent` for each file: 33 ms in the UI thread for a move of 500,000 files.
+        let mut last = None;
+        for file in &files {
+            let bytes = file.as_os_str().as_encoded_bytes();
+            let before_the_name = (bytes.iter().rposition(|b| *b == b'/')).map(|at| &bytes[..at]);
+            if last.replace(before_the_name) != Some(before_the_name) {
+                folders.extend(file.parent().map(Path::to_path_buf));
+            }
+        }
+        FilesHeld { files, folders }
+    }
+}
+
+impl std::ops::Deref for FilesHeld {
+    type Target = [PathBuf];
+
+    fn deref(&self) -> &[PathBuf] {
+        &self.files
+    }
+}
+
 /// Files held back for work that is not a job (`App::hold_back_while_writing`). Other
 /// operations on them wait while it lives. The work moves it into its thread, so the files are
 /// let go when the work ends, also when the thread panics.
 pub(crate) struct HeldBackFiles {
     /// The files, counted by `is_changed_by_running_work` while this lives.
-    paths: Arc<Mutex<Vec<PathBuf>>>,
+    paths: Arc<Mutex<FilesHeld>>,
 }
 
 impl HeldBackFiles {
     /// Lets go of every held file but `files`, once the work knows that it changes only those.
     /// A tool that takes only RAW files then leaves the JPEGs beside them free to change.
     pub(crate) fn hold_only(&self, files: &[PathBuf]) {
-        *lock_even_if_poisoned(&self.paths) = files.to_vec();
+        *lock_even_if_poisoned(&self.paths) = files.to_vec().into();
     }
 }
 
@@ -456,7 +491,7 @@ struct HeldAtStart {
     /// The names of the logs that the start looks at, and every name until it has read them. They
     /// count while the start's thread, or its last report, holds them as `HeldBackFiles`, so a
     /// thread that panics lets them go.
-    looked_at: Arc<Mutex<Vec<PathBuf>>>,
+    looked_at: Arc<Mutex<FilesHeld>>,
     /// The names that the logs the start left for a later start still hold, held for the rest of
     /// the session, so that a later start finds each photo where the log says.
     kept: Vec<PathBuf>,
@@ -551,7 +586,7 @@ pub(crate) struct Job {
     /// What the job writes, the files or their sidecars.
     writes: JobWrites,
     /// The files and folders the job changes. No other operation starts on them while it runs.
-    pub(crate) held_back_files: Vec<PathBuf>,
+    pub(crate) held_back_files: FilesHeld,
 }
 
 impl Job {
@@ -571,7 +606,7 @@ impl Job {
             started: Instant::now(),
             _writing: Working::new(&crate::files::file_io::WRITING),
             writes,
-            held_back_files,
+            held_back_files: held_back_files.into(),
         }
     }
 
@@ -669,7 +704,7 @@ pub(crate) struct FileOperations {
     jobs: Vec<Arc<Job>>,
     /// The files that `run_in_background` work changes, held back (`HeldBackFiles`) by its thread
     /// as long as it runs, each with what the work does to their names.
-    held_back_files: Vec<(Arc<Mutex<Vec<PathBuf>>>, Names)>,
+    held_back_files: Vec<(Arc<Mutex<FilesHeld>>, Names)>,
     /// A Rename Many running in the background.
     renaming: Option<RenameJob>,
     renaming_rx: Receiving<(RenameOutcome, Working)>,
@@ -752,7 +787,7 @@ impl FileOperations {
         let (real_folder_tx, real_folder_found) = kept_answer_channel(busy);
         let moves_tx = report_tx.clone();
         // "/" holds back every file until the look has read the logs and named what they hold.
-        let looked_at = Arc::new(Mutex::new(vec![PathBuf::from("/")]));
+        let looked_at = Arc::new(Mutex::new(vec![PathBuf::from("/")].into()));
         let held = HeldBackFiles {
             paths: looked_at.clone(),
         };
@@ -1325,7 +1360,7 @@ impl crate::App {
             .collect();
         let running = (self.file_operations.jobs.iter())
             .filter(|j| Arc::strong_count(j) > 1)
-            .flat_map(|j| &j.held_back_files)
+            .flat_map(|j| j.held_back_files.iter())
             .chain(held_back.iter().flat_map(|t| t.iter()))
             .chain(&for_logs.kept);
         is_any_held(running.map(PathBuf::as_path), paths)
@@ -1347,7 +1382,7 @@ impl crate::App {
         let moving = (self.file_operations.jobs.iter())
             .filter(|j| matches!(j.writes, JobWrites::TheFiles | JobWrites::NewFiles))
             .filter(|j| Arc::strong_count(j) > 1)
-            .flat_map(|j| &j.held_back_files)
+            .flat_map(|j| j.held_back_files.iter())
             .chain(moving_work.iter().flat_map(|t| t.iter()));
         let is_moved = is_any_held(moving.map(PathBuf::as_path), paths);
         if is_moved {
@@ -1389,20 +1424,18 @@ impl crate::App {
 
     /// Returns whether a job or other work that runs takes files out of the folders shown, gives
     /// them other names or puts them there: a delete, a move, a rename or their Undo. The new
-    /// files of a copy or of Export Frames are none of these, and show as they come. It ends at
-    /// the first such file, and so it is asked only when a change is to be read.
+    /// files of a copy or of Export Frames are none of these, and show as they come. Every frame
+    /// asks it while a change waits for such work, so it goes by the folders of the files
+    /// (`FilesHeld`) and not by the files.
     pub(crate) fn a_job_works_in_the_places_shown(&self) -> bool {
-        let is_shown = |f: &PathBuf| {
-            f.parent()
-                .is_some_and(|at| self.folder.takes_files_put_in(at))
-        };
+        let is_shown = |held: &FilesHeld| self.folder.takes_files_put_in_any(&held.folders);
         let operations = &self.file_operations;
         (operations.jobs.iter())
             .filter(|j| j.writes == JobWrites::TheFiles && Arc::strong_count(j) > 1)
-            .any(|j| j.held_back_files.iter().any(is_shown))
+            .any(|j| is_shown(&j.held_back_files))
             || (operations.held_back_files.iter())
                 .filter(|(t, names)| *names == Names::Moved && Arc::strong_count(t) > 1)
-                .any(|(t, _)| lock_even_if_poisoned(t).iter().any(is_shown))
+                .any(|(t, _)| is_shown(&lock_even_if_poisoned(t)))
     }
 
     /// A file operation on `total` files that changes `held_back_files`, shown in the status bar
@@ -2927,7 +2960,7 @@ impl crate::App {
         if !is_free {
             return None;
         }
-        let held = Arc::new(Mutex::new(paths));
+        let held = Arc::new(Mutex::new(paths.into()));
         self.file_operations
             .held_back_files
             .push((held.clone(), names));
@@ -5955,7 +5988,7 @@ mod tests {
                 .map(|k| dir.join(top).join(format!("{k}.jpg")))
                 .collect()
         };
-        let held = std::sync::Arc::new(std::sync::Mutex::new(many("busy")));
+        let held = std::sync::Arc::new(std::sync::Mutex::new(many("busy").into()));
         (app.file_operations.held_back_files).push((held.clone(), super::Names::Kept));
         // The time to make the 50,000 paths asked about is the unit, so a machine busy with
         // other builds slows the unit and the check alike. Path against path is 50,000
@@ -9381,6 +9414,41 @@ mod tests {
         assert!(app.folder.is_listing(), "the change was forgotten");
         ends(&mut app);
         assert_eq!(app.list.files(), ["s2/b.png"]);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// Whether work runs in the folders shown is told by the folders of its files, and not by a
+    /// look through the files, as every frame asks while a change waits. A move holds all the names
+    /// it takes files from before those it puts in the folder shown, which each frame went
+    /// through.
+    #[test]
+    fn a_long_move_into_the_folder_shown_is_told_without_its_files() {
+        use super::{JobWrites, Names, Waits};
+        let dir = std::env::temp_dir().join(format!("glimt-test-long-move-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (mut app, _ctx) = app_on(&dir);
+        let start = std::time::Instant::now();
+        let mut names: Vec<PathBuf> = (0..100_000)
+            .map(|k| PathBuf::from(format!("/elsewhere/{}/{k}.jpg", k % 3)))
+            .collect();
+        names.push(app.folder.dir().join("0.jpg"));
+        // The time to make the names is the unit, so a busy machine slows both alike.
+        let unit = start.elapsed();
+        let asked = |app: &crate::App| {
+            let start = std::time::Instant::now();
+            assert!((0..1000).all(|_| app.a_job_works_in_the_places_shown()));
+            start.elapsed()
+        };
+        let job = app.start_job_of("Moving", 1, JobWrites::TheFiles, names.clone());
+        let took = asked(&app);
+        assert!(took < unit * 5, "a job: {took:?}, the unit {unit:?}");
+        drop(job);
+        app.file_operations.drop_ended_jobs();
+        assert!(!app.a_job_works_in_the_places_shown());
+        let undo = app.hold_back_for_work(names, Waits::ForAnyWork, Names::Moved);
+        let took = asked(&app);
+        assert!(took < unit * 5, "an Undo: {took:?}, the unit {unit:?}");
+        drop(undo);
         std::fs::remove_dir_all(dir).unwrap();
     }
 

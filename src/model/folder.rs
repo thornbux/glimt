@@ -364,8 +364,19 @@ impl Folder {
     /// `dir` is "/", and the folders shown were read again for nothing. Both paths are real, as
     /// `listing::walk` lists a folder reached through a link only when its real path is inside.
     pub(crate) fn takes_files_put_in(&self, folder: &Path) -> bool {
-        let walks = self.walks_subfolders();
-        (self.places().iter()).any(|place| folder == place || (walks && folder.starts_with(place)))
+        self.takes_files_put_in_any([folder])
+    }
+
+    /// Returns whether files put in any of `folders` join the list, as `takes_files_put_in` does.
+    pub(crate) fn takes_files_put_in_any(
+        &self,
+        folders: impl IntoIterator<Item = impl AsRef<Path>>,
+    ) -> bool {
+        let (places, walks) = (self.places(), self.walks_subfolders());
+        folders.into_iter().any(|folder| {
+            let folder = folder.as_ref();
+            (places.iter()).any(|place| folder == place || (walks && folder.starts_with(place)))
+        })
     }
 
     /// Lists the subfolders' images too, or not, from the next listing on.
