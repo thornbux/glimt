@@ -2608,7 +2608,12 @@ for v in new old; do
     key d; click 525 82 2
     if [ $v = new ]; then click_text 1 "Check all but the first of each group"; else click 147 129; fi
     remote open $d/other/x.jpg; sleep 2
-    if [ $v = new ]; then click_text 1 "Move 2 checked to trash…"; sleep 3; else click 459 129 3; fi
+    if [ $v = new ]; then
+        click_text 1 "Move 2 checked to trash…"
+        # "The checked files are no longer all in the list", given in place of the delete.
+        expect "the list changed: a notice says so" \
+            "$(until_error_notice duplicates-changed && echo told)" told
+    else click 459 129 3; fi
     shot duplicates-$v
     quit
     trash=$(ls $H/.local/share/Trash/files 2>/dev/null | tr '\n' ' ')

@@ -621,12 +621,13 @@ impl Job {
         self.stop_requested.load(Ordering::Relaxed)
     }
 
-    /// Says that the job has read its Stop for the last time: every file was handled, or a Stop
-    /// ended it, and only the work after the files is left, such as the syncs of their folders
-    /// and the report. From then on the job line says so, no Stop is offered for it, and a Stop
-    /// meant for another job does not count it as stopped. A job that never says so is offered
-    /// Stop until it ends. The count of files does not tell this, as a rename counts a photo
-    /// before its sidecars have followed it.
+    /// Says that the job has read its Stop for the last time. Every file was handled, or a Stop or
+    /// a failure ended it, and what is left is not cut short: the syncs of the files' folders, the
+    /// report, or the names that a rename puts back. From then on the job line says so, no Stop is
+    /// offered for it, and a Stop meant for another job does not count it as stopped. A job that
+    /// never says so (an Undo from the trash, a backup, Export Frames) is offered Stop until it
+    /// ends. The count of files does not tell this, as a rename counts a photo before its sidecars
+    /// have followed it.
     pub(crate) fn read_stop_the_last_time(&self) {
         self.is_past_stop.store(true, Ordering::Relaxed);
     }
@@ -8226,6 +8227,11 @@ mod tests {
         rename_files(vec![a.clone()], vec![d.join("r.png")], &job).unwrap();
         assert!(job.is_past_stop(), "a rename");
         rename_files(vec![d.join("r.png")], vec![a.clone()], &job).unwrap();
+        // A rename that ends early puts names back, which no Stop cuts short.
+        let job = new(super::JobWrites::TheFiles);
+        job.stop_requested.store(true, super::Ordering::Relaxed);
+        assert!(rename_files(vec![a.clone()], vec![d.join("r.png")], &job).is_err());
+        assert!(job.is_past_stop() && a.exists(), "a stopped rename");
         for is_stopped in [false, true] {
             let job = new(super::JobWrites::TheFiles);
             job.stop_requested
