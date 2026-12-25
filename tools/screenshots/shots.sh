@@ -140,8 +140,10 @@ quit
 config
 start $P/Summer
 sleep 3
-# Find Duplicates (D) by similarity, 95 %: only the near copies.
+# Find Duplicates (D) by similarity, 95 %: only the near copies, with the two smaller ones
+# checked, so the buttons that remove them can be used.
 key d; sleep 1; click 402 82; click 372 218; click 505 82 4   # Find, beside the method
+click 37 309; click 37 380
 move 900 600; sleep 1
 cshot duplicates
 quit
