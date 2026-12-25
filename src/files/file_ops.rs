@@ -733,11 +733,11 @@ pub(crate) enum JobState {
     Finishing,
 }
 
-/// Whether a Stop button is shown beside the jobs that run.
+/// Whether a Stop is shown for a job that runs (`JobState::Running`).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum StopButton {
     Shown,
-    /// A Stop would reach none of them.
+    /// The job never reads a Stop, such as a backup or a write to one sidecar.
     Hidden,
 }
 

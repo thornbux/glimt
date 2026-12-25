@@ -204,8 +204,8 @@ impl FindDuplicates {
             .collect()
     }
 
-    /// Returns the line that tells how many groups have every file checked, so that none of their
-    /// files is left, or `None` when each keeps one. Only Checksum's groups are of copies.
+    /// Returns the line that tells of how many groups no file is left, as every one of them is
+    /// checked and goes, or `None` when each group keeps one. Only Checksum's groups are of copies.
     fn none_left(&self) -> Option<ShownText> {
         // A file that the search could not look at is left alone.
         let goes = |p| self.checked.contains(p) && self.seen.get(p).is_some_and(Option::is_some);
@@ -579,8 +579,8 @@ impl crate::App {
         }
     }
 
-    /// The window's own `delete`, with a bar and Stop, until the groups are put right at its end,
-    /// and that the window's buttons wait while any other job runs.
+    /// Draws the window's own `delete`, with a bar and Stop, until the groups are put right at its
+    /// end. While any other job runs, it says that the window's buttons wait.
     fn file_job_lines(&self, ctx: &egui::Context, ui: &mut egui::Ui, delete: &Weak<Job>) {
         let is_own = |job: &Arc<Job>| std::ptr::eq(Arc::as_ptr(job), delete.as_ptr());
         let jobs = self.file_operations.jobs();

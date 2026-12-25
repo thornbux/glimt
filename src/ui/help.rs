@@ -291,14 +291,15 @@ pub(crate) const MANUAL: &[(&str, &str)] = &[
          Edit → Undo (`Ctrl+Z`) puts back what this window did last: files or a folder moved to the \
          trash come back from it, moved files go back, renamed ones get their old names, with \
          their marks and stars. Undo of a delete also puts files back in the collection shown, \
-         and first waits for the marks to be saved; Stop in the status bar ends that wait, and \
-         not the files coming back. A file is never \
+         and first waits for the marks to be saved. Stop in the status bar during that wait ends \
+         the Undo: the files stay in the trash, to be undone again. Once they come back, no Stop is \
+         shown. A file is never \
          put back over one that has taken its name since; it stays where it is, to be undone \
          again.\n\n\
          While files are copied, moved, deleted or given keywords, the status bar counts them \
          (Copying 120 of 3,000…), and Stop ends it (to the trash: after the 100 at hand). With \
          several jobs at once, a button such as 2 jobs opens the list of them, where each has a \
-         Stop of its own. A copy \
+         Stop of its own while it can be stopped. A copy \
          or move is stopped also in the middle of a large file, and no part of that file is left \
          behind. One that took long says when it is done. A copy is written under a hidden name \
          and gets its own when whole, and closing Glimt waits for these to end (close again to \
@@ -608,8 +609,8 @@ pub(crate) const MANUAL: &[(&str, &str)] = &[
          by checksum, check all but the first of each group) and move them to the trash or delete \
          them permanently. The permanent delete cannot be undone, so it always asks first, also \
          with Confirm permanent file delete off in Preferences; with Use no trash at all on, it \
-         is the only one offered. When every file of a group is checked, the question says that \
-         none is left. Only the checksum finds copies, so in the other ways the \
+         is the only one offered. When no file of a group would be left, the question \
+         says so. Only the checksum finds copies, so in the other ways the \
          window warns before either. A copy is left alone when it, or a file of its group that \
          is not checked, changed after the search. \
          Afterwards a line above the groups tells how many files went, how many are or may still \

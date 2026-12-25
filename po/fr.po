@@ -4492,19 +4492,19 @@ msgstr "Supprimer définitivement quand même"
 #: src/features/duplicates.rs
 #, fuzzy
 msgid "No copy is left of 1 group."
-msgstr "Il ne reste aucune copie de 1 groupe."
+msgstr "Il ne restera aucune copie de 1 groupe."
 
 #: src/features/duplicates.rs
 #, fuzzy
 msgid "No copy is left of {n} groups."
-msgstr "Il ne reste aucune copie de {n} groupes."
+msgstr "Il ne restera aucune copie de {n} groupes."
 
 #: src/features/duplicates.rs
 #, fuzzy
 msgid "No file is left of 1 group."
-msgstr "Il ne reste aucun fichier de 1 groupe."
+msgstr "Il ne restera aucun fichier de 1 groupe."
 
 #: src/features/duplicates.rs
 #, fuzzy
 msgid "No file is left of {n} groups."
-msgstr "Il ne reste aucun fichier de {n} groupes."
+msgstr "Il ne restera aucun fichier de {n} groupes."

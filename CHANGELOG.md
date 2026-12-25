@@ -8,11 +8,13 @@ and versions follow [Semantic Versioning](https://semver.org/).
 ### Added
 
 - When several jobs run at once, such as a copy and a move, a button in the status bar, "2 jobs",
-  opens a list of them, each with its progress and a Stop of its own. Before, the one Stop ended
-  them all.
-- After Stop, the status bar and Find Duplicates show "Stopping…" until the job has ended.
-- The question before Find Duplicates deletes files permanently says when every file of a group is
-  checked: "No copy is left of 2 groups."
+  opens a list of them, each with its progress and, while it can be stopped, a Stop of its own.
+  Before, the one Stop ended them all.
+- After Stop, a file job says "Stopping…" until it has ended, in the status bar, in the list of jobs
+  and in Find Duplicates.
+- The question before Find Duplicates deletes files permanently says when no file of a group would
+  be left: "No copy is left of 2 groups.", or "No file is left of 2 groups." when they were not found
+  by checksum.
 
 ### Changed
 
@@ -22,8 +24,9 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
-- Stop is no longer offered where it did nothing: while the files of an Undo of a delete come back
-  from the trash, after the marks are saved, and during Back Up Glimt's Data.
+- Stop is no longer offered where it did nothing: during Back Up Glimt's Data, and while an Undo of a
+  delete brings the files back from the trash. Before that, while the Undo waits for the marks to be
+  saved, Stop still ends it.
 - Esc with a menu or a drop-down list open in the main window closes only that. Before, the
   menu stayed open, and Esc left full screen or stopped the slideshow instead.
 - Find Duplicates counts a file that the search could not look at when it tells how a delete went,
