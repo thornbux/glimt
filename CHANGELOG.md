@@ -5,6 +5,8 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.128.0] - 2026-12-25
+
 ### Added
 
 - When several jobs run at once, such as a copy and a move, a button in the status bar, "2 jobs",
@@ -5721,7 +5723,8 @@ The first release. Glimt is not 1.0 yet: it is in daily use, but expect rough ed
 - Remote control from the command line: `glimt --remote` and `--remote-all`.
 - Remembers the folder, window size and position.
 
-[Unreleased]: https://github.com/thornbux/glimt/compare/v0.127.0...HEAD
+[Unreleased]: https://github.com/thornbux/glimt/compare/v0.128.0...HEAD
+[0.128.0]: https://github.com/thornbux/glimt/compare/v0.127.0...v0.128.0
 [0.127.0]: https://github.com/thornbux/glimt/compare/v0.126.0...v0.127.0
 [0.126.0]: https://github.com/thornbux/glimt/compare/v0.125.0...v0.126.0
 [0.125.0]: https://github.com/thornbux/glimt/compare/v0.124.0...v0.125.0
