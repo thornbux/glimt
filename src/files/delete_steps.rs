@@ -10,7 +10,7 @@ use crate::files::file_io::{
     Checked, PendingSync, PickedFingerprints, RemoveAnswered, StepOutcome, Transfer,
     is_surely_gone, rename_never_over,
 };
-use crate::files::file_ops::{Job, PickedAs, Removal, broke_here};
+use crate::files::file_ops::{Job, PickedAs, Removal, StopReader, broke_here};
 use crate::files::transfer_plan::{Leaving, StepFailed};
 use crate::files::trash::{Restored, TrashMove, restore, trash_dirs};
 use crate::support::format::{ShownText, escaped_name};
@@ -88,7 +88,7 @@ pub(super) fn delete_in_chunks(
     paths: &[PathBuf],
     picked: &PickedFingerprints,
     (removal, mut delete_log): (Removal, Option<&mut journal::DeleteLog>),
-    job: &Job,
+    (job, stop): (&Job, StopReader),
     errors: &mut Vec<ShownText>,
 ) -> Deleted {
     let (mut deleted, mut reached) = (Deleted::default(), 0);
@@ -103,7 +103,7 @@ pub(super) fn delete_in_chunks(
     let chunks = xmp::chunks_by_sidecar_lock(paths, 100);
     for chunk in &chunks {
         let chunk = &chunk[..];
-        if job.is_stopped() {
+        if stop.is_stopped() {
             break;
         }
         // A file that breaks the work costs its chunk, not the report of the chunks before it,
@@ -148,7 +148,7 @@ pub(super) fn delete_in_chunks(
         reached += 1;
         job.count_done(chunk.len());
     }
-    job.read_stop_the_last_time();
+    drop(stop);
     if reached < chunks.len() {
         deleted.ran_to = RanTo::AStop;
     }

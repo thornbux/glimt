@@ -1356,7 +1356,8 @@ impl crate::App {
     }
 
     /// Returns whether a widget has the keyboard focus, so that the keys of this frame are its
-    /// own. egui takes a text field's focus away at the start of the frame Esc is pressed in,
+    /// own. An open menu or drop-down list has the Esc that closes it, whatever has the focus.
+    /// egui takes a text field's focus away at the start of the frame Esc is pressed in,
     /// and the field gives it up as it reads Enter, so for a frame with an Enter or Esc press
     /// the focus the last frame ended with counts too. It counts only for those keys, and only
     /// when egui says it held the focus then: a widget gone from the window keeps the focus
@@ -1370,21 +1371,18 @@ impl crate::App {
         ctx: &egui::Context,
         counts: impl Fn(egui::Id) -> bool,
     ) -> bool {
-        let left = |e: &egui::Event| {
-            matches!(
-                e,
-                egui::Event::Key {
-                    key: egui::Key::Enter | egui::Key::Escape,
-                    pressed: true,
-                    ..
-                }
-            )
+        let pressed = |keys: &[egui::Key]| {
+            let is_one = |e: &egui::Event| matches!(e, egui::Event::Key { key, pressed: true, .. } if keys.contains(key));
+            ctx.input(|i| i.events.iter().any(is_one))
         };
+        if egui::Popup::is_any_open(ctx) && pressed(&[egui::Key::Escape]) {
+            return true;
+        }
         let before = ctx
             .data(|d| d.get_temp::<Option<egui::Id>>(focus_before()))
             .flatten()
             .filter(|&id| ctx.memory(|m| m.had_focus_last_frame(id)))
-            .filter(|_| ctx.input(|i| i.events.iter().any(left)));
+            .filter(|_| pressed(&[egui::Key::Enter, egui::Key::Escape]));
         let now = ctx.memory(|m| m.focused());
         [before, now]
             .into_iter()

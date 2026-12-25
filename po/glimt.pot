@@ -1468,8 +1468,16 @@ msgstr ""
 msgid "Zoom"
 msgstr ""
 
-#: src/main.rs
-msgid "{activity} {done} of {total}…{more}"
+#: src/files/file_ops.rs
+msgid "{activity} {done} of {total}…"
+msgstr ""
+
+#: src/ui/file_list.rs
+msgid "Stopping…"
+msgstr ""
+
+#: src/features/duplicates.rs
+msgid "Waits for the file operations in the status bar."
 msgstr ""
 
 #: src/main.rs
@@ -2061,6 +2069,12 @@ msgstr[1] ""
 #. count(): one and many
 msgid "image"
 msgid_plural "images"
+msgstr[0] ""
+msgstr[1] ""
+
+#. count(): one and many
+msgid "job"
+msgid_plural "jobs"
 msgstr[0] ""
 msgstr[1] ""
 

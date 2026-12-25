@@ -469,6 +469,7 @@ impl crate::App {
         let Some(job) = self.start_job_of(tr("Copying"), paths.len(), copies, paths.clone()) else {
             return;
         };
+        let stop = job.offer_stop();
         let listed = self.folder.takes_files_put_in(&folder);
         let report_tx = self.file_operations.report_sender();
         let held_at_start = self.file_operations.names_held_at_start();
@@ -476,7 +477,7 @@ impl crate::App {
             let mut outcome = SharingOutcome::default();
             let (paths, picked) = picked.wait_for_fingerprints();
             for path in &paths {
-                if job.is_stopped() {
+                if stop.is_stopped() {
                     break;
                 }
                 let still_the_one_picked = |p: &Path| picked.still_the_one_picked(p).map(|_| ());
@@ -484,8 +485,8 @@ impl crate::App {
                 outcome.copy_into((path, &still_the_one_picked), into, &kept, naming);
                 job.count_done(1);
             }
-            job.read_stop_the_last_time();
-            let stopped = job.is_stopped().then(|| job.stopped_text());
+            drop(stop);
+            let stopped = job.was_stopped().then(|| job.stopped_text());
             if listed && outcome.copied > 0 {
                 let _ = report_tx.send(OperationReport {
                     read_again: crate::model::folder::ListingReads::Whole,

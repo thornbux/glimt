@@ -1821,10 +1821,20 @@ msgstr "Skriv stjerner"
 msgid "Zoom"
 msgstr "Zoom"
 
-#: src/main.rs
+#: src/files/file_ops.rs
 #, fuzzy
-msgid "{activity} {done} of {total}…{more}"
-msgstr "{activity} {done} av {total} …{more}"
+msgid "{activity} {done} of {total}…"
+msgstr "{activity} {done} av {total} …"
+
+#: src/ui/file_list.rs
+#, fuzzy
+msgid "Stopping…"
+msgstr "Stoppar …"
+
+#: src/features/duplicates.rs
+#, fuzzy
+msgid "Waits for the file operations in the status bar."
+msgstr "Ventar på filoperasjonane i statuslinja."
 
 #: src/main.rs
 #, fuzzy
@@ -2561,6 +2571,13 @@ msgid "image"
 msgid_plural "images"
 msgstr[0] "bilete"
 msgstr[1] "bilete"
+
+#. count(): one and many
+#, fuzzy
+msgid "job"
+msgid_plural "jobs"
+msgstr[0] "jobb"
+msgstr[1] "jobbar"
 
 #. count(): one and many
 #, fuzzy

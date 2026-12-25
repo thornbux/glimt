@@ -1646,10 +1646,20 @@ msgstr "Schreibe Sterne"
 msgid "Zoom"
 msgstr "Zoom"
 
-#: src/main.rs
+#: src/files/file_ops.rs
 #, fuzzy
-msgid "{activity} {done} of {total}…{more}"
-msgstr "{activity} {done} von {total} …{more}"
+msgid "{activity} {done} of {total}…"
+msgstr "{activity} {done} von {total} …"
+
+#: src/ui/file_list.rs
+#, fuzzy
+msgid "Stopping…"
+msgstr "Wird angehalten …"
+
+#: src/features/duplicates.rs
+#, fuzzy
+msgid "Waits for the file operations in the status bar."
+msgstr "Wartet auf die Dateiaktionen in der Statusleiste."
 
 #: src/main.rs
 #, fuzzy
@@ -2358,6 +2368,12 @@ msgid "image"
 msgid_plural "images"
 msgstr[0] "Bild"
 msgstr[1] "Bilder"
+
+#, fuzzy
+msgid "job"
+msgid_plural "jobs"
+msgstr[0] "Vorgang"
+msgstr[1] "Vorgänge"
 
 #, fuzzy
 msgid "keyword"

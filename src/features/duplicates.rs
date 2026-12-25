@@ -3,13 +3,14 @@
 
 use crate::files::delete_plan::{DeleteEnded, NotDeleted, RanTo, came_back};
 use crate::files::file_io::{AsSeen, FileFingerprint, fingerprint, fingerprint_of_file_read};
-use crate::files::file_ops::{AsksFirst, Removal, StopButton};
+use crate::files::file_ops::{AsksFirst, Job, Removal};
 use crate::support::format::{
     ShownText, count, escaped_file_name, escaped_name, human_size, thousands,
 };
 use crate::support::lang::tr;
 use crate::support::threads;
 use crate::support::threads::{Receiving, Took, Working, answer_channel, in_parts};
+use crate::ui::file_list::stop_or_stopping;
 use crate::ui::menus::{DrawShown, ShownChoice};
 use crate::{features::duplicates, tf};
 use eframe::egui;
@@ -17,8 +18,8 @@ use std::collections::{HashMap, HashSet};
 use std::hash::Hasher;
 use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
+use std::sync::{Arc, Weak};
 
 pub const ALL: [(By, &str); 7] = [
     (By::Checksum, "Checksum (identical files)"),
@@ -174,6 +175,9 @@ pub(crate) struct FindDuplicates {
     /// How the last delete of files that the search found went, until the next search, the next
     /// such delete, or an Undo that brings one of them back.
     result: Option<ShownText>,
+    /// The last delete of files that the search found. It is no longer among the jobs once it
+    /// has ended.
+    delete: Weak<Job>,
 }
 
 impl FindDuplicates {
@@ -192,6 +196,13 @@ impl FindDuplicates {
         groups
             .filter(|(checked, kept)| !checked.is_empty() && !kept.is_empty())
             .collect()
+    }
+
+    /// Shows the delete `job` in the window when any of `paths` was found by the search.
+    pub(crate) fn follow_delete(&mut self, paths: &[PathBuf], job: &Arc<Job>) {
+        if paths.iter().any(|p| self.seen.contains_key(p)) {
+            self.delete = Arc::downgrade(job);
+        }
     }
 
     /// The groups found: their count, the buttons (`buttons`), and the list, where a click on a
@@ -340,6 +351,7 @@ impl FindDuplicates {
             found_by: duplicates::By::Checksum,
             warning_before: None,
             result: None,
+            delete: Weak::new(),
         }
     }
 
@@ -507,7 +519,7 @@ impl crate::App {
                         start = crate::ui::menus::button_enabled(ui, on, tr("Find")).clicked();
                     }
                 });
-                self.file_job_line(ctx, ui);
+                self.file_job_lines(ctx, ui, &find_duplicates.delete);
                 if find_duplicates.groups_rx.is_some() {
                     step_boxes(ui, find_duplicates.found_by, &find_duplicates.progress);
                     ctx.request_repaint_after(std::time::Duration::from_millis(100));
@@ -533,9 +545,6 @@ impl crate::App {
                 None => self.visit(ctx, path),
             }
         }
-        if let Some(removal) = asked {
-            self.delete_checked(ctx, &find_duplicates, removal);
-        }
         if open {
             self.find_duplicates = Some(find_duplicates);
         } else {
@@ -544,25 +553,28 @@ impl crate::App {
                 .is_cancelled
                 .store(true, Ordering::Relaxed);
         }
+        if let Some(removal) = asked {
+            self.delete_checked(ctx, removal);
+        }
     }
 
-    /// The file job running, as the status line tells it, with a bar and Stop. A Move to
-    /// Trash of the checked files takes a while, and the window shows it until the groups are
-    /// put right at its end.
-    fn file_job_line(&self, ctx: &egui::Context, ui: &mut egui::Ui) {
-        let Some(line) = self.file_operations.jobs_line() else {
-            return;
-        };
-        ui.horizontal(|ui| {
-            // The count beside the bar, not on it, as in Check Images.
-            ui.add(egui::ProgressBar::new(line.progress).desired_width(200.0));
-            ui.show_label(line.text);
-            if line.stop == StopButton::Shown && crate::ui::menus::button(ui, tr("Stop")).clicked()
-            {
-                self.file_operations.stop_jobs();
-            }
-        });
-        ctx.request_repaint_after(std::time::Duration::from_millis(100));
+    /// The window's own `delete`, with a bar and Stop, until the groups are put right at its end,
+    /// and that the window's buttons wait while any other job runs.
+    fn file_job_lines(&self, ctx: &egui::Context, ui: &mut egui::Ui, delete: &Weak<Job>) {
+        let is_own = |job: &Arc<Job>| std::ptr::eq(Arc::as_ptr(job), delete.as_ptr());
+        let jobs = self.file_operations.jobs();
+        if let Some(job) = jobs.iter().find(|job| is_own(job)) {
+            ui.horizontal(|ui| {
+                // The count beside the bar, not on it, as in Check Images.
+                ui.add(egui::ProgressBar::new(job.progress()).desired_width(200.0));
+                ui.show_label(job.line());
+                stop_or_stopping(ui, job, |ui| crate::ui::menus::button(ui, tr("Stop")));
+            });
+            ctx.request_repaint_after(std::time::Duration::from_millis(100));
+        }
+        if !jobs.iter().all(is_own) {
+            ui.show_weak(tr("Waits for the file operations in the status bar."));
+        }
     }
 
     /// Find: the images of the list compared by `find_duplicates.by` in the background, with
@@ -603,12 +615,10 @@ impl crate::App {
     /// edit of that one may have made it the last copy of the original. Both are looked at in the
     /// delete's thread, just before each file goes (`PickedFingerprints::still_the_one_picked`), so
     /// an edit made while the question is open counts too.
-    fn delete_checked(
-        &mut self,
-        ctx: &egui::Context,
-        find_duplicates: &FindDuplicates,
-        removal: Removal,
-    ) {
+    fn delete_checked(&mut self, ctx: &egui::Context, removal: Removal) {
+        let Some(find_duplicates) = &self.find_duplicates else {
+            return;
+        };
         let names = (find_duplicates.seen.iter()).map(|(path, seen)| (path.clone(), seen.name));
         let mut as_seen = AsSeen {
             names: names.collect(),
@@ -1212,7 +1222,8 @@ mod tests {
         app.list.set_matches(Some(vec![1, 2]));
         let mut find_duplicates = super::FindDuplicates::new();
         find_duplicates.checked = [dir.join("a.png"), dir.join("b.png")].into();
-        app.delete_checked(&ctx, &find_duplicates, Removal::Trash);
+        app.find_duplicates = Some(find_duplicates);
+        app.delete_checked(&ctx, Removal::Trash);
         let hides = "The search hides files this would act on: clear it first";
         assert_eq!(
             app.notice.text(),
@@ -1236,7 +1247,8 @@ mod tests {
         app.list.select([1].into());
         let mut find_duplicates = super::FindDuplicates::new();
         find_duplicates.checked = [dir.join("a.png"), dir.join("b.png")].into();
-        app.delete_checked(&ctx, &find_duplicates, Removal::Trash);
+        app.find_duplicates = Some(find_duplicates);
+        app.delete_checked(&ctx, Removal::Trash);
         let gone = "The checked files are no longer all in the list";
         assert_eq!(
             app.notice.text(),
@@ -1275,7 +1287,8 @@ mod tests {
         std::fs::write(&b, "edited").unwrap();
         find_duplicates.checked = [b.clone()].into();
         app.config.confirm_trash = false;
-        app.delete_checked(&ctx, &find_duplicates, Removal::Trash);
+        app.find_duplicates = Some(find_duplicates);
+        app.delete_checked(&ctx, Removal::Trash);
         let told = |app: &crate::App| {
             (app.notice.text()).is_some_and(|n| n.contains("b.png") && n.contains("changed"))
         };
@@ -1361,7 +1374,8 @@ mod tests {
         (find_duplicates.groups, find_duplicates.seen) = (groups, seen);
         find_duplicates.checked = [b.clone()].into();
         app.config.confirm_trash = true;
-        app.delete_checked(&ctx, &find_duplicates, Removal::Trash);
+        app.find_duplicates = Some(find_duplicates);
+        app.delete_checked(&ctx, Removal::Trash);
         assert!(app.modal_open(), "no question");
         // The original is edited while the question is open.
         std::fs::write(&a, "edited").unwrap();
@@ -1465,9 +1479,9 @@ mod tests {
         use crate::support::test_support::run_background_until;
         let (mut app, ctx, found, [a, b]) = copies_found("dup-for-good");
         app.config.confirm_delete = false;
-        app.delete_checked(&ctx, &found, Removal::ForGood);
-        assert!(app.modal_open() && b.exists(), "no question");
         app.find_duplicates = Some(found);
+        app.delete_checked(&ctx, Removal::ForGood);
+        assert!(app.modal_open() && b.exists(), "no question");
         let enter = egui::Event::Key {
             key: egui::Key::Enter,
             physical_key: None,
@@ -1567,7 +1581,8 @@ mod tests {
             if is_before {
                 change(&files[at]).unwrap();
             }
-            app.delete_checked(&ctx, &found, Removal::ForGood);
+            app.find_duplicates = Some(found);
+            app.delete_checked(&ctx, Removal::ForGood);
             if !is_before {
                 change(&files[at]).unwrap();
             }
@@ -1662,7 +1677,8 @@ mod tests {
         share.cannot_rename_in_one_step();
         share.link_fails(&b, libc::EIO);
         app.config.confirm_trash = false;
-        app.delete_checked(&ctx, &find_duplicates, Removal::Trash);
+        app.find_duplicates = Some(find_duplicates);
+        app.delete_checked(&ctx, Removal::Trash);
         assert!(
             run_background_until(&mut app, &ctx, |app| app.modal_open()),
             "no question: {:?}",
@@ -1787,6 +1803,43 @@ mod tests {
         app.undo(&ctx);
         assert!(run_background_until(&mut app, &ctx, |app| !app.working() && b.exists()));
         assert_eq!(result(&app), None);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// The window shows its own delete, whose Stop leaves a copy beside it alone, and only says
+    /// that its buttons wait for the copy.
+    /// Risk: a Stop in the window also ends a copy started elsewhere (#427).
+    #[test]
+    fn the_window_stops_only_its_own_delete() {
+        use crate::support::test_support::{
+            click_at, middle_of, run_background_until, texts_drawn,
+        };
+        let (mut app, ctx, found, [_, b]) = copies_found("dup-own-job");
+        let copies = crate::files::file_ops::JobWrites::Copies;
+        let copying = app.start_job_of("Copying", 3, copies, Vec::new()).unwrap();
+        let stop = copying.offer_stop();
+        let draw = |app: &mut crate::App, events| {
+            texts_drawn(&ctx, events, |ui| app.duplicates_window(ui.ctx()))
+        };
+        app.find_duplicates = Some(found);
+        app.config.confirm_trash = false;
+        // The delete waits for this lock, with its Stop.
+        let lock = crate::metadata::xmp::lock_sidecar(&b);
+        draw(&mut app, Vec::new());
+        let texts = draw(&mut app, Vec::new());
+        middle_of(&texts, "Waits for the file operations");
+        let is_drawn = |start: &str| texts.iter().any(|(t, _)| t.starts_with(start));
+        assert!(!is_drawn("Copying") && !is_drawn("Stop"), "{texts:?}");
+        app.delete_checked(&ctx, Removal::Trash);
+        draw(&mut app, Vec::new());
+        let texts = draw(&mut app, Vec::new());
+        middle_of(&texts, "Deleting 0 of 1…");
+        draw(&mut app, click_at(middle_of(&texts, "Stop")));
+        middle_of(&draw(&mut app, Vec::new()), "Stopping…");
+        assert!(!copying.was_stopped());
+        drop((lock, stop, copying));
+        assert!(run_background_until(&mut app, &ctx, |app| !app.working()));
+        let dir = b.parent().and_then(Path::parent).unwrap();
         std::fs::remove_dir_all(dir).unwrap();
     }
 

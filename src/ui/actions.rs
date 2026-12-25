@@ -1600,7 +1600,7 @@ impl crate::App {
                             "The stars could not be written to the XMP sidecar of {count}",
                             count = count(failed, "file")
                         )),
-                        _ if job.is_stopped() => Some(job.stopped_text()),
+                        _ if job.was_stopped() => Some(job.stopped_text()),
                         _ => None,
                     },
                 );
@@ -2846,17 +2846,21 @@ mod tests {
         );
     }
 
-    /// Esc in a text field only leaves the field, and runs no shortcut. egui takes the field's
-    /// focus away at the start of the frame Esc is pressed in, so the shortcuts' Esc also left
-    /// full screen, stopped the slideshow or went back to the grid. The next Esc runs it.
+    /// Esc in a text field only leaves the field, and Esc with a menu open only closes the menu.
+    /// Neither runs a shortcut, and the next Esc does. egui takes the field's focus away at the
+    /// start of the frame Esc is pressed in, so the shortcuts' Esc also left full screen, stopped
+    /// the slideshow or went back to the grid. It took the Esc from an open menu, which stayed.
     #[test]
-    fn esc_in_a_text_field_runs_no_shortcut() {
+    fn esc_in_a_text_field_or_a_menu_runs_no_shortcut() {
         use eframe::egui;
         let dir = std::env::temp_dir().join(format!("glimt-test-esc-keys-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let (mut app, ctx) = crate::support::test_support::app_on(&dir);
         let field = egui::Id::unique("a text field");
-        let mut esc = |focus: bool| {
+        let menu = egui::Id::unique("a menu");
+        // A frame with Esc pressed, in which the field takes the focus or the menu opens. The
+        // menu is drawn after the keys are read, as in the window.
+        let mut esc = |focus: bool, is_menu_opened: bool| {
             let event = |pressed| egui::Event::Key {
                 key: egui::Key::Escape,
                 physical_key: None,
@@ -2874,18 +2878,30 @@ mod tests {
                 if focus {
                     ui.memory_mut(|m| m.request_focus(field));
                 }
+                egui::Popup::new(menu, ui.ctx().clone(), egui::Pos2::ZERO, ui.layer_id())
+                    .open_memory(None)
+                    .show(|_| {});
+                if is_menu_opened {
+                    egui::Popup::open_id(ui.ctx(), menu);
+                }
                 app.note_focus(ui.ctx());
             });
             action
         };
-        esc(true);
+        esc(true, false);
         assert_eq!(
-            esc(false),
+            esc(false, false),
             None,
             "Esc that left a text field ran a shortcut"
         );
+        esc(false, true);
         assert_eq!(
-            esc(false),
+            esc(false, false),
+            None,
+            "Esc that closed a menu ran a shortcut"
+        );
+        assert_eq!(
+            esc(false, false),
             Some(Action::LeaveFullScreen),
             "Esc with nothing focused did nothing"
         );

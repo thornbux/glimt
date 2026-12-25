@@ -4,7 +4,7 @@
 use crate::files::config::{sort_folders_from, sort_folders_path};
 use crate::files::external::is_video;
 use crate::files::file_io::{Identity, is_another_file};
-use crate::files::file_ops::StopButton;
+use crate::files::file_ops::{Job, JobState, StopButton};
 use crate::model::folder::{REST_AFTER_LISTING, add_sent_sizes};
 use crate::model::listing::{ImagesAwaited, ReadsFirst, SORTS, Types, list_folder};
 use crate::support::format::{
@@ -18,7 +18,9 @@ use crate::support::threads::{KeptAnswerSender, Receiving, Took, Working, kept_a
 use crate::ui::actions::Action;
 use crate::ui::dialogs::{Pick, entered};
 use crate::ui::menus::{DrawShown, PaintShown, ShownTip};
-use crate::ui::menus::{button, checkbox, radio_choice, scroll_menu, selectable, submenu};
+use crate::ui::menus::{
+    button, checkbox, radio_choice, scroll_menu, selectable, small_button, submenu,
+};
 use crate::ui::workers::spawn_thumbnailers;
 use crate::viewer::view::{Failure, broken_mark, pane_map};
 use crate::{files::config, model::collections, tf, ui::theme};
@@ -1509,7 +1511,7 @@ impl crate::App {
             _ => ShownText::join(on, &ShownText::untranslated(", ")),
         };
         let mut changed = false;
-        submenu(ui, with_caret(&title), |ui| {
+        submenu(ui, with_caret(&title, theme::icon::CARET_DOWN), |ui| {
             for (label, on) in all {
                 changed |= checkbox(ui, on, label).changed();
             }
@@ -1528,7 +1530,7 @@ impl crate::App {
     /// Geeqie's sort menu in the status bar.
     pub(crate) fn sort_menu(&mut self, ctx: &egui::Context, ui: &mut egui::Ui) {
         let mut changed = false;
-        let title = with_caret(&tr(self.config.sort.row().2));
+        let title = with_caret(&tr(self.config.sort.row().2), theme::icon::CARET_DOWN);
         scroll_menu(ui, title, |ui| {
             for (sort, _, label) in SORTS {
                 if selectable(ui, self.config.sort == sort, tr(label)).clicked() {
@@ -2244,13 +2246,12 @@ impl crate::App {
                 if let Some(counted) = &counted {
                     crate::support::test_hooks::noted(&label, counted);
                 }
-                if let Some(line) = self.file_operations.jobs_line() {
+                if let Some(job) = self.file_operations.job_told() {
                     ui.separator();
-                    ui.show_label(line.text);
-                    if line.stop == StopButton::Shown
-                        && crate::ui::menus::small_button(ui, tr("Stop")).clicked()
-                    {
-                        self.file_operations.stop_jobs();
+                    ui.show_label(job.line());
+                    match self.file_operations.jobs() {
+                        [job] => stop_or_stopping(ui, job, |ui| small_button(ui, tr("Stop"))),
+                        jobs => jobs_menu(ui, jobs),
                     }
                 }
                 self.update_offer(ui);
@@ -2632,10 +2633,70 @@ fn status_line(
     ShownText::join(&parts, &ShownText::untranslated(" · "))
 }
 
-/// Returns `text` with the caret that opens a menu after it.
-fn with_caret(text: &ShownText) -> ShownText {
+/// Draws the Stop of `job` with `button` while one reaches it, and that it stops once pressed.
+pub(crate) fn stop_or_stopping(
+    ui: &mut egui::Ui,
+    job: &Job,
+    button: impl FnOnce(&mut egui::Ui) -> egui::Response,
+) {
+    match job.state() {
+        JobState::Running(StopButton::Shown) => {
+            if button(ui).clicked() {
+                job.ask_to_stop();
+            }
+        }
+        JobState::Stopping => {
+            ui.show_label(tr("Stopping…"));
+        }
+        JobState::Running(StopButton::Hidden) | JobState::Finishing => {}
+    }
+}
+
+/// Draws the button that opens the list of the running `jobs` above the status bar. Each has a
+/// Stop of its own there.
+fn jobs_menu(ui: &mut egui::Ui, jobs: &[Arc<Job>]) {
+    let text = with_caret(&count(jobs.len(), "job"), theme::icon::CARET_UP);
+    egui::Popup::menu(&small_button(ui, text))
+        .align(egui::RectAlign::TOP_START)
+        .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+        .show(|ui| {
+            crate::ui::menus::framed_buttons(ui);
+            egui::Grid::new("jobs").show(ui, |ui| {
+                for job in jobs {
+                    job_row(ui, job);
+                    ui.end_row();
+                }
+            });
+        });
+}
+
+fn job_row(ui: &mut egui::Ui, job: &Job) {
+    ui.show_label(&job.activity);
+    ui.add(egui::ProgressBar::new(job.progress()).desired_width(120.0));
+    ui.show_label(tf!(
+        "{done} of {total}",
+        done = thousands(job.done.load(Ordering::Relaxed)),
+        total = thousands(job.total)
+    ));
+    if job.state() == JobState::Finishing {
+        ui.show_label(tr("Finishing…"));
+    }
+    // Named by the job, as the rows move up when one ends, and a click must not reach the Stop
+    // that came in its place.
+    ui.push_id(std::ptr::from_ref(job), |ui| {
+        stop_or_stopping(ui, job, |ui| {
+            let stop = button(ui, tr("Stop"));
+            let said = ShownText::join([&tr("Stop"), &job.line()], &ShownText::untranslated(", "));
+            stop.widget_info(|| crate::ui::menus::spoken(egui::Role::Button, true, &said));
+            crate::support::test_hooks::noted(&stop, &format!("Stop, {}", job.activity))
+        });
+    });
+}
+
+/// Returns `text` with `caret`, the icon that says it opens a menu, after it.
+fn with_caret(text: &ShownText, caret: &'static str) -> ShownText {
     ShownText::join(
-        [text, &ShownText::untranslated(theme::icon::CARET_DOWN)],
+        [text, &ShownText::untranslated(caret)],
         &ShownText::untranslated(" "),
     )
 }
@@ -3221,7 +3282,7 @@ mod tests {
     /// list before, and the window crashed on a place past the end of the list.
     #[test]
     fn unticking_every_shown_type_leaves_the_files_out_once_the_bar_is_drawn() {
-        use eframe::egui;
+        use crate::support::test_support::{click_at, middle_of, texts_drawn};
         let id = std::process::id();
         let dir = std::env::temp_dir().join(format!("glimt-test-types-off-{id}"));
         std::fs::create_dir_all(&dir).unwrap();
@@ -3233,41 +3294,7 @@ mod tests {
         assert!(crate::support::test_support::run_background_until(
             &mut app, &ctx, listed
         ));
-        // Draws a frame with `events`, and returns where each text was drawn.
-        let frame = |app: &mut crate::App, events: Vec<egui::Event>| {
-            let input = egui::RawInput {
-                events,
-                ..Default::default()
-            };
-            let output = ctx.run_ui(input, |ui| app.frame_ui(ui));
-            let mut texts = Vec::new();
-            let mut shapes: Vec<_> = output.shapes.into_iter().map(|c| c.shape).collect();
-            while let Some(shape) = shapes.pop() {
-                match shape {
-                    egui::Shape::Vec(more) => shapes.extend(more),
-                    egui::Shape::Text(t) => {
-                        texts.push((t.galley.text().to_owned(), t.visual_bounding_rect()))
-                    }
-                    _ => {}
-                }
-            }
-            texts
-        };
-        let click = |at: egui::Pos2| {
-            let button = |pressed| egui::Event::PointerButton {
-                pos: at,
-                button: egui::PointerButton::Primary,
-                pressed,
-                modifiers: Default::default(),
-            };
-            vec![egui::Event::PointerMoved(at), button(true), button(false)]
-        };
-        let drawn_at = |texts: &[(String, egui::Rect)], start: &str| {
-            let found = texts.iter().find(|(t, _)| t.starts_with(start));
-            found.map(|(_, r)| r.center()).unwrap_or_else(|| {
-                panic!("no {start:?} drawn");
-            })
-        };
+        let frame = |app: &mut crate::App, events| texts_drawn(&ctx, events, |ui| app.frame_ui(ui));
         app.show_file(&ctx, 3);
         frame(&mut app, Vec::new());
         let texts = frame(&mut app, Vec::new());
@@ -3276,14 +3303,66 @@ mod tests {
             "the image area drew no panes"
         );
         assert_eq!(app.image_in_status_bar().0, 3);
-        let texts = frame(&mut app, click(drawn_at(&texts, "All types")));
+        let texts = frame(&mut app, click_at(middle_of(&texts, "All types")));
         // The menu opens in the frame of the click, and is drawn in the next.
         let texts = [texts, frame(&mut app, Vec::new())].concat();
-        frame(&mut app, click(drawn_at(&texts, "Images")));
+        frame(&mut app, click_at(middle_of(&texts, "Images")));
         frame(&mut app, Vec::new());
         let left = app.list.files().len();
         std::fs::remove_dir_all(dir).unwrap();
         assert_eq!(left, 0, "the images were not left out");
+    }
+
+    /// With two jobs the status bar has no Stop but a list of them, in which each has its own. The
+    /// list stays open until one job is left, whose Stop is then in the bar.
+    /// Risk: a Stop meant for one job also ends the other (#427).
+    #[test]
+    fn a_stop_in_the_list_of_jobs_reaches_only_its_job() {
+        use crate::files::file_ops::JobWrites::Copies;
+        use crate::support::test_support::{app_on, click_at, middle_of, texts_drawn};
+        use eframe::egui;
+        let (mut app, ctx) = app_on(std::path::Path::new("/none"));
+        let mut start = |activity: &'static str| {
+            let job = app.start_job_of(activity, 3, Copies, Vec::new()).unwrap();
+            let stop = job.offer_stop();
+            (job, stop)
+        };
+        let (copying, exporting) = (start("Copying"), start("Exporting"));
+        let frame =
+            |app: &mut crate::App, events| texts_drawn(&ctx, events, |ui| app.status_bar(&ctx, ui));
+        let is_drawn = |texts: &[(String, egui::Rect)], start: &str| {
+            texts.iter().any(|(t, _)| t.starts_with(start))
+        };
+        frame(&mut app, Vec::new());
+        let texts = frame(&mut app, Vec::new());
+        assert!(!is_drawn(&texts, "Stop"), "{texts:?}");
+        frame(&mut app, click_at(middle_of(&texts, "2 jobs")));
+        // The list is measured in its first frame.
+        frame(&mut app, Vec::new());
+        let texts = frame(&mut app, Vec::new());
+        // The Stop beside "Exporting", in the last row.
+        let row = middle_of(&texts, "Exporting").y;
+        let stop = |(t, r): &&(String, egui::Rect)| t == "Stop" && (r.center().y - row).abs() < 5.0;
+        let stop = texts.iter().find(stop).unwrap().1.center();
+        frame(&mut app, click_at(stop));
+        assert!(exporting.0.was_stopped() && !copying.0.was_stopped());
+        let texts = frame(&mut app, Vec::new());
+        assert!(
+            is_drawn(&texts, "Stopping…") && is_drawn(&texts, "Stop"),
+            "{texts:?}"
+        );
+        // A click outside closes the list and stops nothing.
+        frame(&mut app, click_at(egui::Pos2::ZERO));
+        let texts = frame(&mut app, Vec::new());
+        assert!(!is_drawn(&texts, "Exporting") && !copying.0.was_stopped());
+        frame(&mut app, click_at(middle_of(&texts, "2 jobs")));
+        drop(exporting);
+        app.file_operations.drop_ended_jobs();
+        frame(&mut app, Vec::new());
+        let texts = frame(&mut app, Vec::new());
+        assert!(!is_drawn(&texts, "2 jobs") && !is_drawn(&texts, "Exporting"));
+        frame(&mut app, click_at(middle_of(&texts, "Stop")));
+        assert!(copying.0.was_stopped());
     }
 
     /// Without file names a cell of the grid is as wide, and shorter by the name's line, so more

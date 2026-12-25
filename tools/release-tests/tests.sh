@@ -1488,6 +1488,57 @@ for v in new old; do
     else note "old: $waited, then $ended, $whole whole, $parts hidden"; fi
 done
 
+section "two jobs at once: a Stop in the list of jobs ends only its own"
+# #427: the status bar's one Stop ended every job. Both jobs read their photos slowly, about 2.5 s
+# a photo, as in the section before, so both still run when the list is opened.
+faults=yes
+for v in new old; do
+    if ! grep -q ' /mnt/lossy fuse' /proc/mounts; then
+        fail "no FUSE share at /mnt/lossy: run.sh's containers need --privileged for /dev/fuse"
+        break
+    fi
+    as_version $v
+    d=/mnt/lossy/two-jobs-$v
+    moved=/tmp/two-jobs-moved-$v
+    rm -f /tmp/lossy-slow
+    rm -rf $d $moved; mkdir -p $d/copies $moved
+    for i in $(seq -w 1 20); do head -c 1000000 /dev/urandom >$d/copy-$i.jpg; done
+    for i in $(seq -w 1 10); do head -c 1000000 /dev/urandom >$d/move-$i.jpg; done
+    config
+    start $d
+    until_listed $d/move-10.jpg
+    echo /two-jobs-$v >/tmp/lossy-slow
+    answer $d/copies
+    remote select $d/copy-*.jpg >/dev/null 2>&1
+    key ctrl+c
+    until_ok '[ -n "$(ls -A $d/copies)" ]' || never_came "the copy began no file in 10 s"
+    answer $moved
+    remote select $d/move-*.jpg >/dev/null 2>&1
+    key ctrl+m
+    until_ok '[ -n "$(ls -A $moved)" ]' || never_came "the move began no file in 10 s"
+    if [ $v = new ]; then
+        jobs=$(printf '2 jobs \xee\x84\xbc')
+        click_text 1 "$jobs"
+        until_drawn "Stop, Copying"
+        key Escape
+        until_ok '[ -z "$(where "Stop, Copying")" ]' || fail "Esc did not close the list of jobs"
+        click_text 1 "$jobs"
+        click_text 1 "Stop, Copying"
+    else
+        click_text 1 "Stop"
+    fi
+    until_at_rest
+    copies=$(ls $d/copies | wc -l)
+    went=$(ls $moved | wc -l)
+    quit
+    rm -f /tmp/lossy-slow
+    rm -rf $d $moved
+    if [ $v = new ]; then
+        expect "the copy stopped before its end ($copies of 20)" "$([ $copies -lt 20 ] && echo yes)" yes
+        expect "the move went on to its last photo" "$went" 10
+    else note "old: $copies of 20 copied, $went of 10 moved"; fi
+done
+
 section "SIGTERM while moving to another disk: it waits, ends when every file is moved, marks follow"
 # Before 0.78.0 a SIGTERM (a logout, kill) ended Glimt at once, halfway through the move, and the
 # marks stayed on the names the moved files had before.

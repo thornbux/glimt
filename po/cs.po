@@ -1821,10 +1821,20 @@ msgstr "Zápis hvězdiček"
 msgid "Zoom"
 msgstr "Přiblížení"
 
-#: src/main.rs
+#: src/files/file_ops.rs
 #, fuzzy
-msgid "{activity} {done} of {total}…{more}"
-msgstr "{activity} {done} z {total}…{more}"
+msgid "{activity} {done} of {total}…"
+msgstr "{activity} {done} z {total}…"
+
+#: src/ui/file_list.rs
+#, fuzzy
+msgid "Stopping…"
+msgstr "Zastavuje se…"
+
+#: src/features/duplicates.rs
+#, fuzzy
+msgid "Waits for the file operations in the status bar."
+msgstr "Čeká na souborové operace ve stavovém řádku."
 
 #: src/main.rs
 #, fuzzy
@@ -2569,6 +2579,14 @@ msgid_plural "images"
 msgstr[0] "obrázek"
 msgstr[1] "obrázky"
 msgstr[2] "obrázků"
+
+#. count(): one, few and many
+#, fuzzy
+msgid "job"
+msgid_plural "jobs"
+msgstr[0] "úloha"
+msgstr[1] "úlohy"
+msgstr[2] "úloh"
 
 #. count(): one, few and many
 #, fuzzy

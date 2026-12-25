@@ -5,6 +5,26 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- When several jobs run at once, such as a copy and a move, a button in the status bar, "2 jobs",
+  opens a list of them, each with its progress and a Stop of its own. Before, the one Stop ended
+  them all.
+- After Stop, the status bar and Find Duplicates show "Stopping…" until the job has ended.
+
+### Changed
+
+- Find Duplicates shows only the delete of files that it found, with a Stop for that one. While
+  another job runs, the window says that it waits. Before, it showed any job, and its Stop ended
+  every one.
+
+### Fixed
+
+- Stop is no longer offered where it did nothing: while the files of an Undo of a delete come back
+  from the trash, after the marks are saved, and during Back Up Glimt's Data.
+- Esc with a menu or a drop-down list open in the main window closes only that. Before, the
+  menu stayed open, and Esc left full screen or stopped the slideshow instead.
+
 ## [0.127.0] - 2026-12-25
 
 ### Added

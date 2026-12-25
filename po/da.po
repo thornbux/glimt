@@ -1646,10 +1646,20 @@ msgstr "Skriver stjerner"
 msgid "Zoom"
 msgstr "Zoom"
 
-#: src/main.rs
+#: src/files/file_ops.rs
 #, fuzzy
-msgid "{activity} {done} of {total}…{more}"
-msgstr "{activity} {done} af {total} …{more}"
+msgid "{activity} {done} of {total}…"
+msgstr "{activity} {done} af {total} …"
+
+#: src/ui/file_list.rs
+#, fuzzy
+msgid "Stopping…"
+msgstr "Stopper …"
+
+#: src/features/duplicates.rs
+#, fuzzy
+msgid "Waits for the file operations in the status bar."
+msgstr "Venter på filhandlingerne i statuslinjen."
 
 #: src/main.rs
 #, fuzzy
@@ -2358,6 +2368,12 @@ msgid "image"
 msgid_plural "images"
 msgstr[0] "billede"
 msgstr[1] "billeder"
+
+#, fuzzy
+msgid "job"
+msgid_plural "jobs"
+msgstr[0] "opgave"
+msgstr[1] "opgaver"
 
 #, fuzzy
 msgid "keyword"

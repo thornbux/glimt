@@ -702,8 +702,8 @@ mod tests {
             Vec::new(),
         );
         job.count_done(1);
-        job.stop_requested
-            .store(true, std::sync::atomic::Ordering::Relaxed);
+        let _stop = job.offer_stop();
+        job.ask_to_stop();
         let errors = [ShownText::untranslated("a.jpg: no room")];
         let Some(Told::Several(all)) = told(Removal::Trash, 3, &errors, &job).told() else {
             panic!("one telling only");

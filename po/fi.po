@@ -1646,10 +1646,20 @@ msgstr "Kirjoitetaan tähtiä"
 msgid "Zoom"
 msgstr "Zoomaus"
 
-#: src/main.rs
+#: src/files/file_ops.rs
 #, fuzzy
-msgid "{activity} {done} of {total}…{more}"
-msgstr "{activity} {done}/{total}…{more}"
+msgid "{activity} {done} of {total}…"
+msgstr "{activity} {done}/{total}…"
+
+#: src/ui/file_list.rs
+#, fuzzy
+msgid "Stopping…"
+msgstr "Pysäytetään…"
+
+#: src/features/duplicates.rs
+#, fuzzy
+msgid "Waits for the file operations in the status bar."
+msgstr "Odottaa tilarivillä näkyviä tiedostotoimintoja."
 
 #: src/main.rs
 #, fuzzy
@@ -2358,6 +2368,12 @@ msgid "image"
 msgid_plural "images"
 msgstr[0] "kuva"
 msgstr[1] "kuvaa"
+
+#, fuzzy
+msgid "job"
+msgid_plural "jobs"
+msgstr[0] "työ"
+msgstr[1] "työtä"
 
 #, fuzzy
 msgid "keyword"
