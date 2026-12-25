@@ -14,6 +14,9 @@ use crate::support::test_support::{RawCall, simulated_share_after, simulated_sha
 use crate::support::threads::lock_even_if_poisoned;
 use crate::support::threads::{self, Busy, Unwaited};
 use crate::viewer::view::Failure;
+use std::collections::HashSet;
+use std::ffi::OsString;
+use std::os::unix::ffi::OsStringExt;
 use std::path::{Path, PathBuf};
 
 /// The last save that failed, of a file of the user's or of Glimt's own, for the window to tell
@@ -3138,6 +3141,23 @@ fn mounted_types_below_in(mountinfo: &[u8], dir: &Path) -> Vec<String> {
     (mounts_in(mountinfo).iter())
         .filter(|m| m.at != dir && m.at.starts_with(dir))
         .map(type_of)
+        .collect()
+}
+
+/// Returns the mounts in the folders below `dir`, each as its mount point and what it shows
+/// there: its type, its source and the folder of its file system. A mount made again, as an
+/// automount is after it was let go, is the same one. Returns none when the table cannot be
+/// read.
+pub(crate) fn mounts_below(dir: &Path) -> HashSet<(PathBuf, OsString)> {
+    let mountinfo = read_mount_table().unwrap_or_default();
+    (mounts_in(&mountinfo).into_iter())
+        .filter(|m| m.at != dir && m.at.starts_with(dir))
+        .map(|m| {
+            (
+                m.at,
+                OsString::from_vec([m.kind, m.source, m.root].join(&b' ')),
+            )
+        })
         .collect()
 }
 

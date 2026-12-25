@@ -2754,6 +2754,43 @@ mod tests {
         std::fs::remove_dir_all(dir).unwrap();
     }
 
+    /// A link to a folder that cannot be read asks for no walk of the whole tree, which could not
+    /// read it either: the folder is tried again beside the one that holds the link, and is told
+    /// as left out once more. Otherwise each change beside the link read the whole tree in vain.
+    #[test]
+    fn a_link_to_a_folder_left_out_leads_to_a_folder_tried_again() {
+        let dir = std::env::temp_dir().join(format!("glimt-test-link-out-{}", std::process::id()));
+        for sub in ["s1", "s2/locked"] {
+            std::fs::create_dir_all(dir.join(sub)).unwrap();
+        }
+        // Not told: an earlier run may have left the link.
+        let _ = std::os::unix::fs::symlink("../s2/locked", dir.join("s1/in"));
+        let types = super::Types {
+            images: true,
+            raw: true,
+            videos: true,
+            hidden: false,
+        };
+        let mut passed_over = 0;
+        let walked: Vec<_> = super::walk_by_from(
+            (&dir, &["s1".into(), "s2/locked".into()]),
+            types,
+            crate::images::save::disk_identity,
+            |p| std::fs::canonicalize(p),
+            |p, types| match p.ends_with("locked") || p.ends_with("in") {
+                true => Err(std::io::ErrorKind::PermissionDenied.into()),
+                false => super::list_folder(p, types),
+            },
+            |_| passed_over += 1,
+        )
+        .collect();
+        assert_eq!(passed_over, 0);
+        let left_out: Vec<_> = walked.into_iter().filter_map(Result::err).collect();
+        assert_eq!(left_out.len(), 1, "{left_out:?}");
+        assert_eq!(left_out[0].0, dir.join("s2/locked"));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
     /// A folder that two of the folders read again both hold, as a bind mount gives it a second
     /// name, is read once and told, as only a walk of the whole tree knows which name it has.
     #[test]

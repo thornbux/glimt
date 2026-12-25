@@ -172,6 +172,9 @@ pub(crate) struct Folder {
     left_out: Vec<PathBuf>,
     /// What the last listing found of the tree that some of its folders read again go by.
     tree_names: TreeNames,
+    /// How long the last listing took when it found that the whole tree has to be read
+    /// (`ListedRows::WholeNeeded`), until the listing of the whole tree starts.
+    took_for_nothing: Duration,
     /// The folders that the watcher watches, as the last listings read them, so that a subfolder
     /// read again replaces only its own folders in it.
     watched: FoldersRead,
@@ -261,6 +264,7 @@ impl Folder {
             tree_read_before: ListRead::PartsLeftOut,
             left_out: Vec::new(),
             tree_names: TreeNames::default(),
+            took_for_nothing: Duration::ZERO,
             watched: Vec::new(),
             rest_until: Instant::now(),
             whole_listings: 0,
@@ -641,16 +645,33 @@ impl Folder {
         self.listed_as = None;
     }
 
-    /// Returns what a listing of `reads` goes by of the tree as the listings before found it.
-    fn known_for(&self, reads: &ListingReads) -> TreeKnown {
+    /// Returns what a listing of `reads` goes by of the tree as the listings before found it. A
+    /// listing of the whole tree listed before (`listed_whole_as` gives how) keeps the mounts it
+    /// was read with.
+    fn known_for(&self, reads: &ListingReads, listed_whole_as: &ListedAs) -> TreeKnown {
         match reads {
-            ListingReads::Whole => TreeKnown::default(),
+            ListingReads::Whole if self.listed_as() != Some(listed_whole_as) => {
+                TreeKnown::default()
+            }
+            ListingReads::Whole => TreeKnown {
+                names: self.tree_names.clone(),
+                ..TreeKnown::default()
+            },
             ListingReads::Folders(_) => TreeKnown {
                 watched: self.watched.clone(),
                 left_out: self.left_out.clone(),
                 names: self.tree_names.clone(),
             },
         }
+    }
+
+    /// Returns when the time that the listing takes counts from: now, or as long before as the
+    /// read of some folders took that found that the whole tree has to be read, so that the rest
+    /// after it is as long as both ask for.
+    fn time_counts_from(&mut self) -> Instant {
+        let now = threads::now();
+        now.checked_sub(std::mem::take(&mut self.took_for_nothing))
+            .unwrap_or(now)
     }
 
     /// Forgets what asked for the folder to be read again, as the listing that starts reads every
@@ -847,9 +868,11 @@ struct TreeNames {
     /// name in the tree, as a bind mount gives it. A change of the link or of the other name is
     /// seen in another folder than the one it is about.
     only_whole: bool,
-    /// The types of the mounts below the tree when it was read whole. A mount made or taken away
-    /// since may have given a folder a second name.
-    mounts: Vec<String>,
+    /// The mounts below the tree, now or before, with which a walk of the whole tree found no
+    /// folder under two names. Another one may give a folder a second name, and one of these that
+    /// goes or comes back does not. Before, any difference had the whole tree read, and an
+    /// automount, which comes with a read and goes when it rests, had it read again each time.
+    mounts: HashSet<(PathBuf, OsString)>,
 }
 
 /// The images of a listing as its thread sends them.
@@ -1230,13 +1253,13 @@ impl Listing {
     /// still there, which also holds what took its place. So is one that is not in the tree any
     /// more, which the watcher told late: read on its own, a hidden folder that no link leads to
     /// any more came back into the list. Returns `None` when the whole tree has to be read: when
-    /// that nearest one is the open folder, and when a mount came or went below it.
+    /// that nearest one is the open folder, and when there is a mount below it that is new.
     fn folders_to_walk(&self) -> Option<Vec<PathBuf>> {
         let ListingReads::Folders(changed) = &self.reads else {
             return Some(vec![PathBuf::new()]);
         };
-        let mounts = crate::files::file_ops::mounted_types_below_or_test(&self.dir);
-        if mounts != self.known.names.mounts {
+        let mounts = crate::files::file_ops::mounts_below_or_test(&self.dir);
+        if !mounts.is_subset(&self.known.names.mounts) {
             return None;
         }
         let mut gate = listing::ReadsFirst::for_files_anywhere(&self.awaited);
@@ -1411,8 +1434,8 @@ impl Listing {
         };
         // The mounts are looked at before the walk, so that one made during it is seen later.
         let mounts = match self.recursive {
-            true => crate::files::file_ops::mounted_types_below_or_test(&self.dir),
-            false => Vec::new(),
+            true => crate::files::file_ops::mounts_below_or_test(&self.dir),
+            false => HashSet::new(),
         };
         let mut sent = self.parts.parts_sent();
         // The images of a tree come in the order the walk found them, which is the order that
@@ -1453,11 +1476,14 @@ impl Listing {
             return self.send_folders_read_again(files, read, &passed_over, sent, &part_tx);
         }
         let has_second_name = (passed_over.iter()).any(|p| matches!(p, PassedOver::SecondName));
-        let tree_names = TreeNames {
+        let mut tree_names = TreeNames {
             only_whole: has_second_name
                 || holds_folder_reached_by_link(&self.dir, &read, self.types),
-            mounts,
+            mounts: std::mem::take(&mut self.known.names.mounts),
         };
+        if !has_second_name {
+            tree_names.mounts.extend(mounts);
+        }
         // In an order that looks at the files, each image that a part looked at is not looked
         // at again, so each is looked at once in the walk.
         let rows = match before.and_then(|before| listing::kept_order(before, &files)) {
@@ -2150,7 +2176,7 @@ impl crate::App {
         let (by, ascending, case) = (c.sort, c.sort_ascending, c.sort_case_sensitive);
         let recursive = self.folder.recursive;
         let sums_the_size = reads.is_in_several_subfolders(&self.folder.dir);
-        let known = self.folder.known_for(&reads);
+        let known = self.folder.known_for(&reads, &self.tree_listed_as());
         self.folder.tree_read_before =
             (self.folder.listed_as.as_ref()).map_or(ListRead::PartsLeftOut, |(_, read)| *read);
         let collection = self
@@ -2241,7 +2267,7 @@ impl crate::App {
             saved: saved_list_use,
             saved_tx,
             ctx: ctx2,
-            started: threads::now(),
+            started: self.folder.time_counts_from(),
         };
         // Its busy pointer is `is_listing`, while `listing_rx` waits for this answer.
         threads::spawn(
@@ -2666,7 +2692,10 @@ impl crate::App {
                     self.folder.tree_read_before,
                 )
             }
-            Ok(ListedRows::WholeNeeded) => return self.folder.relist_later(),
+            Ok(ListedRows::WholeNeeded) => {
+                self.folder.took_for_nothing = read_in;
+                return self.folder.relist_later();
+            }
             Err(unread) => return self.listing_failed(unread),
         };
         self.folder.left_out = left_out.iter().map(|(path, _)| path.clone()).collect();
@@ -4701,18 +4730,55 @@ mod tests {
 
     /// Tells the window that the folders `changed` changed, as the watcher does, and waits until
     /// what they ask for is listed. Returns whether the whole tree was read for them.
+    ///
+    /// Told again when nothing has changed since, they never read some folders first and then the
+    /// whole tree: the walk of the whole tree has noted what it was needed for. Without that, a
+    /// link or a mount that stays had a share's tree read twice at every change.
     fn read_changes(
         app: &mut crate::App,
         ctx: &eframe::egui::Context,
         changed: Vec<PathBuf>,
     ) -> bool {
+        let read = read_changes_once(app, ctx, changed.clone());
+        // The watcher tells no more of a folder that is gone.
+        let watched: HashSet<PathBuf> = app.folder.watched.iter().map(|w| w.0.clone()).collect();
+        let there: Vec<PathBuf> = changed
+            .into_iter()
+            .filter(|f| watched.contains(f))
+            .collect();
+        if !there.is_empty() {
+            let again = read_changes_once(app, ctx, there.clone());
+            assert_ne!(again, WasRead::SomeThenWhole, "{there:?}");
+        }
+        read != WasRead::Some
+    }
+
+    /// What was read for the changes that a test told.
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    enum WasRead {
+        Some,
+        Whole,
+        SomeThenWhole,
+    }
+
+    /// Does what `read_changes` says once.
+    fn read_changes_once(
+        app: &mut crate::App,
+        ctx: &eframe::egui::Context,
+        changed: Vec<PathBuf>,
+    ) -> WasRead {
         app.folder.changed_tx.send(changed).unwrap();
         app.folder.rest_until = std::time::Instant::now();
         assert!(app.folder.changed_on_disk());
-        let mut whole = false;
+        let mut read = None;
         loop {
-            whole |=
+            let whole =
                 app.folder.reads_for_changes(&app.tree_listed_as()) == super::ListingReads::Whole;
+            read = Some(match (read, whole) {
+                (None, false) => WasRead::Some,
+                (None, true) => WasRead::Whole,
+                (Some(_), _) => WasRead::SomeThenWhole,
+            });
             app.relist_changes(ctx);
             let start = std::time::Instant::now();
             while app.folder.is_listing() {
@@ -4725,7 +4791,7 @@ mod tests {
             }
         }
         silence_the_watcher(app);
-        whole
+        read.unwrap()
     }
 
     /// Opens a tree of its own that holds `files`, small images, and links as `(link, target)`,
@@ -4853,16 +4919,58 @@ mod tests {
     }
 
     /// A mount made below the tree since it was read has the whole tree read, as it may give a
-    /// folder a second name, whose images would be listed twice.
+    /// folder a second name, whose images would be listed twice. One that goes, and comes back as
+    /// an automount does, has it read no more. Before, each coming and going had it read again.
     #[test]
-    fn a_mount_made_below_the_tree_has_it_read_whole() {
+    fn a_mount_made_below_the_tree_has_it_read_whole_once() {
         let (dir, mut app, ctx) = tree_shown("mount-made", &["s1/a.png", "s2/b.png"], &[]);
-        crate::files::file_ops::test_mount(&dir.join("s2"), Some("vfat"));
-        let whole = read_changes(&mut app, &ctx, vec![dir.join("s1")]);
-        let whole_again = read_changes(&mut app, &ctx, vec![dir.join("s1")]);
-        crate::files::file_ops::test_mount(&dir.join("s2"), None);
-        assert!(whole);
-        assert!(!whole_again);
+        let mut read = |sub: &str, mounted: Option<&str>| {
+            crate::files::file_ops::test_mount(&dir.join(sub), mounted);
+            read_changes(&mut app, &ctx, vec![dir.join("s1")])
+        };
+        let one = [
+            read("s2", Some("nfs")),
+            read("s2", None),
+            read("s2", Some("nfs")),
+        ];
+        // Another one is new, though it is of the same type, and the first one is still known.
+        let two = [
+            read("s1", Some("nfs")),
+            read("s2", None),
+            read("s2", Some("nfs")),
+        ];
+        read("s2", None);
+        read("s1", None);
+        assert_eq!((one, two), ([true, false, false], [true, false, false]));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// The rest after a listing of the whole tree counts also the reading of some folders that
+    /// found that it was needed. Before, the pair rested for the second one alone.
+    #[test]
+    fn the_rest_counts_the_read_that_found_the_whole_tree_needed() {
+        use std::time::Duration;
+        let (dir, mut app, ctx) = tree_shown("rest-of-both", &["s1/a.png"], &[]);
+        let (tx, rx) = std::sync::mpsc::channel();
+        app.folder.hold_listing(rx);
+        let needed = super::Listed {
+            dirs: Vec::new(),
+            files: Ok(super::ListedRows::WholeNeeded),
+            left_out: Vec::new(),
+            read: Vec::new(),
+            tree_names: Default::default(),
+            read_in: Duration::from_secs(10),
+        };
+        tx.send(needed).unwrap();
+        app.receive_listing(&ctx, Duration::ZERO);
+        let rest = |app: &crate::App| {
+            (app.folder.rest_until).saturating_duration_since(std::time::Instant::now())
+        };
+        read_changes_once(&mut app, &ctx, vec![dir.join("s1")]);
+        assert!(rest(&app) > Duration::from_secs(35), "{:?}", rest(&app));
+        // The listing after that rests for itself alone.
+        read_changes_once(&mut app, &ctx, vec![dir.join("s1")]);
+        assert!(rest(&app) < Duration::from_secs(35), "{:?}", rest(&app));
         std::fs::remove_dir_all(dir).unwrap();
     }
 
