@@ -1821,11 +1821,6 @@ msgstr "Gravando estrelas"
 msgid "Zoom"
 msgstr "Zoom"
 
-#: src/main.rs
-#, fuzzy
-msgid "{activity} {done} of {total}…{more}"
-msgstr "{activity} {done} de {total}…{more}"
-
 #: src/files/file_ops.rs
 #, fuzzy
 msgid "{activity} {done} of {total}…"
@@ -2576,6 +2571,13 @@ msgid "image"
 msgid_plural "images"
 msgstr[0] "imagem"
 msgstr[1] "imagens"
+
+#. count(): one and many
+#, fuzzy
+msgid "job"
+msgid_plural "jobs"
+msgstr[0] "tarefa"
+msgstr[1] "tarefas"
 
 #. count(): one and many
 #, fuzzy

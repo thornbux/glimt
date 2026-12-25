@@ -57,6 +57,7 @@ pub mod icon {
     pub const DESKTOP: &str = "\u{e560}"; // desktop
     pub const STACK_PLUS: &str = "\u{edf6}"; // stack-plus
     pub const CARET_DOWN: &str = "\u{e136}"; // caret-down
+    pub const CARET_UP: &str = "\u{e13c}"; // caret-up
     pub const CARET_RIGHT: &str = "\u{e13a}"; // caret-right
 }
 

@@ -1646,11 +1646,6 @@ msgstr "Kirjoitetaan tähtiä"
 msgid "Zoom"
 msgstr "Zoomaus"
 
-#: src/main.rs
-#, fuzzy
-msgid "{activity} {done} of {total}…{more}"
-msgstr "{activity} {done}/{total}…{more}"
-
 #: src/files/file_ops.rs
 #, fuzzy
 msgid "{activity} {done} of {total}…"
@@ -2373,6 +2368,12 @@ msgid "image"
 msgid_plural "images"
 msgstr[0] "kuva"
 msgstr[1] "kuvaa"
+
+#, fuzzy
+msgid "job"
+msgid_plural "jobs"
+msgstr[0] "työ"
+msgstr[1] "työtä"
 
 #, fuzzy
 msgid "keyword"

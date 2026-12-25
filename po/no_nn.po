@@ -1821,11 +1821,6 @@ msgstr "Skriv stjerner"
 msgid "Zoom"
 msgstr "Zoom"
 
-#: src/main.rs
-#, fuzzy
-msgid "{activity} {done} of {total}…{more}"
-msgstr "{activity} {done} av {total} …{more}"
-
 #: src/files/file_ops.rs
 #, fuzzy
 msgid "{activity} {done} of {total}…"
@@ -2576,6 +2571,13 @@ msgid "image"
 msgid_plural "images"
 msgstr[0] "bilete"
 msgstr[1] "bilete"
+
+#. count(): one and many
+#, fuzzy
+msgid "job"
+msgid_plural "jobs"
+msgstr[0] "jobb"
+msgstr[1] "jobbar"
 
 #. count(): one and many
 #, fuzzy

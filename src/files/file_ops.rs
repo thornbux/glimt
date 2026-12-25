@@ -741,12 +741,6 @@ pub(crate) enum StopButton {
     Hidden,
 }
 
-/// What the status bar shows of the jobs that run (`FileOperations::jobs_line`).
-pub(crate) struct JobsLine {
-    pub(crate) text: ShownText,
-    pub(crate) stop: StopButton,
-}
-
 /// File operations in the background. It holds the jobs, the files they touch, what they
 /// report, and Undo.
 pub(crate) struct FileOperations {
@@ -1034,42 +1028,13 @@ impl FileOperations {
         !self.jobs.is_empty()
     }
 
-    /// Returns what to show of the jobs that run, or `None` when none does. The first job that
-    /// still handles its files is told, with how many run beside it. Once every job has handled
-    /// its files, the line says that they finish, as a full count does not tell why a job goes on.
-    pub(crate) fn jobs_line(&self) -> Option<JobsLine> {
-        if self.jobs.is_empty() {
-            return None;
-        }
-        let stop = match self.jobs.iter().any(|job| job.takes_stop()) {
-            true => StopButton::Shown,
-            false => StopButton::Hidden,
-        };
-        let Some(job) = self
-            .jobs
-            .iter()
-            .find(|job| job.state() != JobState::Finishing)
-        else {
-            return Some(JobsLine {
-                text: tr("Finishing…"),
-                stop,
-            });
-        };
-        let done = job.done.load(Ordering::Relaxed);
-        let more = match self.jobs.len() - 1 {
-            0 => ShownText::default(),
-            n => tf!(", and {n} more", n),
-        };
-        Some(JobsLine {
-            text: tf!(
-                "{activity} {done} of {total}…{more}",
-                activity = &job.activity,
-                done = thousands(done),
-                total = thousands(job.total),
-                more
-            ),
-            stop,
-        })
+    /// Returns the job that the status bar tells: the first that still handles its files, or the
+    /// first of those that finish.
+    pub(crate) fn job_told(&self) -> Option<&Job> {
+        let handles_files = |job: &&Arc<Job>| job.state() != JobState::Finishing;
+        (self.jobs.iter().find(handles_files))
+            .or(self.jobs.first())
+            .map(Arc::as_ref)
     }
 
     /// Every job that a Stop still reaches stops after the file at hand.
@@ -8239,13 +8204,14 @@ mod tests {
         std::fs::remove_dir_all(d).unwrap();
     }
 
-    /// The job line of the status bar and Find Duplicates offers Stop only while a job still
-    /// reads it, and says that the jobs finish once none does. A Stop then pressed for another
-    /// job does not count a job that has handled its files as stopped.
+    /// The status bar tells a job that still handles its files before one that finishes, and
+    /// offers Stop only while the job reads it. A Stop then pressed for another job does not
+    /// count a job that has handled its files as stopped.
     /// Risk: a finished delete shows a full count and a Stop that does nothing (#421), or a Stop
     /// for a copy keeps a refused trash from asking about its files.
     #[test]
     fn a_job_that_handled_its_files_offers_no_stop() {
+        use super::JobState::{Finishing, Running, Stopping};
         use super::StopButton::{Hidden, Shown};
         let (mut app, ctx) = app_on(std::path::Path::new("/none"));
         let mut start = |activity: &'static str, total, writes| {
@@ -8254,30 +8220,31 @@ mod tests {
         };
         let deleting = start("Deleting", 2, super::JobWrites::TheFiles);
         let line = |app: &crate::App| {
-            let line = app.file_operations.jobs_line().unwrap();
-            (line.text.to_string(), line.stop)
+            let job = app.file_operations.job_told().unwrap();
+            (job.line().to_string(), job.state())
         };
         let stop = deleting.offer_stop();
         deleting.count_done(2);
-        assert_eq!(line(&app), ("Deleting 2 of 2…".into(), Shown));
+        assert_eq!(line(&app), ("Deleting 2 of 2…".into(), Running(Shown)));
         drop(stop);
-        assert_eq!(line(&app), ("Finishing…".into(), Hidden));
+        assert_eq!(line(&app), ("Finishing…".into(), Finishing));
         let copies = super::JobWrites::Copies;
         let copying = app.start_job_of("Copying", 3, copies, Vec::new()).unwrap();
         let stop = copying.offer_stop();
-        assert_eq!(line(&app), ("Copying 0 of 3…, and 1 more".into(), Shown));
+        assert_eq!(line(&app), ("Copying 0 of 3…".into(), Running(Shown)));
         app.file_operations.stop_jobs();
         assert!(copying.was_stopped() && !deleting.was_stopped());
         drop(stop);
+        assert_eq!(copying.state(), Stopping);
         // A backup offers no Stop.
         let to = std::env::temp_dir().join(format!("glimt-test-no-stop-{}", std::process::id()));
         app.back_up(&ctx, to.clone());
-        assert_eq!(line(&app).1, Hidden);
+        assert_eq!(app.file_operations.jobs()[2].state(), Running(Hidden));
         assert!(run_background_until(&mut app, &ctx, |app| !app.working()));
         let _ = std::fs::remove_dir_all(to);
         drop((deleting, copying));
         app.file_operations.drop_ended_jobs();
-        assert!(app.file_operations.jobs_line().is_none());
+        assert!(app.file_operations.job_told().is_none());
     }
 
     /// The steps of each job drop the `StopReader` they were given after the last file, and after
@@ -9995,8 +9962,8 @@ mod tests {
         let lock = crate::files::file_io::open_and_lock(&lock).unwrap();
         app.undo(&ctx);
         assert!(run_background_until(&mut app, &ctx, |_| a.exists()));
-        let line = app.file_operations.jobs_line().unwrap();
-        assert_eq!(line.stop, super::StopButton::Hidden);
+        let undo = &app.file_operations.jobs()[0];
+        assert_eq!(undo.state(), super::JobState::Finishing);
         drop(lock);
         assert!(run_background_until(&mut app, &ctx, |app| !app.working()));
         assert!(app.file_operations.undo.is_none());

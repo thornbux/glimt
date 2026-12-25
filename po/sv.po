@@ -1646,11 +1646,6 @@ msgstr "Skriver stjärnor"
 msgid "Zoom"
 msgstr "Zoom"
 
-#: src/main.rs
-#, fuzzy
-msgid "{activity} {done} of {total}…{more}"
-msgstr "{activity} {done} av {total} …{more}"
-
 #: src/files/file_ops.rs
 #, fuzzy
 msgid "{activity} {done} of {total}…"
@@ -2373,6 +2368,12 @@ msgid "image"
 msgid_plural "images"
 msgstr[0] "bild"
 msgstr[1] "bilder"
+
+#, fuzzy
+msgid "job"
+msgid_plural "jobs"
+msgstr[0] "jobb"
+msgstr[1] "jobb"
 
 #, fuzzy
 msgid "keyword"

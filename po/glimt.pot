@@ -1468,10 +1468,6 @@ msgstr ""
 msgid "Zoom"
 msgstr ""
 
-#: src/main.rs
-msgid "{activity} {done} of {total}…{more}"
-msgstr ""
-
 #: src/files/file_ops.rs
 msgid "{activity} {done} of {total}…"
 msgstr ""
@@ -2073,6 +2069,12 @@ msgstr[1] ""
 #. count(): one and many
 msgid "image"
 msgid_plural "images"
+msgstr[0] ""
+msgstr[1] ""
+
+#. count(): one and many
+msgid "job"
+msgid_plural "jobs"
 msgstr[0] ""
 msgstr[1] ""
 

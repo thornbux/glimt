@@ -1646,11 +1646,6 @@ msgstr "Schreibe Sterne"
 msgid "Zoom"
 msgstr "Zoom"
 
-#: src/main.rs
-#, fuzzy
-msgid "{activity} {done} of {total}…{more}"
-msgstr "{activity} {done} von {total} …{more}"
-
 #: src/files/file_ops.rs
 #, fuzzy
 msgid "{activity} {done} of {total}…"
@@ -2373,6 +2368,12 @@ msgid "image"
 msgid_plural "images"
 msgstr[0] "Bild"
 msgstr[1] "Bilder"
+
+#, fuzzy
+msgid "job"
+msgid_plural "jobs"
+msgstr[0] "Vorgang"
+msgstr[1] "Vorgänge"
 
 #, fuzzy
 msgid "keyword"
