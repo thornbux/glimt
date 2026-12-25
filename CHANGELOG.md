@@ -32,7 +32,8 @@ and versions follow [Semantic Versioning](https://semver.org/).
   or its Undo, that needs the list read again also reads only the folders it worked in. A change
   in the open folder itself still reads the whole tree. So does a change when more than 1,000
   folders changed, when a disk was newly mounted in the tree, or when a folder of the tree is
-  reached only through a link or has two names.
+  reached only through a link or has two names. On a local disk Glimt still goes through the whole
+  tree in the background for the size in the status bar, with a rest after each time.
 - While Glimt deletes, moves or renames files in the folders shown, it reads the list again for
   changes on disk only when it is done. Before, a long delete on a network share had the tree
   read again and again, which slowed the delete. F5 still reads at once.
@@ -59,7 +60,14 @@ and versions follow [Semantic Versioning](https://semver.org/).
   missing from the list when the folder around it changes.
 - With subfolders shown and the list sorted by date or size, a photo that another program saved
   anew in a subfolder now goes to its new place when Glimt reads that subfolder again. Before, it
-  kept its old place until F5.
+  kept its old place until F5. It still does so when the program wrote into the photo's own file
+  and did not replace it, on an NFS share, or anywhere when the list is sorted by EXIF date.
+- With subfolders shown, the folder's size in the status bar is now right after another program
+  adds, removes or changes photos in one subfolder, in a large tree after a while. Before, it
+  stayed as it was until Glimt read the whole tree again.
+- With "Remember file lists for faster loading" on, the list kept of a folder with its subfolders
+  now follows when Glimt reads only some of the subfolders again. Before, it stayed as at the last
+  read of the whole tree, and that older list showed first the next time the folder opened.
 
 ## [0.126.0] - 2026-12-20
 
