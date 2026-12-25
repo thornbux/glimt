@@ -17,7 +17,7 @@ use crate::images::decode::catch_panic_as_error;
 use crate::images::save::save_rotated;
 #[cfg(feature = "marks")]
 use crate::metadata::marks::MovesKnownFrom;
-use crate::model::folder::total_size;
+use crate::model::folder::{ListingNumber, ListingReads, total_size};
 use crate::model::listing::pattern_name;
 use crate::model::selection::Targets;
 use crate::support::format::{ShownText, count, escaped_name, thousands};
@@ -210,9 +210,10 @@ pub(crate) struct OperationReport {
     pub(crate) back_from_the_trash: Vec<PathBuf>,
     /// The files moved or copied, and how that is known (`FilesMoved`).
     pub(crate) moved: FilesMoved,
-    /// Whether the folder is to be read again, because a tool edited files in it or a repair
-    /// renamed them.
-    pub(crate) read_folder_again: bool,
+    /// What is to be read again of the places shown beside the folders of the files `requested`
+    /// that did not go: the folders that files were put in or back to, or all of it after a tool
+    /// edited files or a repair renamed them.
+    pub(crate) read_again: ListingReads,
     /// What Undo puts back, when this was a move to the trash or a move, or what an Undo could
     /// not put back (`ReportedUndo`).
     pub(crate) undo: Option<ReportedUndo>,
@@ -685,10 +686,10 @@ pub(crate) struct FileOperations {
     /// search's busy pointer until it is taken.
     cut_short_rx: Receiving<(Vec<journal::CutShort>, Working)>,
     /// The type of the mount and the files the trash refused there, with their fingerprints
-    /// when picked, to ask about once the folder is read again, and the count of listings
-    /// (`Folder::whole_listings`) when they came. The files left the list when the delete
-    /// started, and only a newer listing brings them back.
-    untrashable: Option<(ShownText, Vec<PickedAs>, u64)>,
+    /// when picked, and the number of the listing after which they are asked about, `None` for at
+    /// once (`Folder::read_again`). The files left the list when the delete started, and only a
+    /// listing that reads their folders brings them back.
+    untrashable: Option<(ShownText, Vec<PickedAs>, Option<ListingNumber>)>,
     /// Our own clipboard for file lists, kept so it can serve them (X11).
     clipboard: Option<arboard::Clipboard>,
     /// An image decoded for the clipboard. egui takes it only during a frame.
@@ -1061,15 +1062,20 @@ impl FileOperations {
     /// Keeps the files `files` that the trash refused on a mount of type `kind`, to ask about
     /// once the list counted `now` listings is read again. The question names the mount of
     /// the first refusal, and a file refused twice is asked about once, as it was first picked.
-    fn keep_untrashable(&mut self, kind: ShownText, files: Vec<PickedAs>, now: u64) {
+    fn keep_untrashable(
+        &mut self,
+        kind: ShownText,
+        files: Vec<PickedAs>,
+        after: Option<ListingNumber>,
+    ) {
         match &mut self.untrashable {
-            Some((_, held, since)) => {
+            Some((_, held, held_after)) => {
                 held.extend(files);
                 held.sort_by(|a, b| a.0.cmp(&b.0));
                 held.dedup_by(|later, first| later.0 == first.0);
-                *since = now;
+                *held_after = after.max(*held_after);
             }
-            none => *none = Some((kind, files, now)),
+            none => *none = Some((kind, files, after)),
         }
     }
 
@@ -1514,7 +1520,7 @@ impl crate::App {
                 delete,
                 back_from_the_trash,
                 moved,
-                read_folder_again,
+                mut read_again,
                 undo,
                 restored_marks,
                 changed,
@@ -1536,10 +1542,6 @@ impl crate::App {
             .try_iter()
             .collect::<Vec<_>>()
         {
-            if let Some((kind, files)) = untrashable {
-                let now = self.folder.whole_listings();
-                self.file_operations.keep_untrashable(kind, files, now);
-            }
             (self.file_operations).take_names_held_at_start(names_held_at_start);
             if let Some((plans, list)) = cut_short_left {
                 self.file_operations.ask_again_about_cut_short(plans, list);
@@ -1552,7 +1554,7 @@ impl crate::App {
             }
             if let Some(made) = folder_made {
                 self.tree.forget(&made);
-                self.folder.relist_later();
+                read_again.add_folders_of([&made]);
             }
             // A file written over holds another image, so its marks are not this one's, just as
             // its sidecar was not. They go before a copy's marks are put on it.
@@ -1583,32 +1585,31 @@ impl crate::App {
             // A file of the folder shown that the listing did not hold back means the folder
             // was left and opened again meanwhile, so its listing may still have files that are
             // gone now.
-            let mut unknown = false;
-            for p in &requested {
-                let Ok(rel) = p.strip_prefix(self.folder.dir()) else {
-                    continue;
-                };
-                unknown |= !self.file_operations.deleting.remove(rel.as_os_str());
-            }
-            // The files that are still there come back into the list, from its folder or from
+            // The files that are still there come back into the list, from their folders or from
             // the collection's file. A listing that started before the files went still has
-            // them, so the folder is read again after it.
-            if unknown
-                || any_failed
-                || read_folder_again
-                || (!requested.is_empty() && self.folder.is_listing())
-            {
-                self.folder.relist_later();
+            // them, so their folders are read again after it. Before, the whole tree was read
+            // again for each of these, which on a share takes minutes (#418).
+            let is_listing = self.folder.is_listing();
+            let went: HashSet<&PathBuf> = gone.iter().filter(|_| any_failed).collect();
+            read_again.add_folders_of(requested.iter().filter(|&p| {
+                let rel = p.strip_prefix(self.folder.dir()).ok();
+                let unknown =
+                    rel.is_some_and(|rel| !self.file_operations.deleting.remove(rel.as_os_str()));
+                unknown || is_listing || (any_failed && !went.contains(p))
+            }));
+            let comes = self.folder.read_again(read_again);
+            if let Some((kind, files)) = untrashable {
+                self.file_operations.keep_untrashable(kind, files, comes);
             }
         }
-        // The question waits for a listing taken after the refusal came, which brings the files
-        // back, and for any other dialog to close, which keeps the keys meant for it. It does
-        // not wait for the folder to be still, because a folder that changes all the time, such
-        // as a sync folder taking in uploads with auto refresh on, never is.
-        let listed = self.folder.whole_listings();
+        // The question waits for a listing started after the refusal came, which brings the files
+        // back, when the places shown hold them (`Folder::read_again`). It waits too for any
+        // other dialog to close, which keeps the keys meant for it. It does not wait for the
+        // folder to be still, because a folder that changes all the time, such as a sync folder
+        // taking in uploads with auto refresh on, never is.
         if !self.dialog_open()
             && (self.file_operations.untrashable.as_ref())
-                .is_some_and(|(_, _, since)| listed > *since)
+                .is_some_and(|(_, _, after)| after.is_none_or(|n| self.folder.last_listed() >= n))
             && let Some((kind, files, _)) = self.file_operations.untrashable.take()
         {
             self.ask_delete_instead(kind, &files);
@@ -2042,7 +2043,7 @@ impl crate::App {
         let freed_tx = self.status_bar.freed_sender();
         let report_tx = self.file_operations.report_tx.clone();
         let same_dir = paths.first().and_then(|p| p.parent()) == Some(self.folder.dir());
-        let listed = self.folder.takes_files_put_in(&dest);
+        let read_again = ListingReads::Folders([dest.clone()].into());
         let undo_on_the_way =
             (transfer == Transfer::Move).then(|| self.file_operations.undo_on_the_way());
         self.run_in_background(ctx, Vec::new(), Names::Kept, move || {
@@ -2083,10 +2084,10 @@ impl crate::App {
                     told.add(moved.map(Told::Notice));
                 }
             }
-            // A move takes the files out of `deleting`. The folder is read again for files that
-            // joined it, or that failed to go, were refused or were not reached after Stop. A
-            // copy to another folder does not change the list.
-            let read_folder_again = (listed || (transfer == Transfer::Move)) && (listed || failed);
+            // A move takes the files out of `deleting`. The folder that files joined is read
+            // again when it is shown, and by the report the folders of those that failed to go,
+            // were refused or were not reached after Stop. A copy to another folder does not
+            // change the list.
             let undo = ((transfer == Transfer::Move) && !put.is_empty())
                 .then(|| Undo::Move(put.iter().filter_map(with_fingerprint).collect()));
             let _ = report_tx.send(OperationReport {
@@ -2098,7 +2099,7 @@ impl crate::App {
                 gone,
                 any_failed: failed,
                 moved: FilesMoved::ByTheJob(transfer, put),
-                read_folder_again,
+                read_again,
                 undo: (undo.zip(undo_on_the_way))
                     .map(|(undo, token)| ReportedUndo::New(undo, token)),
                 ..Default::default()
@@ -2607,7 +2608,7 @@ impl crate::App {
                 FolderRenameEnded::NotThePicked(told) => {
                     // The tree and the list show the folder as it was, so they are read again.
                     let _ = report_tx.send(OperationReport {
-                        read_folder_again: true,
+                        read_again: ListingReads::folders_of([&old]),
                         ..Default::default()
                     });
                     Some(told)
@@ -2719,6 +2720,7 @@ impl crate::App {
             return;
         };
         let report_tx = self.file_operations.report_tx.clone();
+        let read_again = ListingReads::folders_of(&undone);
         let moved = Names::Moved;
         match undo {
             Undo::Rename(pairs) => {
@@ -2748,7 +2750,7 @@ impl crate::App {
                 // Those that did not go back stay to be undone again, as the trash's do.
                 let _ = report_tx.send(OperationReport {
                     moved: FilesMoved::ByTheJob(Transfer::Move, back),
-                    read_folder_again: true,
+                    read_again,
                     undo: (!left.is_empty())
                         .then_some(ReportedUndo::Remainder(Undo::Move(left), undo_taken)),
                     ..Default::default()
@@ -2785,6 +2787,7 @@ impl crate::App {
         let Some(job) = self.start_job(tr("Undo"), trash_move.files.len(), Vec::new()) else {
             return;
         };
+        let read_again = ListingReads::folders_of(&undone);
         self.run_in_background(ctx, undone, Names::Moved, move || {
             let Some(all_marks) =
                 crate::files::trash::take_forgotten_marks(&trash_move.marks, || job.is_stopped())
@@ -2823,7 +2826,7 @@ impl crate::App {
             let undo = delete_plan::left_after_undo(trash_move, &set, out_without_answer, kept)
                 .map(Undo::Trash);
             let _ = report_tx.send(OperationReport {
-                read_folder_again: true,
+                read_again,
                 back_from_the_trash: back.clone(),
                 undo: undo.map(|undo| ReportedUndo::Remainder(undo, undo_taken)),
                 restored_marks: marks,
@@ -9065,6 +9068,158 @@ mod tests {
         std::fs::remove_dir_all(dir).unwrap();
     }
 
+    /// A listing that runs when the refusal comes brings the file back only when it reads the
+    /// file's folder. The question waits for the one after it, which does. Before, a read of
+    /// another folder of the tree ended the wait, and the file was told as not in the list.
+    #[test]
+    fn asks_after_the_folder_of_what_the_trash_refused_is_read() {
+        let dir = std::env::temp_dir().join(format!("glimt-test-ask-tree-{}", std::process::id()));
+        for name in ["s1/a.png", "s2/b.png"] {
+            std::fs::create_dir_all(dir.join(name).parent().unwrap()).unwrap();
+            image::RgbImage::new(2, 2).save(dir.join(name)).unwrap();
+        }
+        let (mut app, ctx) = app_on(&dir);
+        app.folder.include_subfolders(true);
+        app.start_listing(&ctx);
+        let is_still = |a: &crate::App| !a.folder.is_listing() && !a.folder.wants_relist();
+        assert!(run_background_until(&mut app, &ctx, is_still));
+        let a = app.folder.dir().join("s1/a.png");
+        let picked_as = crate::files::file_io::fingerprint(&a).unwrap();
+        app.file_operations.deleting.insert("s1/a.png".into());
+        app.remove_indices(&ctx, &[0]);
+        let s2 = app.folder.dir().join("s2");
+        app.folder
+            .read_again(super::ListingReads::Folders([s2].into()));
+        app.relist_changes(&ctx);
+        let refused = super::OperationReport {
+            requested: vec![a.clone()],
+            any_failed: true,
+            untrashable: Some(("fuse.rclone".into(), vec![(a, picked_as)])),
+            ..Default::default()
+        };
+        app.file_operations.report_tx.send(refused).unwrap();
+        app.receive_operation_report(&ctx);
+        assert!(run_background_until(&mut app, &ctx, |app| app.modal_open()));
+        let found = app.asked_targets().map(|(found, _)| found.to_vec());
+        assert_eq!(found, Some(vec![0]));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// After an operation in a tree, only the folders it needs read again are read: those that
+    /// files joined, came back to or stayed in after a failure. A new image that nothing told of
+    /// shows which were read. Before, each of these read the whole tree (#418).
+    #[test]
+    fn an_operation_in_a_tree_reads_only_its_folders_again() {
+        use super::{OperationReport, Transfer};
+        use crate::files::file_io::PickedFiles;
+        let dir = std::env::temp_dir().join(format!("glimt-test-op-reads-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        for name in ["s1/a.png", "s2/b.png", "s3/c.png"] {
+            std::fs::create_dir_all(dir.join(name).parent().unwrap()).unwrap();
+            image::RgbImage::new(2, 2).save(dir.join(name)).unwrap();
+        }
+        let (mut app, ctx) = app_on(&dir);
+        app.config.auto_refresh = false;
+        app.folder.include_subfolders(true);
+        app.start_listing(&ctx);
+        let is_still =
+            |a: &crate::App| !a.working() && !a.folder.is_listing() && !a.folder.wants_relist();
+        assert!(run_background_until(&mut app, &ctx, is_still));
+        let dir = app.folder.dir().to_path_buf();
+        let mut number = 0;
+        // Does `operation` and returns the subfolders that were read again for it.
+        let mut read_for = |operation: &dyn Fn(&mut crate::App)| -> Vec<&str> {
+            number += 1;
+            let unseen = |sub: &str| format!("{sub}/unseen{number}.png");
+            for sub in ["s1", "s2", "s3"] {
+                // The folder keeps its time, so that the watcher does not tell of the image.
+                let modified = std::fs::metadata(dir.join(sub))
+                    .unwrap()
+                    .modified()
+                    .unwrap();
+                image::RgbImage::new(2, 2)
+                    .save(dir.join(unseen(sub)))
+                    .unwrap();
+                let times = std::fs::FileTimes::new().set_modified(modified);
+                let folder = std::fs::File::open(dir.join(sub)).unwrap();
+                folder.set_times(times).unwrap();
+            }
+            operation(&mut app);
+            app.poll_background(&ctx);
+            assert!(run_background_until(&mut app, &ctx, is_still));
+            let listed = |sub: &&str| app.list.files().iter().any(|f| **f == *unseen(sub));
+            ["s1", "s2", "s3"].into_iter().filter(listed).collect()
+        };
+        let report = |app: &crate::App, report: OperationReport| {
+            app.file_operations.report_tx.send(report).unwrap();
+        };
+        let picked = |name: &str| PickedFiles::new(vec![dir.join(name)]);
+        let copied =
+            read_for(&|app| app.transfer(picked("s1/a.png"), dir.join("s3"), Transfer::Copy));
+        assert_eq!(copied, ["s3"], "a copy");
+        let moved =
+            read_for(&|app| app.transfer(picked("s2/b.png"), dir.join("s3"), Transfer::Move));
+        assert_eq!(moved, ["s3"], "a move");
+        let back = read_for(&|app| app.undo(&ctx));
+        assert_eq!(back, ["s2", "s3"], "the Undo of a move");
+        assert!(dir.join("s2/b.png").exists());
+        let untrashed = read_for(&|app| {
+            app.file_operations.undo = Some(super::Undo::Trash(super::TrashMove {
+                files: vec![dir.join("s1/trashed.png")],
+                sidecars: Default::default(),
+                sidecars_left: Default::default(),
+                out_without_answer: Default::default(),
+                since: std::time::SystemTime::now(),
+                marks: Default::default(),
+                collection: None,
+            }));
+            app.undo(&ctx);
+        });
+        assert_eq!(untrashed, ["s1"], "the Undo of a move to the trash");
+        let made = read_for(&|app| {
+            let folder_made = Some(dir.join("s1/new"));
+            report(
+                app,
+                OperationReport {
+                    folder_made,
+                    ..Default::default()
+                },
+            );
+        });
+        assert_eq!(made, ["s1"], "a new folder");
+        let deleted = read_for(&|app| {
+            std::fs::remove_file(dir.join("s2/b.png")).unwrap();
+            for name in ["s1/a.png", "s2/b.png"] {
+                app.file_operations.deleting.insert(name.into());
+            }
+            report(
+                app,
+                OperationReport {
+                    requested: vec![dir.join("s1/a.png"), dir.join("s2/b.png")],
+                    gone: vec![dir.join("s2/b.png")],
+                    any_failed: true,
+                    ..Default::default()
+                },
+            );
+        });
+        assert_eq!(deleted, ["s1"], "a delete that one file stayed after");
+        let elsewhere = read_for(&|app| {
+            report(
+                app,
+                OperationReport {
+                    any_failed: true,
+                    read_again: super::ListingReads::Folders([PathBuf::from("/elsewhere")].into()),
+                    ..Default::default()
+                },
+            );
+        });
+        assert!(
+            elsewhere.is_empty(),
+            "a copy to another folder: {elsewhere:?}"
+        );
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
     /// Of the files the trash refused, only those on a network or cloud mount are left to ask
     /// about, with that mount's type. A file of a local folder is not. Each folder's mount is
     /// looked up once, and no file is looked at, as the delete has judged each: the files here are
@@ -9134,11 +9289,11 @@ mod tests {
         });
         // The folder is read again for the delete's report alone, not for the watcher.
         app.config.auto_refresh = false;
-        let whole = app.folder.whole_listings();
+        let whole = app.folder.last_listed();
         app.delete_targets(&ctx, super::Removal::ForGood, Targets::at(vec![0, 1]), None);
         assert!(
             run_background_until(&mut app, &ctx, |app| !app.working()
-                && app.folder.whole_listings() > whole),
+                && app.folder.last_listed() > whole),
             "the folder is not read again"
         );
         drop(share);
@@ -10951,7 +11106,7 @@ mod tests {
             == 2
             && !app.working()));
         lock_even_if_poisoned(&crate::support::threads::BREAKING_FILES).push(a.clone());
-        let read_before = app.folder.whole_listings();
+        let read_before = app.folder.last_listed();
         let listed = app.listed_file(0);
         let picked = crate::files::file_io::PickedFiles::listed(vec![listed.clone()]);
         app.rename_in_background(&ctx, vec![listed], vec![dir.join("r.png")], picked);
@@ -10966,7 +11121,7 @@ mod tests {
             "the rename was not broken"
         );
         assert!(
-            app.folder.whole_listings() > read_before,
+            app.folder.last_listed() > read_before,
             "the folder was not read again"
         );
         lock_even_if_poisoned(&crate::support::threads::BREAKING_FILES).retain(|p| *p != a);
@@ -11198,7 +11353,7 @@ mod tests {
             let (mut app, ctx) = app_on(&dir);
             // The folder is read again for the refusal, not for the change that the watcher saw.
             app.config.auto_refresh = false;
-            let before = app.folder.whole_listings();
+            let before = app.folder.last_listed();
             match trash {
                 true => app.dialogs.ask_trash_folder(&sub),
                 false => app.dialogs.ask_rename_folder(&sub),
@@ -11217,7 +11372,7 @@ mod tests {
             assert!(!dir.join("renamed").exists());
             let told = app.notice.text().unwrap_or_default().to_owned();
             assert!(told.contains("another file has taken its name"), "{told}");
-            let listed = |app: &crate::App| app.folder.whole_listings() > before;
+            let listed = |app: &crate::App| app.folder.last_listed() > before;
             assert!(
                 run_background_until(&mut app, &ctx, listed),
                 "not read again"

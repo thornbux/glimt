@@ -980,7 +980,7 @@ impl crate::App {
                 let result = tool.run(&files, &dir, &running);
                 drop(held_back);
                 let _ = report_tx.send(OperationReport {
-                    read_folder_again: true,
+                    read_again: crate::model::folder::ListingReads::Whole,
                     changed: files,
                     ..Default::default()
                 });

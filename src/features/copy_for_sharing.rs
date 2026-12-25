@@ -488,7 +488,7 @@ impl crate::App {
             let stopped = job.is_stopped().then(|| job.stopped_text());
             if listed && outcome.copied > 0 {
                 let _ = report_tx.send(OperationReport {
-                    read_folder_again: true,
+                    read_again: crate::model::folder::ListingReads::Whole,
                     ..Default::default()
                 });
             }

@@ -1447,7 +1447,7 @@ fn put_cut_short_right(
     // One report when the steps are done, which also reads the folder again: read before, the
     // list would show the names of the middle.
     let _ = report_tx.send(OperationReport {
-        read_folder_again: true,
+        read_again: crate::model::folder::ListingReads::Whole,
         moved: FilesMoved::FromARecord(moved),
         cut_short_left: (!left_plans.is_empty())
             .then(|| (left_plans, format!("{header}\n{names_left}"))),
@@ -1508,7 +1508,7 @@ fn leave_names_as_they_are(
         answered = true;
     }
     let _ = report_tx.send(OperationReport {
-        read_folder_again: true,
+        read_again: crate::model::folder::ListingReads::Whole,
         moved: FilesMoved::FromARecord(left),
         marks_at_new_names,
         renames_done,

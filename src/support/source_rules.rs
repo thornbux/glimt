@@ -121,7 +121,7 @@ const RETIRED_NAMES: &[&str] = &[
     "only_held_back",    // only_hidden_selected
     "selected_and_held", // selected_with_hidden
     "list_parts",        // lists_tree_in_parts
-    "relist",            // relist_when_done, read_folder_again
+    "relist",            // relist_when_done, read_again
     "went_to",           // first_part_shown
     "take_files",        // take_listed_files
     "keep_found",        // keep_files_with_size
@@ -305,7 +305,7 @@ const RETIRED_IN_FILE: &[(&str, &str)] = &[
     ("files/file_ops.rs", "interrupted"),   // cut_short_plans
     ("files/file_ops.rs", "land"),          // save_copy_with_sidecar
     ("files/file_ops.rs", "linked"),        // is_linked
-    ("files/file_ops.rs", "listings"),      // whole_listings
+    ("files/file_ops.rs", "listings"),      // last_listed
     ("files/file_ops.rs", "orient"),        // turn
     ("files/file_ops.rs", "place"),         // position_text
     ("files/file_ops.rs", "refill"),        // refill_preload
@@ -412,7 +412,7 @@ const RETIRED_IN_FILE: &[(&str, &str)] = &[
     ("model/folder.rs", "Slot"),            // LoadedImage
     ("model/folder.rs", "after"),           // replacing
     ("model/folder.rs", "go"),              // show_file
-    ("model/folder.rs", "listings"),        // whole_listings
+    ("model/folder.rs", "listings"),        // last_listed
     ("model/folder.rs", "orient"),          // turn
     ("model/folder.rs", "refill"),          // refill_preload
     ("model/folder.rs", "settle"),          // repair_cut_short, run_background_until

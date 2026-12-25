@@ -159,8 +159,12 @@ pub(crate) struct Folder {
     /// The watcher saw the folder change, and the folder is read again once the window has
     /// rested from the last listing (`relist_after_rest`).
     change_waits: bool,
-    /// What the watcher saw change since the last listing began.
+    /// What changed since the last listing began, by the watcher and by the operations here.
     changes_seen: ChangesSeen,
+    /// The number of the last listing that started.
+    listings_started: ListingNumber,
+    /// The number of the last listing taken, which ended with a list.
+    last_listed: ListingNumber,
     /// The folder is to be read whole when it is read again, as something other than the
     /// watcher asked for it (`relist_later`).
     relist_whole: bool,
@@ -180,9 +184,6 @@ pub(crate) struct Folder {
     watched: FoldersRead,
     /// Until when the window rests from the last listing before a change lists it again.
     rest_until: Instant,
-    /// How many whole listings were taken since the start. Work that waits for the folder to be
-    /// read again waits for this to grow.
-    whole_listings: u64,
     /// The generation of the folder watcher, which each new watcher counts up. Opening another
     /// folder ends the old thread.
     watcher_generation: Arc<AtomicUsize>,
@@ -260,6 +261,8 @@ impl Folder {
             relist_when_done: false,
             change_waits: false,
             changes_seen: ChangesSeen::default(),
+            listings_started: 0,
+            last_listed: 0,
             relist_whole: false,
             tree_read_before: ListRead::PartsLeftOut,
             left_out: Vec::new(),
@@ -267,7 +270,6 @@ impl Folder {
             took_for_nothing: Duration::ZERO,
             watched: Vec::new(),
             rest_until: Instant::now(),
-            whole_listings: 0,
             watcher_generation: Arc::new(AtomicUsize::new(0)),
             changed_tx,
             changed_rx,
@@ -515,6 +517,36 @@ impl Folder {
         self.relist_whole = true;
     }
 
+    /// Has what `reads` says of the places shown read again, once the listing that runs is done.
+    /// Of a tree, only those folders are read (`reads_for_changes`), and one that no place shown
+    /// holds is left out. A collection's images lie anywhere, so it is read whole. Returns the
+    /// number of the listing that reads them, and `None` when nothing is to be read.
+    pub(crate) fn read_again(&mut self, reads: ListingReads) -> Option<ListingNumber> {
+        match reads {
+            ListingReads::Folders(folders) if self.collection.is_none() => {
+                let shown: Vec<PathBuf> = (folders.into_iter())
+                    .filter(|folder| self.takes_files_put_in(folder))
+                    .collect();
+                if shown.is_empty() {
+                    return None;
+                }
+                shown
+                    .into_iter()
+                    .for_each(|f| self.changes_seen.reads.add(f));
+                self.relist_when_done = true;
+            }
+            ListingReads::Folders(folders) if folders.is_empty() => return None,
+            _ => self.relist_later(),
+        }
+        Some(self.listings_started + 1)
+    }
+
+    /// Returns the number of the last listing taken, so a later number means that the list was
+    /// read again since.
+    pub(crate) fn last_listed(&self) -> ListingNumber {
+        self.last_listed
+    }
+
     /// Notes, when `changed`, that the watcher saw the folder change. A change has the folder
     /// read again once no listing runs and the window has rested from the last one
     /// `REST_AFTER_LISTING` times as long as it took. Returns how long the change still waits
@@ -543,12 +575,6 @@ impl Folder {
     /// Whether the folder is to be read again.
     pub(crate) fn wants_relist(&self) -> bool {
         self.relist_when_done
-    }
-
-    /// Returns how many whole listings were taken since the start, so a later count means the
-    /// list was read again since.
-    pub(crate) fn whole_listings(&self) -> u64 {
-        self.whole_listings
     }
 
     /// Whether the folder watcher saw the folder change since this was last asked. The folders
@@ -674,9 +700,10 @@ impl Folder {
             .unwrap_or(now)
     }
 
-    /// Forgets what asked for the folder to be read again, as the listing that starts reads every
-    /// change seen before it.
-    fn forget_changes_seen(&mut self) {
+    /// Notes that a listing starts, and forgets what asked for the folder to be read again, as it
+    /// reads every change seen before it.
+    fn listing_starts(&mut self) {
+        self.listings_started += 1;
         self.relist_when_done = false;
         self.change_waits = false;
         self.changes_seen = ChangesSeen::default();
@@ -791,9 +818,9 @@ pub(crate) struct Listed {
     read_in: Duration,
 }
 
-/// What a listing reads of the place shown.
+/// What a listing reads of the place shown, and what an operation asks to have read again.
 #[derive(Clone, Debug, PartialEq)]
-enum ListingReads {
+pub(crate) enum ListingReads {
     /// All of it.
     Whole,
     /// Only these folders of the open folder's tree, by their full paths, each with everything
@@ -801,7 +828,32 @@ enum ListingReads {
     Folders(BTreeSet<PathBuf>),
 }
 
+impl Default for ListingReads {
+    /// Nothing.
+    fn default() -> Self {
+        ListingReads::Folders(BTreeSet::new())
+    }
+}
+
 impl ListingReads {
+    /// Returns the folders that hold `files`.
+    pub(crate) fn folders_of<'a>(files: impl IntoIterator<Item = &'a PathBuf>) -> ListingReads {
+        let mut reads = ListingReads::default();
+        reads.add_folders_of(files);
+        reads
+    }
+
+    /// Adds the folders that hold `files`. The files of a folder mostly come together, so it is
+    /// added once for them.
+    pub(crate) fn add_folders_of<'a>(&mut self, files: impl IntoIterator<Item = &'a PathBuf>) {
+        let mut last = None;
+        for folder in files.into_iter().filter_map(|file| file.parent()) {
+            if last.replace(folder) != Some(folder) {
+                self.add(folder.to_path_buf());
+            }
+        }
+    }
+
     /// Adds `folder` to what is read, or has all of it read when that is more than
     /// `MOST_FOLDERS_READ_AGAIN` folders.
     fn add(&mut self, folder: PathBuf) {
@@ -829,22 +881,17 @@ impl ListingReads {
     }
 }
 
-/// What the folder watcher saw change since the last listing began.
-struct ChangesSeen {
-    /// The folders it saw change, or everything when they are too many.
-    reads: ListingReads,
-    /// Whether it saw a change that `Folder::changed_on_disk` has not told yet.
-    not_told: bool,
-}
+/// The number of a listing, which grows with each that starts.
+pub(crate) type ListingNumber = u64;
 
-impl Default for ChangesSeen {
-    /// No change seen.
-    fn default() -> Self {
-        ChangesSeen {
-            reads: ListingReads::Folders(BTreeSet::new()),
-            not_told: false,
-        }
-    }
+/// What changed since the last listing began.
+#[derive(Default)]
+struct ChangesSeen {
+    /// The folders that the watcher saw change, or that an operation asked to have read again
+    /// (`Folder::read_again`), or everything when they are too many.
+    reads: ListingReads,
+    /// Whether the watcher saw a change that `Folder::changed_on_disk` has not told yet.
+    not_told: bool,
 }
 
 /// What is known of a tree from the listings before, for one that reads some of its folders again.
@@ -2283,7 +2330,7 @@ impl crate::App {
         if sums_the_size {
             self.status_bar.sum_folder(size_rx);
         }
-        self.folder.forget_changes_seen();
+        self.folder.listing_starts();
     }
 
     /// Puts the list in the order the Sort menu now holds. While a listing runs, it is
@@ -2700,7 +2747,6 @@ impl crate::App {
         };
         self.folder.left_out = left_out.iter().map(|(path, _)| path.clone()).collect();
         self.folder.tree_names = tree_names;
-        self.folder.whole_listings += 1;
         // Several folders shown together are listed as "/" with no subfolders, which are not
         // the tree's.
         if self.folder.collection.is_none() && self.folder.folders.is_empty() {
@@ -2726,6 +2772,7 @@ impl crate::App {
         left_out: Vec<Unread>,
         (read_in, listed_from): (Duration, Instant),
     ) {
+        self.folder.last_listed = self.folder.listings_started;
         let read = match (&rows, left_out.is_empty(), tree_read) {
             (Some(_), true, ListRead::Whole) => ListRead::Whole,
             _ => ListRead::PartsLeftOut,
@@ -4031,13 +4078,13 @@ mod tests {
         std::thread::sleep(std::time::Duration::from_millis(100));
         image::RgbImage::new(2, 2).save(y.join("b.png")).unwrap();
         assert!(run_background_until(&mut app, &ctx, count(3)));
-        let listings_before = app.folder.whole_listings();
+        let listings_before = app.folder.last_listed();
         image::RgbImage::new(2, 2).save(z.join("b.png")).unwrap();
         // The watcher looks once a second.
         std::thread::sleep(std::time::Duration::from_millis(1500));
         app.poll_background(&ctx);
         app.receive_listing(&ctx, std::time::Duration::from_millis(500));
-        assert_eq!(app.folder.whole_listings(), listings_before);
+        assert_eq!(app.folder.last_listed(), listings_before);
         std::fs::remove_dir_all(dir).unwrap();
     }
 
@@ -4304,8 +4351,7 @@ mod tests {
             .folder
             .is_listing()));
         assert_eq!(app.list.files(), ["a.png", "sub/b.png"]);
-        let (whole_listings, listed_as) =
-            (app.folder.whole_listings(), app.folder.listed_as.clone());
+        let (last_listed, listed_as) = (app.folder.last_listed(), app.folder.listed_as.clone());
         // The watcher saw sub change, and it cannot be read.
         silence_the_watcher(&app);
         app.start_listing_of(&ctx, super::ListingReads::Folders([dir.join("sub")].into()));
@@ -4327,7 +4373,7 @@ mod tests {
         app.receive_listing(&ctx, std::time::Duration::ZERO);
         assert!(!app.folder.wants_relist(), "the whole tree is read again");
         assert_eq!(app.list.files(), ["a.png", "sub/b.png"]);
-        assert_eq!(app.folder.whole_listings(), whole_listings + 1);
+        assert_eq!(app.folder.last_listed(), last_listed + 1);
         let left_out = listed_as.map(|(listed, _)| (listed, super::ListRead::PartsLeftOut));
         assert_eq!(app.folder.listed_as, left_out);
         assert_eq!(app.folder.left_out, [dir.join("sub")]);
@@ -4608,7 +4654,7 @@ mod tests {
         std::thread::sleep(std::time::Duration::from_millis(100));
         image::RgbImage::new(2, 2).save(sub.join("b.png")).unwrap();
         assert!(run_background_until(&mut app, &ctx, count(2)));
-        let listings_before = app.folder.whole_listings();
+        let listings_before = app.folder.last_listed();
         image::RgbImage::new(2, 2)
             .save(outside.join("c.png"))
             .unwrap();
@@ -4616,7 +4662,7 @@ mod tests {
         std::thread::sleep(std::time::Duration::from_millis(1500));
         app.poll_background(&ctx);
         app.receive_listing(&ctx, std::time::Duration::from_millis(500));
-        assert_eq!(app.folder.whole_listings(), listings_before);
+        assert_eq!(app.folder.last_listed(), listings_before);
         std::fs::remove_dir_all(base).unwrap();
     }
 
@@ -4632,7 +4678,7 @@ mod tests {
         let (mut app, ctx) = app_on(&dir);
         // As after a listing of a large tree that took a quarter of a second.
         app.folder.rest_until = std::time::Instant::now() + std::time::Duration::from_secs(1);
-        let before = app.folder.whole_listings();
+        let before = app.folder.last_listed();
         for _ in 0..3 {
             app.folder
                 .changed_tx
@@ -4642,12 +4688,12 @@ mod tests {
             assert!(!app.folder.is_listing(), "listed during the rest");
             std::thread::sleep(std::time::Duration::from_millis(100));
         }
-        let listed = |app: &crate::App| app.folder.whole_listings() > before;
+        let listed = |app: &crate::App| app.folder.last_listed() > before;
         assert!(run_background_until(&mut app, &ctx, listed));
         assert!(!run_background_until(&mut app, &ctx, |app| app
             .folder
             .is_listing()));
-        assert_eq!(app.folder.whole_listings(), before + 1);
+        assert_eq!(app.folder.last_listed(), before + 1);
         std::fs::remove_dir_all(dir).unwrap();
     }
 
@@ -4669,11 +4715,9 @@ mod tests {
         let (mut app, ctx) = app_on(&dir);
         app.folder.include_subfolders(true);
         app.start_listing(&ctx);
-        let whole_listings = |app: &crate::App| app.folder.whole_listings();
-        let before = whole_listings(&app);
-        assert!(run_background_until(&mut app, &ctx, |app| whole_listings(
-            app
-        ) > before));
+        let last_listed = |app: &crate::App| app.folder.last_listed();
+        let before = last_listed(&app);
+        assert!(run_background_until(&mut app, &ctx, |app| last_listed(app) > before));
         let names = |app: &crate::App| -> Vec<String> {
             let files = app.list.files().iter();
             files.map(|f| f.to_string_lossy().into_owned()).collect()
@@ -4699,10 +4743,8 @@ mod tests {
         let changed = vec![dir.join("s2"), dir.join("s2/deep")];
         app.folder.changed_tx.send(changed).unwrap();
         app.folder.rest_until = std::time::Instant::now();
-        let before = whole_listings(&app);
-        assert!(run_background_until(&mut app, &ctx, |app| whole_listings(
-            app
-        ) > before));
+        let before = last_listed(&app);
+        assert!(run_background_until(&mut app, &ctx, |app| last_listed(app) > before));
         assert_eq!(
             names(&app),
             ["a.png", "s1/b.png", "s2/e.png", "s2/new/f.png"]
@@ -4715,10 +4757,8 @@ mod tests {
         // A change of the open folder itself reads the whole tree.
         app.folder.changed_tx.send(vec![dir.clone()]).unwrap();
         app.folder.rest_until = std::time::Instant::now();
-        let before = whole_listings(&app);
-        assert!(run_background_until(&mut app, &ctx, |app| whole_listings(
-            app
-        ) > before));
+        let before = last_listed(&app);
+        assert!(run_background_until(&mut app, &ctx, |app| last_listed(app) > before));
         assert_eq!(names(&app), ["a.png", "s2/e.png", "s2/new/f.png"]);
         std::fs::remove_dir_all(dir).unwrap();
     }
@@ -5100,9 +5140,9 @@ mod tests {
         let (mut app, ctx) = app_on(&dir);
         app.folder.include_subfolders(true);
         app.start_listing(&ctx);
-        let whole_listings = |app: &crate::App| app.folder.whole_listings();
-        let before = whole_listings(&app);
-        assert!(run_background_until(&mut app, &ctx, |a| whole_listings(a) > before));
+        let last_listed = |app: &crate::App| app.folder.last_listed();
+        let before = last_listed(&app);
+        assert!(run_background_until(&mut app, &ctx, |a| last_listed(a) > before));
         // The test sends the change itself, so the real watcher is silenced.
         (app.folder.watcher_generation).fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         assert_eq!(app.list.files(), ["s2/a.png", "s2/b.png"]);
@@ -5116,8 +5156,8 @@ mod tests {
         }
         app.folder.changed_tx.send(vec![dir.join("s2")]).unwrap();
         app.folder.rest_until = std::time::Instant::now();
-        let before = whole_listings(&app);
-        assert!(run_background_until(&mut app, &ctx, |a| whole_listings(a) > before));
+        let before = last_listed(&app);
+        assert!(run_background_until(&mut app, &ctx, |a| last_listed(a) > before));
         assert_ne!(
             app.list.identity(0),
             identity,
@@ -5201,7 +5241,7 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         image::RgbImage::new(2, 2).save(dir.join("a.png")).unwrap();
         let (mut app, ctx) = app_on(&dir);
-        let before = app.folder.whole_listings();
+        let before = app.folder.last_listed();
         use crate::support::threads::{Receiving, TestClock, Took};
         use std::time::Duration;
         let clock = TestClock::on_this_thread();
@@ -5214,7 +5254,7 @@ mod tests {
         let (tx, rx) = std::sync::mpsc::channel();
         tx.send(listed).unwrap();
         app.folder.listing_rx = Receiving::of(rx);
-        let listed = |app: &crate::App| app.folder.whole_listings() > before;
+        let listed = |app: &crate::App| app.folder.last_listed() > before;
         assert!(run_background_until(&mut app, &ctx, listed));
         let rest = app.folder.rest_until.saturating_duration_since(clock.now());
         assert_eq!(rest, Duration::ZERO);
@@ -6034,7 +6074,7 @@ mod tests {
         app.set_remember_file_lists(true);
         app.list.select([0, 2].into());
         app.list.set_shown(1);
-        let whole = app.folder.whole_listings();
+        let whole = app.folder.last_listed();
         image::RgbImage::new(2, 2).save(dir.join("d.png")).unwrap();
         app.config.sort_ascending = false;
         app.sort_changed(&ctx);
@@ -6042,7 +6082,7 @@ mod tests {
             .folder
             .is_listing()));
         assert_eq!(app.list.files(), ["c.png", "b.png", "a.png"]);
-        assert_eq!(app.folder.whole_listings(), whole);
+        assert_eq!(app.folder.last_listed(), whole);
         assert_eq!(app.list.files()[app.list.shown()], "b.png");
         assert_eq!(app.list.selected(), &[0, 2].into());
         let c = &app.config;
@@ -6080,7 +6120,7 @@ mod tests {
         assert!(run_background_until(&mut app, &ctx, |a| !a
             .folder
             .is_listing()));
-        let whole = app.folder.whole_listings();
+        let whole = app.folder.last_listed();
         image::RgbImage::new(2, 2).save(dir.join("d.png")).unwrap();
         FILES_LOOKED_AT.set(0);
         app.config.sort = Sort::Size;
@@ -6090,7 +6130,7 @@ mod tests {
             .is_listing()));
         assert_eq!(FILES_LOOKED_AT.get(), 0, "a look on the window's thread");
         assert_eq!(app.list.files(), ["b.png", "c.png", "a.png"]);
-        assert_eq!(app.folder.whole_listings(), whole);
+        assert_eq!(app.folder.last_listed(), whole);
         let rows = app.list.rows();
         assert!((0..rows.len()).all(|i| matches!(rows.key(i), Some(SortKey::Size(Some(_))))));
         std::fs::remove_dir_all(dir).unwrap();
@@ -6113,7 +6153,7 @@ mod tests {
         assert!(run_background_until(&mut app, &ctx, |a| !a
             .folder
             .is_listing()));
-        let whole = app.folder.whole_listings();
+        let whole = app.folder.last_listed();
         image::RgbImage::new(2, 2).save(dir.join("d.png")).unwrap();
         app.config.sort_ascending = false;
         app.sort_changed(&ctx);
@@ -6124,7 +6164,7 @@ mod tests {
             .folder
             .is_listing()));
         assert_eq!(app.list.files(), ["c.png", "b.png", "a.png"]);
-        assert_eq!(app.folder.whole_listings(), whole);
+        assert_eq!(app.folder.last_listed(), whole);
         std::fs::remove_dir_all(dir).unwrap();
     }
 

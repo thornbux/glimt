@@ -807,10 +807,10 @@ mod tests {
         app.config.slideshow_subfolders = true;
         app.folder.include_subfolders(true);
         app.start_listing(&ctx);
-        let listings = app.folder.whole_listings();
+        let listings = app.folder.last_listed();
         assert!(run_background_until(&mut app, &ctx, |app| app
             .folder
-            .whole_listings()
+            .last_listed()
             > listings));
         assert_eq!(app.list.files().len(), 3);
         app.start_slideshow(&ctx);

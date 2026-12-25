@@ -177,7 +177,7 @@ impl crate::App {
                     // The copy gets the marks and stars of the original, as it got its
                     // sidecar, unless it was stripped.
                     let _ = report_tx.send(OperationReport {
-                        read_folder_again: true,
+                        read_again: crate::model::folder::ListingReads::Whole,
                         moved: FilesMoved::ByTheJob(
                             Transfer::Copy,
                             (!copy_as.strip)

@@ -1737,14 +1737,14 @@ mod tests {
         drop(share);
         std::fs::rename(&a, dir.join("kept.png")).unwrap();
         image::RgbImage::new(2, 2).save(&a).unwrap();
-        let before = app.folder.whole_listings();
+        let before = app.folder.last_listed();
         app.info_panel.metadata_edit.as_mut().unwrap().keywords = "beach".into();
         app.save_metadata_edit(&ctx);
         assert!(run_background_until(&mut app, &ctx, |a| {
             !a.file_operations.is_writing_sidecars()
         }));
         assert!(std::fs::symlink_metadata(crate::metadata::xmp::sidecar(&a)).is_err());
-        let refused = |a: &crate::App| a.folder.whole_listings() > before;
+        let refused = |a: &crate::App| a.folder.last_listed() > before;
         assert!(
             run_background_until(&mut app, &ctx, refused),
             "not read again"
