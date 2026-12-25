@@ -1462,6 +1462,18 @@ msgstr "Zoom"
 msgid "{activity} {done} of {total}…{more}"
 msgstr "{activity} {done} av {total} …{more}"
 
+#: src/files/file_ops.rs
+msgid "{activity} {done} of {total}…"
+msgstr "{activity} {done} av {total} …"
+
+#: src/ui/file_list.rs
+msgid "Stopping…"
+msgstr "Stopper …"
+
+#: src/features/duplicates.rs
+msgid "Waits for the file operations in the status bar."
+msgstr "Venter på filoperasjonene i statuslinja."
+
 #: src/main.rs
 msgid "{name} is gone"
 msgstr "{name} finnes ikke lenger"

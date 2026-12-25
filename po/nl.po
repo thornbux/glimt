@@ -1651,6 +1651,21 @@ msgstr "Zoom"
 msgid "{activity} {done} of {total}…{more}"
 msgstr "{activity} {done} van {total} …{more}"
 
+#: src/files/file_ops.rs
+#, fuzzy
+msgid "{activity} {done} of {total}…"
+msgstr "{activity} {done} van {total} …"
+
+#: src/ui/file_list.rs
+#, fuzzy
+msgid "Stopping…"
+msgstr "Wordt gestopt…"
+
+#: src/features/duplicates.rs
+#, fuzzy
+msgid "Waits for the file operations in the status bar."
+msgstr "Wacht op de bestandsbewerkingen in de statusbalk."
+
 #: src/main.rs
 #, fuzzy
 msgid "{n} added to the collection \"{name}\""

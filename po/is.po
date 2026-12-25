@@ -1651,6 +1651,21 @@ msgstr "Aðdráttur"
 msgid "{activity} {done} of {total}…{more}"
 msgstr "{activity} {done} af {total}…{more}"
 
+#: src/files/file_ops.rs
+#, fuzzy
+msgid "{activity} {done} of {total}…"
+msgstr "{activity} {done} af {total}…"
+
+#: src/ui/file_list.rs
+#, fuzzy
+msgid "Stopping…"
+msgstr "Stöðvar…"
+
+#: src/features/duplicates.rs
+#, fuzzy
+msgid "Waits for the file operations in the status bar."
+msgstr "Bíður eftir skráaaðgerðunum á stöðustikunni."
+
 #: src/main.rs
 #, fuzzy
 msgid "{n} added to the collection \"{name}\""

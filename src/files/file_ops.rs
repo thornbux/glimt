@@ -627,11 +627,36 @@ impl Job {
         Arc::strong_count(&self.stop) > 1
     }
 
-    /// Returns whether the job offered Stop and no longer reads it: what is left is not cut
-    /// short. The count of files does not tell this, as a rename counts a photo before its
-    /// sidecars have followed it.
-    fn is_past_stop(&self) -> bool {
-        self.has_offered_stop.load(Ordering::Relaxed) && !self.takes_stop()
+    /// Returns what is shown of the job. The count of files does not tell that it finishes, as a
+    /// rename counts a photo before its sidecars have followed it.
+    pub(crate) fn state(&self) -> JobState {
+        if self.was_stopped() {
+            JobState::Stopping
+        } else if self.takes_stop() {
+            JobState::Running(StopButton::Shown)
+        } else if self.has_offered_stop.load(Ordering::Relaxed) {
+            JobState::Finishing
+        } else {
+            JobState::Running(StopButton::Hidden)
+        }
+    }
+
+    /// Returns the job as a line tells it, such as "Copying 120 of 3,000…".
+    pub(crate) fn line(&self) -> ShownText {
+        match self.state() {
+            JobState::Finishing => tr("Finishing…"),
+            JobState::Running(_) | JobState::Stopping => tf!(
+                "{activity} {done} of {total}…",
+                activity = &self.activity,
+                done = thousands(self.done.load(Ordering::Relaxed)),
+                total = thousands(self.total)
+            ),
+        }
+    }
+
+    /// Returns how far the job is, from 0 to 1.
+    pub(crate) fn progress(&self) -> f32 {
+        self.done.load(Ordering::Relaxed) as f32 / self.total.max(1) as f32
     }
 
     /// Stops the job after the file at hand, when a Stop still reaches it.
@@ -698,6 +723,16 @@ impl StopReader {
     }
 }
 
+/// What is shown of a job (`Job::state`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum JobState {
+    Running(StopButton),
+    /// Stop was pressed, and the job has not ended yet.
+    Stopping,
+    /// The files are handled, and no Stop cuts short what is left.
+    Finishing,
+}
+
 /// Whether a Stop button is shown beside the jobs that run.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum StopButton {
@@ -706,11 +741,9 @@ pub(crate) enum StopButton {
     Hidden,
 }
 
-/// What the status bar and Find Duplicates show of the jobs that run (`FileOperations::jobs_line`).
+/// What the status bar shows of the jobs that run (`FileOperations::jobs_line`).
 pub(crate) struct JobsLine {
     pub(crate) text: ShownText,
-    /// How far the job in the text is, from 0 to 1.
-    pub(crate) progress: f32,
     pub(crate) stop: StopButton,
 }
 
@@ -991,6 +1024,11 @@ impl FileOperations {
             .collect()
     }
 
+    /// The jobs that run.
+    pub(crate) fn jobs(&self) -> &[Arc<Job>] {
+        &self.jobs
+    }
+
     /// Returns whether any job runs.
     pub(crate) fn is_any_job_running(&self) -> bool {
         !self.jobs.is_empty()
@@ -1007,10 +1045,13 @@ impl FileOperations {
             true => StopButton::Shown,
             false => StopButton::Hidden,
         };
-        let Some(job) = self.jobs.iter().find(|job| !job.is_past_stop()) else {
+        let Some(job) = self
+            .jobs
+            .iter()
+            .find(|job| job.state() != JobState::Finishing)
+        else {
             return Some(JobsLine {
                 text: tr("Finishing…"),
-                progress: 1.0,
                 stop,
             });
         };
@@ -1027,7 +1068,6 @@ impl FileOperations {
                 total = thousands(job.total),
                 more
             ),
-            progress: done as f32 / job.total.max(1) as f32,
             stop,
         })
     }
@@ -1519,6 +1559,9 @@ impl crate::App {
         let Some(job) = self.start_job(tr("Deleting"), paths.len(), paths.clone()) else {
             return;
         };
+        if let Some(find_duplicates) = &mut self.find_duplicates {
+            find_duplicates.follow_delete(&paths, &job);
+        }
         self.file_operations
             .deleting
             .extend(targets.iter().map(|&i| self.list.files()[i].clone()));
@@ -8257,16 +8300,16 @@ mod tests {
             super::Transfer::Copy,
             (&job, job.offer_stop()),
         );
-        assert!(job.is_past_stop(), "a copy");
+        assert!(!job.takes_stop(), "a copy");
         let job = new(super::JobWrites::TheFiles);
         rename_files(vec![a.clone()], vec![d.join("r.png")], &job).unwrap();
-        assert!(job.is_past_stop(), "a rename");
+        assert!(!job.takes_stop(), "a rename");
         rename_files(vec![d.join("r.png")], vec![a.clone()], &job).unwrap();
         // A rename that ends early puts names back, which no Stop cuts short.
         let job = new(super::JobWrites::TheFiles);
         job.stop.store(true, super::Ordering::Relaxed);
         assert!(rename_files(vec![a.clone()], vec![d.join("r.png")], &job).is_err());
-        assert!(job.is_past_stop() && a.exists(), "a stopped rename");
+        assert!(!job.takes_stop() && a.exists(), "a stopped rename");
         for is_stopped in [false, true] {
             let job = new(super::JobWrites::TheFiles);
             job.stop.store(is_stopped, super::Ordering::Relaxed);
@@ -8279,7 +8322,7 @@ mod tests {
                 (&job, job.offer_stop()),
                 &mut Vec::new(),
             );
-            assert!(job.is_past_stop(), "a delete");
+            assert!(!job.takes_stop(), "a delete");
             assert_eq!(a.exists(), is_stopped);
             std::fs::write(&a, "photo").unwrap();
         }

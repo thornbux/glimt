@@ -1651,6 +1651,21 @@ msgstr "Zoomaus"
 msgid "{activity} {done} of {total}…{more}"
 msgstr "{activity} {done}/{total}…{more}"
 
+#: src/files/file_ops.rs
+#, fuzzy
+msgid "{activity} {done} of {total}…"
+msgstr "{activity} {done}/{total}…"
+
+#: src/ui/file_list.rs
+#, fuzzy
+msgid "Stopping…"
+msgstr "Pysäytetään…"
+
+#: src/features/duplicates.rs
+#, fuzzy
+msgid "Waits for the file operations in the status bar."
+msgstr "Odottaa tilarivillä näkyviä tiedostotoimintoja."
+
 #: src/main.rs
 #, fuzzy
 msgid "{n} added to the collection \"{name}\""

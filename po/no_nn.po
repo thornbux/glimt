@@ -1826,6 +1826,21 @@ msgstr "Zoom"
 msgid "{activity} {done} of {total}…{more}"
 msgstr "{activity} {done} av {total} …{more}"
 
+#: src/files/file_ops.rs
+#, fuzzy
+msgid "{activity} {done} of {total}…"
+msgstr "{activity} {done} av {total} …"
+
+#: src/ui/file_list.rs
+#, fuzzy
+msgid "Stopping…"
+msgstr "Stoppar …"
+
+#: src/features/duplicates.rs
+#, fuzzy
+msgid "Waits for the file operations in the status bar."
+msgstr "Ventar på filoperasjonane i statuslinja."
+
 #: src/main.rs
 #, fuzzy
 msgid "{name} is gone"

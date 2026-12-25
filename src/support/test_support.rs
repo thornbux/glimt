@@ -1653,6 +1653,51 @@ fn run_background_until_woken(
     }
 }
 
+/// Draws a frame with `events`, and returns each text drawn with its place.
+pub(crate) fn texts_drawn(
+    ctx: &eframe::egui::Context,
+    events: Vec<eframe::egui::Event>,
+    draw: impl FnMut(&mut eframe::egui::Ui),
+) -> Vec<(String, eframe::egui::Rect)> {
+    use eframe::egui::{RawInput, Shape};
+    let input = RawInput {
+        events,
+        ..Default::default()
+    };
+    let output = ctx.run_ui(input, draw);
+    let mut texts = Vec::new();
+    let mut shapes: Vec<_> = output.shapes.into_iter().map(|c| c.shape).collect();
+    while let Some(shape) = shapes.pop() {
+        match shape {
+            Shape::Vec(more) => shapes.extend(more),
+            Shape::Text(t) => texts.push((t.galley.text().to_owned(), t.visual_bounding_rect())),
+            _ => {}
+        }
+    }
+    texts
+}
+
+/// Returns the middle of the text among `texts` that starts with `start`.
+pub(crate) fn middle_of(texts: &[(String, eframe::egui::Rect)], start: &str) -> eframe::egui::Pos2 {
+    let found = texts.iter().find(|(t, _)| t.starts_with(start));
+    let Some((_, place)) = found else {
+        panic!("no {start:?} drawn: {texts:?}");
+    };
+    place.center()
+}
+
+/// Returns the events of a click at `at`.
+pub(crate) fn click_at(at: eframe::egui::Pos2) -> Vec<eframe::egui::Event> {
+    use eframe::egui::{Event, PointerButton};
+    let button = |pressed| Event::PointerButton {
+        pos: at,
+        button: PointerButton::Primary,
+        pressed,
+        modifiers: Default::default(),
+    };
+    vec![Event::PointerMoved(at), button(true), button(false)]
+}
+
 /// Answers the raw call `call` on the name `path` as the simulated share over its folder does,
 /// before the disk: with the error of a rule of the share that answers that call on that name.
 /// A look is counted. Returns `Ok(())` when no share is over `path`, or when no rule answers the

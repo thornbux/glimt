@@ -4,7 +4,7 @@
 use crate::files::config::{sort_folders_from, sort_folders_path};
 use crate::files::external::is_video;
 use crate::files::file_io::{Identity, is_another_file};
-use crate::files::file_ops::StopButton;
+use crate::files::file_ops::{Job, JobState, StopButton};
 use crate::model::folder::{REST_AFTER_LISTING, add_sent_sizes};
 use crate::model::listing::{ImagesAwaited, ReadsFirst, SORTS, Types, list_folder};
 use crate::support::format::{
@@ -2632,6 +2632,25 @@ fn status_line(
     ShownText::join(&parts, &ShownText::untranslated(" · "))
 }
 
+/// Draws the Stop of `job` with `button` while one reaches it, and that it stops once pressed.
+pub(crate) fn stop_or_stopping(
+    ui: &mut egui::Ui,
+    job: &Job,
+    button: impl FnOnce(&mut egui::Ui) -> egui::Response,
+) {
+    match job.state() {
+        JobState::Running(StopButton::Shown) => {
+            if button(ui).clicked() {
+                job.ask_to_stop();
+            }
+        }
+        JobState::Stopping => {
+            ui.show_label(tr("Stopping…"));
+        }
+        JobState::Running(StopButton::Hidden) | JobState::Finishing => {}
+    }
+}
+
 /// Returns `text` with the caret that opens a menu after it.
 fn with_caret(text: &ShownText) -> ShownText {
     ShownText::join(
@@ -3221,7 +3240,7 @@ mod tests {
     /// list before, and the window crashed on a place past the end of the list.
     #[test]
     fn unticking_every_shown_type_leaves_the_files_out_once_the_bar_is_drawn() {
-        use eframe::egui;
+        use crate::support::test_support::{click_at, middle_of, texts_drawn};
         let id = std::process::id();
         let dir = std::env::temp_dir().join(format!("glimt-test-types-off-{id}"));
         std::fs::create_dir_all(&dir).unwrap();
@@ -3233,41 +3252,7 @@ mod tests {
         assert!(crate::support::test_support::run_background_until(
             &mut app, &ctx, listed
         ));
-        // Draws a frame with `events`, and returns where each text was drawn.
-        let frame = |app: &mut crate::App, events: Vec<egui::Event>| {
-            let input = egui::RawInput {
-                events,
-                ..Default::default()
-            };
-            let output = ctx.run_ui(input, |ui| app.frame_ui(ui));
-            let mut texts = Vec::new();
-            let mut shapes: Vec<_> = output.shapes.into_iter().map(|c| c.shape).collect();
-            while let Some(shape) = shapes.pop() {
-                match shape {
-                    egui::Shape::Vec(more) => shapes.extend(more),
-                    egui::Shape::Text(t) => {
-                        texts.push((t.galley.text().to_owned(), t.visual_bounding_rect()))
-                    }
-                    _ => {}
-                }
-            }
-            texts
-        };
-        let click = |at: egui::Pos2| {
-            let button = |pressed| egui::Event::PointerButton {
-                pos: at,
-                button: egui::PointerButton::Primary,
-                pressed,
-                modifiers: Default::default(),
-            };
-            vec![egui::Event::PointerMoved(at), button(true), button(false)]
-        };
-        let drawn_at = |texts: &[(String, egui::Rect)], start: &str| {
-            let found = texts.iter().find(|(t, _)| t.starts_with(start));
-            found.map(|(_, r)| r.center()).unwrap_or_else(|| {
-                panic!("no {start:?} drawn");
-            })
-        };
+        let frame = |app: &mut crate::App, events| texts_drawn(&ctx, events, |ui| app.frame_ui(ui));
         app.show_file(&ctx, 3);
         frame(&mut app, Vec::new());
         let texts = frame(&mut app, Vec::new());
@@ -3276,10 +3261,10 @@ mod tests {
             "the image area drew no panes"
         );
         assert_eq!(app.image_in_status_bar().0, 3);
-        let texts = frame(&mut app, click(drawn_at(&texts, "All types")));
+        let texts = frame(&mut app, click_at(middle_of(&texts, "All types")));
         // The menu opens in the frame of the click, and is drawn in the next.
         let texts = [texts, frame(&mut app, Vec::new())].concat();
-        frame(&mut app, click(drawn_at(&texts, "Images")));
+        frame(&mut app, click_at(middle_of(&texts, "Images")));
         frame(&mut app, Vec::new());
         let left = app.list.files().len();
         std::fs::remove_dir_all(dir).unwrap();

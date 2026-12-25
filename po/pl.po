@@ -1651,6 +1651,21 @@ msgstr "Powiększenie"
 msgid "{activity} {done} of {total}…{more}"
 msgstr "{activity} {done} z {total}…{more}"
 
+#: src/files/file_ops.rs
+#, fuzzy
+msgid "{activity} {done} of {total}…"
+msgstr "{activity} {done} z {total}…"
+
+#: src/ui/file_list.rs
+#, fuzzy
+msgid "Stopping…"
+msgstr "Zatrzymywanie…"
+
+#: src/features/duplicates.rs
+#, fuzzy
+msgid "Waits for the file operations in the status bar."
+msgstr "Czeka na operacje na plikach pokazane na pasku stanu."
+
 #: src/main.rs
 #, fuzzy
 msgid "{n} added to the collection \"{name}\""
