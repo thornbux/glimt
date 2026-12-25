@@ -37,10 +37,7 @@ static LOCKS_TOLD: std::sync::Mutex<LocksTold> = std::sync::Mutex::new(LocksTold
 /// How long an act on files picked before a wait waits, once it starts, for each next
 /// fingerprint of the files picked (`PickedFiles`). A file that a share has not answered about by
 /// then counts as changed, and is left alone.
-#[cfg(not(test))]
 const FINGERPRINT_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
-#[cfg(test)]
-const FINGERPRINT_WAIT: std::time::Duration = std::time::Duration::from_millis(200);
 
 /// The modification time that some FUSE and MTP file systems give every file, as they do not
 /// know it. A folder is not told apart by this time (`folder_time`).
@@ -688,9 +685,18 @@ pub(crate) struct PickedFiles {
     fingerprints: crate::support::threads::Receiving<Option<Picked>>,
     /// The files kept beside each picked file, which the act looks at too (`AsSeen`).
     kept_beside: std::collections::HashMap<PathBuf, std::sync::Arc<KeptBeside>>,
+    /// How long the act waits for each next fingerprint: `FINGERPRINT_WAIT`, or less in a test
+    /// of a file that never answers.
+    wait: std::time::Duration,
 }
 
 impl PickedFiles {
+    /// In a test, the act gives up on a file that does not answer after `wait`.
+    #[cfg(test)]
+    pub(crate) fn given_up_after(self, wait: std::time::Duration) -> PickedFiles {
+        PickedFiles { wait, ..self }
+    }
+
     /// Starts taking the fingerprints of the files `paths`, picked now, none of them from the
     /// list.
     pub(crate) fn new(paths: Vec<PathBuf>) -> PickedFiles {
@@ -750,6 +756,7 @@ impl PickedFiles {
             list_is_old,
             fingerprints: crate::support::threads::Receiving::of(rx),
             kept_beside: Default::default(),
+            wait: FINGERPRINT_WAIT,
         }
     }
 
@@ -776,6 +783,7 @@ impl PickedFiles {
             list_is_old,
             fingerprints: crate::support::threads::Receiving::of(rx),
             kept_beside: Default::default(),
+            wait: FINGERPRINT_WAIT,
         }
     }
 
@@ -792,7 +800,7 @@ impl PickedFiles {
         use crate::support::threads::Took;
         let mut taken = std::collections::HashMap::with_capacity(self.paths.len());
         for (k, path) in self.paths.iter().enumerate() {
-            match self.fingerprints.wait_next(FINGERPRINT_WAIT) {
+            match self.fingerprints.wait_next(self.wait) {
                 Took::Answer(Some(fingerprint)) => {
                     let listed = self.listed.get(k).copied().flatten();
                     taken.insert(path.clone(), (fingerprint, listed));
@@ -818,7 +826,7 @@ impl PickedFiles {
         use crate::support::threads::Took;
         let (tx, rx) = std::sync::mpsc::channel();
         for _ in self.paths.iter() {
-            if let Took::Answer(fingerprint) = self.fingerprints.wait_next(FINGERPRINT_WAIT * 25) {
+            if let Took::Answer(fingerprint) = self.fingerprints.wait_next(FINGERPRINT_WAIT) {
                 let _ = tx.send(fingerprint);
             }
         }

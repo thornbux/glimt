@@ -2073,7 +2073,8 @@ mod tests {
         *lock_even_if_poisoned(&CHOOSER_PICKS) = Some(dir.join("sub"));
         let share = crate::support::test_support::SimulatedShare::over(&dir);
         share.stalls_the_pick_of(&a);
-        let picked = PickedFiles::new(vec![a.clone(), b.clone()]);
+        let picked = PickedFiles::new(vec![a.clone(), b.clone()])
+            .given_up_after(std::time::Duration::from_millis(200));
         app.pick(&ctx, Pick::MoveTo(picked));
         let answered =
             run_background_until(&mut app, &ctx, |app| app.dialogs.file_dialog.is_none());
