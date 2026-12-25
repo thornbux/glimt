@@ -165,10 +165,11 @@ impl SaveTicket {
 /// What a listing does with the saved list of its place, as the window decides when it starts.
 #[derive(Clone, Debug)]
 pub(crate) enum SavedListUse {
-    /// Nothing: the setting is off, or the listing is not of one folder or tree read whole (a
-    /// collection, several folders, a subfolder read again).
+    /// Nothing: the setting is off, or the listing is not of one folder or tree (a collection,
+    /// several folders).
     Off,
-    /// The listing saves its list when it ends whole.
+    /// The listing saves its list when it ends whole. One that read some folders of a tree again
+    /// has the window save the list they are now part of (`App::save_list_read_again`).
     Save(SaveTicket),
     /// The listing first sends the saved list to the window, which shows it until the listing's
     /// own comes, and then saves its list when it ends whole. This is for a folder just opened,
@@ -370,6 +371,19 @@ pub(crate) fn save(key: &ListKey, plain: &[u8], ticket: SaveTicket) {
     }
     let file = packed(plain);
     crate::files::file_io::write_later(move || save_at(&path, &file, &ticket));
+}
+
+/// Saves `rows`, the list of `key`, as `save` does, but packs them in the thread that writes
+/// Glimt's own files too, for a list that the window has and no listing thread.
+pub(crate) fn save_later(key: ListKey, rows: Rows, ticket: SaveTicket) {
+    crate::files::file_io::write_later(move || {
+        if !ticket.is_current() {
+            return;
+        }
+        if let (Some(path), Some(plain)) = (key.file(), unpacked(&key, &rows)) {
+            save_at(&path, &packed(&plain), &ticket);
+        }
+    });
 }
 
 /// Writes the saved list `file` at `path`, in the thread that writes Glimt's own files, unless

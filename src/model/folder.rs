@@ -890,21 +890,6 @@ impl ListingReads {
             }
         }
     }
-
-    /// Returns whether it reads all of the tree at `dir`, or folders in more than one of its
-    /// subfolders. The folder's size is then summed anew. A change within one subfolder leaves
-    /// the size as it is.
-    fn is_in_several_subfolders(&self, dir: &Path) -> bool {
-        let ListingReads::Folders(folders) = self else {
-            return true;
-        };
-        let subfolder = |folder: &PathBuf| {
-            let in_tree = folder.strip_prefix(dir).ok()?;
-            Some(in_tree.components().next()?.as_os_str().to_owned())
-        };
-        let subfolders: HashSet<Option<OsString>> = folders.iter().map(subfolder).collect();
-        subfolders.len() > 1
-    }
 }
 
 /// The number of a listing, which grows with each that starts.
@@ -972,6 +957,12 @@ pub(crate) struct FoldersReadAgain {
     /// Every name they hold now, with the identities it was found with, which the names that
     /// stayed take.
     names: Vec<ListedName>,
+    /// What each of the names is sorted by now, by its place among them, in an order that looks at
+    /// the files, and `None` for one that keeps what it was sorted by (`PartsSent::keys_again`).
+    keys: Vec<Option<SortKey>>,
+    /// What the list is saved as for the next time the tree opens (`saved_list`), or `None` when it
+    /// is not saved: the setting is off, or a folder could not be read.
+    saved_as: Option<(ListKey, SaveTicket)>,
 }
 
 /// What a listing of a tree makes its parts from, as the window gives it to the listing thread
@@ -1394,10 +1385,11 @@ impl Listing {
     /// of the folders and the identity it was found with. The list takes the parts in, which
     /// replace the folders' names with what they hold now, and keeps the rest of the tree as it
     /// is. The folders watched are those watched before, with the ones read again replaced by
-    /// what was read. The folder's size is summed anew when the window waits for it.
+    /// what was read. As a whole listing does, it looks at what the names are sorted by, and sums
+    /// the folder's size anew. `before` is the list in an EXIF date order.
     fn send_folders_read_again(
         mut self,
-        (folders, mut files): (Vec<PathBuf>, Vec<ListedName>),
+        (folders, mut files, before): (Vec<PathBuf>, Vec<ListedName>, Option<Vec<ListedName>>),
         (read, left_out): (FoldersRead, Vec<Unread>),
         passed_over: &[PassedOver],
         mut sent: PartsSent,
@@ -1435,6 +1427,10 @@ impl Listing {
             self.ctx.request_repaint();
         }
         forget_passing_identities(&self.dir, &mut files);
+        let keys = sent.keys_again(&files, &before.unwrap_or_default());
+        let saved_as = (self.saved_list_key())
+            .zip(self.saved.ticket())
+            .filter(|_| left_out.is_empty());
         let tree_names = TreeNames {
             only_whole: holds_folder_reached_by_link(&self.dir, &watched, self.types),
             ..names
@@ -1444,6 +1440,8 @@ impl Listing {
             files: Ok(ListedRows::InParts(FoldersReadAgain {
                 folders,
                 names: files,
+                keys,
+                saved_as,
             })),
             left_out,
             read: watched,
@@ -1452,9 +1450,7 @@ impl Listing {
         };
         if self.tx.send(listed).is_ok() {
             self.ctx.request_repaint();
-            if self.reads.is_in_several_subfolders(&self.dir) {
-                self.send_sizes();
-            }
+            self.send_sizes();
         }
     }
 
@@ -1487,7 +1483,7 @@ impl Listing {
     /// list in EXIF date order, which is kept if no name is new.
     fn folder(
         mut self,
-        before: Option<Vec<OsString>>,
+        before: Option<Vec<ListedName>>,
         part_tx: mpsc::SyncSender<TreePart>,
         subdirs_tx: mpsc::Sender<Vec<PathBuf>>,
     ) {
@@ -1545,7 +1541,7 @@ impl Listing {
             Err(unread) => return self.send_unread(unread),
         };
         if self.reads != ListingReads::Whole {
-            let (files, read) = ((starts, files), (read, left_out));
+            let (files, read) = ((starts, files, before), (read, left_out));
             return self.send_folders_read_again(files, read, &passed_over, sent, &part_tx);
         }
         let has_second_name = (passed_over.iter()).any(|p| matches!(p, PassedOver::SecondName));
@@ -1559,6 +1555,7 @@ impl Listing {
         }
         // In an order that looks at the files, each image that a part looked at is not looked
         // at again, so each is looked at once in the walk.
+        let before = before.map(|names| names.into_iter().map(|(name, _)| name).collect());
         let rows = match before.and_then(|before| listing::kept_order(before, &files)) {
             Some(mut kept) => {
                 forget_passing_identities(&self.dir, &mut kept);
@@ -1705,18 +1702,57 @@ impl PartsSent {
     /// looked at now, each look after the wait for the reads that go first (`ReadsFirst`). So
     /// each image is looked at once in the walk.
     fn sorted(&mut self, files: Vec<ListedName>, mut known: Vec<Option<SortKey>>) -> Rows {
-        let (dir, by, ascending, case) = self.order.clone();
-        let anew = std::mem::take(&mut self.keys_sorted_anew);
-        let sorted_anew = |name: &OsString| {
-            let hash = listing::name_hash(name.as_encoded_bytes());
-            let at = anew.binary_search_by_key(&hash, |k| k.0).ok()?;
-            Some(anew[at].1.clone())
-        };
-        Rows::sorted(files, (by, ascending, case), |i, name| {
-            (known.get_mut(i).and_then(Option::take))
-                .or_else(|| sorted_anew(name))
-                .unwrap_or_else(|| self.reads_first.sort_key(&dir.join(name), by))
-        })
+        let (_, by, ascending, case) = self.order;
+        let rows = Rows::sorted(files, (by, ascending, case), |i, name| {
+            let known = known.get_mut(i).and_then(Option::take);
+            known.unwrap_or_else(|| self.key_now(name))
+        });
+        self.keys_sorted_anew = Vec::new();
+        rows
+    }
+
+    /// Returns what the image `name` is sorted by: as it was when the list's names were put in the
+    /// listing's order, or else looked at now.
+    fn key_now(&mut self, name: &OsString) -> SortKey {
+        let hash = listing::name_hash(name.as_encoded_bytes());
+        match (self.keys_sorted_anew).binary_search_by_key(&hash, |k| k.0) {
+            Ok(at) => self.keys_sorted_anew[at].1.clone(),
+            Err(_) => (self.reads_first).sort_key(&self.order.0.join(name), self.order.1),
+        }
+    }
+
+    /// Returns what each of `files`, every image of the folders of a tree read again, is sorted by
+    /// now, in an order that looks at the files. Each is looked at once, as in a listing of the
+    /// whole tree, because a file saved over under its name has a new time and size, and may have
+    /// kept its inode. Before, the images that stayed kept their keys, and a photo that another
+    /// program wrote anew kept its old place in the list until F5.
+    ///
+    /// In an EXIF date order, where a look reads a part of the file, an image that stayed is not
+    /// looked at, and has `None` here, unless another file has its name now by the identities of
+    /// `before`, the list as the listing began.
+    fn keys_again(&mut self, files: &[ListedName], before: &[ListedName]) -> Vec<Option<SortKey>> {
+        let by = self.order.1;
+        let mut keys = self.take_keys();
+        if !by.looks_at_files() {
+            return keys;
+        }
+        keys.resize(files.len(), None);
+        let is_exif = matches!(
+            by,
+            listing::Sort::ExifOriginal | listing::Sort::ExifDigitized
+        );
+        let before: HashMap<&OsString, crate::files::file_io::Identity> = before
+            .iter()
+            .map(|(name, identity)| (name, *identity))
+            .collect();
+        for ((name, identity), key) in files.iter().zip(&mut keys) {
+            let stayed = (before.get(name))
+                .is_some_and(|was| !crate::files::file_io::is_another_file(*was, *identity));
+            if key.is_none() && !(is_exif && stayed) {
+                *key = Some(self.key_now(name));
+            }
+        }
+        keys
     }
 }
 
@@ -2248,7 +2284,6 @@ impl crate::App {
         let c = &self.config;
         let (by, ascending, case) = (c.sort, c.sort_ascending, c.sort_case_sensitive);
         let recursive = self.folder.recursive;
-        let sums_the_size = reads.is_in_several_subfolders(&self.folder.dir);
         let known = self.folder.known_for(&reads, &self.tree_listed_as());
         self.folder.tree_read_before =
             (self.folder.listed_as.as_ref()).map_or(ListRead::PartsLeftOut, |(_, read)| *read);
@@ -2270,7 +2305,7 @@ impl crate::App {
         self.folder.listing_stop.store(true, Ordering::Relaxed);
         self.folder.listing_stop = Arc::default();
         let stop = self.folder.listing_stop.clone();
-        let saved_list_use = self.saved_list_use(&reads);
+        let saved_list_use = self.saved_list_use();
         let (saved_tx, saved_rx) = mpsc::channel();
         self.folder.saved_rx = Receiving::of(saved_rx);
         // A folder read again in EXIF date order (mostly after Glimt's own sidecar writes) keeps
@@ -2293,7 +2328,7 @@ impl crate::App {
         let before = (exif && !self.folder.lists_tree_in_parts && collection.is_none())
             .then_some(())
             .filter(|_| folders.is_empty() && self.folder.listed_as() == Some(&same))
-            .map(|_| self.list.files().to_vec());
+            .map(|_| self.list.listed_names());
         let (subdirs_tx, subdirs_rx) = mpsc::channel();
         self.folder.subdirs_rx = Receiving::of(subdirs_rx);
         // The channel has room for one part. A window that is not drawn (minimized, or on
@@ -2353,9 +2388,7 @@ impl crate::App {
         );
         self.folder.listing_rx = Receiving::of(rx);
         self.folder.listing_version = self.list.version();
-        if sums_the_size {
-            self.status_bar.sum_folder(size_rx);
-        }
+        self.status_bar.sum_folder(size_rx);
         self.folder.listing_starts();
     }
 
@@ -2453,14 +2486,13 @@ impl crate::App {
         SaveTicket::now(&self.folder.saves_stopped, &self.folder.listing_stop)
     }
 
-    /// Returns what the listing that starts, of `reads`, does with the saved list of its place.
-    /// A saved list is kept of one folder or tree read whole (no collection, no several folders
-    /// and not some folders read again), with the setting on, and shown when the folder was just
-    /// opened and the list is empty (no file of it given to show).
-    fn saved_list_use(&self, reads: &ListingReads) -> SavedListUse {
+    /// Returns what the listing that starts does with the saved list of its place.
+    /// A saved list is kept of one folder or tree (no collection and no several folders), with the
+    /// setting on, and shown when the folder was just opened and the list is empty (no file of it
+    /// given to show).
+    fn saved_list_use(&self) -> SavedListUse {
         let f = &self.folder;
-        let whole_place =
-            f.collection.is_none() && f.folders.is_empty() && *reads == ListingReads::Whole;
+        let whole_place = f.collection.is_none() && f.folders.is_empty();
         let just_opened = self.folder.lists_tree_in_parts && self.list.files().is_empty();
         match (self.config.remember_file_lists && whole_place, just_opened) {
             (false, _) => SavedListUse::Off,
@@ -2754,9 +2786,7 @@ impl crate::App {
             }
             // Folders read again end as a whole listing does (`rows_with_folders_read_again`).
             // They leave the open folder's own folders, and the rest of the tree, as they were
-            // read, so the tree is read whole only when it was before. Before, a tree with a
-            // folder left out was then noted as read whole, and the next change of order saved
-            // it without that folder's images.
+            // read, so the tree is read whole only when it was before.
             Ok(ListedRows::InParts(again)) => {
                 let rows = self.rows_with_folders_read_again(again, &left_out);
                 (
@@ -2785,6 +2815,20 @@ impl crate::App {
             self.watch_folders_read(ctx, read, false);
         }
         self.end_listing(ctx, (rows, tree_read), left_out, (read_in, listed_from));
+    }
+
+    /// Saves `rows`, the whole list of a tree after some of its folders were read again, as
+    /// `saved_as` says. A listing of the whole tree saves its list itself, and only the window has
+    /// the whole list here. Before, the list saved stayed the one of the last whole listing, and
+    /// the tree opened with it the next time.
+    /// shortcut: the rows are copied in the UI thread, which takes about 10 ms for 500,000 names,
+    /// with the setting on; share them with the thread (an Arc in List) if folders grow far past
+    /// that.
+    fn save_list_read_again(&self, rows: &Rows, saved_as: Option<(ListKey, SaveTicket)>) {
+        let is_whole = self.folder.tree_read_before == ListRead::Whole;
+        if let Some((key, ticket)) = saved_as.filter(|_| is_whole) {
+            saved_list::save_later(key, rows.clone(), ticket);
+        }
     }
 
     /// Takes the whole list's `rows`, or has the folder read again without them, and notes how
@@ -2865,7 +2909,9 @@ impl crate::App {
     /// those folders that the listing did not find leaves, unless it lies in a part `left_out`:
     /// the parts leave the images of a folder that a link of its name took the place of. The
     /// other names stay as they are. This is the whole list of the tree as it is now, each row
-    /// with what it is sorted by (`Rows::in_step`), which gives `None` only for names out of step.
+    /// with what it is sorted by (`Rows::in_step`, which gives `None` only for names out of step),
+    /// and a file written since goes to its new place (`Rows::with_new_keys`). It is saved too
+    /// (`save_list_read_again`).
     /// Folders read again then end as a whole listing does, so that what the last step of a whole
     /// listing does is done for them too: a name that another file has taken keeps nothing of the
     /// file it held, the sizes and dates are read again, the preload is refilled and the list is
@@ -2877,8 +2923,11 @@ impl crate::App {
         again: FoldersReadAgain,
         left_out: &[Unread],
     ) -> Option<Rows> {
-        let found: HashMap<OsString, crate::files::file_io::Identity> =
-            again.names.into_iter().collect();
+        let keys = (again.keys.into_iter()).chain(std::iter::repeat_with(|| None));
+        let mut found: HashMap<OsString, (crate::files::file_io::Identity, Option<SortKey>)> =
+            (again.names.into_iter().zip(keys))
+                .map(|((name, identity), key)| (name, (identity, key)))
+                .collect();
         let left_out: HashSet<&Path> = (left_out.iter())
             .filter_map(|(path, _)| path.strip_prefix(&self.folder.dir).ok())
             .collect();
@@ -2895,14 +2944,25 @@ impl crate::App {
             is_read
         };
         let mut rows = self.list.rows().listed_names();
-        rows.retain_mut(|(name, identity)| match found.get(name) {
-            Some(&now) => {
-                *identity = now;
-                true
-            }
-            None => !is_read_again(name),
+        let (mut kept, mut new_keys) = (0, Vec::new());
+        rows.retain_mut(|(name, identity)| {
+            let stays = match found.get_mut(name) {
+                Some((now, key)) => {
+                    *identity = *now;
+                    new_keys.extend(key.take().map(|key| (kept, key)));
+                    true
+                }
+                None => !is_read_again(name),
+            };
+            kept += usize::from(stays);
+            stays
         });
-        self.list.rows().in_step(rows)
+        let c = &self.config;
+        let order = (c.sort, c.sort_ascending, c.sort_case_sensitive);
+        let rows = self.list.rows().in_step(rows)?;
+        let rows = rows.with_new_keys(new_keys, order);
+        self.save_list_read_again(&rows, again.saved_as);
+        Some(rows)
     }
 
     /// Tells that the folder could not be read, `unread`, and keeps the list shown. No folder
@@ -4389,6 +4449,8 @@ mod tests {
             files: Ok(super::ListedRows::InParts(super::FoldersReadAgain {
                 folders: ["sub".into()].into(),
                 names: Vec::new(),
+                keys: Vec::new(),
+                saved_as: None,
             })),
             left_out: vec![unread],
             read: vec![(dir.clone(), None)],
@@ -4949,17 +5011,125 @@ mod tests {
         std::fs::remove_dir_all(dir).unwrap();
     }
 
-    /// The folder's size is summed anew when two subfolders changed, as when the whole tree was
-    /// read for them, and a change in one leaves it. Without it the status bar kept the old size.
+    /// The folder's size is summed anew when some of its subfolders are read again, whether the
+    /// watcher told them or an operation asked, as when the whole tree is read. An Undo of a
+    /// delete in one subfolder left the size without the photo it put back.
     #[test]
-    fn changes_in_two_subfolders_sum_the_folder_anew() {
-        let (dir, mut app, ctx) = tree_shown("two-sizes", &["s1/a.png", "s2/b.png"], &[]);
+    fn subfolders_read_again_sum_the_folder_anew() {
+        let (dir, mut app, ctx) = tree_shown("sizes", &["s1/a.png", "s2/b.png"], &[]);
         let total = |a: &crate::App| a.status_bar.folder_total();
         assert!(run_background_until(&mut app, &ctx, |a| total(a).is_some()));
-        let before = total(&app).unwrap();
-        let more = std::fs::copy(dir.join("s1/a.png"), dir.join("s1/c.png")).unwrap();
+        let mut want = total(&app).unwrap();
+        let mut add = |name: &str| {
+            want += std::fs::copy(dir.join("s1/a.png"), dir.join(name)).unwrap();
+            want
+        };
+        let sum = add("s1/c.png");
         read_changes(&mut app, &ctx, vec![dir.join("s1"), dir.join("s2")]);
-        assert!(run_background_until(&mut app, &ctx, |a| total(a) == Some(before + more)));
+        assert!(run_background_until(&mut app, &ctx, |a| total(a) == Some(sum)));
+        let sum = add("s1/d.png");
+        read_changes(&mut app, &ctx, vec![dir.join("s1")]);
+        assert!(run_background_until(&mut app, &ctx, |a| total(a) == Some(sum)));
+        let sum = add("s2/e.png");
+        let asked = super::ListingReads::Folders([dir.join("s2")].into());
+        assert!(app.folder.read_again(asked).is_some());
+        assert!(run_background_until(&mut app, &ctx, |a| total(a) == Some(sum)));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// The list saved for the next time the tree opens follows when some of its folders are read
+    /// again, as when the whole tree is read.
+    #[test]
+    fn subfolders_read_again_are_in_the_saved_list() {
+        let _lists = crate::support::test_support::saved_lists_held();
+        let (dir, mut app, ctx) = tree_shown("saved", &["s1/a.png", "s2/b.png"], &[]);
+        app.set_remember_file_lists(true);
+        std::fs::copy(dir.join("s1/a.png"), dir.join("s1/c.png")).unwrap();
+        assert!(!read_changes(&mut app, &ctx, vec![dir.join("s1")]));
+        let c = &app.config;
+        let order = (c.sort, c.sort_ascending, c.sort_case_sensitive);
+        let key = crate::model::saved_list::ListKey::of(&dir, true, app.shown_types(), order);
+        // The list is saved after it is shown, so the test waits for the file.
+        assert!((0..250).any(|_| {
+            crate::files::file_io::wait_for_queued_writes();
+            let rows = crate::model::saved_list::read(&key);
+            rows.is_some_and(|r| r.files() == ["s1/a.png", "s1/c.png", "s2/b.png"]) || {
+                std::thread::sleep(std::time::Duration::from_millis(20));
+                false
+            }
+        }));
+        app.set_remember_file_lists(false);
+        crate::files::file_io::wait_for_queued_writes();
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// A folder read again looks at each image once for what it is sorted by, new or not, but in
+    /// an EXIF date order only at the new ones and at a name that another file has taken, as each
+    /// look there reads a part of the file.
+    #[test]
+    fn a_folder_read_again_looks_at_each_image_once() {
+        use crate::model::listing::{FILES_LOOKED_AT, FolderReadWhole, Sort, Types};
+        let files = ["s/a.png", "s/b.png", "s/c.png"];
+        let (dir, app, _ctx) = tree_shown("looks", &files, &[]);
+        let before = app.list.listed_names();
+        let (new, taken) = (dir.join("s/d.png"), dir.join("s/new.png"));
+        std::fs::copy(dir.join("s/a.png"), &new).unwrap();
+        std::fs::copy(dir.join("s/a.png"), &taken).unwrap();
+        std::fs::rename(&taken, dir.join("s/b.png")).unwrap();
+        let mut now = tree_on_disk(&app).0;
+        now.sort();
+        for (by, looks) in [
+            (Sort::Name, 0),
+            (Sort::Modified, 4),
+            (Sort::Created, 4),
+            (Sort::Size, 4),
+            (Sort::ExifOriginal, 2),
+            (Sort::ExifDigitized, 2),
+        ] {
+            let mut parts = app.parts_from((by, true, true), Default::default());
+            // The list is in this order already.
+            parts.to_sort_anew.clear();
+            let mut sent = parts.parts_sent();
+            let read = FolderReadWhole {
+                so_far: &now,
+                first: 0,
+                folder: std::path::Path::new("s"),
+                dirs: &[],
+                types: Types::of(&new),
+            };
+            sent.listed_before.note_folder(&read, &mut sent.read_whole);
+            FILES_LOOKED_AT.set(0);
+            assert_eq!(sent.next_part(&now).unwrap().rows.files(), ["s/d.png"]);
+            let keys = sent.keys_again(&now, &before);
+            assert_eq!(FILES_LOOKED_AT.get(), looks, "{by:?}");
+            assert_eq!(keys.iter().flatten().count(), looks, "{by:?}");
+        }
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// In an EXIF date order a photo that another file has taken the name of goes to its new place
+    /// when its subfolder is read again.
+    #[test]
+    fn a_photo_replaced_in_a_subfolder_moves_in_an_exif_order() {
+        let files = ["s1/a.jpg", "s1/b.jpg", "s2/c.jpg"];
+        let (dir, mut app, ctx) = tree_shown("exif-replaced", &files, &[]);
+        app.config.sort = crate::model::listing::Sort::ExifOriginal;
+        app.sort_changed(&ctx);
+        assert!(run_background_until(&mut app, &ctx, |a| !a
+            .folder
+            .is_listing()));
+        assert_eq!(app.list.files(), files);
+        let exif = crate::support::test_support::exif_with_every_row();
+        let mut jpeg = vec![0xff, 0xd8, 0xff, 0xe1];
+        jpeg.extend(u16::try_from(exif.len() + 2).unwrap().to_be_bytes());
+        jpeg.extend(&exif);
+        // The rest of a JPEG, after its start.
+        jpeg.extend(&std::fs::read(dir.join("s1/a.jpg")).unwrap()[2..]);
+        std::fs::write(dir.join("new"), &jpeg).unwrap();
+        std::fs::rename(dir.join("new"), dir.join("s1/b.jpg")).unwrap();
+        // A photo with a date comes before those without one.
+        assert!(!read_changes(&mut app, &ctx, vec![dir.join("s1")]));
+        assert_eq!(app.list.files(), ["s1/b.jpg", "s1/a.jpg", "s2/c.jpg"]);
         std::fs::remove_dir_all(dir).unwrap();
     }
 
@@ -5063,11 +5233,14 @@ mod tests {
     /// Whatever changes in the folders of a tree, once the folders that changed are told the list
     /// holds what a walk of the whole tree finds, each image once: images and folders made, moved
     /// between subfolders and removed, and links to other folders, hidden ones too. A change is
-    /// told as the watcher tells it, by the folders whose time changed or that are gone.
+    /// told as the watcher tells it, by the folders whose time changed or that are gone. In an
+    /// order that looks at the files, a photo written anew goes to its new place too, and every
+    /// image carries what it is sorted by now.
     #[test]
     fn the_changed_folders_read_again_give_the_list_of_the_whole_tree() {
+        use crate::model::listing::Sort;
         use crate::support::test_support::Seeded;
-        for seed in 1..=12 {
+        for seed in 1..=20 {
             let files = [
                 "a.png",
                 "s0/b.png",
@@ -5076,6 +5249,15 @@ mod tests {
                 "s3/e.png",
             ];
             let (dir, mut app, ctx) = tree_shown(&format!("changes-{seed}"), &files, &[]);
+            let orders = [Sort::Name, Sort::Modified, Sort::Size, Sort::Created];
+            let sort = orders[usize::try_from(seed).unwrap() % orders.len()];
+            let order = (sort, seed % 3 == 0, true);
+            (app.config.sort, app.config.sort_ascending) = (order.0, order.1);
+            app.config.sort_case_sensitive = order.2;
+            app.sort_changed(&ctx);
+            assert!(run_background_until(&mut app, &ctx, |a| !a
+                .folder
+                .is_listing()));
             let mut random = Seeded::new(seed);
             let mut whole = 0;
             for step in 0..25 {
@@ -5089,6 +5271,7 @@ mod tests {
                 whole += usize::from(read_changes(&mut app, &ctx, changed.clone()));
                 let at = format!("seed {seed}, step {step}, changed {changed:?}");
                 assert_list_holds_the_tree(&app, &at);
+                assert_keys_of_now(&app, order, &at);
                 let read: HashSet<PathBuf> = walk_of(&app)
                     .flatten()
                     .map(|(rel, ..)| dir.join(rel))
@@ -5099,6 +5282,25 @@ mod tests {
             }
             assert!(whole < 25, "seed {seed} only read the whole tree");
             std::fs::remove_dir_all(dir).unwrap();
+        }
+    }
+
+    /// Asserts that the list is in `order`, with what each image is sorted by as its file is now.
+    fn assert_keys_of_now(
+        app: &crate::App,
+        order: (crate::model::listing::Sort, bool, bool),
+        at: &str,
+    ) {
+        let (dir, rows) = (app.folder.dir(), app.list.rows());
+        assert_eq!(rows.order(), Some(order), "{at}");
+        let names: Vec<&OsString> = rows.files().iter().collect();
+        assert_in_order(dir, &names, order, at);
+        for (i, name) in names.iter().enumerate() {
+            let now = order
+                .0
+                .looks_at_files()
+                .then(|| sort_key_of(dir, name, order.0));
+            assert_eq!(rows.key(i), now.as_ref(), "{name:?}: {at}");
         }
     }
 
@@ -5126,7 +5328,13 @@ mod tests {
         // The four subfolders stay, so that the open folder itself does not change.
         let is_kept = |f: &PathBuf| f.parent() == Some(dir);
         let above = |f: &PathBuf| f.parent().unwrap().to_path_buf();
-        match random.below(7) {
+        // The files and links of the folder, by name.
+        let mut names: Vec<PathBuf> = (std::fs::read_dir(&folder).unwrap().flatten())
+            .filter(|e| !e.file_type().unwrap().is_dir())
+            .map(|e| e.path())
+            .collect();
+        names.sort();
+        match random.below(9) {
             0 | 1 => {
                 let image = folder.join(new("i") + ".png");
                 image::RgbImage::new(2, 2).save(image).unwrap();
@@ -5150,13 +5358,25 @@ mod tests {
                 std::os::unix::fs::symlink(&other, folder.join(new("l"))).unwrap();
                 vec![folder]
             }
+            // An image of the folder is saved over, by another file that takes its name or in
+            // place, where the folder is told for another change in it.
+            how @ (6 | 7) => {
+                let Some(image) = names.iter().rfind(|n| n.is_file()) else {
+                    return Vec::new();
+                };
+                let size = u32::try_from(3 + at.0 * 3 + at.1).unwrap();
+                let written = match how {
+                    6 => folder.join("new.tmp"),
+                    _ => image.clone(),
+                };
+                image::RgbImage::new(size, size)
+                    .save_with_format(&written, image::ImageFormat::Png)
+                    .unwrap();
+                std::fs::rename(&written, image).unwrap();
+                vec![folder]
+            }
             // The first file or link of the folder goes.
             _ => {
-                let mut names: Vec<PathBuf> = (std::fs::read_dir(&folder).unwrap().flatten())
-                    .filter(|e| !e.file_type().unwrap().is_dir())
-                    .map(|e| e.path())
-                    .collect();
-                names.sort();
                 let Some(first) = names.first() else {
                     return Vec::new();
                 };

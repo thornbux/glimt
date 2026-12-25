@@ -471,7 +471,39 @@ impl Rows {
             .collect();
         gone.sort_unstable();
         gone.dedup();
-        let mut moved = gone.clone();
+        let sorted = self.with_rows_put_in_place(&gone, order);
+        self.order = RowOrder::Unsorted;
+        Some(sorted)
+    }
+
+    /// Gives the rows at the places of `keys`, which are sorted, what their files are sorted by
+    /// now, looked up by a listing in `order`, and puts those whose key changed in their places.
+    /// Rows in another order stay as they are, as the keys are none of theirs.
+    pub fn with_new_keys(mut self, keys: Vec<(usize, SortKey)>, order: (Sort, bool, bool)) -> Rows {
+        let own = match &mut self.order {
+            RowOrder::ByKey(own_order, own) if *own_order == order => own,
+            _ => return self,
+        };
+        let mut changed = Vec::new();
+        for (i, key) in keys {
+            if let Some(own) = own.get_mut(i).filter(|own| **own != key) {
+                *own = key;
+                changed.push(i);
+            }
+        }
+        match changed.is_empty() {
+            true => self,
+            false => self.with_rows_put_in_place(&changed, order),
+        }
+    }
+
+    /// Returns these rows in their `order` when only the rows at the sorted places `gone`, whose
+    /// names or keys changed, may be out of place. Each is put back by a binary search among the
+    /// others, and the rows are copied once, with no look at a file.
+    fn with_rows_put_in_place(&self, gone: &[usize], order: (Sort, bool, bool)) -> Rows {
+        let none = SortKey::Name;
+        let row = |i: usize| (self.key(i).unwrap_or(&none), &self.files[i]);
+        let mut moved = gone.to_vec();
         moved.sort_by(|&a, &b| in_order(row(a), row(b), order));
         let mut new = Rows::empty_in(&self.order, moved.len());
         for i in moved {
@@ -480,14 +512,12 @@ impl Rows {
                 self.key(i).cloned(),
             );
         }
-        let at = self.places_among_staying(&gone, &new, order);
+        let at = self.places_among_staying(gone, &new, order);
         let old = (0..self.len()).map(|i| {
             let row = (self.files[i].clone(), self.identities[i]);
             (row, self.key(i).cloned())
         });
-        let sorted = Rows::interleaved(&self.order, (old, self.len()), &gone, new, &at);
-        self.order = RowOrder::Unsorted;
-        Some(sorted)
+        Rows::interleaved(&self.order, (old, self.len()), gone, new, &at)
     }
 
     /// Forgets the identities of the files named `names`, in one pass over the rows. Returns the
