@@ -510,6 +510,12 @@ impl FolderSize {
         self.is_sum_owed |= self.total != Some(NOT_COUNTED_ON_A_SHARE);
     }
 
+    /// Returns whether another sum is owed.
+    #[cfg(test)]
+    pub(crate) fn owes_a_sum(&self) -> bool {
+        self.is_sum_owed
+    }
+
     /// Returns whether a sum is under way, or done and not taken yet.
     pub(crate) fn is_summed(&self) -> bool {
         self.sums.is_some()

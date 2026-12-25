@@ -2277,6 +2277,10 @@ impl crate::App {
             true => self.status_bar.folder_size().owe_a_sum(),
             false => self.status_bar.sum_folder(size_rx),
         }
+        // The work may end before a frame sees it beside this sum, so the debt is noted here.
+        if self.a_job_works_in_the_places_shown() {
+            self.status_bar.folder_size().owe_a_sum();
+        }
         let known = self.folder.known_for(&reads, &self.tree_listed_as());
         self.folder.tree_read_before =
             (self.folder.listed_as.as_ref()).map_or(ListRead::PartsLeftOut, |(_, read)| *read);
@@ -5245,6 +5249,8 @@ mod tests {
         // A whole read beside a delete, whose sum counts a file that then goes.
         let job = app.start_job_of("Deleting", 1, JobWrites::TheFiles, vec![a.clone()]);
         app.start_listing(&ctx);
+        // Owed at once, as the delete may end before the next frame.
+        assert!(app.status_bar.folder_size().owes_a_sum());
         ends(&mut app, 2 * one);
         let (sums, rx) = std::sync::mpsc::channel();
         app.status_bar.sum_folder(rx);
