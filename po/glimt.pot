@@ -3595,3 +3595,11 @@ msgstr ""
 #: src/features/duplicates.rs
 msgid "No duplicates left."
 msgstr ""
+
+#: src/features/duplicates.rs
+msgid "Delete {n} permanently…"
+msgstr ""
+
+#: src/features/duplicates.rs
+msgid "Delete Permanently Anyway"
+msgstr ""

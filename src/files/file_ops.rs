@@ -497,6 +497,16 @@ pub(crate) enum Removal {
     ForGood,
 }
 
+/// When a delete asks before it starts.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum AsksFirst {
+    /// As Preferences says for its removal ("Confirm permanent file delete", "Confirm move file to
+    /// Trash").
+    AsSet,
+    /// Whatever Preferences says, as for a delete for good of many files at once.
+    Always,
+}
+
 impl Removal {
     /// Returns the removal that the `delete_to_trash` setting asks for, `delete_to_trash`
     /// being its value.
@@ -1151,26 +1161,28 @@ impl crate::App {
     /// To the trash at once, permanently after confirmation.
     pub(crate) fn request_delete(&mut self, ctx: &egui::Context, removal: Removal) {
         if let Some(targets) = self.targets() {
-            self.request_delete_as_seen(ctx, removal, targets, None);
+            self.request_delete_as_seen(ctx, (removal, AsksFirst::AsSet), targets, None);
         }
     }
 
     /// `request_delete` of `targets`, of files whose fingerprints `seen` a search took when it
     /// found them (Find Duplicates), when it is given. The delete then leaves out a file that is
-    /// no longer as the search saw it, not only one changed while the question was open.
+    /// no longer as the search saw it, not only one changed while the question was open. `asks`
+    /// says when the question comes.
     pub(crate) fn request_delete_as_seen(
         &mut self,
         ctx: &egui::Context,
-        removal: Removal,
+        (removal, asks): (Removal, AsksFirst),
         targets: Targets,
         seen: Option<&crate::files::file_io::AsSeen>,
     ) {
         if self.list.files().is_empty() {
             return;
         }
-        if match removal {
-            Removal::Trash => self.config.confirm_trash,
-            Removal::ForGood => self.config.confirm_delete,
+        if match (asks, removal) {
+            (AsksFirst::Always, _) => true,
+            (AsksFirst::AsSet, Removal::Trash) => self.config.confirm_trash,
+            (AsksFirst::AsSet, Removal::ForGood) => self.config.confirm_delete,
         } {
             let asked = self.ask_about_files(&targets, seen);
             self.dialogs.confirm_delete(asked, removal);

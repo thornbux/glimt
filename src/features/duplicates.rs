@@ -3,7 +3,7 @@
 
 use crate::files::delete_plan::{DeleteEnded, NotDeleted, RanTo, came_back};
 use crate::files::file_io::{AsSeen, FileFingerprint, fingerprint, fingerprint_of_file_read};
-use crate::files::file_ops::{Removal, StopButton};
+use crate::files::file_ops::{AsksFirst, Removal, StopButton};
 use crate::support::format::{
     ShownText, count, escaped_file_name, escaped_name, human_size, thousands,
 };
@@ -29,6 +29,9 @@ pub const ALL: [(By, &str); 7] = [
     (By::Similar(90), "Similarity (90%)"),
     (By::Similar(85), "Similarity (low, 85%)"),
 ];
+
+/// The size that the window of Find Duplicates opens in, inside its frame.
+const WINDOW_SIZE: [f32; 2] = [620.0, 480.0];
 
 /// Side of the small picture two pictures are compared by.
 const SIGNATURE_SIDE: u32 = 16;
@@ -165,9 +168,9 @@ pub(crate) struct FindDuplicates {
     /// What the groups shown were found by. Only Checksum finds copies; the other ways group
     /// images that may differ, so trashing their files asks first.
     found_by: duplicates::By,
-    /// Whether the window warns that the checked files may be different images, and waits
-    /// for Move to Trash Anyway.
-    is_warning_before_trash: bool,
+    /// The removal of the checked files that the window warns about, as they may be different
+    /// images, while it waits for Move to Trash Anyway or Delete Permanently Anyway.
+    warning_before: Option<Removal>,
     /// How the last delete of files that the search found went, until the next search, the next
     /// such delete, or an Undo that brings one of them back.
     result: Option<ShownText>,
@@ -191,10 +194,17 @@ impl FindDuplicates {
             .collect()
     }
 
-    /// The groups found: their count, buttons to check and uncheck, and the list, where a
-    /// click on a name sets `show`. Returns whether Move to Trash was clicked. While a file job
-    /// runs (`busy`) the buttons are off, as the groups are put right when it ends.
-    fn results(&mut self, ui: &mut egui::Ui, show: &mut Option<PathBuf>, busy: bool) -> bool {
+    /// The groups found: their count, the buttons (`buttons`), and the list, where a click on a
+    /// name sets `show`. Returns the removal of the checked files that was asked for, one of
+    /// those `offered`. While a file job runs (`busy`) the buttons are off, as the groups are put
+    /// right when it ends.
+    fn results(
+        &mut self,
+        ui: &mut egui::Ui,
+        show: &mut Option<PathBuf>,
+        offered: &[Removal],
+        busy: bool,
+    ) -> Option<Removal> {
         let files: usize = self.groups.iter().map(Vec::len).sum();
         // While a job runs, its line is shown, and the result may be of the delete before it.
         if let Some(result) = self.result.as_ref().filter(|_| !busy) {
@@ -207,44 +217,14 @@ impl FindDuplicates {
             files = count(files, "file"),
             images = count(self.searched, "image")
         ));
-        let mut trash = false;
-        ui.add_enabled_ui(!busy, |ui| {
-            ui.horizontal(|ui| {
-                if self.offers_check_all_but_first()
-                    && crate::ui::menus::button(ui, tr("Check all but the first of each group"))
-                        .clicked()
-                {
-                    self.checked = self
-                        .groups
-                        .iter()
-                        .flat_map(|g| g[1..].iter().cloned())
-                        .collect();
-                }
-                if crate::ui::menus::button(ui, tr("Uncheck all")).clicked() {
-                    self.checked.clear();
-                }
-                let n = self.checked.len();
-                trash = crate::ui::menus::destructive_button(
-                    ui,
-                    n > 0,
-                    &tf!("Move {n} checked to trash…", n),
-                )
-                .clicked()
-                    && self.may_trash_without_warning();
-            })
-        });
-        if self.is_warning_before_trash && !busy {
-            ui.show_label(tf!(
-                "These groups were found by {by}, so the checked files may be different images, not copies.",
-                by = tr(label_of(self.found_by))
-            ));
-            ui.horizontal(|ui| {
-                trash = crate::ui::menus::destructive_button(ui, true, tr("Move to Trash Anyway"))
-                    .clicked();
-                if trash || crate::ui::menus::button(ui, tr("Cancel")).clicked() {
-                    self.is_warning_before_trash = false;
-                }
-            });
+        let clicked = ui
+            .add_enabled_ui(!busy, |ui| self.buttons(ui, offered))
+            .inner;
+        let mut asked = clicked.filter(|removal| self.may_go_without_warning(*removal));
+        // The trash is no longer offered when the setting was changed under the warning.
+        self.warning_before = self.warning_before.filter(|r| offered.contains(r));
+        if let Some(removal) = self.warning_before.filter(|_| !busy) {
+            asked = self.warning(ui, removal);
         }
         ui.separator();
         let row_h = ui.text_style_height(&egui::TextStyle::Body) + 6.0;
@@ -289,7 +269,61 @@ impl FindDuplicates {
                 }
             },
         );
-        trash
+        asked
+    }
+
+    /// The buttons that check and uncheck files, and in a row of their own, as they are too wide
+    /// for one, those that remove the checked files, one for each removal `offered`. Returns
+    /// the removal whose button was clicked.
+    fn buttons(&mut self, ui: &mut egui::Ui, offered: &[Removal]) -> Option<Removal> {
+        use crate::ui::menus::{button, destructive_button};
+        ui.horizontal(|ui| {
+            if self.offers_check_all_but_first()
+                && button(ui, tr("Check all but the first of each group")).clicked()
+            {
+                self.checked = (self.groups.iter())
+                    .flat_map(|g| g[1..].iter().cloned())
+                    .collect();
+            }
+            if button(ui, tr("Uncheck all")).clicked() {
+                self.checked.clear();
+            }
+        });
+        let n = self.checked.len();
+        let mut clicked = None;
+        ui.horizontal(|ui| {
+            for &removal in offered {
+                let text = match removal {
+                    Removal::Trash => tf!("Move {n} checked to trash…", n),
+                    Removal::ForGood => tf!("Delete {n} permanently…", n),
+                };
+                if destructive_button(ui, n > 0, &text).clicked() {
+                    clicked = Some(removal);
+                }
+            }
+        });
+        clicked
+    }
+
+    /// The warning before `removal` that the checked files may be different images. Returns
+    /// `removal` when the user goes on with it.
+    fn warning(&mut self, ui: &mut egui::Ui, removal: Removal) -> Option<Removal> {
+        ui.show_label(tf!(
+            "These groups were found by {by}, so the checked files may be different images, not copies.",
+            by = tr(label_of(self.found_by))
+        ));
+        let anyway = match removal {
+            Removal::Trash => tr("Move to Trash Anyway"),
+            Removal::ForGood => tr("Delete Permanently Anyway"),
+        };
+        let goes_on = ui.horizontal(|ui| {
+            let goes_on = crate::ui::menus::destructive_button(ui, true, anyway).clicked();
+            if goes_on || crate::ui::menus::button(ui, tr("Cancel")).clicked() {
+                self.warning_before = None;
+            }
+            goes_on
+        });
+        goes_on.inner.then_some(removal)
     }
 
     pub(crate) fn new() -> Self {
@@ -304,7 +338,7 @@ impl FindDuplicates {
             checked: HashSet::new(),
             searched: 0,
             found_by: duplicates::By::Checksum,
-            is_warning_before_trash: false,
+            warning_before: None,
             result: None,
         }
     }
@@ -316,11 +350,11 @@ impl FindDuplicates {
         self.found_by == By::Checksum
     }
 
-    /// Answers a click on Move to Trash. Returns whether the checked files may go now, which
-    /// they may only when they are copies; otherwise the window warns first.
-    fn may_trash_without_warning(&mut self) -> bool {
-        self.is_warning_before_trash = self.found_by != By::Checksum;
-        !self.is_warning_before_trash
+    /// Answers a click on the button of `removal`. Returns whether the checked files may go now,
+    /// which they may only when they are copies; otherwise the window warns first.
+    fn may_go_without_warning(&mut self, removal: Removal) -> bool {
+        self.warning_before = (self.found_by != By::Checksum).then_some(removal);
+        self.warning_before.is_none()
     }
 
     /// Stops the search and leaves it at once. A file being read on a stalled share holds its
@@ -396,7 +430,7 @@ impl FindDuplicates {
 
 impl crate::App {
     /// The Find Duplicates window: compares the images of the list in the background, and
-    /// lists the groups found; checked files can go to the trash.
+    /// lists the groups found; checked files can go to the trash or be deleted for good.
     pub(crate) fn duplicates_window(&mut self, ctx: &egui::Context) {
         let Some(mut find_duplicates) = self.find_duplicates.take() else {
             return;
@@ -420,16 +454,16 @@ impl crate::App {
                 find_duplicates.sizes = sizes;
                 find_duplicates.seen = seen;
                 find_duplicates.checked.clear();
-                find_duplicates.is_warning_before_trash = false;
+                find_duplicates.warning_before = None;
                 find_duplicates.result = None;
                 find_duplicates.remove(&HashSet::new());
             }
         }
-        let (mut open, mut start, mut trash, mut show) = (true, false, false, None);
+        let (mut open, mut start, mut asked, mut show) = (true, false, None, None);
         let busy = self.file_operations.is_any_job_running();
         crate::ui::menus::window(tr("Find Duplicates"))
             .open(&mut open)
-            .default_size([620.0, 480.0])
+            .default_size(WINDOW_SIZE)
             .show(ctx, |ui| {
                 crate::ui::menus::framed_buttons(ui);
                 ui.horizontal(|ui| {
@@ -472,7 +506,8 @@ impl crate::App {
                     }
                     return;
                 }
-                trash = find_duplicates.results(ui, &mut show, busy);
+                let offered = removals_offered(self.config.delete_to_trash);
+                asked = find_duplicates.results(ui, &mut show, offered, busy);
             });
         if start {
             self.start_find(ctx, &mut find_duplicates);
@@ -483,8 +518,8 @@ impl crate::App {
                 None => self.visit(ctx, path),
             }
         }
-        if trash {
-            self.trash_checked(ctx, &find_duplicates);
+        if let Some(removal) = asked {
+            self.delete_checked(ctx, &find_duplicates, removal);
         }
         if open {
             self.find_duplicates = Some(find_duplicates);
@@ -545,14 +580,20 @@ impl crate::App {
         });
     }
 
-    /// Move to Trash: the checked files of the list, through the usual delete with its
-    /// confirmation. A file that is no longer as the search saw it (`Seen`) is left out and told,
-    /// as one edited since may no longer be a copy. So are the checked files of a group whose
-    /// unchecked file is no longer as seen, as an edit of that one may have made it the last
-    /// copy of the original. Both are looked at in the delete's thread, just before each file
-    /// goes (`PickedFingerprints::still_the_one_picked`), so an edit made while the question
-    /// is open counts too.
-    fn trash_checked(&mut self, ctx: &egui::Context, find_duplicates: &FindDuplicates) {
+    /// Removes the checked files of the list, to the trash or for good as `removal` says, through
+    /// the usual delete. The trash asks first as the settings say, and a delete for good always
+    /// does, as it takes many files at once that nothing brings back. A file that is no longer as
+    /// the search saw it (`Seen`) is left out and told, as one edited since may no longer be a
+    /// copy. So are the checked files of a group whose unchecked file is no longer as seen, as an
+    /// edit of that one may have made it the last copy of the original. Both are looked at in the
+    /// delete's thread, just before each file goes (`PickedFingerprints::still_the_one_picked`), so
+    /// an edit made while the question is open counts too.
+    fn delete_checked(
+        &mut self,
+        ctx: &egui::Context,
+        find_duplicates: &FindDuplicates,
+        removal: Removal,
+    ) {
         let names = (find_duplicates.seen.iter()).map(|(path, seen)| (path.clone(), seen.name));
         let mut as_seen = AsSeen {
             names: names.collect(),
@@ -576,7 +617,20 @@ impl crate::App {
         let Some(targets) = self.select_for_action(ctx, checked_rows) else {
             return;
         };
-        self.request_delete_as_seen(ctx, Removal::Trash, targets, Some(&as_seen));
+        let asks = match removal {
+            Removal::Trash => AsksFirst::AsSet,
+            Removal::ForGood => AsksFirst::Always,
+        };
+        self.request_delete_as_seen(ctx, (removal, asks), targets, Some(&as_seen));
+    }
+}
+
+/// Returns the removals that the window has a button for: both, or the delete for good alone when
+/// Preferences has "Use no trash at all" on (`delete_to_trash` off).
+fn removals_offered(delete_to_trash: bool) -> &'static [Removal] {
+    match delete_to_trash {
+        true => &[Removal::Trash, Removal::ForGood],
+        false => &[Removal::ForGood],
     }
 }
 
@@ -1143,7 +1197,7 @@ mod tests {
         app.list.set_matches(Some(vec![1, 2]));
         let mut find_duplicates = super::FindDuplicates::new();
         find_duplicates.checked = [dir.join("a.png"), dir.join("b.png")].into();
-        app.trash_checked(&ctx, &find_duplicates);
+        app.delete_checked(&ctx, &find_duplicates, Removal::Trash);
         let hides = "The search hides files this would act on: clear it first";
         assert_eq!(
             app.notice.text(),
@@ -1167,7 +1221,7 @@ mod tests {
         app.list.select([1].into());
         let mut find_duplicates = super::FindDuplicates::new();
         find_duplicates.checked = [dir.join("a.png"), dir.join("b.png")].into();
-        app.trash_checked(&ctx, &find_duplicates);
+        app.delete_checked(&ctx, &find_duplicates, Removal::Trash);
         let gone = "The checked files are no longer all in the list";
         assert_eq!(
             app.notice.text(),
@@ -1206,7 +1260,7 @@ mod tests {
         std::fs::write(&b, "edited").unwrap();
         find_duplicates.checked = [b.clone()].into();
         app.config.confirm_trash = false;
-        app.trash_checked(&ctx, &find_duplicates);
+        app.delete_checked(&ctx, &find_duplicates, Removal::Trash);
         let told = |app: &crate::App| {
             (app.notice.text()).is_some_and(|n| n.contains("b.png") && n.contains("changed"))
         };
@@ -1292,7 +1346,7 @@ mod tests {
         (find_duplicates.groups, find_duplicates.seen) = (groups, seen);
         find_duplicates.checked = [b.clone()].into();
         app.config.confirm_trash = true;
-        app.trash_checked(&ctx, &find_duplicates);
+        app.delete_checked(&ctx, &find_duplicates, Removal::Trash);
         assert!(app.modal_open(), "no question");
         // The original is edited while the question is open.
         std::fs::write(&a, "edited").unwrap();
@@ -1359,6 +1413,152 @@ mod tests {
         );
     }
 
+    /// An `App` on a folder of its own named after `name`, with a.png and its copy b.png found by
+    /// Find Duplicates and b.png checked.
+    fn copies_found(
+        name: &str,
+    ) -> (
+        crate::App,
+        egui::Context,
+        super::FindDuplicates,
+        [PathBuf; 2],
+    ) {
+        use crate::support::test_support::{app_on, contract_folder, run_background_until};
+        let dir = contract_folder(name).join("copies");
+        std::fs::create_dir_all(&dir).unwrap();
+        let (a, b) = (dir.join("a.png"), dir.join("b.png"));
+        image::RgbImage::new(3, 3).save(&a).unwrap();
+        std::fs::copy(&a, &b).unwrap();
+        let (mut app, ctx) = app_on(&dir);
+        assert!(run_background_until(&mut app, &ctx, |a| !a
+            .folder
+            .is_listing()));
+        let progress = super::Progress::default();
+        let paths = vec![a.clone(), b.clone()];
+        let (groups, seen) = super::find(paths, super::By::Checksum, false, false, &progress);
+        let mut found = super::FindDuplicates::new();
+        (found.groups, found.seen) = (groups, seen);
+        found.checked = [b.clone()].into();
+        (app, ctx, found, [a, b])
+    }
+
+    /// Delete permanently in Find Duplicates asks also with "Confirm permanent file delete" off,
+    /// while Shift+Delete then asks nothing, and the answer deletes the checked copy for good.
+    /// Risk: one click deletes thousands of files that nothing brings back (#422).
+    #[test]
+    fn the_permanent_button_always_asks() {
+        use crate::support::test_support::run_background_until;
+        let (mut app, ctx, found, [a, b]) = copies_found("dup-for-good");
+        app.config.confirm_delete = false;
+        app.delete_checked(&ctx, &found, Removal::ForGood);
+        assert!(app.modal_open() && b.exists(), "no question");
+        app.find_duplicates = Some(found);
+        let enter = egui::Event::Key {
+            key: egui::Key::Enter,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: Default::default(),
+        };
+        let input = egui::RawInput {
+            events: vec![enter],
+            ..Default::default()
+        };
+        let _ = ctx.run_ui(input, |ui| app.confirm_delete_dialog(ui.ctx()));
+        assert!(!app.modal_open(), "Enter did not answer");
+        assert!(run_background_until(&mut app, &ctx, |app| !app.working()));
+        assert!(a.exists() && !b.exists());
+        let result = (app.find_duplicates.as_ref()).and_then(|f| f.result.as_ref());
+        let result = result.map(|t| t.to_string());
+        assert_eq!(
+            result.as_deref(),
+            Some("1 file deleted. No duplicates left.")
+        );
+        app.request_delete(&ctx, Removal::ForGood);
+        assert!(!app.modal_open(), "Shift+Delete asks");
+        assert!(run_background_until(&mut app, &ctx, |app| !app.working()));
+        assert!(!a.exists());
+        let dir = a.parent().and_then(Path::parent).unwrap();
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// Delete permanently leaves the checked copy alone when it was edited since the search,
+    /// before the question or while it was open, and when the file kept beside it was.
+    /// Risk: an edited photo, or the last copy of an original, is deleted for good (#422).
+    #[test]
+    fn the_permanent_button_leaves_a_changed_copy_alone() {
+        use crate::support::test_support::run_background_until;
+        for (at, is_before) in [(0, true), (0, false), (1, true), (1, false)] {
+            let (mut app, ctx, found, files) =
+                copies_found(&format!("dup-changed-{at}{is_before}"));
+            if is_before {
+                std::fs::write(&files[at], "edited").unwrap();
+            }
+            app.delete_checked(&ctx, &found, Removal::ForGood);
+            if !is_before {
+                std::fs::write(&files[at], "edited").unwrap();
+            }
+            let (targets, picked) = app.asked_targets().unwrap();
+            app.delete_now(&ctx, Removal::ForGood, targets, picked);
+            assert!(run_background_until(&mut app, &ctx, |app| !app.working()));
+            let told = app.notice.text().unwrap_or_default();
+            assert!(files[1].exists(), "{at} {is_before}: {told}");
+            assert!(told.contains("b.png") && told.contains("changed"), "{told}");
+            let dir = files[0].parent().and_then(Path::parent).unwrap();
+            std::fs::remove_dir_all(dir).unwrap();
+        }
+    }
+
+    /// With "Use no trash at all" on, the window offers the delete for good alone, and a warning
+    /// open for the trash goes. With the trash in use it offers both.
+    /// Risk: Find Duplicates fills a trash that the user turned off.
+    #[test]
+    fn no_trash_button_without_a_trash() {
+        use super::removals_offered;
+        assert_eq!(removals_offered(true), [Removal::Trash, Removal::ForGood]);
+        assert_eq!(removals_offered(false), [Removal::ForGood]);
+        let ctx = egui::Context::default();
+        let mut found = super::FindDuplicates::new();
+        found.found_by = super::By::Name;
+        for (offered, warned) in [(true, Some(Removal::Trash)), (false, None)] {
+            found.warning_before = Some(Removal::Trash);
+            let _ = ctx.run_ui(Default::default(), |ui| {
+                let asked = found.results(ui, &mut None, removals_offered(offered), false);
+                assert_eq!(asked, None);
+            });
+            assert_eq!(found.warning_before, warned);
+        }
+    }
+
+    /// Both rows of buttons fit in the window as it opens, in every language and with a
+    /// five-digit count, so that it does not open wider than it is meant to.
+    #[test]
+    fn the_buttons_fit_the_window_in_every_language() {
+        use crate::support::lang;
+        let (app, ctx) = crate::support::test_support::app_on(Path::new("/none"));
+        drop(app);
+        let mut wide = Vec::new();
+        for code in std::iter::once("en").chain(lang::LANGUAGES.iter().map(|l| l.0)) {
+            lang::set_language_of_this_test(code);
+            let mut found = super::FindDuplicates::new();
+            found.checked = (0..10_000)
+                .map(|i| PathBuf::from(format!("/{i}")))
+                .collect();
+            let mut width = 0.0;
+            let _ = ctx.run_ui(Default::default(), |ui| {
+                ui.scope(|ui| {
+                    found.buttons(ui, super::removals_offered(true));
+                    width = ui.min_rect().width();
+                });
+            });
+            if width > super::WINDOW_SIZE[0] {
+                wide.push(format!("{code}: {width}"));
+            }
+        }
+        lang::set_language_of_this_test(lang::ENGLISH);
+        assert!(wide.is_empty(), "too wide: {wide:?}");
+    }
+
     /// The question that comes after the trash refused a checked copy, as on a network share,
     /// carries the unchecked file as the search saw it, so that an edit of it while that question
     /// is open keeps the copy.
@@ -1389,7 +1589,7 @@ mod tests {
         share.cannot_rename_in_one_step();
         share.link_fails(&b, libc::EIO);
         app.config.confirm_trash = false;
-        app.trash_checked(&ctx, &find_duplicates);
+        app.delete_checked(&ctx, &find_duplicates, Removal::Trash);
         assert!(
             run_background_until(&mut app, &ctx, |app| app.modal_open()),
             "no question: {:?}",
@@ -1517,11 +1717,11 @@ mod tests {
         std::fs::remove_dir_all(dir).unwrap();
     }
 
-    /// Only groups of identical files offer to check all but the first, and trash at once.
+    /// Only groups of identical files offer to check all but the first, and go at once.
     /// Groups by name, size, dimensions or likeness hold different images, and two clicks
     /// sent hundreds of them to the trash without a word when confirming was off.
     #[test]
-    fn only_copies_are_trashed_without_a_warning() {
+    fn only_copies_go_without_a_warning() {
         use super::By;
         for by in [
             By::Checksum,
@@ -1534,8 +1734,11 @@ mod tests {
             find_duplicates.found_by = by;
             let copies = by == By::Checksum;
             assert_eq!(find_duplicates.offers_check_all_but_first(), copies);
-            assert_eq!(find_duplicates.may_trash_without_warning(), copies);
-            assert_eq!(find_duplicates.is_warning_before_trash, !copies);
+            for removal in [Removal::Trash, Removal::ForGood] {
+                assert_eq!(find_duplicates.may_go_without_warning(removal), copies);
+                let warned = (!copies).then_some(removal);
+                assert_eq!(find_duplicates.warning_before, warned);
+            }
         }
     }
 

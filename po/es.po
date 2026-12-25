@@ -4462,3 +4462,13 @@ msgstr "{n} ya no están ahí."
 #, fuzzy
 msgid "No duplicates left."
 msgstr "No quedan duplicados."
+
+#: src/features/duplicates.rs
+#, fuzzy
+msgid "Delete {n} permanently…"
+msgstr "Eliminar {n} permanentemente…"
+
+#: src/features/duplicates.rs
+#, fuzzy
+msgid "Delete Permanently Anyway"
+msgstr "Eliminar permanentemente de todos modos"

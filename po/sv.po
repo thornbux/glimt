@@ -4462,3 +4462,13 @@ msgstr "{n} finns inte längre kvar."
 #, fuzzy
 msgid "No duplicates left."
 msgstr "Inga dubbletter kvar."
+
+#: src/features/duplicates.rs
+#, fuzzy
+msgid "Delete {n} permanently…"
+msgstr "Radera {n} permanent …"
+
+#: src/features/duplicates.rs
+#, fuzzy
+msgid "Delete Permanently Anyway"
+msgstr "Radera permanent ändå"

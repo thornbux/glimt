@@ -2595,10 +2595,12 @@ for v in new old; do
     config confirm_trash=false
     # Checked, then another folder opened while the window is open: nothing may be deleted.
     start $d
-    # D opens Find Duplicates; then Find, and "Check all but the first of each group".
-    key d; click 525 82 2; click 147 129
+    # D opens Find Duplicates; then Find. The old one has all four buttons in one row, so it
+    # keeps its fixed places.
+    key d; click 525 82 2
+    if [ $v = new ]; then click_text 1 "Check all but the first of each group"; else click 147 129; fi
     remote open $d/other/x.jpg; sleep 2
-    click 459 129 3   # "Move 2 checked to trash…"
+    if [ $v = new ]; then click_text 1 "Move 2 checked to trash…"; sleep 3; else click 459 129 3; fi
     shot duplicates-$v
     quit
     trash=$(ls $H/.local/share/Trash/files 2>/dev/null | tr '\n' ' ')
@@ -2608,12 +2610,42 @@ done
 as_version new
 rm -rf $H/.local/share/Trash
 start /tmp/duplicates-new
-key d; click 525 82 2; click 147 129; click 459 129 3
+key d; click 525 82 2; click_text 1 "Check all but the first of each group"
+click_text 1 "Move 2 checked to trash…"
 told="2 files moved to the trash. No duplicates left."
 expect "the window tells how the delete went" "$(until_drawn "$told" && echo told)" told
 quit
 expect "the list as it was: the checked in the trash" \
     "$(ls $H/.local/share/Trash/files 2>/dev/null | tr '\n' ' ')" "b.jpg c.jpg "
+# Permanently: it asks also with the confirmation off, Esc keeps the files, Enter deletes them,
+# and none goes to the trash.
+rm -rf $H/.local/share/Trash
+d=/tmp/duplicates-for-good
+mkdir -p $d
+convert -size 300x200 xc:red $d/a.jpg; cp $d/a.jpg $d/b.jpg; cp $d/a.jpg $d/c.jpg
+config confirm_trash=false confirm_delete=false
+start $d
+key d; click 525 82 2; click_text 1 "Check all but the first of each group"
+click_text 1 "Delete 2 permanently…"
+expect "permanently: it asks with the confirmation off" \
+    "$(until_drawn "Delete (Enter)" && echo asked)" asked
+shot duplicates-for-good
+key Escape; until_at_rest
+expect "permanently: Esc keeps the files" "$(ls $d | tr '\n' ' ')" "a.jpg b.jpg c.jpg "
+click_text 1 "Delete 2 permanently…"; until_drawn "Delete (Enter)"; key Return
+told="2 files deleted. No duplicates left."
+expect "permanently: the window tells how it went" "$(until_drawn "$told" && echo told)" told
+quit
+expect "permanently: the checked files are gone" "$(ls $d | tr '\n' ' ')" "a.jpg "
+expect_empty "permanently: nothing in the trash" "$(ls $H/.local/share/Trash/files 2>/dev/null)"
+# With "Use no trash at all" the window has no button for the trash.
+cp $d/a.jpg $d/b.jpg
+config delete_to_trash=false
+start $d
+key d; click 525 82 2; click_text 1 "Check all but the first of each group"
+expect "no trash: the permanent button" "$(until_drawn "Delete 1 permanently…" && echo drawn)" drawn
+expect_empty "no trash: no button for it" "$(where "Move 1 checked to trash…")"
+quit
 
 section "pan view: another sort order keeps each date's image"
 for v in new old; do
