@@ -91,10 +91,8 @@ function, type or field is or does from its name alone, without reading its body
 - One thing has one name throughout: the same word in the type, its fields, its functions and
   the comments.
 
-`source_rules::retired_names_stay_gone` keeps the older names that broke this out of the
-code; its list gives each old
-name with the one that took its place. `Action` variants and the names in `src/frozen-1.0.txt` keep
-their names, or change only through a table of old names, as docs/FROZEN.md says.
+`Action` variants and the names in `src/frozen-1.0.txt` keep their names, or change only through a
+table of old names, as docs/FROZEN.md says.
 
 ## Functions
 
