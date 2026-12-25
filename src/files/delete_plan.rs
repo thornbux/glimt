@@ -43,7 +43,7 @@ impl FolderTrashed {
 
 /// What a delete knows of a file that it was asked to delete and that did not surely go. Each
 /// is judged where its step or its look was made, so that nothing after the delete looks at the
-/// file again: on a share, a second look at each of 100,000 refused files took minutes (#421).
+/// file again. On a share that would be one more look over the network for each file (#421).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum NotDeleted {
     /// The delete did nothing to it, as it is no longer the file picked, or no look could tell
