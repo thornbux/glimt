@@ -396,6 +396,18 @@ impl SimulatedShare {
         self.add(Names::these(&[name]), None, answer);
     }
 
+    /// Makes the work `work` run once right before the file at the name `name` is deleted for
+    /// good, as on a share that takes its time.
+    pub(crate) fn before_remove(
+        &self,
+        name: &std::path::Path,
+        work: impl FnOnce() + Send + 'static,
+    ) {
+        let work = Work(Box::new(move |_| work()));
+        let answer = Answer::Runs(RawCall::Remove, Some(work));
+        self.add(Names::these(&[name]), None, answer);
+    }
+
     /// Makes the work `work` run once right after a copy opened the file at the name `name`, as
     /// a sync client that puts a new version at the name in that moment.
     pub(crate) fn after_open_to_copy(

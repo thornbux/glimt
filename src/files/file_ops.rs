@@ -1365,7 +1365,7 @@ impl crate::App {
             let how = (removal, delete_log.as_mut());
             let deleted = delete_in_chunks(&paths, &picked, how, &job, &mut errors);
             let (gone, sides, not_deleted) = (deleted.gone, deleted.sides, deleted.not_deleted);
-            let mut told = delete_plan::told(removal, paths.len(), &errors, &job);
+            let mut told = delete_plan::told(removal, gone.len(), &errors, &job);
             // The log's failure is told as a failed write of its own, beside the delete's text.
             let log_failure = delete_log
                 .as_mut()
@@ -1400,11 +1400,14 @@ impl crate::App {
             let failed_and_stopped = (!errors.is_empty(), job.is_stopped());
             let refused =
                 delete_plan::refused_by_the_trash(removal, failed_and_stopped, &not_deleted);
+            // Also a file whose delete answered done while the look after it still found it, which
+            // no error tells: the list, read again, shows it.
+            let any_left = not_deleted.iter().any(|(_, how)| how.may_be_listed());
             let _ = report_tx.send(OperationReport {
                 untrashable: refused.and_then(|refused| left_by_trash_as_picked(&refused, &picked)),
                 requested: paths,
                 gone,
-                any_failed: !errors.is_empty() || job.is_stopped(),
+                any_failed: !errors.is_empty() || job.is_stopped() || any_left,
                 undo: (undo.zip(undo_on_the_way))
                     .map(|(undo, token)| ReportedUndo::New(undo, token)),
                 ..Default::default()
@@ -8924,6 +8927,44 @@ mod tests {
         let davfs = |_: &Path| Some("fuse.https://me@dav.example/photos".to_owned());
         let left = crate::files::delete_steps::left_by_trash(&[cloud.join("a.png")], davfs);
         assert_eq!(left, Some(("fuse".into(), vec![cloud.join("a.png")])));
+    }
+
+    /// A delete for good that the disk answers done, while the look after it cannot tell that the
+    /// file is gone, has the folder read again, so that the file comes back into the list, and
+    /// its notice counts only the files that surely went.
+    /// Risk: a file still there vanishes from the list, and is told as deleted (#421).
+    #[test]
+    fn a_file_not_seen_gone_comes_back_into_the_list() {
+        let dir =
+            std::env::temp_dir().join(format!("glimt-test-not-seen-gone-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        for name in ["a.png", "b.png"] {
+            image::RgbImage::new(2, 2).save(dir.join(name)).unwrap();
+        }
+        let (mut app, ctx) = app_on(&dir);
+        assert!(run_background_until(&mut app, &ctx, |app| !app
+            .folder
+            .is_listing()));
+        let b = dir.join("b.png");
+        let share = crate::support::test_support::SimulatedShare::over(&dir);
+        share.fails_after_step(&b, &[&b], libc::EIO);
+        // Long enough for the delete to tell that it ended (`Job::report`).
+        share.before_remove(&b, || {
+            std::thread::sleep(std::time::Duration::from_millis(2100));
+        });
+        // The folder is read again for the delete's report alone, not for the watcher.
+        app.config.auto_refresh = false;
+        let whole = app.folder.whole_listings();
+        app.delete_targets(&ctx, super::Removal::ForGood, Targets::at(vec![0, 1]), None);
+        assert!(
+            run_background_until(&mut app, &ctx, |app| !app.working()
+                && app.folder.whole_listings() > whole),
+            "the folder is not read again"
+        );
+        drop(share);
+        assert_eq!(app.notice.text(), Some("1 file deleted"));
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// A delete judges every file it was given, each once: it is gone, or the delete says what it

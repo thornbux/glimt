@@ -78,6 +78,15 @@ impl NotDeleted {
         }
     }
 
+    /// Returns whether the file is or may be at its name still, so that the list, which let go of
+    /// it when the delete started, is read again.
+    pub(crate) fn may_be_listed(self) -> bool {
+        match self {
+            NotDeleted::LeftAlone | NotDeleted::StillThere | NotDeleted::MayBeThere => true,
+            NotDeleted::NothingAtItsName => false,
+        }
+    }
+
     /// Returns whether the file may be deleted for good instead, when the trash did not take it.
     fn is_worth_asking_about(self) -> bool {
         match self {
@@ -332,14 +341,10 @@ pub(crate) fn after_the_delete(removed: Removed, look: LookAfter) -> AfterTheDel
     }
 }
 
-/// Returns what a delete of `requested` files (`removal`) tells when it ends: its first error and
-/// how many there were, with how far it got when it was stopped too, or else what `job` reports.
-pub(crate) fn told(
-    removal: Removal,
-    requested: usize,
-    errors: &[ShownText],
-    job: &Job,
-) -> Tellings {
+/// Returns what a delete (`removal`) that surely took `gone` files tells when it ends: its first
+/// error and how many there were, with how far it got when it was stopped too, or else what `job`
+/// reports.
+pub(crate) fn told(removal: Removal, gone: usize, errors: &[ShownText], job: &Job) -> Tellings {
     if let Some(first) = errors.first() {
         return job.failed(tf!(
             "Delete failed ({count}): {first}",
@@ -350,11 +355,8 @@ pub(crate) fn told(
     let mut told = Tellings::default();
     told.add(
         job.report(|| match removal {
-            Removal::Trash => tf!(
-                "{count} moved to the trash",
-                count = count(requested, "file")
-            ),
-            Removal::ForGood => tf!("{count} deleted", count = count(requested, "file")),
+            Removal::Trash => tf!("{count} moved to the trash", count = count(gone, "file")),
+            Removal::ForGood => tf!("{count} deleted", count = count(gone, "file")),
         })
         .map(Told::Notice),
     );
