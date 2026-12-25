@@ -895,55 +895,6 @@ mod tests {
         std::fs::remove_dir_all(dir).unwrap();
     }
 
-    /// A sidecar whose move may have been done (its old name's unlink lost its answer, so it is
-    /// under both names) is not tried again as a copy, and ends beside its file alone: at its
-    /// old name when the file went back, else at the new one. Before, the copy found the new
-    /// name taken, the file went back "with its sidecar", and the sidecar stayed at the new name
-    /// too, for the next file of that name.
-    #[test]
-    fn a_sidecar_that_may_have_moved_ends_beside_its_file() {
-        let dir =
-            std::env::temp_dir().join(format!("glimt-test-side-maybe-{}", std::process::id()));
-        let (from, to) = (dir.join("from"), dir.join("to"));
-        for can_go_back in [true, false] {
-            let _ = std::fs::remove_dir_all(&dir);
-            std::fs::create_dir_all(&from).unwrap();
-            std::fs::create_dir_all(&to).unwrap();
-            std::fs::write(to.join("a.jpg"), "photo").unwrap();
-            std::fs::write(from.join("a.jpg.xmp"), "own").unwrap();
-            if !can_go_back {
-                std::fs::write(from.join("a.jpg"), "another").unwrap();
-            }
-            let photo = from.join("a.jpg");
-            let moving = std::collections::HashSet::from([&photo]);
-            let share = crate::support::test_support::SimulatedShare::over(&dir);
-            share.cannot_rename_in_one_step();
-            share.unlink_fails(&from.join("a.jpg.xmp"), libc::EIO);
-            let result = super::follow_or_go_back(
-                (&photo, &to.join("a.jpg")),
-                super::PhotoPut::Moved,
-                &moving,
-                (&mut Default::default(), &mut PendingSync::new()),
-            );
-            drop(share);
-            let Err((file_is, told)) = result else {
-                panic!("the sidecar followed")
-            };
-            assert_eq!(file_is == super::FileIs::Back, can_go_back, "{told:?}");
-            let (beside, away) = match can_go_back {
-                true => (from.join("a.jpg.xmp"), to.join("a.jpg.xmp")),
-                false => (to.join("a.jpg.xmp"), from.join("a.jpg.xmp")),
-            };
-            assert_eq!(std::fs::read_to_string(&beside).unwrap(), "own");
-            assert!(!away.exists(), "{told:?}");
-            match can_go_back {
-                true => assert!(told[0].contains("with its sidecar"), "{told:?}"),
-                false => assert!(told.is_empty(), "{told:?}"),
-            }
-        }
-        std::fs::remove_dir_all(dir).unwrap();
-    }
-
     /// A Move whose photo went back after its sidecar's move may have been done finishes the
     /// sidecar's step beside the photo, and syncs the folders of both of the photo's names after
     /// that step, before the Move reports. Before, only the photo's own way back synced its
@@ -1120,39 +1071,6 @@ mod tests {
         std::fs::remove_dir_all(dir).unwrap();
     }
 
-    /// A sidecar that cannot be moved (someone else's in a shared folder) is copied with its
-    /// file, and the move tells that it is still at the old name, where the next file of that
-    /// name would take it. Before, it was left there without a word.
-    #[test]
-    fn a_sidecar_left_behind_is_told() {
-        let dir =
-            std::env::temp_dir().join(format!("glimt-test-left-behind-{}", std::process::id()));
-        let (from, to) = (dir.join("from"), dir.join("to"));
-        std::fs::create_dir_all(&from).unwrap();
-        std::fs::create_dir_all(&to).unwrap();
-        std::fs::write(to.join("a.jpg"), "photo").unwrap();
-        std::fs::write(from.join("a.jpg.xmp"), "keywords").unwrap();
-        let photo = from.join("a.jpg");
-        let share = crate::support::test_support::SimulatedShare::over(&dir);
-        share.cannot_rename_in_one_step();
-        share.unlink_fails(&from.join("a.jpg.xmp"), libc::EPERM);
-        let result = super::follow_or_go_back(
-            (&photo, &to.join("a.jpg")),
-            super::PhotoPut::Moved,
-            &std::collections::HashSet::from([&photo]),
-            (&mut Default::default(), &mut PendingSync::new()),
-        );
-        drop(share);
-        let Err((super::FileIs::AtNewName, told)) = &result else {
-            panic!("{result:?}")
-        };
-        assert!(told[0].contains("is still at its old name"), "{told:?}");
-        assert_eq!(std::fs::read(to.join("a.jpg.xmp")).unwrap(), b"keywords");
-        assert_eq!(std::fs::read(to.join("a.jpg")).unwrap(), b"photo");
-        assert!(from.join("a.jpg.xmp").exists());
-        std::fs::remove_dir_all(dir).unwrap();
-    }
-
     /// A sidecar that is a symbolic link is never copied, so when it cannot be moved with its
     /// file (here a name taken at the new place) it stays at its old name, and the move tells
     /// it. The photo stays moved. Before, the failure was dropped without a word.
@@ -1203,38 +1121,6 @@ mod tests {
         let share = crate::support::test_support::SimulatedShare::over(&dir);
         share.loses_answers_from(&moved, libc::EIO);
         share.fails(&photo, libc::EIO);
-        let result = super::follow_or_go_back(
-            (&photo, &moved),
-            super::PhotoPut::Moved,
-            &std::collections::HashSet::from([&photo]),
-            (&mut Default::default(), &mut PendingSync::new()),
-        );
-        drop(share);
-        assert!(
-            matches!(result, Err((super::FileIs::Back, _))),
-            "{result:?}"
-        );
-        std::fs::remove_dir_all(dir).unwrap();
-    }
-
-    /// A Move to a share whose sidecar cannot follow, and whose file's way back answers ENOENT
-    /// there, counts the file as back, so that its marks stay at its old name. The way back is
-    /// judged by the name it took the file from, the step's new name on the share, where ENOENT
-    /// is no sure answer.
-    #[test]
-    fn a_put_back_that_may_have_been_done_counts_the_file_back() {
-        let dir = contract_folder("put-back-on-a-share");
-        let (from, to) = (dir.join("from"), dir.join("to"));
-        std::fs::create_dir_all(&from).unwrap();
-        std::fs::create_dir_all(&to).unwrap();
-        let (photo, moved) = (from.join("a.jpg"), to.join("a.jpg"));
-        std::fs::write(&photo, "photo").unwrap();
-        std::fs::write(from.join("a.jpg.xmp"), "own").unwrap();
-        std::fs::write(to.join("a.jpg.xmp"), "other").unwrap();
-        std::fs::rename(&photo, &moved).unwrap();
-        let share = crate::support::test_support::SimulatedShare::over(&dir);
-        share.mounts_nfs_at(&to);
-        share.fails(&moved, libc::ENOENT);
         let result = super::follow_or_go_back(
             (&photo, &moved),
             super::PhotoPut::Moved,
@@ -1549,6 +1435,8 @@ mod tests {
                     (PHOTO, &["a.jpg=photo"], "left", "under both names"),
                 ],
             ),
+            // Someone else's sidecar in a shared folder. The next file of the old name would take
+            // the one left there, so it is told.
             (
                 "the sidecar's step refused, so it is copied",
                 |source, _, _, share| share.unlink_fails(source.join("a.jpg.xmp"), libc::EPERM),
@@ -1776,6 +1664,8 @@ mod tests {
                 &["a.jpg.xmp=other", "a.jpg=photo"],
                 &[at_side],
             ),
+            // The way back is judged by the photo's new name on the share, where ENOENT is no sure
+            // answer. The photo counts as back, so that its marks stay at its old name.
             (
                 Move,
                 sidecar_name_taken,
@@ -1785,6 +1675,9 @@ mod tests {
                 &["a.jpg.xmp=other", "a.jpg=photo"],
                 &[not_known],
             ),
+            // The sidecar is under both names, so it is not tried again as a copy, and ends at one
+            // name, beside its photo. Before, the copy found the new name taken, and the sidecar
+            // stayed there too, for the next file of that name.
             (Move, lost, goes, Back, &both, &[], &[with_sidecar]),
             (
                 Move,
