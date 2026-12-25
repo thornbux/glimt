@@ -57,6 +57,9 @@ and versions follow [Semantic Versioning](https://semver.org/).
   that subfolder again, until the next time it was read.
 - With subfolders shown, the images of a hidden folder that a new link leads to no longer go
   missing from the list when the folder around it changes.
+- With subfolders shown and the list sorted by date or size, a photo that another program saved
+  anew in a subfolder now goes to its new place when Glimt reads that subfolder again. Before, it
+  kept its old place until F5.
 
 ## [0.126.0] - 2026-12-20
 
