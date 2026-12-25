@@ -58,218 +58,6 @@ const FILE_IO_WRITERS: [&str; 21] = [
     "remove_own(",
 ];
 
-/// The calls that clippy.toml refuses (`disallowed-methods`), each kept there: the rules of
-/// src/files/AGENTS.md and AGENTS.md on touching the disk, starting programs, decoding, locks,
-/// drawing a button and the text that egui shows rest on them, so a line taken out of
-/// clippy.toml fails `the_lints_stay_on`.
-const REFUSED_CALLS: &[&str] = &[
-    "std::fs::read",
-    "std::fs::read_to_string",
-    "std::io::read_to_string",
-    "std::io::Read::read_to_end",
-    "std::io::BufRead::read_line",
-    "std::io::BufRead::read_until",
-    "std::io::BufRead::lines",
-    "std::io::BufRead::split",
-    "std::io::Read::bytes",
-    "std::io::copy",
-    "std::fs::write",
-    "std::fs::File::create",
-    "std::fs::File::create_new",
-    "std::fs::File::create_buffered",
-    "std::fs::File::open_buffered",
-    "std::fs::exists",
-    "std::fs::metadata",
-    "std::fs::symlink_metadata",
-    "std::path::Path::metadata",
-    "std::path::Path::symlink_metadata",
-    "std::path::Path::exists",
-    "std::path::Path::try_exists",
-    "std::path::Path::is_file",
-    "std::path::Path::is_dir",
-    "std::path::Path::is_symlink",
-    "std::fs::OpenOptions::open",
-    "std::fs::rename",
-    "std::fs::copy",
-    "std::fs::remove_file",
-    "std::fs::remove_dir",
-    "std::fs::remove_dir_all",
-    "std::fs::hard_link",
-    "std::os::unix::fs::symlink",
-    "std::fs::soft_link",
-    "std::fs::set_permissions",
-    "std::fs::File::set_modified",
-    "std::fs::File::set_times",
-    "image::DynamicImage::save",
-    "image::DynamicImage::save_with_format",
-    "image::ImageBuffer::save",
-    "image::ImageBuffer::save_with_format",
-    "image::save_buffer",
-    "image::save_buffer_with_format",
-    "std::process::Command::new",
-    "std::process::Command::output",
-    "std::process::Command::status",
-    "std::fs::File::open",
-    "image::ImageReader::open",
-    "image::image_dimensions",
-    "image::DynamicImage::from_decoder",
-    "image::load_from_memory",
-    "image::load_from_memory_with_format",
-    "jpeg_decoder::Decoder::decode",
-    "image::open",
-    "image::load",
-    "image::ImageReader::decode",
-    "image::ImageReader::no_limits",
-    "image::Limits::no_limits",
-    "image::ImageDecoder::read_image",
-    "image::ImageDecoder::read_image_boxed",
-    "image::AnimationDecoder::into_frames",
-    "tiff::decoder::Decoder::read_image",
-    "std::process::Child::wait",
-    "std::process::Child::wait_with_output",
-    "egui::Ui::button",
-    "egui::Ui::small_button",
-    "egui::Ui::selectable_label",
-    "egui::Ui::selectable_value",
-    "egui::Ui::radio",
-    "egui::Ui::radio_value",
-    "egui::Button::selectable",
-    "egui::Button::new",
-    "egui::Ui::checkbox",
-    "egui::Checkbox::new",
-    "egui::RadioButton::new",
-    "egui::Ui::toggle_value",
-    "egui::Button::image_and_text",
-    "egui::Button::opt_image_and_text",
-    "egui::Ui::link",
-    "egui::Ui::hyperlink",
-    "egui::Ui::hyperlink_to",
-    "egui::Ui::menu_button",
-    "egui::Ui::menu_image_button",
-    "egui::Ui::menu_image_text_button",
-    "egui::containers::menu::MenuButton::new",
-    "egui::Link::new",
-    "egui::Hyperlink::new",
-    "egui::Hyperlink::from_label_and_url",
-    "egui::Ui::label",
-    "egui::Ui::weak",
-    "egui::Ui::heading",
-    "egui::Response::on_hover_text",
-    "egui::Response::on_disabled_hover_text",
-    "egui::ComboBox::selected_text",
-    "egui::RichText::new",
-    "egui::Painter::text",
-    "egui::WidgetInfo::labeled",
-    "egui::Window::new",
-    "egui::CollapsingHeader::new",
-    "egui::Ui::strong",
-    "egui::TextEdit::hint_text",
-    "egui::Slider::text",
-    "egui::text::LayoutJob::append",
-    "egui::Response::on_hover_text_at_pointer",
-    "egui::ViewportCommand::Title",
-    "egui::Ui::colored_label",
-    "egui::Ui::small",
-    "egui::Ui::monospace",
-    "egui::Ui::code",
-    "egui::Label::new",
-    "egui::Ui::collapsing",
-    "egui::ComboBox::from_label",
-    "egui::ProgressBar::text",
-    "egui::Slider::suffix",
-    "egui::Slider::prefix",
-    "egui::DragValue::suffix",
-    "egui::DragValue::prefix",
-    "egui::Painter::layout",
-    "egui::Painter::layout_no_wrap",
-    "egui::text::LayoutJob::simple",
-    "egui::text::LayoutJob::simple_singleline",
-    "egui::text::LayoutJob::single_section",
-    "egui::ViewportBuilder::with_title",
-    "egui::WidgetInfo::selected",
-    "egui::Button::shortcut_text",
-    "egui::Response::show_tooltip_text",
-    "egui::Response::accessible_name",
-    "egui::Ui::name_inputs",
-    "egui::UiBuilder::accessibility_label",
-    "egui::Area::accessible_name",
-    "egui::Popup::accessible_name",
-    "egui::Tooltip::accessible_name",
-    "egui::WidgetInfo::slider",
-    "egui::WidgetInfo::text_edit",
-    "egui::WidgetInfo::text_selection_changed",
-    "egui::Image::alt_text",
-    "egui::Painter::debug_rect",
-    "egui::Painter::debug_text",
-    "egui::Painter::error",
-    "egui::Context::debug_text",
-    "egui::Context::check_for_id_clash",
-    "egui::debug_text::print",
-    "egui::Shape::text",
-    "egui::epaint::text::FontsView::layout",
-    "egui::epaint::text::FontsView::layout_no_wrap",
-    "egui::epaint::text::FontsView::layout_delayed_color",
-    "egui::text::LayoutJob::simple_format",
-    "egui::WidgetText::concat",
-    "egui::WidgetText::concat_with_valign",
-    "egui::WidgetText::into_layout_job",
-    "egui::WidgetText::into_galley",
-    "egui::RichText::append_to",
-    "egui::AtomKind::text",
-    "egui::Atoms::new",
-    "egui::Atoms::push_left",
-    "egui::Atoms::push_right",
-    "egui::Atoms::map_atoms",
-    "egui::Atoms::map_kind",
-    "egui::Atoms::map_texts",
-    "egui::WidgetAtom::new",
-    "egui::ContainerAtom::new",
-    "egui::ComboBox::new",
-    "egui::ComboBox::show_index",
-    "egui::containers::menu::SubMenuButton::new",
-    "egui::Button::left_text",
-    "egui::Button::right_text",
-    "egui::Slider::custom_formatter",
-    "egui::DragValue::custom_formatter",
-    "egui::RangeSlider::text",
-    "egui::RangeSlider::prefix",
-    "egui::RangeSlider::suffix",
-    "egui::RangeSlider::custom_formatter",
-    "egui::ValueFormat::prefix",
-    "egui::ValueFormat::suffix",
-    "egui::ValueFormat::custom_formatter",
-    "egui::style::NumberFormatter::new",
-    "egui::TextEdit::prefix",
-    "egui::TextEdit::suffix",
-    "egui::Suggestion::new",
-    "egui::Suggestion::content",
-    "egui::Suggestion::description",
-    "egui::widgets::reset_button",
-    "egui::widgets::reset_button_with",
-    "std::io::Read::read_to_string",
-    "png::Reader::next_frame",
-    "std::os::unix::fs::MetadataExt::ino",
-    "std::os::linux::fs::MetadataExt::st_ino",
-    "std::os::unix::fs::DirEntryExt::ino",
-    "glimt::files::file_io::file_lock",
-    "std::sync::Mutex::lock",
-    "std::sync::RwLock::read",
-    "std::sync::RwLock::write",
-    "std::sync::Mutex::try_lock",
-    "std::sync::RwLock::try_read",
-    "std::fs::File::lock",
-    "std::fs::File::try_lock",
-    "std::fs::File::lock_shared",
-    "std::fs::File::try_lock_shared",
-    "libc::flock",
-    "libc::lockf",
-    "libc::fcntl",
-    "std::sync::RwLock::try_write",
-    "std::thread::spawn",
-    "std::thread::Builder::spawn",
-    "std::string::String::leak",
-];
-
 /// The standard library's calls that look at or change the disk, and the system's that Glimt
 /// makes through libc. Each is found anywhere in a line, also as a method (`path.read_dir()`).
 /// Glimt's own functions that make one of them, such as `read_limited` or the writers of
@@ -8354,10 +8142,10 @@ fn finds_a_rename_without_its_folder_synced() {
 /// so no lint group lowered at a higher priority wins over them. No module, `impl`, `trait` or
 /// `mod` turns one off for all its code either: an exception is an allow on the narrowest
 /// statement or function, with its reason. No build setting of the repository (a
-/// `.cargo/config`, a workflow, a script of the tools) lowers them with a flag. Every call of
-/// `REFUSED_CALLS` stays in clippy.toml, `Mutex::lock` among them, so a lock goes through
-/// `threads::lock_even_if_poisoned`. And every build unwinds a panic, as `catch_panic` can
-/// catch nothing in a build that aborts, and `cargo test` unwinds whatever the profile says.
+/// `.cargo/config`, a workflow, a script of the tools) lowers them with a flag. And every build
+/// unwinds a panic, as `catch_panic` can catch nothing in a build that aborts, and `cargo test`
+/// unwinds whatever the profile says. The calls that clippy.toml refuses are held by
+/// tools/approved-check.sh: a commit that changes the file needs the maintainer's yes.
 #[test]
 fn the_lints_stay_on() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
@@ -8414,12 +8202,6 @@ fn the_lints_stay_on() {
                 "{file}:{line}: a lint turned off for a whole module or block, or a lint group \
                  that holds one turned off"
             ));
-        }
-    }
-    let clippy = std::fs::read_to_string(root.join("clippy.toml")).unwrap();
-    for call in REFUSED_CALLS {
-        if !is_refused(&clippy, call) {
-            wrong.push(format!("clippy.toml: {call} is no longer refused"));
         }
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
@@ -8565,22 +8347,6 @@ fn finds_lints_lowered_in_cargo_toml() {
         [lints.clippy.all]\nlevel = \"allow\"\npriority = 2\n\
         [profile.quick]\ninherits = \"release\"\n";
     assert_eq!(lints_lowered_in_cargo_toml(cargo), [1, 6, 7, 9]);
-}
-
-/// Returns whether clippy.toml's text `clippy` refuses the call `call`, on a line that is not
-/// commented out with `#`.
-fn is_refused(clippy: &str, call: &str) -> bool {
-    let entry = format!("path = \"{call}\"");
-    (clippy.lines()).any(|l| !l.trim_start().starts_with('#') && l.contains(&entry))
-}
-
-/// The check above takes a call as refused only on a line that is not commented out.
-#[test]
-fn a_call_commented_out_of_clippy_toml_is_not_refused() {
-    let clippy = "disallowed-methods = [\n    { path = \"std::fs::write\", reason = \"…\" },\n\
-        #    { path = \"std::fs::rename\", reason = \"…\" },\n]\n";
-    assert!(is_refused(clippy, "std::fs::write"));
-    assert!(!is_refused(clippy, "std::fs::rename"));
 }
 
 /// Returns the lines of `text` that turn off one of the lints of `the_lints_stay_on` for a
