@@ -5163,10 +5163,13 @@ mod tests {
             app.sum_folder_when_owed(&ctx);
             assert!(app.folder.is_listing());
             assert!(!app.status_bar.is_summing_the_folder(), "beside the read");
-            assert!(run_background_until(&mut app, &ctx, |a| !a
-                .folder
-                .is_listing()));
-            assert!(app.status_bar.is_summing_the_folder(), "not after the read");
+            // Looked at in the frame that takes the read, as the sum may be done by the next one.
+            assert!(run_background_until(&mut app, &ctx, |a| {
+                let is_read = !a.folder.is_listing();
+                let is_summing = a.status_bar.is_summing_the_folder();
+                assert!(!is_read || is_summing, "not after the read");
+                is_read
+            }));
             assert!(run_background_until(&mut app, &ctx, |a| {
                 !a.status_bar.is_summing_the_folder()
             }));
