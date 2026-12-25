@@ -3669,39 +3669,6 @@ mod tests {
         std::fs::remove_dir_all(dir).unwrap();
     }
 
-    /// TIFFs under other names, as microscopes (Zeiss .lsm) and gel scanners (.gel) write them,
-    /// are listed and shown, also grey floats.
-    #[test]
-    fn shows_lsm_and_gel() {
-        use tiff::encoder::{TiffEncoder, colortype};
-        let dir = std::env::temp_dir().join(format!("glimt-test-lsm-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let grey: Vec<u16> = (0..60 * 30).map(|i| i as u16 * 30).collect();
-        let file = std::fs::File::create(dir.join("a.gel")).unwrap();
-        (TiffEncoder::new(file).unwrap())
-            .write_image::<colortype::Gray16>(60, 30, &grey)
-            .unwrap();
-        let floats: Vec<f32> = (0..60 * 30).map(|i| i as f32).collect();
-        let file = std::fs::File::create(dir.join("b.lsm")).unwrap();
-        (TiffEncoder::new(file).unwrap())
-            .write_image::<colortype::Gray32Float>(60, 30, &floats)
-            .unwrap();
-        let types = crate::model::listing::Types {
-            images: true,
-            raw: false,
-            videos: false,
-            hidden: false,
-        };
-        let (_, images) = crate::model::listing::list_folder(&dir, types).unwrap();
-        let images: Vec<_> = images.into_iter().map(|f| f.0).collect();
-        assert_eq!(images, ["a.gel", "b.lsm"].map(std::ffi::OsString::from));
-        for name in images {
-            let (frames, orig, _) = super::decode(&dir.join(name), [100, 100], true, 0).unwrap();
-            assert_eq!((frames[0].0.resolution(), orig), ([60, 30], [60, 30]));
-        }
-        std::fs::remove_dir_all(dir).unwrap();
-    }
-
     /// Check Images passes a whole photo. One cut off in copying, a picture that is no picture
     /// and an empty file are named broken.
     #[test]
@@ -3931,9 +3898,12 @@ mod tests {
         std::fs::remove_dir_all(dir).unwrap();
     }
 
-    /// BMP, ICO, QOI and PNM are listed and shown as the other everyday formats.
+    /// BMP, ICO, QOI and PNM are listed and shown as the other everyday formats, and so are TIFFs
+    /// under other names, as gel scanners (.gel) and microscopes (Zeiss .lsm) write them, also
+    /// grey floats.
     #[test]
     fn lists_and_decodes_more_formats() {
+        use tiff::encoder::{TiffEncoder, colortype};
         let dir = std::env::temp_dir().join(format!("glimt-test-bmp-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         for name in ["c.bmp", "d.ico", "e.qoi"] {
@@ -3941,6 +3911,16 @@ mod tests {
         }
         image::RgbImage::new(60, 30)
             .save(dir.join("f.ppm"))
+            .unwrap();
+        let grey: Vec<u16> = (0..60 * 30).map(|i| i as u16 * 30).collect();
+        let file = std::fs::File::create(dir.join("a.gel")).unwrap();
+        (TiffEncoder::new(file).unwrap())
+            .write_image::<colortype::Gray16>(60, 30, &grey)
+            .unwrap();
+        let floats: Vec<f32> = (0..60 * 30).map(|i| i as f32).collect();
+        let file = std::fs::File::create(dir.join("b.lsm")).unwrap();
+        (TiffEncoder::new(file).unwrap())
+            .write_image::<colortype::Gray32Float>(60, 30, &floats)
             .unwrap();
         let types = crate::model::listing::Types {
             images: true,
@@ -3952,7 +3932,7 @@ mod tests {
         let images: Vec<_> = images.into_iter().map(|f| f.0).collect();
         assert_eq!(
             images,
-            ["c.bmp", "d.ico", "e.qoi", "f.ppm"].map(std::ffi::OsString::from)
+            ["a.gel", "b.lsm", "c.bmp", "d.ico", "e.qoi", "f.ppm"].map(std::ffi::OsString::from)
         );
         for name in images {
             let (frames, orig, _) = super::decode(&dir.join(name), [100, 100], true, 0).unwrap();

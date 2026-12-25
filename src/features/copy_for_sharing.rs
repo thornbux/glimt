@@ -846,7 +846,8 @@ mod tests {
     /// made by earlier jobs, from one reading of the folder without a look at each taken name.
     /// Before, each copy gave up after a thousand names taken, so the first copy of every later
     /// job was left out as if its name were taken, and then each job looked at every taken name,
-    /// which took minutes on a share.
+    /// which took minutes on a share. A folder that can be looked at but not read (a drop box,
+    /// mode 0733) takes a few dozen looks (#220).
     #[test]
     fn neutral_names_go_past_a_thousand_names_taken() {
         let dir = std::env::temp_dir().join(format!(
@@ -860,10 +861,20 @@ mod tests {
         for n in 1..=1000 {
             std::fs::write(out.join(format!("image-{n}.png")), b"").unwrap();
         }
-        std::fs::write(out.join("image-99999999999.png"), b"").unwrap();
-        for job in [1001, 1002] {
+        for (job, can_be_read, most_looks) in [
+            (1001, false, 40),
+            (1002, false, 40),
+            (1003, true, 10),
+            (1004, true, 10),
+        ] {
             let mut outcome = super::SharingOutcome::default();
+            if can_be_read {
+                std::fs::write(out.join("image-99999999999.png"), b"").unwrap();
+            }
             let share = crate::support::test_support::SimulatedShare::over(&dir);
+            if !can_be_read {
+                share.fails(&out, libc::EIO);
+            }
             outcome.copy_into(
                 (&a, &|_| Ok(())),
                 (&out, &Default::default()),
@@ -872,43 +883,7 @@ mod tests {
             );
             let looks = share.looks_made();
             drop(share);
-            assert!(looks < 10, "{looks} looks");
-            assert_eq!((outcome.copied, outcome.names_taken), (1, 0));
-            assert!(outcome.errors.is_empty(), "{:?}", outcome.errors);
-            let made = out.join(format!("image-{job}.png"));
-            assert_eq!(image::image_dimensions(made).unwrap(), (4, 4));
-        }
-        std::fs::remove_dir_all(dir).unwrap();
-    }
-
-    /// Neutral names are numbered past a thousand copies made by earlier jobs also in a folder
-    /// that can be looked at but not read (a drop box, mode 0733), with a few dozen looks.
-    /// Before, the reading of the folder failed, and each job looked at every taken name from
-    /// image-1, which took minutes on a share (#220).
-    #[test]
-    fn neutral_names_go_past_names_taken_in_a_folder_that_cannot_be_read() {
-        let dir =
-            std::env::temp_dir().join(format!("glimt-test-sharing-drop-{}", std::process::id()));
-        let out = dir.join("out");
-        std::fs::create_dir_all(&out).unwrap();
-        let a = dir.join("a.png");
-        image::RgbImage::new(4, 4).save(&a).unwrap();
-        for n in 1..=1000 {
-            std::fs::write(out.join(format!("image-{n}.png")), b"").unwrap();
-        }
-        for job in [1001, 1002] {
-            let mut outcome = super::SharingOutcome::default();
-            let share = crate::support::test_support::SimulatedShare::over(&dir);
-            share.fails(&out, libc::EIO);
-            outcome.copy_into(
-                (&a, &|_| Ok(())),
-                (&out, &Default::default()),
-                &Default::default(),
-                super::Naming::Neutral,
-            );
-            let looks = share.looks_made();
-            drop(share);
-            assert!(looks < 40, "{looks} looks");
+            assert!(looks < most_looks, "{looks} looks");
             assert_eq!((outcome.copied, outcome.names_taken), (1, 0));
             assert!(outcome.errors.is_empty(), "{:?}", outcome.errors);
             let made = out.join(format!("image-{job}.png"));

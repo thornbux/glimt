@@ -2906,7 +2906,7 @@ mod tests {
     fn each_tag_goes_with_every_group_it_belongs_to() {
         use super::Group::{self, Keywords};
         use super::Group::{Camera, Date, Other, Photographer, Place, Preview, Software};
-        let tags: [(&str, &[Group]); 50] = [
+        let tags: [(&str, &[Group]); 69] = [
             ("DateTimeOriginal", &[Date]),
             ("DateTime", &[Date]),
             ("OffsetTimeOriginal", &[Date]),
@@ -2957,9 +2957,35 @@ mod tests {
             ("FocalLength", &[Other]),
             ("xmp:Rating", &[Other]),
             ("xmpMM:DocumentID", &[Other]),
+            // From digiKam, Lightroom, ACDSee, Photoshop, EXIF 3.0 and DJI.
+            ("MP:RegionInfo", &[Keywords]),
+            ("Iptc4xmpExt:Event", &[Keywords]),
+            ("Iptc4xmpExt:OrganisationInImageName", &[Keywords]),
+            ("Iptc4xmpExt:PersonInImageWDetails", &[Keywords]),
+            ("acdsee:categories", &[Keywords]),
+            ("acdsee:notes", &[Keywords]),
+            ("photoshop:Category", &[Keywords]),
+            ("photoshop:SupplementalCategories", &[Keywords]),
+            ("ImageEditor", &[Photographer]),
+            ("exifEX:ImageEditor", &[Photographer]),
+            ("exifEX:ImageTitle", &[Keywords]),
+            ("dc:source", &[Photographer]),
+            ("drone-dji:FlightYawDegree", &[Place]),
+            ("drone-dji:GimbalYawDegree", &[Place]),
+            ("drone-dji:UTCAtExposure", &[Place, Date]),
+            // A history that names the files it was made from, by path or name.
+            ("digiKam:ImageHistory", &[Date, Photographer, Software]),
+            // An iPhone writes its model here, and a computer may write its own name.
+            ("HostComputer", &[Camera, Photographer, Software]),
+            // Free texts that may say anything, so every group.
+            ("GCamera:PortraitNote", &Group::ALL),
+            ("plus:LicenseeProjectReference", &Group::ALL),
         ];
         let mut wrong = Vec::new();
         for (tag, groups) in tags {
+            if super::LeftOut::default().is_left_out(tag) {
+                wrong.push(format!("{tag} with nothing ticked"));
+            }
             for group in Group::ALL {
                 let mut left_out = super::LeftOut::default();
                 left_out.set_group(group, true);
@@ -3178,53 +3204,6 @@ mod tests {
         other.set_tag("x\ngroup:keywords", true);
         assert_eq!(other.text(), "");
         std::fs::remove_dir_all(dir).unwrap();
-    }
-
-    /// The tags that audit round 3 found in More tags, from digiKam, Lightroom, ACDSee,
-    /// Photoshop, EXIF 3.0 and DJI, and the histories that round 4 found too few groups for, go
-    /// with the groups they say something of, and only those.
-    #[test]
-    fn the_tags_of_round_3_go_with_their_groups() {
-        use super::Group::{self, Camera, Date, Keywords, Photographer, Place, Software};
-        let tags: [(&str, &[Group]); 20] = [
-            ("MP:RegionInfo", &[Keywords]),
-            ("Iptc4xmpExt:Event", &[Keywords]),
-            ("Iptc4xmpExt:OrganisationInImageName", &[Keywords]),
-            ("Iptc4xmpExt:PersonInImageWDetails", &[Keywords]),
-            ("acdsee:categories", &[Keywords]),
-            ("acdsee:notes", &[Keywords]),
-            ("photoshop:Category", &[Keywords]),
-            ("photoshop:SupplementalCategories", &[Keywords]),
-            ("ImageEditor", &[Photographer]),
-            ("exifEX:ImageEditor", &[Photographer]),
-            ("exifEX:ImageTitle", &[Keywords]),
-            ("dc:source", &[Photographer]),
-            ("drone-dji:FlightYawDegree", &[Place]),
-            ("drone-dji:GimbalYawDegree", &[Place]),
-            ("drone-dji:UTCAtExposure", &[Place, Date]),
-            // Round 4: a history that names the files it was made from, by path or name.
-            ("digiKam:ImageHistory", &[Date, Photographer, Software]),
-            ("photoshop:History", &[Date, Photographer, Software]),
-            // Round 5: an iPhone writes its model here, and a computer may write its own name.
-            ("HostComputer", &[Camera, Photographer, Software]),
-            // Round 5: free texts that may say anything, so every group.
-            ("GCamera:PortraitNote", &Group::ALL),
-            ("plus:LicenseeProjectReference", &Group::ALL),
-        ];
-        let mut wrong = Vec::new();
-        for (tag, groups) in tags {
-            if super::LeftOut::default().is_left_out(tag) {
-                wrong.push(format!("{tag} with nothing ticked"));
-            }
-            for group in Group::ALL {
-                let mut left_out = super::LeftOut::default();
-                left_out.set_group(group, true);
-                if left_out.is_left_out(tag) != groups.contains(&group) {
-                    wrong.push(format!("{tag} with {group:?}"));
-                }
-            }
-        }
-        assert!(wrong.is_empty(), "{wrong:?}");
     }
 
     /// Ultra HDR's directory is known by its namespace's URI, and Dynamic Depth's, whose

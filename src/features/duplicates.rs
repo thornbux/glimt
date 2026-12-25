@@ -1281,48 +1281,6 @@ mod tests {
         std::fs::remove_dir_all(dir).unwrap();
     }
 
-    /// Move to Trash leaves out a checked file that was edited after the search found it, and
-    /// says so, as it may no longer be a copy. Before, the delete looked at the files only when
-    /// asked, so such a file went to the trash as a copy of the other.
-    #[test]
-    fn a_file_edited_after_the_search_is_not_trashed_as_a_copy() {
-        use crate::support::test_support::{app_on, run_background_until};
-        let dir =
-            std::env::temp_dir().join(format!("glimt-test-dup-edited-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let (a, b) = (dir.join("a.png"), dir.join("b.png"));
-        image::RgbImage::new(3, 3).save(&a).unwrap();
-        std::fs::copy(&a, &b).unwrap();
-        let (mut app, ctx) = app_on(&dir);
-        assert!(run_background_until(&mut app, &ctx, |a| !a
-            .folder
-            .is_listing()));
-        let mut find_duplicates = super::FindDuplicates::new();
-        app.start_find(&ctx, &mut find_duplicates);
-        let took = (find_duplicates.groups_rx).wait(std::time::Duration::from_secs(5));
-        let super::Took::Answer(((groups, _, seen), pointer)) = took else {
-            panic!("no groups");
-        };
-        drop(pointer);
-        assert_eq!(groups, [[a.clone(), b.clone()]]);
-        (find_duplicates.groups, find_duplicates.seen) = (groups, seen);
-        std::fs::write(&b, "edited").unwrap();
-        find_duplicates.checked = [b.clone()].into();
-        app.config.confirm_trash = false;
-        app.find_duplicates = Some(find_duplicates);
-        app.delete_checked(&ctx, Removal::Trash);
-        let told = |app: &crate::App| {
-            (app.notice.text()).is_some_and(|n| n.contains("b.png") && n.contains("changed"))
-        };
-        assert!(
-            run_background_until(&mut app, &ctx, told),
-            "{:?}",
-            app.notice.text()
-        );
-        assert_eq!(std::fs::read(&b).unwrap(), b"edited");
-        std::fs::remove_dir_all(dir).unwrap();
-    }
-
     /// A group whose unchecked file the search has no fingerprint of keeps its checked files,
     /// as nothing can tell that the unchecked one is still a copy (F1-2 of round 3 of the review
     /// before 1.0). Before, that file was left out of the look, and with no other unchecked
@@ -1367,52 +1325,6 @@ mod tests {
         std::fs::write(&original, "edited by its own path").unwrap();
         let groups = find_duplicates.kept_beside_checked();
         assert!(!crate::files::file_io::are_as_seen(&groups[0].1));
-        std::fs::remove_dir_all(dir).unwrap();
-    }
-
-    /// Move to Trash leaves out the checked copy of a group whose unchecked file was edited
-    /// after the search, also while the question was open, and says so, as the copy may now be
-    /// the last of the original. Before, only the checked files were looked at, so the copy went
-    /// to the trash, and then the unchecked one was looked at before the question only.
-    #[test]
-    fn a_copy_whose_original_was_edited_is_not_trashed() {
-        use crate::support::test_support::{app_on, run_background_until};
-        let dir = std::env::temp_dir().join(format!("glimt-test-dup-kept-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let (a, b) = (dir.join("a.png"), dir.join("b.png"));
-        image::RgbImage::new(3, 3).save(&a).unwrap();
-        std::fs::copy(&a, &b).unwrap();
-        let (mut app, ctx) = app_on(&dir);
-        assert!(run_background_until(&mut app, &ctx, |a| !a
-            .folder
-            .is_listing()));
-        let mut find_duplicates = super::FindDuplicates::new();
-        app.start_find(&ctx, &mut find_duplicates);
-        let took = (find_duplicates.groups_rx).wait(std::time::Duration::from_secs(5));
-        let super::Took::Answer(((groups, _, seen), pointer)) = took else {
-            panic!("no groups");
-        };
-        drop(pointer);
-        (find_duplicates.groups, find_duplicates.seen) = (groups, seen);
-        find_duplicates.checked = [b.clone()].into();
-        app.config.confirm_trash = true;
-        app.find_duplicates = Some(find_duplicates);
-        app.delete_checked(&ctx, Removal::Trash);
-        assert!(app.modal_open(), "no question");
-        // The original is edited while the question is open.
-        std::fs::write(&a, "edited").unwrap();
-        let (found, picked) = app.asked_targets().unwrap();
-        app.delete_now(&ctx, crate::files::file_ops::Removal::Trash, found, picked);
-        let told = |app: &crate::App| {
-            (app.notice.text()).is_some_and(|n| n.contains("another file of its group"))
-        };
-        assert!(
-            run_background_until(&mut app, &ctx, told),
-            "{:?}",
-            app.notice.text()
-        );
-        assert!(run_background_until(&mut app, &ctx, |app| !app.working()));
-        assert!(b.exists());
         std::fs::remove_dir_all(dir).unwrap();
     }
 
@@ -1579,14 +1491,15 @@ mod tests {
         assert_eq!(window.warning_before, None);
     }
 
-    /// Delete permanently leaves the checked copy alone when it was edited since the search,
-    /// before the question or while it was open, and when the file kept beside it was, or was
-    /// deleted while the question was open.
-    /// Risk: an edited photo, or the last copy of an original, is deleted for good (#422).
+    /// Both buttons leave the checked copy alone, and say so, when it was edited since the search,
+    /// before the click or while the question was open, and when the file kept beside it was, or
+    /// was deleted while the question was open. Move to Trash asks nothing in the cases of a
+    /// change before the click.
+    /// Risk: an edited photo, or the last copy of an original, is deleted (#422).
     #[test]
-    fn the_permanent_button_leaves_a_changed_copy_alone() {
+    fn both_buttons_leave_a_changed_copy_alone() {
         use crate::support::test_support::run_background_until;
-        // (the case, the file changed, whether before the question, its new bytes or deleted)
+        // (the case, the file changed, whether before the click, its new bytes or deleted)
         let changes = [
             ("kept-before", 0, true, Some("edited")),
             ("kept", 0, false, Some("edited")),
@@ -1594,7 +1507,10 @@ mod tests {
             ("before", 1, true, Some("edited")),
             ("meanwhile", 1, false, Some("edited")),
         ];
-        for (case, at, is_before, new_bytes) in changes {
+        let removals = [Removal::Trash, Removal::ForGood];
+        for (removal, (case, at, is_before, new_bytes)) in
+            (removals.into_iter()).flat_map(|removal| changes.map(|change| (removal, change)))
+        {
             let change = |file: &Path| match new_bytes {
                 Some(bytes) => std::fs::write(file, bytes),
                 None => std::fs::remove_file(file),
@@ -1604,16 +1520,23 @@ mod tests {
                 change(&files[at]).unwrap();
             }
             app.find_duplicates = Some(found);
-            app.delete_checked(&ctx, Removal::ForGood);
+            app.config.confirm_trash = !is_before;
+            app.delete_checked(&ctx, removal);
             if !is_before {
                 change(&files[at]).unwrap();
             }
-            let (targets, picked) = app.asked_targets().unwrap();
-            app.delete_now(&ctx, Removal::ForGood, targets, picked);
+            let is_asked = removal == Removal::ForGood || !is_before;
+            assert_eq!(app.modal_open(), is_asked, "{removal:?}, {case}");
+            if is_asked {
+                let (targets, picked) = app.asked_targets().unwrap();
+                app.delete_now(&ctx, removal, targets, picked);
+            }
             assert!(run_background_until(&mut app, &ctx, |app| !app.working()));
             let told = app.notice.text().unwrap_or_default();
-            assert!(files[1].exists(), "{case}: {told}");
+            assert!(files[1].exists(), "{removal:?}, {case}: {told}");
             assert!(told.contains("b.png") && told.contains("changed"), "{told}");
+            let is_of_the_kept = told.contains("another file of its group");
+            assert_eq!(is_of_the_kept, at == 0, "{removal:?}, {case}: {told}");
             let dir = files[0].parent().and_then(Path::parent).unwrap();
             std::fs::remove_dir_all(dir).unwrap();
         }

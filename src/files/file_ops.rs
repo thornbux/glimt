@@ -4783,13 +4783,17 @@ mod tests {
         assert!(told.contains(&format!("{long}0:")), "{told}");
     }
 
-    /// A Copy To or Move To onto a FAT card, where one file's name has a character the card
-    /// refuses, says so, copies or moves nothing and leaves every file in the list. On another
-    /// file system the same copy goes ahead.
+    /// A Copy To or Move To onto a FAT card, given by its folder or by a link to it (`~/card` →
+    /// `/media/u/CARD`), where one file's name has a character the card refuses, says so, copies
+    /// or moves nothing and leaves every file in the list. The mount is looked up by the folder
+    /// the link points to: 0.63.0 looked it up by the link's own path and copied the other files.
+    /// On another file system the same copy goes ahead, and so it does to a folder named with
+    /// `..` (`CARD/..`), which is the one above the card, not on it.
     #[test]
     fn a_copy_or_move_onto_fat_with_a_refused_name_starts_nothing() {
         let d = std::env::temp_dir().join(format!("glimt-test-fat-copy-{}", std::process::id()));
-        std::fs::create_dir_all(d.join("card")).unwrap();
+        std::fs::create_dir_all(d.join("media/CARD")).unwrap();
+        std::os::unix::fs::symlink(d.join("media/CARD"), d.join("link")).unwrap();
         for f in ["a.png", "12:30.png"] {
             image::RgbImage::new(2, 2).save(d.join(f)).unwrap();
         }
@@ -4797,13 +4801,19 @@ mod tests {
         let listed = |a: &crate::App| a.list.files().len() == 2;
         assert!(run_background_until(&mut app, &ctx, listed));
         let files = vec![d.join("a.png"), d.join("12:30.png")];
-        let card = d.join("card").canonicalize().unwrap();
+        let card = d.join("media/CARD").canonicalize().unwrap();
         super::test_mount(&card, Some("vfat"));
-        for transfer in [super::Transfer::Copy, super::Transfer::Move] {
+        use super::Transfer::{Copy, Move};
+        for (to, transfer) in [
+            ("media/CARD", Copy),
+            ("media/CARD", Move),
+            ("link", Copy),
+            ("link", Move),
+        ] {
             app.notice.clear();
             app.transfer(
                 crate::files::file_io::PickedFiles::new(files.clone()),
-                d.join("card"),
+                d.join(to),
                 transfer,
             );
             // Refused before the files left the list, so the view stays where it was.
@@ -4818,75 +4828,24 @@ mod tests {
                 told.contains("\"12:30.png\"") && told.contains("vfat"),
                 "{told}"
             );
-            assert!(!d.join("card/a.png").exists() && d.join("a.png").exists());
+            assert!(!card.join("a.png").exists() && !card.join("12:30.png").exists());
+            assert!(d.join("a.png").exists());
             assert!(run_background_until(&mut app, &ctx, listed));
         }
-        super::test_mount(&card, Some("ext4"));
-        app.transfer(
-            crate::files::file_io::PickedFiles::new(files),
-            d.join("card"),
-            super::Transfer::Copy,
-        );
-        assert!(run_background_until(&mut app, &ctx, |_| d
-            .join("card/12:30.png")
-            .exists()));
-        assert!(run_background_until(&mut app, &ctx, |a| !a.working()));
-        super::test_mount(&card, None);
-        std::fs::remove_dir_all(d).unwrap();
-    }
-
-    /// A Copy To, Move To or a sort folder given as a link to a FAT card (`~/card` →
-    /// `/media/u/CARD`), where one file's name has a character the card refuses, copies or
-    /// moves nothing, and the files stay in the list. The mount is looked up by the folder the
-    /// link points to, as 0.63.0 looked it up by the link's own path and copied the other files,
-    /// and 0.66.1 took the files off the list until the folder was read again. A folder named
-    /// with `..` (`CARD/..`) is the one above the card, not on it.
-    #[test]
-    fn a_copy_through_a_link_to_fat_with_a_refused_name_copies_nothing() {
-        let d = std::env::temp_dir().join(format!("glimt-test-fat-link-{}", std::process::id()));
-        std::fs::create_dir_all(d.join("media/CARD")).unwrap();
-        std::os::unix::fs::symlink(d.join("media/CARD"), d.join("card")).unwrap();
-        for f in ["a.png", "12:30.png"] {
-            image::RgbImage::new(2, 2).save(d.join(f)).unwrap();
-        }
-        let (mut app, ctx) = app_on(&d);
-        let listed = |a: &crate::App| a.list.files().len() == 2;
-        assert!(run_background_until(&mut app, &ctx, listed));
-        let card = d.join("media/CARD").canonicalize().unwrap();
-        super::test_mount(&card, Some("vfat"));
-        let files = vec![d.join("a.png"), d.join("12:30.png")];
-        for transfer in [super::Transfer::Copy, super::Transfer::Move] {
-            app.notice.clear();
+        for (to, file_system, copy) in [
+            ("media/CARD/..", "vfat", "media/12:30.png"),
+            ("media/CARD", "ext4", "media/CARD/12:30.png"),
+        ] {
+            super::test_mount(&card, Some(file_system));
             app.transfer(
                 crate::files::file_io::PickedFiles::new(files.clone()),
-                d.join("card"),
-                transfer,
+                d.join(to),
+                Copy,
             );
-            assert!(listed(&app), "the refused files left the list");
-            assert!(run_background_until(&mut app, &ctx, |a| a
-                .notice
-                .text()
-                .is_some()
-                && !a.working()));
-            let told = app.notice.text().unwrap_or_default().to_owned();
-            assert!(
-                told.contains("\"12:30.png\"") && told.contains("vfat"),
-                "{told}"
-            );
-            assert!(!card.join("a.png").exists() && !card.join("12:30.png").exists());
+            assert!(run_background_until(&mut app, &ctx, |a| !a.working()));
+            assert!(d.join(copy).exists(), "{to}: {:?}", app.notice.text());
         }
-        app.transfer(
-            crate::files::file_io::PickedFiles::new(files),
-            d.join("media/CARD/.."),
-            super::Transfer::Copy,
-        );
-        assert!(run_background_until(&mut app, &ctx, |a| !a.working()));
         super::test_mount(&card, None);
-        assert!(
-            d.join("media/12:30.png").exists(),
-            "{:?}",
-            app.notice.text()
-        );
         std::fs::remove_dir_all(d).unwrap();
     }
 
@@ -5580,59 +5539,38 @@ mod tests {
 
     /// A Move to Trash whose sidecar's move a share did and lost the answer of, where no look can
     /// tell where the sidecar is, takes the photo back out of the trash, and the sidecar with it.
-    /// Before, the sidecar counted as still at its name, and stayed in the trash, parted from its
-    /// photo.
-    /// Risk: a photo back from the trash without its keywords, which wait in the trash.
+    /// The sidecar comes back too when gio took it, refused the photo, and the look at the
+    /// sidecar then fails. Before, the sidecar counted as still at its name, and stayed in the
+    /// trash, parted from its photo.
+    /// Risk: a photo without its keywords, which wait in the trash with no record of them.
     #[test]
-    fn a_sidecar_whose_trash_lost_its_answer_comes_back_with_its_photo() {
-        let dir = contract_folder("trash-sidecar-lost");
-        let a = dir.join("a.png");
-        let side = crate::metadata::xmp::sidecar(&a);
-        let picked = crate::files::file_io::PickedFiles::new(vec![a.clone()]);
-        let (_, picked) = picked.wait_for_fingerprints();
-        let share = crate::support::test_support::SimulatedShare::over(&dir);
-        share.loses_answers_from(&side, libc::EIO);
-        share.fails_after_step(&side, &[&side], libc::EIO);
-        let mut errors = Vec::new();
-        let (gone, _, _) = crate::files::delete_steps::delete_chunk_alone(
-            std::slice::from_ref(&a),
-            &picked,
-            (super::Removal::Trash, None),
-            &mut errors,
-        );
-        drop(share);
-        assert!(gone.is_empty() && a.exists(), "{errors:?}");
-        assert_eq!(std::fs::read_to_string(&side).unwrap(), "a", "{errors:?}");
-        std::fs::remove_dir_all(&dir).unwrap();
-        empty_trash_of(&dir);
-    }
-
-    /// A Move to Trash whose gio refuses the photo, after it took the photo's sidecar, whose
-    /// look then fails, takes the sidecar back out of the trash. Before, only a sidecar that
-    /// surely went came back to a photo that stayed, and this one waited in the trash.
-    /// Risk: a photo that stayed loses its keywords to the trash, with no record of them.
-    #[test]
-    fn a_sidecar_whose_trash_lost_its_answer_comes_back_to_a_photo_that_stayed() {
-        let dir = contract_folder("trash-stayed-sidecar-lost");
-        let a = dir.join("a.png");
-        let side = crate::metadata::xmp::sidecar(&a);
-        let picked = crate::files::file_io::PickedFiles::new(vec![a.clone()]);
-        let (_, picked) = picked.wait_for_fingerprints();
-        crate::files::trash::GIO_REFUSES_IN_A_TEST.set(Some(vec![a.clone()]));
-        let share = crate::support::test_support::SimulatedShare::over(&dir);
-        share.fails_after_step(&side, &[&side], libc::EIO);
-        let mut errors = Vec::new();
-        let (gone, _, _) = crate::files::delete_steps::delete_chunk_alone(
-            std::slice::from_ref(&a),
-            &picked,
-            (super::Removal::Trash, None),
-            &mut errors,
-        );
-        drop(share);
-        assert!(gone.is_empty() && a.exists(), "{errors:?}");
-        assert_eq!(std::fs::read_to_string(&side).unwrap(), "a", "{errors:?}");
-        std::fs::remove_dir_all(&dir).unwrap();
-        empty_trash_of(&dir);
+    fn a_sidecar_whose_trash_lost_its_answer_comes_back_to_its_photo() {
+        for photo_is_refused in [false, true] {
+            let dir = contract_folder("trash-sidecar-lost");
+            let a = dir.join("a.png");
+            let side = crate::metadata::xmp::sidecar(&a);
+            let picked = crate::files::file_io::PickedFiles::new(vec![a.clone()]);
+            let (_, picked) = picked.wait_for_fingerprints();
+            let refused = photo_is_refused.then(|| vec![a.clone()]);
+            crate::files::trash::GIO_REFUSES_IN_A_TEST.set(refused);
+            let share = crate::support::test_support::SimulatedShare::over(&dir);
+            if !photo_is_refused {
+                share.loses_answers_from(&side, libc::EIO);
+            }
+            share.fails_after_step(&side, &[&side], libc::EIO);
+            let mut errors = Vec::new();
+            let (gone, _, _) = crate::files::delete_steps::delete_chunk_alone(
+                std::slice::from_ref(&a),
+                &picked,
+                (super::Removal::Trash, None),
+                &mut errors,
+            );
+            drop(share);
+            assert!(gone.is_empty() && a.exists(), "{errors:?}");
+            assert_eq!(std::fs::read_to_string(&side).unwrap(), "a", "{errors:?}");
+            std::fs::remove_dir_all(&dir).unwrap();
+            empty_trash_of(&dir);
+        }
     }
 
     /// A Move to Trash that takes a photo's sidecar but not the photo takes the sidecar back
@@ -8795,93 +8733,59 @@ mod tests {
         );
     }
 
-    /// Ctrl+Z while a move to the trash still runs waits for it, rather than undoing the move
-    /// before it, and afterwards undoes the move to the trash.
+    /// Ctrl+Z while a move to the trash or a rename still runs waits for it, rather than undoing
+    /// the move before it, and afterwards undoes the trash or the rename.
     #[test]
     fn undo_waits_for_the_operation_still_running() {
-        let dir =
-            std::env::temp_dir().join(format!("glimt-test-undo-waits-{}", std::process::id()));
-        let sub = dir.join("sub");
-        std::fs::create_dir_all(&sub).unwrap();
-        let (a, c) = (dir.join("a.png"), dir.join("c.png"));
-        image::RgbImage::new(2, 2).save(&a).unwrap();
-        image::RgbImage::new(2, 2).save(&c).unwrap();
-        let (mut app, ctx) = app_on(&dir);
-        app.transfer(
-            crate::files::file_io::PickedFiles::new(vec![c.clone()]),
-            sub.clone(),
-            super::Transfer::Move,
-        );
-        assert!(run_background_until(&mut app, &ctx, |app| !app.working()
-            && app.file_operations.undo.is_some()));
-        // The delete waits for a.png's sidecar lock, so it is still running at the Ctrl+Z.
-        let lock = crate::metadata::xmp::lock_sidecar(&a);
-        app.delete_targets(&ctx, super::Removal::Trash, Targets::at(vec![0]), None);
-        app.undo(&ctx);
-        assert!(
-            sub.join("c.png").exists() && !c.exists(),
-            "the older move was undone"
-        );
-        assert!(matches!(
-            app.file_operations.undo,
-            Some(super::Undo::Move(_))
-        ));
-        drop(lock);
-        assert!(run_background_until(&mut app, &ctx, |app| !app.working()
-            && matches!(
+        for is_rename in [false, true] {
+            let dir =
+                std::env::temp_dir().join(format!("glimt-test-undo-waits-{}", std::process::id()));
+            let sub = dir.join("sub");
+            std::fs::create_dir_all(&sub).unwrap();
+            let (a, b, c) = (dir.join("a.png"), dir.join("b.png"), dir.join("c.png"));
+            image::RgbImage::new(2, 2).save(&a).unwrap();
+            image::RgbImage::new(2, 2).save(&c).unwrap();
+            let (mut app, ctx) = app_on(&dir);
+            app.transfer(
+                crate::files::file_io::PickedFiles::new(vec![c.clone()]),
+                sub.clone(),
+                super::Transfer::Move,
+            );
+            assert!(run_background_until(&mut app, &ctx, |app| !app.working()
+                && app.file_operations.undo.is_some()));
+            // The job waits for a.png's sidecar lock, so it is still running at the Ctrl+Z.
+            let lock = crate::metadata::xmp::lock_sidecar(&a);
+            if is_rename {
+                app.rename_in_background(
+                    &ctx,
+                    crate::support::test_support::unlisted(vec![a.clone()]),
+                    vec![b.clone()],
+                    crate::files::file_io::PickedFiles::new(vec![a.clone()]),
+                );
+            } else {
+                app.delete_targets(&ctx, super::Removal::Trash, Targets::at(vec![0]), None);
+            }
+            app.undo(&ctx);
+            assert!(
+                sub.join("c.png").exists() && !c.exists(),
+                "the older move was undone"
+            );
+            assert!(matches!(
                 app.file_operations.undo,
-                Some(super::Undo::Trash(_))
-            )));
-        app.undo(&ctx);
-        assert!(run_background_until(&mut app, &ctx, |app| !app.working() && a.exists()));
-        std::fs::remove_dir_all(dir).unwrap();
-    }
-
-    /// Ctrl+Z while a rename still runs waits for it too, and afterwards gives the old name back.
-    #[test]
-    fn undo_waits_for_the_rename_still_running() {
-        let dir =
-            std::env::temp_dir().join(format!("glimt-test-undo-rename-{}", std::process::id()));
-        let sub = dir.join("sub");
-        std::fs::create_dir_all(&sub).unwrap();
-        let (a, b, c) = (dir.join("a.png"), dir.join("b.png"), dir.join("c.png"));
-        image::RgbImage::new(2, 2).save(&a).unwrap();
-        image::RgbImage::new(2, 2).save(&c).unwrap();
-        let (mut app, ctx) = app_on(&dir);
-        app.transfer(
-            crate::files::file_io::PickedFiles::new(vec![c.clone()]),
-            sub.clone(),
-            super::Transfer::Move,
-        );
-        assert!(run_background_until(&mut app, &ctx, |app| !app.working()
-            && app.file_operations.undo.is_some()));
-        // The rename waits for a.png's sidecar lock, so it is still running at the Ctrl+Z.
-        let lock = crate::metadata::xmp::lock_sidecar(&a);
-        app.rename_in_background(
-            &ctx,
-            crate::support::test_support::unlisted(vec![a.clone()]),
-            vec![b.clone()],
-            crate::files::file_io::PickedFiles::new(vec![a.clone()]),
-        );
-        app.undo(&ctx);
-        assert!(
-            sub.join("c.png").exists() && !c.exists(),
-            "the older move was undone"
-        );
-        assert!(matches!(
-            app.file_operations.undo,
-            Some(super::Undo::Move(_))
-        ));
-        drop(lock);
-        assert!(run_background_until(&mut app, &ctx, |app| !app.working()
-            && matches!(
-                app.file_operations.undo,
-                Some(super::Undo::Rename(_))
-            )));
-        app.undo(&ctx);
-        assert!(run_background_until(&mut app, &ctx, |app| !app.working() && a.exists()));
-        assert!(!b.exists());
-        std::fs::remove_dir_all(dir).unwrap();
+                Some(super::Undo::Move(_))
+            ));
+            drop(lock);
+            let is_done = |app: &crate::App| match &app.file_operations.undo {
+                Some(super::Undo::Rename(_)) => is_rename && !app.working(),
+                Some(super::Undo::Trash(_)) => !is_rename && !app.working(),
+                _ => false,
+            };
+            assert!(run_background_until(&mut app, &ctx, is_done));
+            app.undo(&ctx);
+            assert!(run_background_until(&mut app, &ctx, |app| !app.working() && a.exists()));
+            assert!(!b.exists());
+            std::fs::remove_dir_all(dir).unwrap();
+        }
     }
 
     /// An Undo of a rename that fails, here because a new file has taken the old name, stays to

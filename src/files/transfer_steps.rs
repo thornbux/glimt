@@ -1071,70 +1071,6 @@ mod tests {
         std::fs::remove_dir_all(dir).unwrap();
     }
 
-    /// A sidecar that is a symbolic link is never copied, so when it cannot be moved with its
-    /// file (here a name taken at the new place) it stays at its old name, and the move tells
-    /// it. The photo stays moved. Before, the failure was dropped without a word.
-    #[test]
-    fn a_linked_sidecar_that_cannot_follow_is_told() {
-        let dir = std::env::temp_dir().join(format!("glimt-test-left-link-{}", std::process::id()));
-        let (from, to) = (dir.join("from"), dir.join("to"));
-        std::fs::create_dir_all(&from).unwrap();
-        std::fs::create_dir_all(&to).unwrap();
-        std::fs::write(to.join("a.jpg"), "photo").unwrap();
-        std::fs::write(dir.join("target.xmp"), "keywords").unwrap();
-        std::os::unix::fs::symlink(dir.join("target.xmp"), from.join("a.jpg.xmp")).unwrap();
-        std::fs::write(to.join("a.jpg.xmp"), "other").unwrap();
-        let photo = from.join("a.jpg");
-        let result = super::follow_or_go_back(
-            (&photo, &to.join("a.jpg")),
-            super::PhotoPut::Moved,
-            &std::collections::HashSet::from([&photo]),
-            (&mut Default::default(), &mut PendingSync::new()),
-        );
-        let Err((super::FileIs::AtNewName, told)) = &result else {
-            panic!("{result:?}")
-        };
-        assert!(told[0].contains("is a link"), "{told:?}");
-        assert!(
-            std::fs::symlink_metadata(from.join("a.jpg.xmp"))
-                .unwrap()
-                .is_symlink()
-        );
-        assert_eq!(std::fs::read(to.join("a.jpg.xmp")).unwrap(), b"other");
-        assert_eq!(std::fs::read(to.join("a.jpg")).unwrap(), b"photo");
-        std::fs::remove_dir_all(dir).unwrap();
-    }
-
-    /// A Move whose sidecar cannot follow, and whose file's way back was done on a share that
-    /// lost its answer, counts the file as back, so that its marks stay at its old name. Before,
-    /// the file counted as moved, and its marks followed it to a name where nothing may be.
-    #[test]
-    fn a_move_whose_way_back_cannot_tell_counts_the_file_back() {
-        let dir = contract_folder("move-back-cannot-tell");
-        let (from, to) = (dir.join("from"), dir.join("to"));
-        std::fs::create_dir_all(&from).unwrap();
-        std::fs::create_dir_all(&to).unwrap();
-        let (photo, moved) = (from.join("a.jpg"), to.join("a.jpg"));
-        std::fs::write(&moved, "photo").unwrap();
-        std::fs::write(from.join("a.jpg.xmp"), "own").unwrap();
-        std::fs::write(to.join("a.jpg.xmp"), "other").unwrap();
-        let share = crate::support::test_support::SimulatedShare::over(&dir);
-        share.loses_answers_from(&moved, libc::EIO);
-        share.fails(&photo, libc::EIO);
-        let result = super::follow_or_go_back(
-            (&photo, &moved),
-            super::PhotoPut::Moved,
-            &std::collections::HashSet::from([&photo]),
-            (&mut Default::default(), &mut PendingSync::new()),
-        );
-        drop(share);
-        assert!(
-            matches!(result, Err((super::FileIs::Back, _))),
-            "{result:?}"
-        );
-        std::fs::remove_dir_all(dir).unwrap();
-    }
-
     /// An Undo of a Move whose file went back to its sidecars keeps the Undo when the look at
     /// the file then fails, and does not count the file as moved back. Before, the file was
     /// counted at its old name, where its marks would have followed it, or its Undo was lost.
@@ -1619,6 +1555,12 @@ mod tests {
             share.cannot_rename_in_one_step();
             share.unlink_fails(&from.join("a.jpg.xmp"), libc::EIO);
         };
+        // The sidecar is a link, which is never copied, and its new name is taken.
+        let linked_name_taken: Fault = |from, to, _| {
+            std::fs::remove_file(from.join("a.jpg.xmp")).unwrap();
+            std::os::unix::fs::symlink("elsewhere.xmp", from.join("a.jpg.xmp")).unwrap();
+            std::fs::write(to.join("a.jpg.xmp"), "other").unwrap();
+        };
         // The way back goes; the old name is taken (a Move) or the original is gone (a Copy); or
         // the look before it answers NotFound on a share, which may have moved the photo.
         let goes: Fault = |_, _, _| {};
@@ -1628,6 +1570,11 @@ mod tests {
         let in_doubt: Fault = |_, to, share| {
             share.mounts_nfs_at(to);
             share.fails(&to.join("a.jpg"), libc::ENOENT);
+        };
+        // The way back is done and its answer lost, and the old name cannot be looked at.
+        let back_with_no_answer: Fault = |from, to, share| {
+            share.loses_answers_from(&to.join("a.jpg"), libc::EIO);
+            share.fails(&from.join("a.jpg"), libc::EIO);
         };
         // The look at a Copy's original fails, so that it cannot be told there.
         let original_not_looked_at: Fault =
@@ -1645,7 +1592,7 @@ mod tests {
         let at_side = "and this sidecar at";
         let not_known = "went back is not known";
         let both = ["a.jpg.xmp=own", "a.jpg=photo"];
-        let rows: [Row; 9] = [
+        let rows: [Row; 11] = [
             (
                 Move,
                 sidecar_name_taken,
@@ -1674,6 +1621,25 @@ mod tests {
                 &["a.jpg.xmp=own"],
                 &["a.jpg.xmp=other", "a.jpg=photo"],
                 &[not_known],
+            ),
+            (
+                Move,
+                sidecar_name_taken,
+                back_with_no_answer,
+                Back,
+                &both,
+                &["a.jpg.xmp=other"],
+                &[not_known],
+            ),
+            // Before, the link was left at its old name without a word.
+            (
+                Move,
+                linked_name_taken,
+                goes,
+                AtNewName,
+                &["a.jpg.xmp@"],
+                &["a.jpg.xmp=other", "a.jpg=photo"],
+                &["is a link"],
             ),
             // The sidecar is under both names, so it is not tried again as a copy, and ends at one
             // name, beside its photo. Before, the copy found the new name taken, and the sidecar

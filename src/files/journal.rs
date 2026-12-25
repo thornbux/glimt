@@ -5363,30 +5363,34 @@ mod tests {
         remove_fat_card(&dir, &card);
     }
 
-    /// A killed delete on a FAT card plugged in again under another device number, with the
-    /// same volume, finishes its log, while another card under the old device number still keeps
-    /// it. Before, the device was compared beside the volume, so such a log stayed until the card
-    /// got its old device number again.
+    /// A killed delete on a FAT card or an ext4 stick, plugged in again under another device
+    /// number with the same volume, finishes its log, while another disk under the old device
+    /// number still keeps it. Before, the device was compared beside the volume of a card, and
+    /// alone on a stick, so such a log stayed until the disk got its old device number again, and
+    /// the file missing from another stick counted as deleted.
     #[test]
-    fn a_fat_card_back_under_another_device_number_finishes_its_log() {
-        let (dir, card, logs) = fat_card("start-fat-card-device");
-        let (a, b) = (card.join("a.png"), card.join("b.png"));
-        std::fs::write(&b, "b").unwrap();
-        card_volume(&card, Some("1111-AAAA"));
-        let hidden =
-            leave_hidden_sidecars(&logs, &[a.clone(), b.clone()], std::slice::from_ref(&a));
-        card_volume(&card, Some("2222-BBBB"));
-        let found = start_counting(&logs);
-        assert!(hidden.iter().all(|h| h.exists()), "a hidden sidecar went");
-        assert_eq!(found, 1);
-        card_volume(&card, Some("1111-AAAA"));
-        super::ON_ANOTHER_DEVICE.with_borrow_mut(|folders| folders.push(card.clone()));
-        let found = start_counting(&logs);
-        super::ON_ANOTHER_DEVICE.with_borrow_mut(Vec::clear);
-        assert_put_right_on_the_card(&a, &b, &hidden);
-        assert_eq!(found, 1);
-        assert_eq!(logs_in(&logs), 0);
-        remove_fat_card(&dir, &card);
+    fn a_disk_back_under_another_device_number_finishes_its_log() {
+        for file_system in ["vfat", "ext4"] {
+            let (dir, card, logs) = fat_card("start-another-device");
+            crate::files::file_ops::test_mount(&card, Some(file_system));
+            let (a, b) = (card.join("a.png"), card.join("b.png"));
+            std::fs::write(&b, "b").unwrap();
+            card_volume(&card, Some("1111-AAAA"));
+            let hidden =
+                leave_hidden_sidecars(&logs, &[a.clone(), b.clone()], std::slice::from_ref(&a));
+            card_volume(&card, Some("2222-BBBB"));
+            let found = start_counting(&logs);
+            assert!(hidden.iter().all(|h| h.exists()), "{file_system}");
+            assert_eq!(found, 1, "{file_system}");
+            card_volume(&card, Some("1111-AAAA"));
+            super::ON_ANOTHER_DEVICE.with_borrow_mut(|folders| folders.push(card.clone()));
+            let found = start_counting(&logs);
+            super::ON_ANOTHER_DEVICE.with_borrow_mut(Vec::clear);
+            assert_put_right_on_the_card(&a, &b, &hidden);
+            assert_eq!(found, 1, "{file_system}");
+            assert_eq!(logs_in(&logs), 0, "{file_system}");
+            remove_fat_card(&dir, &card);
+        }
     }
 
     /// A killed delete of a folder's files on a FAT card, whose folder is gone at the next start
@@ -5468,46 +5472,6 @@ mod tests {
         super::start_on(&logs);
         assert_eq!(std::fs::read_dir(&logs).unwrap().count(), 0);
         assert!(renamed.is_dir() && crate::files::file_io::is_surely_gone(&hidden));
-        remove_fat_card(&dir, &card);
-    }
-
-    /// A killed delete on an ext4 stick, plugged in again under another device number with the
-    /// same volume, finishes its log. Before, only FAT and exFAT noted a volume, so the device
-    /// was compared, and the log stayed until the stick got its old device number again.
-    #[test]
-    fn an_ext4_stick_back_under_another_device_number_finishes_its_log() {
-        let (dir, card, logs) = fat_card("start-ext4-device");
-        crate::files::file_ops::test_mount(&card, Some("ext4"));
-        let a = card.join("a.png");
-        card_volume(&card, Some("aaaa-1111"));
-        let hidden =
-            leave_hidden_sidecars(&logs, std::slice::from_ref(&a), std::slice::from_ref(&a));
-        super::ON_ANOTHER_DEVICE.with_borrow_mut(|folders| folders.push(card.clone()));
-        let found = start_counting(&logs);
-        super::ON_ANOTHER_DEVICE.with_borrow_mut(Vec::clear);
-        assert!(
-            hidden.iter().all(|h| !h.exists()),
-            "a hidden sidecar stayed"
-        );
-        assert_eq!(found, 1);
-        remove_fat_card(&dir, &card);
-    }
-
-    /// A killed delete on an ext4 stick, read while another stick with another volume is at the
-    /// same path under the old device number, keeps the hidden sidecar and the log. Before, the
-    /// device was compared alone, and the other stick's missing file counted as deleted.
-    #[test]
-    fn another_volume_under_the_old_device_number_is_another_disk() {
-        let (dir, card, logs) = fat_card("start-ext4-other");
-        crate::files::file_ops::test_mount(&card, Some("ext4"));
-        let a = card.join("a.png");
-        card_volume(&card, Some("aaaa-1111"));
-        let hidden =
-            leave_hidden_sidecars(&logs, std::slice::from_ref(&a), std::slice::from_ref(&a));
-        card_volume(&card, Some("bbbb-2222"));
-        let found = start_counting(&logs);
-        assert!(hidden.iter().all(|h| h.exists()), "a hidden sidecar went");
-        assert_eq!(found, 1);
         remove_fat_card(&dir, &card);
     }
 
@@ -5630,7 +5594,8 @@ mod tests {
 
     /// A killed delete on a FAT card, read where no volume can be read, as in the Flatpak, is
     /// told by its device as in Glimt 0.97 when its medium was noted in an earlier boot, or not
-    /// at all, as in a log of 0.97. A job killed by a power cut is read in a new boot, where
+    /// at all, as in a log of 0.97. It is so also when the card's volume was noted, as after a
+    /// switch to the Flatpak (#278). A job killed by a power cut is read in a new boot, where
     /// the kernel numbers the cards again, so the medium cannot tell. Before, such a log stayed
     /// for good, told at every start, and the marks of its files were never forgotten.
     #[test]
@@ -5639,19 +5604,27 @@ mod tests {
         let (a, b) = (card.join("a.png"), card.join("b.png"));
         std::fs::write(&b, "b").unwrap();
         super::ON_A_BLOCK_DEVICE.with_borrow_mut(|on| on.push(card.clone()));
-        super::VOLUMES_UNREADABLE.set(true);
-        for medium_at_the_job in [Some("0ld-b007:1"), None] {
-            for medium_now in [Some("b007:1"), None] {
-                card_medium(&card, medium_at_the_job);
-                let hidden =
-                    leave_hidden_sidecars(&logs, &[a.clone(), b.clone()], std::slice::from_ref(&a));
-                card_medium(&card, medium_now);
-                let found = start_counting(&logs);
-                let what = format!("{medium_at_the_job:?} {medium_now:?}");
-                assert_put_right_on_the_card(&a, &b, &hidden);
-                assert_eq!(found, 1);
-                assert_eq!(logs_in(&logs), 0, "{what}");
-            }
+        for (volume_at_the_job, medium_at_the_job, medium_now) in [
+            (None, Some("0ld-b007:1"), Some("b007:1")),
+            (None, Some("0ld-b007:1"), None),
+            (None, None, Some("b007:1")),
+            (None, None, None),
+            (Some("1111-AAAA"), Some("0ld-b007:1"), Some("b007:1")),
+            (Some("1111-AAAA"), None, Some("b007:1")),
+        ] {
+            super::VOLUMES_UNREADABLE.set(volume_at_the_job.is_none());
+            card_volume(&card, volume_at_the_job);
+            card_medium(&card, medium_at_the_job);
+            let hidden =
+                leave_hidden_sidecars(&logs, &[a.clone(), b.clone()], std::slice::from_ref(&a));
+            super::VOLUMES_UNREADABLE.set(true);
+            card_volume(&card, None);
+            card_medium(&card, medium_now);
+            let found = start_counting(&logs);
+            let what = format!("{volume_at_the_job:?} {medium_at_the_job:?} {medium_now:?}");
+            assert_put_right_on_the_card(&a, &b, &hidden);
+            assert_eq!(found, 1, "{what}");
+            assert_eq!(logs_in(&logs), 0, "{what}");
         }
         super::VOLUMES_UNREADABLE.set(false);
         super::ON_A_BLOCK_DEVICE.with_borrow_mut(Vec::clear);
@@ -5770,35 +5743,6 @@ mod tests {
             assert_eq!(logs_in(&logs), 0, "{kind}");
         }
         super::VOLUMES_UNREADABLE.set(false);
-        super::ON_A_BLOCK_DEVICE.with_borrow_mut(Vec::clear);
-        remove_fat_card(&dir, &card);
-    }
-
-    /// A killed delete on a FAT card whose volume was noted, read in a later boot where no
-    /// volume can be read, as after a switch to the Flatpak, is told by its device, as one
-    /// without a volume noted is. Before, only the medium could tell it there, which a new boot
-    /// numbers anew, so the log stayed for good, told at every start (#278).
-    /// Risk: a killed delete's log on a FAT card stays for good, told at every start.
-    #[test]
-    fn a_card_whose_volume_cannot_be_found_in_a_later_boot_is_told_by_its_device() {
-        let (dir, card, logs) = fat_card("start-volume-later-boot");
-        let (a, b) = (card.join("a.png"), card.join("b.png"));
-        std::fs::write(&b, "b").unwrap();
-        super::ON_A_BLOCK_DEVICE.with_borrow_mut(|on| on.push(card.clone()));
-        for medium_at_the_job in [Some("0ld-b007:1"), None] {
-            card_volume(&card, Some("1111-AAAA"));
-            card_medium(&card, medium_at_the_job);
-            let hidden =
-                leave_hidden_sidecars(&logs, &[a.clone(), b.clone()], std::slice::from_ref(&a));
-            card_volume(&card, None);
-            card_medium(&card, Some("b007:1"));
-            super::VOLUMES_UNREADABLE.set(true);
-            let found = start_counting(&logs);
-            super::VOLUMES_UNREADABLE.set(false);
-            assert_put_right_on_the_card(&a, &b, &hidden);
-            assert_eq!(found, 1);
-            assert_eq!(logs_in(&logs), 0);
-        }
         super::ON_A_BLOCK_DEVICE.with_borrow_mut(Vec::clear);
         remove_fat_card(&dir, &card);
     }

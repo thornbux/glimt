@@ -944,9 +944,14 @@ mod tests {
     /// A link keeps WCAG AA (4.5) on the panel, a window and a grid's stripe in every built-in
     /// theme on a dark and on a light desktop, and with a desktop's orange or yellow accent. An
     /// accent that needs it is changed only as far as the link needs (under 5 where it changed).
-    /// Risk: a link in GNOME's blue on a light window (3.7) or on a stripe (3.1).
+    /// The same holds for the text drawn on the selection's fill (a selected item, a menu's row
+    /// that is on, selected text), which egui draws in the theme's override of the text colour
+    /// where there is one, else in the selection's own.
+    /// Risk: a link in GNOME's blue on a light window (3.7) or on a stripe (3.1), white text on
+    /// Dark's or GNOME's blue (3.3, 3.8), or a theme's own text colour on its accent (white on
+    /// High Contrast's gold, 1.4), which could hardly be read.
     #[test]
-    fn links_are_readable_in_every_look() {
+    fn links_and_text_on_the_selection_are_readable_in_every_look() {
         use crate::ui::file_list::contrast;
         use eframe::egui::Color32;
         let orange = Color32::from_rgb(0xed, 0x5b, 0x00);
@@ -976,39 +981,10 @@ mod tests {
                         link == accent || lowest < 5.0,
                         "{look}: {accent:?} became {link:?}"
                     );
-                }
-            }
-        }
-    }
-
-    /// The text drawn on the selection's fill (a selected item, a menu's row that is on, selected
-    /// text) keeps WCAG AA (4.5) in every built-in theme on a dark and on a light desktop, and
-    /// with a desktop's orange or yellow accent. egui draws it in the theme's override of the
-    /// text colour where there is one, else in the selection's own. An accent that needs it is
-    /// darkened or lightened only as far as the text needs (under 5).
-    /// Risk: white text on Dark's or GNOME's blue (3.3, 3.8), or a theme's own text colour on
-    /// its accent (white on High Contrast's gold, 1.4), which could hardly be read.
-    #[test]
-    fn text_on_the_selection_is_readable_in_every_look() {
-        use crate::ui::file_list::contrast;
-        use eframe::egui::Color32;
-        let orange = Color32::from_rgb(0xed, 0x5b, 0x00);
-        let yellow = Color32::from_rgb(0xf6, 0xd3, 0x2d);
-        for (name, _) in super::BUILT_IN {
-            for desktop_dark in [true, false] {
-                for desktop_accent in [None, Some(orange), Some(yellow)] {
-                    let ctx = eframe::egui::Context::default();
-                    let theme = super::built_in_theme(name);
-                    super::apply(&ctx, &theme, Some(desktop_dark), desktop_accent);
-                    let visuals = ctx.global_style().visuals.clone();
-                    let (fill, accent) = (
-                        visuals.selection.bg_fill,
-                        super::accent_of(&theme, desktop_accent),
-                    );
+                    let fill = visuals.selection.bg_fill;
                     let text =
                         (visuals.override_text_color).unwrap_or(visuals.selection.stroke.color);
                     let ratio = contrast(text, fill);
-                    let look = format!("{name}, dark desktop {desktop_dark}, {desktop_accent:?}");
                     assert!(ratio >= 4.5, "{look}: {text:?} on {fill:?}: {ratio}");
                     assert!(
                         fill == accent || ratio < 5.0,
