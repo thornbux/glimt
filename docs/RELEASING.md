@@ -206,7 +206,9 @@ they stop nothing.
 
 The run builds the branch, the last release and the fixed reference (Glimt 0.110.0, `reference`
 in `run.sh`) with every feature in Docker (`rust:1`), and runs `tools/release-tests/tests.sh`
-there. The last release and the reference are built once and kept by their commits in the volume
+there. The last release goes through a section only when the section is new or changed since it, which
+shows that the section fails there, or when the section compares the two, and through the timings.
+The last release and the reference are built once and kept by their commits in the volume
 `glimt-target`, a binary of about 50 MB each. The reference is built in the last release's build
 folder, which holds most of its crates already. Each run has a virtual X display, an ordinary
 user, a separate `HOME` and XDG folders, generated pictures, and a script named `zenity` early

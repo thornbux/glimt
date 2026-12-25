@@ -126,7 +126,21 @@ calls = [f"{title(x)}: {f}" for x, mine in zip(checks, own) for f in sorted(in_s
 if calls:
     sys.exit("FAIL a section calls a function that another section defines; define it in the"
              " head of tests.sh:\n" + "\n".join(calls))
-starts = [1 + x.count("start ")* (2 if "for v in new old" in x else 1) for x in checks]
+# A section shows once that it fails on OLD, the last release: in the release that adds or changes
+# it. After that OLD's result is only a note, so a section that is as OLD's own tests.sh had it runs
+# NEW alone. One that names OLD anywhere but in its loop and its notes compares the two, and runs both.
+both = "for v in new old; do"
+try:
+    before = open(f"{work}/old/tools/release-tests/tests.sh").read()
+except OSError:
+    before = ""
+def compares(x):
+    rest = re.sub(r'\bnote "[^"]*(?:"[^"\n]*"[^"\n]*)*"', "", code(x).replace(both, ""))
+    return re.search(r"(?<![a-zA-Z])old(?![a-zA-Z])", rest)
+runs_old = [both in x and (x.strip() not in before or bool(compares(x))) for x in checks]
+checks = [x if old_too else x.replace(both, "for v in new; do") for x, old_too in zip(checks, runs_old)]
+print(f"the last release: run in {sum(runs_old)} of {len(checks)} sections, new, changed or comparing")
+starts = [1 + x.count("start ") * (2 if both in x else 1) for x in checks]
 known = [(seconds[title(x)], n) for x, n in zip(checks, starts) if title(x) in seconds]
 per_start = sum(s for s, _ in known) / sum(n for _, n in known) if known else 1
 weight = [seconds.get(title(x), n * per_start) for x, n in zip(checks, starts)]
