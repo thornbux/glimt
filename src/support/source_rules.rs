@@ -1816,37 +1816,6 @@ fn struct_name(line: &str) -> Option<&str> {
     rest.ends_with('{').then_some(name)
 }
 
-/// The names a `crate::` path can start with: every module, which is a file's name without its
-/// folder and `.rs`, and every folder of modules.
-fn module_names() -> Vec<String> {
-    let mut names: Vec<String> = Vec::new();
-    for (path, _) in rust_sources() {
-        let mut parts: Vec<&str> = path.trim_end_matches(".rs").split('/').collect();
-        names.push(parts.pop().unwrap().to_owned());
-        names.extend(parts.into_iter().map(str::to_owned));
-    }
-    names.sort();
-    names.dedup();
-    names
-}
-
-/// The names a `crate::` path can start with: main.rs's own modules, a file directly in `src/`
-/// or a folder of modules. A module inside a folder is not one, as `crate::config` reaches it
-/// only through an import in main.rs.
-fn root_names() -> Vec<String> {
-    let mut names: Vec<String> = (rust_sources().into_iter())
-        .map(|(path, _)| {
-            path.trim_end_matches(".rs")
-                .split('/')
-                .next()
-                .unwrap()
-                .to_owned()
-        })
-        .collect();
-    names.dedup();
-    names
-}
-
 /// The Rust files of `sources`.
 pub(crate) fn rust_sources() -> Vec<(String, String)> {
     (sources().into_iter())
@@ -3064,156 +3033,82 @@ fn table_is_short(lines: &[String], first: usize, last: usize) -> Result<(), Str
     Ok(())
 }
 
-/// The first name of every `crate::` path in `lines`, with its line number: in `crate::{…}`,
-/// also over several lines, the first name of each entry (nested braces belong to their
-/// entry); `*` for a glob.
-fn crate_paths(lines: &[String]) -> Vec<(usize, String)> {
-    let code = lines.join("\n");
-    let line_of = |at: usize| code[..at].matches('\n').count() + 1;
-    let word = |c: char| c == '_' || c.is_alphanumeric();
-    let mut paths = Vec::new();
-    for (at, _) in code.match_indices("crate::") {
-        // Not the end of another word, nor $crate in a macro.
-        if code[..at]
-            .chars()
-            .next_back()
-            .is_some_and(|c| c == '$' || word(c))
-        {
-            continue;
-        }
-        let rest = &code[at + "crate::".len()..];
-        let Some(inner) = rest.strip_prefix('{') else {
-            let name: String = rest.chars().take_while(|&c| word(c) || c == '*').collect();
-            paths.push((line_of(at), name));
+/// Returns the first name of every `crate::` path in `code`: of `crate::{…}`, the first name of
+/// each of its entries, and `*` for a glob.
+fn crate_names(code: &str) -> Vec<String> {
+    let first = |path: &str| -> String {
+        let is_of_a_name = |c: &char| "_*".contains(*c) || c.is_alphanumeric();
+        path.trim_start().chars().take_while(is_of_a_name).collect()
+    };
+    let step = |c: char| i32::from(c == '{') - i32::from(c == '}');
+    let mut names = Vec::new();
+    for path in code.split("crate::").skip(1) {
+        let Some(entries) = path.strip_prefix('{') else {
+            names.push(first(path));
             continue;
         };
-        let (mut depth, mut name, mut taking) = (1, String::new(), true);
-        // Where the name being read starts in `code`, for its line.
-        let mut entry = at;
-        let base = code.len() - inner.len();
-        for (from, c) in inner.char_indices().map(|(k, c)| (base + k, c)) {
-            match c {
-                '{' => (depth, taking) = (depth + 1, false),
-                '}' => depth -= 1,
-                ',' if depth == 1 => {
-                    paths.push((line_of(entry), std::mem::take(&mut name)));
-                    taking = true;
-                }
-                c if depth == 1 && taking && (word(c) || c == '*') => {
-                    if name.is_empty() {
-                        entry = from;
-                    }
-                    name.push(c)
-                }
-                _ if !name.is_empty() => taking = false,
-                _ => {}
-            }
-            if depth == 0 {
-                paths.push((line_of(entry), name));
-                break;
-            }
-        }
+        let (mut open, mut depth) = (1, 0);
+        let end = entries.find(|c| {
+            open += step(c);
+            open == 0
+        });
+        let entries = entries[..end.unwrap_or(entries.len())].split(|c| {
+            depth += step(c);
+            c == ',' && depth == 0
+        });
+        names.extend(entries.map(first));
     }
-    paths.retain(|(_, name)| !name.is_empty());
-    paths
+    names
 }
 
-/// A name is imported from the module that defines it, `crate::files::config::Config`, not through
-/// main.rs's own imports (`crate::Config`), which hide where it lives and break when main.rs
-/// stops using it; and never `crate::*`.
+/// A name is imported from the module that defines it, `crate::files::config::Config`, and never
+/// through main.rs's own imports (`crate::Config`, or `super::Config` outside an inline module),
+/// which hide where it lives and break when main.rs stops using it. main.rs too names its modules
+/// with `crate::`.
 #[test]
 fn imports_name_where_defined() {
-    let files = rust_sources();
-    let modules = root_names();
-    let main = code_lines(&source("main.rs"));
-    let main_end = tests_start(&main);
-    let words = [
-        "struct ", "enum ", "fn ", "type ", "const ", "static ", "trait ", "mod ",
-    ];
-    // main.rs's lines at the top level, and in a top-level extern block (malloc_trim).
-    let mut in_extern = false;
-    let top: Vec<&str> = (main[..main_end].iter())
-        .filter(|l| {
-            let opens = without_qualifiers(l).starts_with("extern ") && l.ends_with('{');
-            in_extern = (in_extern || opens) && l.as_str() != "}";
-            indent(l) == 0 || in_extern
-        })
-        .map(|l| without_qualifiers(l.trim_start()))
+    let main = code_lines(&source("main.rs")).join("\n");
+    let uses: Vec<&str> = (main.split("\nuse ").skip(1))
+        .filter_map(|rest| rest.split(';').next())
         .collect();
-    // An item main.rs defines there, a macro exported to the crate root, or main.rs's tests
-    // module. A macro that is not exported, such as config!, is no name at the root. The code
-    // without its comments is searched, so an attribute that is commented out does not count.
-    let code: Vec<String> = (files.iter())
-        .map(|(_, t)| code_lines(t).join("\n"))
-        .collect();
-    let defined = |name: &str| {
-        let defines = |l: &&str| {
-            words.iter().any(|w| {
-                (l.strip_prefix(w).and_then(|r| r.strip_prefix(name)))
-                    .is_some_and(|r| !r.starts_with(|c: char| c == '_' || c.is_alphanumeric()))
-            })
-        };
-        let macro_rule = format!("#[macro_export]\nmacro_rules! {name} ");
-        top.iter().any(defines) || code.iter().any(|c| c.contains(&macro_rule)) || name == "tests"
-    };
-    let mut wrong = Vec::new();
-    for (file, text) in &files {
-        for (line, name) in crate_paths(&code_lines(text)) {
-            if !modules.contains(&name) && !defined(&name) {
-                wrong.push(format!("{file}:{line}: crate::{name}"));
-            }
+    // The names main.rs imports: the last of each path, and `threads` of `threads::{self}`.
+    let mut through_main = vec!["*".to_owned()];
+    for path in &uses {
+        for entry in path.replace("::{self", ",").split([',', '{', '}']) {
+            through_main.extend(entry.split([' ', ':', '\n']).next_back().map(str::to_owned));
         }
     }
-    assert!(
-        wrong.is_empty(),
-        "import these from the module that defines them:\n{}",
-        wrong.join("\n")
-    );
-}
-
-/// In a file's own code `super::` is the crate root, main.rs: the same way round its imports
-/// as `crate::Name`. It is for the tests and inline modules, where it is the file's module.
-#[test]
-fn super_only_inside_modules() {
-    let mut wrong = Vec::new();
+    let mut wrong: Vec<String> = (uses.iter())
+        .filter(|path| main.contains(&format!("\nmod {};", path.split("::").next().unwrap())))
+        .map(|path| format!("main.rs: use {path}"))
+        .collect();
     for (file, text) in rust_sources() {
         let lines = code_lines(&text);
+        let names = crate_names(&lines.join("\n"));
+        let through = |n: &&String| !n.is_empty() && through_main.contains(n);
+        wrong.extend((names.iter().filter(through)).map(|n| format!("{file}: crate::{n}")));
         let mut i = 0;
         while i < lines.len() {
-            let line = &lines[i];
-            if without_qualifiers(line).starts_with("mod ") && line.ends_with('{') {
-                i = block_end(&lines, i).unwrap_or(lines.len()) + 1;
-                continue;
-            }
-            if line.contains("super::") {
-                wrong.push(format!("{file}:{}", i + 1));
+            if without_qualifiers(&lines[i]).starts_with("mod ") && lines[i].ends_with('{') {
+                i = block_end(&lines, i).unwrap_or(lines.len());
+            } else if lines[i].contains("super::") {
+                wrong.push(format!("{file}:{}: super::", i + 1));
             }
             i += 1;
         }
     }
     assert!(
         wrong.is_empty(),
-        "super:: outside the tests:\n{}",
+        "import from the module that defines it:\n{}",
         wrong.join("\n")
     );
 }
 
-/// main.rs imports from its modules as every other file does, `use crate::ui::actions::…`, not
-/// `use actions::…`.
+/// The check above reads a path alone, in braces, over several lines, and a glob.
 #[test]
-fn main_names_its_modules_with_crate() {
-    let modules = module_names();
-    for (i, line) in code_lines(&source("main.rs")).iter().enumerate() {
-        let first = (without_qualifiers(line).strip_prefix("use "))
-            .and_then(|l| l.split("::").next())
-            .filter(|m| modules.iter().any(|x| x == m));
-        assert!(
-            first.is_none(),
-            "main.rs:{}: use crate::{}",
-            i + 1,
-            first.unwrap_or_default()
-        );
-    }
+fn crate_names_are_read_in_every_form() {
+    let code = "crate::Config::new(); use crate::{files::{a, b}, Busy,\n    tf};\nuse crate::*;";
+    assert_eq!(crate_names(code), ["Config", "files", "Busy", "tf", "*"]);
 }
 
 /// docs/ARCHITECTURE.md's table under "Code layout" has a row for every source file, and no
