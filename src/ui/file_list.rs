@@ -510,20 +510,15 @@ impl FolderSize {
         self.is_sum_owed |= self.total != Some(NOT_COUNTED_ON_A_SHARE);
     }
 
-    /// Returns whether a sum is owed or under way.
-    pub(crate) fn is_summed_or_owed(&self) -> bool {
-        self.is_sum_owed || self.sums.is_some()
+    /// Returns whether a sum is under way, or done and not taken yet.
+    pub(crate) fn is_summed(&self) -> bool {
+        self.sums.is_some()
     }
 
-    /// Returns whether the sum owed is to start now. It waits for the sum under way, for the rest
-    /// after it, at whose end it asks for a frame, and while `files_leave`: a delete, a move or a
-    /// rename takes files out of the folder. The bytes of a delete are subtracted at its start, so
-    /// a sum that runs beside it is not right, and one more is owed.
-    pub(crate) fn is_sum_due(&mut self, files_leave: bool, ctx: &egui::Context) -> bool {
-        if files_leave && self.sums.is_some() {
-            self.owe_a_sum();
-        }
-        if files_leave || self.sums.is_some() || !self.is_sum_owed {
+    /// Returns whether a sum is owed that nothing in the size itself holds back. It waits for the
+    /// sum under way, and for the rest after it, at whose end it asks for a frame.
+    pub(crate) fn is_sum_due(&self, ctx: &egui::Context) -> bool {
+        if self.sums.is_some() || !self.is_sum_owed {
             return false;
         }
         let now = threads::now();

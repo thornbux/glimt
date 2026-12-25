@@ -3438,15 +3438,15 @@ impl crate::App {
     /// their listings alone. The sum waits for a listing that runs, whose end draws a frame: a
     /// file written after the sum passed its folder and before the listing read it is in the list
     /// and is told by no watcher, so a sum beside the listing could miss it for good. Listings for
-    /// changes rest after each other, which leaves the sum room to start.
+    /// changes rest after each other, which leaves the sum room to start. It waits too while a
+    /// delete, a move or a rename takes files out of the folder, whose end also draws a frame.
     pub(crate) fn sum_folder_when_owed(&mut self, ctx: &egui::Context) {
         let is_one_place = self.folder.collection.is_none() && self.folder.folders.is_empty();
-        if !is_one_place || !self.status_bar.folder_size().is_summed_or_owed() {
-            return;
-        }
-        let files_leave = self.a_job_works_in_the_places_shown();
-        let is_due = self.status_bar.folder_size().is_sum_due(files_leave, ctx);
-        if !is_due || self.folder.listing_rx.is_some() {
+        if !is_one_place
+            || !self.status_bar.folder_size().is_sum_due(ctx)
+            || self.folder.listing_rx.is_some()
+            || self.a_job_works_in_the_places_shown()
+        {
             return;
         }
         let (tx, rx) = mpsc::channel();
@@ -3461,6 +3461,12 @@ impl crate::App {
     }
 
     pub(crate) fn receive_sizes(&mut self) {
+        // Asked before the sums are taken, as a sum of a small folder may begin and end between two
+        // frames. The bytes of a delete are subtracted at its start, so a sum that ran beside it
+        // is not right.
+        if self.status_bar.folder_size().is_summed() && self.a_job_works_in_the_places_shown() {
+            self.status_bar.folder_size().owe_a_sum();
+        }
         self.status_bar.receive_sizes();
         let mut size = self.list.match_size();
         self.search.receive_match_size(&mut size);
@@ -5180,7 +5186,9 @@ mod tests {
 
     /// The folder's size is right in the end when a delete, or its Undo, runs beside a sum, which
     /// may have counted the files or not: the folder is summed once more, after the work. A sum
-    /// that a whole read starts beside a delete is followed by another too.
+    /// that a whole read starts beside a delete is followed by another too, also one that is done
+    /// before a frame sees it. Before, no other followed that one, and the size kept the files
+    /// that then went.
     #[test]
     fn a_delete_and_its_undo_beside_a_sum_end_with_the_right_size() {
         use crate::files::file_ops::JobWrites;
@@ -5238,6 +5246,12 @@ mod tests {
         let job = app.start_job_of("Deleting", 1, JobWrites::TheFiles, vec![a.clone()]);
         app.start_listing(&ctx);
         ends(&mut app, 2 * one);
+        let (sums, rx) = std::sync::mpsc::channel();
+        app.status_bar.sum_folder(rx);
+        sums.send(2 * one).unwrap();
+        drop(sums);
+        app.poll_background(&ctx);
+        assert_eq!(app.status_bar.folder_total(), Some(2 * one));
         std::fs::remove_file(&a).unwrap();
         drop(job);
         ends(&mut app, one);
