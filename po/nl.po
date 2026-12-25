@@ -1648,8 +1648,8 @@ msgstr "Zoom"
 
 #: src/main.rs
 #, fuzzy
-msgid "{doing} {done} of {total}…{more}"
-msgstr "{doing} {done} van {total} …{more}"
+msgid "{activity} {done} of {total}…{more}"
+msgstr "{activity} {done} van {total} …{more}"
 
 #: src/main.rs
 #, fuzzy
@@ -4397,3 +4397,68 @@ msgstr "Het kleurprofiel kon niet worden gewijzigd, omdat Glimt op een fout stui
 #, fuzzy
 msgid "{name}: Glimt met an error while it ran the tool"
 msgstr "{name}: Glimt stuitte op een fout bij het uitvoeren van het hulpmiddel"
+
+#: src/files/file_ops.rs
+#, fuzzy
+msgid "Finishing…"
+msgstr "Afronden…"
+
+#: src/features/duplicates.rs
+#, fuzzy
+msgid "{files} moved to the trash."
+msgstr "{files} naar prullenbak verplaatst."
+
+#: src/features/duplicates.rs
+#, fuzzy
+msgid "{gone} of {files} moved to the trash."
+msgstr "{gone} van {files} naar prullenbak verplaatst."
+
+#: src/features/duplicates.rs
+#, fuzzy
+msgid "{files} deleted."
+msgstr "{files} verwijderd."
+
+#: src/features/duplicates.rs
+#, fuzzy
+msgid "{gone} of {files} deleted."
+msgstr "{gone} van {files} verwijderd."
+
+#: src/features/duplicates.rs
+#, fuzzy
+msgid "Stopped: {result}"
+msgstr "Gestopt: {result}"
+
+#: src/features/duplicates.rs
+#, fuzzy
+msgid "1 is still there."
+msgstr "1 staat er nog."
+
+#: src/features/duplicates.rs
+#, fuzzy
+msgid "{n} are still there."
+msgstr "{n} staan er nog."
+
+#: src/features/duplicates.rs
+#, fuzzy
+msgid "1 may still be there."
+msgstr "1 staat er misschien nog."
+
+#: src/features/duplicates.rs
+#, fuzzy
+msgid "{n} may still be there."
+msgstr "{n} staan er misschien nog."
+
+#: src/features/duplicates.rs
+#, fuzzy
+msgid "1 is no longer there."
+msgstr "1 staat er niet meer."
+
+#: src/features/duplicates.rs
+#, fuzzy
+msgid "{n} are no longer there."
+msgstr "{n} staan er niet meer."
+
+#: src/features/duplicates.rs
+#, fuzzy
+msgid "No duplicates left."
+msgstr "Geen duplicaten meer over."

@@ -1648,8 +1648,8 @@ msgstr "Zoom"
 
 #: src/main.rs
 #, fuzzy
-msgid "{doing} {done} of {total}…{more}"
-msgstr "{doing} {done} af {total} …{more}"
+msgid "{activity} {done} of {total}…{more}"
+msgstr "{activity} {done} af {total} …{more}"
 
 #: src/main.rs
 #, fuzzy
@@ -4397,3 +4397,68 @@ msgstr "Farveprofilen kunne ikke skiftes, fordi Glimt fik en fejl"
 #, fuzzy
 msgid "{name}: Glimt met an error while it ran the tool"
 msgstr "{name}: Glimt fik en fejl, mens værktøjet kørte"
+
+#: src/files/file_ops.rs
+#, fuzzy
+msgid "Finishing…"
+msgstr "Afslutter …"
+
+#: src/features/duplicates.rs
+#, fuzzy
+msgid "{files} moved to the trash."
+msgstr "{files} flyttet til papirkurven."
+
+#: src/features/duplicates.rs
+#, fuzzy
+msgid "{gone} of {files} moved to the trash."
+msgstr "{gone} af {files} flyttet til papirkurven."
+
+#: src/features/duplicates.rs
+#, fuzzy
+msgid "{files} deleted."
+msgstr "{files} slettet."
+
+#: src/features/duplicates.rs
+#, fuzzy
+msgid "{gone} of {files} deleted."
+msgstr "{gone} af {files} slettet."
+
+#: src/features/duplicates.rs
+#, fuzzy
+msgid "Stopped: {result}"
+msgstr "Stoppet: {result}"
+
+#: src/features/duplicates.rs
+#, fuzzy
+msgid "1 is still there."
+msgstr "1 er der stadig."
+
+#: src/features/duplicates.rs
+#, fuzzy
+msgid "{n} are still there."
+msgstr "{n} er der stadig."
+
+#: src/features/duplicates.rs
+#, fuzzy
+msgid "1 may still be there."
+msgstr "1 kan stadig være der."
+
+#: src/features/duplicates.rs
+#, fuzzy
+msgid "{n} may still be there."
+msgstr "{n} kan stadig være der."
+
+#: src/features/duplicates.rs
+#, fuzzy
+msgid "1 is no longer there."
+msgstr "1 er der ikke længere."
+
+#: src/features/duplicates.rs
+#, fuzzy
+msgid "{n} are no longer there."
+msgstr "{n} er der ikke længere."
+
+#: src/features/duplicates.rs
+#, fuzzy
+msgid "No duplicates left."
+msgstr "Ingen dubletter tilbage."

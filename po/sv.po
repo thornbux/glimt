@@ -1648,8 +1648,8 @@ msgstr "Zoom"
 
 #: src/main.rs
 #, fuzzy
-msgid "{doing} {done} of {total}…{more}"
-msgstr "{doing} {done} av {total} …{more}"
+msgid "{activity} {done} of {total}…{more}"
+msgstr "{activity} {done} av {total} …{more}"
 
 #: src/main.rs
 #, fuzzy
@@ -4397,3 +4397,68 @@ msgstr "Färgprofilen kunde inte bytas, eftersom Glimt stötte på ett fel"
 #, fuzzy
 msgid "{name}: Glimt met an error while it ran the tool"
 msgstr "{name}: Glimt stötte på ett fel när verktyget kördes"
+
+#: src/files/file_ops.rs
+#, fuzzy
+msgid "Finishing…"
+msgstr "Slutför …"
+
+#: src/features/duplicates.rs
+#, fuzzy
+msgid "{files} moved to the trash."
+msgstr "{files} flyttade till papperskorgen."
+
+#: src/features/duplicates.rs
+#, fuzzy
+msgid "{gone} of {files} moved to the trash."
+msgstr "{gone} av {files} flyttade till papperskorgen."
+
+#: src/features/duplicates.rs
+#, fuzzy
+msgid "{files} deleted."
+msgstr "{files} raderade."
+
+#: src/features/duplicates.rs
+#, fuzzy
+msgid "{gone} of {files} deleted."
+msgstr "{gone} av {files} raderade."
+
+#: src/features/duplicates.rs
+#, fuzzy
+msgid "Stopped: {result}"
+msgstr "Stoppad: {result}"
+
+#: src/features/duplicates.rs
+#, fuzzy
+msgid "1 is still there."
+msgstr "1 finns kvar."
+
+#: src/features/duplicates.rs
+#, fuzzy
+msgid "{n} are still there."
+msgstr "{n} finns kvar."
+
+#: src/features/duplicates.rs
+#, fuzzy
+msgid "1 may still be there."
+msgstr "1 kan finnas kvar."
+
+#: src/features/duplicates.rs
+#, fuzzy
+msgid "{n} may still be there."
+msgstr "{n} kan finnas kvar."
+
+#: src/features/duplicates.rs
+#, fuzzy
+msgid "1 is no longer there."
+msgstr "1 finns inte längre kvar."
+
+#: src/features/duplicates.rs
+#, fuzzy
+msgid "{n} are no longer there."
+msgstr "{n} finns inte längre kvar."
+
+#: src/features/duplicates.rs
+#, fuzzy
+msgid "No duplicates left."
+msgstr "Inga dubbletter kvar."

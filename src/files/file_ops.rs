@@ -204,6 +204,10 @@ pub(crate) struct OperationReport {
     pub(crate) requested: Vec<PathBuf>,
     pub(crate) gone: Vec<PathBuf>,
     pub(crate) any_failed: bool,
+    /// How a delete of `requested` ended, and `None` for any other operation.
+    pub(crate) delete: Option<delete_plan::DeleteEnded>,
+    /// The files or folder that an Undo put back from the trash.
+    pub(crate) back_from_the_trash: Vec<PathBuf>,
     /// The files moved or copied, and how that is known (`FilesMoved`).
     pub(crate) moved: FilesMoved,
     /// Whether the folder is to be read again, because a tool edited files in it or a repair
@@ -520,6 +524,8 @@ pub(crate) struct Job {
     pub(crate) total: usize,
     pub(crate) done: AtomicUsize,
     pub(crate) stop_requested: std::sync::atomic::AtomicBool,
+    /// Whether the job has read `stop_requested` for the last time (`read_stop_the_last_time`).
+    is_past_stop: AtomicBool,
     pub(crate) started: Instant,
     /// Every job writes files, so closing waits for it as long as its thread holds the job.
     _writing: Working,
@@ -542,6 +548,7 @@ impl Job {
             total,
             done: AtomicUsize::new(0),
             stop_requested: Default::default(),
+            is_past_stop: Default::default(),
             started: Instant::now(),
             _writing: Working::new(&crate::files::file_io::WRITING),
             writes,
@@ -558,6 +565,28 @@ impl Job {
     /// Whether Stop was pressed.
     pub(crate) fn is_stopped(&self) -> bool {
         self.stop_requested.load(Ordering::Relaxed)
+    }
+
+    /// Says that the job has read its Stop for the last time: every file was handled, or a Stop
+    /// ended it, and only the work after the files is left, such as the syncs of their folders
+    /// and the report. From then on the job line says so, no Stop is offered for it, and a Stop
+    /// meant for another job does not count it as stopped. A job that never says so is offered
+    /// Stop until it ends. The count of files does not tell this, as a rename counts a photo
+    /// before its sidecars have followed it.
+    pub(crate) fn read_stop_the_last_time(&self) {
+        self.is_past_stop.store(true, Ordering::Relaxed);
+    }
+
+    fn is_past_stop(&self) -> bool {
+        self.is_past_stop.load(Ordering::Relaxed)
+    }
+
+    /// Returns whether a Stop pressed now reaches the job. It does not reach a sidecar write of
+    /// one file. That is an edit the user made, such as the info panel's save, which may wait
+    /// behind a long job. Stop acts between files, so it has nothing to cut short there, and the
+    /// edit would only be lost while the panel shows it as saved.
+    fn takes_stop(&self) -> bool {
+        !self.is_past_stop() && !(self.writes_sidecars() && self.total == 1)
     }
 
     pub(crate) fn count_done(&self, n: usize) {
@@ -595,6 +624,22 @@ impl Job {
             None
         }
     }
+}
+
+/// Whether a Stop button is shown beside the jobs that run.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum StopButton {
+    Shown,
+    /// A Stop would reach none of them.
+    Hidden,
+}
+
+/// What the status bar and Find Duplicates show of the jobs that run (`FileOperations::jobs_line`).
+pub(crate) struct JobsLine {
+    pub(crate) text: ShownText,
+    /// How far the job in the text is, from 0 to 1.
+    pub(crate) progress: f32,
+    pub(crate) stop: StopButton,
 }
 
 /// File operations in the background. It holds the jobs, the files they touch, what they
@@ -874,18 +919,51 @@ impl FileOperations {
             .collect()
     }
 
-    /// The first job running, for the status bar, and how many run.
-    pub(crate) fn first_job_and_count(&self) -> Option<(&Job, usize)> {
-        Some((self.jobs.first()?, self.jobs.len()))
+    /// Returns whether any job runs.
+    pub(crate) fn is_any_job_running(&self) -> bool {
+        !self.jobs.is_empty()
     }
 
-    /// Every job stops after the file at hand, except a sidecar write of one file. That is an
-    /// edit the user made, such as the info panel's save, which may wait behind a long job.
-    /// Stop acts between files, so it has nothing to cut short there, and the edit would only
-    /// be lost while the panel shows it as saved.
+    /// Returns what to show of the jobs that run, or `None` when none does. The first job that
+    /// still handles its files is told, with how many run beside it. Once every job has handled
+    /// its files, the line says that they finish, as a full count does not tell why a job goes on.
+    pub(crate) fn jobs_line(&self) -> Option<JobsLine> {
+        if self.jobs.is_empty() {
+            return None;
+        }
+        let stop = match self.jobs.iter().any(|job| job.takes_stop()) {
+            true => StopButton::Shown,
+            false => StopButton::Hidden,
+        };
+        let Some(job) = self.jobs.iter().find(|job| !job.is_past_stop()) else {
+            return Some(JobsLine {
+                text: tr("Finishing…"),
+                progress: 1.0,
+                stop,
+            });
+        };
+        let done = job.done.load(Ordering::Relaxed);
+        let more = match self.jobs.len() - 1 {
+            0 => ShownText::default(),
+            n => tf!(", and {n} more", n),
+        };
+        Some(JobsLine {
+            text: tf!(
+                "{activity} {done} of {total}…{more}",
+                activity = &job.activity,
+                done = thousands(done),
+                total = thousands(job.total),
+                more
+            ),
+            progress: done as f32 / job.total.max(1) as f32,
+            stop,
+        })
+    }
+
+    /// Every job that a Stop still reaches (`Job::takes_stop`) stops after the file at hand.
     pub(crate) fn stop_jobs(&self) {
         (self.jobs.iter())
-            .filter(|job| !(job.writes_sidecars() && job.total == 1))
+            .filter(|job| job.takes_stop())
             .for_each(|job| job.stop_requested.store(true, Ordering::Relaxed));
     }
 
@@ -1363,8 +1441,10 @@ impl crate::App {
             repaint.request_repaint();
             let mut errors = Vec::new();
             let how = (removal, delete_log.as_mut());
-            let (gone, sides, changed) = delete_in_chunks(&paths, &picked, how, &job, &mut errors);
-            let mut told = delete_plan::told(removal, paths.len(), &errors, &job);
+            let deleted = delete_in_chunks(&paths, &picked, how, &job, &mut errors);
+            let (gone, sides, not_deleted) = (deleted.gone, deleted.sides, deleted.not_deleted);
+            let ran_to = deleted.ran_to;
+            let mut told = delete_plan::told(removal, gone.len(), &errors, &job);
             // The log's failure is told as a failed write of its own, beside the delete's text.
             let log_failure = delete_log
                 .as_mut()
@@ -1398,12 +1478,20 @@ impl crate::App {
             });
             let failed_and_stopped = (!errors.is_empty(), job.is_stopped());
             let refused =
-                delete_plan::refused_by_the_trash(removal, failed_and_stopped, &paths, &changed);
+                delete_plan::refused_by_the_trash(removal, failed_and_stopped, &not_deleted);
+            // Also a file whose delete answered done while the look after it still found it, which
+            // no error tells: the list, read again, shows it.
+            let any_left = not_deleted.iter().any(|(_, how)| how.may_be_listed());
             let _ = report_tx.send(OperationReport {
                 untrashable: refused.and_then(|refused| left_by_trash_as_picked(&refused, &picked)),
                 requested: paths,
                 gone,
-                any_failed: !errors.is_empty() || job.is_stopped(),
+                any_failed: !errors.is_empty() || job.is_stopped() || any_left,
+                delete: Some(delete_plan::DeleteEnded {
+                    removal,
+                    ran_to,
+                    not_deleted,
+                }),
                 undo: (undo.zip(undo_on_the_way))
                     .map(|(undo, token)| ReportedUndo::New(undo, token)),
                 ..Default::default()
@@ -1423,6 +1511,8 @@ impl crate::App {
                 requested,
                 gone,
                 any_failed,
+                delete,
+                back_from_the_trash,
                 moved,
                 read_folder_again,
                 undo,
@@ -1485,8 +1575,8 @@ impl crate::App {
                 self.file_operations.keep_reported(undo);
             }
             if let Some(find_duplicates) = &mut self.find_duplicates {
-                // Those that failed are still there.
-                find_duplicates.remove(&gone.iter().map(PathBuf::as_path).collect());
+                let ended = delete.as_ref();
+                find_duplicates.follow_report(&requested, &gone, ended, &back_from_the_trash);
             }
             // The files are found by the name the list has, which includes their folders in
             // the list with subfolders and in a collection.
@@ -2734,6 +2824,7 @@ impl crate::App {
                 .map(Undo::Trash);
             let _ = report_tx.send(OperationReport {
                 read_folder_again: true,
+                back_from_the_trash: back.clone(),
                 undo: undo.map(|undo| ReportedUndo::Remainder(undo, undo_taken)),
                 restored_marks: marks,
                 ..Default::default()
@@ -2943,6 +3034,7 @@ impl crate::App {
                 }
                 job.count_done(1);
             }
+            job.read_stop_the_last_time();
             if let Some(first) = refused {
                 crate::files::file_io::save_failed(first);
             }
@@ -6699,13 +6791,14 @@ mod tests {
                     super::Job::new("Deleting", all.len(), super::JobWrites::TheFiles, vec![]);
                 let mut errors = Vec::new();
                 crate::metadata::xmp::FOLDERS_LISTED.with(|listed| listed.set(0));
-                let (gone, sides, _) = crate::files::delete_steps::delete_in_chunks(
+                let deleted = crate::files::delete_steps::delete_in_chunks(
                     &all,
                     &picked,
                     (removal, None),
                     &job,
                     &mut errors,
                 );
+                let (gone, sides) = (deleted.gone, deleted.sides);
                 let case = format!("{removal:?} {stays:?} {errors:?}");
                 // The folder is read once for the whole job, not once for each chunk.
                 let listed = crate::metadata::xmp::FOLDERS_LISTED.with(|listed| listed.get());
@@ -6884,7 +6977,7 @@ mod tests {
         let picked = crate::files::file_io::PickedFiles::new(case.picked.clone());
         let (_, picked) = picked.wait_for_fingerprints();
         let (how, mut errors) = ((removal, log.as_mut()), Vec::new());
-        let (_gone, _sides, _changed) = crate::files::delete_steps::delete_in_chunks(
+        let _deleted = crate::files::delete_steps::delete_in_chunks(
             &case.picked,
             &picked,
             how,
@@ -7940,6 +8033,82 @@ mod tests {
         std::fs::remove_dir_all(d).unwrap();
     }
 
+    /// The job line of the status bar and Find Duplicates offers Stop only while a job still
+    /// reads it, and says that the jobs finish once none does. A Stop then pressed for another
+    /// job does not count a job that has handled its files as stopped.
+    /// Risk: a finished delete shows a full count and a Stop that does nothing (#421), or a Stop
+    /// for a copy keeps a refused trash from asking about its files.
+    #[test]
+    fn a_job_that_handled_its_files_offers_no_stop() {
+        use super::StopButton::{Hidden, Shown};
+        let (mut app, _ctx) = app_on(std::path::Path::new("/none"));
+        let mut start = |activity: &'static str, total, writes| {
+            app.start_job_of(activity, total, writes, Vec::new())
+                .unwrap()
+        };
+        let deleting = start("Deleting", 2, super::JobWrites::TheFiles);
+        let line = |app: &crate::App| {
+            let line = app.file_operations.jobs_line().unwrap();
+            (line.text.to_string(), line.stop)
+        };
+        deleting.count_done(2);
+        assert_eq!(line(&app), ("Deleting 2 of 2…".into(), Shown));
+        deleting.read_stop_the_last_time();
+        assert_eq!(line(&app), ("Finishing…".into(), Hidden));
+        let copies = super::JobWrites::Copies;
+        let copying = app.start_job_of("Copying", 3, copies, Vec::new()).unwrap();
+        assert_eq!(line(&app), ("Copying 0 of 3…, and 1 more".into(), Shown));
+        app.file_operations.stop_jobs();
+        assert!(copying.is_stopped() && !deleting.is_stopped());
+        copying.read_stop_the_last_time();
+        // An edit of one sidecar is told, and no Stop reaches it.
+        let edit = super::JobWrites::TheirSidecars;
+        let edit = app.start_job_of("Keywords", 1, edit, Vec::new()).unwrap();
+        assert_eq!(line(&app), ("Keywords 0 of 1…, and 2 more".into(), Hidden));
+        drop((deleting, copying, edit));
+        app.file_operations.drop_ended_jobs();
+        assert!(app.file_operations.jobs_line().is_none());
+    }
+
+    /// Every job that reads its Stop between files says when it has read it for the last time:
+    /// after the last file, and after a Stop.
+    /// Risk: a job line that never says that the job finishes, or a rename that takes no Stop
+    /// while the sidecars of its last photo still follow it.
+    #[test]
+    fn each_job_says_when_no_stop_reaches_it() {
+        let d = contract_folder("past-stop");
+        let a = d.join("a.png");
+        let picked = crate::files::file_io::PickedFiles::new(vec![a.clone()]);
+        let (_, picked) = picked.wait_for_fingerprints();
+        let new = |writes| super::Job::new("Working", 1, writes, Vec::new());
+        let job = new(super::JobWrites::Copies);
+        let into = (&picked, d.join("sub"));
+        std::fs::create_dir_all(&into.1).unwrap();
+        super::put_files(
+            std::slice::from_ref(&a),
+            (into.0, &into.1),
+            super::Transfer::Copy,
+            &job,
+        );
+        assert!(job.is_past_stop(), "a copy");
+        let job = new(super::JobWrites::TheFiles);
+        rename_files(vec![a.clone()], vec![d.join("r.png")], &job).unwrap();
+        assert!(job.is_past_stop(), "a rename");
+        rename_files(vec![d.join("r.png")], vec![a.clone()], &job).unwrap();
+        for is_stopped in [false, true] {
+            let job = new(super::JobWrites::TheFiles);
+            job.stop_requested
+                .store(is_stopped, super::Ordering::Relaxed);
+            let how = (super::Removal::ForGood, None);
+            let photos = std::slice::from_ref(&a);
+            super::delete_in_chunks(photos, &picked, how, &job, &mut Vec::new());
+            assert!(job.is_past_stop(), "a delete");
+            assert_eq!(a.exists(), is_stopped);
+            std::fs::write(&a, "photo").unwrap();
+        }
+        std::fs::remove_dir_all(d).unwrap();
+    }
+
     /// Every operation that starts a job or background work is in the contract above, or says
     /// here why it is not. So a new one cannot leave out what follows its files unseen.
     #[test]
@@ -8881,23 +9050,14 @@ mod tests {
         std::fs::remove_dir_all(dir).unwrap();
     }
 
-    /// Of the files the trash refused, only those still there on a network or cloud mount are
-    /// left to ask about, with that mount's type. A file that went after all and a file of a
-    /// local folder are not. Each folder's mount is looked up once.
+    /// Of the files the trash refused, only those on a network or cloud mount are left to ask
+    /// about, with that mount's type. A file of a local folder is not. Each folder's mount is
+    /// looked up once, and no file is looked at, as the delete has judged each: the files here are
+    /// not on the disk (#421).
     #[test]
-    fn leaves_to_ask_about_only_files_still_on_a_network_mount() {
+    fn leaves_to_ask_about_only_files_on_a_network_mount() {
         use std::path::{Path, PathBuf};
-        let dir = std::env::temp_dir().join(format!("glimt-test-left-{}", std::process::id()));
-        let (cloud, local) = (dir.join("cloud"), dir.join("local"));
-        std::fs::create_dir_all(&cloud).unwrap();
-        std::fs::create_dir_all(&local).unwrap();
-        for file in [
-            cloud.join("a.png"),
-            cloud.join("b.png"),
-            local.join("c.png"),
-        ] {
-            crate::files::file_io::create_file(&file, "").unwrap();
-        }
+        let (cloud, local) = (PathBuf::from("/none/cloud"), PathBuf::from("/none/local"));
         let looked = std::cell::Cell::new(0);
         let file_system_type = |folder: &Path| {
             looked.set(looked.get() + 1);
@@ -8910,7 +9070,7 @@ mod tests {
                 .to_owned(),
             )
         };
-        let paths: Vec<PathBuf> = ["a.png", "gone.png", "b.png"]
+        let paths: Vec<PathBuf> = ["a.png", "b.png"]
             .map(|n| cloud.join(n))
             .into_iter()
             .chain([local.join("c.png")])
@@ -8931,6 +9091,144 @@ mod tests {
         let davfs = |_: &Path| Some("fuse.https://me@dav.example/photos".to_owned());
         let left = crate::files::delete_steps::left_by_trash(&[cloud.join("a.png")], davfs);
         assert_eq!(left, Some(("fuse".into(), vec![cloud.join("a.png")])));
+    }
+
+    /// A delete for good that the disk answers done, while the look after it cannot tell that the
+    /// file is gone, has the folder read again, so that the file comes back into the list, and
+    /// its notice counts only the files that surely went.
+    /// Risk: a file still there vanishes from the list, and is told as deleted (#421).
+    #[test]
+    fn a_file_not_seen_gone_comes_back_into_the_list() {
+        let dir =
+            std::env::temp_dir().join(format!("glimt-test-not-seen-gone-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        for name in ["a.png", "b.png"] {
+            image::RgbImage::new(2, 2).save(dir.join(name)).unwrap();
+        }
+        let (mut app, ctx) = app_on(&dir);
+        assert!(run_background_until(&mut app, &ctx, |app| !app
+            .folder
+            .is_listing()));
+        let b = dir.join("b.png");
+        let share = crate::support::test_support::SimulatedShare::over(&dir);
+        share.fails_after_step(&b, &[&b], libc::EIO);
+        // Long enough for the delete to tell that it ended (`Job::report`).
+        share.before_remove(&b, || {
+            std::thread::sleep(std::time::Duration::from_millis(2100));
+        });
+        // The folder is read again for the delete's report alone, not for the watcher.
+        app.config.auto_refresh = false;
+        let whole = app.folder.whole_listings();
+        app.delete_targets(&ctx, super::Removal::ForGood, Targets::at(vec![0, 1]), None);
+        assert!(
+            run_background_until(&mut app, &ctx, |app| !app.working()
+                && app.folder.whole_listings() > whole),
+            "the folder is not read again"
+        );
+        drop(share);
+        assert_eq!(app.notice.text(), Some("1 file deleted"));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// A delete judges every file it was given, each once: it is gone, or the delete says what it
+    /// knows of it. On a share, a file that the failed gio took is told from one it refused by
+    /// the look that judged it, and one on a share that is no longer mounted (ENOTCONN) may still
+    /// be there. After the job, no refused file is looked at again.
+    /// Risk: the question asks about files that went, or the share is looked through twice.
+    #[test]
+    fn a_delete_judges_every_file_once() {
+        use crate::files::delete_plan::NotDeleted::{
+            self, LeftAlone, MayBeThere, NothingAtItsName, StillThere,
+        };
+        use crate::support::threads::BREAKING_FILES;
+        let dir = std::env::temp_dir().join(format!("glimt-test-judged-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let pid = std::process::id();
+        let photo = |n: &str| dir.join(format!("{n}-{pid}.jpg"));
+        let deleted = |removal,
+                       names: &[&str],
+                       after_the_pick: &dyn Fn(&super::Job),
+                       expected: &[(&str, NotDeleted)]| {
+            let photos: Vec<PathBuf> = names.iter().map(|n| photo(n)).collect();
+            photos
+                .iter()
+                .for_each(|p| std::fs::write(p, "photo").unwrap());
+            let picked = crate::files::file_io::PickedFiles::new(photos.clone());
+            let (_, picked) = picked.wait_for_fingerprints();
+            let writes = super::JobWrites::TheFiles;
+            let job = super::Job::new("Deleting", photos.len(), writes, Vec::new());
+            after_the_pick(&job);
+            let mut errors = Vec::new();
+            let deleted =
+                super::delete_in_chunks(&photos, &picked, (removal, None), &job, &mut errors);
+            crate::files::trash::GIO_REFUSES_IN_A_TEST.set(None);
+            let mut told = deleted.not_deleted.clone();
+            told.sort_by(|a, b| a.0.cmp(&b.0));
+            let mut expected: Vec<_> = expected.iter().map(|(n, how)| (photo(n), *how)).collect();
+            expected.sort_by(|a, b| a.0.cmp(&b.0));
+            assert_eq!(told, expected, "{removal:?} {names:?} {errors:?}");
+            let judged = deleted.gone.iter().chain(told.iter().map(|(p, _)| p));
+            let judged: std::collections::BTreeSet<&PathBuf> = judged.collect();
+            assert_eq!(judged, photos.iter().collect(), "{removal:?} {names:?}");
+            assert_eq!(deleted.gone.len() + told.len(), photos.len());
+            empty_trash_of(&dir);
+        };
+        let (trash, for_good) = (super::Removal::Trash, super::Removal::ForGood);
+        let change = |_: &super::Job| {
+            std::fs::write(photo("changed"), "another photo").unwrap();
+            std::fs::remove_file(photo("taken")).unwrap();
+        };
+        for removal in [trash, for_good] {
+            let names = ["changed", "goes", "taken"];
+            let expected = [("changed", LeftAlone), ("taken", NothingAtItsName)];
+            deleted(removal, &names, &change, &expected);
+            let stop = |job: &super::Job| job.stop_requested.store(true, super::Ordering::Relaxed);
+            deleted(
+                removal,
+                &["a", "b"],
+                &stop,
+                &[("a", StillThere), ("b", StillThere)],
+            );
+            let breaks = |_: &super::Job| lock_even_if_poisoned(&BREAKING_FILES).push(photo("br"));
+            deleted(removal, &["br"], &breaks, &[("br", MayBeThere)]);
+            lock_even_if_poisoned(&BREAKING_FILES).retain(|p| *p != photo("br"));
+        }
+        // gio takes "goes" and refuses "refused", on this disk and on a share.
+        let refuse = |_: &super::Job| {
+            crate::files::trash::GIO_REFUSES_IN_A_TEST.set(Some(vec![photo("refused")]));
+        };
+        deleted(
+            trash,
+            &["goes", "refused"],
+            &refuse,
+            &[("refused", StillThere)],
+        );
+        let share = crate::support::test_support::SimulatedShare::over(&dir);
+        share.mounts_nfs_at(&dir);
+        let expected = [("goes", NothingAtItsName), ("refused", MayBeThere)];
+        deleted(trash, &["goes", "refused"], &refuse, &expected);
+        // The share is unmounted while gio runs: the look after it answers nothing.
+        let unmount = |job: &super::Job| {
+            refuse(job);
+            share.fails_after_step(
+                &photo("goes"),
+                &[&photo("goes"), &photo("refused")],
+                libc::ENOTCONN,
+            );
+        };
+        let expected = [("goes", MayBeThere), ("refused", MayBeThere)];
+        deleted(trash, &["goes", "refused"], &unmount, &expected);
+        // The question's list is made without a look.
+        let looks = share.looks_made();
+        let left = crate::files::delete_steps::left_by_trash(
+            &[photo("refused")],
+            |_: &std::path::Path| Some("cifs".to_owned()),
+        );
+        assert!(left.is_some());
+        assert_eq!(share.looks_made(), looks);
+        drop(share);
         std::fs::remove_dir_all(dir).unwrap();
     }
 

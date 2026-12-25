@@ -5,6 +5,31 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- Find Duplicates tells how a delete of the files it found went, in a line above the groups, such
+  as "1,200 files moved to the trash. No duplicates left." or "4 of 6 files moved to the trash.
+  2 are still there." It also tells how many may still be there, as on a network share that did
+  not answer, how many are no longer there because something else took them away, and whether the
+  delete was stopped. The line stays until the next search, the next delete of files it found,
+  or an Undo that brings one of them back.
+
+### Changed
+
+- When a delete, move, copy, rename, or keyword or star write has handled its last file and only
+  finishes its work, the status bar and Find Duplicates show "Finishing…" without a Stop. Before,
+  they showed a full count and a Stop that did nothing. Keywords or stars written to one file
+  show no Stop, as Stop never reached such a write.
+
+### Fixed
+
+- A file that the disk said was deleted for good, but that Glimt could not see was gone, comes
+  back into the list if it is still there, and the notice at the end of a long delete counts only
+  the files that surely went. Before, the file stayed out of the list and was counted as deleted.
+- When the trash refuses files on a network share, Glimt asks whether to delete them for good
+  without looking at each file once more.
+- Find Duplicates takes a file out of its groups when a delete finds that it is no longer there.
+
 ## [0.126.0] - 2026-12-20
 
 ### Fixed

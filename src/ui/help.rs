@@ -603,7 +603,9 @@ pub(crate) const MANUAL: &[(&str, &str)] = &[
          or lose the only copy.\n\n\
          The groups found are listed; click a name to show it, check the ones to remove (or, \
          by checksum, check all but the first of each group) and move them to the trash. Only \
-         the checksum finds copies, so in the other ways the window warns before the trash.",
+         the checksum finds copies, so in the other ways the window warns before the trash. \
+         Afterwards a line above the groups tells how many files went, how many are or may still \
+         be there, and whether any duplicates are left.",
     ),
     (
         "Themes",

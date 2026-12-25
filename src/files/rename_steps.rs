@@ -178,6 +178,7 @@ pub(super) fn rename_files_planned_in(
             job.count_done(1);
         }
     }
+    job.read_stop_the_last_time();
     drop(locks);
     // The plan stays until the window has followed the new names with the marks and
     // collections, so that a kill before their writes leaves it for the next start.

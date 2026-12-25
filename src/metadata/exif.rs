@@ -275,7 +275,7 @@ impl Tiff<'_> {
         } else {
             (n as f64, d as f64)
         };
-        (d != 0.0).then(|| n / d)
+        (d != 0.0).then_some(n / d)
     }
 }
 

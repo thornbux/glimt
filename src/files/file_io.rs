@@ -1211,6 +1211,9 @@ pub(crate) struct StepError {
     from: PathBuf,
     /// The name the step was taking the file to.
     to: PathBuf,
+    /// The proof that a look at `from` after the step found nothing there, when one was made
+    /// (`of_a_program`).
+    seen_gone: Option<SeenGone>,
 }
 
 impl StepError {
@@ -1222,6 +1225,7 @@ impl StepError {
             error,
             from: from.to_path_buf(),
             to: to.to_path_buf(),
+            seen_gone: None,
         }
     }
 
@@ -1234,14 +1238,18 @@ impl StepError {
     /// have been done (#308). Before, every file counted as one that may have gone, so the files
     /// that went lost their Undo, and the one that stayed did not get its sidecars back.
     pub(in crate::files) fn of_a_program(said: &str, from: &Path) -> StepError {
-        let error = match look(from, false) {
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => e,
-            Ok(_) if type_of_the_steps_mount(from).is_some_and(|kind| !is_remote(&kind)) => {
-                std::io::Error::other(said.to_owned())
+        let is_local = || type_of_the_steps_mount(from).is_some_and(|kind| !is_remote(&kind));
+        let (error, seen_gone) = match look_at(from) {
+            Look::Gone(seen) => (std::io::Error::from_raw_os_error(libc::ENOENT), Some(seen)),
+            Look::There(..) if is_local() => (std::io::Error::other(said.to_owned()), None),
+            Look::There(..) | Look::CannotTell(..) => {
+                (std::io::Error::other(ProgramFailed(said.to_owned())), None)
             }
-            _ => std::io::Error::other(ProgramFailed(said.to_owned())),
         };
-        StepError::new(error, from, from)
+        StepError {
+            seen_gone,
+            ..StepError::new(error, from, from)
+        }
     }
 
     /// Makes the error of a step from `from` to `to` for a test, as `new` does.
@@ -1267,6 +1275,13 @@ impl StepError {
     pub(crate) fn found_nothing(&self) -> bool {
         let error = step_error_inside(&self.error);
         error.kind() == std::io::ErrorKind::NotFound && !self.may_have_been_done()
+    }
+
+    /// Returns whether nothing is at the step's old name now, whoever took the file away: a look
+    /// after the step found nothing there, as `is_surely_gone` asks, or the step itself found
+    /// nothing (`found_nothing`). On a share the first does not tell that the step was done.
+    pub(crate) fn has_nothing_at_its_name(&self) -> bool {
+        self.seen_gone.is_some() || self.found_nothing()
     }
 
     /// Returns whether the step was refused because a file or folder has the new name.
@@ -1877,6 +1892,7 @@ impl<T> Look<T> {
 }
 
 /// The proof that a look found nothing at a name, made only by `Look::of`.
+#[derive(Debug)]
 pub(crate) struct SeenGone(());
 
 /// The proof that a look found something at a name, made only by `Look::of`.
