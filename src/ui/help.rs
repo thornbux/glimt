@@ -602,8 +602,12 @@ pub(crate) const MANUAL: &[(&str, &str)] = &[
          link or a bind mount, are no duplicates of each other: trashing one would free no space, \
          or lose the only copy.\n\n\
          The groups found are listed; click a name to show it, check the ones to remove (or, \
-         by checksum, check all but the first of each group) and move them to the trash. Only \
-         the checksum finds copies, so in the other ways the window warns before the trash. \
+         by checksum, check all but the first of each group) and move them to the trash or delete \
+         them permanently. The permanent delete cannot be undone, so it always asks first, also \
+         with Confirm permanent file delete off in Preferences; with Use no trash at all on, it \
+         is the only one offered. Only the checksum finds copies, so in the other ways the \
+         window warns before either. A copy is left alone when it, or a file of its group that \
+         is not checked, changed after the search. \
          Afterwards a line above the groups tells how many files went, how many are or may still \
          be there, and whether any duplicates are left.",
     ),

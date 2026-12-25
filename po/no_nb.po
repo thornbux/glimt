@@ -3585,3 +3585,11 @@ msgstr "{n} er ikke der lenger."
 #: src/features/duplicates.rs
 msgid "No duplicates left."
 msgstr "Ingen duplikater igjen."
+
+#: src/features/duplicates.rs
+msgid "Delete {n} permanently…"
+msgstr "Slett {n} permanent …"
+
+#: src/features/duplicates.rs
+msgid "Delete Permanently Anyway"
+msgstr "Slett permanent likevel"

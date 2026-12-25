@@ -4474,3 +4474,13 @@ msgstr "Nie ma już na miejscu: {n}."
 #, fuzzy
 msgid "No duplicates left."
 msgstr "Nie ma już duplikatów."
+
+#: src/features/duplicates.rs
+#, fuzzy
+msgid "Delete {n} permanently…"
+msgstr "Usuń trwale {n}…"
+
+#: src/features/duplicates.rs
+#, fuzzy
+msgid "Delete Permanently Anyway"
+msgstr "Usuń trwale mimo to"

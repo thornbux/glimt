@@ -4486,3 +4486,13 @@ msgstr "Už není na místě: {n}."
 #, fuzzy
 msgid "No duplicates left."
 msgstr "Nezbývají žádné duplikáty."
+
+#: src/features/duplicates.rs
+#, fuzzy
+msgid "Delete {n} permanently…"
+msgstr "Trvale smazat {n}…"
+
+#: src/features/duplicates.rs
+#, fuzzy
+msgid "Delete Permanently Anyway"
+msgstr "Přesto trvale smazat"

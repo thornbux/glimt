@@ -4462,3 +4462,13 @@ msgstr "{n} ei ole enää paikallaan."
 #, fuzzy
 msgid "No duplicates left."
 msgstr "Kaksoiskappaleita ei ole jäljellä."
+
+#: src/features/duplicates.rs
+#, fuzzy
+msgid "Delete {n} permanently…"
+msgstr "Poista {n} pysyvästi…"
+
+#: src/features/duplicates.rs
+#, fuzzy
+msgid "Delete Permanently Anyway"
+msgstr "Poista pysyvästi silti"

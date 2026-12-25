@@ -4474,3 +4474,13 @@ msgstr "{n} er ikkje der lenger."
 #, fuzzy
 msgid "No duplicates left."
 msgstr "Ingen duplikat att."
+
+#: src/features/duplicates.rs
+#, fuzzy
+msgid "Delete {n} permanently…"
+msgstr "Slett {n} for godt …"
+
+#: src/features/duplicates.rs
+#, fuzzy
+msgid "Delete Permanently Anyway"
+msgstr "Slett for godt likevel"

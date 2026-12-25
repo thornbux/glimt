@@ -232,7 +232,8 @@ folder and the EXIF timings. Screenshots of the steps are in
 - **Thumbnails:** with Auto Rotate off, nothing new in `$XDG_CACHE_HOME/thumbnails`.
 - **Rename Many failing halfway:** names that swap and one too long (over 255 bytes); every name
   kept, no `.glimt-rename-*` left. A read-only file is no test, as Linux renames it.
-- **Find Duplicates:** the checked files go to the trash, but nothing does once the list changed.
+- **Find Duplicates:** the checked files go to the trash, or for good after a question, but none
+  goes once the list changed.
 - **Pan view:** after another sort order each date keeps its image.
 - **Printing** 80 images to a PDF: 80 pages, and memory that does not grow with them.
 - **Real files:** each of `samples.txt` (RAW of eight makes, DICOM, FITS, NIfTI, a slide, HEIC,

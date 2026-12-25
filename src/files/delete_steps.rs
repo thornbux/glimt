@@ -59,16 +59,20 @@ pub(super) fn left_by_trash(
 }
 
 /// Returns the files of `refused` that the trash left on a network or cloud mount, with the
-/// mount's type (`left_by_trash`), each with the fingerprint it had when it was `picked`, so that
-/// the question to delete it for good acts on that file only. Returns `None` when there are none.
+/// mount's type (`left_by_trash`), each as it was `picked`, so that the question to delete it for
+/// good acts on that file only, and on none whose kept copy changed since the search. Returns
+/// `None` when there are none.
 pub(super) fn left_by_trash_as_picked(
     refused: &[PathBuf],
     picked: &PickedFingerprints,
 ) -> Option<(ShownText, Vec<PickedAs>)> {
-    let (kind, left) = left_by_trash(refused, crate::files::file_io::file_system_type)?;
-    let as_picked = |p: PathBuf| {
-        let picked_as = picked.picked_as(&p)?;
-        Some((p, picked_as))
+    let (kind, left) = left_by_trash(refused, crate::files::file_io::type_of_the_steps_mount)?;
+    let as_picked = |path: PathBuf| {
+        Some(PickedAs {
+            fingerprint: picked.picked_as(&path)?,
+            kept_beside: picked.kept_beside(&path),
+            path,
+        })
     };
     Some((kind, left.into_iter().filter_map(as_picked).collect()))
 }
