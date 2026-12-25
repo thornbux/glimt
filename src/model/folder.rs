@@ -1001,6 +1001,7 @@ impl PartsFrom {
         let (by, ascending, case) = self.order;
         let on_a_share = (self.places.iter()).any(|d| listing::is_on_a_share(d, self.recursive));
         PartsSent {
+            on_a_share,
             reads_first: listing::ReadsFirst::new(
                 self.stop.clone(),
                 self.awaited.clone(),
@@ -1386,8 +1387,8 @@ impl Listing {
     /// replace the folders' names with what they hold now, and keeps the rest of the tree as it
     /// is. The folders watched are those watched before, with the ones read again replaced by
     /// what was read. As a whole listing does, it looks at what the names are sorted by. The
-    /// folder's size is summed later (`App::sum_folder_when_owed`). `before` is the list in an EXIF
-    /// date order.
+    /// folder's size is summed later (`App::sum_folder_when_owed`). `before` is the list in an
+    /// order that looks at the files.
     fn send_folders_read_again(
         mut self,
         (folders, mut files, before): (Vec<PathBuf>, Vec<ListedName>, Option<Vec<ListedName>>),
@@ -1579,6 +1580,9 @@ impl Listing {
 
 /// What a listing thread sent of a tree's parts.
 struct PartsSent {
+    /// Whether one of the places listed is on a share, where each look at a file may be a round
+    /// trip over the network.
+    on_a_share: bool,
     /// When it sent the last part, and how long it waits after it before the next.
     last: Option<(Instant, Duration)>,
     /// How many of the images found so far the parts sent have held.
@@ -1702,14 +1706,15 @@ impl PartsSent {
     }
 
     /// Returns what each of `files`, every image of the folders of a tree read again, is sorted by
-    /// now, in an order that looks at the files. Each is looked at once, as in a listing of the
-    /// whole tree, because a file saved over under its name has a new time and size, and may have
-    /// kept its inode. Before, the images that stayed kept their keys, and a photo that another
-    /// program wrote anew kept its old place in the list until F5.
+    /// now, in an order that looks at the files, or `None` for one that keeps what it was sorted
+    /// by. An image that is new, or whose name another file has taken since `before`, the list as
+    /// the listing began, is looked at once. Before, the images that stayed all kept their keys,
+    /// and a photo that another program saved anew kept its old place in the list until F5.
     ///
-    /// In an EXIF date order, where a look reads a part of the file, an image that stayed is not
-    /// looked at, and has `None` here, unless another file has its name now by the identities of
-    /// `before`, the list as the listing began.
+    /// In an order by time or size on a local disk the others are looked at too, because a file
+    /// written in place kept its identity, and a look costs little there. On a share only those
+    /// without an identity to compare are, as on cifs, where nothing else tells that a file is
+    /// another. In an EXIF date order, where a look reads a part of the file, none of them is.
     fn keys_again(&mut self, files: &[ListedName], before: &[ListedName]) -> Vec<Option<SortKey>> {
         let by = self.order.1;
         let mut keys = self.take_keys();
@@ -1726,9 +1731,11 @@ impl PartsSent {
             .map(|(name, identity)| (name, *identity))
             .collect();
         for ((name, identity), key) in files.iter().zip(&mut keys) {
-            let stayed = (before.get(name))
-                .is_some_and(|was| !crate::files::file_io::is_another_file(*was, *identity));
-            if key.is_none() && !(is_exif && stayed) {
+            let keeps_its_key = before.get(name).is_some_and(|was| match is_exif {
+                true => !crate::files::file_io::is_another_file(*was, *identity),
+                false => self.on_a_share && was.is_some() && was == identity,
+            });
+            if key.is_none() && !keeps_its_key {
                 *key = Some(self.key_now(name));
             }
         }
@@ -2264,10 +2271,11 @@ impl crate::App {
         let c = &self.config;
         let (by, ascending, case) = (c.sort, c.sort_ascending, c.sort_case_sensitive);
         let recursive = self.folder.recursive;
+        let some_folders = reads != ListingReads::Whole;
         // Only a whole read sums the folder itself, so a sum under way goes on beside the others.
-        match reads {
-            ListingReads::Whole => self.status_bar.sum_folder(size_rx),
-            ListingReads::Folders(_) => self.status_bar.folder_size().owe_a_sum(),
+        match some_folders {
+            true => self.status_bar.folder_size().owe_a_sum(),
+            false => self.status_bar.sum_folder(size_rx),
         }
         let known = self.folder.known_for(&reads, &self.tree_listed_as());
         self.folder.tree_read_before =
@@ -2293,27 +2301,7 @@ impl crate::App {
         let saved_list_use = self.saved_list_use();
         let (saved_tx, saved_rx) = mpsc::channel();
         self.folder.saved_rx = Receiving::of(saved_rx);
-        // A folder read again in EXIF date order (mostly after Glimt's own sidecar writes) keeps
-        // the order shown when no name is new, instead of reading every file's EXIF again.
-        // shortcut: the list is copied in the UI thread, which takes 7-9 ms for 500,000 names,
-        // once for each refresh in EXIF date order; share it with the thread (an Arc in List) if
-        // folders grow far past that.
-        let exif = matches!(
-            by,
-            listing::Sort::ExifOriginal | listing::Sort::ExifDigitized
-        );
-        let same = (
-            self.folder.dir.clone(),
-            types,
-            by,
-            ascending,
-            case,
-            recursive,
-        );
-        let before = (exif && !self.folder.lists_tree_in_parts && collection.is_none())
-            .then_some(())
-            .filter(|_| folders.is_empty() && self.folder.listed_as() == Some(&same))
-            .map(|_| self.list.listed_names());
+        let before = self.list_to_compare(some_folders);
         let (subdirs_tx, subdirs_rx) = mpsc::channel();
         self.folder.subdirs_rx = Receiving::of(subdirs_rx);
         // The channel has room for one part. A window that is not drawn (minimized, or on
@@ -2374,6 +2362,29 @@ impl crate::App {
         self.folder.listing_rx = Receiving::of(rx);
         self.folder.listing_version = self.list.version();
         self.folder.listing_starts();
+    }
+
+    /// Returns the list that the listing that starts compares with what it reads, or `None` when it
+    /// compares none: the whole folder, or only `some_folders` of its tree.
+    ///
+    /// A folder read again in EXIF date order (mostly after Glimt's own sidecar writes) keeps the
+    /// order shown when no name is new, instead of reading every file's EXIF again. Some folders
+    /// read again are compared in each order that looks at the files (`PartsSent::keys_again`).
+    /// shortcut: the list is copied in the UI thread, which takes 7-9 ms for 500,000 names, once
+    /// for each such read; share it with the thread (an Arc in List) if folders grow far past
+    /// that.
+    fn list_to_compare(&self, some_folders: bool) -> Option<Vec<ListedName>> {
+        let (f, by) = (&self.folder, self.config.sort);
+        let exif = matches!(
+            by,
+            listing::Sort::ExifOriginal | listing::Sort::ExifDigitized
+        );
+        let (dir, types, by_now, ascending, case, _) = self.tree_listed_as();
+        let same = (dir, types, by_now, ascending, case, f.recursive);
+        let is_compared = exif || (some_folders && by.looks_at_files());
+        let one_place = f.collection.is_none() && f.folders.is_empty();
+        let is_same = !f.lists_tree_in_parts && one_place && f.listed_as() == Some(&same);
+        (is_compared && is_same).then(|| self.list.listed_names())
     }
 
     /// Puts the list in the order the Sort menu now holds. While a listing runs, it is
@@ -5209,8 +5220,11 @@ mod tests {
     }
 
     /// A folder read again looks at each image once for what it is sorted by, new or not, but in
-    /// an EXIF date order only at the new ones and at a name that another file has taken, as each
-    /// look there reads a part of the file.
+    /// an EXIF date order and on a share only at the new ones and at a name that another file has
+    /// taken. A look reads a part of the file there, or is a round trip over the network: a
+    /// subfolder of 100,000 photos on a share had each of them looked at for every new one. A
+    /// share that keeps no identities, as cifs, has every image looked at in an order by time or
+    /// size.
     #[test]
     fn a_folder_read_again_looks_at_each_image_once() {
         use crate::model::listing::{FILES_LOOKED_AT, FolderReadWhole, Sort, Types};
@@ -5223,20 +5237,36 @@ mod tests {
         std::fs::rename(&taken, dir.join("s/b.png")).unwrap();
         let mut now = tree_on_disk(&app).0;
         now.sort();
-        for (by, looks) in [
-            (Sort::Name, 0),
-            (Sort::Modified, 4),
-            (Sort::Created, 4),
-            (Sort::Size, 4),
-            (Sort::ExifOriginal, 2),
-            (Sort::ExifDigitized, 2),
-        ] {
+        let unknown = |names: &[super::ListedName]| -> Vec<super::ListedName> {
+            names.iter().map(|(name, _)| (name.clone(), None)).collect()
+        };
+        let without = (unknown(&now), unknown(&before));
+        // The looks on a local disk, on a share, and on a share without identities.
+        let looks_in = [
+            (Sort::Name, [0, 0, 0]),
+            (Sort::Modified, [4, 2, 4]),
+            (Sort::Created, [4, 2, 4]),
+            (Sort::Size, [4, 2, 4]),
+            (Sort::ExifOriginal, [2, 2, 1]),
+            (Sort::ExifDigitized, [2, 2, 1]),
+        ];
+        let cases = [
+            (false, (&now, &before)),
+            (true, (&now, &before)),
+            (true, (&without.0, &without.1)),
+        ];
+        for (by, k, looks) in looks_in
+            .iter()
+            .flat_map(|(by, looks)| (0..3).map(|k| (*by, k, looks[k])))
+        {
+            let (on_a_share, (now, before)) = cases[k];
             let mut parts = app.parts_from((by, true, true), Default::default());
             // The list is in this order already.
             parts.to_sort_anew.clear();
             let mut sent = parts.parts_sent();
+            sent.on_a_share = on_a_share;
             let read = FolderReadWhole {
-                so_far: &now,
+                so_far: now,
                 first: 0,
                 folder: std::path::Path::new("s"),
                 dirs: &[],
@@ -5244,10 +5274,10 @@ mod tests {
             };
             sent.listed_before.note_folder(&read, &mut sent.read_whole);
             FILES_LOOKED_AT.set(0);
-            assert_eq!(sent.next_part(&now).unwrap().rows.files(), ["s/d.png"]);
-            let keys = sent.keys_again(&now, &before);
-            assert_eq!(FILES_LOOKED_AT.get(), looks, "{by:?}");
-            assert_eq!(keys.iter().flatten().count(), looks, "{by:?}");
+            assert_eq!(sent.next_part(now).unwrap().rows.files(), ["s/d.png"]);
+            let keys = sent.keys_again(now, before);
+            assert_eq!(FILES_LOOKED_AT.get(), looks, "{by:?}, case {k}");
+            assert_eq!(keys.iter().flatten().count(), looks, "{by:?}, case {k}");
         }
         std::fs::remove_dir_all(dir).unwrap();
     }
