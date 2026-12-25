@@ -570,7 +570,7 @@ mod tests {
     /// and the sidecar at the source, where a later file of that name would pick it up.
     #[test]
     fn a_file_goes_only_with_its_sidecars() {
-        let dir = std::env::temp_dir().join(format!("glimt-test-split-{}", std::process::id()));
+        let dir = crate::support::test_support::temp_dir();
         let (from, to) = (dir.join("from"), dir.join("to"));
         for transfer in [super::Transfer::Copy, super::Transfer::Move] {
             let _ = std::fs::remove_dir_all(&dir);
@@ -631,7 +631,6 @@ mod tests {
             "own"
         );
         assert_eq!(std::fs::read_dir(&from).unwrap().count(), 0);
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// Two RAW files of one name stem move together. The first one's own sidecar follows it at
@@ -642,8 +641,7 @@ mod tests {
     /// follow, the photo went back without the stem's sidecar, which had gone with the second.
     #[test]
     fn a_raw_file_goes_only_with_its_own_sidecar() {
-        let dir =
-            std::env::temp_dir().join(format!("glimt-test-stem-split-{}", std::process::id()));
+        let dir = crate::support::test_support::temp_dir();
         let (from, to) = (dir.join("from"), dir.join("to"));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&from).unwrap();
@@ -696,7 +694,6 @@ mod tests {
         assert_eq!(left[0].1, to.join("a.cr2"));
         assert_eq!(std::fs::read_to_string(to.join("a.cr2")).unwrap(), "cr2");
         assert_eq!(std::fs::read_to_string(to.join("a.xmp")).unwrap(), "stem");
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// An Undo of a Move in which one photo's work breaks (a panic) puts the other photos back,
@@ -705,7 +702,7 @@ mod tests {
     #[test]
     fn an_undo_of_a_move_puts_the_others_back_after_one_photo_broke() {
         use crate::support::threads::{BREAKING_FILES, catch_panic, lock_even_if_poisoned};
-        let dir = contract_folder("undo-after-a-panic");
+        let dir = contract_folder();
         let (from, to) = (dir.join("from"), dir.join("to"));
         std::fs::create_dir_all(&from).unwrap();
         std::fs::create_dir_all(&to).unwrap();
@@ -724,7 +721,6 @@ mod tests {
         assert_eq!(left.len(), 1);
         assert_eq!(left[0].1, to.join("b.jpg"));
         assert_eq!(std::fs::read_to_string(to.join("b.jpg")).unwrap(), "b.jpg");
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// A Move of many files of one folder, and its Undo, read the mount table for the sidecars'
@@ -733,8 +729,7 @@ mod tests {
     #[test]
     fn a_move_and_its_undo_read_the_mount_table_once() {
         use crate::files::file_io::MOUNT_TABLES_PARSED;
-        let dir =
-            std::env::temp_dir().join(format!("glimt-test-move-mounts-{}", std::process::id()));
+        let dir = crate::support::test_support::temp_dir();
         let (from, to) = (dir.join("from"), dir.join("to"));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&from).unwrap();
@@ -781,7 +776,6 @@ mod tests {
             "{}",
             MOUNT_TABLES_PARSED.get()
         );
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// A file whose sidecar cannot follow goes back first, and the sidecars that followed go
@@ -791,7 +785,7 @@ mod tests {
     /// and a file that then could not go back stayed at the target without them.
     #[test]
     fn a_file_ends_with_every_sidecar_that_could_reach_it() {
-        let dir = std::env::temp_dir().join(format!("glimt-test-way-back-{}", std::process::id()));
+        let dir = crate::support::test_support::temp_dir();
         let (from, to) = (dir.join("from"), dir.join("to"));
         let read = |p: &std::path::Path| std::fs::read_to_string(p).unwrap();
         for can_go_back in [false, true] {
@@ -844,7 +838,6 @@ mod tests {
                 }
             }
         }
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// A sidecar that followed a photo which went back, and whose own way back lost its answer,
@@ -853,8 +846,7 @@ mod tests {
     /// Risk: a sidecar left apart from its photo without a word, or one beside it told apart.
     #[test]
     fn a_sidecar_whose_way_back_lost_its_answer_is_told_only_when_apart() {
-        let dir =
-            std::env::temp_dir().join(format!("glimt-test-side-back-lost-{}", std::process::id()));
+        let dir = crate::support::test_support::temp_dir();
         let (from, to) = (dir.join("from"), dir.join("to"));
         for can_finish in [true, false] {
             let _ = std::fs::remove_dir_all(&dir);
@@ -892,7 +884,6 @@ mod tests {
             assert_eq!(apart, !can_finish, "{told:?}");
             assert_eq!(to.join("a.xmp").exists(), !can_finish, "{told:?}");
         }
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// A Move whose photo went back after its sidecar's move may have been done finishes the
@@ -904,8 +895,7 @@ mod tests {
     #[test]
     fn a_sidecar_finished_beside_a_photo_that_went_back_is_synced() {
         use crate::files::file_io::STEPS_AND_SYNCS;
-        let dir =
-            std::env::temp_dir().join(format!("glimt-test-side-back-sync-{}", std::process::id()));
+        let dir = crate::support::test_support::temp_dir();
         let (from, to) = (dir.join("from"), dir.join("to"));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&from).unwrap();
@@ -943,7 +933,6 @@ mod tests {
                 "{steps:?}"
             );
         }
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// Copy To copies only the photo picked, with its own sidecar. Another program that swaps
@@ -956,8 +945,7 @@ mod tests {
     /// Risk: a copy of one photo with another photo's pixels or keywords.
     #[test]
     fn copy_to_copies_only_the_photo_picked_with_its_own_sidecar() {
-        let dir =
-            std::env::temp_dir().join(format!("glimt-test-copy-swapped-{}", std::process::id()));
+        let dir = crate::support::test_support::temp_dir();
         let (from, to) = (dir.join("from"), dir.join("to"));
         for swapped_before_the_open in [true, false] {
             let _ = std::fs::remove_dir_all(&dir);
@@ -1004,7 +992,6 @@ mod tests {
             let photo = crate::support::format::escaped_name(&paths[0]);
             assert!(errors[0].contains(&*photo), "{row}");
         }
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// A photo picked through a link is copied as the file the link leads to, which is held to
@@ -1012,7 +999,7 @@ mod tests {
     /// Risk: every Copy To of a photo listed through a link refused as not the file picked.
     #[test]
     fn copy_to_copies_a_photo_picked_through_a_link() {
-        let dir = std::env::temp_dir().join(format!("glimt-test-copy-link-{}", std::process::id()));
+        let dir = crate::support::test_support::temp_dir();
         let (from, to) = (dir.join("from"), dir.join("to"));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&from).unwrap();
@@ -1028,7 +1015,6 @@ mod tests {
         let (errors, put) = super::put_files(&paths, (&picked, &to), how, (&job, job.offer_stop()));
         assert_eq!(put.len(), 1, "{errors:?}");
         assert_eq!(std::fs::read_to_string(to.join("a.jpg")).unwrap(), "photo");
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// A sidecar whose move may have been done, and that no look can then find beside its file,
@@ -1037,8 +1023,7 @@ mod tests {
     /// answer, and the look at its new name failed.
     #[test]
     fn a_sidecar_in_doubt_is_told_at_either_name() {
-        let dir =
-            std::env::temp_dir().join(format!("glimt-test-side-doubt-{}", std::process::id()));
+        let dir = crate::support::test_support::temp_dir();
         let (from, to) = (dir.join("from"), dir.join("to"));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&from).unwrap();
@@ -1068,7 +1053,6 @@ mod tests {
         assert_eq!(told.len(), 1, "{told:?}");
         assert!(told[0].contains("or at neither"), "{told:?}");
         assert!(told[0].contains(&at.display().to_string()), "{told:?}");
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// An Undo of a Move whose file went back to its sidecars keeps the Undo when the look at
@@ -1076,7 +1060,7 @@ mod tests {
     /// counted at its old name, where its marks would have followed it, or its Undo was lost.
     #[test]
     fn a_failed_look_keeps_the_undo_of_a_move() {
-        let dir = std::env::temp_dir().join(format!("glimt-test-undo-look-{}", std::process::id()));
+        let dir = crate::support::test_support::temp_dir();
         let (from, to) = (dir.join("from"), dir.join("to"));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&from).unwrap();
@@ -1113,7 +1097,6 @@ mod tests {
                 std::fs::rename(from.join("a.nef"), to.join("a.nef")).unwrap();
             }
         }
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// What the folder `dir` holds, sorted: each name with the text of its file (`a.jpg=photo`),
@@ -1195,8 +1178,7 @@ mod tests {
             // A DNG, like a JPEG, has Adobe's metadata inside it.
             (&["a.dng", "a.xmp"], &["a.dng"], &["a.dng"], &["a.dng"]),
         ];
-        let dir =
-            std::env::temp_dir().join(format!("glimt-test-own-sidecars-{}", std::process::id()));
+        let dir = crate::support::test_support::temp_dir();
         let (from, to) = (dir.join("from"), dir.join("to"));
         let names = |d: &std::path::Path| -> Vec<String> {
             let mut names: Vec<String> = (contents_of(d).into_iter())
@@ -1257,7 +1239,6 @@ mod tests {
                 assert!(names(&to).is_empty(), "{case}");
             }
         }
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// Each row: a failure at one step of moving `a.jpg` with its sidecar `a.jpg.xmp`, and what a
@@ -1454,10 +1435,7 @@ mod tests {
                 ],
             ),
         ];
-        let dir = std::env::temp_dir().join(format!(
-            "glimt-test-each-failed-step-{}",
-            std::process::id()
-        ));
+        let dir = crate::support::test_support::temp_dir();
         let (from, to) = (dir.join("from"), dir.join("to"));
         let mut wrong = Vec::new();
         for (fault_name, fault, ends) in rows {
@@ -1700,10 +1678,7 @@ mod tests {
                 &[at_side],
             ),
         ];
-        let dir = std::env::temp_dir().join(format!(
-            "glimt-test-after-a-sidecar-failed-{}",
-            std::process::id()
-        ));
+        let dir = crate::support::test_support::temp_dir();
         let (from, to) = (dir.join("from"), dir.join("to"));
         let mut wrong = Vec::new();
         for (row, (transfer, fails, way_back, file_is, from_holds, to_holds, told)) in
@@ -1765,7 +1740,7 @@ mod tests {
     /// at its old name.
     #[test]
     fn a_move_that_cannot_tell_counts_the_file_as_not_moved() {
-        let dir = contract_folder("move-cannot-tell");
+        let dir = contract_folder();
         let (to, a) = (dir.join("sub"), dir.join("a.png"));
         let job = super::Job::new(
             "Moving",
@@ -1786,7 +1761,6 @@ mod tests {
         );
         drop(share);
         assert!(put.is_empty() && errors.len() == 1, "{errors:?}");
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// The case of a Move, a Copy or the Undo of a Move (`job`) of photos with their sidecars

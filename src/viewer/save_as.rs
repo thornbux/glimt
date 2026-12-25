@@ -356,7 +356,7 @@ mod tests {
     #[test]
     fn the_shown_copy_is_made_only_of_the_file_shown() {
         use crate::support::test_support::{app_on, contract_folder, run_background_until};
-        let dir = contract_folder("shown-copy-fingerprint");
+        let dir = contract_folder();
         let (mut app, ctx) = app_on(&dir);
         app.refill_preload();
         let shown = app.list.shown();
@@ -369,7 +369,6 @@ mod tests {
         image::RgbImage::new(6, 3).save(&other).unwrap();
         std::fs::rename(&other, &path).unwrap();
         assert!(crate::images::save::shown_image(&path, &app.shown_copy()).is_err());
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// A click on Save… while the original's format is still looked up (a share that answers
@@ -377,7 +376,7 @@ mod tests {
     #[test]
     fn save_waits_for_the_original_format() {
         use crate::support::test_support::{app_on, contract_folder, run_background_until};
-        let dir = contract_folder("save-as-waits");
+        let dir = contract_folder();
         let (mut app, ctx) = app_on(&dir);
         app.refill_preload();
         let shown = app.list.shown();
@@ -393,7 +392,6 @@ mod tests {
             dialog.format_once_asked(false),
             Some(crate::images::save::Format::Png)
         );
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// Save As does not save a copy of a photo that took the name of the image shown while its
@@ -401,7 +399,7 @@ mod tests {
     #[test]
     fn saves_only_the_image_picked() {
         use crate::support::test_support::{app_on, contract_folder, run_background_until};
-        let dir = contract_folder("save-as-swapped");
+        let dir = contract_folder();
         let a = dir.join("a.png");
         let picked = (a.clone(), crate::files::file_io::fingerprint(&a).unwrap());
         let picked = crate::files::file_io::PickedFiles::recorded(vec![picked]);
@@ -415,7 +413,6 @@ mod tests {
         assert!(!to.exists());
         let told = app.notice.text().unwrap_or_default().to_owned();
         assert!(told.contains("changed"), "{told}");
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// The look-up of the image's format for Save As keeps the busy pointer until the dialog
@@ -424,7 +421,7 @@ mod tests {
     #[test]
     fn the_format_look_up_keeps_the_busy_pointer() {
         use crate::support::test_support::{app_on, contract_folder, run_background_until};
-        let dir = contract_folder("save-as-pointer");
+        let dir = contract_folder();
         let (mut app, ctx) = app_on(&dir);
         assert!(run_background_until(&mut app, &ctx, |app| !app.working()));
         app.start_save_as(&ctx);
@@ -433,6 +430,5 @@ mod tests {
         app.poll_background(&ctx);
         assert!(app.working());
         drop(app);
-        std::fs::remove_dir_all(dir).unwrap();
     }
 }

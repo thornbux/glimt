@@ -692,14 +692,12 @@ mod tests {
     /// tested in milliseconds rather than through the release tests' virtual display.
     #[test]
     fn an_app_lists_its_folder_without_a_window() {
-        let dir = std::env::temp_dir().join(format!("glimt-test-app-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         for name in ["b.png", "a.png"] {
             image::RgbImage::new(4, 4).save(dir.join(name)).unwrap();
         }
         let (app, _ctx) = app_on(&dir);
         assert_eq!(app.list.files(), ["a.png", "b.png"]);
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// A setting this Glimt does not know, and an old key beside its new key, give no notice at

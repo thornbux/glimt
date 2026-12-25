@@ -5470,14 +5470,10 @@ mod tests {
     /// volume. Before, such an entry was passed over (#283).
     #[test]
     fn an_unreadable_volume_entry_leaves_the_volumes_unread() {
-        let temporary = format!("glimt-test-volumes-{}", std::process::id());
-        let dir = std::env::temp_dir().join(temporary);
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         assert_eq!(super::volumes_in(&dir).map(|found| found.len()), Some(0));
         std::os::unix::fs::symlink(dir.join("gone"), dir.join("1234-ABCD")).unwrap();
         assert_eq!(super::volumes_in(&dir), None);
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     /// A check that knows neither the listed inode nor a fingerprint looks at nothing, as it
@@ -5486,9 +5482,7 @@ mod tests {
     #[test]
     fn a_check_that_knows_nothing_does_not_look() {
         use super::{KnownAs, is_still_the_file};
-        let id = std::process::id();
-        let path = &std::env::temp_dir().join(format!("glimt-test-knows-nothing-{id}"));
-        std::fs::create_dir_all(path).unwrap();
+        let path = &*crate::support::test_support::temp_dir();
         let share = crate::support::test_support::SimulatedShare::over(path);
         let flag = super::ListIsOld::default();
         assert!(is_still_the_file(path, KnownAs::listed(None, &flag)).is_ok());
@@ -5500,7 +5494,6 @@ mod tests {
             "a check that knows the inode did not look"
         );
         drop(share);
-        std::fs::remove_dir_all(path).unwrap();
     }
 
     /// The system's list of mounts and udev's file of a disk, damaged in any way, are read
@@ -5537,8 +5530,7 @@ mod tests {
     /// its own, and the notice changed on every frame for the whole job.
     #[test]
     fn saves_over_hard_links_give_one_note_with_their_count() {
-        let dir = std::env::temp_dir().join(format!("glimt-test-links-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let noted = || super::OTHER_NAMES_NOTED.with_borrow_mut(|n| n.take_note());
         noted();
         for name in ["a.xmp", "b.xmp", "c.xmp"] {
@@ -5552,7 +5544,6 @@ mod tests {
         // A name replaced once has one link, so it is not counted again.
         super::replace_name(&dir.join("a.xmp"), "newer").unwrap();
         assert_eq!(noted(), None);
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// A FUSE mount's type is shown by its program's name, and one named by its source, a URL or
@@ -5576,8 +5567,9 @@ mod tests {
     /// them, and keeps its kind. Another error, such as a permission denied, stays as it was.
     #[test]
     fn tells_a_rename_the_file_system_cannot_do_in_plain_words() {
-        let to = std::env::temp_dir().join("glimt-test-rename-explained.jpg");
-        let kind = super::file_system_type(&std::env::temp_dir()).unwrap();
+        let dir = crate::support::test_support::temp_dir();
+        let to = dir.join("a.jpg");
+        let kind = super::file_system_type(&dir).unwrap();
         for errno in [18, 38, 95] {
             let raw = std::io::Error::from_raw_os_error(errno);
             let told = super::explain_rename_error(std::io::Error::from_raw_os_error(errno), &to);
@@ -5877,8 +5869,7 @@ mod tests {
     #[test]
     fn the_one_sync_is_asked_of_a_folder_by_its_mounts_type() {
         use crate::files::file_ops::test_mount;
-        let folder =
-            std::env::temp_dir().join(format!("glimt-test-one-sync-asked-{}", std::process::id()));
+        let folder = crate::support::test_support::temp_dir();
         test_mount(&folder, Some("fuseblk"));
         assert!(!super::is_put_on_disk_by_one_sync(&folder.join("info")));
         test_mount(&folder, Some("ext4"));
@@ -5910,8 +5901,7 @@ mod tests {
     /// was, with no temporary file beside it.
     #[test]
     fn replace_name_runs_its_step_only_after_a_whole_write() {
-        let dir = std::env::temp_dir().join(format!("glimt-test-name-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let file = dir.join("b.png");
         super::create_file(&file, "old").unwrap();
         let full = || Err(std::io::Error::other("no space left"));
@@ -5928,7 +5918,6 @@ mod tests {
         assert!(super::replace_name_with(&file, new, fails).is_err());
         assert_eq!(std::fs::read_to_string(&file).unwrap(), "old");
         assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// A replace's rename that failed with an error that may mean it was done is never taken
@@ -5942,9 +5931,7 @@ mod tests {
     #[test]
     fn a_rename_that_may_have_been_done_is_never_taken_back() {
         use super::RenameFailed::{self, MayHaveBeenDone, NotDone};
-        let dir =
-            std::env::temp_dir().join(format!("glimt-test-never-back-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let (tmp, path) = (dir.join(".new"), dir.join("a.png"));
         std::fs::write(&tmp, "new").unwrap();
         std::fs::write(&path, "old").unwrap();
@@ -5979,7 +5966,6 @@ mod tests {
         std::fs::remove_file(&tmp).unwrap();
         let (result, told) = undo_told(std::io::Error::from_raw_os_error(libc::EIO));
         assert_eq!((result, told), (Ok(()), None));
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// Copying and moving never replace a file at the destination, and move or copy otherwise;
@@ -5988,8 +5974,7 @@ mod tests {
     /// is told so.
     #[test]
     fn renames_in_one_step_never_over_a_file() {
-        let dir = std::env::temp_dir().join(format!("glimt-test-noreplace-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let (a, b, c) = (dir.join("a"), dir.join("b"), dir.join("c"));
         std::fs::write(&a, "a").unwrap();
         std::fs::write(&b, "b").unwrap();
@@ -6000,7 +5985,6 @@ mod tests {
         assert!(!a.exists() && c.exists());
         let gone = super::rename_noreplace(&a, &dir.join("d")).unwrap_err();
         assert_eq!(gone.kind(), std::io::ErrorKind::NotFound);
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// Where the file system cannot rename in one step without replacing (FAT, exFAT, ntfs-3g,
@@ -6009,7 +5993,7 @@ mod tests {
     /// keeps its name and loses the new one, and a source gone meanwhile counts as moved.
     #[test]
     fn renames_without_one_step_never_over_a_file() {
-        let dir = std::env::temp_dir().join(format!("glimt-test-fallback-{}", std::process::id()));
+        let dir = crate::support::test_support::temp_dir();
         let (a, b, c) = (dir.join("a"), dir.join("b"), dir.join("c"));
         let text = |p: &std::path::Path| std::fs::read_to_string(p).unwrap();
         for links in [true, false] {
@@ -6040,15 +6024,12 @@ mod tests {
         std::fs::write(&linked, "x").unwrap();
         super::unlink_linked(&dir.join("gone"), &linked).unwrap();
         assert_eq!(text(&linked), "x");
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// Risk: a step whose answer was lost reaches its caller as one not done, which then undoes it.
     #[test]
     fn a_step_whose_answer_was_lost_comes_as_maybe_done() {
-        let dir = std::env::temp_dir().join(format!("glimt-test-stepped-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let (a, b, c) = (dir.join("a.jpg"), dir.join("b.jpg"), dir.join("c.jpg"));
         std::fs::write(&a, "a").unwrap();
         std::fs::write(&c, "c").unwrap();
@@ -6068,7 +6049,6 @@ mod tests {
             matches!(taken.outcome_ref(), super::StepOutcome::NotDone(_)),
             "{taken:?}"
         );
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// A rename whose answer was lost counts as done only when the file at its new name has the
@@ -6082,10 +6062,7 @@ mod tests {
     fn a_rename_whose_answer_was_lost_is_done_only_with_its_file_at_the_new_name() {
         use super::{BeforeRename, done_after_all};
         use crate::files::file_ops::test_mount;
-        let dir =
-            std::env::temp_dir().join(format!("glimt-test-lost-other-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let (a, b) = (dir.join("a.jpg"), dir.join("b.jpg"));
         let lost = || Err(std::io::Error::from_raw_os_error(libc::EIO));
         // Glimt's own rename, done and its answer lost, of a file and of a folder.
@@ -6137,7 +6114,6 @@ mod tests {
         let other_folder_counted = done_after_all(lost(), &sub, Some((&moved, before)));
         test_mount(&dir, None);
         assert!(other_folder_counted.is_err());
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// A rename whose look at its file first fails is not tried, and its error says that it
@@ -6146,12 +6122,7 @@ mod tests {
     /// nothing from before could tell it (#275).
     #[test]
     fn a_rename_after_a_failed_look_is_not_tried() {
-        let dir = std::env::temp_dir().join(format!(
-            "glimt-test-look-before-rename-{}",
-            std::process::id()
-        ));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let (a, b) = (dir.join("a.jpg"), dir.join("b.jpg"));
         std::fs::write(&a, "a").unwrap();
         let share = crate::support::test_support::SimulatedShare::over(&dir);
@@ -6161,7 +6132,6 @@ mod tests {
         let e = renamed.failed_in_a_test();
         assert!(!e.may_have_been_done(), "{e}");
         assert!(a.exists() && !b.exists());
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// A rename whose answer was lost on a file system that gives a renamed file a new time
@@ -6173,9 +6143,7 @@ mod tests {
     fn a_rename_that_gave_its_file_a_new_time_counts_as_done() {
         use super::{BeforeRename, done_after_all};
         use crate::files::file_ops::test_mount;
-        let dir = std::env::temp_dir().join(format!("glimt-test-new-time-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let (a, b) = (dir.join("a.jpg"), dir.join("b.jpg"));
         let lost = || Err(std::io::Error::from_raw_os_error(libc::EIO));
         let set_time = |path: &std::path::Path, time: std::time::SystemTime| {
@@ -6199,7 +6167,6 @@ mod tests {
         // A file of the same size with a time from before the rename is another file.
         set_time(&b, an_hour_ago + std::time::Duration::from_secs(60));
         assert!(!judged("fuse.rclone"));
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// A move whose old name a share failed to unlink without saying that it did nothing (EIO
@@ -6208,7 +6175,7 @@ mod tests {
     /// too long) takes the new name back, so that the move is all or nothing.
     #[test]
     fn an_unlink_that_may_have_been_done_keeps_both_names() {
-        let dir = std::env::temp_dir().join(format!("glimt-test-unlink-{}", std::process::id()));
+        let dir = crate::support::test_support::temp_dir();
         let (a, b) = (dir.join("a.jpg"), dir.join("b.jpg"));
         let answers = [
             (libc::EIO, true),
@@ -6239,7 +6206,6 @@ mod tests {
             );
             assert_eq!(error.contains("check both"), keeps_both, "{error}");
         }
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// A link that NFSv3 made and then answered AlreadyExists, as a LINK sent again after its
@@ -6250,10 +6216,7 @@ mod tests {
     /// Risk: a lost answer of NFSv3 leaves a new file under two names.
     #[test]
     fn a_link_made_and_answered_already_there_is_a_rename_done() {
-        let dir =
-            std::env::temp_dir().join(format!("glimt-test-link-exists-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let (a, b, c) = (dir.join("a.jpg"), dir.join("b.jpg"), dir.join("c.jpg"));
         std::fs::write(&a, "a").unwrap();
         std::fs::write(&c, "c").unwrap();
@@ -6268,7 +6231,6 @@ mod tests {
         assert_eq!(std::fs::read_to_string(&b).unwrap(), "a");
         assert!(refused.failed_in_a_test().is_name_taken());
         assert_eq!(std::fs::read_to_string(&c).unwrap(), "c");
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// The mounts below a folder are those whose mount points are inside it, not the folder's
@@ -6438,10 +6400,7 @@ mod tests {
     /// file system keeps a folder's inode, the inode tells it, also when files came into it.
     #[test]
     fn a_folder_without_a_lasting_inode_is_told_by_its_time() {
-        let dir =
-            std::env::temp_dir().join(format!("glimt-test-folder-time-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let picked = super::fingerprint(&dir).unwrap();
         assert_eq!(super::folder_time(picked, true), None);
         assert_eq!(super::folder_time(picked, false), Some(picked.2));
@@ -6459,7 +6418,6 @@ mod tests {
         if super::disk_facts(&dir).inodes_last() {
             fingerprints.still_the_one_picked(&dir).unwrap();
         }
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// The kind of what was picked comes from the look: a folder picked as any file is told as a
@@ -6467,9 +6425,7 @@ mod tests {
     /// the pick and the act is refused either way.
     #[test]
     fn the_look_tells_whether_a_folder_or_a_file_was_picked() {
-        let dir =
-            std::env::temp_dir().join(format!("glimt-test-picked-kind-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let dir = crate::support::test_support::temp_dir();
         std::fs::create_dir_all(dir.join("folder")).unwrap();
         std::fs::write(dir.join("file"), "x").unwrap();
         let (folder, file) = (dir.join("folder"), dir.join("file"));
@@ -6491,7 +6447,6 @@ mod tests {
         std::fs::create_dir(&file).unwrap();
         assert!(both.still_the_one_picked(&folder).is_err());
         assert!(both.still_the_one_picked(&file).is_err());
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// A folder picked on a FUSE or MTP mount that gives every file the time 0 is told by its
@@ -6499,9 +6454,7 @@ mod tests {
     /// told by its inode, and the inode kept was 0, so any folder at the name passed unlooked.
     #[test]
     fn a_folder_without_a_known_time_is_told_by_its_inode() {
-        let dir =
-            std::env::temp_dir().join(format!("glimt-test-folder-no-time-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let dir = crate::support::test_support::temp_dir();
         let (picked_dir, other) = (dir.join("picked"), dir.join("other"));
         std::fs::create_dir_all(&picked_dir).unwrap();
         std::fs::create_dir_all(&other).unwrap();
@@ -6518,7 +6471,6 @@ mod tests {
         assert!(
             super::is_still_the_folder(&picked_dir, picked, false, &Default::default()).is_err()
         );
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// A path through an opened folder (`path_through`) is asked about and shown by the folder's
@@ -6529,9 +6481,7 @@ mod tests {
     /// text of a rename the file system refuses called it "proc".
     #[test]
     fn a_path_through_an_opened_folder_is_asked_and_shown_by_its_name() {
-        let dir = std::env::temp_dir().join(format!("glimt-test-through-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let opened = super::open_folder_not_through_link(&dir).unwrap();
         let through = super::path_through(&opened);
         let shown = |p: &std::path::Path| super::shown_path(p);
@@ -6569,7 +6519,6 @@ mod tests {
         let kind = super::file_system_type(&dir).unwrap();
         assert!(told.contains(&format!("({kind})")), "{told}");
         drop(opened);
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// A step that answers ENOENT on a network or cloud mount may have been done, as NFS and SMB
@@ -6632,8 +6581,7 @@ mod tests {
     /// standard library's untranslated "entity not found".
     #[test]
     fn a_copy_kept_for_want_of_its_original_did_not_find_nothing() {
-        let dir = std::env::temp_dir().join(format!("glimt-test-copy-kept-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let (from, to) = (dir.join("a.jpg"), dir.join("b.jpg"));
         std::fs::write(&to, "copy").unwrap();
         let kept =
@@ -6643,7 +6591,6 @@ mod tests {
         let told = std::io::Error::from(kept).to_string();
         assert_eq!(told, super::gone_meanwhile().to_string());
         assert!(super::is_surely_there(&to));
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// Where neither RENAME_NOREPLACE nor links can be made (rclone, s3fs, MTP), the rename after
@@ -6652,10 +6599,7 @@ mod tests {
     /// over.
     #[test]
     fn the_last_way_to_rename_goes_over_no_name_it_could_not_see() {
-        let dir =
-            std::env::temp_dir().join(format!("glimt-test-look-first-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let (a, link, unseen) = (dir.join("a.jpg"), dir.join("link.jpg"), dir.join("c.jpg"));
         std::fs::write(&a, "a").unwrap();
         std::fs::write(&unseen, "c").unwrap();
@@ -6673,17 +6617,13 @@ mod tests {
         assert!(std::fs::symlink_metadata(&link).unwrap().is_symlink());
         assert_eq!(text(&unseen), "c");
         assert_eq!(text(&a), "a");
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// A link that fails for a moment on a file system with links is the rename's error, not a
     /// reason to rename over whatever is at the new name: the way comes from the probe (#326).
     #[test]
     fn a_link_that_fails_on_a_disk_with_links_renames_nothing() {
-        let dir =
-            std::env::temp_dir().join(format!("glimt-test-link-fails-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let (a, b) = (dir.join("a.jpg"), dir.join("b.jpg"));
         std::fs::write(&a, "a").unwrap();
         let share = crate::support::test_support::SimulatedShare::over(&dir);
@@ -6693,7 +6633,6 @@ mod tests {
         drop(share);
         assert!(renamed.has_failed_in_a_test());
         assert!(super::is_surely_there(&a) && super::is_surely_gone(&b));
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// Each way to rename comes from what the probe found.
@@ -6813,8 +6752,7 @@ mod tests {
     /// second name, and its removal took the file out of its folder.
     #[test]
     fn two_spellings_are_two_names_only_when_the_listing_holds_both() {
-        let dir = std::env::temp_dir().join(format!("glimt-test-casefold-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let dir = crate::support::test_support::temp_dir();
         let folded = dir.join("folded");
         std::fs::create_dir_all(&folded).unwrap();
         let (kept, second) = (folded.join("a.jpg"), folded.join("A.jpg"));
@@ -6830,7 +6768,6 @@ mod tests {
         // Two spellings that a folder keeping case lists both of are two names of one file.
         std::fs::hard_link(&kept, &second).unwrap();
         assert!(super::same_file_by_opening(&kept, &second).is_some());
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// The probe finds what a local disk can do, and leaves none of its names. A name an
@@ -6838,9 +6775,7 @@ mod tests {
     /// with what is in it, also an old one, and a name of another pattern stay.
     #[test]
     fn the_probe_finds_what_the_disk_can_do_and_removes_only_old_probes() {
-        let dir = std::env::temp_dir().join(format!("glimt-test-probe-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let old = std::time::SystemTime::now() - std::time::Duration::from_secs(120);
         let made = |name: &str, time: std::time::SystemTime| {
             let path = dir.join(name);
@@ -6880,7 +6815,6 @@ mod tests {
         let removed = super::remove_own_path(&folder, super::OwnName::File);
         assert_eq!(removed.unwrap_err().raw_os_error(), Some(libc::EISDIR));
         assert!(super::is_surely_there(&folder.join("photo.jpg")));
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// The probe's look at its name in capitals tells a file system that ignores case also by
@@ -6904,9 +6838,7 @@ mod tests {
     /// lowercase, and on a remote that takes both spellings for one name replaces the photo.
     #[test]
     fn a_plain_rename_onto_a_name_a_look_finds_beside_its_nfd_spelling_is_refused() {
-        let dir = std::env::temp_dir().join(format!("glimt-test-nfd-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let (nfd, nfc, b) = (
             dir.join("Cafe\u{301}.jpg"),
             dir.join("Caf\u{e9}.jpg"),
@@ -6926,7 +6858,6 @@ mod tests {
         assert_eq!(std::fs::read_to_string(&b).unwrap(), "b");
         assert_eq!(std::fs::read_to_string(&nfd).unwrap(), "nfd");
         assert!(super::is_surely_gone(&nfc));
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// A folder that lists a name that is not ASCII, such as Ærø.jpg, still lets the plain
@@ -6937,7 +6868,7 @@ mod tests {
     /// name (#384), or a rename went over the entry that rclone takes for the same name.
     #[test]
     fn a_listed_name_that_is_not_ascii_holds_only_a_name_it_folds_to() {
-        let dir = std::env::temp_dir().join(format!("glimt-test-not-ascii-{}", std::process::id()));
+        let dir = crate::support::test_support::temp_dir();
         let renamed = |listed: &str, new: &str| {
             let _ = std::fs::remove_dir_all(&dir);
             std::fs::create_dir_all(&dir).unwrap();
@@ -6966,17 +6897,13 @@ mod tests {
             !renamed("cla\u{17F}.jpg", "CLAS.jpg"),
             "renamed onto the long s"
         );
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// Risk: on rclone, which uploads a file never written to only after its close has returned,
     /// the probe's file is uploaded after its removal and stays in the user's folder.
     #[test]
     fn a_probe_leaves_nothing_where_an_empty_file_is_uploaded_late() {
-        let dir =
-            std::env::temp_dir().join(format!("glimt-test-probe-late-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let share = crate::support::test_support::SimulatedShare::over(&dir);
         share.uploads_unwritten_files_late();
         let probed = super::probe_renames(&dir, false);
@@ -6986,7 +6913,6 @@ mod tests {
             .map(|e| e.unwrap().file_name())
             .collect();
         assert!(left.is_empty(), "{left:?}");
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// A link that the file system lacks makes the probe find no links, and any other failed
@@ -6994,9 +6920,7 @@ mod tests {
     /// an answer, fixed plain renames on sshfs or NFS for the whole run.
     #[test]
     fn only_a_link_the_disk_lacks_is_no_links() {
-        let dir = std::env::temp_dir().join(format!("glimt-test-no-links-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let (made, gone) = (dir.join("made"), dir.join("gone"));
         std::fs::write(&made, "").unwrap();
         let error = std::io::Error::from_raw_os_error;
@@ -7018,7 +6942,6 @@ mod tests {
         for e in failed {
             assert!(!super::has_no_links(&error(e), &made), "{e}");
         }
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// On a disk that ignores case, a.jpg renamed to A.jpg in one rename, by rename_never_over
@@ -7029,8 +6952,7 @@ mod tests {
     /// in its folder.
     #[test]
     fn a_case_change_in_one_rename_is_refused_and_loses_nothing() {
-        let dir = std::env::temp_dir().join(format!("glimt-test-folds-2-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let dir = crate::support::test_support::temp_dir();
         std::fs::create_dir_all(dir.join("backup")).unwrap();
         let (a, capitals) = (dir.join("a.jpg"), dir.join("A.jpg"));
         std::fs::write(&a, "a").unwrap();
@@ -7046,7 +6968,6 @@ mod tests {
         assert!(renamed.failed_in_a_test().is_name_taken());
         assert!(step.failed_in_a_test().is_name_taken());
         assert_eq!(std::fs::read_to_string(&a).unwrap(), "a");
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// A file of one link has no second name, so no name of it is removed as one: on a disk
@@ -7054,15 +6975,12 @@ mod tests {
     /// twice stands for that. A second link is a second name.
     #[test]
     fn a_file_of_one_link_has_no_second_name() {
-        let dir = std::env::temp_dir().join(format!("glimt-test-one-link-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let (a, b) = (dir.join("a.jpg"), dir.join("b.jpg"));
         std::fs::write(&a, "a").unwrap();
         assert!(super::same_file_by_opening(&a, &a).is_none());
         std::fs::hard_link(&a, &b).unwrap();
         assert!(super::same_file_by_opening(&a, &b).is_some());
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// A move to another disk unlinks the old name only once a look at the new one, after the
@@ -7077,10 +6995,7 @@ mod tests {
     /// another program's file at its name is removed.
     #[test]
     fn a_copy_is_counted_on_only_once_its_name_holds_it_whole() {
-        let dir =
-            std::env::temp_dir().join(format!("glimt-test-copy-whole-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let (c, d) = (dir.join("c"), dir.join("d"));
         std::fs::write(&c, "c").unwrap();
         let text = |p: &std::path::Path| std::fs::read_to_string(p).unwrap();
@@ -7120,7 +7035,6 @@ mod tests {
         std::fs::rename(&e, &h).unwrap();
         assert!(replaced.whole_at(&h).is_err());
         assert_eq!(text(&h), "another");
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// A file cut short at a copy's name is taken for the copy only with its inode and its
@@ -7156,7 +7070,7 @@ mod tests {
     /// of its new name, and a name without a folder with the current folder.
     #[test]
     fn names_given_are_synced_with_their_folder() {
-        let dir = std::env::temp_dir().join(format!("glimt-test-synced-{}", std::process::id()));
+        let dir = crate::support::test_support::temp_dir();
         std::fs::create_dir_all(dir.join("to")).unwrap();
         let synced = |work: &dyn Fn()| {
             super::FOLDERS_SYNCED.take();
@@ -7181,7 +7095,6 @@ mod tests {
         let in_no_folder =
             synced(&|| super::sync_folder_of(std::path::Path::new("a.jpg")).unwrap());
         assert_eq!(in_no_folder, [std::path::Path::new(".")]);
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// A folder sync that the disk says failed (EIO, a full disk) is an error to tell, and one
@@ -7189,9 +7102,7 @@ mod tests {
     /// more can be done there.
     #[test]
     fn a_failed_folder_sync_is_told_and_one_not_possible_is_passed_over() {
-        let dir =
-            std::env::temp_dir().join(format!("glimt-test-sync-failed-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         for (errno, is_told) in [
             (libc::EIO, true),
             (libc::ENOSPC, true),
@@ -7203,7 +7114,6 @@ mod tests {
             drop(share);
             assert_eq!(synced.is_err(), is_told, "{errno}");
         }
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// A file system without a rename in one step that never replaces a file answers EINVAL,
@@ -7211,12 +7121,9 @@ mod tests {
     /// itself answers EINVAL on any file system, so the probe renames onto a free name.
     #[test]
     fn a_rename_the_file_system_cannot_do_in_one_step_is_unsupported() {
-        let dir =
-            std::env::temp_dir().join(format!("glimt-test-no-one-step-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let e = super::rename_noreplace(&dir, &dir.join("inside")).unwrap_err();
         assert!(super::is_no_one_step(&e), "{e}");
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// The look before a move to another disk unlinks its source tells a source gone meanwhile
@@ -7224,9 +7131,7 @@ mod tests {
     /// for a moment is not told as a file that went.
     #[test]
     fn a_source_gone_meanwhile_is_told_apart_from_a_failed_look() {
-        let dir =
-            std::env::temp_dir().join(format!("glimt-test-source-gone-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let a = dir.join("a.png");
         std::fs::write(&a, "a").unwrap();
         let at_open = super::fingerprint(&a).unwrap();
@@ -7238,7 +7143,6 @@ mod tests {
         std::fs::remove_file(&a).unwrap();
         let gone = super::is_still_the_file_copied(&a, at_open).unwrap_err();
         assert_eq!(gone.to_string(), super::gone_meanwhile().to_string());
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// A file replaced by name and a file copied keep the user's extended attributes, where KDE
@@ -7246,7 +7150,7 @@ mod tests {
     #[test]
     fn a_replaced_or_copied_file_keeps_its_extended_attributes() {
         use crate::support::test_support::{attribute, set_attribute};
-        let dir = std::env::temp_dir().join(format!("glimt-test-xattr-{}", std::process::id()));
+        let dir = crate::support::test_support::temp_dir();
         std::fs::create_dir_all(dir.join("to")).unwrap();
         let a = dir.join("a.jpg");
         std::fs::write(&a, "a").unwrap();
@@ -7262,7 +7166,6 @@ mod tests {
         } else {
             eprintln!("no extended attributes on this file system: not tested");
         }
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// A file's ACL stays with it when the file is replaced or moved to another disk, as `mv`
@@ -7276,7 +7179,7 @@ mod tests {
         use std::os::unix::fs::MetadataExt;
         const ACL: &str = "system.posix_acl_access";
         let pid = std::process::id();
-        let dir = std::env::temp_dir().join(format!("glimt-test-acl-{pid}"));
+        let dir = crate::support::test_support::temp_dir();
         std::fs::create_dir_all(dir.join("to")).unwrap();
         let a = dir.join("a.jpg");
         std::fs::write(&a, "a").unwrap();
@@ -7321,14 +7224,13 @@ mod tests {
             std::fs::remove_file(&moved).unwrap();
             assert!(kept.is_some(), "a file moved to another disk lost its ACL");
         }
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// Stop acts inside a large file: a copy stopped halfway leaves nothing at the destination,
     /// not even its hidden part, and the source as it was.
     #[test]
     fn a_copy_stops_inside_a_large_file() {
-        let dir = std::env::temp_dir().join(format!("glimt-test-put-stop-{}", std::process::id()));
+        let dir = crate::support::test_support::temp_dir();
         std::fs::create_dir_all(dir.join("to")).unwrap();
         let a = dir.join("a.mp4");
         std::fs::write(&a, vec![7u8; 1 << 20]).unwrap();
@@ -7353,7 +7255,6 @@ mod tests {
         assert!(!wrapped.is_interrupted());
         assert_eq!(std::fs::read_dir(dir.join("to")).unwrap().count(), 0);
         assert_eq!(std::fs::read(&a).unwrap().len(), 1 << 20);
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// A move to another disk whose source gets a new version while it is copied keeps that
@@ -7361,7 +7262,7 @@ mod tests {
     /// which a sync client had put there meanwhile, was gone.
     #[test]
     fn a_move_to_another_disk_keeps_a_source_changed_meanwhile() {
-        let dir = std::env::temp_dir().join(format!("glimt-test-move-new-{}", std::process::id()));
+        let dir = crate::support::test_support::temp_dir();
         std::fs::create_dir_all(dir.join("to")).unwrap();
         let (a, newer) = (dir.join("a.mp4"), dir.join("newer.mp4"));
         std::fs::write(&a, vec![1u8; 64 << 10]).unwrap();
@@ -7412,7 +7313,6 @@ mod tests {
         let e = moved.failed_in_a_test().to_string();
         assert!(e.contains("under both names"), "{e}");
         assert_eq!(std::fs::read_to_string(&a).unwrap(), "the new version");
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// A file written beside its name takes the name only once a look finds its temporary file,
@@ -7423,10 +7323,7 @@ mod tests {
     #[test]
     fn a_file_written_beside_takes_its_name_only_whole() {
         use std::io::Write;
-        let dir =
-            std::env::temp_dir().join(format!("glimt-test-temp-whole-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let (tmp, path) = (dir.join("tmp"), dir.join("a.jpg.xmp"));
         let share = crate::support::test_support::SimulatedShare::over(&dir);
         share.fails(&tmp, libc::EIO);
@@ -7442,7 +7339,6 @@ mod tests {
         assert!(super::is_surely_gone(&path));
         drop(share);
         assert!(super::is_surely_gone(&tmp));
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// A file whose rename to its name may have been done, as on a share that lost the answer,
@@ -7452,8 +7348,7 @@ mod tests {
     #[test]
     fn a_rename_that_may_have_been_done_keeps_the_temporary_file() {
         use std::io::Write;
-        let dir = std::env::temp_dir().join(format!("glimt-test-keep-tmp-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let (path, tmp) = (dir.join("a.png"), dir.join(".a.png.tmp"));
         std::fs::write(&path, "old").unwrap();
         let lost = |_: super::Checked<'_>| -> std::io::Result<()> {
@@ -7516,7 +7411,6 @@ mod tests {
         let e = written.unwrap_err().to_string();
         assert!(e.contains(&tmp4.display().to_string()), "{e}");
         assert_eq!(std::fs::read_to_string(&tmp4).unwrap(), "new");
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// A file written again whose look fails, as on a share that dropped for a moment, is not
@@ -7525,8 +7419,7 @@ mod tests {
     #[test]
     fn a_failed_look_at_a_file_written_again_is_no_new_file() {
         use std::os::unix::fs::PermissionsExt;
-        let dir = std::env::temp_dir().join(format!("glimt-test-temp-look-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let (path, tmp) = (dir.join("a.xmp"), dir.join(".a.xmp.tmp"));
         std::fs::write(&path, "old").unwrap();
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
@@ -7539,7 +7432,6 @@ mod tests {
         assert!(super::is_surely_gone(&tmp));
         let made = super::create_temp_beside(super::Readers::AsUsual, &tmp, &path).unwrap();
         assert_eq!(made.metadata().unwrap().permissions().mode() & 0o777, 0o600);
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// A file written at a name where a link is, as `replace_name` replaces the link, takes
@@ -7549,8 +7441,7 @@ mod tests {
     #[test]
     fn a_file_written_at_a_link_takes_not_the_mode_of_its_target() {
         use std::os::unix::fs::PermissionsExt;
-        let dir = std::env::temp_dir().join(format!("glimt-test-temp-link-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let (target, link, tmp) = (dir.join("open"), dir.join("a.xmp"), dir.join(".a.tmp"));
         std::fs::write(&target, "").unwrap();
         std::fs::set_permissions(&target, std::fs::Permissions::from_mode(0o6666)).unwrap();
@@ -7566,12 +7457,11 @@ mod tests {
             made.metadata().unwrap().permissions().mode() & 0o7777,
             0o666
         );
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
     fn puts_files_without_overwriting() {
-        let dir = std::env::temp_dir().join(format!("glimt-test-put-{}", std::process::id()));
+        let dir = crate::support::test_support::temp_dir();
         std::fs::create_dir_all(dir.join("to")).unwrap();
         let (a, b) = (dir.join("a.jpg"), dir.join("b.jpg"));
         std::fs::write(&a, "a").unwrap();
@@ -7602,7 +7492,6 @@ mod tests {
             .in_a_test();
         assert!(!a.exists());
         assert_eq!(std::fs::read_to_string(dir.join("to/a.jpg")).unwrap(), "a");
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// A copy keeps the file's time and permissions, without set-user-ID and set-group-ID; it
@@ -7610,8 +7499,7 @@ mod tests {
     #[test]
     fn copies_keep_the_time() {
         use std::os::unix::fs::PermissionsExt;
-        let dir = std::env::temp_dir().join(format!("glimt-test-copy-time-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let (a, b) = (dir.join("a.jpg"), dir.join("b.jpg"));
         std::fs::write(&a, "a").unwrap();
         let old = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_600_000_000);
@@ -7629,7 +7517,6 @@ mod tests {
             (old, 0o750)
         );
         assert!(super::copy_never_over(&a, &b).has_failed_in_a_test());
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// Two windows changing one shared file at the same moment both keep their change, and one
@@ -7637,8 +7524,7 @@ mod tests {
     /// the steps by hand and left two out.
     #[test]
     fn edit_shared_keeps_every_change() {
-        let dir = std::env::temp_dir().join(format!("glimt-test-shared-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let file = dir.join("recent");
         let shared = &file;
         let edits = (0..8).map(|k| {
@@ -7663,7 +7549,6 @@ mod tests {
         std::fs::create_dir(&folder).unwrap();
         assert!(super::edit_shared(&folder, |_| (b"x".to_vec(), ())).is_err());
         assert!(folder.is_dir());
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// A write that panics leaves the writer running: the next one is done, and flush waits.
@@ -7755,11 +7640,7 @@ mod tests {
     /// A file reached through a link is written where the link points; the link stays.
     #[test]
     fn writes_through_links() {
-        let dir = std::env::temp_dir().join(format!(
-            "glimt-test-writes-through-links-{}",
-            std::process::id()
-        ));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let (real, link) = (dir.join("real"), dir.join("config"));
         std::fs::write(&real, "old").unwrap();
         std::os::unix::fs::symlink(&real, &link).unwrap();
@@ -7777,7 +7658,6 @@ mod tests {
         super::replace_file(&real, "newer").unwrap();
         let mode = std::fs::metadata(&real).unwrap().permissions().mode();
         assert_eq!(mode & 0o777, 0o600);
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// A write asked for is counted until its thread has done it, and `flush` waits for it;
@@ -7827,9 +7707,7 @@ mod tests {
     /// stays deleted. Before, the new version was renamed in under its old name.
     #[test]
     fn a_file_gone_during_the_step_before_stays_gone() {
-        let dir =
-            std::env::temp_dir().join(format!("glimt-test-gone-before-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let file = dir.join("a.png");
         std::fs::write(&file, b"old").unwrap();
         let gone = || std::fs::remove_file(&file).map(|()| super::nothing_to_undo);
@@ -7841,7 +7719,6 @@ mod tests {
             0,
             "a temporary file was left"
         );
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// A read-only file, or one of another user, is not replaced by a saved turn, a sidecar or
@@ -7850,8 +7727,7 @@ mod tests {
     #[test]
     fn a_read_only_file_is_not_replaced() {
         use std::os::unix::fs::PermissionsExt;
-        let dir = std::env::temp_dir().join(format!("glimt-test-ro-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let file = dir.join("a.jpg");
         std::fs::write(&file, "old").unwrap();
         std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o444)).unwrap();
@@ -7873,15 +7749,13 @@ mod tests {
         // Glimt's own files take a change as before.
         super::replace_file(&file, "own").unwrap();
         assert_eq!(std::fs::read_to_string(&file).unwrap(), "own");
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// A file deleted (or moved) while its new version was being made is not made again under
     /// its old name; one still there is replaced as usual.
     #[test]
     fn a_late_save_lands_only_where_the_file_still_is() {
-        let dir = std::env::temp_dir().join(format!("glimt-test-late-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let file = dir.join("a.png");
         std::fs::write(&file, "old").unwrap();
         let read = super::fingerprint(&file).unwrap();
@@ -7897,7 +7771,6 @@ mod tests {
             0,
             "nothing made, no tmp left"
         );
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// A file that changed after it was read is not written over, and the save says why. A
@@ -7907,8 +7780,7 @@ mod tests {
     #[test]
     fn a_file_changed_after_its_read_is_not_written_over() {
         use std::io::Write;
-        let dir = std::env::temp_dir().join(format!("glimt-test-changed-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let file = dir.join("a.jpg");
         let other = dir.join("b.jpg");
         std::fs::write(&file, "part").unwrap();
@@ -7927,12 +7799,13 @@ mod tests {
         assert!(super::replace_existing(&file, "turned", read, swapped).is_err());
         assert_eq!(std::fs::read_to_string(&file).unwrap(), "else");
         assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1, "no tmp left");
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
     fn writes_atomically() {
-        let dir = std::env::temp_dir().join(format!("glimt-test-atomic-{}", std::process::id()));
+        let own = crate::support::test_support::temp_dir();
+        // Not there yet.
+        let dir = own.join("new");
         let path = dir.join("config");
         super::write_atomic(&path, "a=1\n");
         super::write_atomic(&path, "a=2\n");
@@ -7942,15 +7815,13 @@ mod tests {
             1,
             "no .tmp files left"
         );
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// Links planted where the lock and the temporary file go empty nothing they point to.
     #[test]
     fn planted_links_empty_nothing() {
         use std::os::unix::fs::symlink;
-        let dir = std::env::temp_dir().join(format!("glimt-test-planted-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let (victim, photo) = (dir.join("victim"), dir.join("trip.gqv"));
         std::fs::write(&victim, "keep").unwrap();
         std::fs::write(&photo, "old").unwrap();
@@ -7960,7 +7831,6 @@ mod tests {
         symlink(&victim, &tmp).unwrap();
         drop(super::create_temp_beside(super::Readers::AsUsual, &tmp, &photo).unwrap());
         assert_eq!(std::fs::read_to_string(&victim).unwrap(), "keep");
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// A shared file whose lock cannot be had (NFS without lockd) is still edited, and the user
@@ -7968,8 +7838,7 @@ mod tests {
     /// change that another window made at the same moment could be lost unseen.
     #[test]
     fn an_edit_without_its_lock_is_told() {
-        let dir = std::env::temp_dir().join(format!("glimt-test-no-lock-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let dir = crate::support::test_support::temp_dir();
         let file = dir.join("marks");
         // A folder where the lock file goes cannot be opened as one, as a share without locks.
         std::fs::create_dir_all(dir.join(".marks.lock")).unwrap();
@@ -7984,7 +7853,6 @@ mod tests {
         );
         let warning = lock_warnings();
         assert!(warning.starts_with("Could not lock"), "{warning:?}");
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// The warning of an edit without its lock is told once for each folder of locks, so a lock
@@ -7993,9 +7861,7 @@ mod tests {
     /// of lock, and the planted one used it up.
     #[test]
     fn a_planted_lock_does_not_hide_the_warning_of_another() {
-        let dir =
-            std::env::temp_dir().join(format!("glimt-test-lock-folders-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let dir = crate::support::test_support::temp_dir();
         let (downloads, own) = (dir.join("downloads"), dir.join("state"));
         std::fs::create_dir_all(downloads.join(".trip.gqv.lock")).unwrap();
         std::fs::create_dir_all(downloads.join(".other.gqv.lock")).unwrap();
@@ -8009,7 +7875,6 @@ mod tests {
         assert!(super::file_lock(&own.join("marks")).is_none());
         let other = lock_warnings();
         assert!(other.contains(".marks.lock"), "{other:?}");
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// A lock file planted beside a collection that came with a download is never waited on,
@@ -8017,9 +7882,7 @@ mod tests {
     /// good, and the link made an empty file at its target.
     #[test]
     fn a_planted_pipe_or_dangling_link_is_no_lock() {
-        let dir =
-            std::env::temp_dir().join(format!("glimt-test-planted-lock-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let (with_pipe, with_link) = (dir.join("a.gqv"), dir.join("b.gqv"));
         let made = std::process::Command::new("mkfifo")
             .arg(dir.join(".a.gqv.lock"))
@@ -8041,7 +7904,6 @@ mod tests {
             "waited on the pipe or locked through the link"
         );
         assert!(!target.exists(), "the link's target was made");
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// A plan or log is locked open for writing, which the Linux NFS client needs for a flock.
@@ -8050,8 +7912,7 @@ mod tests {
     /// a second open finds it held, and a name that is not there is not made.
     #[test]
     fn a_file_is_locked_open_for_writing() {
-        let dir = std::env::temp_dir().join(format!("glimt-test-locked-rw-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let plan = dir.join("plan");
         std::fs::write(&plan, "steps").unwrap();
         let held = super::open_if_unlocked(&plan, super::Opening::Existing).unwrap();
@@ -8066,7 +7927,6 @@ mod tests {
         assert!(matches!(gone, Err(super::NotLocked::Gone)), "{gone:?}");
         assert!(!dir.join("gone").exists());
         drop(held);
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// A temporary name holds a number of this process's own after its ID: two Glimts with the

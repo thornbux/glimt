@@ -2448,8 +2448,7 @@ mod tests {
         let now = Instant::now();
         assert!(is_starting(Some(now), now) && !is_starting(None, now));
         assert!(!is_starting(Some(now), now + PROGRAM_STARTS_FOR));
-        let dir =
-            std::env::temp_dir().join(format!("glimt-test-share-gives-way-{}", std::process::id()));
+        let dir = crate::support::test_support::temp_dir();
         for sub in ["a", "b"] {
             std::fs::create_dir_all(dir.join(sub)).unwrap();
             std::fs::write(dir.join(sub).join("1.jpg"), "x").unwrap();
@@ -2490,7 +2489,6 @@ mod tests {
             "a share inside the tree"
         );
         crate::files::file_ops::test_mount(&dir.join("b"), None);
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// A tree on a share is read on only once the image that the window waits for is decoded,
@@ -2513,10 +2511,7 @@ mod tests {
         assert!(!awaited.holds_the_walk_at(now + IMAGE_AWAITED_FOR + Duration::from_secs(1), None));
         awaited.set(Vec::new());
         assert!(!awaited.holds_the_walk_at(Instant::now(), None));
-        let dir = std::env::temp_dir().join(format!(
-            "glimt-test-share-awaits-image-{}",
-            std::process::id()
-        ));
+        let dir = crate::support::test_support::temp_dir();
         for sub in ["a", "b"] {
             std::fs::create_dir_all(dir.join(sub)).unwrap();
             std::fs::write(dir.join(sub).join("1.jpg"), "x").unwrap();
@@ -2552,7 +2547,6 @@ mod tests {
             took < Duration::from_secs(3),
             "on once the image is decoded: {took:?}"
         );
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// The walk of a tree on a share waits for at most a second between two folders, however
@@ -2565,8 +2559,7 @@ mod tests {
         use super::ImagesAwaited;
         use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
         use std::time::{Duration, Instant};
-        let dir =
-            std::env::temp_dir().join(format!("glimt-test-share-walks-on-{}", std::process::id()));
+        let dir = crate::support::test_support::temp_dir();
         std::fs::create_dir_all(dir.join("sub")).unwrap();
         std::fs::write(dir.join("1.jpg"), "x").unwrap();
         std::fs::write(dir.join("sub").join("2.jpg"), "x").unwrap();
@@ -2622,8 +2615,7 @@ mod tests {
     #[test]
     fn a_local_fuse_folder_is_not_a_share() {
         use crate::files::file_ops::test_mount;
-        let dir =
-            std::env::temp_dir().join(format!("glimt-test-local-fuse-{}", std::process::id()));
+        let dir = crate::support::test_support::temp_dir();
         for (kind, is_share) in [
             ("fuse.gocryptfs", false),
             ("fuse.cryfs", false),
@@ -2655,8 +2647,7 @@ mod tests {
     #[test]
     fn tree_told_a_folder_at_a_time() {
         use std::sync::atomic::AtomicBool;
-        let dir =
-            std::env::temp_dir().join(format!("glimt-test-tree-parts-{}", std::process::id()));
+        let dir = crate::support::test_support::temp_dir();
         for (sub, name) in [
             ("a/deep", "1.jpg"),
             ("a", "2.jpg"),
@@ -2691,7 +2682,6 @@ mod tests {
         assert_eq!(parts[0], [std::ffi::OsString::from("a/2.jpg")]);
         assert_eq!(parts[1].last().unwrap(), "a/deep/1.jpg");
         assert_eq!(parts[2].last().unwrap(), "b/3.jpg");
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// A link in the tree is followed only to a folder inside the tree. A link to a folder
@@ -2700,7 +2690,7 @@ mod tests {
     #[test]
     fn a_tree_follows_a_link_only_inside_it() {
         use std::os::unix::fs::symlink;
-        let base = std::env::temp_dir().join(format!("glimt-test-tree-up-{}", std::process::id()));
+        let base = crate::support::test_support::temp_dir();
         let tree = base.join("tree");
         std::fs::create_dir_all(tree.join("sub")).unwrap();
         std::fs::create_dir_all(tree.join(".inner")).unwrap();
@@ -2734,7 +2724,6 @@ mod tests {
             // and it is named by its real path in the tree.
             assert_eq!(files, [".inner/c.jpg", "a.jpg"], "{top:?}");
         }
-        std::fs::remove_dir_all(base).unwrap();
     }
 
     /// A subfolder read again does not follow a link to another part of the tree, which the
@@ -2744,9 +2733,7 @@ mod tests {
     #[test]
     fn a_subfolder_read_again_stays_inside_it() {
         use std::os::unix::fs::symlink;
-        let dir =
-            std::env::temp_dir().join(format!("glimt-test-from-links-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let dir = crate::support::test_support::temp_dir();
         for sub in ["s1/deep", "s2"] {
             std::fs::create_dir_all(dir.join(sub)).unwrap();
         }
@@ -2781,7 +2768,6 @@ mod tests {
         led_to.sort();
         assert_eq!(led_to, ["", "s2"].map(std::path::PathBuf::from));
         assert_eq!(folders, ["s1", "s1/deep"].map(std::path::PathBuf::from));
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// A link to a folder that cannot be read asks for no walk of the whole tree, which could not
@@ -2789,7 +2775,7 @@ mod tests {
     /// as left out once more. Otherwise each change beside the link read the whole tree in vain.
     #[test]
     fn a_link_to_a_folder_left_out_leads_to_a_folder_tried_again() {
-        let dir = std::env::temp_dir().join(format!("glimt-test-link-out-{}", std::process::id()));
+        let dir = crate::support::test_support::temp_dir();
         for sub in ["s1", "s2/locked"] {
             std::fs::create_dir_all(dir.join(sub)).unwrap();
         }
@@ -2818,14 +2804,13 @@ mod tests {
         let left_out: Vec<_> = walked.into_iter().filter_map(Result::err).collect();
         assert_eq!(left_out.len(), 1, "{left_out:?}");
         assert_eq!(left_out[0].0, dir.join("s2/locked"));
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// A folder that two of the folders read again both hold, as a bind mount gives it a second
     /// name, is read once and told, as only a walk of the whole tree knows which name it has.
     #[test]
     fn a_folder_with_a_second_name_is_told() {
-        let dir = std::env::temp_dir().join(format!("glimt-test-twins-{}", std::process::id()));
+        let dir = crate::support::test_support::temp_dir();
         for sub in ["s1/twin", "s2/twin"] {
             std::fs::create_dir_all(dir.join(sub)).unwrap();
         }
@@ -2854,7 +2839,6 @@ mod tests {
             ["s1", "s1/twin", "s2"].map(std::path::PathBuf::from)
         );
         assert_eq!(second_names, 1);
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// A file reached through a link to a folder in the tree is named by its real path, the
@@ -2862,7 +2846,7 @@ mod tests {
     /// through the link, `--remote select` missed it in a tree with Include Subfolders.
     #[test]
     fn a_file_through_a_link_in_the_tree_has_its_real_name() {
-        let dir = std::env::temp_dir().join(format!("glimt-test-tree-name-{}", std::process::id()));
+        let dir = crate::support::test_support::temp_dir();
         std::fs::create_dir_all(dir.join("real")).unwrap();
         std::fs::write(dir.join("real/x.jpg"), "x").unwrap();
         // Before "real" in name order, so the walk reaches the folder through the link first.
@@ -2878,16 +2862,13 @@ mod tests {
             super::list_tree(&dir, types, &stop, &Default::default(), |_| {}, |_| {}).unwrap();
         assert_eq!(files[0].0, "real/x.jpg");
         assert_eq!(files.len(), 1);
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// Risk: a folder of the tree that cannot be read is watched by its time, which a cifs share
     /// gives anew at each look, so the tree is read again and again (#382).
     #[test]
     fn a_folder_of_the_tree_that_cannot_be_read_is_left_out_and_not_watched() {
-        let dir =
-            std::env::temp_dir().join(format!("glimt-test-tree-unread-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let dir = crate::support::test_support::temp_dir();
         std::fs::create_dir_all(dir.join("locked")).unwrap();
         std::fs::write(dir.join("1.jpg"), "x").unwrap();
         let types = super::Types {
@@ -2910,8 +2891,7 @@ mod tests {
         assert_eq!(left_out.len(), 1);
         assert_eq!(left_out[0].0, locked);
         let watched: Vec<_> = read.iter().map(|(p, _)| p).collect();
-        assert_eq!(watched, [&dir]);
-        std::fs::remove_dir_all(dir).unwrap();
+        assert_eq!(watched, [&*dir]);
     }
 
     /// On a file system whose folders all have inode 0 (sshfs with `-o use_ino`), the whole
@@ -2919,7 +2899,7 @@ mod tests {
     /// every folder below the one opened counted as read already, and the tree was cut short.
     #[test]
     fn a_tree_without_unique_inodes_is_listed_whole() {
-        let dir = std::env::temp_dir().join(format!("glimt-test-tree-ino-{}", std::process::id()));
+        let dir = crate::support::test_support::temp_dir();
         std::fs::create_dir_all(dir.join("a/deep")).unwrap();
         for f in ["1.jpg", "a/2.jpg", "a/deep/3.jpg"] {
             std::fs::write(dir.join(f), "x").unwrap();
@@ -2944,7 +2924,6 @@ mod tests {
             files,
             ["1.jpg", "a/2.jpg", "a/deep/3.jpg"].map(std::path::PathBuf::from)
         );
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// The top folder that cannot be read is an error of the walk, which stops there, so the
@@ -2955,8 +2934,7 @@ mod tests {
     /// left the whole tree unlisted at every listing. A folder that is gone has nothing in it.
     #[test]
     fn only_the_top_folder_that_cannot_be_read_fails_the_walk() {
-        let dir =
-            std::env::temp_dir().join(format!("glimt-test-walk-unread-{}", std::process::id()));
+        let dir = crate::support::test_support::temp_dir();
         for sub in ["a", "b", "c"] {
             std::fs::create_dir_all(dir.join(sub)).unwrap();
             std::fs::write(dir.join(sub).join("1.jpg"), "x").unwrap();
@@ -3007,7 +2985,6 @@ mod tests {
 
         let gone = super::list_folder(&dir.join("gone"), types).unwrap();
         assert_eq!(gone, (Vec::new(), Vec::new()));
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// The status bar's counts of a listing take in only what the listing read. A folder that
@@ -3016,8 +2993,7 @@ mod tests {
     /// The risk: counts that run ahead of the list, or the old listing's counts shown.
     #[test]
     fn a_listing_counts_only_the_folders_and_images_it_read() {
-        let dir =
-            std::env::temp_dir().join(format!("glimt-test-listing-counts-{}", std::process::id()));
+        let dir = crate::support::test_support::temp_dir();
         for (sub, images) in [("a", 2), ("b", 1), ("c", 1)] {
             std::fs::create_dir_all(dir.join(sub)).unwrap();
             for i in 0..images {
@@ -3058,7 +3034,6 @@ mod tests {
         super::list_folder_counted(&dir.join("a"), types, &counted).unwrap();
         assert_eq!(newer.folders_and_images(), (0, 0));
         assert_eq!(progress.folders_and_images(), (4, 5));
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// A link to a folder is followed only when its real path is known and inside the tree.
@@ -3069,7 +3044,7 @@ mod tests {
         let top = std::path::Path::new("/home/a/pics");
         assert_eq!(super::inside(Ok(top.join("sub")), top), Some("sub".into()));
         assert_eq!(super::inside(Ok("/home/a".into()), top), None);
-        let dir = std::env::temp_dir().join(format!("glimt-test-walk-long-{}", std::process::id()));
+        let dir = crate::support::test_support::temp_dir();
         // The folder is hidden, so it is reached only through the link.
         std::fs::create_dir_all(dir.join(".in")).unwrap();
         std::fs::write(dir.join(".in/b.jpg"), "x").unwrap();
@@ -3096,14 +3071,13 @@ mod tests {
         .flat_map(|(rel, _, files, _)| files.into_iter().map(move |f| rel.join(f.0)))
         .collect();
         assert_eq!(files, [std::path::PathBuf::from("a.jpg")]);
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// A path is compared by its folder's real path and its own name: `..` and the folder's
     /// links are worked out, and a link to a file keeps its own name.
     #[test]
     fn real_path_follows_the_folder_not_the_file() {
-        let dir = std::env::temp_dir().join(format!("glimt-test-real-{}", std::process::id()));
+        let dir = crate::support::test_support::temp_dir();
         std::fs::create_dir_all(dir.join("real")).unwrap();
         std::os::unix::fs::symlink(dir.join("real"), dir.join("link")).unwrap();
         std::os::unix::fs::symlink(dir.join("real/a.jpg"), dir.join("real/b.jpg")).unwrap();
@@ -3126,7 +3100,6 @@ mod tests {
             super::real_dir(std::path::Path::new("/no/such")),
             std::path::Path::new("/no/such")
         );
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// A folder's time is taken before it is read. A file made while the folder is read, which
@@ -3135,7 +3108,7 @@ mod tests {
     /// and the file stayed out of the list.
     #[test]
     fn a_folder_is_timed_before_it_is_read() {
-        let dir = std::env::temp_dir().join(format!("glimt-test-walk-time-{}", std::process::id()));
+        let dir = crate::support::test_support::temp_dir();
         std::fs::create_dir_all(dir.join("sub")).unwrap();
         // The folder's own changes are left a clock tick behind, so the file made below is
         // the only change in its tick.
@@ -3163,13 +3136,12 @@ mod tests {
                 .unwrap();
             assert_ne!(modified, Some(now), "{rel:?}");
         }
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
     fn tree_listing_stops() {
         use std::sync::atomic::AtomicBool;
-        let dir = std::env::temp_dir().join(format!("glimt-test-tree-stop-{}", std::process::id()));
+        let dir = crate::support::test_support::temp_dir();
         std::fs::create_dir_all(dir.join("sub")).unwrap();
         std::fs::write(dir.join("sub/a.jpg"), "x").unwrap();
         let types = super::Types {
@@ -3221,7 +3193,6 @@ mod tests {
         .unwrap();
         assert_eq!(told, [dir.join("sub")]);
         assert!(files.is_empty());
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// Images are files, or links to files: a folder named like an image is a folder, and a
@@ -3229,7 +3200,7 @@ mod tests {
     #[test]
     fn lists_only_files_as_images() {
         use std::os::unix::fs::symlink;
-        let dir = std::env::temp_dir().join(format!("glimt-test-kinds-{}", std::process::id()));
+        let dir = crate::support::test_support::temp_dir();
         std::fs::create_dir_all(dir.join("2019.jpg")).unwrap();
         std::fs::write(dir.join("a.jpg"), "").unwrap();
         symlink(dir.join("a.jpg"), dir.join("b.jpg")).unwrap();
@@ -3249,7 +3220,6 @@ mod tests {
         let images: Vec<_> = images.into_iter().map(|f| f.0).collect();
         assert_eq!(images, ["a.jpg", "b.jpg"]);
         assert_eq!(dirs, [dir.join("2019.jpg")]);
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// The Types menu: images, RAW and videos each on their own; an opened file's type.
@@ -3615,9 +3585,7 @@ mod tests {
     #[test]
     fn a_part_goes_in_by_the_order_of_the_whole_list() {
         use super::{SORTS, in_order, sort_key};
-        let dir = std::env::temp_dir().join(format!("glimt-test-in-order-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let names = [
             "b.png",
             "B.png",
@@ -3659,7 +3627,6 @@ mod tests {
                 }
             }
         }
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     /// Work on a share that nobody waits for goes one at a time, each holding the turn until
@@ -3893,15 +3860,12 @@ mod tests {
         use std::sync::mpsc;
         use std::time::{Duration, Instant};
         static TURN: TurnHolder = TurnHolder::new();
-        let share = |name: &str| {
-            let dir = std::env::temp_dir().join(format!(
-                "glimt-test-turn-of-each-share-{name}-{}",
-                std::process::id()
-            ));
+        let share = || {
+            let dir = crate::support::test_support::temp_dir();
             test_mount(&dir, Some("cifs"));
             dir
         };
-        let (one, other) = (share("one"), share("other"));
+        let (one, other) = (share(), share());
         let gate = || ReadsFirst {
             turns: &TURN,
             ..ReadsFirst::for_files_anywhere(&Default::default())
@@ -3943,9 +3907,7 @@ mod tests {
         use super::{ImagesAwaited, ReadsFirst, Sort, SortKey};
         use std::sync::Arc;
         use std::sync::atomic::{AtomicBool, Ordering};
-        let dir =
-            std::env::temp_dir().join(format!("glimt-test-stopped-gate-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let file = dir.join("a.jpg");
         std::fs::write(&file, [0u8; 7]).unwrap();
         let stop = Arc::new(AtomicBool::new(false));
@@ -3954,6 +3916,5 @@ mod tests {
         assert_eq!(gate.sort_key(&file, Sort::Size), SortKey::Size(Some(7)));
         stop.store(true, Ordering::Relaxed);
         assert_eq!(gate.sort_key(&file, Sort::Size), SortKey::Size(None));
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

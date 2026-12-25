@@ -1634,7 +1634,7 @@ mod tests {
     fn a_tool_whose_thread_breaks_is_told() {
         use crate::support::test_support::{app_on, contract_folder, run_background_until};
         use crate::support::threads::{BREAKING_FILES, lock_even_if_poisoned};
-        let dir = contract_folder("tool-breaks");
+        let dir = contract_folder();
         let breaking = [dir.join("a.png"), dir.join("b.png")];
         let (mut app, ctx) = app_on(&dir);
         lock_even_if_poisoned(&BREAKING_FILES).extend(breaking.clone());
@@ -1645,7 +1645,6 @@ mod tests {
         });
         lock_even_if_poisoned(&BREAKING_FILES).retain(|p| !breaking.contains(p));
         assert!(told, "{:?}", app.notice.text());
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// Risk: a panic while a colour profile is read and set told nowhere, as its answer comes
@@ -1653,7 +1652,7 @@ mod tests {
     #[test]
     fn a_profile_change_that_breaks_is_told() {
         use crate::support::test_support::{app_on, contract_folder};
-        let dir = contract_folder("profile-breaks");
+        let dir = contract_folder();
         let (mut app, ctx) = app_on(&dir);
         let before = app.config.input_profile.clone();
         let broke = crate::support::threads::Answered {
@@ -1668,7 +1667,6 @@ mod tests {
         let shown = app.notice.text().unwrap_or_default();
         assert!(shown.contains("Glimt met an error"), "{shown}");
         assert_eq!(app.config.input_profile, before);
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// The keys of a menu row that is on stand out from the accent as much as the row's label,
@@ -1722,14 +1720,12 @@ mod tests {
     /// turned the info panel on or off.
     #[test]
     fn only_a_view_toggle_changes_its_setting() {
-        let dir = std::env::temp_dir().join(format!("glimt-test-toggle-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let (mut app, _ctx) = crate::support::test_support::app_on(&dir);
         let panel = app.config.info_panel;
         app.toggle_setting(Action::Next);
         assert_eq!(app.config.info_panel, panel);
         app.toggle_setting(Action::InfoPanel);
         assert_eq!(app.config.info_panel, !panel);
-        std::fs::remove_dir_all(dir).unwrap();
     }
 }

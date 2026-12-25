@@ -262,8 +262,8 @@ such a test, in the tests of the module the fix is in, not in main.rs
 (`source_rules::tests_sit_beside_their_code`).
 
 - **Non-trivial logic** (a parser, a loop with edge cases) gets one small `#[test]` that fails
-  if it breaks. Tests clean up the files they create, under temporary names of their own
-  (`source_rules::tests_use_temporary_names_of_their_own`).
+  if it breaks. A test's files go into the folder that `test_support::temp_dir()` gives, which
+  no other test has and which removes itself (`source_rules::tests_get_their_folders_from_temp_dir`).
 - **A parser of file contents** also gets a `survives_broken_*` test that feeds it
   `crate::support::test_support::broken(sample)`: 2,000 damaged forms of a good input in every
   run, and five million every Sunday (`.github/workflows/parsers.yml`, `GLIMT_FUZZ`). Each

@@ -2748,11 +2748,9 @@ fn fade_scrolled_edges<R>(ui: &egui::Ui, scrolled: &egui::scroll_area::ScrollAre
 mod tests {
     use super::Panel;
 
-    /// A folder `a.png` with a subfolder `sub/b.png`, made for the test `name`.
-    fn small_tree(name: &str) -> std::path::PathBuf {
-        let pid = std::process::id();
-        let d = std::env::temp_dir().join(format!("glimt-test-subfolders-{name}-{pid}"));
-        let _ = std::fs::remove_dir_all(&d);
+    /// A folder `a.png` with a subfolder `sub/b.png`, made for a test.
+    fn small_tree() -> crate::support::test_support::TempDir {
+        let d = crate::support::test_support::temp_dir();
         std::fs::create_dir_all(d.join("sub")).unwrap();
         for file in ["a.png", "sub/b.png"] {
             image::RgbImage::new(2, 2).save(d.join(file)).unwrap();
@@ -2771,7 +2769,7 @@ mod tests {
     #[test]
     fn the_menu_includes_subfolders_for_this_session_only() {
         use crate::support::test_support::{app_on, run_background_until};
-        let d = small_tree("session");
+        let d = small_tree();
         let (mut app, ctx) = app_on(&d);
         assert!(!app.folder.subfolders_this_session());
         app.run(&ctx, crate::ui::actions::Action::Subfolders);
@@ -2780,7 +2778,6 @@ mod tests {
         app.remote_command(&ctx, "subfolders off").unwrap();
         app.remote_command(&ctx, "subfolders on").unwrap();
         assert!(app.folder.subfolders_this_session() && !app.config.include_subfolders);
-        std::fs::remove_dir_all(d).unwrap();
     }
 
     /// Include subfolders when Glimt starts, in Preferences, sets the setting and this
@@ -2789,7 +2786,7 @@ mod tests {
     #[test]
     fn preferences_include_subfolders_now_and_at_each_start() {
         use crate::support::test_support::{app_on, app_starting_on, run_background_until};
-        let d = small_tree("at-start");
+        let d = small_tree();
         let (mut app, ctx) = app_on(&d);
         app.set_subfolders_at_start(&ctx, true);
         assert!(app.config.include_subfolders && app.folder.subfolders_this_session());
@@ -2801,7 +2798,6 @@ mod tests {
         let (mut app, ctx) = app_starting_on(&d, config);
         assert!(app.folder.subfolders_this_session());
         assert!(run_background_until(&mut app, &ctx, lists_both));
-        std::fs::remove_dir_all(d).unwrap();
     }
 
     /// The activity line pulses within its bounds, once each pulse, and is not drawn when the
@@ -2836,7 +2832,7 @@ mod tests {
     fn the_activity_line_shows_only_while_a_folder_is_read() {
         use crate::support::test_support::{app_on, contract_folder, run_background_until};
         use crate::ui::theme::Motion;
-        let dir = contract_folder("activity-line");
+        let dir = contract_folder();
         let (mut app, ctx) = app_on(&dir);
         assert_eq!(app.activity_line_strength(0.0), None);
         app.start_listing(&ctx);
@@ -2852,7 +2848,6 @@ mod tests {
             .folder
             .is_listing()));
         assert_eq!(app.activity_line_strength(0.0), None);
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// A path that does not fit keeps its last folders and puts the first ones behind "…". The
@@ -2875,8 +2870,7 @@ mod tests {
     /// the last time it was drawn.
     #[test]
     fn the_path_field_opens_with_the_open_folder() {
-        let name = format!("glimt-test-path-field-{}", std::process::id());
-        let dir = std::env::temp_dir().join(name);
+        let dir = crate::support::test_support::temp_dir();
         std::fs::create_dir_all(dir.join("summer")).unwrap();
         let (mut app, ctx) = crate::support::test_support::app_on(&dir.join("summer"));
         let field = eframe::egui::Id::unique("path field");
@@ -2897,7 +2891,6 @@ mod tests {
         ctx.memory_mut(|m| m.request_focus(field));
         shown(&mut app);
         assert_eq!(app.folder.path_text(), open);
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     /// A folder name wider than the side panel, such as a share's in GVfs, is cut short, so
@@ -3005,9 +2998,7 @@ mod tests {
     /// nothing once it is out. Before, it popped in and out in one frame.
     #[test]
     fn the_side_panel_slides_and_then_rests() {
-        let name = format!("glimt-test-side-slides-{}", std::process::id());
-        let dir = std::env::temp_dir().join(name);
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         image::RgbImage::new(4, 4).save(dir.join("a.png")).unwrap();
         let (mut app, ctx) = crate::support::test_support::app_on(&dir);
         let ctx_for_panel = ctx.clone();
@@ -3027,7 +3018,6 @@ mod tests {
         crate::support::test_support::assert_panel_slides(|ui, is_shown| {
             app.side_panel(&ui.ctx().clone(), ui, is_shown)
         });
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     /// The status bar is compact: "1800 × 1200 · 920.0 kB · 5 / 16", the page after it, and
@@ -3108,9 +3098,7 @@ mod tests {
     #[test]
     fn another_windows_sort_folders_show_after_a_change() {
         use crate::files::config::{sort_folders_changed, sort_folders_from, sort_folders_text};
-        let dir =
-            std::env::temp_dir().join(format!("glimt-test-sort-other-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let (mut app, ctx) = crate::support::test_support::app_on(&dir);
         let (other, mine) = (dir.join("other"), dir.join("mine"));
         let file = crate::files::config::sort_folders_path().unwrap();
@@ -3176,8 +3164,7 @@ mod tests {
     /// grid, G from there too, and a second G hides the grid. Esc without the grid keeps it off.
     #[test]
     fn the_image_area_grid_opens_and_goes_back() {
-        let dir = std::env::temp_dir().join(format!("glimt-test-area-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let (mut app, ctx) = crate::support::test_support::app_on(&dir);
         use crate::ui::actions::Action::{ImageAreaGrid, LeaveFullScreen};
         app.run(&ctx, LeaveFullScreen);
@@ -3193,7 +3180,6 @@ mod tests {
         assert!(app.panel.is_area_grid_shown());
         app.run(&ctx, ImageAreaGrid);
         assert!(!app.panel.is_area_grid_on());
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// With the grid in the image area (G) the status bar tells about the image shown now, and
@@ -3201,9 +3187,7 @@ mod tests {
     /// shown before G while the arrows moved on in the grid.
     #[test]
     fn the_status_bar_tells_about_the_shown_image_under_the_grid() {
-        let id = std::process::id();
-        let dir = std::env::temp_dir().join(format!("glimt-test-status-grid-{id}"));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         for name in ["a.png", "b.png", "c.png", "d.png"] {
             image::RgbImage::new(4, 4).save(dir.join(name)).unwrap();
         }
@@ -3241,9 +3225,7 @@ mod tests {
     /// now at the pane's old place.
     #[test]
     fn the_status_bar_tells_about_the_shown_image_after_a_file_left_the_list() {
-        let id = std::process::id();
-        let dir = std::env::temp_dir().join(format!("glimt-test-status-removed-{id}"));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         for name in ["a.png", "b.png", "c.png", "d.png"] {
             image::RgbImage::new(4, 4).save(dir.join(name)).unwrap();
         }
@@ -3281,9 +3263,7 @@ mod tests {
     #[test]
     fn unticking_every_shown_type_leaves_the_files_out_once_the_bar_is_drawn() {
         use crate::support::test_support::{click_at, middle_of, texts_drawn};
-        let id = std::process::id();
-        let dir = std::env::temp_dir().join(format!("glimt-test-types-off-{id}"));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         for name in ["a.png", "b.png", "c.png", "d.png"] {
             image::RgbImage::new(4, 4).save(dir.join(name)).unwrap();
         }
@@ -3375,8 +3355,7 @@ mod tests {
     /// rows fit. The toggle turns them off and on again.
     #[test]
     fn a_cell_without_its_name_is_shorter() {
-        let dir = std::env::temp_dir().join(format!("glimt-test-names-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let (mut app, ctx) = crate::support::test_support::app_on(&dir);
         let named = app.cell();
         app.run(&ctx, crate::ui::actions::Action::GridNames);
@@ -3386,15 +3365,13 @@ mod tests {
         assert!(bare.y < named.y);
         app.run(&ctx, crate::ui::actions::Action::GridNames);
         assert_eq!(app.cell(), named);
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// A slideshow started from the grid in the image area shows the images, and Esc, which
     /// stops it, goes back to the grid.
     #[test]
     fn a_slideshow_from_the_grid_shows_the_images() {
-        let dir = std::env::temp_dir().join(format!("glimt-test-area-show-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let (mut app, ctx) = crate::support::test_support::app_on(&dir);
         use crate::ui::actions::Action::{ImageAreaGrid, LeaveFullScreen, Slideshow};
         app.run(&ctx, ImageAreaGrid);
@@ -3402,7 +3379,6 @@ mod tests {
         assert!(app.panel.is_area_grid_on() && !app.panel.is_area_grid_shown());
         app.run(&ctx, LeaveFullScreen);
         assert!(app.panel.is_area_grid_shown() && !app.slideshow.is_running());
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// With cells 100 high every 110, a band from 50 to 230 touches rows 0, 1 and 2. One in the
@@ -3495,8 +3471,7 @@ mod tests {
     #[test]
     fn sizes_and_dates_come_from_the_background() {
         use crate::support::test_support::{app_on, run_background_until};
-        let dir = std::env::temp_dir().join(format!("glimt-test-details-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         image::RgbImage::new(4, 4).save(dir.join("a.png")).unwrap();
         let size = std::fs::metadata(dir.join("a.png")).unwrap().len();
         let (mut app, ctx) = app_on(&dir);
@@ -3504,7 +3479,6 @@ mod tests {
         let known = |a: &crate::App| a.list.sizes_and_dates().values().any(Option::is_some);
         assert!(run_background_until(&mut app, &ctx, known));
         assert_eq!(app.file_details(0).map(|d| d.0), Some(size));
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// The thread that looks at sizes and dates answers the newest question first, and drops
@@ -3543,7 +3517,8 @@ mod tests {
         use super::answer_sizes_and_dates;
         let (asked, questions) = std::sync::mpsc::channel();
         let (found, answers) = std::sync::mpsc::channel();
-        let gone = std::env::temp_dir().join(format!("glimt-test-no-size-{}", std::process::id()));
+        let dir = crate::support::test_support::temp_dir();
+        let gone = dir.join("gone");
         asked.send(("gone".into(), gone)).unwrap();
         drop(asked);
         let gate = crate::model::listing::ReadsFirst::for_files_anywhere(&Default::default());
@@ -3580,11 +3555,7 @@ mod tests {
         use std::sync::Arc;
         use std::sync::atomic::{AtomicUsize, Ordering};
         use std::time::{Duration, Instant};
-        let dir = std::env::temp_dir().join(format!(
-            "glimt-test-slideshow-frames-{}",
-            std::process::id()
-        ));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let mut names: Vec<String> = (1..7).map(|i| format!("alpha{i}.png")).collect();
         names.push("omega.png".into());
         for name in &names {
@@ -3736,6 +3707,5 @@ mod tests {
                  among them: {case}"
             );
         }
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

@@ -1106,8 +1106,7 @@ mod tests {
     #[test]
     fn another_windows_keywords_show_after_a_change() {
         let id = std::process::id();
-        let dir = std::env::temp_dir().join(format!("glimt-test-kw-other-{id}"));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let (mut app, ctx) = app_on(&dir);
         let (other, mine) = (format!("GlimtTestOther{id}"), format!("GlimtTestMine{id}"));
         let file = crate::files::config::keyword_tree_path().unwrap();
@@ -1134,8 +1133,7 @@ mod tests {
     /// writer is done, so a later edit in the panel keeps them.
     #[test]
     fn added_keywords_show_in_the_panel_at_once() {
-        let dir = std::env::temp_dir().join(format!("glimt-test-add-kw-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         image::RgbImage::new(4, 4).save(dir.join("a.png")).unwrap();
         let (mut app, ctx) = app_on(&dir);
         // The panel asks in each frame it is drawn, and takes the answer then.
@@ -1157,7 +1155,6 @@ mod tests {
             |_: &crate::App| crate::metadata::xmp::read(&dir.join("a.png")).keywords == ["beach"];
         assert!(run_background_until(&mut app, &ctx, written));
         assert!(shown(&app));
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     /// "Add the keywords to the selected" adds a keyword that holds a comma ("Smith, John", as
@@ -1166,9 +1163,7 @@ mod tests {
     #[test]
     fn keywords_added_to_the_selected_keep_a_keyword_with_a_comma_whole() {
         use crate::metadata::xmp;
-        let id = std::process::id();
-        let dir = std::env::temp_dir().join(format!("glimt-test-add-comma-kw-{id}"));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         for name in ["a.png", "b.png", "c.png"] {
             image::RgbImage::new(4, 4).save(dir.join(name)).unwrap();
         }
@@ -1209,8 +1204,7 @@ mod tests {
     #[test]
     fn a_large_keyword_tree_is_laid_out_only_where_it_is_seen() {
         use eframe::egui;
-        let dir = std::env::temp_dir().join(format!("glimt-test-kw-tree-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         image::RgbImage::new(4, 4).save(dir.join("a.png")).unwrap();
         let (mut app, ctx) = app_on(&dir);
         read_panel(&mut app, &ctx);
@@ -1225,7 +1219,6 @@ mod tests {
         });
         let row = ctx.global_style().spacing.interact_size.y;
         assert!(height > 0.0 && height < 2_000.0 * row, "{height}");
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     /// An answer of the EXIF reader for another file than the one asked last is dropped. A
@@ -1234,8 +1227,7 @@ mod tests {
     /// rows under the name of the image shown.
     #[test]
     fn an_answer_for_another_file_is_dropped() {
-        let dir = std::env::temp_dir().join(format!("glimt-test-exif-late-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         for name in ["a.png", "b.png"] {
             image::RgbImage::new(4, 4).save(dir.join(name)).unwrap();
         }
@@ -1261,7 +1253,6 @@ mod tests {
             .unwrap();
         app.request_and_take_exif(&ctx);
         assert_eq!(app.info_panel.exif_row(&a, "Camera"), None);
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     /// What was read of the image before is drawn while the read of the shown image is young,
@@ -1314,8 +1305,7 @@ mod tests {
     /// a read that does not answer is young, and drops them after.
     #[test]
     fn a_read_that_does_not_answer_keeps_the_rows_before_a_moment() {
-        let dir = std::env::temp_dir().join(format!("glimt-test-exif-kept-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         for name in ["a.png", "b.png"] {
             image::RgbImage::new(4, 4).save(dir.join(name)).unwrap();
         }
@@ -1337,7 +1327,6 @@ mod tests {
         app.request_and_take_exif(&ctx);
         assert_eq!(app.info_panel.exif_row(&b, "File size"), None);
         assert!(app.info_panel.edit_drawn_for(&b).is_none());
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     /// The rows kept of the image before and whether they are kept are decided at one moment,
@@ -1345,9 +1334,7 @@ mod tests {
     /// so for one frame the rows could be drawn but not as kept, with their GPS link enabled.
     #[test]
     fn the_rows_and_whether_they_are_kept_are_decided_at_one_moment() {
-        let name = format!("glimt-test-exif-one-moment-{}", std::process::id());
-        let dir = std::env::temp_dir().join(name);
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         for name in ["a.png", "b.png"] {
             image::RgbImage::new(4, 4).save(dir.join(name)).unwrap();
         }
@@ -1366,7 +1353,6 @@ mod tests {
         let b = dir.join("b.png");
         let drawn = app.info_panel.rows_drawn_for(&b).map(|(_, drawn)| drawn);
         assert_eq!(drawn, Some(super::Drawn::KeptWhileReading));
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     /// The rows kept of the image before while the next one is read are disabled: their GPS
@@ -1375,9 +1361,7 @@ mod tests {
     #[cfg(feature = "accessibility")]
     #[test]
     fn the_rows_kept_of_the_image_before_are_disabled() {
-        let name = format!("glimt-test-exif-kept-disabled-{}", std::process::id());
-        let dir = std::env::temp_dir().join(name);
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         for name in ["a.png", "b.png"] {
             image::RgbImage::new(4, 4).save(dir.join(name)).unwrap();
         }
@@ -1405,7 +1389,6 @@ mod tests {
         assert_eq!(is_disabled(&mut app), Some(false));
         app.show_file(&ctx, 1);
         assert_eq!(is_disabled(&mut app), Some(true));
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     /// The EXIF window's fields kept of the image before while the next one is read are
@@ -1415,9 +1398,7 @@ mod tests {
     #[cfg(feature = "accessibility")]
     #[test]
     fn the_exif_windows_fields_kept_of_the_image_before_are_disabled() {
-        let name = format!("glimt-test-exif-window-kept-{}", std::process::id());
-        let dir = std::env::temp_dir().join(name);
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         for name in ["a.png", "b.png"] {
             image::RgbImage::new(4, 4).save(dir.join(name)).unwrap();
         }
@@ -1448,16 +1429,13 @@ mod tests {
         assert_eq!(is_disabled(&mut app), Some(false));
         app.show_file(&ctx, 1);
         assert_eq!(is_disabled(&mut app), Some(true));
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     /// The info panel slides in and out, as Ctrl+K turns it on and off, and draws nothing once
     /// it is out. Before, it popped in and out in one frame.
     #[test]
     fn the_info_panel_slides_and_then_rests() {
-        let name = format!("glimt-test-info-slides-{}", std::process::id());
-        let dir = std::env::temp_dir().join(name);
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         image::RgbImage::new(4, 4).save(dir.join("a.png")).unwrap();
         let (mut app, ctx) = app_on(&dir);
         // The image and its EXIF are in first.
@@ -1470,7 +1448,6 @@ mod tests {
         crate::support::test_support::assert_panel_slides(|ui, is_shown| {
             app.info_panel(ui, is_shown)
         });
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     /// Waits for the info panel to read the shown file, as it does in each frame it is drawn.
@@ -1491,8 +1468,7 @@ mod tests {
     /// them was saved onto the other photo.
     #[test]
     fn the_panel_reads_again_a_name_that_another_file_has_taken() {
-        let dir = std::env::temp_dir().join(format!("glimt-test-kw-swap-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         for (name, keyword) in [("a.png", "first"), ("b.png", "second")] {
             image::RgbImage::new(4, 4).save(dir.join(name)).unwrap();
             crate::metadata::xmp::add_keywords(&dir.join(name), &[keyword.into()]).unwrap();
@@ -1523,14 +1499,13 @@ mod tests {
             read_again,
             "the panel shows the keywords of the photo before"
         );
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     /// An edit typed in the panel while Rename Many swaps two names is saved to its photo under
     /// the new name. Before, it was saved under the old name, which then held the other photo.
     #[test]
     fn an_edit_follows_its_photo_through_a_rename() {
-        let d = crate::support::test_support::contract_folder("panel-edit-rename");
+        let d = crate::support::test_support::contract_folder();
         let (a, b) = (d.join("a.png"), d.join("b.png"));
         // The fixture's sidecars only say whose they are, which is not XMP to write into.
         for p in [&a, &b] {
@@ -1553,7 +1528,6 @@ mod tests {
         let comment = |p: &std::path::Path| crate::metadata::xmp::read(p).comment;
         assert!(run_background_until(&mut app, &ctx, |_| comment(&b) == "Red"));
         assert_eq!(comment(&a), "");
-        std::fs::remove_dir_all(&d).unwrap();
     }
 
     /// Coming back to an image whose edit was not saved yet, while the next image is still being
@@ -1561,8 +1535,7 @@ mod tests {
     /// after this image's read was asked for, so the panel showed the file as it was before.
     #[test]
     fn an_edit_is_saved_when_its_image_is_left() {
-        let dir = std::env::temp_dir().join(format!("glimt-test-edit-left-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let a = dir.join("a.png");
         for p in [&a, &dir.join("b.png")] {
             image::RgbImage::new(4, 4).save(p).unwrap();
@@ -1605,15 +1578,13 @@ mod tests {
         assert!(shows_a(&app), "the panel never read the image again");
         let edit = app.info_panel.metadata_edit.as_ref().unwrap();
         assert_eq!(edit.saved_alt_text.text, "Red");
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     /// A keyword written to the shown file behind the panel's back, as another window or a
     /// Lightroom import does, stays when the user then edits the keywords field.
     #[test]
     fn an_edit_in_the_panel_keeps_keywords_written_meanwhile() {
-        let dir = std::env::temp_dir().join(format!("glimt-test-kw-behind-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let file = dir.join("a.png");
         image::RgbImage::new(4, 4).save(&file).unwrap();
         let (mut app, ctx) = app_on(&dir);
@@ -1628,7 +1599,6 @@ mod tests {
             crate::metadata::xmp::read(&file).keywords,
             ["Oslo", "beach"]
         );
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     /// An edit the panel read from a saved list's row before the listing checked the list is
@@ -1639,7 +1609,7 @@ mod tests {
     #[test]
     fn an_edit_read_from_a_saved_row_is_saved_when_another_folder_opens() {
         let _lists = crate::support::test_support::saved_lists_held();
-        let dir = std::env::temp_dir().join(format!("glimt-test-kw-saved-{}", std::process::id()));
+        let dir = crate::support::test_support::temp_dir();
         let other = dir.with_extension("other");
         for d in [&dir, &other] {
             let _ = std::fs::remove_dir_all(d);
@@ -1718,10 +1688,7 @@ mod tests {
     /// typed then went into the sidecar of a file another program put at the name.
     #[test]
     fn an_edit_whose_look_failed_takes_the_lists_identity() {
-        let dir =
-            std::env::temp_dir().join(format!("glimt-test-edit-unseen-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         image::RgbImage::new(4, 4).save(dir.join("a.png")).unwrap();
         let (mut app, ctx) = app_on(&dir);
         // The folder is read again only for a refusal (`ListIsOld`), not for the change.
@@ -1749,7 +1716,6 @@ mod tests {
             run_background_until(&mut app, &ctx, refused),
             "not read again"
         );
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     /// An edit read from a file that Glimt wrote anew, before the listing that follows, keeps
@@ -1759,9 +1725,7 @@ mod tests {
     /// (#348).
     #[test]
     fn an_edit_of_a_file_glimt_wrote_anew_keeps_the_identity_read() {
-        let dir = std::env::temp_dir().join(format!("glimt-test-edit-anew-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         image::RgbImage::new(4, 4).save(dir.join("a.png")).unwrap();
         let (mut app, ctx) = app_on(&dir);
         // The folder is read again only for a refusal (`ListIsOld`), not for the changes.
@@ -1787,7 +1751,6 @@ mod tests {
             !a.file_operations.is_writing_sidecars()
         }));
         assert!(std::fs::symlink_metadata(crate::metadata::xmp::sidecar(&a)).is_err());
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     /// An edit read from the file given at open, shown alone before its folder's listing comes,
@@ -1796,8 +1759,7 @@ mod tests {
     /// file another program put at the name.
     #[test]
     fn an_edit_of_a_file_shown_before_its_listing_keeps_the_identity_read() {
-        let dir =
-            std::env::temp_dir().join(format!("glimt-test-edit-given-{}", std::process::id()));
+        let dir = crate::support::test_support::temp_dir();
         let start = dir.with_extension("start");
         for d in [&dir, &start] {
             let _ = std::fs::remove_dir_all(d);
@@ -1835,7 +1797,7 @@ mod tests {
     /// again.
     #[test]
     fn an_edit_forgets_the_identity_read_when_the_listing_finds_none() {
-        let dir = std::env::temp_dir().join(format!("glimt-test-edit-none-{}", std::process::id()));
+        let dir = crate::support::test_support::temp_dir();
         let start = dir.with_extension("start");
         for d in [&dir, &start] {
             let _ = std::fs::remove_dir_all(d);
@@ -1870,9 +1832,7 @@ mod tests {
     /// panel sent both fields as it had read them, and the empty one cleared it.
     #[test]
     fn an_alt_text_edit_in_the_panel_keeps_a_description_written_meanwhile() {
-        let dir =
-            std::env::temp_dir().join(format!("glimt-test-alt-behind-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let file = dir.join("a.png");
         image::RgbImage::new(4, 4).save(&file).unwrap();
         let (mut app, ctx) = app_on(&dir);
@@ -1890,16 +1850,13 @@ mod tests {
         let alt_text = crate::metadata::xmp::read_all(&file).2;
         assert_eq!(alt_text.text, "Pier");
         assert_eq!(alt_text.extended_description, "Two children on a pier");
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     /// When something else changes the shown file, such as a tool that describes it, the
     /// panel shows its new keywords, not those it read before.
     #[test]
     fn a_changed_shown_file_is_read_again_in_the_info_panel() {
-        let dir =
-            std::env::temp_dir().join(format!("glimt-test-info-again-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let file = dir.join("a.png");
         image::RgbImage::new(4, 4).save(&file).unwrap();
         let (mut app, ctx) = app_on(&dir);
@@ -1916,7 +1873,6 @@ mod tests {
                 .keywords,
             ["beach"]
         );
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     /// An edit not saved yet when a tool changes the shown file is saved, and the panel keeps
@@ -1924,9 +1880,7 @@ mod tests {
     /// the edit in. Another image shown meanwhile ends the wait.
     #[test]
     fn a_reread_waits_for_the_panels_own_save() {
-        let name = format!("glimt-test-reread-save-{}", std::process::id());
-        let dir = std::env::temp_dir().join(name);
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let file = dir.join("a.png");
         image::RgbImage::new(4, 4).save(&file).unwrap();
         image::RgbImage::new(4, 4).save(dir.join("b.png")).unwrap();
@@ -1994,7 +1948,6 @@ mod tests {
         app.request_and_take_exif(&ctx);
         assert!(app.info_panel.reread_after_write.is_none());
         drop(other);
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     /// The panel waits only for the sidecar jobs that write the shown file: a long job of
@@ -2002,9 +1955,7 @@ mod tests {
     /// writes it is read once that job is over.
     #[test]
     fn the_panel_waits_only_for_writes_of_its_file() {
-        let name = format!("glimt-test-reread-own-{}", std::process::id());
-        let dir = std::env::temp_dir().join(name);
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let (a, b) = (dir.join("a.png"), dir.join("b.png"));
         image::RgbImage::new(4, 4).save(&a).unwrap();
         image::RgbImage::new(4, 4).save(&b).unwrap();
@@ -2056,7 +2007,6 @@ mod tests {
         app.request_and_take_exif(&ctx);
         assert!(app.info_panel.reread_after_write.is_none());
         assert_eq!(app.info_panel.exif_asked.as_ref().map(|a| &a.0), Some(&a));
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     /// The answer for a file taken while another file is shown, one that waits for its own
@@ -2066,9 +2016,7 @@ mod tests {
     /// saved.
     #[test]
     fn an_answer_taken_while_another_file_waits_is_read_again() {
-        let name = format!("glimt-test-exif-waits-{}", std::process::id());
-        let dir = std::env::temp_dir().join(name);
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let (a, b) = (dir.join("a.png"), dir.join("b.png"));
         image::RgbImage::new(4, 4).save(&a).unwrap();
         image::RgbImage::new(4, 4).save(&b).unwrap();
@@ -2119,6 +2067,5 @@ mod tests {
         assert!(run_background_until(&mut app, &ctx, written));
         assert_eq!(crate::metadata::xmp::read(&a).keywords, ["sea"]);
         assert_eq!(app.window.failed_writes_told(), 0);
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

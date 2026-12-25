@@ -406,8 +406,8 @@ mod tests {
     #[test]
     fn thumbnails_beside_a_link_are_never_set_aside() {
         use crate::model::listing::{Types, list_folder};
-        let plain = contract_folder("set-aside-plain");
-        let linked = contract_folder("set-aside-linked");
+        let plain = contract_folder();
+        let linked = contract_folder();
         std::os::unix::fs::symlink(plain.join("a.png"), linked.join("link.png")).unwrap();
         let types = Types {
             images: true,
@@ -425,8 +425,6 @@ mod tests {
             super::thumbnail_set_aside_by(&linked.join("a.png"), &linked),
             None
         );
-        std::fs::remove_dir_all(plain).unwrap();
-        std::fs::remove_dir_all(linked).unwrap();
     }
 
     /// The thumbnails of a tree (Include Subfolders) are set aside by the folder opened, so a
@@ -457,8 +455,7 @@ mod tests {
     #[test]
     fn a_share_inside_a_tree_sets_aside_only_its_own_thumbnails() {
         use crate::files::file_ops::test_mount;
-        let tree =
-            std::env::temp_dir().join(format!("glimt-test-set-aside-tree-{}", std::process::id()));
+        let tree = crate::support::test_support::temp_dir();
         let nas = tree.join("nas");
         test_mount(&nas, Some("cifs"));
         let set_aside_by = |path: &str| super::thumbnail_set_aside_by(&tree.join(path), &tree);
@@ -475,7 +472,7 @@ mod tests {
     /// taken in `logic` too.
     #[test]
     fn answers_that_need_no_frame_are_taken_without_one() {
-        let dir = contract_folder("answers-without-a-frame");
+        let dir = contract_folder();
         let (mut app, ctx) = app_on(&dir);
         app.status_bar.freed_sender().send(1).unwrap();
         assert!(app.working_besides_image());
@@ -491,7 +488,6 @@ mod tests {
         assert!(remote.contains("self.receive_answers(ctx);"));
         let sources = crate::support::source_rules::rust_sources();
         assert_eq!(answers_taken_in(&sources), Vec::<String>::new());
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// The check above finds an answer taken by type, not by the name of the call: through a
@@ -611,7 +607,7 @@ mod tests {
     /// failed (#301).
     #[test]
     fn a_failed_write_is_not_hidden_by_a_later_notice() {
-        let dir = contract_folder("failure-not-hidden");
+        let dir = contract_folder();
         let (mut app, ctx) = app_on(&dir);
         let failed = "Could not save the keywords: test";
         app.tell_failed_write(failed);
@@ -632,20 +628,18 @@ mod tests {
             shown.ends_with("Could not save the marks: test"),
             "{shown:?}"
         );
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// Two failed writes of one frame are two messages, each with its own heading. Before, they
     /// were joined into one text, and the second was drawn as the first one's detail.
     #[test]
     fn failed_writes_of_one_frame_are_messages_of_their_own() {
-        let dir = contract_folder("failures-apart");
+        let dir = contract_folder();
         let (mut app, ctx) = app_on(&dir);
         app.tell_failed_write("Could not save the keywords: test");
         app.tell_failed_write("Could not save the marks: test");
         app.poll_background(&ctx);
         assert_eq!(app.notice.messages().len(), 2);
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// The warning of an edit without its lock stays under every notice of the frame that takes
@@ -656,7 +650,7 @@ mod tests {
     /// hid it, as it did a failed write.
     #[test]
     fn a_lock_warning_is_not_hidden_by_a_notice_of_the_same_frame() {
-        let dir = contract_folder("lock-warning-not-hidden");
+        let dir = contract_folder();
         let (mut app, ctx) = app_on(&dir);
         // A folder where the lock file goes cannot be opened as one, as on a share without locks.
         let lock = dir.join(".marks.lock");
@@ -693,6 +687,5 @@ mod tests {
             .frame_drawn(drawn + std::time::Duration::from_secs(6));
         app.notice.give("The next frame's notice".into());
         assert_eq!(app.notice.text(), Some("The next frame's notice"));
-        std::fs::remove_dir_all(dir).unwrap();
     }
 }

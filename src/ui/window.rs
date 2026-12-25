@@ -798,8 +798,7 @@ mod tests {
     /// full screen once counted for nothing, so a slideshow on a projector went blank.
     #[test]
     fn the_projector_in_full_screen_keeps_the_screen_saver_off() {
-        let dir = std::env::temp_dir().join(format!("glimt-test-projector-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let (mut app, ctx) = app_on(&dir);
         app.config.inhibit_screensaver = true;
         let asked = |app: &mut crate::App| {
@@ -817,7 +816,6 @@ mod tests {
         app.window.set_projector_full_screen(true);
         app.window.close_projector();
         assert!(!asked(&mut app));
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     /// A kiosk that may close lets Quit through, but still refuses what changes the settings.
@@ -835,8 +833,7 @@ mod tests {
     /// empty or all its fields are.
     #[test]
     fn window_title_from_the_template() {
-        let dir = std::env::temp_dir().join(format!("glimt-test-title-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         image::RgbImage::new(4, 4).save(dir.join("a.png")).unwrap();
         let (mut app, ctx) = app_on(&dir);
         assert_eq!(app.title_text(), "a.png - Glimt");
@@ -863,7 +860,6 @@ mod tests {
         let (mut col, _) = app_on(&gqv);
         col.config.window_title = "%folder% | %name%".into();
         assert_eq!(col.title_text(), format!("{} · a.png", dir.display()));
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     /// In full screen the pointer hides while the mouse is still, but not with the setting off,
@@ -871,7 +867,7 @@ mod tests {
     /// job), or with a dialog open.
     #[test]
     fn hides_the_pointer_only_when_nothing_goes_on() {
-        let dir = contract_folder("pointer");
+        let dir = contract_folder();
         let (mut app, ctx) = app_on(&dir);
         assert!(run_background_until(&mut app, &ctx, |a| !a.working()));
         app.config.hide_pointer = true;
@@ -888,7 +884,6 @@ mod tests {
         app.preferences = Default::default();
         app.config.hide_pointer = false;
         assert!(!app.pointer_hides(true));
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// A turn that cannot be saved is tried once at closing. Its failure keeps the window open
@@ -897,8 +892,7 @@ mod tests {
     #[test]
     fn closing_saves_a_turn_once() {
         use eframe::egui::{RawInput, ViewportCommand, ViewportEvent, ViewportId, ViewportInfo};
-        let dir = std::env::temp_dir().join(format!("glimt-test-close-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         crate::files::file_io::create_file(&dir.join("a.png"), b"not a PNG").unwrap();
         let (mut app, ctx) = app_on(&dir);
         app.config.save_orientation = true;
@@ -965,7 +959,6 @@ mod tests {
         assert!(app.file_operations.is_saving(&a));
         drop(held);
         assert!(run_background_until(&mut app, &ctx, over));
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// A turn whose save fails before the close looks whether files are written keeps the
@@ -973,9 +966,7 @@ mod tests {
     /// written any more, and the failure was never told.
     #[test]
     fn a_turn_that_fails_at_once_at_closing_keeps_the_window_open() {
-        let dir =
-            std::env::temp_dir().join(format!("glimt-test-close-fast-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         crate::files::file_io::create_file(&dir.join("a.png"), b"not a PNG").unwrap();
         let (mut app, ctx) = app_on(&dir);
         app.config.save_orientation = true;
@@ -1000,7 +991,6 @@ mod tests {
                 .is_some_and(|t| t.contains("Could not save the orientation")),
             "{told:?}"
         );
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// A turn whose save at closing is refused, because other work still changes the file, is
@@ -1013,7 +1003,7 @@ mod tests {
     /// turn's save. After two closes it made the third, and did not wait at all.
     #[test]
     fn a_turn_refused_at_closing_is_saved_when_the_work_ends() {
-        let dir = contract_folder("close-turn-refused");
+        let dir = contract_folder();
         let a = dir.join("a.png");
         for user_closes in [1, 2] {
             let (mut app, ctx) = app_on(&dir);
@@ -1052,7 +1042,6 @@ mod tests {
             let over = |app: &crate::App| !app.file_operations.is_saving(&a);
             assert!(run_background_until(&mut app, &ctx, over));
         }
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// A window closed twice while files are written still waits at exit for the writes that
@@ -1061,7 +1050,7 @@ mod tests {
     #[test]
     fn only_a_third_close_ends_without_waiting() {
         use eframe::egui::{RawInput, ViewportEvent, ViewportId, ViewportInfo};
-        let dir = contract_folder("third-close");
+        let dir = contract_folder();
         let (mut app, ctx) = app_on(&dir);
         let close = |app: &mut crate::App| {
             let info = ViewportInfo {
@@ -1081,7 +1070,6 @@ mod tests {
         close(&mut app);
         assert!(!app.window.waits_at_exit());
         drop(writing);
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// A close in a pass without `ui`, as eframe runs while the window is minimized or the
@@ -1093,7 +1081,7 @@ mod tests {
     fn a_close_without_ui_meets_the_guard() {
         use crate::files::file_ops::OperationReport;
         use eframe::egui::{RawInput, ViewportCommand, ViewportEvent, ViewportId, ViewportInfo};
-        let dir = contract_folder("close-without-ui");
+        let dir = contract_folder();
         let (mut app, ctx) = app_on(&dir);
         // As winit on Wayland reports a covered window: not minimized, and occlusion unknown.
         let info = |close: bool| ViewportInfo {
@@ -1151,7 +1139,6 @@ mod tests {
         assert!(closed);
         app.window.is_kiosk = true;
         assert!(logic_only(&mut app, true).contains(&ViewportCommand::CancelClose));
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// A SIGTERM or SIGHUP that the window has not seen sends a Close in its next pass, also
@@ -1160,7 +1147,7 @@ mod tests {
     #[test]
     fn a_termination_signal_closes_the_window() {
         use eframe::egui::{RawInput, ViewportCommand, ViewportId};
-        let dir = contract_folder("termination-signal");
+        let dir = contract_folder();
         let (mut app, ctx) = app_on(&dir);
         app.window.is_kiosk = true;
         let closes = |app: &mut crate::App| {
@@ -1178,7 +1165,6 @@ mod tests {
         assert!(closes(&mut app));
         assert!(app.window.kiosk_may_quit);
         assert!(!closes(&mut app));
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// The third termination signal ends Glimt from the thread that wakes the window, so it
@@ -1259,7 +1245,7 @@ mod tests {
     /// the marks and saved collections follow the files that job moved.
     #[test]
     fn the_exit_takes_a_report_sent_after_the_guard() {
-        let dir = contract_folder("exit-takes-reports");
+        let dir = contract_folder();
         let (mut app, ctx) = app_on(&dir);
         let report = crate::files::file_ops::OperationReport {
             folder_made: Some(dir.join("sub")),
@@ -1272,7 +1258,6 @@ mod tests {
         let on_exit = &main[main.find("fn on_exit(").unwrap()..];
         let on_exit = &on_exit[..on_exit.find("\n    }\n").unwrap()];
         assert!(on_exit.contains("self.take_last_reports_before_exit("));
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// A window, a menu or a popup on the screen keeps the pointer; the panels do not.
@@ -1304,8 +1289,7 @@ mod tests {
     #[test]
     fn a_still_pointer_hides_after_the_timer() {
         use eframe::egui::{CursorIcon, Event, RawInput, pos2};
-        let dir = std::env::temp_dir().join(format!("glimt-test-pointer-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let (mut app, ctx) = app_on(&dir);
         app.config.hide_pointer = true;
         let pass = |app: &mut crate::App, events: Vec<Event>, fullscreen: bool| {
@@ -1337,30 +1321,26 @@ mod tests {
         assert!(!pass(&mut app, vec![], true));
         app.preferences = Default::default();
         assert!(pass(&mut app, vec![], true));
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// The shown image still decoded keeps the busy pointer, but not the pointer from hiding in
     /// full screen: a slideshow would flash it at each image not preloaded.
     #[test]
     fn the_shown_image_decoded_lets_the_pointer_hide() {
-        let dir = std::env::temp_dir().join(format!("glimt-test-decode-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let (mut app, _ctx) = app_on(&dir);
         app.config.hide_pointer = true;
         app.list.set_files(vec!["a.png".into()]);
         assert!(app.working() && app.pointer_hides(true));
         app.busy.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         assert!(!app.pointer_hides(true));
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// Work in full screen keeps the pointer, and the window looks again soon, so the pointer
     /// hides when the work ends even if nothing else repaints.
     #[test]
     fn the_pointer_hides_after_work_without_a_repaint() {
-        let dir = std::env::temp_dir().join(format!("glimt-test-work-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let (mut app, ctx) = app_on(&dir);
         app.config.hide_pointer = true;
         app.window.pointer_moved = std::time::Instant::now() - super::HIDE_POINTER_AFTER * 2;
@@ -1398,7 +1378,6 @@ mod tests {
         app.list.set_files(vec!["a.png".into()]);
         assert!(app.working());
         assert!(waits(&mut app).is_some_and(|(hidden, _)| hidden));
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// Runs one pass of `logic` as eframe does, with the desktop's close when `close`. Returns
@@ -1442,7 +1421,7 @@ mod tests {
     /// was sent as a plain notice, and the close that waited closed the window over it.
     #[test]
     fn a_failed_write_in_the_background_keeps_a_waiting_close_open() {
-        let dir = contract_folder("background-write-fails");
+        let dir = contract_folder();
         let (mut app, ctx) = app_on(&dir);
         let go = failing_write(&mut app, &ctx);
         assert!(!close_pass(&mut app, &ctx, true));
@@ -1463,14 +1442,13 @@ mod tests {
             )]
         );
         assert_eq!(app.window.close_requests, 0);
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// A close while an edit waits for a collection's listing tells that the edit was not
     /// saved and keeps the window open once. Before, the close dropped the edit without a word.
     #[test]
     fn a_close_tells_the_edits_that_wait_for_the_list() {
-        let dir = contract_folder("close-unchecked");
+        let dir = contract_folder();
         std::fs::write(dir.join("show.m3u"), "a.png\n").unwrap();
         let (mut app, ctx) = app_on(&dir);
         crate::support::test_support::open_now(&mut app, &ctx, dir.join("show.m3u"));
@@ -1481,7 +1459,6 @@ mod tests {
         assert_eq!(app.window.failed_writes_told, 1);
         app.end_sidecar_writes_waiting_for_the_list(&ctx);
         assert_eq!(app.window.failed_writes_told, 1);
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// A close for SIGTERM or SIGHUP, as at logout, still closes after a write fails, which is
@@ -1489,7 +1466,7 @@ mod tests {
     /// stays open, before `on_exit` saves the state. Before, the failure held it open.
     #[test]
     fn a_close_for_a_signal_ends_after_a_failed_write() {
-        let dir = contract_folder("signal-write-fails");
+        let dir = contract_folder();
         let (mut app, ctx) = app_on(&dir);
         let go = failing_write(&mut app, &ctx);
         // As a new signal. The count itself is left alone, as the windows of other tests would
@@ -1505,6 +1482,5 @@ mod tests {
         }
         assert!(closes);
         assert_eq!(app.window.failed_writes_told, 1);
-        std::fs::remove_dir_all(dir).unwrap();
     }
 }

@@ -2073,339 +2073,40 @@ fn items_are_in_order() {
     assert!(wrong.is_empty(), "out of order:\n{}", wrong.join("\n"));
 }
 
-/// Every test's own folder or file in the temporary folder has a name no other test uses.
-/// Tests run at once, and two that shared `glimt-test-esc-{pid}` removed each other's folder.
-/// The names are compared with each `{…}` of a format as `{}`, so `glimt-test-link-{}` and
-/// `glimt-test-link-{pid}` are one name. Those two were not, and a symbolic link of the trash's
-/// test and a folder of `writes_through_links` were made at one path, so one of them failed
-/// with EEXIST when they ran at once. Each name is read where the test code joins it to
-/// `temp_dir()`, also through a variable, and through a helper whose parameter is part of the
-/// name, where the word of each call is part of it too. Before, only the literals that started
-/// with `glimt-test-` were read, and 68 names that started otherwise were not checked.
-#[test]
-fn tests_use_temporary_names_of_their_own() {
-    let (names, mut wrong) = temporary_names(&rust_sources());
-    let mut seen: std::collections::HashMap<&str, &str> = Default::default();
-    for (name, location) in &names {
-        if let Some(first) = seen.insert(name, location) {
-            wrong.push(format!("{name}: {first} and {location}"));
-        }
-    }
-    assert!(
-        wrong.is_empty(),
-        "temporary names that are not a test's own (the same in two places, not Glimt's, or \
-         not read from the code):\n{}",
-        wrong.join("\n")
-    );
-}
-
-/// The guard above reads a name in each spelling: a literal, a format, a variable and a
-/// helper's parameter with the word of each call. It finds a name that is not Glimt's, a
-/// temporary folder kept to be joined later, and a name that is made by other code.
-#[test]
-fn finds_every_temporary_name() {
-    let read = |code: &str| {
-        let text = format!("#[cfg(test)]\nmod tests {{\n{code}}}\n");
-        temporary_names(&[("a.rs".into(), text)])
-    };
-    let (names, wrong) = read(
-        "    fn one() {\n        let d = std::env::temp_dir().join(\"glimt-one\");\n    }\n\
-         \x20   fn two() {\n        let name = format!(\"glimt-two-{}\", 1);\n\
-         \x20       let d = std::env::temp_dir().join(name);\n    }\n\
-         \x20   fn folder(word: &str) -> PathBuf {\n\
-         \x20       std::env::temp_dir().join(format!(\"glimt-f-{word}-{}\", 1))\n    }\n\
-         \x20   fn three() {\n        folder(\"x\");\n        folder(\"x\");\n    }\n",
-    );
-    let names: Vec<&str> = names.iter().map(|(n, _)| n.as_str()).collect();
-    assert_eq!(
-        names,
-        [
-            "glimt-one",
-            "glimt-two-{}",
-            "glimt-f-{}-{}",
-            "folder(x)",
-            "folder(x)"
-        ]
-    );
-    assert!(wrong.is_empty(), "{wrong:?}");
-    let (_, wrong) = read(
-        "    fn one() {\n        let d = std::env::temp_dir().join(\"b.jpg\");\n\
-         \x20       let t = std::env::temp_dir();\n\
-         \x20       let e = std::env::temp_dir().join(made());\n    }\n",
-    );
-    assert_eq!(wrong.len(), 3, "{wrong:?}");
-    // What slipped past before (#303): a name in /dev/shm, a helper that joins its whole
-    // parameter called with a name not Glimt's or with no literal, and the temporary folder
-    // given to a function that joins a name to it.
-    let (_, wrong) = read(
-        "    fn one() {\n        let shm = std::path::Path::new(\"/dev/shm\");\n\
-         \x20       let fine = dev(shm);\n        let d = shm.join(\"other\");\n    }\n\
-         \x20   fn whole(name: &str) -> PathBuf {\n        std::env::temp_dir().join(name)\n    }\n\
-         \x20   fn under(dir: &Path) -> PathBuf {\n        dir.join(\"x\")\n    }\n\
-         \x20   fn two() {\n        whole(\"b.jpg\");\n        whole(made());\n        \
-         whole(\"glimt-fine\");\n        under(&std::env::temp_dir());\n        \
-         dev(&std::env::temp_dir());\n    }\n",
-    );
-    assert_eq!(wrong.len(), 4, "{wrong:?}");
-}
-
-/// Returns each name that the test code of `sources` makes in the temporary folder, with its
-/// location as "file:line", and each location where such a name cannot be read or is not Glimt's.
-/// The call of a helper whose parameter is part of a name gives the name "helper(word)", with
-/// the first literal of the call as its word.
-/// A helper that joins its whole parameter to the temporary folder gives the word of each call
-/// as the name itself, which must then be Glimt's (`glimt-…`), and a call of it without a
-/// literal is a name not read from the code (#303).
-fn temporary_names(sources: &[(String, String)]) -> (Vec<(String, String)>, Vec<String>) {
-    let (mut names, mut wrong, mut helpers) = (Vec::new(), Vec::new(), Vec::new());
-    // The functions that join a name to one of their parameters.
-    let mut joiners = Vec::new();
-    for (_, text) in sources {
-        let code = code_lines(text);
-        for (i, name) in (0..code.len()).filter_map(|i| Some((i, function_name(&code[i])?))) {
-            let last = block_end(&code, i).unwrap_or(i);
-            let body = code[i..=last].join("\n");
-            let signature = signature(&code, i);
-            let inside = signature.split_once('(').map_or("", |(_, rest)| rest);
-            let inside = inside.rsplit_once(')').map_or(inside, |(params, _)| params);
-            let joins = (inside.split(',').filter_map(|p| p.split_once(':')))
-                .map(|(p, _)| p.trim().trim_start_matches("mut ").trim())
-                .any(|p| !p.is_empty() && body.contains(&format!("{p}.join(")));
-            if joins {
-                joiners.push(name.to_owned());
-            }
-        }
-    }
-    for (file, text) in sources {
-        read_temporary_paths(file, text, &mut names, &mut wrong, &mut helpers, &joiners);
-    }
-    helpers.sort();
-    helpers.dedup();
-    for (file, text) in sources {
-        let (lines, starts, literals) = (code_lines(text), line_starts(text), literals(text));
-        for (i, line) in lines.iter().enumerate() {
-            for (helper, whole) in &helpers {
-                let call = format!("{helper}(");
-                let is_call = |at: &usize| {
-                    let before = &line[..*at];
-                    !before.ends_with(is_word_char) && !before.ends_with("fn ")
-                };
-                for (at, _) in line.match_indices(&call).filter(|(at, _)| is_call(at)) {
-                    let location = format!("{file}:{}", i + 1);
-                    let inside = starts[i] + at + call.len();
-                    let end = call_end(text, inside);
-                    let word = (literals.iter()).find(|(p, _)| (inside..end).contains(p));
-                    match word {
-                        Some((_, word)) if *whole && !word.starts_with("glimt-") => {
-                            wrong.push(format!("{location}: {word} is not a name of Glimt's own"))
-                        }
-                        Some((_, word)) => names.push((format!("{helper}({word})"), location)),
-                        // The helper's own part of the name stays its own, unless the whole
-                        // name is the parameter.
-                        None if *whole && !line[..at].ends_with(['.', ':']) => {
-                            wrong.push(format!("{location}: a name not read from the code"))
-                        }
-                        None => {}
-                    }
-                }
-            }
-        }
-    }
-    (names, wrong)
-}
-
-/// Adds the temporary names that the test code of `file`, whose source is `text`, joins to
-/// `temp_dir()` to `names`, the places where a name cannot be read or is not Glimt's to
-/// `wrong`, and the functions whose parameter is part of a name to `helpers`.
-fn read_temporary_paths(
-    file: &str,
-    text: &str,
-    names: &mut Vec<(String, String)>,
-    wrong: &mut Vec<String>,
-    helpers: &mut Vec<(String, bool)>,
-    joiners: &[String],
-) {
-    let (lines, starts, literals) = (code_lines(text), line_starts(text), literals(text));
-    let tests = tests_start(&lines);
-    let whole_file = ["support/test_support.rs", "support/source_rules.rs"].contains(&file);
-    let (mut function, mut item) = (0, 0);
-    for (i, line) in lines.iter().enumerate() {
-        if function_name(line).is_some() {
-            function = i;
-        }
-        if line.starts_with(|c: char| c.is_alphabetic()) {
-            item = i;
-        }
-        let is_test = whole_file
-            || i >= tests
-            || [function, item].iter().any(|&f| {
-                let above = lines[..f].iter().rev();
-                let attributes =
-                    above.take_while(|l| l.trim().is_empty() || l.trim().starts_with("#["));
-                attributes.into_iter().any(|l| l.trim() == "#[cfg(test)]")
-            });
-        let folders = match is_test {
-            true => temporary_folders_on(&lines, text, function, i),
-            false => Vec::new(),
-        };
-        for (at, root) in folders {
-            let location = format!("{file}:{}", i + 1);
-            let after = &line[at + root..];
-            // Given to a function of the crate that joins a name to it, the name is made there,
-            // where it is not read (#303). Given to anything else, it is only looked at.
-            if after.starts_with([')', ',']) {
-                let called = enclosing_call(&line[..at]);
-                if joiners.contains(&called) {
-                    wrong.push(format!(
-                        "{location}: temp_dir() given to {called}, which joins to it"
-                    ));
-                }
-                continue;
-            }
-            if !after.starts_with(".join(") {
-                wrong.push(format!(
-                    "{location}: temp_dir() kept, to be joined elsewhere"
-                ));
-                continue;
-            }
-            let from = starts[i] + at + root + ".join(".len();
-            let argument = text[from..].trim_start();
-            let word: String = argument.chars().take_while(|&c| is_word_char(c)).collect();
-            let signature = signature(&lines, function);
-            let name = match () {
-                _ if argument.starts_with('"') || argument.starts_with("format!(") => (literals
-                    .iter())
-                .find(|(p, _)| *p >= from)
-                .map(|(_, l)| l.clone()),
-                _ if !argument[word.len()..].trim_start().starts_with(')') => None,
-                _ if signature.contains(&format!("{word}:")) => Some(format!("glimt-{{{word}}}")),
-                _ => bound_literal(&lines, &starts, &literals, function..i, &word),
-            };
-            let Some(name) = name else {
-                wrong.push(format!("{location}: a name not read from the code"));
-                continue;
-            };
-            if !name.starts_with("glimt-") {
-                wrong.push(format!("{location}: {name} is not a name of Glimt's own"));
-                continue;
-            }
-            let parameters = (name.split('{').skip(1))
-                .filter_map(|rest| rest.split_once('}'))
-                .filter(|(p, _)| !p.is_empty() && signature.contains(&format!("{p}:")));
-            if parameters.count() > 0 {
-                let helper = function_name(&lines[function]).unwrap_or_default();
-                // The whole name is the parameter, as `glimt-` was put before it above.
-                let whole = name == format!("glimt-{{{word}}}");
-                helpers.push((helper.to_owned(), whole));
-            }
-            names.push((without_format_arguments(&name), location));
-        }
-    }
-    names.retain(|(name, _)| name != "glimt-{}");
-}
-
-/// Returns the name of the call whose arguments `before` ends inside, the code before an
-/// argument, or "" when it ends inside none.
-fn enclosing_call(before: &str) -> String {
-    let mut depth = 0i32;
-    for (at, c) in before.char_indices().rev() {
-        match c {
-            ')' | ']' => depth += 1,
-            '(' | '[' if depth > 0 => depth -= 1,
-            '(' => {
-                let called = &before[..at];
-                let name = &called[called.trim_end_matches(is_word_char).len()..];
-                return name.to_owned();
-            }
-            _ => {}
-        }
-    }
-    String::new()
-}
-
-/// Returns where each temporary folder starts on line `i` of `lines`, a file's `code_lines`
-/// whose raw text is `text`, each with its length: `temp_dir()`, and a name that the function
-/// from line `function` bound to /dev/shm, which some tests use as another disk. A name
-/// made in /dev/shm is read as one made in the temporary folder (#303).
-fn temporary_folders_on(
-    lines: &[String],
-    text: &str,
-    function: usize,
-    i: usize,
-) -> Vec<(usize, usize)> {
-    let raw: Vec<&str> = text.lines().collect();
-    let mut roots = vec!["temp_dir()".to_owned()];
-    for (j, line) in lines.iter().enumerate().take(i).skip(function) {
-        let binds_shm = raw.get(j).is_some_and(|l| l.contains("\"/dev/shm\""));
-        if let Some(rest) = line.trim_start().strip_prefix("let ").filter(|_| binds_shm) {
-            let name: String = rest.chars().take_while(|&c| is_word_char(c)).collect();
-            roots.push(name);
-        }
-    }
-    let line = &lines[i];
-    let mut found = Vec::new();
-    for root in roots.iter().filter(|r| !r.is_empty()) {
-        for (at, _) in line.match_indices(root.as_str()) {
-            let after = &line[at + root.len()..];
-            let is_word = root.ends_with(is_word_char)
-                && (line[..at].ends_with(is_word_char) || after.starts_with(is_word_char));
-            // A name of /dev/shm counts where it is joined, not where it is only looked at.
-            if !is_word && (root == "temp_dir()" || after.starts_with(".join(")) {
-                found.push((at, root.len()));
-            }
-        }
-    }
-    found
-}
-
-/// Returns the literal that `let word = …;` gives in the lines `within`, the last such
-/// statement before their end. Returns `None` when there is none, or it holds no literal.
-fn bound_literal(
-    lines: &[String],
-    starts: &[usize],
-    literals: &[(usize, String)],
-    within: std::ops::Range<usize>,
-    word: &str,
-) -> Option<String> {
-    let binds = |l: &String| {
-        [" =", ":"]
-            .iter()
-            .any(|s| l.contains(&format!("let {word}{s}")))
-    };
-    let at = within.clone().rev().find(|&j| binds(&lines[j]))?;
-    let end = (at..within.end + 1).find(|&j| lines[j].contains(';'))?;
-    let end = starts[end] + lines[end].find(';').unwrap_or(0);
-    (literals.iter())
-        .find(|(p, _)| (starts[at]..end).contains(p))
-        .map(|(_, literal)| literal.clone())
-}
-
-/// Returns the signature of the function that starts on line `first` of `lines`, up to the line
-/// that opens its body.
-fn signature(lines: &[String], first: usize) -> String {
-    let end = (first..lines.len())
-        .find(|&j| lines[j].ends_with('{') || lines[j].ends_with(';'))
-        .unwrap_or(first);
-    lines[first..=end.max(first)].join(" ")
-}
-
 /// Returns where each line of `text` starts, as a byte offset, as `code_lines` counts the lines.
 fn line_starts(text: &str) -> Vec<usize> {
     let mut starts = vec![0];
     starts.extend(text.match_indices('\n').map(|(at, _)| at + 1));
     starts
 }
-
-/// Returns `literal` with each `{…}` of a format as `{}`.
-fn without_format_arguments(literal: &str) -> String {
-    let mut name = String::new();
-    let mut rest = literal;
-    while let Some((before, after)) = rest.split_once('{') {
-        name += before;
-        name += "{}";
-        rest = after.split_once('}').map_or("", |(_, after)| after);
+/// A test's files go into the folder that `test_support::temp_dir()` gives. Two tests that made
+/// their own at one name removed each other's while they ran at once.
+#[test]
+fn tests_get_their_folders_from_temp_dir() {
+    let mut wrong = Vec::new();
+    for (file, text) in rust_sources() {
+        let lines = code_lines(&text);
+        let tests = tests_start(&lines).min(lines.len());
+        let by_hand = |i: &usize| {
+            // rustfmt may put the join on the next line.
+            let code = format!(
+                "{}{}",
+                lines[*i].trim(),
+                lines.get(i + 1).map_or("", |l| l.trim())
+            );
+            lines[*i].contains("env::temp_dir()") && code.contains("env::temp_dir().join(")
+        };
+        wrong.extend(
+            (tests..lines.len())
+                .filter(by_hand)
+                .map(|i| format!("{file}:{}", i + 1)),
+        );
     }
-    name + rest
+    assert!(
+        wrong.is_empty(),
+        "use test_support::temp_dir():\n{}",
+        wrong.join("\n")
+    );
 }
 
 /// $XDG_RUNTIME_DIR is read in one place, `remote::runtime_dir`, which gives the tests a runtime

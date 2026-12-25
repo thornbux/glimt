@@ -2656,8 +2656,7 @@ mod tests {
     /// pixels, and a folder of such files held gigabytes outside the budget.
     #[test]
     fn a_decode_counts_the_file_it_read_beside_its_pixels() {
-        let dir = std::env::temp_dir().join(format!("glimt-test-padded-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let file = dir.join("padded.jpg");
         let mut jpeg = Vec::new();
         let img = image::RgbImage::from_fn(64, 64, |x, y| image::Rgb([x as u8, y as u8, 7]));
@@ -2682,7 +2681,6 @@ mod tests {
             assert!(super::JOB_HOLDS.get().unwrap() > read);
         }
         assert_eq!(super::INPUT_HOLDS.get(), 0);
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// A decode that holds its input and needs more for its pixels takes them before a decode
@@ -2761,9 +2759,7 @@ mod tests {
     #[test]
     fn whole_reads_of_images_are_counted() {
         use image::codecs::jpeg::JpegDecoder;
-        let dir =
-            std::env::temp_dir().join(format!("glimt-test-whole-read-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let (file, named_png) = (dir.join("a.jpg"), dir.join("b.png"));
         let mut jpeg = Vec::new();
         (image::RgbImage::new(8, 8).write_to(
@@ -2810,7 +2806,6 @@ mod tests {
             super::image_format(&named_png).unwrap(),
             Some(image::ImageFormat::Jpeg)
         );
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// What is no file is refused before it is read, a pipe without blocking on it. That every
@@ -2820,7 +2815,8 @@ mod tests {
         // What is no file is refused, a pipe without blocking on it.
         let refused = super::read_limited("/dev/zero").unwrap_err();
         assert_eq!(refused.kind(), std::io::ErrorKind::InvalidInput);
-        let fifo = std::env::temp_dir().join(format!("glimt-test-fifo-{}", std::process::id()));
+        let dir = crate::support::test_support::temp_dir();
+        let fifo = dir.join("fifo");
         assert!(
             std::process::Command::new("mkfifo")
                 .arg(&fifo)
@@ -2835,8 +2831,6 @@ mod tests {
         let fifo_png = fifo.with_extension("png");
         std::fs::rename(&fifo, &fifo_png).unwrap();
         assert!(super::image_reader(&fifo_png).is_err());
-        let fifo = fifo_png;
-        std::fs::remove_file(fifo).unwrap();
     }
 
     /// The histogram counts alpha too, which tells a transparent image from an opaque one.
@@ -2870,8 +2864,7 @@ mod tests {
     fn survives_broken_tiffs_icos_and_bmps() {
         use super::DecodeFailure::OfTheFile;
         use crate::support::format::ShownText;
-        let dir = std::env::temp_dir().join(format!("glimt-test-btiff-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let mut tiff = Vec::new();
         image::RgbImage::new(16, 8)
             .write_to(
@@ -2902,7 +2895,6 @@ mod tests {
             let refused = super::DecodeError::new(OfTheFile, ShownText::untranslated("refused"));
             let _ = super::bmp_failure(file.as_path(), refused);
         }
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// An ICO of a red 32×32 image and a blue 16×16.
@@ -2932,8 +2924,7 @@ mod tests {
         frames.push(frame(32));
         let mut out = Vec::new();
         IcoEncoder::new(&mut out).encode_images(&frames).unwrap();
-        let dir = std::env::temp_dir().join(format!("glimt-test-bigico-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let ico = dir.join("many.ico");
         std::fs::write(&ico, out).unwrap();
         assert_eq!(super::pages(&ico), 257);
@@ -2951,8 +2942,7 @@ mod tests {
     /// A damaged GIF is refused or shown as far as it goes, never a panic.
     #[test]
     fn survives_broken_gifs() {
-        let dir = std::env::temp_dir().join(format!("glimt-test-bgif-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let mut gif = Vec::new();
         {
             let mut enc = image::codecs::gif::GifEncoder::new(&mut gif);
@@ -2981,15 +2971,13 @@ mod tests {
         std::fs::write(&file, &cut).unwrap();
         let (frames, _) = super::animation(&file, [32, 32]).unwrap();
         assert_eq!(frames.len(), 2);
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// There is one small decode for thumbnails and prints. It fits within the box, brings the
     /// profile along, and gives the size as the image stands upright, before it was shrunk.
     #[test]
     fn small_decodes_within_the_box() {
-        let dir = std::env::temp_dir().join(format!("glimt-test-small-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let png = dir.join("a.png");
         image::RgbImage::new(400, 300).save(&png).unwrap();
         let (img, icc, size) = super::decode_shrunk(&png, [100, 100], true).unwrap();
@@ -3000,7 +2988,6 @@ mod tests {
         crate::metadata::exif::write_orientation(&jpeg, 1, false, true).unwrap();
         let (img, _, size) = super::decode_shrunk(&jpeg, [100, 100], true).unwrap();
         assert_eq!((img.width(), img.height(), size), (20, 40, [20, 40]));
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// A photo turned by EXIF is shown turned, at its turned size, when it is shrunk before the
@@ -3011,8 +2998,7 @@ mod tests {
         // meanwhile.
         let _held = crate::support::test_support::change_shared_settings();
         use image::ImageEncoder;
-        let dir = std::env::temp_dir().join(format!("glimt-test-turned-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let file = dir.join("a.png");
         // 400×200, red on the left and blue on the right, with EXIF orientation 6.
         let exif = b"MM\0*\0\0\0\x08\0\x01\x01\x12\0\x03\0\0\0\x01\0\x06\0\0\0\0\0\0";
@@ -3030,7 +3016,6 @@ mod tests {
         let (top, bottom) = (shown.pixels()[0], shown.pixels()[shown.pixels().len() - 1]);
         assert!(top.r() > 200 && top.b() < 50, "{top:?}");
         assert!(bottom.b() > 200 && bottom.r() < 50, "{bottom:?}");
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// A later page of a multi-page TIFF in 1 bit a pixel, as a fax or a scanned letter keeps
@@ -3070,8 +3055,7 @@ mod tests {
         file.extend([128, 0]);
         file.extend(ifd(10, 2, 1, true, 238, 4, 0));
         file.extend([0b1000_0000, 0b0100_0000, 0, 0]);
-        let dir = std::env::temp_dir().join(format!("glimt-test-fax-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let path = dir.join("fax.tif");
         std::fs::write(&path, &file).unwrap();
         assert_eq!(super::pages(&path), 2);
@@ -3079,7 +3063,6 @@ mod tests {
         let row = |y| (0..10).map(|x| page.get_pixel(x, y)[0]).collect::<Vec<_>>();
         assert_eq!(row(0), [0, 255, 255, 255, 255, 255, 255, 255, 255, 0]);
         assert_eq!(row(1), [255; 10]);
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// A HEIC or AVIF photo's ICC profile is read from its `colr` box, for the view, the
@@ -3088,8 +3071,7 @@ mod tests {
     #[test]
     fn a_heif_photo_keeps_its_profile() {
         use crate::images::colour::ADOBE_RGB;
-        let dir = std::env::temp_dir().join(format!("glimt-test-heif-icc-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let colr = |kind: &[u8], body: &[u8]| {
             let size = (12 + body.len()) as u32;
             [&size.to_be_bytes()[..], b"colr", kind, body].concat()
@@ -3115,14 +3097,12 @@ mod tests {
         assert_eq!(super::heif_icc(&path), None);
         std::fs::write(&path, &file[..file.len() - 10]).unwrap();
         assert_eq!(super::heif_icc(&path), None);
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// A damaged HEIC's profile is found or not, never a panic.
     #[test]
     fn survives_broken_heif_profiles() {
-        let dir = std::env::temp_dir().join(format!("glimt-test-heif-bad-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let path = dir.join("a.heic");
         let seed = b"\0\0\0\x18ftypheic\0\0\0\0mif1heic\0\0\0\x34colrprof\0\0\0\x28\0\0\0\0\
             \0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0acsp";
@@ -3130,7 +3110,6 @@ mod tests {
             std::fs::write(&path, &bytes).unwrap();
             let _ = super::heif_icc(&path);
         }
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// A later page of a TIFF keeps its own ICC profile when it is shown, copied and exported,
@@ -3140,8 +3119,7 @@ mod tests {
         use crate::images::colour::ADOBE_RGB;
         use image::ImageDecoder;
         use tiff::encoder::colortype::{Gray8, RGB8};
-        let dir = std::env::temp_dir().join(format!("glimt-test-page-icc-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let path = dir.join("pages.tif");
         let mut tiff =
             tiff::encoder::TiffEncoder::new(std::fs::File::create(&path).unwrap()).unwrap();
@@ -3183,14 +3161,12 @@ mod tests {
         let copy = image::ImageReader::new(std::io::Cursor::new(png.bytes)).with_guessed_format();
         let mut copy = copy.unwrap().into_decoder().unwrap();
         assert!(copy.icc_profile().unwrap().is_some());
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// Every frame of a GIF and every page of a TIFF, one at a time, or only the one asked for.
     #[test]
     fn gives_each_frame() {
-        let dir = std::env::temp_dir().join(format!("glimt-test-frames-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let gif = std::fs::File::create(dir.join("a.gif")).unwrap();
         let frame = |v| {
             let delay = image::Delay::from_numer_denom_ms(100, 1);
@@ -3265,7 +3241,6 @@ mod tests {
             .unwrap();
             assert_eq!(got, size, "rotate {rotate}");
         }
-        std::fs::remove_dir_all(dir).unwrap();
     }
     /// A PNG whose orientation is only in its EXIF text chunk is shown turned by it, as the
     /// info panel reads it, and a turn saved starts from what the view showed. Before, the view
@@ -3274,8 +3249,7 @@ mod tests {
     #[test]
     fn a_png_is_turned_by_the_orientation_in_its_text() {
         use crate::support::test_support::{CANON_EXIF, png_with_raw_profile};
-        let dir = std::env::temp_dir().join(format!("glimt-test-pngturn-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let file = dir.join("a.png");
         // 8×4 pixels with orientation 6.
         png_with_raw_profile(&file, "zTXt", "Raw profile type exif", CANON_EXIF);
@@ -3285,7 +3259,6 @@ mod tests {
         assert_eq!((img.width(), img.height()), (4, 8));
         crate::images::save::save_rotated(&file, true, 1, false, 90).unwrap();
         assert_eq!(image::image_dimensions(&file).unwrap(), (8, 4));
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// A PNG whose EXIF, with ColorSpace Adobe RGB, is only in a text chunk is shown as Adobe
@@ -3295,8 +3268,7 @@ mod tests {
     fn a_png_is_adobe_rgb_by_the_exif_in_its_text() {
         use crate::support::test_support::png_with_raw_profile;
         let _held = crate::support::test_support::change_shared_settings();
-        let dir = std::env::temp_dir().join(format!("glimt-test-pngadobe-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let file = dir.join("a.png");
         // IFD0 points to an EXIF IFD that holds ColorSpace 2.
         let exif = b"MM\0*\0\0\0\x08\0\x01\x87\x69\0\x04\0\0\0\x01\0\0\0\x1a\0\0\0\0\
@@ -3308,7 +3280,6 @@ mod tests {
         }
         let named = crate::images::colour::colour_source(&file);
         assert!(named.contains("Adobe RGB"), "{named}");
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// A WebP whose EXIF chunk starts with "Exif\0\0", as some programs write it, is shown
@@ -3317,8 +3288,7 @@ mod tests {
     #[test]
     fn a_webp_is_turned_by_a_prefixed_exif_chunk() {
         use image::ImageEncoder;
-        let dir = std::env::temp_dir().join(format!("glimt-test-webpturn-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let file = dir.join("a.webp");
         let out = std::fs::File::create(&file).unwrap();
         let mut enc = image::codecs::webp::WebPEncoder::new_lossless(out);
@@ -3331,15 +3301,14 @@ mod tests {
         image::RgbImage::new(8, 4).write_with_encoder(enc).unwrap();
         let size = |rotate| super::decode(&file, [100, 100], rotate, 0).unwrap().1;
         assert_eq!((size(true), size(false)), ([4, 8], [8, 4]));
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// A small GIF of many tiny frames keeps 1,000 of them, not one texture each, and Export
     /// Frames gives the same 1,000.
     #[test]
     fn keeps_a_thousand_frames() {
-        let file =
-            std::env::temp_dir().join(format!("glimt-test-frames-{}.gif", std::process::id()));
+        let dir = crate::support::test_support::temp_dir();
+        let file = dir.join("file.gif");
         let mut enc = image::codecs::gif::GifEncoder::new(std::fs::File::create(&file).unwrap());
         let frames = (0..1200).map(|_| image::Frame::new(image::RgbaImage::new(1, 1)));
         enc.encode_frames(frames).unwrap();
@@ -3349,7 +3318,6 @@ mod tests {
         // Export Frames gives as many, not every frame of the file.
         let given = super::each_frame(&file, None, true, |_, _| Ok(())).unwrap();
         assert_eq!(given, super::MAX_FRAMES);
-        std::fs::remove_file(file).unwrap();
     }
 
     /// A small GIF with a large canvas and many tiny frames is read no further than so many
@@ -3357,8 +3325,8 @@ mod tests {
     /// of a few KB with an 8000 by 8000 canvas made 1,000 canvases of 256 MB in Check Images.
     #[test]
     fn a_large_canvas_of_many_tiny_frames_is_cut_short() {
-        let file =
-            std::env::temp_dir().join(format!("glimt-test-canvas-{}.gif", std::process::id()));
+        let dir = crate::support::test_support::temp_dir();
+        let file = dir.join("file.gif");
         // A canvas of 2000 by 2000, two colours, and 1,000 frames of one pixel.
         let mut gif = b"GIF89a".to_vec();
         gif.extend(2000u16.to_le_bytes());
@@ -3464,7 +3432,8 @@ mod tests {
             eprintln!("skipped: no djpeg");
             return;
         }
-        let file = std::env::temp_dir().join(format!("glimt-test-part-{}.jpg", std::process::id()));
+        let dir = crate::support::test_support::temp_dir();
+        let file = dir.join("file.jpg");
         // Red on the left half, blue on the right.
         image::RgbImage::from_fn(512, 256, |x, _| match x < 256 {
             true => image::Rgb([255, 0, 0]),
@@ -3492,7 +3461,6 @@ mod tests {
             assert!(colour(252.0).r() > 200 && colour(252.0).b() < 60);
             assert!(colour(260.0).b() > 200 && colour(260.0).r() < 60);
         }
-        std::fs::remove_file(&file).unwrap();
     }
 
     /// Risk: a djpeg part the view no longer wants runs on to its end, beside the next one
@@ -3503,8 +3471,8 @@ mod tests {
             eprintln!("skipped: no djpeg");
             return;
         }
-        let file =
-            std::env::temp_dir().join(format!("glimt-test-unwanted-{}.jpg", std::process::id()));
+        let dir = crate::support::test_support::temp_dir();
+        let file = dir.join("file.jpg");
         image::RgbImage::from_pixel(512, 256, image::Rgb([90, 120, 150]))
             .save(&file)
             .unwrap();
@@ -3559,8 +3527,8 @@ mod tests {
             jpeg.extend(vec![0; 256 * 256 * 2 / 8]);
         }
         jpeg.extend([0xff, 0xd9]);
-        let file =
-            std::env::temp_dir().join(format!("glimt-test-scans-{}.jpg", std::process::id()));
+        let dir = crate::support::test_support::temp_dir();
+        let file = dir.join("file.jpg");
         std::fs::write(&file, &jpeg).unwrap();
         let part = super::ImagePart {
             rect: [100, 100, 64, 64],
@@ -3579,8 +3547,7 @@ mod tests {
     /// its full upright size. One that needs more than half its pixels is left to image.
     #[test]
     fn decodes_jpeg_scaled_and_upright() {
-        let dir = std::env::temp_dir().join(format!("glimt-scaled-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let file = dir.join("wide.jpg");
         // Red on the left half, blue on the right.
         let img = image::RgbImage::from_fn(400, 200, |x, _| match x < 200 {
@@ -3609,7 +3576,6 @@ mod tests {
         let (img, icc, orig) = super::scaled_jpeg(&dir.join("a.raf"), [60, 100], true).unwrap();
         assert_eq!((orig, img.width(), img.height()), ([200, 400], 50, 100));
         assert!(icc.is_none());
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// Grey TIFFs of floats, as science writes them, are shown stretched from the lowest value
@@ -3620,8 +3586,7 @@ mod tests {
         // meanwhile.
         let _held = crate::support::test_support::change_shared_settings();
         use tiff::encoder::{TiffEncoder, colortype};
-        let dir = std::env::temp_dir().join(format!("glimt-test-float-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let mut gray: Vec<f32> = (0..60 * 30).map(|i| i as f32 * 3.7 - 500.0).collect();
         gray[1] = f32::NAN;
         let file = std::fs::File::create(dir.join("gray.tif")).unwrap();
@@ -3638,7 +3603,6 @@ mod tests {
             .write_image::<colortype::RGB32Float>(60, 30, &rgb)
             .unwrap();
         assert!(super::decode(&dir.join("rgb.tif"), [100, 100], true, 0).is_ok());
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// A Radiance HDR far brighter than a screen is shown with its shadows dark and its
@@ -3648,8 +3612,7 @@ mod tests {
         // The test reads pixel values, so no other test may change the colour settings
         // meanwhile.
         let _held = crate::support::test_support::change_shared_settings();
-        let dir = std::env::temp_dir().join(format!("glimt-test-hdr-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let img = image::Rgb32FImage::from_fn(100, 10, |x, _| {
             let v = 0.01 * 1.1f32.powi(x as i32); // 0.01 up to about 125
             image::Rgb([v, v, v])
@@ -3666,15 +3629,13 @@ mod tests {
             "{dark} {mid} {bright}"
         );
         assert!(px[90].r() < bright);
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// Check Images passes a whole photo. One cut off in copying, a picture that is no picture
     /// and an empty file are named broken.
     #[test]
     fn checks_images() {
-        let dir = std::env::temp_dir().join(format!("glimt-test-check-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let mut jpeg = Vec::new();
         let img = image::RgbImage::from_fn(300, 200, |x, y| image::Rgb([x as u8, y as u8, 7]));
         (img.write_to(
@@ -3694,7 +3655,6 @@ mod tests {
         for broken in ["cut.jpg", "text.png", "empty.webp"] {
             assert!(super::check_decodes(&dir.join(broken)).is_err(), "{broken}");
         }
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// A failure says what it says about the file by the types of its errors, never by their
@@ -3755,8 +3715,8 @@ mod tests {
     /// Risk: a cause worded anew, as a translation words it, changes what is done with a file.
     #[test]
     fn a_cause_in_another_language_keeps_its_reason() {
-        let name = format!("glimt-test-cause-in-norwegian-{}.ppm", std::process::id());
-        let file = std::env::temp_dir().join(name);
+        let dir = crate::support::test_support::temp_dir();
+        let file = dir.join("file.ppm");
         std::fs::write(&file, b"P6\n40000 40000\n255\n").unwrap();
         crate::support::lang::set_language_of_this_test("nb");
         let error = super::check_decodes(&file).unwrap_err();
@@ -3840,8 +3800,8 @@ mod tests {
     /// long strip is listed as broken.
     #[test]
     fn a_bmp_over_its_readers_own_limit_is_too_large() {
-        let name = format!("glimt-test-wide-bmp-{}.bmp", std::process::id());
-        let file = std::env::temp_dir().join(name);
+        let dir = crate::support::test_support::temp_dir();
+        let file = dir.join("file.bmp");
         let mut header = b"BM".to_vec();
         for word in [0, 0, 54, 40, 70_000, 100] {
             header.extend_from_slice(&u32::to_le_bytes(word));
@@ -3885,8 +3845,7 @@ mod tests {
     /// Images listed it as broken.
     #[test]
     fn a_file_that_could_not_be_looked_at_is_not_the_files_fault() {
-        let dir = std::env::temp_dir().join(format!("glimt-test-look-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let file = dir.join("away.png");
         image::RgbImage::new(4, 4).save(&file).unwrap();
         let share = crate::support::test_support::SimulatedShare::over(&dir);
@@ -3895,7 +3854,6 @@ mod tests {
         drop(share);
         assert_eq!(why.why, super::DecodeFailure::NotOfTheFile);
         assert_eq!(super::check_decodes(&file), Ok(()));
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// BMP, ICO, QOI and PNM are listed and shown as the other everyday formats, and so are TIFFs
@@ -3904,8 +3862,7 @@ mod tests {
     #[test]
     fn lists_and_decodes_more_formats() {
         use tiff::encoder::{TiffEncoder, colortype};
-        let dir = std::env::temp_dir().join(format!("glimt-test-bmp-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         for name in ["c.bmp", "d.ico", "e.qoi"] {
             image::RgbaImage::new(60, 30).save(dir.join(name)).unwrap();
         }
@@ -3938,7 +3895,6 @@ mod tests {
             let (frames, orig, _) = super::decode(&dir.join(name), [100, 100], true, 0).unwrap();
             assert_eq!((frames[0].0.resolution(), orig), ([60, 30], [60, 30]));
         }
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// Every extension of `EXTS` is read by a decoder built in: a small image of each, in that
@@ -3948,8 +3904,7 @@ mod tests {
     #[test]
     fn every_listed_extension_is_decoded() {
         use crate::model::listing::{EXTS, TIFF_LIKE};
-        let dir = std::env::temp_dir().join(format!("glimt-test-exts-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let pam_head = b"P7\nWIDTH 6\nHEIGHT 4\nDEPTH 3\nMAXVAL 255\nTUPLTYPE RGB\nENDHDR\n";
         let by_hand: [(&str, Vec<u8>); 3] = [
             ("pbm", [&b"P1\n6 4\n"[..], &b"0 1 "[..].repeat(12)].concat()),
@@ -3977,14 +3932,11 @@ mod tests {
             let (frames, size, _) = decoded.unwrap_or_else(|e| panic!("{ext}: {e}"));
             assert_eq!((frames[0].0.resolution(), size), ([6, 4], [6, 4]), "{ext}");
         }
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
     fn lists_folder_and_decodes_to_screen_size() {
-        let dir = std::env::temp_dir().join(format!("glimt-test-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         image::RgbImage::new(400, 200)
             .save(dir.join("a.png"))
             .unwrap();
@@ -4061,7 +4013,6 @@ mod tests {
                 ["a.png", "b.gif", "sub/c.png"].map(Into::into).to_vec()
             )
         );
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// A header that claims 40000×40000 is refused by every way a file is decoded, before
@@ -4082,8 +4033,8 @@ mod tests {
         let input = counted(jpeg.clone());
         assert!(super::scaled(&input, [16384, 16384], false, None).is_none());
         drop(input);
-        let file =
-            std::env::temp_dir().join(format!("glimt-test-claims-{}.jpg", std::process::id()));
+        let dir = crate::support::test_support::temp_dir();
+        let file = dir.join("file.jpg");
         std::fs::write(&file, &jpeg).unwrap();
         // Each error must be the size refused. A header with no pixels after it fails in the
         // decoder too, for the missing data, so an error alone would pass without
@@ -4142,7 +4093,8 @@ mod tests {
     /// 8 GB takes no memory.
     #[test]
     fn refuses_huge_files() {
-        let file = std::env::temp_dir().join(format!("glimt-test-huge-{}.jpg", std::process::id()));
+        let dir = crate::support::test_support::temp_dir();
+        let file = dir.join("file.jpg");
         let f = std::fs::File::create(&file).unwrap();
         f.set_len(8 << 30).unwrap();
         assert!(super::read_limited(&file).is_err());
@@ -4169,7 +4121,6 @@ mod tests {
         f.set_len(10).unwrap();
         let _job = super::start_decode_job();
         assert_eq!(super::read_limited(&file).unwrap().len(), 10);
-        std::fs::remove_file(file).unwrap();
     }
 
     /// A JPEG's size comes from its frame header, width first. A camera RAW's size is its
@@ -4178,8 +4129,7 @@ mod tests {
     /// head of the file, so one of 8 GB, too large to read whole, still has a size.
     #[test]
     fn reads_dimensions_from_headers() {
-        let dir = std::env::temp_dir().join(format!("glimt-test-dims-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let jpeg = dir.join("e.jpg");
         image::RgbImage::new(40, 20).save(&jpeg).unwrap();
         assert_eq!(super::dimensions(&jpeg), Some((40, 20)));
@@ -4199,15 +4149,13 @@ mod tests {
         let file = std::fs::File::options().write(true).open(&raw).unwrap();
         file.set_len(8 << 30).unwrap();
         assert_eq!(super::dimensions(&raw), Some((64, 48)));
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     /// The profile inside a file is found for the info panel, and a file without one has none.
     #[test]
     fn finds_the_profile_inside() {
         use image::ImageEncoder;
-        let dir = std::env::temp_dir().join(format!("glimt-test-icc-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let (with, without) = (dir.join("with.png"), dir.join("without.png"));
         let mut out = Vec::new();
         let mut enc = image::codecs::png::PngEncoder::new(&mut out);
@@ -4221,7 +4169,6 @@ mod tests {
             Some(&super::ADOBE_RGB[..])
         );
         assert_eq!(super::icc_profile(&without), None);
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

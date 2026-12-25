@@ -765,11 +765,9 @@ mod tests {
     use std::collections::HashSet;
     use std::ffi::OsString;
 
-    /// Makes a folder of its own named after `name` with the images `names`, and returns it.
-    fn folder_of(name: &str, names: &[&str]) -> std::path::PathBuf {
-        let pid = std::process::id();
-        let d = std::env::temp_dir().join(format!("glimt-test-slideshow-{name}-{pid}"));
-        let _ = std::fs::remove_dir_all(&d);
+    /// Makes a folder of its own with the images `names`, and returns it.
+    fn folder_of(names: &[&str]) -> crate::support::test_support::TempDir {
+        let d = crate::support::test_support::temp_dir();
         for name in names {
             std::fs::create_dir_all(d.join(name).parent().unwrap()).unwrap();
             image::RgbImage::new(2, 2).save(d.join(name)).unwrap();
@@ -801,7 +799,7 @@ mod tests {
     /// start read the whole tree again, which on a share takes minutes.
     #[test]
     fn a_slideshow_of_a_tree_listed_whole_does_not_read_it_again() {
-        let d = folder_of("listed-whole", &["a.png", "s1/b.png", "s2/c.png"]);
+        let d = folder_of(&["a.png", "s1/b.png", "s2/c.png"]);
         let (mut app, ctx) = app_on(&d);
         // View → Subfolders on too, so that the stop below keeps the tree.
         app.config.slideshow_subfolders = true;
@@ -822,7 +820,6 @@ mod tests {
         app.config.show_hidden = !app.config.show_hidden;
         app.start_slideshow(&ctx);
         assert!(app.folder.is_listing(), "a list of other files was played");
-        std::fs::remove_dir_all(d).unwrap();
     }
 
     /// A random slideshow with subfolders, without Repeat, started on the last image of the
@@ -835,10 +832,7 @@ mod tests {
         let names: Vec<String> = (0..5)
             .flat_map(|i| [format!("{i}.png"), format!("sub/{i}.png")])
             .collect();
-        let d = folder_of(
-            "slides-sorted",
-            &names.iter().map(String::as_str).collect::<Vec<_>>(),
-        );
+        let d = folder_of(&names.iter().map(String::as_str).collect::<Vec<_>>());
         let (mut app, ctx) = app_on(&d);
         app.show_file(&ctx, 4);
         app.config.slideshow_subfolders = true;
@@ -874,7 +868,6 @@ mod tests {
         );
         assert_eq!(shown(&app), seen[9], "the last image shown stays shown");
         assert_eq!(app.list.files(), sorted, "the list in its sort order");
-        std::fs::remove_dir_all(&d).unwrap();
     }
 
     /// A stop keeps the image shown as the image shown, also in random order, and the file list
@@ -885,7 +878,7 @@ mod tests {
     /// image of the stop was in a subfolder.
     #[test]
     fn a_stop_keeps_the_image_shown() {
-        let d = folder_of("slides-stop", &["a.png", "b.png", "sub/c.png"]);
+        let d = folder_of(&["a.png", "b.png", "sub/c.png"]);
         for in_sub in [false, true] {
             let (mut app, ctx) = app_on(&d);
             app.config.slideshow_subfolders = true;
@@ -920,17 +913,13 @@ mod tests {
                 "the image shown, in a subfolder: {in_sub}"
             );
         }
-        std::fs::remove_dir_all(&d).unwrap();
     }
 
     /// A random slideshow with subfolders steps through the images already listed while the
     /// whole tree is read again, instead of waiting for it (#256).
     #[test]
     fn a_random_slideshow_steps_while_its_list_is_read() {
-        let d = folder_of(
-            "slides-step",
-            &["0.png", "1.png", "2.png", "3.png", "4.png"],
-        );
+        let d = folder_of(&["0.png", "1.png", "2.png", "3.png", "4.png"]);
         let (mut app, ctx) = app_on(&d);
         app.config.slideshow_subfolders = true;
         app.config.slideshow_random = true;
@@ -953,7 +942,6 @@ mod tests {
             app.slideshow.shown_at.is_some(),
             "ended before its list came"
         );
-        std::fs::remove_dir_all(&d).unwrap();
     }
 
     /// A slideshow of a tree in name order, without Repeat, plays the images listed so far
@@ -968,7 +956,7 @@ mod tests {
     /// with the last image standing still (#256).
     #[test]
     fn a_slideshow_of_a_tree_in_name_order_plays_it_as_it_is_read() {
-        let d = folder_of("slides-name", &["b.png", "a/1.png", "c/3.png"]);
+        let d = folder_of(&["b.png", "a/1.png", "c/3.png"]);
         let (mut app, ctx) = app_on(&d);
         // View → Subfolders on, but the folder was listed before without them.
         app.folder.include_subfolders(true);
@@ -1008,7 +996,6 @@ mod tests {
             .folder
             .is_listing()));
         assert_eq!(app.list.files(), sorted, "the sort order");
-        std::fs::remove_dir_all(&d).unwrap();
     }
 
     /// R changes only how the next image is picked, at once and in either direction, while the
@@ -1019,10 +1006,7 @@ mod tests {
     #[test]
     fn r_changes_only_how_the_next_image_is_picked() {
         let names: Vec<String> = (0..40).map(|i| format!("{i:02}.png")).collect();
-        let d = folder_of(
-            "slides-r",
-            &names.iter().map(String::as_str).collect::<Vec<_>>(),
-        );
+        let d = folder_of(&names.iter().map(String::as_str).collect::<Vec<_>>());
         let (mut app, ctx) = app_on(&d);
         let sorted = app.list.files().to_vec();
         app.config.slideshow_subfolders = false;
@@ -1054,7 +1038,6 @@ mod tests {
         let once: HashSet<&OsString> = seen.iter().collect();
         assert_eq!((seen.len(), once.len()), (40, 40), "each image once");
         assert_eq!(app.list.files(), sorted);
-        std::fs::remove_dir_all(&d).unwrap();
     }
 
     /// Left goes back through the images the slideshow showed, and Right forward through them
@@ -1065,10 +1048,7 @@ mod tests {
     fn left_and_right_go_through_the_images_shown() {
         use crate::ui::actions::Action;
         let names: Vec<String> = (0..12).map(|i| format!("{i:02}.png")).collect();
-        let d = folder_of(
-            "slides-history",
-            &names.iter().map(String::as_str).collect::<Vec<_>>(),
-        );
+        let d = folder_of(&names.iter().map(String::as_str).collect::<Vec<_>>());
         let (mut app, ctx) = app_on(&d);
         app.config.slideshow_random = true;
         app.config.slideshow_repeat = true;
@@ -1111,7 +1091,6 @@ mod tests {
             1,
             "on from the start, past the first shown at Home"
         );
-        std::fs::remove_dir_all(&d).unwrap();
     }
 
     /// After Left, the image that the next slide and Right show, the one shown before Left, is
@@ -1123,10 +1102,7 @@ mod tests {
     fn after_left_the_next_slide_is_read_ahead_and_awaited() {
         use crate::ui::actions::Action;
         let names: Vec<String> = (0..12).map(|i| format!("{i:02}.png")).collect();
-        let d = folder_of(
-            "after-left",
-            &names.iter().map(String::as_str).collect::<Vec<_>>(),
-        );
+        let d = folder_of(&names.iter().map(String::as_str).collect::<Vec<_>>());
         let (mut app, ctx) = app_on(&d);
         app.config.slideshow_random = true;
         app.config.slideshow_delay = 3600;
@@ -1160,7 +1136,6 @@ mod tests {
         );
         tick(&mut app, &ctx);
         assert_eq!(app.list.shown(), newest, "the next slide after Left");
-        std::fs::remove_dir_all(&d).unwrap();
     }
 
     /// However many times Left goes back, the images kept decoded stay within the slideshow's
@@ -1171,10 +1146,7 @@ mod tests {
     fn left_many_times_keeps_the_images_decoded_within_the_bound() {
         use crate::ui::actions::Action;
         let names: Vec<String> = (0..60).map(|i| format!("{i:02}.png")).collect();
-        let d = folder_of(
-            "left-bound",
-            &names.iter().map(String::as_str).collect::<Vec<_>>(),
-        );
+        let d = folder_of(&names.iter().map(String::as_str).collect::<Vec<_>>());
         let (mut app, ctx) = app_on(&d);
         app.config.slideshow_delay = 3600;
         app.start_slideshow(&ctx);
@@ -1199,7 +1171,6 @@ mod tests {
                 kept.len()
             );
         }
-        std::fs::remove_dir_all(&d).unwrap();
     }
 
     /// A slideshow goes on, tick after tick, whatever the layout, order and search: the image
@@ -1209,10 +1180,7 @@ mod tests {
     #[test]
     fn slideshow_advances_on_every_tick() {
         let names: Vec<String> = (0..7).map(|i| format!("{i}.png")).collect();
-        let d = folder_of(
-            "slides-ticks",
-            &names.iter().map(String::as_str).collect::<Vec<_>>(),
-        );
+        let d = folder_of(&names.iter().map(String::as_str).collect::<Vec<_>>());
         for layout in ["1x1", "2x2"] {
             for search in ["", "[135]"] {
                 for (repeat, random) in [(true, false), (true, true), (false, false), (false, true)]
@@ -1269,7 +1237,6 @@ mod tests {
                 }
             }
         }
-        std::fs::remove_dir_all(&d).unwrap();
     }
 
     /// A slideshow in name order goes on from an image shown by hand, a click in the file list,
@@ -1282,10 +1249,7 @@ mod tests {
     #[test]
     fn the_plan_follows_an_image_shown_by_hand_and_the_search() {
         let names: Vec<String> = (0..10).map(|i| format!("{i}.png")).collect();
-        let d = folder_of(
-            "slides-plan",
-            &names.iter().map(String::as_str).collect::<Vec<_>>(),
-        );
+        let d = folder_of(&names.iter().map(String::as_str).collect::<Vec<_>>());
         let (mut app, ctx) = app_on(&d);
         app.config.slideshow_random = false;
         app.config.slideshow_repeat = false;
@@ -1321,7 +1285,6 @@ mod tests {
             seen.insert(shown(&app));
         }
         assert_eq!(seen.len(), 10, "every image of the wider search: {seen:?}");
-        std::fs::remove_dir_all(&d).unwrap();
     }
 
     /// A pick costs the same at any size of folder: a slide of a slideshow over 500,000 names

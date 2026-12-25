@@ -1304,8 +1304,8 @@ mod tests {
     /// child) is left running, once the program itself is waited for.
     #[test]
     fn a_helper_that_outlives_term_is_killed() {
-        let pid_file =
-            std::env::temp_dir().join(format!("glimt-test-term-helper-{}", std::process::id()));
+        let dir = crate::support::test_support::temp_dir();
+        let pid_file = dir.join("pid_file");
         let script = format!(
             "(trap '' TERM; exec sleep 30) & echo $! > '{}'; while :; do echo y; done",
             pid_file.display()
@@ -1402,8 +1402,8 @@ mod tests {
     /// answer comes without waiting for the helper.
     #[test]
     fn output_of_signals_nothing_after_the_wait() {
-        let pid_file =
-            std::env::temp_dir().join(format!("glimt-test-helper-{}", std::process::id()));
+        let dir = crate::support::test_support::temp_dir();
+        let pid_file = dir.join("pid_file");
         let script = format!("sleep 5 >/dev/null & echo $! > '{}'", pid_file.display());
         let mut child = super::stoppable_command("sh")
             .args(["-c", &script])
@@ -1472,7 +1472,7 @@ mod tests {
     /// Desktop files found in the first data folder that has them, with their names.
     #[test]
     fn names_applications() {
-        let dir = std::env::temp_dir().join(format!("glimt-test-apps-{}", std::process::id()));
+        let dir = crate::support::test_support::temp_dir();
         std::fs::create_dir_all(dir.join("a/applications")).unwrap();
         std::fs::create_dir_all(dir.join("b/applications")).unwrap();
         std::fs::write(
@@ -1493,7 +1493,6 @@ mod tests {
                 ("Why".to_owned(), dir.join("b/applications/y.desktop"))
             ]
         );
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// In a Flatpak the host's programs get the host's data folders, not the sandbox's.

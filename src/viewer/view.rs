@@ -2911,8 +2911,7 @@ mod tests {
     /// (A crop once outlived its image.)
     #[test]
     fn another_image_starts_afresh() {
-        let dir = std::env::temp_dir().join(format!("glimt-test-viewing-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         for name in ["a.png", "b.png"] {
             image::RgbImage::new(4, 4).save(dir.join(name)).unwrap();
         }
@@ -2926,7 +2925,6 @@ mod tests {
         let v = &app.viewing;
         assert_eq!((v.turn, v.page, v.frame), ((0, false), 0, None));
         assert!(v.turned_file.as_os_str().is_empty() && v.crop.is_none());
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// While the shown image is decoded again at another size, as after the window grew, the
@@ -2935,9 +2933,7 @@ mod tests {
     #[test]
     fn a_decode_again_keeps_the_sharp_image_of_the_same_file() {
         use eframe::egui::{Color32, ColorImage};
-        let dir =
-            std::env::temp_dir().join(format!("glimt-test-redecode-sharp-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         for name in ["a.png", "b.png"] {
             image::RgbImage::new(4, 4).save(dir.join(name)).unwrap();
         }
@@ -2962,7 +2958,6 @@ mod tests {
         app.decoding.last_drawn = Some((sharp, [4, 4], file));
         let placeholder = app.placeholder().unwrap();
         assert_eq!((placeholder.0.id(), placeholder.2), (thumbnail.id(), true));
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// An image read ahead, whose decode was asked for before the window waited for it, holds
@@ -2972,8 +2967,7 @@ mod tests {
     /// slideshow or an arrow key was mostly begun as one read ahead and held nothing (#256).
     #[test]
     fn an_image_read_ahead_is_awaited_once_it_is_the_next_one() {
-        let dir = std::env::temp_dir().join(format!("glimt-test-awaited-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         for name in ["a.png", "b.png", "c.png", "d.png", "e.png", "f.png"] {
             image::RgbImage::new(2, 2).save(dir.join(name)).unwrap();
         }
@@ -3026,7 +3020,6 @@ mod tests {
         assert!(waited, "the walk waits for the next image");
         assert!(walked);
         assert!(app.list.loaded_images().contains_key(&4), "decoded");
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// A decode job waiting while the list was read again, which moved its image to another
@@ -3053,8 +3046,7 @@ mod tests {
     #[cfg(feature = "svg")]
     #[test]
     fn an_svg_at_full_resolution_fills_the_largest_texture() {
-        let dir = std::env::temp_dir().join(format!("glimt-test-svg-full-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let icon = "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"100\" height=\"50\"/>";
         std::fs::write(dir.join("a.svg"), icon).unwrap();
         let (mut app, ctx) = app_on(&dir);
@@ -3067,7 +3059,6 @@ mod tests {
         let largest = app.decoding.max_side;
         let asked = app.list.decodes_pending().get(&(0, true)).map(|job| job.2);
         assert_eq!(asked, Some([largest; 2]));
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// A full-resolution decode that fails (here because the file is away for a moment) leaves
@@ -3075,9 +3066,7 @@ mod tests {
     /// window. Full resolution is not asked for again.
     #[test]
     fn a_failed_full_resolution_decode_leaves_the_size_shown() {
-        let name = format!("glimt-test-full-failed-{}", std::process::id());
-        let dir = std::env::temp_dir().join(name);
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         for name in ["a.png", "b.png"] {
             image::RgbImage::new(8, 8).save(dir.join(name)).unwrap();
         }
@@ -3101,7 +3090,6 @@ mod tests {
             &mut app, &ctx, loaded
         ));
         assert!(!app.list.decode_errors().contains_key(&0));
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// Alt+arrow goes to the pane in that direction, and does nothing where the layout has no
@@ -3109,8 +3097,7 @@ mod tests {
     #[test]
     fn a_pane_key_follows_the_grid() {
         use crate::ui::actions::Action;
-        let dir = std::env::temp_dir().join(format!("glimt-test-panes-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         for name in ["a.png", "b.png", "c.png"] {
             image::RgbImage::new(4, 4).save(dir.join(name)).unwrap();
         }
@@ -3128,7 +3115,6 @@ mod tests {
             app.go_to_pane(&ctx, live);
             assert_eq!(app.list.shown(), 1, "{layout}");
         }
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// In Compare with two files selected, Alt+Right shows the compared one, the other selected
@@ -3136,9 +3122,7 @@ mod tests {
     #[test]
     fn a_pane_key_in_compare_shows_the_compared_image() {
         use crate::ui::actions::Action;
-        let name = format!("glimt-test-compare-key-{}", std::process::id());
-        let dir = std::env::temp_dir().join(name);
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         for name in ["a.png", "b.png", "c.png", "d.png", "e.png"] {
             image::RgbImage::new(4, 4).save(dir.join(name)).unwrap();
         }
@@ -3152,7 +3136,6 @@ mod tests {
         assert_eq!(app.list.shown(), 0);
         app.go_to_pane(&ctx, Action::PaneRight);
         assert_eq!((app.list.shown(), app.compared_image()), (4, Some(0)));
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// The median, 90 % and the slowest frame from the counts by milliseconds.
@@ -3294,10 +3277,7 @@ mod tests {
         use std::sync::atomic::{AtomicBool, AtomicUsize};
         use std::sync::{Arc, Mutex};
         use std::time::{Duration, Instant};
-        let dir = std::env::temp_dir().join(format!(
-            "glimt-test-passed-read-ahead-{}",
-            std::process::id()
-        ));
+        let dir = crate::support::test_support::temp_dir();
         test_mount(&dir, Some("cifs"));
         let (kept, awaited) = (
             Arc::new(Mutex::new(Vec::new())),
@@ -3357,8 +3337,7 @@ mod tests {
         use std::sync::atomic::{AtomicBool, AtomicUsize};
         use std::sync::{Arc, Mutex};
         use std::time::{Duration, Instant};
-        let dir =
-            std::env::temp_dir().join(format!("glimt-test-decoder-left-{}", std::process::id()));
+        let dir = crate::support::test_support::temp_dir();
         test_mount(&dir, Some("cifs"));
         let kept = ["shown.jpg", "next.jpg", "after.jpg"].map(|name| dir.join(name));
         let (kept, awaited) = (

@@ -4146,7 +4146,7 @@ mod tests {
     /// was refused, and a comment typed in the panel, already counted as saved, was lost.
     #[test]
     fn sidecar_writes_wait_for_a_checked_list() {
-        let dir = contract_folder("sidecar-unchecked");
+        let dir = contract_folder();
         std::fs::write(dir.join("show.m3u"), "sub\na.png\n").unwrap();
         let (mut app, ctx) = app_on(&dir);
         crate::support::test_support::open_now(&mut app, &ctx, dir.join("show.m3u"));
@@ -4170,7 +4170,6 @@ mod tests {
         }));
         assert!(std::fs::symlink_metadata(edited(&dir.join("a.png"))).is_ok());
         assert!(std::fs::symlink_metadata(edited(&dir.join("sub"))).is_err());
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// An edit read from a collection's entry before its listing is written only on the file its
@@ -4180,7 +4179,7 @@ mod tests {
     #[test]
     fn a_waiting_edit_keeps_the_identity_its_read_found() {
         use crate::files::file_io::{IdentityRead, ListedFile, identity_of};
-        let dir = contract_folder("sidecar-settled-read");
+        let dir = contract_folder();
         let a = dir.join("a.png");
         let read_identity = identity_of(&a);
         // The photo read keeps its inode under another name, so the file put at its name
@@ -4213,7 +4212,6 @@ mod tests {
         }));
         assert!(std::fs::symlink_metadata(edited(&entry)).is_err());
         assert_eq!(app.window.failed_writes_told(), 1);
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// Opens the collection "show.m3u" of `sub` and `a.png` in `dir`, and asks for a sidecar
@@ -4246,7 +4244,7 @@ mod tests {
     /// list's names, after any edit made since, which it then wrote over.
     #[test]
     fn a_new_list_drops_the_edits_that_wait_for_the_old_one() {
-        let dir = contract_folder("sidecar-unchecked-left");
+        let dir = contract_folder();
         let (mut app, ctx) = edit_an_unchecked_collection(&dir);
         crate::support::test_support::open_now(&mut app, &ctx, dir.clone());
         assert!(run_background_until(&mut app, &ctx, |app| {
@@ -4254,7 +4252,6 @@ mod tests {
         }));
         assert!(std::fs::symlink_metadata(dir.join("a.png.edited")).is_err());
         assert_eq!(app.window.failed_writes_told(), 1);
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// An edit that waited for both a collection's listing and Rename Many keeps, at the
@@ -4264,7 +4261,7 @@ mod tests {
     /// was no entry of the list any more, so it counted as checked and got a sidecar (#193).
     #[test]
     fn the_end_of_a_rename_keeps_the_checks_of_an_unchecked_list() {
-        let dir = contract_folder("sidecar-unchecked-rename");
+        let dir = contract_folder();
         let (mut app, ctx) = edit_an_unchecked_collection(&dir);
         app.file_operations.renaming = Some(super::RenameJob {
             folder: dir.clone(),
@@ -4290,7 +4287,6 @@ mod tests {
         }));
         assert!(std::fs::symlink_metadata(dir.join("sub2.edited")).is_err());
         assert!(std::fs::symlink_metadata(dir.join("a.png.edited")).is_ok());
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// An edit asked for on a checked list while Rename Many runs is sent when the rename ends,
@@ -4299,7 +4295,7 @@ mod tests {
     /// collection's listing, and was dropped and told when that listing failed (#263).
     #[test]
     fn an_edit_that_waited_for_a_rename_does_not_wait_for_the_next_list() {
-        let dir = contract_folder("sidecar-rename-then-collection");
+        let dir = contract_folder();
         let (mut app, ctx) = app_on(&dir);
         assert!(run_background_until(&mut app, &ctx, |app| !app.working()));
         let i = (app.list.files().iter().position(|n| n == "a.png")).unwrap();
@@ -4337,7 +4333,6 @@ mod tests {
         }));
         assert!(std::fs::symlink_metadata(dir.join("a.png.edited")).is_ok());
         assert_eq!(app.window.failed_writes_told(), 0);
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// The start's search for jobs cut short counts as work from its start until the window has
@@ -4380,11 +4375,7 @@ mod tests {
     /// right such a plan found nothing left to ask about when the look-up answered late.
     #[test]
     fn renames_found_at_start_keep_those_asked_about_again() {
-        let dir = std::env::temp_dir().join(format!(
-            "glimt-test-cut-short-found-late-{}",
-            std::process::id()
-        ));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         // Not `app_on`, which takes the start's answer before the plan is asked about again.
         let config = crate::support::test_support::test_config();
         let (mut app, ctx) = crate::support::test_support::app_starting_on(&dir, config);
@@ -4396,7 +4387,6 @@ mod tests {
         let found = |a: &crate::App| a.file_operations.cut_short_rx.is_none();
         assert!(run_background_until(&mut app, &ctx, found));
         assert_eq!(app.file_operations.cut_short().len(), 1);
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// The file `path` as it was picked in the main list, with no file kept beside it.
@@ -4416,7 +4406,7 @@ mod tests {
     /// Risk: the last copy of an original is deleted for good.
     #[test]
     fn a_file_refused_twice_keeps_what_was_kept_beside_it() {
-        let dir = contract_folder("refused-twice");
+        let dir = contract_folder();
         let (mut app, _ctx) = app_on(&dir);
         let a = dir.join("a.png");
         let seen = crate::files::file_io::fingerprint(&a).unwrap();
@@ -4429,7 +4419,6 @@ mod tests {
         jobs.keep_untrashable("cifs".into(), vec![from_a_search], None);
         let (_, held, _) = jobs.untrashable.as_ref().unwrap();
         assert!(matches!(&held[..], [one] if one.kept_beside.is_some()));
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// A file the trash refused that the list no longer shows is told of without a cause the
@@ -4438,7 +4427,7 @@ mod tests {
     /// so it reads right for one file and for many.
     #[test]
     fn a_refused_file_the_list_no_longer_shows_names_no_false_cause() {
-        let dir = contract_folder("refused-not-listed");
+        let dir = contract_folder();
         let (mut app, _ctx) = app_on(&dir);
         let hidden = dir.join("sub/x.png");
         std::fs::write(&hidden, b"refused").unwrap();
@@ -4449,7 +4438,6 @@ mod tests {
             told.contains("that the list no longer shows. Nothing was deleted."),
             "{told}"
         );
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// `rename_files_planned_in` of files picked as they are now, with the plan in the folder of
@@ -4527,8 +4515,7 @@ mod tests {
     /// every sidecar write in every window waited for good (#153).
     #[test]
     fn rename_many_holds_the_locks_of_one_photo_at_a_time() {
-        let dir =
-            std::env::temp_dir().join(format!("glimt-test-rename-locks-{}", std::process::id()));
+        let dir = crate::support::test_support::temp_dir();
         let (held, renaming) = rename_while_b_is_locked(&dir, true);
         let p = |n: &str| dir.join(n);
         assert_eq!(std::fs::read_to_string(p("c.jpg.xmp")).unwrap(), "a's");
@@ -4539,7 +4526,6 @@ mod tests {
         renaming.join().unwrap().unwrap();
         assert_eq!(std::fs::read_to_string(p("d.jpg")).unwrap(), "b.jpg");
         assert!(!p("b.jpg").exists());
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// A sidecar written for a photo of Rename Many after the renames were planned, while the
@@ -4549,10 +4535,7 @@ mod tests {
     /// #153, kept such a write out.
     #[test]
     fn a_sidecar_written_during_rename_many_stops_it() {
-        let dir = std::env::temp_dir().join(format!(
-            "glimt-test-rename-new-sidecar-{}",
-            std::process::id()
-        ));
+        let dir = crate::support::test_support::temp_dir();
         let (held, renaming) = rename_while_b_is_locked(&dir, false);
         let p = |n: &str| dir.join(n);
         // Another window's keyword, written under the lock the test holds.
@@ -4564,7 +4547,6 @@ mod tests {
             assert_eq!(std::fs::read_to_string(p(n)).unwrap(), text);
         }
         assert!(!p("c.jpg").exists() && !p("d.jpg").exists());
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// A sidecar that another window wrote at a photo's new name, after Rename Many let go of
@@ -4573,10 +4555,7 @@ mod tests {
     /// name.
     #[test]
     fn a_sidecar_written_at_a_new_name_goes_back_with_its_photo() {
-        let dir = std::env::temp_dir().join(format!(
-            "glimt-test-rename-undo-sidecar-{}",
-            std::process::id()
-        ));
+        let dir = crate::support::test_support::temp_dir();
         let (held, renaming) = rename_while_b_is_locked(&dir, false);
         let p = |n: &str| dir.join(n);
         // Another window's keyword for c.jpg, whose lock is free, and one for b.jpg, which
@@ -4594,7 +4573,6 @@ mod tests {
             assert_eq!(std::fs::read_to_string(p(n)).unwrap(), text);
         }
         assert!(!p("c.jpg").exists() && !p("c.jpg.xmp").exists());
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// The undo of Rename Many finds the sidecar written at each RAW photo's new name through
@@ -4603,12 +4581,7 @@ mod tests {
     #[test]
     fn the_undo_of_rename_many_lists_no_folder_for_each_photo() {
         use crate::metadata::xmp::FOLDERS_LISTED;
-        let dir = std::env::temp_dir().join(format!(
-            "glimt-test-rename-undo-listing-{}",
-            std::process::id()
-        ));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let p = |n: &str| dir.join(n);
         let (from, to) = (vec![p("a.cr2"), p("b.cr2")], vec![p("c.cr2"), p("d.cr2")]);
         for f in &from {
@@ -4639,7 +4612,6 @@ mod tests {
             assert_eq!(std::fs::read_to_string(p(n)).unwrap(), "another window's");
         }
         assert!(p("a.cr2").exists() && !p("c.cr2").exists() && !p("c.cr2.xmp").exists());
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// A copy looks up its folder's real path in the background and starts its job when the
@@ -4647,7 +4619,7 @@ mod tests {
     /// stopped answering held for ever.
     #[test]
     fn a_copy_looks_up_its_folder_in_the_background() {
-        let dir = contract_folder("copy-looks-up");
+        let dir = contract_folder();
         std::os::unix::fs::symlink(dir.join("sub"), dir.join("link")).unwrap();
         let (mut app, ctx) = app_on(&dir);
         app.transfer(
@@ -4661,14 +4633,13 @@ mod tests {
         let copied = dir.join("sub/a.png");
         let over = |app: &crate::App| copied.exists() && !app.working();
         assert!(run_background_until(&mut app, &ctx, over));
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// Nothing is deleted while a list is read, as its entries are not yet checked to be files
     /// then. A folder named in the list was moved to the trash as one of its entries.
     #[test]
     fn nothing_is_deleted_while_a_list_is_read() {
-        let d = std::env::temp_dir().join(format!("glimt-test-list-read-{}", std::process::id()));
+        let d = crate::support::test_support::temp_dir();
         std::fs::create_dir_all(d.join("sub")).unwrap();
         image::RgbImage::new(2, 2).save(d.join("a.png")).unwrap();
         std::fs::write(d.join("show.m3u"), "sub\na.png\n").unwrap();
@@ -4687,7 +4658,6 @@ mod tests {
             .folder
             .is_listing()));
         assert_eq!(app.list.files().len(), 1);
-        std::fs::remove_dir_all(d).unwrap();
     }
 
     /// A list's entries count as unchecked only until a listing of them comes whole. A folder
@@ -4696,7 +4666,7 @@ mod tests {
     /// files were still worked on, which no waiting would end.
     #[test]
     fn only_a_whole_listing_checks_a_list() {
-        let d = std::env::temp_dir().join(format!("glimt-test-list-gone-{}", std::process::id()));
+        let d = crate::support::test_support::temp_dir();
         std::fs::create_dir_all(d.join("sub")).unwrap();
         image::RgbImage::new(2, 2).save(d.join("a.png")).unwrap();
         std::fs::write(d.join("show.m3u"), "sub\na.png\n").unwrap();
@@ -4716,7 +4686,6 @@ mod tests {
         let what = crate::support::lang::tr("Reading the folder");
         let stopped = crate::tf!("{what} stopped unexpectedly", what);
         assert_eq!(app.notice.text(), Some(stopped.as_str()));
-        std::fs::remove_dir_all(d).unwrap();
     }
 
     /// A name with a character that FAT refuses is refused before anything is renamed on a FAT
@@ -4791,7 +4760,7 @@ mod tests {
     /// `..` (`CARD/..`), which is the one above the card, not on it.
     #[test]
     fn a_copy_or_move_onto_fat_with_a_refused_name_starts_nothing() {
-        let d = std::env::temp_dir().join(format!("glimt-test-fat-copy-{}", std::process::id()));
+        let d = crate::support::test_support::temp_dir();
         std::fs::create_dir_all(d.join("media/CARD")).unwrap();
         std::os::unix::fs::symlink(d.join("media/CARD"), d.join("link")).unwrap();
         for f in ["a.png", "12:30.png"] {
@@ -4846,7 +4815,6 @@ mod tests {
             assert!(d.join(copy).exists(), "{to}: {:?}", app.notice.text());
         }
         super::test_mount(&card, None);
-        std::fs::remove_dir_all(d).unwrap();
     }
 
     /// With subfolders and no auto refresh, a move into a link in the tree follows the rule the
@@ -4856,7 +4824,7 @@ mod tests {
     /// tree does not follow that link.
     #[test]
     fn a_move_into_a_link_in_the_tree_follows_the_listing() {
-        let d = std::env::temp_dir().join(format!("glimt-test-move-link-{}", std::process::id()));
+        let d = crate::support::test_support::temp_dir();
         std::fs::create_dir_all(d.join("tree/inner")).unwrap();
         std::fs::create_dir_all(d.join("beside")).unwrap();
         for f in ["a.png", "b.png"] {
@@ -4898,14 +4866,13 @@ mod tests {
             .is_listing()
             && !a.working()));
         assert_eq!(names(&app), ["inner/a.png"]);
-        std::fs::remove_dir_all(d).unwrap();
     }
 
     /// A folder on a FAT card renamed to a name with a character the card refuses stays as it
     /// was, and the notice says why before anything is tried.
     #[test]
     fn a_folder_rename_on_fat_with_a_refused_name_is_told_first() {
-        let d = std::env::temp_dir().join(format!("glimt-test-fat-dir-{}", std::process::id()));
+        let d = crate::support::test_support::temp_dir();
         std::fs::create_dir_all(d.join("sub")).unwrap();
         let (mut app, ctx) = app_on(&d);
         super::test_mount(&d, Some("exfat"));
@@ -4921,7 +4888,6 @@ mod tests {
             "{told}"
         );
         assert!(d.join("sub").is_dir() && !d.join("12:30").exists());
-        std::fs::remove_dir_all(d).unwrap();
     }
 
     /// A rename on a FAT card to a name with a character the card refuses renames nothing, and
@@ -4929,8 +4895,7 @@ mod tests {
     /// in the background. The same name on another file system is renamed.
     #[test]
     fn a_rename_on_fat_with_a_refused_name_is_told_first() {
-        let d = std::env::temp_dir().join(format!("glimt-test-fat-ren-{}", std::process::id()));
-        std::fs::create_dir_all(&d).unwrap();
+        let d = crate::support::test_support::temp_dir();
         image::RgbImage::new(2, 2).save(d.join("a.png")).unwrap();
         let (mut app, ctx) = app_on(&d);
         assert!(run_background_until(&mut app, &ctx, |a| a
@@ -4957,7 +4922,6 @@ mod tests {
         rename(&mut app);
         super::test_mount(&d, None);
         assert!(!d.join("a.png").exists() && d.join("12:30.png").exists());
-        std::fs::remove_dir_all(d).unwrap();
     }
 
     /// An Undo of a rename whose job does not start stays to be done again. Its old name has a
@@ -4967,8 +4931,7 @@ mod tests {
     /// undo".
     #[test]
     fn an_undo_of_a_rename_that_does_not_start_is_kept() {
-        let d = std::env::temp_dir().join(format!("glimt-test-undo-kept-{}", std::process::id()));
-        std::fs::create_dir_all(&d).unwrap();
+        let d = crate::support::test_support::temp_dir();
         let (old, new) = (d.join("12:30.png"), d.join("a.png"));
         image::RgbImage::new(2, 2).save(&old).unwrap();
         let (mut app, ctx) = app_on(&d);
@@ -4997,7 +4960,6 @@ mod tests {
         app.undo(&ctx);
         assert!(run_background_until(&mut app, &ctx, |a| !a.working()));
         assert!(old.exists() && !new.exists());
-        std::fs::remove_dir_all(d).unwrap();
     }
 
     /// Rename asks about the one file it names, not every selected file. Before, its answer
@@ -5005,8 +4967,7 @@ mod tests {
     /// name when the one named left the list while the dialog was open.
     #[test]
     fn rename_acts_only_on_the_file_it_names() {
-        let d = std::env::temp_dir().join(format!("glimt-test-rename-one-{}", std::process::id()));
-        std::fs::create_dir_all(&d).unwrap();
+        let d = crate::support::test_support::temp_dir();
         for name in ["a.png", "b.png"] {
             image::RgbImage::new(2, 2).save(d.join(name)).unwrap();
         }
@@ -5028,14 +4989,12 @@ mod tests {
         app.act_on_prompt_answer(&ctx, rename, "holiday.png");
         assert!(run_background_until(&mut app, &ctx, |a| !a.working()));
         assert!(d.join("b.png").exists() && !d.join("holiday.png").exists());
-        std::fs::remove_dir_all(d).unwrap();
     }
 
     /// Risk: a rename to the NFC spelling of a name held in NFD beside it leaves one row (#386).
     #[test]
     fn a_rename_to_another_normalization_of_a_name_beside_it_keeps_both_rows() {
-        let d = std::env::temp_dir().join(format!("glimt-test-rename-nfc-{}", std::process::id()));
-        std::fs::create_dir_all(&d).unwrap();
+        let d = crate::support::test_support::temp_dir();
         let (nfd, nfc) = ("Cafe\u{301}.png", "Caf\u{e9}.png");
         for name in [nfd, "b.png"] {
             image::RgbImage::new(2, 2).save(d.join(name)).unwrap();
@@ -5061,7 +5020,6 @@ mod tests {
             .is_listing()));
         assert!(d.join(nfc).exists() && d.join(nfd).exists());
         assert_eq!(app.list.files().len(), 2, "{:?}", app.list.files());
-        std::fs::remove_dir_all(d).unwrap();
     }
 
     /// Entries taken out of a collection go back to their places, also when some are there again.
@@ -5098,9 +5056,7 @@ mod tests {
     /// knew under a name are refused, so they do not land on the other photo. They did.
     #[test]
     fn a_window_leaves_alone_a_name_that_another_window_gave_another_photo() {
-        let dir =
-            std::env::temp_dir().join(format!("glimt-test-two-windows-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let (a, b, c) = (dir.join("a.png"), dir.join("b.png"), dir.join("c.png"));
         image::RgbImage::new(4, 4).save(&a).unwrap();
         image::RgbImage::new(6, 6).save(&b).unwrap();
@@ -5157,13 +5113,11 @@ mod tests {
         assert!(run_background_until(&mut delete, &delete_ctx, idle));
         assert!(a.exists() && b.exists(), "the other photo was deleted");
         drop(first);
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
     fn a_swap_whose_middle_did_not_reach_the_disk_is_undone() {
-        let dir = std::env::temp_dir().join(format!("glimt-test-swap-eio-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let p = |n: &str| dir.join(n);
         std::fs::write(p("a.jpg"), "a").unwrap();
         std::fs::write(p("b.jpg"), "b").unwrap();
@@ -5182,7 +5136,6 @@ mod tests {
         let read = |n: &str| std::fs::read_to_string(p(n)).unwrap();
         assert_eq!((read("a.jpg"), read("b.jpg")), ("a".into(), "b".into()));
         assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 2);
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// A swap whose step failed in a way that may have been done (a share that lost the answer
@@ -5191,9 +5144,7 @@ mod tests {
     /// share left a photo only under its hidden name.
     #[test]
     fn a_rename_step_that_may_have_been_done_keeps_the_plan() {
-        let dir = std::env::temp_dir().join(format!("glimt-test-swap-lost-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let p = |n: &str| dir.join(n);
         std::fs::write(p("a.jpg"), "a").unwrap();
         std::fs::write(p("b.jpg"), "b").unwrap();
@@ -5226,7 +5177,6 @@ mod tests {
         let read = |n: &str| std::fs::read_to_string(p(n)).unwrap();
         assert_eq!((read("a.jpg"), read("b.jpg")), ("a".into(), "b".into()));
         assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 2);
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// A swap whose step the disk refused (a new name longer than 255 bytes) is undone at once:
@@ -5235,9 +5185,7 @@ mod tests {
     /// hidden names until the next start.
     #[test]
     fn a_rename_step_the_disk_refused_is_undone_at_once() {
-        let dir = std::env::temp_dir().join(format!("glimt-test-swap-long-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let p = |n: &str| dir.join(n);
         std::fs::write(p("a.jpg"), "a").unwrap();
         std::fs::write(p("b.jpg"), "b").unwrap();
@@ -5259,7 +5207,6 @@ mod tests {
             .into_iter()
             .any(|plan| plan.moves()[0].0 == p("a.jpg"));
         assert!(!kept, "a plan was kept");
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// A Rename Many stopped or failed that put every old name back keeps its plan, with a
@@ -5269,9 +5216,7 @@ mod tests {
     /// Risk: a kill right after a Rename Many put its names back loses a photo's mark.
     #[test]
     fn a_rename_many_put_back_keeps_its_plan_until_the_window_follows() {
-        let dir = std::env::temp_dir().join(format!("glimt-test-put-back-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let p = |n: &str| dir.join(n);
         std::fs::write(p("a.jpg"), "a").unwrap();
         let job = super::Job::new("Renaming", 1, super::JobWrites::TheFiles, Vec::new());
@@ -5307,7 +5252,6 @@ mod tests {
             .for_each(super::journal::RenamesDone::remove_now);
         assert_eq!(std::fs::read_dir(p("plans")).unwrap().count(), 0);
         assert_eq!(std::fs::read_to_string(p("a.jpg")).unwrap(), "a");
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// A Move to Trash whose sidecar cannot go to the trash takes the photo back out of it, and
@@ -5315,10 +5259,7 @@ mod tests {
     /// next file of that name would pick up its keywords.
     #[test]
     fn a_file_goes_to_the_trash_only_with_its_sidecars() {
-        let dir =
-            std::env::temp_dir().join(format!("glimt-test-trash-split-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let (photo, side) = (dir.join("a.jpg"), dir.join("a.jpg.xmp"));
         std::fs::write(&photo, "photo").unwrap();
         std::fs::write(&side, "own").unwrap();
@@ -5340,7 +5281,6 @@ mod tests {
         assert!(errors[0].contains("stays where it was"), "{errors:?}");
         assert_eq!(std::fs::read_to_string(&photo).unwrap(), "photo");
         assert_eq!(std::fs::read_to_string(&side).unwrap(), "own");
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// Glimt killed during a Move to Trash never leaves a sidecar at the name of a photo that
@@ -5350,10 +5290,7 @@ mod tests {
     #[test]
     fn a_kill_during_a_move_to_trash_leaves_no_sidecar_without_its_photo() {
         use crate::support::threads::{BREAKING_FILES, catch_panic};
-        let dir =
-            std::env::temp_dir().join(format!("glimt-test-trash-killed-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let (photo, side) = (dir.join("a.jpg"), dir.join("a.jpg.xmp"));
         std::fs::write(&photo, "photo").unwrap();
         std::fs::write(&side, "own").unwrap();
@@ -5376,7 +5313,6 @@ mod tests {
             photo.exists() || !side.exists(),
             "the sidecar is left at the name of a photo that went"
         );
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// A Move to Trash whose gio fails on one photo, after it trashed the others and that
@@ -5388,9 +5324,7 @@ mod tests {
     fn a_failed_gio_leaves_the_files_that_went_to_undo() {
         use crate::files::trash::GIO_REFUSES_IN_A_TEST;
         let pid = std::process::id();
-        let dir = std::env::temp_dir().join(format!("glimt-test-gio-partway-{pid}"));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let names = ["a", "stuck-b", "c"].map(|n| format!("{n}-{pid}.jpg"));
         let photos = names.clone().map(|n| dir.join(n));
         for p in &photos {
@@ -5423,7 +5357,6 @@ mod tests {
             std::fs::remove_file(home.join("files").join(&name)).unwrap();
             std::fs::remove_file(home.join("info").join(format!("{name}.trashinfo"))).unwrap();
         }
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// A Move to Trash whose sidecar the trash could not take, of a photo that went and could not
@@ -5433,7 +5366,7 @@ mod tests {
     /// Risk: a sidecar still at its name taken for one in the trash, so the photo stays there.
     #[test]
     fn a_sidecar_left_by_the_trash_is_counted_by_its_answer_not_a_look() {
-        let dir = contract_folder("trash-sidecar-cached");
+        let dir = contract_folder();
         let (photo, side) = (
             dir.join("a.png"),
             crate::metadata::xmp::sidecar(&dir.join("a.png")),
@@ -5473,7 +5406,6 @@ mod tests {
             app.notice.text()
         );
         assert_eq!(std::fs::read_to_string(&side).unwrap(), "a");
-        std::fs::remove_dir_all(&dir).unwrap();
         empty_trash_of(&dir);
     }
 
@@ -5485,10 +5417,7 @@ mod tests {
     /// Risk: a RAW file back from the trash without the keywords it went with.
     #[test]
     fn adobes_sidecar_comes_back_with_the_file_it_went_with() {
-        let dir =
-            std::env::temp_dir().join(format!("glimt-test-trash-adobe-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let (cr2, nef, side) = (
             dir.join("IMG_1.CR2"),
             dir.join("IMG_1.NEF"),
@@ -5533,7 +5462,6 @@ mod tests {
         );
         assert_eq!(std::fs::read_to_string(&side).unwrap(), "adobe");
         assert_eq!(std::fs::read_to_string(&first).unwrap(), "new");
-        std::fs::remove_dir_all(&dir).unwrap();
         empty_trash_of(&dir);
     }
 
@@ -5546,7 +5474,7 @@ mod tests {
     #[test]
     fn a_sidecar_whose_trash_lost_its_answer_comes_back_to_its_photo() {
         for photo_is_refused in [false, true] {
-            let dir = contract_folder("trash-sidecar-lost");
+            let dir = contract_folder();
             let a = dir.join("a.png");
             let side = crate::metadata::xmp::sidecar(&a);
             let picked = crate::files::file_io::PickedFiles::new(vec![a.clone()]);
@@ -5568,7 +5496,6 @@ mod tests {
             drop(share);
             assert!(gone.is_empty() && a.exists(), "{errors:?}");
             assert_eq!(std::fs::read_to_string(&side).unwrap(), "a", "{errors:?}");
-            std::fs::remove_dir_all(&dir).unwrap();
             empty_trash_of(&dir);
         }
     }
@@ -5577,12 +5504,7 @@ mod tests {
     /// out of the trash, so that the photo keeps its keywords.
     #[test]
     fn a_sidecar_comes_back_out_of_the_trash_when_its_photo_stays() {
-        let dir = std::env::temp_dir().join(format!(
-            "glimt-test-trash-photo-stays-{}",
-            std::process::id()
-        ));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let (photo, side) = (dir.join("a.jpg"), dir.join("a.jpg.xmp"));
         std::fs::write(&photo, "photo").unwrap();
         std::fs::write(&side, "own").unwrap();
@@ -5604,7 +5526,6 @@ mod tests {
         assert!(!errors.is_empty());
         assert_eq!(std::fs::read_to_string(&photo).unwrap(), "photo");
         assert_eq!(std::fs::read_to_string(&side).unwrap(), "own", "{errors:?}");
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// A Move to Trash of two RAW files of one name stem, of which one cannot go, leaves
@@ -5614,12 +5535,7 @@ mod tests {
     /// second that stayed lost it to the trash.
     #[test]
     fn adobe_sidecar_stays_with_the_raw_file_of_its_stem_that_stays_in_a_trash() {
-        let dir = std::env::temp_dir().join(format!(
-            "glimt-test-trash-stem-stays-{}",
-            std::process::id()
-        ));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let (cr2, nef, side) = (
             dir.join("IMG_1.CR2"),
             dir.join("IMG_1.NEF"),
@@ -5661,7 +5577,6 @@ mod tests {
                 crate::files::trash::restore(&trash_move, super::trash_dirs);
             assert_eq!(back, std::slice::from_ref(goes), "{error:?}");
         }
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// A rename whose plan cannot be written renames nothing and says so. Before, Rename Many
@@ -5669,8 +5584,7 @@ mod tests {
     /// swapped names either, so most photos showed another photo's stars (issue #90).
     #[test]
     fn a_rename_without_its_plan_renames_nothing() {
-        let dir = std::env::temp_dir().join(format!("glimt-test-no-plan-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let p = |n: &str| dir.join(n);
         for n in ["a.jpg", "b.jpg", "a.jpg.xmp"] {
             std::fs::write(p(n), n).unwrap();
@@ -5697,7 +5611,6 @@ mod tests {
         for n in ["a.jpg", "b.jpg", "a.jpg.xmp"] {
             assert_eq!(std::fs::read_to_string(p(n)).unwrap(), n);
         }
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// Makes the folder `dir` with `files`, each holding its name, under a share like rclone with
@@ -5726,8 +5639,7 @@ mod tests {
     /// rename leaves such a name.
     #[test]
     fn a_case_only_rename_on_rclone_that_ignores_case_is_done() {
-        let dir =
-            std::env::temp_dir().join(format!("glimt-test-rclone-fold-{}", std::process::id()));
+        let dir = crate::support::test_support::temp_dir();
         let p = |n: &str| dir.join(n);
         let share = folder_on_rclone_that_ignores_case(&dir, &["a.jpg", "a.jpg.xmp"]);
         share.keeps_a_stale_name(&p("A.jpg"));
@@ -5743,7 +5655,6 @@ mod tests {
         names.sort();
         assert_eq!(names, ["A.jpg", "A.jpg.xmp"]);
         assert_eq!(std::fs::read_to_string(p("A.jpg")).unwrap(), "a.jpg");
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// A Rename Many IMG_3 to img_1, IMG_2 to img_2 and IMG_1 to img_3 on rclone that ignores
@@ -5753,8 +5664,7 @@ mod tests {
     /// IMG_1 was renamed away.
     #[test]
     fn a_case_swap_on_rclone_that_ignores_case_is_done() {
-        let dir =
-            std::env::temp_dir().join(format!("glimt-test-rclone-swap-{}", std::process::id()));
+        let dir = crate::support::test_support::temp_dir();
         let p = |n: &str| dir.join(n);
         let share =
             folder_on_rclone_that_ignores_case(&dir, &["IMG_1.jpg", "IMG_2.jpg", "IMG_3.jpg"]);
@@ -5774,15 +5684,13 @@ mod tests {
             ("IMG_3.jpg".into(), "IMG_2.jpg".into(), "IMG_1.jpg".into())
         );
         assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 3);
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// Rename Many swaps names with their sidecars, and refuses, renaming nothing, when a new
     /// name's sidecar is another file's, also for a file without a sidecar of its own.
     #[test]
     fn renames_many_all_or_none() {
-        let dir = std::env::temp_dir().join(format!("glimt-test-many-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let p = |n: &str| dir.join(n);
         let read = |n: &str| std::fs::read_to_string(p(n)).unwrap();
         for (n, t) in [("a.jpg", "a"), ("b.jpg", "b"), ("a.jpg.xmp", "a's")] {
@@ -5872,7 +5780,6 @@ mod tests {
             .filter(|e| e.file_name().to_string_lossy().contains("glimt-rename"))
             .count();
         assert_eq!(left, 0);
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// The stars of `path` in the window's marks. There are none without marks built in.
@@ -5896,8 +5803,7 @@ mod tests {
     /// delete in the middle of an Undo. A refused Undo stays to be done again.
     #[test]
     fn work_on_a_file_holds_others_back() {
-        let dir = std::env::temp_dir().join(format!("glimt-test-guard-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         for name in ["a.png", "b.png"] {
             image::RgbImage::new(4, 4).save(dir.join(name)).unwrap();
         }
@@ -5980,7 +5886,6 @@ mod tests {
             "{took:?} for the check against {unit:?} to make the paths"
         );
         drop(held);
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// An operation of the contract, run on a.png (and b.png) of `contract_folder`.
@@ -6328,7 +6233,7 @@ mod tests {
     #[test]
     fn file_operations_keep_their_contract() {
         for (name, op, check) in contract_ops() {
-            let d = contract_folder(&name.replace(' ', "-"));
+            let d = contract_folder();
             let gif = d.join("g.gif");
             let mut enc = image::codecs::gif::GifEncoder::new(std::fs::File::create(&gif).unwrap());
             for c in [10u8, 200] {
@@ -6509,12 +6414,7 @@ mod tests {
             .unwrap();
         for (name, op, name_after) in ops {
             for file in ["r.jpg", "r.cr2"] {
-                let d = std::env::temp_dir().join(format!(
-                    "glimt-test-adobe-follows-{}-{}-{file}",
-                    name.replace(' ', "-"),
-                    std::process::id()
-                ));
-                let _ = std::fs::remove_dir_all(&d);
+                let d = crate::support::test_support::temp_dir();
                 std::fs::create_dir_all(d.join("sub")).unwrap();
                 // The RAW file's preview is the JPEG, as in a camera's file.
                 for f in ["r.jpg", "r.cr2"] {
@@ -6551,7 +6451,6 @@ mod tests {
                         .map(|e| e.unwrap().file_name())
                         .collect::<Vec<_>>()
                 );
-                std::fs::remove_dir_all(&d).unwrap();
                 empty_trash_of(&d);
             }
         }
@@ -6759,12 +6658,7 @@ mod tests {
         for (name, files, steps, in_folder, in_sub) in cases {
             // The folder's name has no dot. A move that took more than 2 s names the folder in
             // its notice, and only an error that names a file of the stem may hold "r.".
-            let d = std::env::temp_dir().join(format!(
-                "glimt-test-adobe-stem-{}-{}",
-                name.replace([' ', '.'], "-"),
-                std::process::id()
-            ));
-            let _ = std::fs::remove_dir_all(&d);
+            let d = crate::support::test_support::temp_dir();
             std::fs::create_dir_all(d.join("sub")).unwrap();
             for f in files {
                 std::fs::write(d.join(f), &jpeg).unwrap();
@@ -6781,7 +6675,6 @@ mod tests {
                 let (folder, sub) = (names(&d), names(&d.join("sub")));
                 failed.push(format!("{name}: {told:?} {folder:?} {sub:?}"));
             }
-            std::fs::remove_dir_all(&d).unwrap();
             empty_trash_of(&d);
         }
         assert!(failed.is_empty(), "{failed:#?}");
@@ -6793,8 +6686,7 @@ mod tests {
     /// still to come was counted as leaving.
     #[test]
     fn an_adobe_sidecar_stays_with_a_raw_file_that_could_not_go() {
-        let d = std::env::temp_dir().join(format!("glimt-test-adobe-stays-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&d);
+        let d = crate::support::test_support::temp_dir();
         std::fs::create_dir_all(d.join("sub")).unwrap();
         for f in ["r.nef", "r.cr2", "r.xmp", "sub/r.nef"] {
             std::fs::write(d.join(f), b"").unwrap();
@@ -6815,7 +6707,6 @@ mod tests {
             std::fs::rename(d.join("sub/r.cr2"), d.join("r.cr2")).unwrap();
             run_background_until(&mut app, &ctx, |app| !app.working());
         }
-        std::fs::remove_dir_all(&d).unwrap();
     }
 
     /// The Undo of a move of two RAW files of one stem, where one cannot go back because its
@@ -6823,7 +6714,7 @@ mod tests {
     /// Before, the sidecar went back with the first when that one went first.
     #[test]
     fn an_adobe_sidecar_stays_with_a_raw_file_that_could_not_go_back() {
-        let d = std::env::temp_dir().join(format!("glimt-test-adobe-back-{}", std::process::id()));
+        let d = crate::support::test_support::temp_dir();
         for order in [["r.nef", "r.cr2"], ["r.cr2", "r.nef"]] {
             let _ = std::fs::remove_dir_all(&d);
             std::fs::create_dir_all(d.join("sub")).unwrap();
@@ -6857,10 +6748,7 @@ mod tests {
     /// or leaves it behind when both went.
     #[test]
     fn a_delete_decides_about_adobes_sidecar_for_the_whole_job() {
-        let d =
-            std::env::temp_dir().join(format!("glimt-test-adobe-chunks-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&d);
-        std::fs::create_dir_all(&d).unwrap();
+        let d = crate::support::test_support::temp_dir();
         let fillers: Vec<PathBuf> = (0..12).map(|i| d.join(format!("f{i}.jpg"))).collect();
         // A stem whose two RAW files fall in different chunks of the sidecar locks.
         let chunk_of = |all: &[PathBuf], p: &PathBuf| {
@@ -6929,7 +6817,6 @@ mod tests {
                 empty_trash_of(&d);
             }
         }
-        std::fs::remove_dir_all(&d).unwrap();
     }
 
     /// The case of `seed` of a delete for good or a Move to Trash (`job`) of photos in the folder
@@ -7224,7 +7111,7 @@ mod tests {
     #[test]
     fn a_killed_delete_for_good_puts_right_the_sidecars_it_put_aside() {
         use crate::support::threads::{BREAKING_FILES, catch_panic};
-        let dir = contract_folder("killed-delete-aside");
+        let dir = contract_folder();
         let logs = dir.join("logs");
         let (a, b) = (dir.join("a.png"), dir.join("b.png"));
         let sides = [&a, &b].map(|p| crate::metadata::xmp::sidecar(p));
@@ -7255,7 +7142,6 @@ mod tests {
         assert!(hidden_names_in(&dir).is_empty(), "a sidecar stayed hidden");
         assert!(crate::files::file_io::take_saves_failed().is_empty());
         assert_eq!(logs_in(&logs), 0, "the log is left");
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     /// A photo deleted for good with Glimt killed before its hidden sidecar went, and another
@@ -7267,7 +7153,7 @@ mod tests {
     #[test]
     fn a_killed_delete_for_good_gives_no_hidden_sidecar_to_a_new_photo_at_the_name() {
         use crate::support::threads::{BREAKING_FILES, catch_panic};
-        let dir = contract_folder("killed-delete-new-photo");
+        let dir = contract_folder();
         let logs = dir.join("logs");
         let (a, b) = (dir.join("a.png"), dir.join("b.png"));
         let sides = [&a, &b].map(|p| crate::metadata::xmp::sidecar(p));
@@ -7301,7 +7187,6 @@ mod tests {
         let hidden = hidden_names_in(&dir);
         assert_eq!(hidden.len(), 1, "{hidden:?}");
         assert_eq!(std::fs::read_to_string(&hidden[0]).unwrap(), "b");
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     /// Returns how many job logs are in the folder `logs`.
@@ -7325,7 +7210,7 @@ mod tests {
     /// the last removal was told as failed, when the sidecar was gone.
     #[test]
     fn a_delete_for_good_whose_sidecar_removal_lost_its_answer_is_done() {
-        let dir = contract_folder("delete-side-lost");
+        let dir = contract_folder();
         let a = dir.join("a.png");
         let side = crate::metadata::xmp::sidecar(&a);
         let picked = crate::files::file_io::PickedFiles::new(vec![a.clone()]);
@@ -7345,7 +7230,6 @@ mod tests {
         assert_eq!(gone, std::slice::from_ref(&a));
         assert!(errors.is_empty(), "{errors:?}");
         assert!(!side.exists() && hidden_names_in(&dir).is_empty());
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     /// A Delete for good whose photo is gone after an error, as on a share that lost the answer,
@@ -7354,7 +7238,7 @@ mod tests {
     /// sidecar was deleted for good as if the delete had surely been Glimt's (#176).
     #[test]
     fn a_delete_for_good_whose_photo_went_without_an_answer_keeps_its_sidecar() {
-        let dir = contract_folder("delete-photo-lost");
+        let dir = contract_folder();
         let logs = dir.join("logs");
         let a = dir.join("a.png");
         let picked = crate::files::file_io::PickedFiles::new(vec![a.clone()]);
@@ -7388,7 +7272,6 @@ mod tests {
         );
         let told = crate::files::file_io::take_saves_failed().join("\n");
         assert!(told.contains(&hidden[0].display().to_string()), "{told}");
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     /// A Delete for good whose rename that hides a photo's sidecar was done on a share that lost
@@ -7398,7 +7281,7 @@ mod tests {
     /// the job, and the sidecar stayed hidden for good.
     #[test]
     fn a_delete_for_good_whose_set_aside_lost_its_answer_names_the_hidden_sidecar() {
-        let dir = contract_folder("delete-aside-lost");
+        let dir = contract_folder();
         let logs = dir.join("logs");
         let a = dir.join("a.png");
         let side = crate::metadata::xmp::sidecar(&a);
@@ -7428,7 +7311,6 @@ mod tests {
         super::journal::start_on(&logs);
         assert_eq!(std::fs::read_to_string(&side).unwrap(), "a");
         assert!(hidden_names_in(&dir).is_empty());
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     /// A Delete for good whose photo stays, and whose sidecar then cannot be given back its own
@@ -7438,7 +7320,7 @@ mod tests {
     /// named only the sidecar, and the sidecar stayed hidden for good.
     #[test]
     fn a_delete_for_good_whose_sidecar_cannot_come_back_names_the_hidden_sidecar() {
-        let dir = contract_folder("delete-aside-not-back");
+        let dir = contract_folder();
         // Outside the share, whose folder syncs fail, as the log is made during the job.
         let logs = dir.with_extension("logs");
         let a = dir.join("a.png");
@@ -7480,7 +7362,7 @@ mod tests {
     /// sidecar hidden and told it.
     #[test]
     fn a_delete_for_good_does_not_keep_a_photo_it_deleted() {
-        let dir = contract_folder("delete-not-kept");
+        let dir = contract_folder();
         let logs = dir.join("logs");
         let a = dir.join("a.png");
         let side = crate::metadata::xmp::sidecar(&a);
@@ -7515,7 +7397,6 @@ mod tests {
         let told = crate::files::file_io::take_saves_failed();
         assert!(told.is_empty(), "{told:?}");
         assert_eq!(logs_in(&logs), 0);
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     /// A Delete for good whose delete answered done, while the look after it failed, keeps its
@@ -7523,7 +7404,7 @@ mod tests {
     /// the marks of the photo, which may be gone, stayed at its name for the next file there.
     #[test]
     fn a_delete_for_good_whose_look_after_it_failed_keeps_its_log() {
-        let dir = contract_folder("delete-look-failed");
+        let dir = contract_folder();
         let logs = dir.join("logs");
         let a = dir.join("a.png");
         let side = crate::metadata::xmp::sidecar(&a);
@@ -7551,7 +7432,6 @@ mod tests {
             "the log of a photo that may be gone went"
         );
         super::journal::start_on(&logs);
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     /// A Delete for good whose photo is not surely gone after its delete gives its sidecar back
@@ -7561,7 +7441,7 @@ mod tests {
     #[test]
     fn a_delete_for_good_syncs_the_sidecar_it_gives_back() {
         use crate::files::file_io::FOLDERS_SYNCED;
-        let dir = contract_folder("delete-back-synced");
+        let dir = contract_folder();
         let a = dir.join("a.png");
         let side = crate::metadata::xmp::sidecar(&a);
         let picked = crate::files::file_io::PickedFiles::new(vec![a.clone()]);
@@ -7583,11 +7463,10 @@ mod tests {
         assert_eq!(std::fs::read_to_string(&side).unwrap(), "a");
         // Once before the photo's delete, and once after the sidecar came back.
         assert_eq!(
-            synced.iter().filter(|f| **f == dir).count(),
+            synced.iter().filter(|f| **f == *dir).count(),
             2,
             "{synced:?}"
         );
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     /// A Delete for good syncs its job log once for each photo whose sidecar it puts aside, at the
@@ -7599,7 +7478,7 @@ mod tests {
     fn a_delete_for_good_syncs_its_log_for_each_sidecar_put_aside() {
         use super::journal::LOG_FILES_SYNCED;
         use crate::files::file_io::FOLDERS_SYNCED;
-        let dir = contract_folder("aside-log-synced");
+        let dir = contract_folder();
         let logs = dir.join("logs");
         let (a, b, c) = (dir.join("a.png"), dir.join("b.png"), dir.join("c.png"));
         std::fs::write(&c, b"c").unwrap();
@@ -7627,7 +7506,6 @@ mod tests {
             "{synced:?}"
         );
         log.remove_unless_kept();
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     /// A Delete for good makes the rename that puts a sidecar aside lasting before the photo
@@ -7642,7 +7520,7 @@ mod tests {
         use super::journal::{LOG_FILES_SYNCED, SYNCED_AT_PUT_ASIDE};
         use crate::files::file_io::FOLDERS_SYNCED;
         use crate::support::threads::{BREAKING_FILES, catch_panic};
-        let dir = contract_folder("aside-note-on-disk");
+        let dir = contract_folder();
         let logs = dir.join("logs");
         let (a, b) = (dir.join("a.png"), dir.join("b.png"));
         std::fs::remove_file(crate::metadata::xmp::sidecar(&b)).unwrap();
@@ -7692,7 +7570,6 @@ mod tests {
             .unwrap_or_default();
         assert!(synced.contains(&log_path), "the log not synced: {synced:?}");
         drop(log);
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     /// A Rename Folder to another case of its name whose first rename, to the hidden name, a
@@ -7701,7 +7578,7 @@ mod tests {
     /// error, and the folder stayed at the hidden name, where its photos are seen as lost.
     #[test]
     fn a_folder_rename_that_cannot_tell_keeps_its_log() {
-        let dir = contract_folder("folder-rename-cannot-tell");
+        let dir = contract_folder();
         let (photos, jobs) = (dir.join("photos"), dir.join("jobs"));
         let (old, new) = (photos.join("old"), photos.join("Old"));
         std::fs::create_dir_all(&old).unwrap();
@@ -7725,7 +7602,6 @@ mod tests {
             "the log stayed"
         );
         assert!(new.is_dir() && crate::files::file_io::is_surely_gone(&hidden));
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// A Rename Folder to another case of its name whose folder sync after its second rename
@@ -7734,7 +7610,7 @@ mod tests {
     /// finds the hidden name free, removes it. Before, the log went all the same.
     #[test]
     fn a_folder_rename_whose_last_sync_fails_keeps_its_log() {
-        let dir = contract_folder("folder-rename-sync-fails");
+        let dir = contract_folder();
         let (photos, jobs) = (dir.join("photos"), dir.join("jobs"));
         let (old, new) = (photos.join("old"), photos.join("Old"));
         std::fs::create_dir_all(&old).unwrap();
@@ -7757,7 +7633,6 @@ mod tests {
             0,
             "the log stayed"
         );
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// A delete whose log cannot be made tells that as a failed write of its own, so a `--wait`
@@ -7767,7 +7642,7 @@ mod tests {
     /// failure was joined to the job's ordinary notice, and no write counted as failed.
     #[test]
     fn a_log_not_saved_is_told_as_a_failed_write() {
-        let d = contract_folder("delete-log-not-saved");
+        let d = contract_folder();
         // A file where the folder of the logs goes, so that no log can be made in it.
         std::fs::write(d.join("jobs"), b"").unwrap();
         super::keep_job_logs_in_a_test(&d);
@@ -7784,7 +7659,6 @@ mod tests {
         assert!(run_background_until(&mut app, &ctx, told));
         assert!(!d.join("b.png").exists(), "deleted without its log");
         assert_eq!(app.window.failed_writes_told(), 1);
-        std::fs::remove_dir_all(&d).unwrap();
     }
 
     /// A Move holds its files back from the request, while its folder's real path is looked
@@ -7792,7 +7666,7 @@ mod tests {
     /// started, and a delete and a rename in between could hand the Move another file.
     #[test]
     fn a_move_holds_its_files_back_while_its_folder_is_looked_up() {
-        let d = std::env::temp_dir().join(format!("glimt-test-move-held-{}", std::process::id()));
+        let d = crate::support::test_support::temp_dir();
         std::fs::create_dir_all(d.join("sub")).unwrap();
         std::fs::write(d.join("a.png"), b"").unwrap();
         let (mut app, ctx) = app_on(&d);
@@ -7805,7 +7679,6 @@ mod tests {
         let moved = |app: &crate::App| !app.working() && d.join("sub/a.png").exists();
         assert!(run_background_until(&mut app, &ctx, moved));
         assert!(app.are_free_to_change(&[d.join("sub/a.png")]));
-        std::fs::remove_dir_all(&d).unwrap();
     }
 
     /// The name that the "rename folder" operation gives the contract's folder `d`.
@@ -7843,7 +7716,7 @@ mod tests {
     /// the folder refused every export there for the rest of the session.
     #[test]
     fn every_frame_goes_into_a_new_folder() {
-        let d = contract_folder("every-frame");
+        let d = contract_folder();
         let gif = d.join("g.gif");
         let mut enc = image::codecs::gif::GifEncoder::new(std::fs::File::create(&gif).unwrap());
         for c in [10u8, 200] {
@@ -7874,15 +7747,13 @@ mod tests {
         assert!(run_background_until(&mut app, &ctx, saved));
         assert!(!d.join("nowhere").exists());
         assert!(!d.join("g-frames-2").exists(), "a held name was taken");
-        std::fs::remove_dir_all(d).unwrap();
     }
 
     /// Save This Frame turns the frame as the view shows it, as Save As turns its copy.
     /// Before, a frame saved from a view turned a quarter came out lying down.
     #[test]
     fn a_frame_is_saved_turned_as_shown() {
-        let d = std::env::temp_dir().join(format!("glimt-turned-frame-{}", std::process::id()));
-        std::fs::create_dir_all(&d).unwrap();
+        let d = crate::support::test_support::temp_dir();
         let gif = d.join("g.gif");
         let mut enc = image::codecs::gif::GifEncoder::new(std::fs::File::create(&gif).unwrap());
         for c in [10u8, 200] {
@@ -7899,7 +7770,6 @@ mod tests {
         app.export_frames(&ctx, gif, Some(1), (out.clone(), None), how);
         assert!(run_background_until(&mut app, &ctx, |_| out.exists()));
         assert_eq!(image::image_dimensions(&out).unwrap(), (2, 4));
-        std::fs::remove_dir_all(d).unwrap();
     }
 
     /// Export Frames saves no frame of a file that took the name right after the look at it.
@@ -7907,7 +7777,7 @@ mod tests {
     /// saved as the ones shown.
     #[test]
     fn export_frames_saves_no_frame_of_a_file_put_at_the_name_after_its_look() {
-        let d = contract_folder("frames-swapped");
+        let d = contract_folder();
         let (a, b) = (d.join("a.png"), d.join("b.png"));
         // Another size, so that the two never share a fingerprint.
         image::RgbImage::new(5, 3).save(&b).unwrap();
@@ -7931,7 +7801,6 @@ mod tests {
         drop(share);
         assert!(std::fs::symlink_metadata(d.join("a-frames").join("a-001.png")).is_err());
         assert_eq!(app.window.failed_writes_told(), 1);
-        std::fs::remove_dir_all(d).unwrap();
     }
 
     /// Save This Frame refuses to save over a name whose look failed, as on a share that drops
@@ -7939,7 +7808,7 @@ mod tests {
     /// frame replaced the animation.
     #[test]
     fn a_frame_is_not_saved_when_the_look_at_the_name_fails() {
-        let d = contract_folder("frame-look-fails");
+        let d = contract_folder();
         let gif = d.join("g.gif");
         let mut enc = image::codecs::gif::GifEncoder::new(std::fs::File::create(&gif).unwrap());
         for c in [10u8, 200] {
@@ -7962,7 +7831,6 @@ mod tests {
         drop(share);
         assert!(told);
         assert_eq!(std::fs::read(&gif).unwrap(), before);
-        std::fs::remove_dir_all(d).unwrap();
     }
 
     /// Export Frames of a TIFF whose first page is 32-bit float RGB writes that page in 16 bits,
@@ -7970,7 +7838,7 @@ mod tests {
     #[test]
     fn a_float_page_is_exported() {
         use tiff::encoder::colortype::{Gray8, RGB32Float};
-        let d = contract_folder("float-frame");
+        let d = contract_folder();
         let tif = d.join("f.tif");
         let mut tiff = tiff::encoder::TiffEncoder::new(std::fs::File::create(&tif).unwrap());
         let tiff = tiff.as_mut().unwrap();
@@ -7985,7 +7853,6 @@ mod tests {
                 .all(|f| d.join("f-frames").join(f).exists())
         };
         assert!(run_background_until(&mut app, &ctx, saved));
-        std::fs::remove_dir_all(d).unwrap();
     }
 
     /// Delete for good never leaves a sidecar at the name of a photo that went. One that cannot
@@ -7995,8 +7862,7 @@ mod tests {
     /// stem, Adobe's sidecar stays beside the one that stays.
     #[test]
     fn a_delete_for_good_leaves_no_sidecar_at_the_old_name() {
-        let dir = std::env::temp_dir().join(format!("glimt-test-good-side-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let dir = crate::support::test_support::temp_dir();
         let p = |n: &str| dir.join(n);
         // A folder in a sidecar's place cannot be removed as a file.
         std::fs::create_dir_all(p("a.png.xmp").join("inside")).unwrap();
@@ -8035,7 +7901,6 @@ mod tests {
         for n in ["a.png", "a.png.xmp", "b.png", "b.png.xmp", "c.cr2"] {
             assert!(std::fs::symlink_metadata(p(n)).is_err(), "{n}");
         }
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// A Move, the Undo of a Move and a Delete for good whose step a share did and then lost the
@@ -8045,8 +7910,7 @@ mod tests {
     /// marks stayed at the old name, where the next file of that name took them.
     #[test]
     fn a_step_done_whose_answer_was_lost_counts_as_done() {
-        let dir =
-            std::env::temp_dir().join(format!("glimt-test-lost-answer-{}", std::process::id()));
+        let dir = crate::support::test_support::temp_dir();
         let (from, to) = (dir.join("from"), dir.join("to"));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&from).unwrap();
@@ -8105,7 +7969,6 @@ mod tests {
         let left: Vec<_> = std::fs::read_dir(&from).unwrap().flatten().collect();
         assert_eq!(left.len(), 1, "{left:?}");
         assert!(errors[0].contains(&left[0].path().display().to_string()));
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// A Stop, also that of a second close, during Export Frames or Rename Many is told as a
@@ -8113,7 +7976,7 @@ mod tests {
     /// had asked it to close and stop, and cost one more Ctrl+Q.
     #[test]
     fn a_stop_is_no_failed_write() {
-        let d = contract_folder("stop-told");
+        let d = contract_folder();
         let gif = d.join("g.gif");
         let mut enc = image::codecs::gif::GifEncoder::new(std::fs::File::create(&gif).unwrap());
         for c in 0..40u8 {
@@ -8139,7 +8002,6 @@ mod tests {
         assert_eq!(app.window.failed_writes_told(), 0);
         assert!(app.notice.text().unwrap_or_default().contains("stopped"));
         assert!(d.join("a.png").exists() && !d.join("c.png").exists());
-        std::fs::remove_dir_all(d).unwrap();
     }
 
     /// The status bar tells a job that still handles its files before one that finishes, and
@@ -8175,7 +8037,8 @@ mod tests {
         drop(stop);
         assert_eq!(copying.state(), Stopping);
         // A backup offers no Stop.
-        let to = std::env::temp_dir().join(format!("glimt-test-no-stop-{}", std::process::id()));
+        let dir = crate::support::test_support::temp_dir();
+        let to = dir.join("to");
         app.back_up(&ctx, to.clone());
         assert_eq!(app.file_operations.jobs()[2].state(), Running(Hidden));
         assert!(run_background_until(&mut app, &ctx, |app| !app.working()));
@@ -8191,7 +8054,7 @@ mod tests {
     /// while the sidecars of its last photo still follow it.
     #[test]
     fn each_job_says_when_no_stop_reaches_it() {
-        let d = contract_folder("past-stop");
+        let d = contract_folder();
         let a = d.join("a.png");
         let picked = crate::files::file_io::PickedFiles::new(vec![a.clone()]);
         let (_, picked) = picked.wait_for_fingerprints();
@@ -8231,7 +8094,6 @@ mod tests {
             assert_eq!(a.exists(), is_stopped);
             std::fs::write(&a, "photo").unwrap();
         }
-        std::fs::remove_dir_all(d).unwrap();
     }
 
     /// Every operation that starts a job or background work is in the contract above, or says
@@ -8421,8 +8283,7 @@ mod tests {
     /// there.
     #[test]
     fn undo_of_a_rename_in_an_empty_folder() {
-        let dir =
-            std::env::temp_dir().join(format!("glimt-test-undo-empty-{}", std::process::id()));
+        let dir = crate::support::test_support::temp_dir();
         let empty = dir.join("empty");
         std::fs::create_dir_all(&empty).unwrap();
         image::RgbImage::new(2, 2).save(dir.join("a.png")).unwrap();
@@ -8436,7 +8297,6 @@ mod tests {
         crate::support::test_support::open_now(&mut app, &ctx, empty.clone());
         app.undo(&ctx);
         assert!(run_background_until(&mut app, &ctx, |a| !a.working()));
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// Work in the background lets go of its files before the busy pointer goes. The window
@@ -8444,9 +8304,7 @@ mod tests {
     /// the two had that operation refused ("Still working on these files").
     #[test]
     fn background_work_lets_go_of_its_files_before_the_pointer() {
-        let dir =
-            std::env::temp_dir().join(format!("glimt-test-held-pointer-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let (mut app, ctx) = app_on(&dir);
         let file = vec![dir.join("a.png")];
         for _ in 0..500 {
@@ -8460,15 +8318,13 @@ mod tests {
             }
             assert!(app.are_free_to_change(&file), "{:?}", app.notice.text());
         }
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// A turn saved after another program removed the file is told as not saved. Before, it was
     /// taken as saved, and a JPEG with Auto Rotate off was even told "Saved".
     #[test]
     fn a_turn_of_a_file_removed_meanwhile_is_not_saved() {
-        let dir = std::env::temp_dir().join(format!("glimt-test-turn-gone-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let a = dir.join("a.jpg");
         image::RgbImage::new(4, 4).save(&a).unwrap();
         let (mut app, ctx) = app_on(&dir);
@@ -8484,7 +8340,6 @@ mod tests {
         };
         assert!(run_background_until(&mut app, &ctx, not_saved));
         assert!(!a.exists());
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// A turn is saved into the picture that was decoded and shown. Another file put under its
@@ -8492,9 +8347,7 @@ mod tests {
     /// turn meant for one photo was written into the other.
     #[test]
     fn a_turn_is_not_saved_into_another_file_under_the_name() {
-        let dir =
-            std::env::temp_dir().join(format!("glimt-test-turn-other-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let (a, other) = (dir.join("a.png"), dir.join("other.png"));
         image::RgbImage::new(4, 2).save(&a).unwrap();
         let (mut app, ctx) = app_on(&dir);
@@ -8518,7 +8371,6 @@ mod tests {
             (8, 2),
             "the other photo was turned"
         );
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// A delete takes its file out of the collection also when the rename that gave the file its
@@ -8526,7 +8378,7 @@ mod tests {
     /// name, and the writer then wrote that name of a trashed file into the collection.
     #[test]
     fn a_delete_waits_for_a_rename_queued_for_the_collection() {
-        let dir = contract_folder("forget-queued");
+        let dir = contract_folder();
         let (gqv, a, renamed) = (dir.join("col.gqv"), dir.join("a.png"), dir.join("c.png"));
         let (file, from, to) = (gqv.clone(), a.clone(), renamed.clone());
         crate::files::file_io::write_later_in_user_folders(move || {
@@ -8540,7 +8392,6 @@ mod tests {
             super::forget_in_collection(Some(gqv.as_path()), std::slice::from_ref(&renamed))
                 .unwrap();
         assert_eq!(removed, [(0, renamed)]);
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// A look at a folder before its job that does not answer (a share that stopped answering)
@@ -8551,8 +8402,7 @@ mod tests {
     #[test]
     fn a_look_up_that_does_not_answer_lets_its_files_go() {
         use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
-        let dir = std::env::temp_dir().join(format!("glimt-test-lookhang-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let a = dir.join("a.png");
         image::RgbImage::new(4, 4).save(&a).unwrap();
         let (mut app, ctx) = crate::support::test_support::app_on(&dir);
@@ -8581,7 +8431,6 @@ mod tests {
             std::sync::Arc::strong_count(&app.file_operations.undo_on_the_way),
             1
         );
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// An answer that the window must handle keeps the busy pointer on until the window has
@@ -8590,7 +8439,7 @@ mod tests {
     /// and still held a turn as being saved. A close at that moment dropped the Copy.
     #[test]
     fn answers_keep_the_busy_pointer_until_the_window_handled_them() {
-        let dir = std::env::temp_dir().join(format!("glimt-test-answer-{}", std::process::id()));
+        let dir = crate::support::test_support::temp_dir();
         std::fs::create_dir_all(dir.join("empty")).unwrap();
         use std::sync::atomic::Ordering::SeqCst;
         let (mut app, ctx) = app_on(&dir.join("empty"));
@@ -8623,7 +8472,6 @@ mod tests {
                 .file_operations
                 .is_saving(&a)));
         }
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// Every kind of Undo leaves alone a file that another program put in the place of the one
@@ -8637,8 +8485,7 @@ mod tests {
             super::Undo::Trash(_) => (),
             super::Undo::Move(_) | super::Undo::Rename(_) => (),
         };
-        let dir =
-            std::env::temp_dir().join(format!("glimt-test-undo-every-{}", std::process::id()));
+        let dir = crate::support::test_support::temp_dir();
         std::fs::create_dir_all(dir.join("sub")).unwrap();
         let (mut app, ctx) = app_on(&dir);
         // In place, the other file keeps the inode, as a freed inode goes to the next new file.
@@ -8702,7 +8549,6 @@ mod tests {
             );
             std::fs::remove_file(&now).unwrap();
         }
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// Copy Path quotes a path so that a shell gives back the name, and runs nothing in it. A `!`
@@ -8738,8 +8584,7 @@ mod tests {
     #[test]
     fn undo_waits_for_the_operation_still_running() {
         for is_rename in [false, true] {
-            let dir =
-                std::env::temp_dir().join(format!("glimt-test-undo-waits-{}", std::process::id()));
+            let dir = crate::support::test_support::temp_dir();
             let sub = dir.join("sub");
             std::fs::create_dir_all(&sub).unwrap();
             let (a, b, c) = (dir.join("a.png"), dir.join("b.png"), dir.join("c.png"));
@@ -8784,7 +8629,6 @@ mod tests {
             app.undo(&ctx);
             assert!(run_background_until(&mut app, &ctx, |app| !app.working() && a.exists()));
             assert!(!b.exists());
-            std::fs::remove_dir_all(dir).unwrap();
         }
     }
 
@@ -8792,9 +8636,7 @@ mod tests {
     /// be done again once the name is free.
     #[test]
     fn a_failed_undo_of_a_rename_stays() {
-        let dir =
-            std::env::temp_dir().join(format!("glimt-test-undo-again-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let (a, b) = (dir.join("a.png"), dir.join("b.png"));
         image::RgbImage::new(2, 2).save(&a).unwrap();
         let (mut app, ctx) = app_on(&dir);
@@ -8821,15 +8663,13 @@ mod tests {
         app.undo(&ctx);
         assert!(run_background_until(&mut app, &ctx, |app| !app.working() && a.exists()));
         assert!(!b.exists() && app.file_operations.undo.is_none());
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// Undo of a move leaves alone a file that another program put in the moved file's place
     /// meanwhile, and still moves back the others.
     #[test]
     fn undo_of_a_move_leaves_a_file_put_in_its_place() {
-        let dir =
-            std::env::temp_dir().join(format!("glimt-test-undo-swapped-{}", std::process::id()));
+        let dir = crate::support::test_support::temp_dir();
         std::fs::create_dir_all(dir.join("sub")).unwrap();
         for n in ["a.png", "b.png"] {
             image::RgbImage::new(2, 2).save(dir.join(n)).unwrap();
@@ -8867,7 +8707,6 @@ mod tests {
         app.written_anew(std::slice::from_ref(&saved));
         app.undo(&ctx);
         assert!(run_background_until(&mut app, &ctx, |app| !app.working() && b.exists()));
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// Move To and Copy To act only on the files picked. While the folder chooser was open,
@@ -8875,8 +8714,7 @@ mod tests {
     /// neither moved nor copied, and the user is told. Before, the other photo went.
     #[test]
     fn a_file_whose_name_another_took_after_the_pick_stays() {
-        let dir =
-            std::env::temp_dir().join(format!("glimt-test-after-pick-{}", std::process::id()));
+        let dir = crate::support::test_support::temp_dir();
         std::fs::create_dir_all(dir.join("sub")).unwrap();
         let (a, b) = (dir.join("a.png"), dir.join("b.png"));
         image::RgbImage::new(2, 2).save(&a).unwrap();
@@ -8906,15 +8744,13 @@ mod tests {
         app.transfer(at_pick, dir.join("sub"), super::Transfer::Move);
         assert!(run_background_until(&mut app, &ctx, |app| !a.exists() && !app.working()));
         assert!(dir.join("sub/a.png").exists());
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// Undo of a move keeps a file that could not go back, here because a new file has taken
     /// its old name, as an Undo to be done again once the name is free. The others go back.
     #[test]
     fn undo_of_a_move_keeps_the_files_that_did_not_go_back() {
-        let dir =
-            std::env::temp_dir().join(format!("glimt-test-undo-move-left-{}", std::process::id()));
+        let dir = crate::support::test_support::temp_dir();
         std::fs::create_dir_all(dir.join("sub")).unwrap();
         for n in ["a.png", "b.png"] {
             image::RgbImage::new(2, 2).save(dir.join(n)).unwrap();
@@ -8941,15 +8777,13 @@ mod tests {
         app.undo(&ctx);
         assert!(run_background_until(&mut app, &ctx, |app| !app.working() && a.exists()));
         assert!(!dir.join("sub/a.png").exists() && app.file_operations.undo.is_none());
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// Undo of a move syncs the folder that the files went back to, before the marks and
     /// collections follow them there.
     #[test]
     fn undo_of_a_move_syncs_the_folder_it_moved_back_to() {
-        let dir =
-            std::env::temp_dir().join(format!("glimt-test-undo-move-sync-{}", std::process::id()));
+        let dir = crate::support::test_support::temp_dir();
         std::fs::create_dir_all(dir.join("sub")).unwrap();
         let (a, moved) = (dir.join("a.png"), dir.join("sub/a.png"));
         std::fs::write(&moved, "x").unwrap();
@@ -8959,15 +8793,13 @@ mod tests {
         assert_eq!((back.len(), left.len(), errors.len()), (1, 0, 0));
         assert!(a.exists());
         assert!(crate::files::file_io::FOLDERS_SYNCED.take().contains(&dir));
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// Undo of a move still moves back the moved file when the file system gave it another
     /// inode since, as FAT and exFAT do once the kernel let go of it.
     #[test]
     fn undo_of_a_move_takes_a_new_inode_of_the_same_file() {
-        let dir =
-            std::env::temp_dir().join(format!("glimt-test-undo-inode-{}", std::process::id()));
+        let dir = crate::support::test_support::temp_dir();
         std::fs::create_dir_all(dir.join("sub")).unwrap();
         let a = dir.join("a.png");
         image::RgbImage::new(2, 2).save(&a).unwrap();
@@ -8994,7 +8826,6 @@ mod tests {
         std::fs::rename(dir.join("sub/new"), &moved).unwrap();
         app.undo(&ctx);
         assert!(run_background_until(&mut app, &ctx, |app| !app.working() && a.exists()));
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// Where the file system gives every file inode 0 (sshfs with `-o use_ino`), Undo of a move
@@ -9038,7 +8869,7 @@ mod tests {
     /// through a link, still keeps that file as the one Undo moves back.
     #[test]
     fn undo_of_a_move_follows_a_turn_saved_through_a_link() {
-        let dir = std::env::temp_dir().join(format!("glimt-test-undo-link-{}", std::process::id()));
+        let dir = crate::support::test_support::temp_dir();
         std::fs::create_dir_all(dir.join("real/sub")).unwrap();
         std::os::unix::fs::symlink(dir.join("real"), dir.join("link")).unwrap();
         let a = dir.join("real/a.png");
@@ -9061,15 +8892,13 @@ mod tests {
         app.written_anew(std::slice::from_ref(&saved));
         app.undo(&ctx);
         assert!(run_background_until(&mut app, &ctx, |app| !app.working() && a.exists()));
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// Undo of a move leaves alone the moved file once Save As wrote another image over it,
     /// because that image is not the file that was moved.
     #[test]
     fn undo_of_a_move_leaves_another_image_saved_over_it() {
-        let dir =
-            std::env::temp_dir().join(format!("glimt-test-undo-saved-{}", std::process::id()));
+        let dir = crate::support::test_support::temp_dir();
         std::fs::create_dir_all(dir.join("sub")).unwrap();
         let a = dir.join("a.png");
         image::RgbImage::new(2, 2).save(&a).unwrap();
@@ -9102,15 +8931,13 @@ mod tests {
         assert!(run_background_until(&mut app, &ctx, |app| !app.working() && refused(app)));
         assert!(!a.exists(), "the other image was moved back as a.png");
         assert!(moved.exists());
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// The question about what the trash refused opens after the first listing taken after the
     /// refusal, also in a folder that changes all the time and is read again and again.
     #[test]
     fn asks_about_what_the_trash_refused_in_a_folder_that_keeps_changing() {
-        let dir = std::env::temp_dir().join(format!("glimt-test-busy-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         image::RgbImage::new(2, 2).save(dir.join("a.png")).unwrap();
         let picked_as = crate::files::file_io::fingerprint(&dir.join("a.png")).unwrap();
         let (mut app, ctx) = app_on(&dir);
@@ -9141,7 +8968,6 @@ mod tests {
             app.asked_targets().map(|(found, _)| found.to_vec()),
             Some(vec![0])
         );
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// A listing that runs when the refusal comes brings the file back only when it reads the
@@ -9149,7 +8975,7 @@ mod tests {
     /// another folder of the tree ended the wait, and the file was told as not in the list.
     #[test]
     fn asks_after_the_folder_of_what_the_trash_refused_is_read() {
-        let dir = std::env::temp_dir().join(format!("glimt-test-ask-tree-{}", std::process::id()));
+        let dir = crate::support::test_support::temp_dir();
         for name in ["s1/a.png", "s2/b.png"] {
             std::fs::create_dir_all(dir.join(name).parent().unwrap()).unwrap();
             image::RgbImage::new(2, 2).save(dir.join(name)).unwrap();
@@ -9178,7 +9004,6 @@ mod tests {
         assert!(run_background_until(&mut app, &ctx, |app| app.modal_open()));
         let found = app.asked_targets().map(|(found, _)| found.to_vec());
         assert_eq!(found, Some(vec![0]));
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// After an operation in a tree, only the folders it needs read again are read: those that
@@ -9188,8 +9013,7 @@ mod tests {
     fn an_operation_in_a_tree_reads_only_its_folders_again() {
         use super::{OperationReport, Transfer};
         use crate::files::file_io::PickedFiles;
-        let dir = std::env::temp_dir().join(format!("glimt-test-op-reads-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let dir = crate::support::test_support::temp_dir();
         for name in ["s1/a.png", "s2/b.png", "s3/c.png"] {
             std::fs::create_dir_all(dir.join(name).parent().unwrap()).unwrap();
             image::RgbImage::new(2, 2).save(dir.join(name)).unwrap();
@@ -9293,7 +9117,6 @@ mod tests {
             elsewhere.is_empty(),
             "a copy to another folder: {elsewhere:?}"
         );
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// While a delete runs in the tree shown, the changes that the watcher tells wait, and so does
@@ -9303,8 +9126,7 @@ mod tests {
     #[test]
     fn a_change_waits_for_the_delete_that_runs_in_the_tree() {
         use super::{JobWrites, Names, Waits};
-        let dir = std::env::temp_dir().join(format!("glimt-test-held-read-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let dir = crate::support::test_support::temp_dir();
         for name in ["s1/a.png", "s2/b.png"] {
             std::fs::create_dir_all(dir.join(name).parent().unwrap()).unwrap();
             image::RgbImage::new(2, 2).save(dir.join(name)).unwrap();
@@ -9374,7 +9196,6 @@ mod tests {
         assert!(app.folder.is_listing(), "the change was forgotten");
         ends(&mut app);
         assert_eq!(app.list.files(), ["s2/b.png"]);
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// Whether work runs in the folders shown is told by the folders of its files, and not by a
@@ -9384,8 +9205,7 @@ mod tests {
     #[test]
     fn a_long_move_into_the_folder_shown_is_told_without_its_files() {
         use super::{JobWrites, Names, Waits};
-        let dir = std::env::temp_dir().join(format!("glimt-test-long-move-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let (mut app, _ctx) = app_on(&dir);
         let start = std::time::Instant::now();
         let mut names: Vec<PathBuf> = (0..100_000)
@@ -9409,7 +9229,6 @@ mod tests {
         let took = asked(&app);
         assert!(took < unit * 5, "an Undo: {took:?}, the unit {unit:?}");
         drop(undo);
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// Of the files the trash refused, only those on a network or cloud mount are left to ask
@@ -9461,10 +9280,7 @@ mod tests {
     /// Risk: a file still there vanishes from the list, and is told as deleted (#421).
     #[test]
     fn a_file_not_seen_gone_comes_back_into_the_list() {
-        let dir =
-            std::env::temp_dir().join(format!("glimt-test-not-seen-gone-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         for name in ["a.png", "b.png"] {
             image::RgbImage::new(2, 2).save(dir.join(name)).unwrap();
         }
@@ -9490,7 +9306,6 @@ mod tests {
         );
         drop(share);
         assert_eq!(app.notice.text(), Some("1 file deleted"));
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// A delete judges every file it was given, each once: it is gone, or the delete says what it
@@ -9504,9 +9319,7 @@ mod tests {
             self, LeftAlone, MayBeThere, NothingAtItsName, StillThere,
         };
         use crate::support::threads::BREAKING_FILES;
-        let dir = std::env::temp_dir().join(format!("glimt-test-judged-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let pid = std::process::id();
         let photo = |n: &str| dir.join(format!("{n}-{pid}.jpg"));
         let deleted = |removal,
@@ -9596,7 +9409,6 @@ mod tests {
         assert!(left.is_some());
         assert_eq!(share.looks_made(), looks);
         drop(share);
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// The files the trash refused on a network or cloud mount are asked about, to delete them
@@ -9610,9 +9422,7 @@ mod tests {
     #[test]
     fn asks_to_delete_for_good_what_the_trash_refused_on_a_network_mount() {
         use std::path::PathBuf;
-        let dir =
-            std::env::temp_dir().join(format!("glimt-test-untrashable-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         image::RgbImage::new(2, 2).save(dir.join("a.png")).unwrap();
         let picked_as = crate::files::file_io::fingerprint(&dir.join("a.png")).unwrap();
         let (mut app, ctx) = app_on(&dir);
@@ -9673,16 +9483,13 @@ mod tests {
             app.notice.text()
         );
         assert_eq!(std::fs::read(dir.join("a.png")).unwrap(), b"another photo");
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// The files an Undo from the trash could not put back do not replace the Undo of a delete
     /// that finished while it ran, because that one is newer and holds its own files' marks.
     #[test]
     fn an_undo_sent_back_keeps_a_newer_one() {
-        let dir =
-            std::env::temp_dir().join(format!("glimt-test-undo-newer-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let a = dir.join("a.png");
         image::RgbImage::new(2, 2).save(&a).unwrap();
         let (mut app, ctx) = app_on(&dir);
@@ -9705,16 +9512,13 @@ mod tests {
             app.file_operations.undo,
             Some(super::Undo::Move(_))
         ));
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// An Undo of a move to the trash that is refused, because a new file has taken the first
     /// name, stays to be done again with the marks and collection places it holds.
     #[test]
     fn a_refused_undo_from_the_trash_keeps_its_marks() {
-        let dir =
-            std::env::temp_dir().join(format!("glimt-test-undo-taken-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         image::RgbImage::new(2, 2).save(dir.join("a.png")).unwrap();
         let (a, b) = (dir.join("a.png"), dir.join("b.png"));
         let (mut app, ctx) = app_on(&dir);
@@ -9743,7 +9547,6 @@ mod tests {
             [(a.clone(), (1, 3))]
         );
         assert_eq!(trash_move.collection, Some((gqv, vec![(0, a)])));
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// The window's Move to Trash, its Undo and a Rename Folder in one step keep no job log
@@ -9753,7 +9556,7 @@ mod tests {
     /// kept a log until its marks were written, and kept its name where none could be made.
     #[test]
     fn the_window_jobs_on_a_folder_and_the_trash_keep_no_log_and_marks_follow() {
-        let d = contract_folder("app-job-logs");
+        let d = contract_folder();
         let (a, inside, jobs) = (d.join("a.png"), d.join("sub/c.png"), d.join("jobs"));
         let renamed = d.join("renamed/c.png");
         image::RgbImage::new(2, 2).save(&inside).unwrap();
@@ -9809,7 +9612,6 @@ mod tests {
         writes_done();
         assert!(jobs.is_file(), "a log was made");
         assert_eq!((stars(&app, &renamed), stars(&app, &inside)), (marked, 0));
-        std::fs::remove_dir_all(d).unwrap();
     }
 
     /// Undo from the trash waits for the marks writer as long as it is held, and puts no file
@@ -9817,8 +9619,7 @@ mod tests {
     /// marks. Once the writer goes on, the file comes back.
     #[test]
     fn undo_from_the_trash_waits_for_the_marks_or_stops() {
-        let dir = std::env::temp_dir().join(format!("glimt-test-undo-held-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let a = dir.join("a.png");
         image::RgbImage::new(2, 2).save(&a).unwrap();
         let collection = dir.join("c.gqv");
@@ -9871,7 +9672,6 @@ mod tests {
         drop(lock);
         assert!(run_background_until(&mut app, &ctx, |app| !app.working()));
         assert!(app.file_operations.undo.is_none());
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// A sidecar write asked for while Rename Many swaps two names waits until the rename is
@@ -9882,7 +9682,7 @@ mod tests {
     /// however fast the computer is.
     #[test]
     fn a_sidecar_write_during_a_rename_follows_its_photo() {
-        let d = contract_folder("write-during-rename");
+        let d = contract_folder();
         let (a, b) = (d.join("a.png"), d.join("b.png"));
         // The fixture's sidecars only say whose they are, which is not XMP to write into.
         for p in [&a, &b] {
@@ -9933,7 +9733,6 @@ mod tests {
             [["Oslo"], ["Bergen"]],
             "a keyword is on the other photo"
         );
-        std::fs::remove_dir_all(d).unwrap();
     }
 
     /// Swaps the files `a` and `b` in another thread, as another window's Rename Many does:
@@ -9965,10 +9764,7 @@ mod tests {
     /// was made before the lock, passed, and the keyword went on the other photo.
     #[test]
     fn a_keyword_waiting_for_another_windows_swap_is_checked_after_it() {
-        let dir =
-            std::env::temp_dir().join(format!("glimt-test-swap-keyword-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let (a, b) = (dir.join("a.png"), dir.join("b.png"));
         image::RgbImage::new(2, 2).save(&a).unwrap();
         image::RgbImage::new(3, 3).save(&b).unwrap();
@@ -9993,7 +9789,6 @@ mod tests {
         let keywords = |p: &std::path::Path| crate::metadata::xmp::read(p).keywords;
         assert!(keywords(&a).is_empty(), "the keyword is on the other photo");
         assert!(keywords(&b).is_empty());
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// A rename of a photo whose name another window's Rename Many gives to another photo while
@@ -10001,10 +9796,7 @@ mod tests {
     /// was made before the lock, passed, and the other photo was renamed.
     #[test]
     fn a_rename_waiting_for_another_windows_swap_is_checked_after_it() {
-        let dir =
-            std::env::temp_dir().join(format!("glimt-test-swap-rename-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let (a, b, c) = (dir.join("a.png"), dir.join("b.png"), dir.join("c.png"));
         image::RgbImage::new(2, 2).save(&a).unwrap();
         image::RgbImage::new(3, 3).save(&b).unwrap();
@@ -10024,7 +9816,6 @@ mod tests {
             .is_none()));
         assert!(!c.exists(), "the other photo was renamed");
         assert_eq!(image::image_dimensions(&a).unwrap(), (3, 3));
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// A listing read while Rename Many renames files of the folder waits for the rename's
@@ -10035,7 +9826,7 @@ mod tests {
     /// rename's report came.
     #[test]
     fn a_listing_during_a_rename_waits_for_its_report() {
-        let d = contract_folder("listing-during-rename");
+        let d = contract_folder();
         let (a, r) = (d.join("a.png"), d.join("r.png"));
         let (mut app, ctx) = app_on(&d);
         assert!(run_background_until(&mut app, &ctx, |app| !app.working()));
@@ -10065,7 +9856,6 @@ mod tests {
         app.finish_rename_many(&ctx, job, renamed_whole());
         assert!(run_background_until(&mut app, &ctx, |app| !app.working()));
         assert!(app.is_file(app.list.shown(), &r), "{:?}", shown(&app));
-        std::fs::remove_dir_all(d).unwrap();
     }
 
     /// A listing waits while Rename Many renames files that it would show, whichever of them
@@ -10075,7 +9865,7 @@ mod tests {
     /// the folders moved its shown image to another file in the middle of the rename.
     #[test]
     fn a_rename_holds_back_the_listing_of_every_folder_it_renames_in() {
-        let d = contract_folder("rename-in-folders");
+        let d = contract_folder();
         let (mut app, _ctx) = app_on(&d);
         let (p, q) = (d.join("p"), d.join("q"));
         let from = vec![p.join("a.png"), q.join("s").join("b.png")];
@@ -10096,7 +9886,6 @@ mod tests {
             "a folder apart was held"
         );
         assert_eq!(super::folder_of_all(&[p.join("a"), p.join("b")]), p);
-        std::fs::remove_dir_all(d).unwrap();
     }
 
     /// The shown image renamed by Rename Many stays shown under its new name when the list
@@ -10104,7 +9893,7 @@ mod tests {
     /// again, without the old name, and the view moved to the next file.
     #[test]
     fn a_list_changed_during_a_rename_keeps_the_renamed_image_shown() {
-        let d = contract_folder("changed-during-rename");
+        let d = contract_folder();
         let (a, r) = (d.join("a.png"), d.join("r.png"));
         let (mut app, ctx) = app_on(&d);
         assert!(run_background_until(&mut app, &ctx, |app| !app.working()));
@@ -10124,7 +9913,6 @@ mod tests {
         assert!(run_background_until(&mut app, &ctx, |app| !app.working()));
         let shown = app.list.files().get(app.list.shown()).cloned();
         assert!(app.is_file(app.list.shown(), &r), "{shown:?}");
-        std::fs::remove_dir_all(d).unwrap();
     }
 
     /// A mark set in another window at a photo's new name while Rename Many ran stays with the
@@ -10144,7 +9932,7 @@ mod tests {
             (false, true, 5, 0),
             (false, false, 2, 4),
         ] {
-            let d = contract_folder("rename-marked-meanwhile");
+            let d = contract_folder();
             let (a, c) = (d.join("a.png"), d.join("c.png"));
             let (mut app, ctx) = app_on(&d);
             let rate = |app: &mut crate::App, p: &PathBuf, n: u8| {
@@ -10192,7 +9980,6 @@ mod tests {
                 (stars_a, stars_c),
                 "{case:?}"
             );
-            std::fs::remove_dir_all(d).unwrap();
         }
     }
 
@@ -10208,7 +9995,7 @@ mod tests {
     #[test]
     fn a_swap_followed_again_after_a_kill_keeps_its_marks_and_entries() {
         use crate::files::file_io::write_later_in_user_folders;
-        let dir = contract_folder("swap-followed-again");
+        let dir = contract_folder();
         let (a, b, plans) = (dir.join("a.png"), dir.join("b.png"), dir.join("plans"));
         let (mut app, ctx) = app_on(&dir);
         assert!(run_background_until(&mut app, &ctx, |app| !app.working()));
@@ -10299,7 +10086,6 @@ mod tests {
             std::slice::from_ref(&b),
             "the entry of a.png's photo"
         );
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// A swap by Rename Many whose plan cannot take the record that the collections' entries
@@ -10312,7 +10098,7 @@ mod tests {
     #[cfg(feature = "marks")]
     #[test]
     fn a_swap_whose_plan_cannot_note_the_hidden_names_waits_for_the_next_start() {
-        let dir = contract_folder("swap-note-refused");
+        let dir = contract_folder();
         let (a, b, plans) = (dir.join("a.png"), dir.join("b.png"), dir.join("plans"));
         let (mut app, ctx) = app_on(&dir);
         assert!(run_background_until(&mut app, &ctx, |app| !app.working()));
@@ -10400,7 +10186,6 @@ mod tests {
             std::slice::from_ref(&b),
             "the entry of a.png's photo"
         );
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// The report of a Rename Many that renamed every file and left an Undo of nothing.
@@ -10418,7 +10203,7 @@ mod tests {
     /// written to the old name, which may hold the other photo of a swap by then.
     #[test]
     fn a_sidecar_write_is_dropped_when_a_failed_rename_leaves_names_unknown() {
-        let d = contract_folder("write-after-stuck-rename");
+        let d = contract_folder();
         let a = d.join("a.png");
         std::fs::remove_file(crate::metadata::xmp::sidecar(&a)).unwrap();
         let (mut app, ctx) = app_on(&d);
@@ -10462,7 +10247,6 @@ mod tests {
             notice.contains("put back") && notice.contains("not saved"),
             "{notice}"
         );
-        std::fs::remove_dir_all(d).unwrap();
     }
 
     /// Stop, or a second close, leaves a sidecar write of one file, such as the info panel's
@@ -10470,7 +10254,7 @@ mod tests {
     /// panel showed the edit as saved.
     #[test]
     fn stop_leaves_a_sidecar_write_of_one_file() {
-        let d = contract_folder("stop-one-sidecar");
+        let d = contract_folder();
         let a = d.join("a.png");
         // The fixture's sidecar only says whose it is, which is not XMP to write into.
         std::fs::remove_file(crate::metadata::xmp::sidecar(&a)).unwrap();
@@ -10498,7 +10282,6 @@ mod tests {
             .file_operations
             .is_writing_sidecars()));
         assert_eq!(crate::metadata::xmp::read(&a).keywords, ["Oslo"]);
-        std::fs::remove_dir_all(d).unwrap();
     }
 
     /// A move, a rename and a delete wait for a sidecar write of their files that holds the
@@ -10506,7 +10289,7 @@ mod tests {
     /// asked for while a rename runs is `a_sidecar_write_during_a_rename_follows_its_photo`.
     #[test]
     fn file_operations_wait_for_a_sidecar_write() {
-        let d = contract_folder("held");
+        let d = contract_folder();
         let (mut app, ctx) = app_on(&d);
         let idle = |app: &crate::App| {
             (app.file_operations.jobs.iter()).all(|j| std::sync::Arc::strong_count(j) == 1)
@@ -10598,14 +10381,13 @@ mod tests {
             !crate::metadata::xmp::sidecar(&x).exists()
                 && !crate::metadata::xmp::sidecar(&y).exists()
         );
-        std::fs::remove_dir_all(d).unwrap();
     }
 
     /// The shown image renamed in place is decoded again under its new name, also when the list
     /// keeps its order, because forget_names dropped its decoded copy.
     #[test]
     fn a_renamed_shown_image_is_decoded_again() {
-        let dir = contract_folder("decode-again");
+        let dir = contract_folder();
         let (mut app, ctx) = app_on(&dir);
         let shown = |a: &crate::App| a.list.loaded_images().contains_key(&a.list.shown());
         assert!(run_background_until(&mut app, &ctx, |a| !a.working() && shown(a)));
@@ -10614,7 +10396,6 @@ mod tests {
         assert!(!shown(&app));
         app.start_listing(&ctx);
         assert!(run_background_until(&mut app, &ctx, |a| !a.working() && shown(a)));
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// A file moved, renamed or deleted takes what Glimt keeps of it by name along, so a file of
@@ -10622,7 +10403,7 @@ mod tests {
     /// mark.
     #[test]
     fn a_name_moved_or_gone_forgets_what_was_kept_of_it() {
-        let dir = contract_folder("forget");
+        let dir = contract_folder();
         let (mut app, ctx) = app_on(&dir);
         assert!(run_background_until(&mut app, &ctx, |a| !a.working()));
         for name in ["a.png", "b.png", "c.png"] {
@@ -10639,30 +10420,26 @@ mod tests {
             assert!(!app.list.sizes_and_dates().contains_key(name), "{name:?}");
             assert!(!app.broken_files.contains(name), "{name:?}");
         }
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// A name in the way of a rename counts as taken also when it is a link that points nowhere,
     /// because nothing may be made in its place.
     #[test]
     fn a_dangling_link_is_a_name_taken() {
-        let dir = std::env::temp_dir().join(format!("glimt-test-taken-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let to = dir.join("b.jpg");
         std::os::unix::fs::symlink(dir.join("nowhere"), &to).unwrap();
         assert_eq!(
             super::name_in_the_way(&to, &Default::default(), &mut Default::default()),
             Some(to.clone())
         );
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// A sidecar that cannot be removed with its photo is told, not left without a word, because
     /// the next file of that name would show its keywords.
     #[test]
     fn a_sidecar_left_by_a_delete_is_told() {
-        let dir = std::env::temp_dir().join(format!("glimt-test-side-left-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let a = dir.join("a.png");
         image::RgbImage::new(4, 4).save(&a).unwrap();
         // A folder by the sidecar's name cannot be removed as a file.
@@ -10676,15 +10453,13 @@ mod tests {
         let told = |app: &crate::App| (app.notice.text()).is_some_and(|n| n.contains("a.png.xmp"));
         assert!(run_background_until(&mut app, &ctx, told));
         assert!(!a.exists());
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// A permanent delete takes the photo's sidecar along also when the sidecar is a link that
     /// points nowhere, so no stray link is left under the name for a later file.
     #[test]
     fn a_delete_takes_a_dangling_sidecar_link_along() {
-        let dir = std::env::temp_dir().join(format!("glimt-test-dangling-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let a = dir.join("a.png");
         image::RgbImage::new(4, 4).save(&a).unwrap();
         let side = crate::metadata::xmp::sidecar(&a);
@@ -10693,7 +10468,6 @@ mod tests {
         app.delete_targets(&ctx, super::Removal::ForGood, Targets::at(vec![0]), None);
         let gone = |p: &std::path::Path| std::fs::symlink_metadata(p).is_err();
         assert!(run_background_until(&mut app, &ctx, |_| gone(&a) && gone(&side)));
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// A file written after a big move looks up the real paths only of the moved files that
@@ -10702,8 +10476,7 @@ mod tests {
     /// The moved file it is, reached through a link, still takes its new fingerprint.
     #[test]
     fn a_file_written_after_a_big_move_looks_up_only_its_namesakes() {
-        let dir = std::env::temp_dir().join(format!("glimt-test-namesakes-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let dir = crate::support::test_support::temp_dir();
         std::fs::create_dir_all(dir.join("moved")).unwrap();
         std::fs::write(dir.join("moved/1.png"), "turned").unwrap();
         std::os::unix::fs::symlink(dir.join("moved"), dir.join("link")).unwrap();
@@ -10726,7 +10499,6 @@ mod tests {
         };
         assert_eq!(pairs.len(), 10_000);
         assert!(pairs[1].2 != none && pairs[2].2 == none);
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// A photo whose look fails after its delete (a share that dropped for a moment) is not taken
@@ -10734,8 +10506,7 @@ mod tests {
     /// counted as gone, and the sidecar, with the photo's keywords and stars, was deleted for good.
     #[test]
     fn a_delete_keeps_the_sidecar_of_a_photo_it_could_not_look_at() {
-        let dir = std::env::temp_dir().join(format!("glimt-test-unseen-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let a = dir.join("a.png");
         image::RgbImage::new(4, 4).save(&a).unwrap();
         let side = crate::metadata::xmp::sidecar(&a);
@@ -10751,15 +10522,13 @@ mod tests {
         drop(share);
         assert!(done);
         assert_eq!(std::fs::read_to_string(&side).unwrap(), "a's");
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// A turn is not saved while other work changes the file (Rename Many, a move), because it
     /// could be saved over the photo that takes its name.
     #[test]
     fn a_turn_waits_for_other_work_on_its_file() {
-        let dir = std::env::temp_dir().join(format!("glimt-test-turn-held-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let a = dir.join("a.png");
         image::RgbImage::new(4, 4).save(&a).unwrap();
         let (mut app, ctx) = app_on(&dir);
@@ -10794,13 +10563,12 @@ mod tests {
             .file_operations
             .renaming
             .is_none()));
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// New Folder makes the folder in the background, and the list and the tree show it.
     #[test]
     fn makes_a_new_folder_in_the_background() {
-        let d = contract_folder("new-folder");
+        let d = contract_folder();
         let (mut app, ctx) = app_on(&d);
         assert!(run_background_until(&mut app, &ctx, |a| !a
             .folder
@@ -10824,7 +10592,6 @@ mod tests {
             .notice
             .text()
             .is_some()));
-        std::fs::remove_dir_all(d).unwrap();
     }
 
     /// What follows a file comes along through the one report of what happened on disk. An
@@ -10832,8 +10599,7 @@ mod tests {
     /// A file written over by Save As kept its old marks and stars, though it lost its sidecar.
     #[test]
     fn what_follows_a_file_comes_along() {
-        let dir = std::env::temp_dir().join(format!("glimt-test-follow-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         for name in ["a.png", "b.png"] {
             image::RgbImage::new(4, 4).save(dir.join(name)).unwrap();
         }
@@ -10904,14 +10670,13 @@ mod tests {
         assert!(app.search.reads_exif_again("b.png"));
         #[cfg(feature = "marks")]
         assert_eq!(app.marks.get(&b), (0, 0));
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// The same holds in a collection. Its file follows a rename, a move, a folder renamed and
     /// a delete.
     #[test]
     fn a_collection_follows_its_files() {
-        let d = contract_folder("collection");
+        let d = contract_folder();
         let gqv = d.join("col.gqv");
         let (mut app, ctx) = app_on(&gqv);
         let entries = |gqv: &std::path::Path| std::fs::read_to_string(gqv).unwrap();
@@ -10952,7 +10717,6 @@ mod tests {
             .unwrap();
         app.delete_targets(&ctx, super::Removal::ForGood, Targets::at(vec![b]), None);
         assert!(run_background_until(&mut app, &ctx, |_| !entries(&gqv).contains("b.png")));
-        std::fs::remove_dir_all(d).unwrap();
     }
 
     /// A saved collection that is not open follows a rename too, as in Geeqie, so its entry
@@ -10960,7 +10724,7 @@ mod tests {
     /// with the others, because a second pass would undo a swap.
     #[test]
     fn saved_collections_follow_their_files() {
-        let d = contract_folder("saved-collections");
+        let d = contract_folder();
         let dir = crate::model::collections::collections_dir().unwrap();
         std::fs::create_dir_all(&dir).unwrap();
         let saved = dir.join(format!("follow-{}.gqv", std::process::id()));
@@ -10996,14 +10760,13 @@ mod tests {
             assert_eq!(entries(), swapped, "opened {}", opened.display());
         }
         std::fs::remove_file(&saved).unwrap();
-        std::fs::remove_dir_all(d).unwrap();
     }
 
     /// A collection's entries also follow Rename Many, a move to the trash and the Undo of
     /// each, and the Undo of a move. Each Undo puts the entry back in its place.
     #[test]
     fn a_collection_follows_undo_and_the_trash() {
-        let d = contract_folder("collection-undo");
+        let d = contract_folder();
         let gqv = d.join("col.gqv");
         let (mut app, ctx) = app_on(&gqv);
         // The entries as paths inside the folder, in the collection's order.
@@ -11105,15 +10868,13 @@ mod tests {
             &["sub/a.png", "b.png"]
         )));
         empty_trash_of(&d);
-        std::fs::remove_dir_all(d).unwrap();
     }
 
     /// Files held back by `hold_back_while_writing`, as a tool running on them is, hold back
     /// every other operation on them until they are let go.
     #[test]
     fn held_back_files_hold_back_other_operations() {
-        let dir = std::env::temp_dir().join(format!("glimt-test-hold-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let a = dir.join("a.png");
         image::RgbImage::new(2, 2).save(&a).unwrap();
         let (mut app, _ctx) = crate::support::test_support::app_on(&dir);
@@ -11124,7 +10885,6 @@ mod tests {
         assert!(again.is_none());
         drop(held_back);
         assert!(app.are_free_to_change(std::slice::from_ref(&a)));
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// The names that a job log found at the start holds wait while the start looks at it: a
@@ -11134,8 +10894,7 @@ mod tests {
     /// marks and stars at its old name, untold (R3-1).
     #[test]
     fn names_of_job_logs_found_at_the_start_wait_for_its_look() {
-        let d = std::env::temp_dir().join(format!("glimt-test-at-start-{}", std::process::id()));
-        std::fs::create_dir_all(&d).unwrap();
+        let d = crate::support::test_support::temp_dir();
         let (photo, renamed) = (d.join("a.png"), d.join("b.png"));
         image::RgbImage::new(2, 2).save(&photo).unwrap();
         let (mut app, ctx) = app_on(&d);
@@ -11190,7 +10949,6 @@ mod tests {
         app.receive_operation_report(&ctx);
         assert!(!app.are_free_to_change(std::slice::from_ref(&photo)));
         assert!(app.notice.text().is_some_and(|t| t.contains("later start")));
-        std::fs::remove_dir_all(d).unwrap();
     }
 
     /// A Copy of a file to a free name that a job log the start kept holds is refused, and the
@@ -11201,7 +10959,7 @@ mod tests {
     /// start take that folder for still there, and the marks kept under it did not follow (R5-2).
     #[test]
     fn a_copy_to_a_name_that_a_kept_job_log_holds_is_refused() {
-        let d = contract_folder("copy-to-a-held-name");
+        let d = contract_folder();
         let (photo, old_name) = (d.join("a.png"), d.join("sub/a.png"));
         // A Rename Folder cut short renamed a folder from `trip`, and `day` is another folder.
         let (old_folder, day) = (d.join("trip"), d.join("day"));
@@ -11250,15 +11008,13 @@ mod tests {
         assert!(run_background_until(&mut app, &ctx, |a| !a.working()));
         assert!(!old_folder.exists(), "a new folder made at a held name");
         assert!(app.notice.text().is_some_and(|t| t.contains("later start")));
-        std::fs::remove_dir_all(d).unwrap();
     }
 
     /// A tool's thread holds only the files the tool takes, once it has sorted them, so a tool
     /// for RAW files left open does not hold back the JPEGs selected beside them.
     #[test]
     fn held_back_files_let_go_of_what_the_work_does_not_change() {
-        let dir = std::env::temp_dir().join(format!("glimt-test-hold-only-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let (raw, jpeg) = (dir.join("a.cr2"), dir.join("a.jpg"));
         let (mut app, _ctx) = crate::support::test_support::app_on(&dir);
         let both = vec![raw.clone(), jpeg.clone()];
@@ -11267,13 +11023,11 @@ mod tests {
         assert!(app.are_free_to_change(std::slice::from_ref(&jpeg)));
         assert!(!app.are_free_to_change(std::slice::from_ref(&raw)));
         drop(held_back);
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
-    /// Returns a folder of its own for a test named `name`, with the 4×4 PNGs `files` in it.
-    fn folder_with(name: &str, files: &[&str]) -> std::path::PathBuf {
-        let dir = std::env::temp_dir().join(format!("glimt-test-{name}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+    /// Returns a folder of a test's own, with the 4×4 PNGs `files` in it.
+    fn folder_with(files: &[&str]) -> crate::support::test_support::TempDir {
+        let dir = crate::support::test_support::temp_dir();
         std::fs::create_dir_all(dir.join("sub")).unwrap();
         for file in files {
             image::RgbImage::new(4, 4).save(dir.join(file)).unwrap();
@@ -11292,12 +11046,11 @@ mod tests {
     /// for it stays open. Before, the thread ended with nothing told.
     #[test]
     fn a_panic_in_background_work_is_told_as_a_failed_write() {
-        let dir = folder_with("panic-told", &[]);
+        let dir = folder_with(&[]);
         let (mut app, ctx) = app_on(&dir);
         let kept = super::Names::Kept;
         assert!(app.run_in_background(&ctx, Vec::new(), kept, || panic!("a broken file")));
         assert!(matches!(told_to(&app), Some(Told::FailedWrite(_))));
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// When the thread of a Rename Many ends without an answer (a file broke it), the folder is
@@ -11305,7 +11058,7 @@ mod tests {
     /// a listing held back while the rename ran, read in the middle of it, stood for the list.
     #[test]
     fn a_rename_that_breaks_reads_the_folder_again() {
-        let dir = folder_with("rename-thread-ends", &["a.png", "b.png"]);
+        let dir = folder_with(&["a.png", "b.png"]);
         let a = dir.join("a.png");
         let (mut app, ctx) = app_on(&dir);
         assert!(run_background_until(&mut app, &ctx, |app| app
@@ -11334,7 +11087,6 @@ mod tests {
             "the folder was not read again"
         );
         lock_even_if_poisoned(&crate::support::threads::BREAKING_FILES).retain(|p| *p != a);
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// A file that breaks a delete is told as a failed write, and the report still comes, so
@@ -11342,7 +11094,7 @@ mod tests {
     /// and no report.
     #[test]
     fn a_file_that_breaks_a_delete_is_told_and_reported() {
-        let dir = folder_with("delete-breaks", &["a.png", "b.png"]);
+        let dir = folder_with(&["a.png", "b.png"]);
         let a = dir.join("a.png");
         lock_even_if_poisoned(&crate::support::threads::BREAKING_FILES).push(a.clone());
         let (mut app, ctx) = app_on(&dir);
@@ -11354,7 +11106,6 @@ mod tests {
             .is_empty()));
         assert!(a.exists());
         lock_even_if_poisoned(&crate::support::threads::BREAKING_FILES).retain(|p| *p != a);
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// A file that breaks a move costs only that file: the files after it are moved, told as a
@@ -11363,7 +11114,7 @@ mod tests {
     /// stayed under their old names.
     #[test]
     fn a_file_that_breaks_a_move_costs_only_that_file() {
-        let dir = folder_with("move-breaks", &["a.png", "b.png"]);
+        let dir = folder_with(&["a.png", "b.png"]);
         let (a, b, sub) = (dir.join("a.png"), dir.join("b.png"), dir.join("sub"));
         lock_even_if_poisoned(&crate::support::threads::BREAKING_FILES).push(a.clone());
         let (mut app, ctx) = app_on(&dir);
@@ -11381,14 +11132,13 @@ mod tests {
             .undo
             .is_some()));
         lock_even_if_poisoned(&crate::support::threads::BREAKING_FILES).retain(|p| *p != a);
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// A sidecar whose writing panics counts as one that failed, and the files after it are
     /// still written. Before, the whole job stopped at that file.
     #[test]
     fn a_sidecar_that_breaks_the_writer_costs_only_that_file() {
-        let dir = folder_with("sidecar-breaks", &["a.png", "b.png"]);
+        let dir = folder_with(&["a.png", "b.png"]);
         let (a, b) = (dir.join("a.png"), dir.join("b.png"));
         let (mut app, ctx) = app_on(&dir);
         let written = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
@@ -11415,7 +11165,6 @@ mod tests {
         ];
         assert_eq!(told_to(&app), Some(Told::Several(failed)));
         assert_eq!(*lock_even_if_poisoned(&written), [b]);
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// A sidecar write that fails, in a job whose report has no words for it (the info
@@ -11423,7 +11172,7 @@ mod tests {
     /// failure itself through a notice sender of its own, which nothing held it to.
     #[test]
     fn a_sidecar_write_that_fails_is_told_by_its_own_text() {
-        let dir = folder_with("sidecar-fails", &["a.png"]);
+        let dir = folder_with(&["a.png"]);
         let (mut app, ctx) = app_on(&dir);
         app.write_sidecars(
             &ctx,
@@ -11438,14 +11187,13 @@ mod tests {
                 "Could not save the keywords: full".into()
             ))
         );
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// Risk: a sidecar write whose report counts the failures drops the first failure's own
     /// words, so the user learns that a write failed but not why.
     #[test]
     fn a_sidecar_write_that_fails_is_told_by_its_words_beside_the_count() {
-        let dir = folder_with("sidecar-fails-counted", &["a.png"]);
+        let dir = folder_with(&["a.png"]);
         let (mut app, ctx) = app_on(&dir);
         app.write_sidecars(
             &ctx,
@@ -11459,7 +11207,6 @@ mod tests {
             Told::FailedWrite("Could not save the keywords: full".into()),
         ];
         assert_eq!(told_to(&app), Some(Told::Several(failed)));
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// A Rename Many whose thread breaks is told as a failed write, as the names may be half
@@ -11467,7 +11214,7 @@ mod tests {
     /// close that waited for the renames closed over.
     #[test]
     fn a_rename_many_that_breaks_is_told_as_a_failed_write() {
-        let dir = folder_with("rename-breaks", &["a.png"]);
+        let dir = folder_with(&["a.png"]);
         let a = dir.join("a.png");
         lock_even_if_poisoned(&crate::support::threads::BREAKING_FILES).push(a.clone());
         let (mut app, ctx) = app_on(&dir);
@@ -11484,17 +11231,16 @@ mod tests {
             .is_none()));
         assert!(a.exists());
         lock_even_if_poisoned(&crate::support::threads::BREAKING_FILES).retain(|p| *p != a);
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
-    /// Makes `a.png` and a larger `b.png` in a new folder named after `name`, and the files
+    /// Makes `a.png` and a larger `b.png` in a new folder, and the files
     /// picked, `a.png` with the fingerprint it has now. Then it swaps the two names, as another
     /// window or program may while a question about `a.png` is open.
-    fn picked_then_swapped(name: &str) -> (std::path::PathBuf, crate::files::file_io::PickedFiles) {
-        let dir =
-            std::env::temp_dir().join(format!("glimt-test-picked-{name}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+    fn picked_then_swapped() -> (
+        crate::support::test_support::TempDir,
+        crate::files::file_io::PickedFiles,
+    ) {
+        let dir = crate::support::test_support::temp_dir();
         let (a, b) = (dir.join("a.png"), dir.join("b.png"));
         image::RgbImage::new(2, 2).save(&a).unwrap();
         image::RgbImage::new(3, 3).save(&b).unwrap();
@@ -11512,7 +11258,7 @@ mod tests {
     #[test]
     fn a_delete_confirmed_leaves_another_file_at_the_name_alone() {
         for removal in [super::Removal::ForGood, super::Removal::Trash] {
-            let (dir, picked) = picked_then_swapped(&format!("delete-swapped-{removal:?}"));
+            let (dir, picked) = picked_then_swapped();
             let (mut app, ctx) = app_on(&dir);
             let a = crate::model::list::FileId::in_a_test("a.png", None);
             let asked = super::Asked::new(app.opened_folder_hash(), vec![a], None, picked);
@@ -11524,7 +11270,6 @@ mod tests {
             assert!(dir.join("b.png").exists());
             let told = app.notice.text().unwrap_or_default().to_owned();
             assert!(told.contains("changed"), "{told}");
-            std::fs::remove_dir_all(dir).unwrap();
         }
     }
 
@@ -11535,7 +11280,7 @@ mod tests {
         use crate::ui::dialogs::Prompt;
         for prompt in [Prompt::Rename, Prompt::RenameMany] {
             let many = matches!(prompt, Prompt::RenameMany);
-            let (dir, picked) = picked_then_swapped(&format!("rename-swapped-{many}"));
+            let (dir, picked) = picked_then_swapped();
             let (mut app, ctx) = app_on(&dir);
             app.list.select([0].into());
             let a = crate::model::list::FileId::in_a_test("a.png", None);
@@ -11548,7 +11293,6 @@ mod tests {
             assert!(!dir.join("c.png").exists() && !dir.join("x1.png").exists());
             let told = app.notice.text().unwrap_or_default().to_owned();
             assert!(told.contains("changed"), "{told}");
-            std::fs::remove_dir_all(dir).unwrap();
         }
     }
 
@@ -11557,7 +11301,7 @@ mod tests {
     #[test]
     fn a_folder_answered_about_is_left_alone_when_another_took_its_path() {
         for trash in [false, true] {
-            let dir = contract_folder(&format!("folder-swapped-{trash}"));
+            let dir = contract_folder();
             let sub = dir.join("sub");
             let (mut app, ctx) = app_on(&dir);
             // The folder is read again for the refusal, not for the change that the watcher saw.
@@ -11586,7 +11330,6 @@ mod tests {
                 run_background_until(&mut app, &ctx, listed),
                 "not read again"
             );
-            std::fs::remove_dir_all(dir).unwrap();
         }
     }
 
@@ -12141,8 +11884,7 @@ mod tests {
     /// Risk: the folder at Sub is told to be at the hidden name, and its marks stay under sub.
     #[test]
     fn a_rename_folder_to_another_case_whose_second_answer_is_lost_has_its_new_name() {
-        let dir = std::env::temp_dir().join(format!("glimt-test-fold-lost-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let dir = crate::support::test_support::temp_dir();
         let (sub, new) = (dir.join("sub"), dir.join("Sub"));
         std::fs::create_dir_all(&sub).unwrap();
         std::fs::write(sub.join("a.jpg"), "a").unwrap();
@@ -12161,7 +11903,6 @@ mod tests {
             .map(|e| e.unwrap().file_name())
             .collect();
         assert_eq!(names, ["Sub"]);
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// A Rename Folder to another case of its name where a folder of that name is there, on a
@@ -12169,8 +11910,7 @@ mod tests {
     /// Risk: the folder stays at the hidden name after the second rename is refused.
     #[test]
     fn a_rename_folder_to_another_case_that_is_taken_puts_the_folder_back() {
-        let dir = std::env::temp_dir().join(format!("glimt-test-fold-back-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let dir = crate::support::test_support::temp_dir();
         let (sub, other) = (dir.join("sub"), dir.join("Sub"));
         std::fs::create_dir_all(&sub).unwrap();
         std::fs::create_dir_all(&other).unwrap();
@@ -12181,7 +11921,6 @@ mod tests {
         assert!(matches!(ended, super::FolderRenameEnded::KeptItsName(_)));
         assert_eq!(std::fs::read_to_string(sub.join("a.jpg")).unwrap(), "a");
         assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 2);
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// A Move Folder to Trash of a folder of photos with a sidecar, killed, and cut off by a

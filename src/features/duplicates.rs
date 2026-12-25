@@ -1235,8 +1235,7 @@ mod tests {
     /// and the user's selection was gone.
     #[test]
     fn checked_files_the_search_hides_are_not_trashed() {
-        let dir = std::env::temp_dir().join(format!("glimt-test-dup-hid-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let (mut app, ctx) = crate::support::test_support::app_on(&dir);
         app.list
             .set_files(["a.png", "b.png", "c.png"].map(Into::into).to_vec());
@@ -1253,7 +1252,6 @@ mod tests {
         );
         assert_eq!(app.list.selected(), &[2].into());
         assert!(!app.asking_about_selection());
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// Move to Trash with checked files that the list no longer has (another folder opened
@@ -1261,8 +1259,7 @@ mod tests {
     /// Risk: the click does nothing and says nothing, or clears the user's selection.
     #[test]
     fn checked_files_no_longer_listed_are_told() {
-        let dir = std::env::temp_dir().join(format!("glimt-test-dup-gone-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let (mut app, ctx) = crate::support::test_support::app_on(&dir);
         app.list
             .set_files(["c.png", "d.png"].map(Into::into).to_vec());
@@ -1278,7 +1275,6 @@ mod tests {
         );
         assert_eq!(app.list.selected(), &[1].into());
         assert!(!app.asking_about_selection());
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// A group whose unchecked file the search has no fingerprint of keeps its checked files,
@@ -1305,7 +1301,7 @@ mod tests {
     /// target leaves as it was, and the copy, now the only one of the original, was trashed.
     #[test]
     fn a_copy_whose_original_behind_a_link_was_edited_is_not_trashed() {
-        let dir = std::env::temp_dir().join(format!("glimt-test-dup-link-{}", std::process::id()));
+        let dir = crate::support::test_support::temp_dir();
         std::fs::create_dir_all(dir.join("elsewhere")).unwrap();
         let (original, copy, link) = (
             dir.join("elsewhere/original.png"),
@@ -1325,7 +1321,6 @@ mod tests {
         std::fs::write(&original, "edited by its own path").unwrap();
         let groups = find_duplicates.kept_beside_checked();
         assert!(!crate::files::file_io::are_as_seen(&groups[0].1));
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// Find Duplicates tells how a delete of its files went by what the delete judged of each,
@@ -1376,18 +1371,18 @@ mod tests {
         );
     }
 
-    /// An `App` on a folder of its own named after `name`, with a.png and its copy b.png found by
-    /// Find Duplicates and b.png checked.
-    fn copies_found(
-        name: &str,
-    ) -> (
+    /// An `App` on a folder of its own, with a.png and its copy b.png found by Find Duplicates and
+    /// b.png checked, and that folder last.
+    fn copies_found() -> (
         crate::App,
         egui::Context,
         super::FindDuplicates,
         [PathBuf; 2],
+        crate::support::test_support::TempDir,
     ) {
         use crate::support::test_support::{app_on, contract_folder, run_background_until};
-        let dir = contract_folder(name).join("copies");
+        let whole = contract_folder();
+        let dir = whole.join("copies");
         std::fs::create_dir_all(&dir).unwrap();
         let (a, b) = (dir.join("a.png"), dir.join("b.png"));
         image::RgbImage::new(3, 3).save(&a).unwrap();
@@ -1402,7 +1397,7 @@ mod tests {
         let mut found = super::FindDuplicates::new();
         (found.groups, found.seen) = (groups, seen);
         found.checked = [b.clone()].into();
-        (app, ctx, found, [a, b])
+        (app, ctx, found, [a, b], whole)
     }
 
     /// Delete permanently in Find Duplicates asks also with "Confirm permanent file delete" off,
@@ -1411,7 +1406,7 @@ mod tests {
     #[test]
     fn the_permanent_button_always_asks() {
         use crate::support::test_support::run_background_until;
-        let (mut app, ctx, found, [a, b]) = copies_found("dup-for-good");
+        let (mut app, ctx, found, [a, b], _dir) = copies_found();
         app.config.confirm_delete = false;
         app.find_duplicates = Some(found);
         app.delete_checked(&ctx, Removal::ForGood);
@@ -1441,8 +1436,6 @@ mod tests {
         assert!(!app.modal_open(), "Shift+Delete asks");
         assert!(run_background_until(&mut app, &ctx, |app| !app.working()));
         assert!(!a.exists());
-        let dir = a.parent().and_then(Path::parent).unwrap();
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// A file that is gone takes with it the checks that its group was made for: those of a group
@@ -1515,7 +1508,7 @@ mod tests {
                 Some(bytes) => std::fs::write(file, bytes),
                 None => std::fs::remove_file(file),
             };
-            let (mut app, ctx, found, files) = copies_found(&format!("dup-changed-{case}"));
+            let (mut app, ctx, found, files, _dir) = copies_found();
             if is_before {
                 change(&files[at]).unwrap();
             }
@@ -1537,8 +1530,6 @@ mod tests {
             assert!(told.contains("b.png") && told.contains("changed"), "{told}");
             let is_of_the_kept = told.contains("another file of its group");
             assert_eq!(is_of_the_kept, at == 0, "{removal:?}, {case}: {told}");
-            let dir = files[0].parent().and_then(Path::parent).unwrap();
-            std::fs::remove_dir_all(dir).unwrap();
         }
     }
 
@@ -1599,10 +1590,7 @@ mod tests {
     #[test]
     fn a_copy_the_trash_refused_stays_when_its_original_was_edited() {
         use crate::support::test_support::{SimulatedShare, app_on, run_background_until};
-        let dir =
-            std::env::temp_dir().join(format!("glimt-test-dup-refused-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let (a, b) = (dir.join("a.png"), dir.join("b.png"));
         image::RgbImage::new(3, 3).save(&a).unwrap();
         std::fs::copy(&a, &b).unwrap();
@@ -1638,7 +1626,6 @@ mod tests {
         let told = app.notice.text().unwrap_or_default();
         assert!(told.contains("another file of its group"), "{told}");
         drop(share);
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// The result follows the reports of deletes of the files that the search found, whoever
@@ -1716,9 +1703,7 @@ mod tests {
     #[test]
     fn a_delete_and_its_undo_reach_the_result() {
         use crate::support::test_support::{app_on, run_background_until};
-        let dir = std::env::temp_dir().join(format!("glimt-test-dup-told-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let pid = std::process::id();
         let (a, b) = (
             dir.join(format!("a{pid}.png")),
@@ -1756,7 +1741,6 @@ mod tests {
         app.undo(&ctx);
         assert!(run_background_until(&mut app, &ctx, |app| !app.working() && b.exists()));
         assert_eq!(result(&app), None);
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// The question before a delete for good says of how many groups no file is left.
@@ -1764,7 +1748,7 @@ mod tests {
     #[test]
     fn the_question_tells_of_groups_with_no_file_left() {
         use crate::support::test_support::texts_drawn;
-        let (mut app, ctx, found, [a, b]) = copies_found("dup-none-left");
+        let (mut app, ctx, found, [a, b], _dir) = copies_found();
         app.find_duplicates = Some(found);
         let mut told = |checked: &[&PathBuf], by| {
             let found = app.find_duplicates.as_mut().unwrap();
@@ -1795,7 +1779,7 @@ mod tests {
         use crate::support::test_support::{
             click_at, middle_of, run_background_until, texts_drawn,
         };
-        let (mut app, ctx, found, [_, b]) = copies_found("dup-own-job");
+        let (mut app, ctx, found, [_, b], _dir) = copies_found();
         let copies = crate::files::file_ops::JobWrites::Copies;
         let copying = app.start_job_of("Copying", 3, copies, Vec::new()).unwrap();
         let stop = copying.offer_stop();
@@ -1820,8 +1804,6 @@ mod tests {
         assert!(!copying.was_stopped());
         drop((lock, stop, copying));
         assert!(run_background_until(&mut app, &ctx, |app| !app.working()));
-        let dir = b.parent().and_then(Path::parent).unwrap();
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// Only groups of identical files offer to check all but the first, and go at once.
@@ -1869,8 +1851,7 @@ mod tests {
     /// Files of one hash are grouped only when their bytes are the same.
     #[test]
     fn compares_the_bytes() {
-        let dir = std::env::temp_dir().join(format!("glimt-test-bytes-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let files: Vec<std::path::PathBuf> = ["a", "b", "c"].iter().map(|n| dir.join(n)).collect();
         std::fs::write(&files[0], vec![7u8; 100_000]).unwrap();
         std::fs::write(&files[1], vec![7u8; 100_000]).unwrap();
@@ -1879,15 +1860,13 @@ mod tests {
         std::fs::write(&files[2], other).unwrap();
         let groups = super::same_contents(files.clone(), &super::Progress::default());
         assert_eq!(groups, [files[..2].to_vec()]);
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// One file reached by two paths whose real paths differ, through a bind mount or a hard
     /// link, is no duplicate of itself, so "all but the first" never checks its only copy.
     #[test]
     fn one_file_reached_twice_is_one_file() {
-        let dir = std::env::temp_dir().join(format!("glimt-test-twice-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let files: Vec<std::path::PathBuf> = ["a", "b", "c"].iter().map(|n| dir.join(n)).collect();
         std::fs::write(&files[0], vec![7u8; 1000]).unwrap();
         std::fs::hard_link(&files[0], &files[1]).unwrap();
@@ -1895,15 +1874,13 @@ mod tests {
         let p = super::Progress::default();
         let (groups, _) = super::find(files.clone(), super::By::Checksum, false, false, &p);
         assert_eq!(groups, [vec![files[0].clone(), files[2].clone()]]);
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// Stop leaves a file being read, and the search, at once: the reads look at Cancel, and
     /// the window no longer waits for the thread's answer.
     #[test]
     fn stop_leaves_at_once() {
-        let dir = std::env::temp_dir().join(format!("glimt-test-stop-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let file = dir.join("a");
         std::fs::write(&file, vec![7u8; 100_000]).unwrap();
         let p = super::Progress::default();
@@ -1933,8 +1910,7 @@ mod tests {
     /// window has taken the groups; before, the search ran without it.
     #[test]
     fn the_sizes_come_with_the_groups() {
-        let dir = std::env::temp_dir().join(format!("glimt-test-dup-sizes-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let (a, b) = (dir.join("a.png"), dir.join("b.png"));
         image::RgbImage::new(3, 3).save(&a).unwrap();
         std::fs::copy(&a, &b).unwrap();
@@ -1957,7 +1933,6 @@ mod tests {
         assert_eq!(groups.len(), 1);
         let size = std::fs::metadata(&a).unwrap().len();
         assert_eq!((sizes[&a], sizes[&b]), (size, size));
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     use super::*;
@@ -2198,8 +2173,7 @@ mod tests {
     /// in the last of them.
     #[test]
     fn a_search_makes_the_passes_the_window_shows() {
-        let dir = std::env::temp_dir().join(format!("glimt-test-steps-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let files: Vec<PathBuf> = ["a.png", "b.png"].iter().map(|n| dir.join(n)).collect();
         image::RgbaImage::from_pixel(8, 8, image::Rgba([9, 0, 0, 255]))
             .save(&files[0])
@@ -2215,13 +2189,11 @@ mod tests {
                 steps(by).last()
             );
         }
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
     fn finds_duplicates() {
-        let dir =
-            std::env::temp_dir().join(format!("glimt-test-find_duplicates-{}", std::process::id()));
+        let dir = crate::support::test_support::temp_dir();
         std::fs::create_dir_all(dir.join("sub")).unwrap();
         let (a, b, c, d) = (
             dir.join("a.png"),
@@ -2271,6 +2243,5 @@ mod tests {
         std::os::unix::fs::symlink(&dir, &folder).unwrap();
         let twice = vec![a.clone(), folder.join("a.png"), d.clone()];
         assert!(find(twice, By::Checksum, false, false, &p).0.is_empty());
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

@@ -644,7 +644,7 @@ mod tests {
     #[test]
     fn copies_only_the_images_picked() {
         use crate::support::test_support::{app_on, contract_folder, run_background_until};
-        let dir = contract_folder("sharing-swapped");
+        let dir = contract_folder();
         let a = dir.join("a.png");
         let picked = (a.clone(), crate::files::file_io::fingerprint(&a).unwrap());
         let picked = crate::files::file_io::PickedFiles::recorded(vec![picked]);
@@ -662,7 +662,6 @@ mod tests {
         assert!(!dir.join("sub/a.png").exists());
         let told = app.notice.text().unwrap_or_default().to_owned();
         assert!(told.contains("changed"), "{told}");
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// The look that the image is still the one picked comes after the last read of it and of
@@ -671,10 +670,7 @@ mod tests {
     #[test]
     fn the_image_is_looked_at_after_it_is_read() {
         use crate::metadata::xmp::SIDECAR_READS;
-        let dir = std::env::temp_dir().join(format!(
-            "glimt-test-sharing-read-first-{}",
-            std::process::id()
-        ));
+        let dir = crate::support::test_support::temp_dir();
         let out = dir.join("out");
         std::fs::create_dir_all(&out).unwrap();
         let a = dir.join("a.png");
@@ -695,7 +691,6 @@ mod tests {
         assert_eq!(reads_before_the_look.get(), Some(1));
         assert_eq!((outcome.copied, outcome.errors.len()), (0, 1));
         assert!(!out.join("a.png").exists());
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// A copy takes its name only under the lock of the sidecar of that name, held from the look
@@ -704,10 +699,7 @@ mod tests {
     /// in between went to the copy.
     #[test]
     fn a_copy_takes_its_name_under_the_sidecars_lock() {
-        let dir = std::env::temp_dir().join(format!(
-            "glimt-test-sharing-sidecar-lock-{}",
-            std::process::id()
-        ));
+        let dir = crate::support::test_support::temp_dir();
         let out = dir.join("out");
         std::fs::create_dir_all(&out).unwrap();
         let a = dir.join("a.png");
@@ -734,7 +726,6 @@ mod tests {
         drop(sidecar_lock);
         assert_eq!(copying.join().unwrap(), (0, 1));
         assert!(!target.exists());
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// The notice at the end tells how many were copied where, and why the others were not.
@@ -757,9 +748,7 @@ mod tests {
     /// waited for them open. Before, they were a plain notice, and the window closed over it.
     #[test]
     fn copies_not_made_are_a_failed_write() {
-        let dir =
-            std::env::temp_dir().join(format!("glimt-test-sharing-fails-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let png = dir.join("a.png");
         image::RgbImage::new(4, 4).save(&png).unwrap();
         let (mut app, ctx) = crate::support::test_support::app_on(&dir);
@@ -769,15 +758,13 @@ mod tests {
         app.copy_for_sharing_into_real_folder(&ctx, picked, folder, (kept, super::Naming::Own));
         let told = app.notices.recv_timeout(std::time::Duration::from_secs(5));
         assert!(matches!(told, Ok(super::Told::FailedWrite(_))), "{told:?}");
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// Two photos of one name from two folders, as listed with subfolders: the second is left
     /// out and told, or with new names ticked, copied as "NAME-2.EXT".
     #[test]
     fn photos_of_one_name_get_new_names() {
-        let dir =
-            std::env::temp_dir().join(format!("glimt-test-sharing-clash-{}", std::process::id()));
+        let dir = crate::support::test_support::temp_dir();
         let (a, b, out) = (dir.join("a/x.png"), dir.join("b/x.png"), dir.join("out"));
         for d in [&dir.join("a"), &dir.join("b"), &out] {
             std::fs::create_dir_all(d).unwrap();
@@ -839,7 +826,6 @@ mod tests {
         let naming = super::Naming::OwnOrNumbered;
         renamed.copy_into((&b, &|_| Ok(())), (&out, &held), &kept, naming);
         assert!(out.join("x-6.png").exists() && !out.join("x-5.png").exists());
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// Neutral names are numbered past every name in the folder, also past a thousand copies
@@ -850,10 +836,7 @@ mod tests {
     /// mode 0733) takes a few dozen looks (#220).
     #[test]
     fn neutral_names_go_past_a_thousand_names_taken() {
-        let dir = std::env::temp_dir().join(format!(
-            "glimt-test-sharing-thousand-{}",
-            std::process::id()
-        ));
+        let dir = crate::support::test_support::temp_dir();
         let out = dir.join("out");
         std::fs::create_dir_all(&out).unwrap();
         let a = dir.join("a.png");
@@ -889,7 +872,6 @@ mod tests {
             let made = out.join(format!("image-{job}.png"));
             assert_eq!(image::image_dimensions(made).unwrap(), (4, 4));
         }
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// A copy left out for a sidecar at its own name without its image, or for a look that
@@ -897,10 +879,7 @@ mod tests {
     /// both were told as "the folder has files of those names", which the user could not find.
     #[test]
     fn a_name_with_only_a_sidecar_is_told_by_that_sidecar() {
-        let dir = std::env::temp_dir().join(format!(
-            "glimt-test-sharing-leftover-{}",
-            std::process::id()
-        ));
+        let dir = crate::support::test_support::temp_dir();
         let out = dir.join("out");
         std::fs::create_dir_all(&out).unwrap();
         let (a, b) = (dir.join("a.png"), dir.join("b.png"));
@@ -934,7 +913,6 @@ mod tests {
         assert!(told.contains("could not look at"), "{told}");
         assert_eq!(std::fs::read_to_string(&leftover).unwrap(), "left");
         assert!(!out.join("a.png").exists());
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// With the file name left out, the copies are named "image-1.EXT", "image-2.EXT" …,
@@ -943,8 +921,7 @@ mod tests {
     /// it, whatever the user left out.
     #[test]
     fn copies_without_their_file_names_get_neutral_names() {
-        let dir =
-            std::env::temp_dir().join(format!("glimt-test-sharing-neutral-{}", std::process::id()));
+        let dir = crate::support::test_support::temp_dir();
         let out = dir.join("out");
         std::fs::create_dir_all(&out).unwrap();
         let (a, b) = (dir.join("PXL_20231004_142355.png"), dir.join("b.png"));
@@ -983,6 +960,5 @@ mod tests {
             (5, 5)
         );
         assert!(!out.join("PXL_20231004_142355.png").exists());
-        std::fs::remove_dir_all(dir).unwrap();
     }
 }

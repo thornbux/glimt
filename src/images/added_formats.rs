@@ -274,8 +274,7 @@ mod tests {
     /// extensions left out.
     #[test]
     fn decodes_through_a_program() {
-        let dir = std::env::temp_dir().join(format!("glimt-test-formats-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         // A PPM under another name: `cat` is the program, the path given inside a word (x%f).
         let file = dir.join("a picture.xyz");
         image::RgbImage::new(6, 3)
@@ -375,7 +374,6 @@ mod tests {
         );
         assert!(super::parse("Name=No file\nExtensions=xyz\nExec=cat", &dir).is_none());
         assert!(super::parse("Name=No ext\nExec=cat %f", Path::new("/")).is_none());
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// While an added format's program runs for a thumbnail or an image read ahead, the shown
@@ -383,9 +381,7 @@ mod tests {
     /// its program ended, up to 30 seconds, and the shown image waited behind it.
     #[test]
     fn a_running_program_holds_none_of_the_budget() {
-        let dir =
-            std::env::temp_dir().join(format!("glimt-test-running-format-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let file = dir.join("slow.xyz");
         image::RgbImage::new(6, 3)
             .write_to(
@@ -409,7 +405,6 @@ mod tests {
         drop(whole);
         assert_eq!(thumbnail.join().unwrap(), Ok(6));
         assert!(waited < Duration::from_secs(1), "waited {waited:?}");
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// What an added format's program writes counts in the decodes' budget while the program
@@ -417,9 +412,7 @@ mod tests {
     /// decoding thread could hold up to 512 MB outside the budget.
     #[test]
     fn a_running_programs_output_counts_in_the_budget() {
-        let dir =
-            std::env::temp_dir().join(format!("glimt-test-format-output-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let file = dir.join("writes.xyz");
         std::fs::write(&file, b"x").unwrap();
         let writes = "Name=Writes\nExtensions=xyz\n\
@@ -435,7 +428,6 @@ mod tests {
         assert!(decode.join().unwrap());
         let total = crate::images::decode::DECODE_BUDGET;
         assert!(free <= total - 3_000_000, "{} bytes counted", total - free);
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// A format whose program is not installed, or whose script lacks a module, fails with an
@@ -445,9 +437,7 @@ mod tests {
     #[test]
     fn a_missing_program_or_module_is_not_the_files_fault() {
         use crate::images::decode::DecodeFailure::{NotOfTheFile, OfTheFile};
-        let dir =
-            std::env::temp_dir().join(format!("glimt-test-no-program-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let file = dir.join("a.xyz");
         std::fs::write(&file, b"not read").unwrap();
         let ten_seconds = Duration::from_secs(10);
@@ -469,7 +459,6 @@ mod tests {
             .unwrap()
             .run(&file, ten_seconds, 4096);
         assert_eq!(error.unwrap_err().why, OfTheFile);
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// A format's desktop files broken in thousands of ways: read without a panic.

@@ -408,7 +408,7 @@ mod tests {
 
     #[test]
     fn cleans_only_thumbnails_of_files_gone() {
-        let dir = std::env::temp_dir().join(format!("glimt-test-clean-{}", std::process::id()));
+        let dir = crate::support::test_support::temp_dir();
         let (cache, photos) = (dir.join("cache"), dir.join("photos"));
         std::fs::create_dir_all(&photos).unwrap();
         std::fs::write(photos.join("kept.png"), "x").unwrap();
@@ -443,7 +443,6 @@ mod tests {
         for kept in ["kept.png", "unplugged.png", "unreadable.png"] {
             assert!(left.contains(&kept.into()), "{kept}");
         }
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// ffmpeg not installed is no reason to give up on a file; ffmpeg failing on it is.
@@ -476,15 +475,14 @@ mod tests {
             .unwrap()
             .write_image_data(&[0; 16])
             .unwrap();
-        let file =
-            std::env::temp_dir().join(format!("glimt-test-thumb-{}.png", std::process::id()));
+        let dir = crate::support::test_support::temp_dir();
+        let file = dir.join("file.png");
         std::fs::write(&file, &png).unwrap();
         assert_eq!(super::thumb_source(&file), Some("/home/u/a b.jpg".into()));
         for bytes in crate::support::test_support::broken(&png) {
             std::fs::write(&file, bytes).unwrap();
             super::thumb_source(&file);
         }
-        std::fs::remove_file(file).unwrap();
     }
 
     fn hex(data: &[u8]) -> String {
@@ -506,8 +504,7 @@ mod tests {
     /// A link planted where the thumbnail's temporary file goes empties nothing it points to.
     #[test]
     fn a_planted_link_at_the_temporary_name_is_not_followed() {
-        let dir = std::env::temp_dir().join(format!("glimt-thumbs-link-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let (file, victim) = (dir.join("abc.png"), dir.join("victim"));
         std::fs::write(&victim, "keep").unwrap();
         let tmp = file.with_extension(format!(
@@ -520,14 +517,13 @@ mod tests {
             .unwrap();
         assert_eq!(std::fs::read_to_string(&victim).unwrap(), "keep");
         assert!(file.is_file() && !tmp.exists());
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// A thumbnail is written and read back. Its folder is not synced, as a thumbnail lost in
     /// a power cut is made again.
     #[test]
     fn writes_and_reads_cache() {
-        let dir = std::env::temp_dir().join(format!("glimt-thumbs-{}", std::process::id()));
+        let dir = crate::support::test_support::temp_dir();
         let file = super::cache_file(&dir, "normal", "file:///a%20b.jpg");
         let img = image::RgbaImage::from_pixel(4, 3, image::Rgba([1, 2, 3, 255]));
         crate::files::file_io::FOLDERS_SYNCED.take();
@@ -565,7 +561,6 @@ mod tests {
         );
         super::write_thumbnail(&named, &img, &uri, (1, 1)).unwrap();
         assert_eq!(super::thumb_source(&named), Some("/a b/æ.jpg".into()));
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// A photo put at another's name in the same second gets its own thumbnail, not the other's.
@@ -573,8 +568,7 @@ mod tests {
     /// renumbered a burst, the list showed a frame that was gone.
     #[test]
     fn a_file_of_the_same_second_at_the_name_gets_its_own_thumbnail() {
-        let dir = std::env::temp_dir().join(format!("glimt-test-burst-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let (cache, photo) = (dir.join("cache"), dir.join("burst.png"));
         let save = |size: u32, colour: [u8; 4]| {
             image::RgbaImage::from_pixel(size, size, image::Rgba(colour))
@@ -589,14 +583,13 @@ mod tests {
         assert_eq!(thumb().unwrap().get_pixel(0, 0).0, [255, 0, 0, 255]);
         save(9, [0, 0, 255, 255]);
         assert_eq!(thumb().unwrap().get_pixel(0, 0).0, [0, 0, 255, 255]);
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// A file no thumbnail can be made of gets a marker, and is not decoded again until it
     /// changes.
     #[test]
     fn marks_failed_files() {
-        let dir = std::env::temp_dir().join(format!("glimt-thumbs-fail-{}", std::process::id()));
+        let dir = crate::support::test_support::temp_dir();
         let cache = dir.join("cache");
         let broken = dir.join("broken.png");
         std::fs::create_dir_all(&dir).unwrap();
@@ -607,7 +600,6 @@ mod tests {
         let uri = format!("file://{}", super::uri_path(&broken));
         assert!(super::cache_file(&cache, super::FAILED_DIR, &uri).is_file());
         assert_eq!(make().unwrap_err(), "no thumbnail could be made before");
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// Every printable ASCII byte is escaped as GLib's g_filename_to_uri escapes it, so the

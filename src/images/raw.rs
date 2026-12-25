@@ -173,8 +173,7 @@ mod tests {
     /// files and shown by their preview.
     #[test]
     fn lists_and_shows_more_raw() {
-        let dir = std::env::temp_dir().join(format!("glimt-test-raw-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let mut preview = Vec::new();
         image::RgbImage::new(60, 40)
             .write_to(
@@ -205,7 +204,6 @@ mod tests {
             let img = super::load_data(&data, true).unwrap();
             assert_eq!((img.width(), img.height()), (60, 40));
         }
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// RAW files broken in thousands of ways, and one made of start markers: a preview found or

@@ -1296,9 +1296,7 @@ mod tests {
     #[test]
     fn the_old_marks_file_is_moved_and_never_lost() {
         use super::{MarksMove, move_marks_file};
-        let dir =
-            std::env::temp_dir().join(format!("glimt-test-marks-move-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let dir = crate::support::test_support::temp_dir();
         let old = crate::files::config::OwnPath::in_a_test(&dir.join("state/marks"));
         let new = dir.join("data/glimt/marks");
         std::fs::create_dir_all(old.parent().unwrap()).unwrap();
@@ -1350,7 +1348,6 @@ mod tests {
             told.len() == 1 && told[0].starts_with("Could not move the marks file"),
             "{told:?}"
         );
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// After the move, a window of Glimt 0.95 that is still open writes the one marks file
@@ -1359,9 +1356,7 @@ mod tests {
     #[test]
     fn a_window_of_0_95_writes_the_moved_marks_file_through_the_link() {
         use super::{Edit, MarksMove, move_marks_file};
-        let dir =
-            std::env::temp_dir().join(format!("glimt-test-marks-link-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let dir = crate::support::test_support::temp_dir();
         let old = crate::files::config::OwnPath::in_a_test(&dir.join("state/marks"));
         let new = dir.join("data/glimt/marks");
         std::fs::create_dir_all(old.parent().unwrap()).unwrap();
@@ -1385,7 +1380,6 @@ mod tests {
         std::fs::write(&new, "2\t0\t/photos/b.jpg\n").unwrap();
         assert_eq!(move_marks_file(&old, &new), MarksMove::Done);
         assert_eq!(std::fs::read_link(&old).unwrap(), new);
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// When $XDG_STATE_HOME and $XDG_DATA_HOME are one folder, or one is a link to the other,
@@ -1394,8 +1388,7 @@ mod tests {
     #[test]
     fn one_marks_file_under_both_names_is_not_moved() {
         use super::{MarksMove, move_marks_file};
-        let dir = std::env::temp_dir().join(format!("glimt-test-marks-one-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let dir = crate::support::test_support::temp_dir();
         let data = dir.join("data/glimt");
         std::fs::create_dir_all(&data).unwrap();
         std::os::unix::fs::symlink(&data, dir.join("state")).unwrap();
@@ -1408,7 +1401,6 @@ mod tests {
             assert_eq!(move_marks_file(&old, &file), MarksMove::Done);
             assert_eq!(std::fs::read_to_string(&file).unwrap(), line);
         }
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// The same marks under both names lose the old name only when both are surely two files.
@@ -1417,9 +1409,7 @@ mod tests {
     #[test]
     fn the_same_marks_under_both_names_are_kept_when_a_look_fails() {
         use super::{MarksMove, move_marks_file_by};
-        let dir =
-            std::env::temp_dir().join(format!("glimt-test-marks-both-same-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let dir = crate::support::test_support::temp_dir();
         let old = crate::files::config::OwnPath::in_a_test(&dir.join("state/marks"));
         let new = dir.join("data/glimt/marks");
         std::fs::create_dir_all(old.parent().unwrap()).unwrap();
@@ -1440,7 +1430,6 @@ mod tests {
             told.len() == 1 && told[0].contains("the share did not answer"),
             "{told:?}"
         );
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// When $XDG_STATE_HOME is a link to $XDG_DATA_HOME and the marks file cannot be looked at
@@ -1448,9 +1437,7 @@ mod tests {
     /// one lock all the same and does not wait for itself, and it changes nothing.
     #[test]
     fn a_marks_file_that_cannot_be_looked_at_does_not_hang_the_move() {
-        let dir =
-            std::env::temp_dir().join(format!("glimt-test-marks-eloop-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let dir = crate::support::test_support::temp_dir();
         let data = dir.join("data/glimt");
         std::fs::create_dir_all(&data).unwrap();
         std::os::unix::fs::symlink(&data, dir.join("state")).unwrap();
@@ -1470,7 +1457,6 @@ mod tests {
             std::fs::read_link(&file).unwrap(),
             std::path::Path::new("marks")
         );
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// Every window locks the one marks file by the file its name leads to. A window whose move
@@ -1479,9 +1465,7 @@ mod tests {
     #[test]
     fn every_window_locks_the_one_marks_file() {
         use crate::files::file_io::{lock_beside, open_and_lock};
-        let dir =
-            std::env::temp_dir().join(format!("glimt-test-marks-lock-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let dir = crate::support::test_support::temp_dir();
         let old = crate::files::config::OwnPath::in_a_test(&dir.join("state/marks"));
         let new = dir.join("data/glimt/marks");
         std::fs::create_dir_all(old.parent().unwrap()).unwrap();
@@ -1519,7 +1503,6 @@ mod tests {
         );
         assert_eq!(std::fs::read_to_string(&new).unwrap(), "");
         assert_eq!(std::fs::read_link(&old).unwrap(), new);
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// Reads the marks file again as `refresh` does, and takes what it read, as the window
@@ -1545,9 +1528,7 @@ mod tests {
     /// refresh.
     #[test]
     fn a_mark_set_while_the_file_is_read_again_is_kept() {
-        let id = std::process::id();
-        let dir = std::env::temp_dir().join(format!("glimt-test-marks-meanwhile-{id}"));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let file = dir.join("marks");
         super::TEST_FILE.with(|f| *f.borrow_mut() = Some(file.clone()));
         let (a, b) = (dir.join("a.png"), dir.join("b.png"));
@@ -1577,7 +1558,6 @@ mod tests {
             "the other window's stars are not read"
         );
         super::TEST_FILE.with(|f| *f.borrow_mut() = None);
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// A marks file that cannot be read is told, and the window keeps its marks and reads the
@@ -1586,9 +1566,7 @@ mod tests {
     /// Lightroom import that keeps Glimt's stars rated over the stars that the file held.
     #[test]
     fn a_marks_file_that_cannot_be_read_is_told_and_read_again() {
-        let id = std::process::id();
-        let dir = std::env::temp_dir().join(format!("glimt-test-marks-unreadable-{id}"));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let file = dir.join("marks");
         let a = dir.join("a.png");
         let line = format!("0\t3\t{}\n", a.display());
@@ -1611,7 +1589,6 @@ mod tests {
         refreshed(&mut marks);
         assert_eq!(marks.get(&a), (0, 5), "the file is not read again");
         super::TEST_FILE.with(|f| *f.borrow_mut() = None);
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// A marks file that could not be read for a moment, and then answers again unchanged, is
@@ -1620,9 +1597,7 @@ mod tests {
     /// had put back for the rest of the session.
     #[test]
     fn a_marks_file_that_answers_again_unchanged_is_read_again() {
-        let id = std::process::id();
-        let dir = std::env::temp_dir().join(format!("glimt-test-marks-answers-again-{id}"));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let file = dir.join("marks");
         let a = dir.join("a.png");
         std::fs::write(&file, format!("0\t3\t{}\n", a.display())).unwrap();
@@ -1650,7 +1625,6 @@ mod tests {
         refreshed(&mut marks);
         assert_eq!(marks.get(&a), (0, 4), "the file is not read again");
         super::TEST_FILE.with(|f| *f.borrow_mut() = None);
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// The changes put back when the marks file cannot be read follow the files that a delete
@@ -1661,9 +1635,7 @@ mod tests {
     /// such a name was read as a photo's marks cleared during the job, and its change was lost.
     #[test]
     fn changes_put_back_follow_their_files() {
-        let id = std::process::id();
-        let dir = std::env::temp_dir().join(format!("glimt-test-marks-put-back-follow-{id}"));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let file = dir.join("marks");
         let [a, b, c, d] = ["a.png", "b.png", "c.png", "d.png"].map(|n| dir.join(n));
         let [e, f] = ["e.png", "f.png"].map(|n| dir.join(n));
@@ -1719,16 +1691,13 @@ mod tests {
             "put back on other files"
         );
         super::TEST_FILE.with(|f| *f.borrow_mut() = None);
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// Select Mark selects the files that another window marked meanwhile too, once the marks
     /// file read again has come back. Before, it selected by the marks held before the read.
     #[test]
     fn select_mark_counts_the_marks_read_again() {
-        let dir =
-            std::env::temp_dir().join(format!("glimt-test-marks-select-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let file = dir.join("marks");
         super::TEST_FILE.with(|f| *f.borrow_mut() = Some(file.clone()));
         let (mut app, ctx) = crate::support::test_support::app_on(&dir);
@@ -1748,7 +1717,6 @@ mod tests {
         app.receive_answers(&ctx);
         assert_eq!(app.list.selected(), &[0, 1].into());
         super::TEST_FILE.with(|f| *f.borrow_mut() = None);
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// The marks file read again in the writer's thread asks the window for a frame, so that
@@ -1756,9 +1724,7 @@ mod tests {
     #[test]
     fn a_read_again_asks_for_a_frame() {
         use std::sync::atomic::{AtomicBool, Ordering};
-        let dir =
-            std::env::temp_dir().join(format!("glimt-test-marks-repaint-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         super::TEST_FILE.with(|f| *f.borrow_mut() = Some(dir.join("marks")));
         let ctx = eframe::egui::Context::default();
         let asked = std::sync::Arc::new(AtomicBool::new(false));
@@ -1770,7 +1736,6 @@ mod tests {
         assert!(asked.load(Ordering::Relaxed), "no frame asked for");
         settled(&mut marks);
         super::TEST_FILE.with(|f| *f.borrow_mut() = None);
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// A name in another encoding (Latin-1) keeps its bytes, read from the marks file.
@@ -1789,8 +1754,7 @@ mod tests {
     /// out of the file at its next save without a word.
     #[test]
     fn a_name_with_a_line_break_is_refused_with_a_notice() {
-        let dir = std::env::temp_dir().join(format!("glimt-test-marks-nl-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let file = dir.join("marks");
         super::TEST_FILE.with(|f| *f.borrow_mut() = Some(file.clone()));
         // The file is taken as read, so a follow does not read it again over these marks.
@@ -1835,16 +1799,13 @@ mod tests {
         );
         super::SENT.with(|sent| sent.borrow_mut().clear());
         super::TEST_FILE.with(|f| *f.borrow_mut() = None);
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// Stars set in another window follow a move and go with a delete made in this one, which
     /// had not read them yet: they stayed on names that were gone.
     #[test]
     fn stars_from_another_window_follow_a_move() {
-        let dir =
-            std::env::temp_dir().join(format!("glimt-test-marks-other-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         // A marks file of its own: the other tests, side by side, read the shared one.
         let file = dir.join("marks");
         super::TEST_FILE.with(|f| *f.borrow_mut() = Some(file.clone()));
@@ -1868,7 +1829,6 @@ mod tests {
         let was = lock_even_if_poisoned(&for_undo).clone();
         assert_eq!((marks.get(&b), was), ((0, 0), vec![(b.clone(), (0, 2))]));
         super::TEST_FILE.with(|f| *f.borrow_mut() = None);
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// A mark's key toggles the mark as the file has it, also when another window set the mark
@@ -1876,9 +1836,7 @@ mod tests {
     /// lacked the mark, so the key set it again where the user saw it and meant to clear it.
     #[test]
     fn a_toggle_goes_from_the_mark_another_window_set() {
-        let dir =
-            std::env::temp_dir().join(format!("glimt-test-marks-other-set-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let file = dir.join("marks");
         super::TEST_FILE.with(|f| *f.borrow_mut() = Some(file.clone()));
         let (a, b) = (dir.join("a.png"), dir.join("b.png"));
@@ -1905,7 +1863,6 @@ mod tests {
         assert_eq!((file_now.get(&a), file_now.get(&b)), ((1, 0), (1, 0)));
         settled(&mut marks);
         super::TEST_FILE.with(|f| *f.borrow_mut() = None);
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// A toggle with no other window writing the marks file does not read the whole file back.
@@ -1913,11 +1870,7 @@ mod tests {
     /// marks. Before, every mark key read the file again, also with 500,000 files marked.
     #[test]
     fn a_toggle_alone_does_not_read_the_file_again() {
-        let dir = std::env::temp_dir().join(format!(
-            "glimt-test-marks-toggle-alone-{}",
-            std::process::id()
-        ));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let file = dir.join("marks");
         super::TEST_FILE.with(|f| *f.borrow_mut() = Some(file.clone()));
         let (a, b) = (dir.join("a.png"), dir.join("b.png"));
@@ -1942,7 +1895,6 @@ mod tests {
         );
         super::SENT.with(|sent| sent.borrow_mut().clear());
         super::TEST_FILE.with(|f| *f.borrow_mut() = None);
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// Stars that another window set while this one did not read the file (its own writes were
@@ -1950,9 +1902,7 @@ mod tests {
     /// window sent nothing for marks it did not know, so they stayed on names that were gone.
     #[test]
     fn marks_not_read_yet_follow_in_the_file() {
-        let dir =
-            std::env::temp_dir().join(format!("glimt-test-marks-unread-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let file = dir.join("marks");
         super::TEST_FILE.with(|f| *f.borrow_mut() = Some(file.clone()));
         let (a, b, c) = (dir.join("a.png"), dir.join("b.png"), dir.join("c.png"));
@@ -1973,7 +1923,6 @@ mod tests {
         let now = super::parse(&std::fs::read(&file).unwrap());
         assert_eq!(now, std::collections::HashMap::from([(c.clone(), (0, 3))]));
         super::TEST_FILE.with(|f| *f.borrow_mut() = None);
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// A delete while this window's own writes are queued keeps for Undo the marks that the
@@ -1983,9 +1932,7 @@ mod tests {
     /// back the second.
     #[test]
     fn a_delete_keeps_for_undo_the_marks_not_read_yet() {
-        let dir =
-            std::env::temp_dir().join(format!("glimt-test-marks-undo-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let file = dir.join("marks");
         super::TEST_FILE.with(|f| *f.borrow_mut() = Some(file.clone()));
         let (a, b, c) = (dir.join("a.png"), dir.join("b.png"), dir.join("c.png"));
@@ -2015,14 +1962,12 @@ mod tests {
         assert_eq!(was, [(a, (0, 4)), (b, (0, 2))]);
         assert!(super::parse(&std::fs::read(&file).unwrap()).is_empty());
         super::TEST_FILE.with(|f| *f.borrow_mut() = None);
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// After this window's own write, a refresh takes what it wrote instead of the whole file.
     #[test]
     fn own_writes_are_not_read_again() {
-        let dir = std::env::temp_dir().join(format!("glimt-test-marks-own-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let file = dir.join("marks");
         super::TEST_FILE.with(|f| *f.borrow_mut() = Some(file.clone()));
         let (a, b) = (dir.join("a.png"), dir.join("b.png"));
@@ -2060,7 +2005,6 @@ mod tests {
         refreshed(&mut marks);
         assert_eq!((marks.get(&a), marks.get(&b)), ((0, 4), (0, 2)));
         super::TEST_FILE.with(|f| *f.borrow_mut() = None);
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// Stars for a file whose name another file has taken since the list showed it are left
@@ -2068,9 +2012,7 @@ mod tests {
     /// Rename Many that swapped two names had the stars land on the other photo.
     #[test]
     fn stars_for_a_name_another_file_has_taken_are_not_written() {
-        let dir =
-            std::env::temp_dir().join(format!("glimt-test-marks-taken-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let file = dir.join("marks");
         super::TEST_FILE.with(|f| *f.borrow_mut() = Some(file.clone()));
         let (a, b) = (dir.join("a.png"), dir.join("b.png"));
@@ -2094,7 +2036,6 @@ mod tests {
         let now = super::parse(&std::fs::read(&file).unwrap());
         assert_eq!((now.get(&a), now.get(&b)), (None, Some(&(0, 3))));
         super::TEST_FILE.with(|f| *f.borrow_mut() = None);
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// A mark or stars refused for an entry that no listing has checked do not stay shown: the
@@ -2103,9 +2044,7 @@ mod tests {
     /// file does not have, for good when the listing then fails.
     #[test]
     fn a_mark_refused_for_an_unchecked_entry_is_not_shown() {
-        let dir = std::env::temp_dir().join(format!("glimt-test-marks-ref-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let file = dir.join("marks");
         super::TEST_FILE.with(|f| *f.borrow_mut() = Some(file.clone()));
         let (a, b) = (dir.join("a.png"), dir.join("b.png"));
@@ -2131,7 +2070,6 @@ mod tests {
         settled(&mut marks);
         super::SENT.with(|sent| sent.take());
         super::TEST_FILE.with(|f| *f.borrow_mut() = None);
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// Stars for a photo whose name another window's Rename Many gives to another photo, while
@@ -2140,10 +2078,7 @@ mod tests {
     /// and the stars went on the other photo.
     #[test]
     fn stars_waiting_for_another_windows_swap_are_checked_after_it() {
-        let dir =
-            std::env::temp_dir().join(format!("glimt-test-marks-swap-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let file = dir.join("marks");
         super::TEST_FILE.with(|f| *f.borrow_mut() = Some(file.clone()));
         let (a, b) = (dir.join("a.png"), dir.join("b.png"));
@@ -2176,14 +2111,12 @@ mod tests {
         let now = super::parse(&std::fs::read(&file).unwrap_or_default());
         assert_eq!((now.get(&a), now.get(&b)), (None, None));
         super::TEST_FILE.with(|f| *f.borrow_mut() = None);
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// A mark whose write failed is not kept in the window as if it were in the file.
     #[test]
     fn a_mark_not_written_is_not_kept() {
-        let dir =
-            std::env::temp_dir().join(format!("glimt-test-marks-failed-{}", std::process::id()));
+        let dir = crate::support::test_support::temp_dir();
         // A folder where the marks file would be: it cannot be read or written over.
         let file = dir.join("marks");
         std::fs::create_dir_all(&file).unwrap();
@@ -2202,7 +2135,6 @@ mod tests {
         refreshed(&mut marks);
         assert_eq!(marks.get(&a), (0, 0));
         super::TEST_FILE.with(|f| *f.borrow_mut() = None);
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// Names that two files swapped, whose marks could not be saved, keep their marks on the
@@ -2211,8 +2143,7 @@ mod tests {
     /// other's stars, and the next write left them so.
     #[test]
     fn marks_that_follow_files_are_written_later_when_they_could_not_be() {
-        let dir =
-            std::env::temp_dir().join(format!("glimt-test-marks-follow-{}", std::process::id()));
+        let dir = crate::support::test_support::temp_dir();
         // A folder where the marks file would be: it cannot be written.
         let file = dir.join("marks");
         std::fs::create_dir_all(&file).unwrap();
@@ -2252,7 +2183,6 @@ mod tests {
         }
         assert_eq!(written.get(&c), Some(&(0, 5)));
         super::TEST_FILE.with(|f| *f.borrow_mut() = None);
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// The marks file keeps what this Glimt does not understand: mark bits above mark 6 stay on
@@ -2262,9 +2192,7 @@ mod tests {
     /// the form of a marks line is kept, and garbage still goes, so it does not pile up.
     #[test]
     fn keeps_what_it_does_not_understand() {
-        let dir =
-            std::env::temp_dir().join(format!("glimt-test-marks-unknown-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let file = dir.join("marks");
         super::TEST_FILE.with(|f| *f.borrow_mut() = Some(file.clone()));
         let newer = "192\t3\t/a.jpg\nrejected\t1\t/b.jpg\ngarbage\nx\ty\tz\n\t\t/d.jpg\n";
@@ -2299,7 +2227,6 @@ mod tests {
             assert!(!text.contains(line), "{line:?} in {text:?}");
         }
         super::TEST_FILE.with(|f| *f.borrow_mut() = None);
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// Stars above 5, which a later Glimt may write in the marks file's frozen
@@ -2307,9 +2234,7 @@ mod tests {
     /// the first write of this Glimt made them 5 in the file.
     #[test]
     fn keeps_stars_above_five() {
-        let dir =
-            std::env::temp_dir().join(format!("glimt-test-marks-stars7-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let file = dir.join("marks");
         super::TEST_FILE.with(|f| *f.borrow_mut() = Some(file.clone()));
         std::fs::write(&file, "0\t7\t/a.jpg\n2\t9\t/b.jpg\n").unwrap();
@@ -2335,7 +2260,6 @@ mod tests {
             assert!(text.contains(line), "{line:?} not in {text:?}");
         }
         super::TEST_FILE.with(|f| *f.borrow_mut() = None);
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// A mark set where there is no marks file, as neither $HOME nor $XDG_DATA_HOME is set,
@@ -2357,9 +2281,7 @@ mod tests {
     /// rename and delete wrote the whole file.
     #[test]
     fn an_edit_that_changes_nothing_writes_nothing() {
-        let dir =
-            std::env::temp_dir().join(format!("glimt-test-marks-same-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let file = dir.join("marks");
         std::fs::write(&file, "1\t0\t/a.jpg\n").unwrap();
         let stamp = || {
@@ -2386,7 +2308,6 @@ mod tests {
         );
         assert_eq!(stamp(), before);
         assert_eq!(std::fs::read_to_string(&file).unwrap(), "1\t0\t/a.jpg\n");
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// Marks never follow a file to a name where nothing is, where a later file of that name
@@ -2394,9 +2315,7 @@ mod tests {
     /// later edit still takes its marks along.
     #[test]
     fn marks_follow_only_to_a_name_where_a_file_is() {
-        let dir =
-            std::env::temp_dir().join(format!("glimt-test-marks-empty-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let file = dir.join("marks");
         let p = |n: &str| dir.join(n);
         std::fs::write(p("there.jpg"), "a").unwrap();
@@ -2459,7 +2378,6 @@ mod tests {
             told.iter().any(|t| t.contains("unanswered.jpg")),
             "{told:?}"
         );
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// A swap read from a record, of a with b, whose look at one new name fails, still swaps both
@@ -2467,9 +2385,7 @@ mod tests {
     /// so a got b's marks, and a's own were lost.
     #[test]
     fn a_swap_with_a_failed_look_keeps_both_photos_marks() {
-        let dir =
-            std::env::temp_dir().join(format!("glimt-test-marks-swap-eio-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let (file, p) = (dir.join("marks"), |n: &str| dir.join(n));
         std::fs::write(p("a.jpg"), "b").unwrap();
         std::fs::write(p("b.jpg"), "a").unwrap();
@@ -2492,7 +2408,6 @@ mod tests {
         assert_eq!(written.get(&p("a.jpg")), Some(&(0, 2)));
         assert_eq!(written.get(&p("b.jpg")), Some(&(0, 1)));
         let _ = crate::files::file_io::take_saves_failed();
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// A job's move whose write failed is made at the next write as a job's move still, with
@@ -2501,9 +2416,7 @@ mod tests {
     /// A new name with nothing there shows which kind it was made as.
     #[test]
     fn a_jobs_move_not_written_stays_a_jobs_move() {
-        let dir =
-            std::env::temp_dir().join(format!("glimt-test-marks-unwritten-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let (file, p) = (dir.join("marks"), |n: &str| dir.join(n));
         std::fs::write(&file, format!("0\t3\t{}\n", p("a.jpg").display())).unwrap();
         let moved = vec![(p("a.jpg"), p("b.jpg"))];
@@ -2519,7 +2432,6 @@ mod tests {
         super::write(&file, Vec::new());
         let written = super::parse(&std::fs::read(&file).unwrap());
         assert_eq!(written.get(&p("b.jpg")), Some(&(0, 3)));
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// A damaged marks file is read as far as it goes, never a panic.
@@ -2542,8 +2454,9 @@ mod tests {
     fn toggles_rates_and_reads_lines() {
         use std::path::PathBuf;
         // A marks file of its own, which is not there: not the one of whoever runs the tests.
-        let none =
-            std::env::temp_dir().join(format!("glimt-test-marks-toggle-{}", std::process::id()));
+        let own = crate::support::test_support::temp_dir();
+        // Not there yet.
+        let none = own.join("new");
         super::TEST_FILE.with(|f| *f.borrow_mut() = Some(none.join("marks")));
         let mut m = super::Marks::default();
         let (a, b) = (PathBuf::from("/a.jpg"), PathBuf::from("/b.jpg"));
@@ -2664,8 +2577,9 @@ mod tests {
         use std::path::PathBuf;
         let p = PathBuf::from;
         // A marks file of its own, which is not there: the shared one may hold other tests'.
-        let none =
-            std::env::temp_dir().join(format!("glimt-test-marks-none-{}", std::process::id()));
+        let own = crate::support::test_support::temp_dir();
+        // Not there yet.
+        let none = own.join("new");
         super::TEST_FILE.with(|f| *f.borrow_mut() = Some(none.join("marks")));
         let mut m = super::read_marks();
         m.rate(
@@ -2731,8 +2645,9 @@ mod tests {
     /// Marks files broken in thousands of ways: read without a panic.
     #[test]
     fn survives_broken_files() {
-        let none =
-            std::env::temp_dir().join(format!("glimt-test-marks-broken-{}", std::process::id()));
+        let own = crate::support::test_support::temp_dir();
+        // Not there yet.
+        let none = own.join("new");
         super::TEST_FILE.with(|f| *f.borrow_mut() = Some(none.join("marks")));
         let mut m = super::Marks::default();
         let a = std::path::PathBuf::from("/a.jpg");
@@ -2788,8 +2703,7 @@ mod tests {
                 "Places|Norway",
             ),
         ];
-        let dir = std::env::temp_dir().join(format!("glimt-test-writers-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let image = dir.join("a.jpg");
         image::RgbImage::new(4, 2).save(&image).unwrap();
         let side = xmp::sidecar(&image);
@@ -2814,7 +2728,6 @@ mod tests {
                 );
             }
         }
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// A hundred edits made while a write waits go to the file in one write. Only the first asks
@@ -2822,9 +2735,7 @@ mod tests {
     /// marked. Before, each edit asked for a write of its own.
     #[test]
     fn edits_waiting_for_the_writer_go_in_one_write() {
-        let dir =
-            std::env::temp_dir().join(format!("glimt-test-marks-batch-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let file = dir.join("marks");
         let paths: Vec<std::path::PathBuf> =
             (0..100).map(|i| dir.join(format!("{i}.jpg"))).collect();
@@ -2845,6 +2756,5 @@ mod tests {
         let expected: std::collections::HashMap<_, _> =
             paths.into_iter().map(|p| (p, (0, 3))).collect();
         assert_eq!(now, expected);
-        std::fs::remove_dir_all(dir).unwrap();
     }
 }

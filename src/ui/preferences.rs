@@ -1589,8 +1589,7 @@ mod tests {
     #[test]
     fn escape_clears_the_preferences_search_then_closes() {
         use eframe::egui::{Event, Key, RawInput};
-        let dir = std::env::temp_dir().join(format!("glimt-test-esc-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let (mut app, ctx) = app_on(&dir);
         let escape = |app: &mut crate::App| {
             let input = RawInput {
@@ -1620,7 +1619,6 @@ mod tests {
         app.dialogs.ask_trash_folder(&dir);
         escape(&mut app);
         assert!(app.preferences.open);
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// A setting changed during a drag is saved when Esc closes Preferences before the
@@ -1628,8 +1626,7 @@ mod tests {
     #[test]
     fn a_change_during_a_drag_is_saved_when_preferences_closes() {
         use eframe::egui::{Event, Key, PointerButton, RawInput, pos2};
-        let dir = std::env::temp_dir().join(format!("glimt-test-drag-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let (mut app, ctx) = app_on(&dir);
         app.preferences.show();
         app.preferences.has_unsaved = true;
@@ -1653,7 +1650,6 @@ mod tests {
         };
         let _ = ctx.run_ui(input, |ui| app.preferences_window(ui.ctx()));
         assert!(!app.preferences.open && !app.preferences.has_unsaved);
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// The keyboard section lists every action built in, also one without a default key, so
@@ -1673,8 +1669,7 @@ mod tests {
     #[test]
     fn escape_in_a_field_or_popup_keeps_preferences_open() {
         use eframe::egui::{self, Event, Key, RawInput};
-        let dir = std::env::temp_dir().join(format!("glimt-test-esc-pref-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let (mut app, ctx) = app_on(&dir);
         app.preferences.show();
         let field = egui::Id::unique("a field of Preferences");
@@ -1764,8 +1759,7 @@ mod tests {
     /// closed, and with Preferences closed.
     #[test]
     fn choosing_a_key_ends_with_its_row() {
-        let dir = std::env::temp_dir().join(format!("glimt-test-capture-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let (mut app, ctx) = app_on(&dir);
         let mut time = 0.0;
         let mut frame = |app: &mut crate::App| {
@@ -1792,6 +1786,5 @@ mod tests {
             frame(&mut app);
         }
         assert_eq!(app.preferences.key_being_chosen_for, None);
-        std::fs::remove_dir_all(dir).unwrap();
     }
 }

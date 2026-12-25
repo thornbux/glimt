@@ -764,8 +764,8 @@ mod tests {
     #[test]
     fn a_profile_is_set_in_the_background() {
         let _held = crate::support::test_support::change_shared_settings();
-        let junk =
-            std::env::temp_dir().join(format!("glimt-test-icc-chosen-{}", std::process::id()));
+        let dir = crate::support::test_support::temp_dir();
+        let junk = dir.join("junk");
         std::fs::write(&junk, b"no profile").unwrap();
         let (busy, ctx) = (std::sync::Arc::default(), eframe::egui::Context::default());
         let mut changes = super::ProfileChanges::default();
@@ -878,8 +878,7 @@ mod tests {
     #[test]
     fn shows_through_a_screen_profile() {
         let _held = crate::support::test_support::change_shared_settings();
-        let dir = std::env::temp_dir().join(format!("glimt-screen-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let write = |name: &str, bytes: Vec<u8>| {
             let file = dir.join(name);
             std::fs::write(&file, bytes).unwrap();
@@ -962,7 +961,6 @@ mod tests {
         assert!(lock_even_if_poisoned(&c.transforms).len() <= 64);
         drop(c);
         super::set_screen("").unwrap();
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// A profile with a table for perceptual and another for colorimetric: the intent picks one,

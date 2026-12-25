@@ -1360,8 +1360,7 @@ mod tests {
     /// save counted as written, and the next one kept the file's old value of that setting.
     #[test]
     fn a_failed_save_is_written_by_the_next() {
-        let dir =
-            std::env::temp_dir().join(format!("glimt-test-failed-save-{}", std::process::id()));
+        let dir = crate::support::test_support::temp_dir();
         let path = dir.join("config");
         // A folder in the file's place cannot be read, so the save fails.
         std::fs::create_dir_all(&path).unwrap();
@@ -1379,7 +1378,6 @@ mod tests {
         let saved = super::Config::parse(&std::fs::read_to_string(&path).unwrap());
         assert_eq!(saved.thumbnails, changed.thumbnails);
         assert_eq!(saved.show_marks, changed.show_marks);
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// A start with --random, --layout or --fade leaves the settings file as it was, also when
@@ -1388,9 +1386,7 @@ mod tests {
     /// random, with no option to turn it off.
     #[test]
     fn start_options_are_not_saved() {
-        let dir =
-            std::env::temp_dir().join(format!("glimt-test-start-not-saved-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let path = dir.join("config");
         let read = super::Config::default().to_text();
         std::fs::write(&path, &read).unwrap();
@@ -1415,7 +1411,6 @@ mod tests {
         config.slideshow_random = true;
         assert!(save(&config).slideshow_random);
         assert_eq!(save(&config).layout, "1");
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// The names that 0.107 renamed before 1.0 are read once under their new names: a settings
@@ -1669,8 +1664,7 @@ mod tests {
         );
         assert_eq!(Config::parse("preload=x\nunknown=1"), Config::default());
         // A byte that is not UTF-8 costs neither the load nor the next save.
-        let dir = std::env::temp_dir().join(format!("glimt-lossy-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         // A new file never lands over one made meanwhile.
         let file = dir.join("new.gqv");
         crate::files::file_io::create_file(&file, "first").unwrap();
@@ -2073,12 +2067,7 @@ mod tests {
         let pinned: Vec<&str> = (include_str!("../frozen-1.0.txt").lines())
             .filter_map(|l| l.strip_prefix("field "))
             .collect();
-        // A folder for each call, as two tests ask for the names at once.
-        static CALLS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-        let call = CALLS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let dir =
-            std::env::temp_dir().join(format!("glimt-test-fields-{}-{call}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let file = dir.join("a.png");
         let out = std::fs::File::create(&file).unwrap();
         let mut encoder = image::codecs::png::PngEncoder::new(out);
@@ -2255,14 +2244,7 @@ mod tests {
     /// kind is read from /proc/locks while the code's lock is held.
     fn kinds_of_locks() -> Vec<String> {
         let mut lines = Vec::new();
-        // A folder for each call, as two tests ask for the names at once.
-        static CALLS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-        let call = CALLS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let dir = std::env::temp_dir().join(format!(
-            "glimt-test-lock-kind-{}-{call}",
-            std::process::id()
-        ));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         // The kind of the lock held on the file, from its line in /proc/locks, which the
         // kernel writes as "N: KIND ADVISORY WRITE PID MAJOR:MINOR:INODE START END" with the
         // device numbers in hex. FLOCK is told as "flock", and POSIX (fcntl) or OFDLCK by

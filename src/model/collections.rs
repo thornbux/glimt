@@ -1252,9 +1252,7 @@ mod tests {
     /// Risk: the rename is refused as a collection of that name being there already (#381).
     #[test]
     fn a_collection_renamed_to_another_case_on_a_folding_disk_has_its_new_name() {
-        let dir = std::env::temp_dir().join(format!("glimt-test-gqv-case-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let file = dir.join("trip.gqv");
         std::fs::write(&file, "#GQview collection\n#end\n").unwrap();
         let share = crate::support::test_support::SimulatedShare::over(&dir);
@@ -1272,7 +1270,6 @@ mod tests {
             .filter(|name| !name.to_string_lossy().ends_with(".lock"))
             .collect();
         assert_eq!(names, ["Trip.gqv"]);
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// A collection that is a link, whose target another program writes between Glimt's read
@@ -1281,9 +1278,7 @@ mod tests {
     /// does not change.
     #[test]
     fn a_linked_collection_changed_meanwhile_is_not_written() {
-        let dir =
-            std::env::temp_dir().join(format!("glimt-test-linked-gqv-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let (target, link) = (dir.join("target.gqv"), dir.join("link.gqv"));
         std::fs::write(&target, "\"/a.png\"\n").unwrap();
         std::os::unix::fs::symlink(&target, &link).unwrap();
@@ -1299,7 +1294,6 @@ mod tests {
         assert!(std::fs::symlink_metadata(&link).unwrap().is_symlink());
         let kept = std::fs::read_to_string(&target).unwrap();
         assert!(kept.contains("other.png"), "{kept}");
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// Move Collection to Trash, answered after another file took the collection file's name,
@@ -1307,8 +1301,7 @@ mod tests {
     #[test]
     fn a_collection_trashed_after_its_question_leaves_another_file_alone() {
         use crate::support::test_support::{app_on, run_background_until};
-        let dir = std::env::temp_dir().join(format!("glimt-test-trash-gqv-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let gqv = dir.join("trip.gqv");
         std::fs::write(&gqv, "#GQview collection\n").unwrap();
         let picked = (
@@ -1322,7 +1315,6 @@ mod tests {
         app.trash_collection(&ctx, picked);
         assert!(run_background_until(&mut app, &ctx, |app| !app.working()));
         assert!(std::fs::read_to_string(&gqv).unwrap().contains("another"));
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// A collection's row dragged from outside the selection is selected alone afterwards, as a
@@ -1332,7 +1324,7 @@ mod tests {
     #[test]
     fn a_row_dragged_from_outside_the_selection_lets_the_hidden_selected_go() {
         use std::collections::{BTreeSet, HashSet};
-        let d = crate::support::test_support::contract_folder("drag-held");
+        let d = crate::support::test_support::contract_folder();
         image::RgbImage::new(2, 2).save(d.join("c.png")).unwrap();
         let gqv = (["a", "b", "c"].iter())
             .map(|n| format!("\"{}\"\n", d.join(format!("{n}.png")).display()))
@@ -1360,15 +1352,13 @@ mod tests {
             );
         }
         crate::files::file_io::wait_for_queued_writes();
-        std::fs::remove_dir_all(d).unwrap();
     }
 
     /// Rename Collection renames the collection it asked about, also when a script opened
     /// another one while the dialog was open, and the window then keeps showing the other one.
     #[test]
     fn rename_collection_acts_on_the_one_it_asked_about() {
-        let dir = std::env::temp_dir().join(format!("glimt-test-gqv-asked-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let (trip, home) = (dir.join("trip.gqv"), dir.join("home.gqv"));
         for file in [&trip, &home] {
             std::fs::write(file, "#GQview collection\n#end\n").unwrap();
@@ -1386,15 +1376,13 @@ mod tests {
         ));
         assert!(!trip.exists() && home.is_file());
         assert_eq!(app.folder.collection(), Some(home.as_path()));
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// Rename Collection leaves alone a collection that another file has taken the name of
     /// while the question was open. Before, the other file was renamed.
     #[test]
     fn rename_collection_leaves_another_file_at_the_name_alone() {
-        let dir = std::env::temp_dir().join(format!("glimt-test-gqv-taken-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let trip = dir.join("trip.gqv");
         std::fs::write(&trip, "#GQview collection\n#end\n").unwrap();
         let (mut app, ctx) = crate::support::test_support::app_on(&dir);
@@ -1406,16 +1394,13 @@ mod tests {
         app.act_on_prompt_answer(&ctx, crate::ui::dialogs::Prompt::RenameCollection, "summer");
         crate::files::file_io::wait_for_queued_writes();
         assert!(trip.is_file() && !dir.join("summer.gqv").exists());
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// Rename Collection renames in the background, so a collection's lock that waits never
     /// holds the window, and the window then shows the collection under its new name.
     #[test]
     fn renames_a_collection_in_the_background() {
-        let dir =
-            std::env::temp_dir().join(format!("glimt-test-gqv-renamed-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let trip = dir.join("trip.gqv");
         std::fs::write(&trip, "#GQview collection\n#end\n").unwrap();
         let (mut app, ctx) = crate::support::test_support::app_on(&dir);
@@ -1444,14 +1429,12 @@ mod tests {
             &ctx,
             |app| app.folder.collection() == Some(summer.as_path())
         ));
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// Add to Collection writes the collection in the background and tells how many it added.
     #[test]
     fn adds_to_a_collection_in_the_background() {
-        let dir = std::env::temp_dir().join(format!("glimt-test-gqv-add-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let a = dir.join("a.png");
         image::RgbImage::new(2, 2).save(&a).unwrap();
         let (mut app, ctx) = crate::support::test_support::app_on(&dir);
@@ -1469,7 +1452,6 @@ mod tests {
             &mut app, &ctx, told
         ));
         assert_eq!(super::load(&file).unwrap(), [a]);
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// An add holds its files until it is written, so that a Rename Many or a Move of them
@@ -1477,8 +1459,7 @@ mod tests {
     /// else name another photo.
     #[test]
     fn an_add_holds_its_files_until_it_is_written() {
-        let dir = std::env::temp_dir().join(format!("glimt-test-gqv-hold-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let a = dir.join("a.png");
         image::RgbImage::new(2, 2).save(&a).unwrap();
         let (mut app, ctx) = crate::support::test_support::app_on(&dir);
@@ -1502,7 +1483,6 @@ mod tests {
         ));
         assert_eq!(super::load(&file).unwrap(), std::slice::from_ref(&a));
         assert!(app.are_free_to_change(std::slice::from_ref(&a)));
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// An add waits only for what moves the names of its files (R3-1). It is taken while the
@@ -1513,9 +1493,7 @@ mod tests {
     fn an_add_waits_only_for_what_moves_its_files() {
         use crate::files::file_ops::JobWrites;
         use crate::support::test_support::run_background_until;
-        let dir =
-            std::env::temp_dir().join(format!("glimt-test-gqv-narrow-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let a = dir.join("a.png");
         image::RgbImage::new(2, 2).save(&a).unwrap();
         let (mut app, ctx) = crate::support::test_support::app_on(&dir);
@@ -1590,7 +1568,6 @@ mod tests {
         assert!(run_background_until(&mut app, &ctx, |_| {
             super::load(&file).is_ok_and(|entries| entries == std::slice::from_ref(&a))
         }));
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// A file whose name has a line break is refused at the add with a notice, and the others
@@ -1598,8 +1575,7 @@ mod tests {
     /// out of the file without a word.
     #[test]
     fn a_name_with_a_line_break_is_refused_at_the_add() {
-        let dir = std::env::temp_dir().join(format!("glimt-test-gqv-nl-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let (mut app, ctx) = crate::support::test_support::app_on(&dir);
         app.list
             .set_files(["a\nb.png", "c.png"].map(Into::into).to_vec());
@@ -1626,15 +1602,13 @@ mod tests {
         // The file's own writer leaves such a name out too.
         let text = super::to_text(&[dir.join("a\n/b.png"), dir.join("c.png")], &[]);
         assert_eq!(super::parse(&text), [dir.join("c.png")]);
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// Move Collection to Trash asks first, as a folder's move to the trash does, and the
     /// question names the collection it asked about.
     #[test]
     fn trashing_a_collection_asks_first() {
-        let dir = std::env::temp_dir().join(format!("glimt-test-gqv-ask-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let file = dir.join("trip.gqv");
         std::fs::write(&file, "#GQview collection\n#end\n").unwrap();
         let (mut app, ctx) = crate::support::test_support::app_on(&dir);
@@ -1642,15 +1616,13 @@ mod tests {
         app.run(&ctx, crate::ui::actions::Action::TrashCollection);
         assert!(app.dialog_open());
         assert!(file.is_file());
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// Editing a collection Geeqie wrote keeps Geeqie's own lines: its #geometry line was
     /// dropped the first time Glimt took an image out.
     #[test]
     fn an_edit_keeps_geeqies_lines() {
-        let dir = std::env::temp_dir().join(format!("glimt-test-gqv-lines-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let file = dir.join("trip.gqv");
         let geeqie = "#GQview collection\n#created with Geeqie version 2.0\n#geometry: 0 0 400 300\n\"/a.jpg\"\n\"/b.jpg\"\n#end\n";
         std::fs::write(&file, geeqie).unwrap();
@@ -1663,7 +1635,6 @@ mod tests {
         let text = std::fs::read_to_string(&file).unwrap();
         assert!(text.contains("#geometry: 0 0 400 300\n") && text.contains("\"/b.jpg\""));
         assert!(!text.contains("/a.jpg") && text.ends_with("#end\n"));
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// A collection that another program writes between the edit's read and its write keeps
@@ -1671,8 +1642,7 @@ mod tests {
     /// it had read.
     #[test]
     fn an_edit_never_writes_over_a_change_made_after_its_read() {
-        let dir = std::env::temp_dir().join(format!("glimt-test-gqv-raced-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let file = dir.join("trip.gqv");
         std::fs::write(&file, "#GQview collection\n\"/a.jpg\"\n#end\n").unwrap();
         let theirs = "#GQview collection\n\"/a.jpg\"\n\"/their.jpg\"\n#end\n";
@@ -1686,15 +1656,13 @@ mod tests {
         );
         assert!(edited.is_err());
         assert_eq!(std::fs::read_to_string(&file).unwrap(), theirs);
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// A collection that is a link is replaced by the edited list, and the file the link points
     /// to stays as it was.
     #[test]
     fn an_edit_never_writes_through_a_link() {
-        let dir = std::env::temp_dir().join(format!("glimt-test-gqv-link-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let target = dir.join("notes.txt");
         // The file linked to holds a line of its own, which must not be copied in.
         let text = "#GQview collection\n\"/a.jpg\"\nsecret\n\"/b.jpg\"\n#end\n";
@@ -1711,7 +1679,6 @@ mod tests {
         assert!(!std::fs::symlink_metadata(&file).unwrap().is_symlink());
         assert_eq!(super::load(&file).unwrap(), [PathBuf::from("/b.jpg")]);
         assert!(!std::fs::read_to_string(&file).unwrap().contains("secret"));
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// An edit finds an entry named through a link by its real path, the name the list gives
@@ -1719,8 +1686,7 @@ mod tests {
     /// entry was never found: Remove left it in the file, and a reorder put it last.
     #[test]
     fn an_edit_finds_an_entry_named_through_a_link() {
-        let dir =
-            std::env::temp_dir().join(format!("glimt-test-gqv-spelled-{}", std::process::id()));
+        let dir = crate::support::test_support::temp_dir();
         std::fs::create_dir_all(dir.join("real")).unwrap();
         std::os::unix::fs::symlink(dir.join("real"), dir.join("link")).unwrap();
         let (real, file) = (dir.canonicalize().unwrap().join("real"), dir.join("c.gqv"));
@@ -1750,7 +1716,6 @@ mod tests {
         )
         .unwrap();
         assert_eq!(super::load(&file).unwrap(), &order[1..]);
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// A list opened by a path relative to where Glimt was started keeps its relative entries:
@@ -1771,8 +1736,7 @@ mod tests {
     /// gone, so its path was only made absolute, kept the link's name and never matched.
     #[test]
     fn an_entry_through_a_link_follows_its_folder_renamed() {
-        let dir =
-            std::env::temp_dir().join(format!("glimt-test-gqv-follow-{}", std::process::id()));
+        let dir = crate::support::test_support::temp_dir();
         std::fs::create_dir_all(dir.join("base/pics")).unwrap();
         std::os::unix::fs::symlink(dir.join("base"), dir.join("top")).unwrap();
         let file = dir.join("c.gqv");
@@ -1796,7 +1760,6 @@ mod tests {
         )
         .unwrap();
         assert_eq!(super::load(&file).unwrap(), [base.join("new/a.jpg")]);
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// A window's order: images only in the file (added elsewhere) go last, those taken out
@@ -1870,9 +1833,7 @@ mod tests {
     /// before the rename, not in a new file of the old name.
     #[test]
     fn rename_waits_for_an_edit() {
-        let dir =
-            std::env::temp_dir().join(format!("glimt-test-rename-lock-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let file = dir.join("trip.gqv");
         std::fs::write(&file, "#GQview collection\n\"/a.jpg\"\n").unwrap();
         let held = crate::files::file_io::file_lock(&file).unwrap();
@@ -1887,14 +1848,12 @@ mod tests {
         drop(held);
         let new = renaming.join().unwrap().unwrap();
         assert!(!file.exists() && new.exists());
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// Renamed in its own folder, never over another collection or to a name that is no file.
     #[test]
     fn renames_in_place() {
-        let dir = std::env::temp_dir().join(format!("glimt-test-coll-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let (a, b) = (dir.join("a.gqv"), dir.join("b.gqv"));
         std::fs::write(&a, "a").unwrap();
         std::fs::write(&b, "b").unwrap();
@@ -1908,7 +1867,6 @@ mod tests {
             std::fs::read_to_string(dir.join("Travel.gqv")).unwrap(),
             "a"
         );
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
@@ -1927,7 +1885,9 @@ mod tests {
         assert_eq!(super::parse(geeqie), [PathBuf::from("/p/1.jpg")]);
         // Added to: a new one is made, also in a folder not there yet (a new install), and one
         // that cannot be read is left as it is.
-        let dir = std::env::temp_dir().join(format!("glimt-test-gqv-{}", std::process::id()));
+        let own = crate::support::test_support::temp_dir();
+        // Not there yet.
+        let dir = own.join("new");
         let file = dir.join("a.gqv");
         let free = |paths: &[PathBuf]| super::EntriesFreeToChange {
             paths: paths.to_vec(),
@@ -1983,7 +1943,6 @@ mod tests {
             .is_err()
         );
         assert!(unreadable.symlink_metadata().unwrap().is_symlink());
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     /// Two windows' changes to one collection both stay: one takes an image out, the other
@@ -1991,8 +1950,7 @@ mod tests {
     #[test]
     fn keeps_what_other_windows_changed() {
         let p = |s: &str| PathBuf::from(s);
-        let dir = std::env::temp_dir().join(format!("glimt-test-edits-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let file = dir.join("c.gqv");
         std::fs::write(&file, super::to_text(&[p("/a"), p("/b"), p("/c")], &[])).unwrap();
         super::edit(
@@ -2031,7 +1989,6 @@ mod tests {
             .is_err()
         );
         assert!(!gone.exists());
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     /// A saved collection that cannot be written after its images moved is told, as every
@@ -2084,9 +2041,7 @@ mod tests {
     /// refused for the line break in its real path, and taken out of the file with a notice.
     #[test]
     fn an_entry_through_a_link_to_a_name_with_a_line_break_is_kept() {
-        let dir =
-            std::env::temp_dir().join(format!("glimt-test-link-line-break-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let dir = crate::support::test_support::temp_dir();
         std::fs::create_dir_all(dir.join("new\nline")).unwrap();
         std::os::unix::fs::symlink(dir.join("new\nline"), dir.join("link")).unwrap();
         let (kept, taken_out) = (dir.join("link/a.png"), dir.join("b.png"));
@@ -2126,8 +2081,7 @@ mod tests {
     fn a_plain_list_read_again_shows_its_files_change_and_keeps_the_windows() {
         use crate::support::test_support::{app_on, run_background_until};
         use crate::ui::actions::Action;
-        let dir = std::env::temp_dir().join(format!("glimt-test-m3u-again-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         for name in ["a.png", "b.png", "c.png", "d.png"] {
             image::RgbImage::new(2, 2).save(dir.join(name)).unwrap();
         }
@@ -2166,7 +2120,6 @@ mod tests {
             std::fs::read_to_string(&list).unwrap(),
             "b.png\nc.png\nd.png\n"
         );
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// The window keeps only its changes to a plain list, not the list's entries, and only
@@ -2175,8 +2128,7 @@ mod tests {
     #[test]
     fn the_changes_to_a_plain_list_go_with_the_list() {
         use crate::support::test_support::{open_now, run_background_until};
-        let dir = std::env::temp_dir().join(format!("glimt-test-m3u-left-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         for name in ["a.png", "b.png", "c.png"] {
             image::RgbImage::new(2, 2).save(dir.join(name)).unwrap();
         }
@@ -2199,7 +2151,6 @@ mod tests {
             .is_listing()));
         crate::files::file_io::wait_for_queued_writes();
         assert!(!super::lock_even_if_poisoned(&super::WINDOW_LISTS).contains_key(&list));
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// A move of an image that the search hides, here the shown image with nothing selected,
@@ -2207,8 +2158,7 @@ mod tests {
     #[test]
     fn a_move_of_an_image_the_search_hides_is_refused() {
         use crate::ui::actions::Action;
-        let dir = std::env::temp_dir().join(format!("glimt-test-move-hid-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let names = ["a.png", "b.png", "c.png"];
         let mut gqv = String::from("#GQview collection\n");
         for name in names {
@@ -2238,7 +2188,6 @@ mod tests {
         let hides =
             crate::support::lang::tr("The search hides files this would act on: clear it first");
         assert_eq!(app.notice.text(), Some(hides.as_str()));
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// Move Earlier under a search moves the image one row as the rows show it, past the image
@@ -2248,8 +2197,7 @@ mod tests {
     #[test]
     fn a_move_under_a_search_moves_a_row_as_shown() {
         use crate::ui::actions::Action;
-        let dir = std::env::temp_dir().join(format!("glimt-test-move-rows-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let names = ["a1.png", "x.png", "a2.png"];
         let mut gqv = String::from("#GQview collection\n");
         for name in names {
@@ -2289,7 +2237,6 @@ mod tests {
                 .contains("another order")
         );
         crate::files::file_io::wait_for_queued_writes();
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// Images of a collection that are moved go one place each, never past another moved one,
@@ -2350,7 +2297,7 @@ mod tests {
     #[test]
     fn a_list_saved_through_a_link_reads_back_by_either_path() {
         use crate::support::test_support::run_background_until;
-        let dir = std::env::temp_dir().join(format!("glimt-test-list-link-{}", std::process::id()));
+        let dir = crate::support::test_support::temp_dir();
         let photos = dir.join("data/photos");
         std::fs::create_dir_all(photos.join("trip")).unwrap();
         std::fs::create_dir_all(photos.join("lists")).unwrap();
@@ -2373,7 +2320,6 @@ mod tests {
             super::entries_by_real_path(&through_real_path).unwrap(),
             images
         );
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// A list that Save List As writes reads back as the same files through Glimt's own

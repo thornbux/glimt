@@ -222,8 +222,7 @@ mod tests {
     /// fail with another error than NotFound. A link that leads nowhere is still left out.
     #[test]
     fn a_backup_fails_on_what_it_cannot_look_at() {
-        let dir = std::env::temp_dir().join(format!("glimt-test-tree-look-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let dir = crate::support::test_support::temp_dir();
         let from = dir.join("from");
         std::fs::create_dir_all(&from).unwrap();
         std::os::unix::fs::symlink("nowhere", from.join("dangling")).unwrap();
@@ -231,14 +230,13 @@ mod tests {
         std::os::unix::fs::symlink("loop", from.join("loop")).unwrap();
         let error = super::copy_tree(&from, &dir.join("to2"), &[]).unwrap_err();
         assert!(error.to_string().contains("loop"), "{error}");
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// A backup copy: every file of the tree, at the same place below the new folder, a folder
     /// through a link too, but never a folder above it again.
     #[test]
     fn copies_a_tree() {
-        let dir = std::env::temp_dir().join(format!("glimt-test-tree-{}", std::process::id()));
+        let dir = crate::support::test_support::temp_dir();
         let from = dir.join("from");
         std::fs::create_dir_all(from.join("collections/sub")).unwrap();
         std::fs::write(from.join("config"), "theme=Dark").unwrap();
@@ -273,7 +271,6 @@ mod tests {
         assert!(dir.join("to/themes/my.theme").is_file());
         // A backup into the folder a link leads to would copy itself, and is refused.
         assert!(super::copy_tree(&from, &dir.join("dotfiles/themes/backup"), &[]).is_err());
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// The state folder's job logs are left out of a backup without being looked at: a jobs/
@@ -283,8 +280,7 @@ mod tests {
     /// The other folders keep a jobs/ folder of their own.
     #[test]
     fn a_backup_leaves_the_job_logs_out_without_looking_at_them() {
-        let dir = std::env::temp_dir().join(format!("glimt-test-own-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let dir = crate::support::test_support::temp_dir();
         let from = dir.join("from");
         std::fs::create_dir_all(from.join("renames")).unwrap();
         std::fs::create_dir_all(from.join("moves")).unwrap();
@@ -308,19 +304,16 @@ mod tests {
         std::fs::remove_dir_all(from.join("jobs/.glimt-tmp-1")).unwrap();
         assert_eq!(super::copy_own("data", &from, &to.join("data")).unwrap(), 5);
         assert!(to.join("data/jobs/log").is_file());
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// Two backups on the same day each get a folder of their own, also when neither has
     /// copied a file into its folder yet.
     #[test]
     fn each_backup_gets_a_folder_of_its_own() {
-        let dir = std::env::temp_dir().join(format!("glimt-test-backups-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let first = super::new_backup_folder(&dir, "2026-11-08").unwrap();
         let second = super::new_backup_folder(&dir, "2026-11-08").unwrap();
         assert_eq!(first, dir.join("glimt-backup-2026-11-08"));
         assert_eq!(second, dir.join("glimt-backup-2026-11-08-2"));
-        std::fs::remove_dir_all(dir).unwrap();
     }
 }

@@ -906,8 +906,7 @@ mod tests {
     /// keywords or place in a collection, so no sidecar is written beside them.
     #[test]
     fn plans_only_the_images_that_are_there() {
-        let dir = std::env::temp_dir().join(format!("glimt-test-lrplan-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         std::fs::write(dir.join("a.jpg"), b"").unwrap();
         std::fs::write(dir.join("id_ed25519"), b"").unwrap();
         let rows = [
@@ -934,7 +933,6 @@ mod tests {
         assert_eq!(plan.stars, [(a.clone(), 4)]);
         // The photo that is gone is told, so its drive can be mounted and the import done again.
         assert_eq!(plan.not_found, 1);
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// The plan is made in a thread of its own, which looks at each image on disk, and the
@@ -942,8 +940,7 @@ mod tests {
     /// thread, which stood still for a catalog of photos on a share.
     #[test]
     fn the_plan_is_made_in_the_background() {
-        let dir = std::env::temp_dir().join(format!("glimt-test-lrthread-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let a = dir.join("a.jpg");
         std::fs::write(&a, b"").unwrap();
         let rows = [
@@ -980,15 +977,13 @@ mod tests {
             app.take_plan_of(&mut lr);
         }
         assert!(lr.plan.is_none());
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// Whether each typed folder is there is looked at in the background, and the ✓ comes from
     /// that answer. A field changed since shows no ✓ until it has been looked at again.
     #[test]
     fn the_typed_folders_are_looked_at_in_the_background() {
-        let dir = std::env::temp_dir().join(format!("glimt-test-lrtyped-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let rows = format!("r\x1f1\x1f{}/\x1f\x1f", dir.join("gone").display());
         let mut lr = super::import_dialog_for(super::parse(rows.as_bytes()));
         assert!(!lr.is_typed_folder_there(0));
@@ -1002,7 +997,6 @@ mod tests {
         }
         lr.root_folders_now = vec![dir.join("gone").display().to_string()];
         assert!(!lr.is_typed_folder_there(0));
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// A look at the typed folders that does not answer, as on a share that stopped answering,
@@ -1010,8 +1004,7 @@ mod tests {
     /// dialog.
     #[test]
     fn a_look_that_hangs_is_replaced_by_the_next() {
-        let dir = std::env::temp_dir().join(format!("glimt-test-lrhang-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let rows = format!("r\x1f1\x1f{}/\x1f\x1f", dir.join("gone").display());
         let mut lr = super::import_dialog_for(super::parse(rows.as_bytes()));
         // A look at a folder on the share, which never answers.
@@ -1027,7 +1020,6 @@ mod tests {
             lr.look_at_typed_folders(&ctx);
             std::thread::sleep(std::time::Duration::from_millis(10));
         }
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// A catalog of tables is read with sqlite3's -safe; one with a view in the place of a table,
@@ -1038,8 +1030,7 @@ mod tests {
         if !crate::files::external::has_program("sqlite3") {
             return eprintln!("no sqlite3: not tested");
         }
-        let dir = std::env::temp_dir().join(format!("glimt-test-lrcat-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let make = |name: &str, root: &str| {
             let file = dir.join(name);
             let schema = format!(
@@ -1091,7 +1082,6 @@ mod tests {
             why.contains("AgLibraryRootFolder is of type virtual, not a table"),
             "{why}"
         );
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// A user's sqliterc that changes the output (as JSON) changes nothing read. sqlite3 finds
@@ -1102,12 +1092,12 @@ mod tests {
         if !crate::files::external::has_program("sqlite3") {
             return eprintln!("no sqlite3: not tested");
         }
-        let config = std::env::temp_dir().join(format!("glimt-test-rc-{}", std::process::id()));
+        let config = crate::support::test_support::temp_dir();
         std::fs::create_dir_all(config.join("sqlite3")).unwrap();
         std::fs::write(config.join("sqlite3/sqliterc"), ".mode json\n").unwrap();
         let mut sqlite = crate::files::external::stoppable_command("sqlite3");
         sqlite
-            .env("XDG_CONFIG_HOME", &config)
+            .env("XDG_CONFIG_HOME", &*config)
             .args(super::ARGS)
             .arg(":memory:");
         sqlite.arg("SELECT 'r', 1, '/Photos/', '', '';");
@@ -1118,7 +1108,6 @@ mod tests {
         )
         .unwrap();
         assert_eq!(super::parse(&out).roots, [(1, "/Photos/".to_owned())]);
-        std::fs::remove_dir_all(config).unwrap();
     }
 
     /// An sqlite3 too old for -safe (before 3.37) is told as such, not as a bad catalog.
@@ -1156,9 +1145,7 @@ mod tests {
     /// they waited for the writer, which might yet fail.
     #[test]
     fn the_import_does_not_tell_sidecars_as_done() {
-        let dir =
-            std::env::temp_dir().join(format!("glimt-test-lightroom-told-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let png = dir.join("a.png");
         image::RgbImage::new(4, 4).save(&png).unwrap();
         let (mut app, ctx) = crate::support::test_support::app_on(&dir);
@@ -1190,16 +1177,13 @@ mod tests {
             &ctx,
             |a| !a.file_operations.is_writing_sidecars()
         ));
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// Risk: the import adds a photo to a collection while a Move or rename of it runs, and the
     /// entry then names another photo or none (#359).
     #[test]
     fn the_import_waits_for_a_move_of_its_photos() {
-        let dir =
-            std::env::temp_dir().join(format!("glimt-test-lightroom-held-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let png = dir.join("a.png");
         image::RgbImage::new(4, 4).save(&png).unwrap();
         let (mut app, ctx) = crate::support::test_support::app_on(&dir);
@@ -1225,18 +1209,13 @@ mod tests {
         ));
         let made = crate::model::collections::collections_dir().unwrap();
         std::fs::remove_file(made.join(format!("{name}.gqv"))).unwrap();
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// Risk: a Move or rename of a photo starting while the import still appends it to its
     /// collection, whose entry then names another photo or none (#359).
     #[test]
     fn the_import_holds_its_photos_until_its_collections_are_written() {
-        let dir = std::env::temp_dir().join(format!(
-            "glimt-test-lightroom-appends-{}",
-            std::process::id()
-        ));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let png = dir.join("a.png");
         image::RgbImage::new(4, 4).save(&png).unwrap();
         let (mut app, ctx) = crate::support::test_support::app_on(&dir);
@@ -1267,6 +1246,5 @@ mod tests {
         assert!(app.are_free_to_change(std::slice::from_ref(&png)));
         let made = crate::model::collections::collections_dir().unwrap();
         std::fs::remove_file(made.join(format!("{name}.gqv"))).unwrap();
-        std::fs::remove_dir_all(dir).unwrap();
     }
 }

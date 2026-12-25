@@ -872,9 +872,7 @@ mod tests {
     /// right-click on b made it the only file selected.
     #[test]
     fn a_shift_click_in_the_timeline_takes_the_views_order() {
-        let name = format!("glimt-test-pan-shift-click-{}", std::process::id());
-        let dir = std::env::temp_dir().join(name);
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let (mut app, ctx) = crate::support::test_support::app_on(&dir);
         app.list
             .set_files(["a.png", "b.png", "c.png"].map(Into::into).to_vec());
@@ -930,16 +928,13 @@ mod tests {
         click(&mut app, at(0.0), egui::PointerButton::Secondary, false);
         let selected: Vec<usize> = app.list.selected().iter().copied().collect();
         assert_eq!(selected, [0, 2]);
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     /// A delete in the window keeps Pan view's days for the new list, so they are not read
     /// again for every file.
     #[test]
     fn a_delete_keeps_the_days() {
-        let name = format!("glimt-test-pan-delete-{}", std::process::id());
-        let dir = std::env::temp_dir().join(name);
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let (mut app, ctx) = crate::support::test_support::app_on(&dir);
         app.list
             .set_files((0..3).map(|i| format!("{i}.png").into()).collect());
@@ -951,7 +946,6 @@ mod tests {
         let pan = app.pan_view.as_ref().unwrap();
         let days = vec![("2024-01-01".into(), vec![0, 1])];
         assert_eq!(pan.days, Some((days, app.list.version())));
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     /// Stopped, nothing more is read: every file after gets no value.
@@ -990,8 +984,7 @@ mod tests {
 
     #[test]
     fn groups_by_day() {
-        let dir = std::env::temp_dir().join(format!("glimt-test-pan-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let names: Vec<OsString> = ["a", "b", "c", "gone"].map(OsString::from).to_vec();
         for (name, time) in [
             ("a", 1_700_000_000),
@@ -1024,7 +1017,6 @@ mod tests {
         assert_eq!(rows[2], (120.0, Row::Heading(1)));
         assert_eq!(rows[4], (240.0, Row::Cells(1, 1)));
         assert_eq!(height, 3.0 * 20.0 + 4.0 * 100.0);
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     /// A list that changed reads only the names new to it, and the days still have every file.
@@ -1076,9 +1068,7 @@ mod tests {
     /// rename in the window reads one file, and another folder starts without them.
     #[test]
     fn the_dates_read_follow_the_list() {
-        let name = format!("glimt-test-pan-rename-{}", std::process::id());
-        let dir = std::env::temp_dir().join(name);
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         for name in ["a.png", "b.png", "c.png"] {
             std::fs::File::create(dir.join(name)).unwrap();
         }
@@ -1104,7 +1094,6 @@ mod tests {
         app.pan_view = Some(pan);
         app.forget_old_list(&ctx);
         assert!(app.pan_view.as_ref().unwrap().known_dates.is_empty());
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     /// A name that a file operation touched loses its date, also while the dates are read, and
@@ -1112,9 +1101,7 @@ mod tests {
     /// renamed onto another's name, or saved turned, kept the date the name had.
     #[test]
     fn a_file_operation_forgets_the_dates_of_its_names() {
-        let name = format!("glimt-test-pan-forget-{}", std::process::id());
-        let dir = std::env::temp_dir().join(name);
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         for name in ["a.png", "b.png", "c.png"] {
             std::fs::File::create(dir.join(name)).unwrap();
         }
@@ -1168,7 +1155,6 @@ mod tests {
         assert_eq!(read(&mut app), 2);
         app.run(&ctx, crate::ui::actions::Action::Refresh);
         assert!(pan(&app).known_dates.is_empty());
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     /// Days in either form; the blank date and the never set clock are none.

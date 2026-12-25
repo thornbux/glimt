@@ -1056,8 +1056,9 @@ mod tests {
     /// writer holds it locked, and the reader reads it once the writer has let it go.
     #[test]
     fn every_record_kind_is_read_back_as_written() {
-        let dir = std::env::temp_dir().join(format!("glimt-test-job-log-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let own = crate::support::test_support::temp_dir();
+        // Not there yet.
+        let dir = own.join("new");
         let records = every_record();
         let kinds: Vec<&str> = records.iter().map(|r| r.kind_and_fields().0).collect();
         for kind in super::RECORD_KINDS {
@@ -1094,7 +1095,6 @@ mod tests {
         assert!(log.remove_log());
         assert!(crate::files::file_io::is_surely_gone(&path));
         assert!(super::JobLog::start_new(&dir, "copy", &[]).is_err());
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// A log cut off anywhere, as by a kill in the middle of a write, is read with every record
@@ -1147,10 +1147,7 @@ mod tests {
     /// every start, or a log that a running window still writes is taken from it.
     #[test]
     fn a_log_of_a_dropped_kind_is_removed_unread() {
-        let dir =
-            std::env::temp_dir().join(format!("glimt-test-job-dropped-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let (from, to) = (dir.join("a.jpg"), dir.join("sub/a.jpg"));
         std::fs::write(&from, "a").unwrap();
         let step = Record::Step {
@@ -1188,7 +1185,6 @@ mod tests {
         assert!(held.exists(), "a log that a running window holds went");
         assert!(from.exists() && !to.exists());
         drop(lock);
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// Every record is written in the shape that Glimt 0.93.0 and 0.94.0 read: a kind they know
@@ -1259,8 +1255,9 @@ mod tests {
     /// running window holds is passed over, and so is a hidden folder made a moment ago.
     #[test]
     fn a_start_leaves_the_logs_it_cannot_read_and_tells_once() {
-        let dir = std::env::temp_dir().join(format!("glimt-test-job-left-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let own = crate::support::test_support::temp_dir();
+        // Not there yet.
+        let dir = own.join("new");
         let held = super::JobLog::start_new(&dir, "delete", &[]).unwrap();
         let left = super::JobLog::start_new(&dir, "rename-folder", &[]).unwrap();
         drop(left);
@@ -1290,7 +1287,6 @@ mod tests {
         assert!(newer.exists() && unknown.exists() && !empty.exists());
         assert!(!killed.exists() && making.join("log").exists());
         drop((found, held));
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// A start reads `jobs/` through the folder opened, so a `jobs/` that is a link leads it
@@ -1299,8 +1295,7 @@ mod tests {
     /// Risk: a link planted at `jobs/` makes a start remove files in another folder (#354).
     #[test]
     fn a_start_does_not_follow_jobs_through_a_link() {
-        let dir = std::env::temp_dir().join(format!("glimt-test-jobs-link-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let dir = crate::support::test_support::temp_dir();
         let (elsewhere, jobs) = (dir.join("elsewhere"), dir.join("jobs"));
         std::fs::create_dir_all(&elsewhere).unwrap();
         std::os::unix::fs::symlink(&elsewhere, &jobs).unwrap();
@@ -1325,7 +1320,6 @@ mod tests {
             crate::files::file_io::take_saves_failed(),
             Vec::<String>::new()
         );
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// Another window's start that opens and locks every file in the folder of the logs (as
@@ -1334,9 +1328,7 @@ mod tests {
     /// locked the new log first, and the job could not start it.
     #[test]
     fn a_start_in_another_window_never_locks_a_new_log_first() {
-        let dir = std::env::temp_dir().join(format!("glimt-test-job-race-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         use crate::support::threads::lock_even_if_poisoned;
         let held = std::sync::Arc::new(std::sync::Mutex::new(None));
         let in_hook = (dir.clone(), held.clone());
@@ -1367,7 +1359,6 @@ mod tests {
             "the hidden folder is gone"
         );
         drop(log);
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// A start on a file system without a rename that never writes over (NFS, sshfs), where
@@ -1376,9 +1367,7 @@ mod tests {
     /// logs and its hidden name unlinked, and every start told that it could not be removed.
     #[test]
     fn a_start_on_a_share_without_rename_flags_tells_nothing() {
-        let dir = std::env::temp_dir().join(format!("glimt-test-job-nfs-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let share = crate::support::test_support::SimulatedShare::over(&dir);
         share.cannot_rename_in_one_step();
         share.unlinks_of_every_name_fail(libc::EBUSY);
@@ -1397,7 +1386,6 @@ mod tests {
             "only the log is left"
         );
         drop(log);
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// A window whose name holds a NUL byte or a line break writes a header that is read back

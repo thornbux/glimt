@@ -292,9 +292,7 @@ mod tests {
     /// Risk: a dismissed version is offered again, or a newer one after it is not.
     #[test]
     fn a_dismissed_version_is_offered_again_only_when_newer() {
-        let name = format!("glimt-test-update-offer-{}", std::process::id());
-        let dir = std::env::temp_dir().join(name);
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let (mut app, _ctx) = crate::support::test_support::app_on(&dir);
         assert_eq!(app.update_to_offer(), None);
         app.update_check.found = Version::parse("0.200.0");
@@ -303,6 +301,5 @@ mod tests {
         assert_eq!(app.update_to_offer(), None);
         app.update_check.found = Version::parse("0.201.0");
         assert_eq!(app.update_to_offer(), Version::parse("0.201.0"));
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

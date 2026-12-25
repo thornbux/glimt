@@ -609,8 +609,8 @@ mod tests {
     /// each of which also had a `--remote open … --wait` answer "not done".
     #[test]
     fn a_failed_save_is_told_once_until_the_setting_is_on_again() {
-        let blocker =
-            std::env::temp_dir().join(format!("glimt-test-saves-stopped-{}", std::process::id()));
+        let dir = crate::support::test_support::temp_dir();
+        let blocker = dir.join("blocker");
         std::fs::write(&blocker, "a file where the folder of the lists would be").unwrap();
         let path = blocker.join("lists").join("list");
         let stopped = SavesStopped::default();
@@ -636,7 +636,6 @@ mod tests {
         stopped.go_on();
         assert!(fails());
         assert_eq!(crate::files::file_io::take_saves_failed().len(), 1);
-        std::fs::remove_file(blocker).unwrap();
     }
 
     /// Risk: a list that ended whole and waits in the writing thread is dropped when the next
@@ -644,8 +643,9 @@ mod tests {
     /// a slow disk does.
     #[test]
     fn a_list_handed_to_the_writer_is_written_after_its_listing_stops() {
-        let dir =
-            std::env::temp_dir().join(format!("glimt-test-stopped-save-{}", std::process::id()));
+        let own = crate::support::test_support::temp_dir();
+        // Not there yet.
+        let dir = own.join("new");
         let path = dir.join("list");
         let (stopped, stop) = (SavesStopped::default(), std::sync::Arc::default());
         // Tried again, as another test's clearing of the lists between the ticket and the save
@@ -659,7 +659,6 @@ mod tests {
             path.exists()
         });
         assert!(written);
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// Each choice that makes a listing differ gives its saved list a file of its own: another

@@ -1173,7 +1173,7 @@ mod tests {
     #[test]
     fn pan_view_after_files_left_the_list_does_not_crash() {
         use crate::support::test_support::{app_on, contract_folder, run_background_until};
-        let dir = contract_folder("pan-after-remove");
+        let dir = contract_folder();
         let (mut app, ctx) = app_on(&dir);
         assert!(run_background_until(&mut app, &ctx, |app| app
             .list
@@ -1184,7 +1184,6 @@ mod tests {
         app.remove_indices(&ctx, &[0]);
         app.pan_view(&ctx);
         assert_eq!(app.list.files().len(), 1);
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// Files taken out of the list (here a hidden file, as Show Hidden Files is off) leave the
@@ -1194,8 +1193,7 @@ mod tests {
     #[test]
     fn files_that_leave_the_list_keep_the_rest_of_the_selection() {
         use crate::support::test_support::app_on;
-        let dir = std::env::temp_dir().join(format!("glimt-test-rest-kept-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let (mut app, ctx) = app_on(&dir);
         let names = [
             ".apple.jpg",
@@ -1218,7 +1216,6 @@ mod tests {
         };
         assert_eq!(named(app.list.selected()), ["cherry.jpg", "cherry2.jpg"]);
         assert_eq!(named(app.list.hidden_selected()), ["apple.jpg"]);
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// A file whose identity the list forgot, as Glimt wrote it anew, counts as forgotten until

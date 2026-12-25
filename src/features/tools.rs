@@ -632,7 +632,7 @@ mod tests {
     /// desktop files, and a file with another header, are not. Nothing is moved.
     #[test]
     fn old_folders_and_headers_are_told() {
-        let dir = std::env::temp_dir().join(format!("glimt-test-old-{}", std::process::id()));
+        let dir = crate::support::test_support::temp_dir();
         std::fs::create_dir_all(dir.join("plugins")).unwrap();
         std::fs::create_dir_all(dir.join("decoders")).unwrap();
         std::fs::write(dir.join("plugins/notes.txt"), "not a desktop file").unwrap();
@@ -654,14 +654,13 @@ mod tests {
         assert!(lines[1].starts_with(&found[0].0.display().to_string()));
         assert!(dir.join("decoders/jp2.desktop").exists());
         assert!(old_desktop_files_in(None, &found[1..]).is_empty());
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     /// A desktop file of the user's hides the system's of the same name. The folders' old
     /// names, plugins and decoders, are not read.
     #[test]
     fn the_users_folder_hides_the_systems() {
-        let dir = std::env::temp_dir().join(format!("glimt-test-folders-{}", std::process::id()));
+        let dir = crate::support::test_support::temp_dir();
         let (user, system) = (dir.join("user"), dir.join("system"));
         let write = |folder: &Path, name: &str, text: &str| {
             std::fs::create_dir_all(folder).unwrap();
@@ -689,7 +688,6 @@ mod tests {
         ];
         assert_eq!(found, expected.map(|(p, t)| (p.to_owned(), t.to_owned())));
         assert!(desktop_files_in([user, system].into_iter(), "formats").is_empty());
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
@@ -708,8 +706,7 @@ mod tests {
                 ("%F", false)
             ]
         );
-        let dir = std::env::temp_dir().join(format!("glimt-test-tools-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let text = "[Desktop Entry]\nName=Mark\nExec=sh -c \"echo \\$0 >> log\" %f\n\
                     [Desktop Action x]\nName=Other\n";
         let tool = parse(text, &dir).unwrap();
@@ -761,7 +758,6 @@ mod tests {
         assert_eq!(endless.run(&files, &dir, &running), Err("stopped".into()));
         stopping.join().unwrap();
         assert!(start.elapsed() < std::time::Duration::from_secs(5));
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     /// A tool, and an application that Open With or Play Video starts (`run_telling`), note
@@ -770,9 +766,7 @@ mod tests {
     #[test]
     fn a_program_started_on_files_is_noted() {
         use crate::model::listing::PROGRAMS_STARTED;
-        let dir =
-            std::env::temp_dir().join(format!("glimt-test-tool-noted-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let tool = parse("[Desktop Entry]\nName=T\nExec=true %f\n", &dir).unwrap();
         let before = PROGRAMS_STARTED.get();
         let files = [dir.join("a.jpg"), dir.join("b.jpg")];
@@ -790,7 +784,6 @@ mod tests {
             before + 3,
             "Open With's application"
         );
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     /// The desktop file of a tool is frozen in 1.x: [Desktop Entry] with Name, Exec, MimeType

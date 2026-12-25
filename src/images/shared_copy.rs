@@ -2614,14 +2614,6 @@ mod tests {
         image::RgbImage::from_fn(16, 16, |x, y| image::Rgb([x as u8 * 16, y as u8 * 16, 99]))
     }
 
-    /// A folder of its own for a test.
-    fn folder(name: &str) -> std::path::PathBuf {
-        let dir = std::env::temp_dir().join(format!("glimt-shared-{name}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        dir
-    }
-
     /// Writes `bytes` as `name` in `dir`, with the test sidecar, and copies it leaving out the
     /// place and the serial number. Returns the copy.
     fn shared(dir: &std::path::Path, name: &str, bytes: &[u8]) -> Vec<u8> {
@@ -2673,7 +2665,7 @@ mod tests {
     /// keyword, the sidecar's alt text, the orientation and the IPTC creator are kept.
     #[test]
     fn a_jpeg_copy_leaves_out_what_was_chosen() {
-        let dir = folder("jpeg");
+        let dir = crate::support::test_support::temp_dir();
         let mut jpeg = Vec::new();
         let encoder = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpeg, 90);
         picture().write_with_encoder(encoder).unwrap();
@@ -2704,14 +2696,13 @@ mod tests {
         assert!(copy.ends_with(&jpeg[scans..]), "the image data changed");
         let has = |text: &[u8]| copy.windows(text.len()).any(|w| w == text);
         assert!(has(b"Ola Nordmann") && has(b"a note"));
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// A PNG copy keeps every IDAT chunk byte for byte, and the text chunks kept; the place and
     /// the serial number are gone from its eXIf and XMP.
     #[test]
     fn a_png_copy_leaves_out_what_was_chosen() {
-        let dir = folder("png");
+        let dir = crate::support::test_support::temp_dir();
         let mut png = Vec::new();
         let encoder = image::codecs::png::PngEncoder::new(&mut png);
         picture().write_with_encoder(encoder).unwrap();
@@ -2736,14 +2727,13 @@ mod tests {
         };
         assert!(!idat(&original).is_empty() && idat(&original) == idat(&copy));
         assert!(copy.windows(4).any(|w| w == b"Kari"));
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// A WebP copy keeps its image chunk byte for byte; the place and the serial number are gone
     /// from its EXIF and XMP chunks.
     #[test]
     fn a_webp_copy_leaves_out_what_was_chosen() {
-        let dir = folder("webp");
+        let dir = crate::support::test_support::temp_dir();
         let mut webp = Vec::new();
         let encoder = image::codecs::webp::WebPEncoder::new_lossless(&mut webp);
         picture().write_with_encoder(encoder).unwrap();
@@ -2754,7 +2744,6 @@ mod tests {
         check(&original, &copy);
         let image_chunk = &webp[12..];
         assert!(copy.windows(image_chunk.len()).any(|w| w == image_chunk));
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// A choice keeps what it says: a group left out whole leaves out a tag never seen before,
@@ -2794,7 +2783,7 @@ mod tests {
     /// (`drone-dji:`), and not in Exif's GPS properties under another prefix (`ns1:`).
     #[test]
     fn place_alone_leaves_no_gps_anywhere() {
-        let dir = folder("place");
+        let dir = crate::support::test_support::temp_dir();
         let encode = |size: u32| {
             let mut jpeg = Vec::new();
             let encoder = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpeg, 90);
@@ -2843,7 +2832,6 @@ mod tests {
         assert!(has(&original, b"+1.20") && !has(&copy, b"+1.20"));
         let pixels = |b: &[u8]| image::load_from_memory(b).unwrap().to_rgba8();
         assert!(pixels(&original) == pixels(&copy));
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// A block that can hold tags of other groups is left out with any tag of those groups,
@@ -3145,7 +3133,7 @@ mod tests {
     /// Risk: a PNG keyword named like a group word leaves out other blocks once saved.
     #[test]
     fn a_png_keyword_named_like_a_group_word_stays_a_tag() {
-        let dir = folder("group-keyword");
+        let dir = crate::support::test_support::temp_dir();
         let mut png = Vec::new();
         let encoder = image::codecs::png::PngEncoder::new(&mut png);
         picture().write_with_encoder(encoder).unwrap();
@@ -3174,14 +3162,13 @@ mod tests {
         older.set_tag("PNG text group:x", false);
         assert!(!older.is_left_out("PNG text group:x"));
         assert!(!super::LeftOut::parse(&older.text()).is_left_out("PNG text group:x"));
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// A PNG keyword with a line break is listed without it, so unticking it under a ticked
     /// Place, or ticking it, adds no word to the saved choice, and GPSLatitude stays left out.
     #[test]
     fn a_line_break_in_a_name_adds_nothing_to_the_choice() {
-        let dir = folder("line-break");
+        let dir = crate::support::test_support::temp_dir();
         let mut png = Vec::new();
         let encoder = image::codecs::png::PngEncoder::new(&mut png);
         picture().write_with_encoder(encoder).unwrap();
@@ -3203,7 +3190,6 @@ mod tests {
         let mut other = super::LeftOut::default();
         other.set_tag("x\ngroup:keywords", true);
         assert_eq!(other.text(), "");
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// Ultra HDR's directory is known by its namespace's URI, and Dynamic Depth's, whose
@@ -3496,7 +3482,7 @@ mod tests {
     /// map where it now is, and its XMP and the main image's hdrgm:Version are no tags.
     #[test]
     fn an_ultra_hdr_gain_map_stays_without_its_metadata() {
-        let dir = folder("ultrahdr");
+        let dir = crate::support::test_support::temp_dir();
         let (original, gain_map_scans) = hdr_jpeg(Marking::UltraHdr);
         let path = dir.join("hdr.jpg");
         std::fs::write(&path, &original).unwrap();
@@ -3540,7 +3526,6 @@ mod tests {
                 .iter()
                 .any(|t| t.starts_with("hdrgm:") || t.starts_with("Container:"))
         );
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// A gain map marked only by ISO 21496-1's APP2 segment, without Ultra HDR's XMP, stays as
@@ -3548,7 +3533,7 @@ mod tests {
     /// new MPF index names.
     #[test]
     fn an_iso_gain_map_stays_without_its_metadata() {
-        let dir = folder("isogainmap");
+        let dir = crate::support::test_support::temp_dir();
         let (original, gain_map_scans) = hdr_jpeg(Marking::Iso);
         let path = dir.join("hdr.jpg");
         std::fs::write(&path, &original).unwrap();
@@ -3572,7 +3557,6 @@ mod tests {
         let pixels = |b: &[u8]| image::load_from_memory(b).unwrap().to_rgba8();
         assert!(pixels(&original) == pixels(&copy));
         assert_eq!(pixels(&copy[gain.1..]).dimensions(), (8, 8));
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// An iPhone's gain map stays as Ultra HDR's does when Place is left out: its image data
@@ -3581,7 +3565,7 @@ mod tests {
     /// gain, which readers of Apple's gain maps need, and nothing else of the maker's.
     #[test]
     fn an_iphone_gain_map_stays_without_its_metadata() {
-        let dir = folder("iphonegainmap");
+        let dir = crate::support::test_support::temp_dir();
         let (original, gain_map_scans) = hdr_jpeg(Marking::Apple);
         let path = dir.join("iphone.jpg");
         std::fs::write(&path, &original).unwrap();
@@ -3637,7 +3621,6 @@ mod tests {
             .filter(|t| t.starts_with("HDRGainMap:"))
             .collect();
         assert_eq!(apple_tags, ["HDRGainMap:Note"]);
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// A motion photo copied without its video, as any tag left out leaves out what follows
@@ -3645,7 +3628,7 @@ mod tests {
     /// though Camera is kept. Copied with nothing left out, it keeps all of them.
     #[test]
     fn a_motion_photo_without_its_video_says_no_video() {
-        let dir = folder("motion");
+        let dir = crate::support::test_support::temp_dir();
         let mut jpeg = Vec::new();
         let encoder = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpeg, 90);
         picture().write_with_encoder(encoder).unwrap();
@@ -3695,7 +3678,6 @@ mod tests {
             let claim_text = String::from_utf8_lossy(claim);
             assert!(!has(&copy, claim), "{claim_text} is in the copy");
         }
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// A thumbnail inside a JPEG's JFIF header is a tag of the preview group: it goes with
@@ -3703,7 +3685,7 @@ mod tests {
     /// segment of its own.
     #[test]
     fn a_jfif_thumbnail_is_a_preview() {
-        let dir = folder("jfif");
+        let dir = crate::support::test_support::temp_dir();
         let mut jpeg = Vec::new();
         let encoder = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpeg, 90);
         picture().write_with_encoder(encoder).unwrap();
@@ -3731,7 +3713,6 @@ mod tests {
         assert!(!has(&copy, b"TH-UMB") && has(&copy, b"JFIF\0\x01\x01\0\0\x01\0\x01\0\0"));
         let pixels = |b: &[u8]| image::load_from_memory(b).unwrap().to_rgba8();
         assert!(pixels(&original) == pixels(&copy) && pixels(&original) == pixels(&kept));
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// Remove All keeps what decides how the copy looks, in a JPEG, a PNG and a WebP: the colour
@@ -3740,7 +3721,7 @@ mod tests {
     #[test]
     fn remove_all_keeps_the_profile_and_the_orientation() {
         use image::{ImageDecoder, ImageEncoder};
-        let dir = folder("always-kept");
+        let dir = crate::support::test_support::temp_dir();
         let profile = b"ICC-PROFILE-OF-THE-TEST".to_vec();
         let xmp = "<x:xmpmeta xmlns:x=\"adobe:ns:meta/\"><rdf:RDF \
             xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\"><rdf:Description \
@@ -3797,7 +3778,6 @@ mod tests {
                 "{name}"
             );
         }
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// Content credentials (C2PA) are never copied, nor listed as a tag, from a JPEG (APP11), a
@@ -3805,7 +3785,7 @@ mod tests {
     /// a validator would call it tampered with. They go also when nothing is left out.
     #[test]
     fn content_credentials_are_never_copied() {
-        let dir = folder("c2pa");
+        let dir = crate::support::test_support::temp_dir();
         let jumbf = b"JP\0\x01\0\0\0\x01\0\0\0\x20jumbc2pa-MANIFEST-SECRET";
         let mut jpeg = Vec::new();
         let encoder = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpeg, 90);
@@ -3842,14 +3822,13 @@ mod tests {
             let pixels = |b: &[u8]| image::load_from_memory(b).unwrap().to_rgba8();
             assert!(pixels(&original) == pixels(&copy), "{name}");
         }
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// A JPEG with bytes between its segments, as some phones and editors write, and a WebP
     /// with bytes after its RIFF file are copied as decoders read them, without those bytes.
     #[test]
     fn copies_files_with_bytes_between_their_parts() {
-        let dir = folder("junk");
+        let dir = crate::support::test_support::temp_dir();
         let mut jpeg = Vec::new();
         let encoder = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpeg, 90);
         picture().write_with_encoder(encoder).unwrap();
@@ -3871,7 +3850,6 @@ mod tests {
             let pixels = |b: &[u8]| image::load_from_memory(b).unwrap().to_rgba8();
             assert!(pixels(&original) == pixels(&copy), "{name}");
         }
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// A JPEG marker that a decoder does not need (JPG0 here) is listed as a block that can
@@ -3879,7 +3857,7 @@ mod tests {
     /// bytes in every copy, as text after them has no tag to be left out by.
     #[test]
     fn jpeg_markers_a_decoder_does_not_need_are_tags() {
-        let dir = folder("markers");
+        let dir = crate::support::test_support::temp_dir();
         let mut jpeg = Vec::new();
         let encoder = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpeg, 90);
         picture().write_with_encoder(encoder).unwrap();
@@ -3901,7 +3879,6 @@ mod tests {
         assert!(has(&copy, b"\xff\xee\0\x0eAdobe\0\x64\0\0\0\0\x01"));
         let pixels = |b: &[u8]| image::load_from_memory(b).unwrap().to_rgba8();
         assert!(pixels(&original) == pixels(&copy) && pixels(&original) == pixels(&kept));
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// The markers a decoder needs besides the frame and tables, DNL (the height when the frame
@@ -3911,7 +3888,7 @@ mod tests {
     /// here, where a DNL is.
     #[test]
     fn markers_a_decoder_needs_stay() {
-        let dir = folder("needed-markers");
+        let dir = crate::support::test_support::temp_dir();
         let mut jpeg = Vec::new();
         let encoder = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpeg, 90);
         picture().write_with_encoder(encoder).unwrap();
@@ -3937,7 +3914,6 @@ mod tests {
         for segment in &needed {
             assert!(copy.windows(segment.len()).any(|w| w == segment.as_slice()));
         }
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// IPTC text with control characters, which XML cannot hold, is carried into the XMP
@@ -3967,19 +3943,18 @@ mod tests {
     /// not looked for.
     #[test]
     fn a_large_video_is_another_format() {
-        let dir = folder("video");
+        let dir = crate::support::test_support::temp_dir();
         let path = dir.join("a.mp4");
         sparse(&path, 600 << 20, &[(0, b"\0\0\0\x18ftypmp42\0\0\0\0")]);
         assert_eq!(super::tags_of(&path), Ok(None));
         assert_eq!(super::copy(&path, &HashSet::new()), Ok(None));
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// The tags of a JPEG, a PNG and a WebP larger than a decode reads are read from their
     /// metadata alone, also those after the image data, and what follows a JPEG's image.
     #[test]
     fn reads_the_tags_of_large_files_without_their_image_data() {
-        let dir = folder("large");
+        let dir = crate::support::test_support::temp_dir();
         let size: u64 = 600 << 20;
         let mut jpeg = Vec::new();
         let encoder = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpeg, 90);
@@ -4039,7 +4014,6 @@ mod tests {
                 );
             }
         }
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// The walkers of JPEG segments, PNG chunks and WebP chunks, and the copy made of what they
@@ -4206,7 +4180,7 @@ mod tests {
     /// decodes to the same pixels. Before, a segment was copied as long as its length said.
     #[test]
     fn text_after_a_segments_tables_is_left_out() {
-        let dir = folder("aftertables");
+        let dir = crate::support::test_support::temp_dir();
         let mut original = Vec::new();
         let pixels = image::RgbImage::from_fn(16, 16, |x, y| image::Rgb([x as u8 * 9, y as u8, 7]));
         image::codecs::jpeg::JpegEncoder::new(&mut original)
@@ -4237,7 +4211,6 @@ mod tests {
         }
         let decoded = |b: &[u8]| image::load_from_memory(b).unwrap().to_rgb8();
         assert!(decoded(&clean) == decoded(&copy));
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// A JPEG of more segments than `MAX_JPEG_SEGMENTS`, tiny ones that a crafted file holds by

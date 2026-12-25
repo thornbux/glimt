@@ -2223,8 +2223,7 @@ mod tests {
     /// name. No sidecar is left there without its photo, for a later file of that name.
     #[test]
     fn a_write_that_waits_for_a_move_leaves_no_sidecar() {
-        let dir = std::env::temp_dir().join(format!("glimt-test-meta-move-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let dir = crate::support::test_support::temp_dir();
         std::fs::create_dir_all(dir.join("to")).unwrap();
         let (from, to) = (dir.join("IMG.jpg"), dir.join("to/IMG.jpg"));
         std::fs::write(&from, b"photo").unwrap();
@@ -2253,7 +2252,6 @@ mod tests {
         drop(move_lock);
         assert!(writer.join().unwrap().is_err());
         assert!(!super::sidecar(&from).exists());
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// Two tests never wait for each other's sidecar locks. A sidecar whose lock number
@@ -2262,7 +2260,7 @@ mod tests {
     /// timed out now and then on "save frame over b".
     #[test]
     fn tests_never_share_a_sidecar_lock() {
-        let dir = std::env::temp_dir().join(format!("glimt-test-own-lock-{}", std::process::id()));
+        let dir = crate::support::test_support::temp_dir();
         let mine = dir.join("b.png");
         let number = super::sidecar_lock_number(&super::sidecar(&mine));
         let other = (0..)
@@ -2310,8 +2308,7 @@ mod tests {
     /// and by its path without it.
     #[test]
     fn a_sidecar_is_locked_by_its_real_path_where_inodes_change() {
-        let dir = std::env::temp_dir().join(format!("glimt-test-lock-fat-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let dir = crate::support::test_support::temp_dir();
         let (card, link) = (dir.join("card"), dir.join("link"));
         std::fs::create_dir_all(&card).unwrap();
         std::os::unix::fs::symlink(&card, &link).unwrap();
@@ -2338,7 +2335,6 @@ mod tests {
             .map(|side| super::sidecar_hash(side, super::folder_id(side).as_ref()));
         crate::files::file_ops::test_mount(&card, None);
         assert_eq!(hashes, [by_path, by_path]);
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// Two windows that name one folder differently, through a link to it, take the same lock
@@ -2346,9 +2342,7 @@ mod tests {
     /// written, and both read the old sidecar, so the last write dropped the other's change.
     #[test]
     fn one_folder_named_two_ways_has_one_sidecar_lock() {
-        let dir =
-            std::env::temp_dir().join(format!("glimt-test-lock-alias-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let dir = crate::support::test_support::temp_dir();
         let (photos, link) = (dir.join("photos"), dir.join("link"));
         std::fs::create_dir_all(&photos).unwrap();
         std::os::unix::fs::symlink(&photos, &link).unwrap();
@@ -2370,7 +2364,6 @@ mod tests {
         drop(lock);
         waiter.join().unwrap();
         assert!(waited, "the lock through the link did not wait");
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// Stars, keywords, tags and a comment written to many files of one folder, one file at a
@@ -2381,9 +2374,7 @@ mod tests {
     #[test]
     fn sidecar_writes_of_one_folder_read_the_mount_table_once() {
         use crate::files::file_io::MOUNT_TABLES_PARSED;
-        let dir =
-            std::env::temp_dir().join(format!("glimt-test-lock-mounts-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let dir = crate::support::test_support::temp_dir();
         let photos = dir.join("photos");
         std::fs::create_dir_all(&photos).unwrap();
         // The job that `threads::told_work` runs each write in.
@@ -2417,7 +2408,6 @@ mod tests {
         crate::files::file_ops::test_mount(&real, None);
         assert_eq!(known, fresh);
         assert_eq!(known, Some(Err(real)));
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// Each job of the sidecar writer, whose thread lasts the whole session, looks the folders of
@@ -2428,10 +2418,7 @@ mod tests {
     #[test]
     fn each_sidecar_job_looks_its_folders_up_again() {
         use crate::support::test_support::{app_on, run_background_until, unlisted_with};
-        let dir =
-            std::env::temp_dir().join(format!("glimt-test-lock-remount-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let dir = crate::model::listing::real_dir(&dir);
         let photo = dir.join("a.jpg");
         std::fs::write(&photo, "jpg").unwrap();
@@ -2476,14 +2463,15 @@ mod tests {
             "the second job took another lock"
         );
         assert!(run_background_until(&mut app, &ctx, done));
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// Within one Glimt, a holder whose lock file could not be made waits for one whose could,
     /// and the other way round, because neither goes by another lock than the other.
     #[test]
     fn a_failed_lock_file_still_waits_in_this_glimt() {
-        let dir = std::env::temp_dir().join(format!("glimt-test-slots-{}", std::process::id()));
+        let own = crate::support::test_support::temp_dir();
+        // Not there yet.
+        let dir = own.join("new");
         let photo = std::path::PathBuf::from("/photos/slot.jpg");
         for (first, then) in [(Some(dir.as_path()), None), (None, Some(dir.as_path()))] {
             let lock = super::lock_sidecar_in(first, &photo, &mut super::FolderIds::new());
@@ -2501,7 +2489,6 @@ mod tests {
             waiter.join().unwrap();
             assert!(waited, "{first:?} then {then:?}");
         }
-        let _ = std::fs::remove_dir_all(dir);
     }
 
     /// A delete's chunks each take at most four of the 64 sidecar locks, as each holds them
@@ -2510,7 +2497,7 @@ mod tests {
     /// files took about 51 of the locks.
     #[test]
     fn a_chunk_takes_few_sidecar_locks() {
-        let dir = std::env::temp_dir().join(format!("glimt-test-chunks-{}", std::process::id()));
+        let dir = crate::support::test_support::temp_dir();
         let paths: Vec<PathBuf> = (0..2000).map(|k| dir.join(format!("{k}.jpg"))).collect();
         let chunks = super::chunks_by_sidecar_lock(&paths, 100);
         for chunk in &chunks {
@@ -2534,7 +2521,9 @@ mod tests {
     /// it is let go.
     #[test]
     fn sidecar_lock_waits() {
-        let dir = std::env::temp_dir().join(format!("glimt-test-locks-{}", std::process::id()));
+        let own = crate::support::test_support::temp_dir();
+        // Not there yet.
+        let dir = own.join("new");
         let side = std::path::PathBuf::from("/photos/a.xmp");
         let first = super::lock_file(&dir, super::sidecar_lock_number(&side)).unwrap();
         let (dir2, side2) = (dir.clone(), side.clone());
@@ -2546,7 +2535,6 @@ mod tests {
         std::thread::sleep(std::time::Duration::from_millis(300));
         drop(first);
         assert!(other.join().unwrap() >= std::time::Duration::from_millis(300));
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// A link planted in the folder of the sidecar locks is not followed, so the file it points
@@ -2554,8 +2542,7 @@ mod tests {
     /// emptied it.
     #[test]
     fn a_sidecar_lock_leaves_a_planted_link_alone() {
-        let dir = std::env::temp_dir().join(format!("glimt-test-lock-link-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let side = std::path::PathBuf::from("/photos/b.xmp");
         let target = dir.join("notes.txt");
         std::fs::write(&target, "keep").unwrap();
@@ -2563,15 +2550,13 @@ mod tests {
         std::os::unix::fs::symlink(&target, lock).unwrap();
         assert!(super::lock_file(&dir, super::sidecar_lock_number(&side)).is_none());
         assert_eq!(std::fs::read_to_string(&target).unwrap(), "keep");
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// Read together, the keywords, their tree paths and the alt text are those read one by
     /// one, the sidecar's where it has them and otherwise the image's own.
     #[test]
     fn reads_all_as_one_by_one() {
-        let dir = std::env::temp_dir().join(format!("glimt-test-readall-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let img = dir.join("a.jpg");
         std::fs::write(&img, b"not a jpeg").unwrap();
         std::fs::write(
@@ -2584,7 +2569,6 @@ mod tests {
         assert_eq!(paths, super::tree_paths(&img));
         assert_eq!(paths, ["Places|Oslo"]);
         assert_eq!(alt_text, super::AltText::default());
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     use super::*;
@@ -2738,8 +2722,7 @@ mod tests {
     /// flat, so the tree's box of Places|Norway|Oslo was no longer ticked.
     #[test]
     fn the_first_sidecar_keeps_the_images_hierarchy() {
-        let dir = std::env::temp_dir().join(format!("glimt-test-own-tree-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let packet = "<x:xmpmeta xmlns:x=\"adobe:ns:meta/\"><rdf:RDF><rdf:Description rdf:about=\"\" \
              xmlns:dc=\"http://purl.org/dc/elements/1.1/\" xmlns:lr=\"http://ns.adobe.com/lightroom/1.0/\">\
              <dc:subject><rdf:Bag><rdf:li>Places</rdf:li><rdf:li>Norway</rdf:li><rdf:li>Oslo</rdf:li></rdf:Bag></dc:subject>\
@@ -2756,7 +2739,6 @@ mod tests {
             let (keywords, paths) = (read(file).keywords, tree_paths(file));
             assert!(has_tag(&keywords, &paths, "Places|Norway|Oslo"));
         }
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     /// The keyword and alt-text writers read the image's own XMP before they take the sidecar's
@@ -2765,9 +2747,7 @@ mod tests {
     /// lock, and the writers must have read it before.
     #[test]
     fn the_images_own_xmp_is_read_before_the_sidecar_lock() {
-        let dir =
-            std::env::temp_dir().join(format!("glimt-test-embedded-lock-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let packet = |word: &str| {
             format!(
                 "<x:xmpmeta xmlns:x=\"adobe:ns:meta/\"><rdf:RDF><rdf:Description rdf:about=\"\" \
@@ -2797,7 +2777,6 @@ mod tests {
         alt_text.join().unwrap().unwrap();
         assert_eq!(read(&a).keywords, ["old", "new"]);
         assert_eq!(read_all(&a).2.extended_description, "old");
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     /// digiKam's lists follow a keyword added and one taken out. digiKam reads its own TagsList
@@ -2805,8 +2784,7 @@ mod tests {
     /// Windows' LastKeywordXMP. Before 0.76.0 the lists kept a keyword taken out.
     #[test]
     fn digikams_own_keyword_lists_follow_an_edit() {
-        let dir = std::env::temp_dir().join(format!("glimt-test-digikam-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let file = dir.join("a.jpg");
         std::fs::write(&file, b"").unwrap();
         std::fs::write(
@@ -2833,7 +2811,6 @@ mod tests {
         }
         assert_eq!(read(&file).keywords, ["Oslo", "Beach"]);
         assert_eq!(tree_paths(&file), ["Places|Oslo", "Beach"]);
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     /// A keyword level with a "/" in it, as Lightroom allows, is kept out of digiKam's and
@@ -2867,8 +2844,7 @@ mod tests {
     /// Ann at the top of the tree.
     #[test]
     fn a_hierarchy_that_only_one_list_holds_stays() {
-        let dir = std::env::temp_dir().join(format!("glimt-test-tagslist-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let file = dir.join("a.jpg");
         std::fs::write(&file, b"").unwrap();
         let categories = "<acdsee:categories>&lt;Categories&gt;People&lt;/Categories&gt;\
@@ -2909,7 +2885,6 @@ mod tests {
         );
         assert!(written.contains(categories));
         assert_eq!(read(&file).comment, "Trip");
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     /// A keyword taken out of a photo whose own XMP has digiKam's TagsList is taken out of that
@@ -2917,8 +2892,7 @@ mod tests {
     /// image's list would still hold the keyword for a program that reads both.
     #[test]
     fn the_images_own_tree_list_is_countered() {
-        let dir = std::env::temp_dir().join(format!("glimt-test-own-list-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let file = dir.join("a.jpg");
         jpeg_with_xmp(
             &file,
@@ -2934,7 +2908,6 @@ mod tests {
         assert!(written.contains("<digiKam:TagsList>"));
         assert!(list_items(&written, "digiKam:TagsList").is_empty());
         assert!(read(&file).keywords.is_empty());
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     /// The comment and the alt text show the x-default language, or else the first, and an
@@ -3084,8 +3057,7 @@ mod tests {
     /// so does one that holds a comma, which the field would split in two.
     #[test]
     fn an_edit_keeps_keywords_written_after_the_panel_read() {
-        let dir = std::env::temp_dir().join(format!("glimt-test-kw-change-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let file = dir.join("a.jpg");
         std::fs::write(&file, b"").unwrap();
         write_changed(&file, adding(&["Smith, John".into(), "x".into()]), None).unwrap();
@@ -3096,26 +3068,24 @@ mod tests {
         let edited = KeywordsAndComment::parse_keywords("Smith, John, beach");
         write_changed(&file, Some(KeywordChange::between(&shown, &edited)), None).unwrap();
         assert_eq!(read(&file).keywords, ["Smith, John", "Oslo", "beach"]);
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// A JPEG with an empty APP1 segment followed by the XMP name gives no keywords, and no
     /// panic.
     #[test]
     fn reads_an_empty_xmp_segment() {
-        let file = std::env::temp_dir().join(format!("glimt-xmp-{}.jpg", std::process::id()));
+        let dir = crate::support::test_support::temp_dir();
+        let file = dir.join("file.jpg");
         let mut jpeg = vec![0xff, 0xd8, 0xff, 0xe1, 0, 2];
         jpeg.extend(b"http://ns.adobe.com/xap/1.0/\0");
         std::fs::write(&file, jpeg).unwrap();
         assert!(read(&file).keywords.is_empty());
-        std::fs::remove_file(file).unwrap();
     }
 
     /// A sidecar that cannot be read as text is left as it is, not replaced by a new one.
     #[test]
     fn keeps_a_sidecar_it_cannot_read() {
-        let dir = std::env::temp_dir().join(format!("glimt-test-bad-xmp-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let file = dir.join("a.jpg");
         std::fs::write(&file, b"").unwrap();
         std::fs::write(sidecar(&file), b"\xff\xfe not UTF-8").unwrap();
@@ -3128,7 +3098,6 @@ mod tests {
             std::fs::read(sidecar(&file)).unwrap(),
             b"\xff\xfe not UTF-8"
         );
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// A read-only sidecar is refused with its own name in the error. Before, the bare "the
@@ -3136,8 +3105,7 @@ mod tests {
     #[test]
     fn a_read_only_sidecar_is_named() {
         use std::os::unix::fs::PermissionsExt;
-        let dir = std::env::temp_dir().join(format!("glimt-test-ro-xmp-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let file = dir.join("a.jpg");
         std::fs::write(&file, b"").unwrap();
         std::fs::write(sidecar(&file), "<x:xmpmeta/>").unwrap();
@@ -3151,15 +3119,13 @@ mod tests {
             refused.starts_with(&sidecar(&file).display().to_string()),
             "{refused}"
         );
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// A sidecar that is a link, as a downloaded folder may hold, is not written through. The
     /// XMP file it points to, elsewhere among the user's files, keeps what it had.
     #[test]
     fn never_writes_through_a_linked_sidecar() {
-        let dir = std::env::temp_dir().join(format!("glimt-test-xmp-link-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let (file, elsewhere) = (dir.join("a.jpg"), dir.join("other.xmp"));
         std::fs::write(&file, b"").unwrap();
         let theirs = "<x:xmpmeta><rdf:RDF><rdf:Description rdf:about=\"\"/></rdf:RDF></x:xmpmeta>";
@@ -3170,7 +3136,6 @@ mod tests {
         assert_eq!(std::fs::read_to_string(&elsewhere).unwrap(), theirs);
         let link = std::fs::symlink_metadata(sidecar(&file)).unwrap();
         assert!(link.file_type().is_symlink());
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// A sidecar that another program writes, or makes, between the read and the write keeps
@@ -3178,8 +3143,7 @@ mod tests {
     /// had read.
     #[test]
     fn never_writes_over_a_sidecar_changed_after_its_read() {
-        let dir = std::env::temp_dir().join(format!("glimt-test-xmp-raced-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let file = dir.join("a.jpg");
         std::fs::write(&file, b"").unwrap();
         let theirs = "<x:xmpmeta><rdf:RDF><rdf:Description rdf:about=\"\"/></rdf:RDF></x:xmpmeta>";
@@ -3195,14 +3159,15 @@ mod tests {
             assert_eq!(std::fs::read_to_string(sidecar(&file)).unwrap(), theirs);
             std::fs::remove_file(sidecar(&file)).unwrap();
         }
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// An image renamed with its folder while its keywords waited does not make a folder of the
     /// old name again, with a sidecar of nothing in it.
     #[test]
     fn no_sidecar_for_an_image_gone() {
-        let dir = std::env::temp_dir().join(format!("glimt-test-gone-{}", std::process::id()));
+        let own = crate::support::test_support::temp_dir();
+        // Not there yet.
+        let dir = own.join("new");
         let file = dir.join("trip").join("a.jpg");
         assert!(write_changed(&file, adding(&["x".into()]), None).is_err());
         assert!(!dir.exists());
@@ -3230,8 +3195,7 @@ mod tests {
     /// lr:hierarchicalSubject, and the other keywords and paths are kept.
     #[test]
     fn tags_with_the_tree_path() {
-        let dir = std::env::temp_dir().join(format!("glimt-test-tag-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let file = dir.join("a.jpg");
         std::fs::write(&file, b"").unwrap();
         let paths = |file: &Path| {
@@ -3252,7 +3216,6 @@ mod tests {
         tag_file(&file, "Places|Norway|Oslo", false).unwrap();
         assert_eq!(read(&file).keywords, ["Bergen"]);
         assert_eq!(paths(&file), ["Places|Norway|Bergen"]);
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// One keyword for two paths that end in it, also in another letter case, is set once. It
@@ -3307,8 +3270,7 @@ mod tests {
     /// again.
     #[test]
     fn clears_the_image_own_keywords() {
-        let dir = std::env::temp_dir().join(format!("glimt-test-own-xmp-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let file = dir.join("a.jpg");
         let mut base = Vec::new();
         let jpeg = image::ImageFormat::Jpeg;
@@ -3336,7 +3298,6 @@ mod tests {
         )
         .unwrap();
         assert_eq!(read(&file), KeywordsAndComment::default());
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
@@ -3432,8 +3393,7 @@ mod tests {
     /// second did not wrote the image's keywords over the sidecar's own.
     #[test]
     fn keyword_writers_read_the_sidecar_once() {
-        let dir = std::env::temp_dir().join(format!("glimt-test-read-once-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let file = dir.join("a.jpg");
         std::fs::write(&file, b"").unwrap();
         write_changed(&file, adding(&["x".into()]), None).unwrap();
@@ -3448,7 +3408,6 @@ mod tests {
         let comment = || write_changed(&file, None, Some("Pier".into())).map(drop);
         assert_eq!(reads(&comment), 1);
         assert_eq!(read(&file).keywords, ["x", "Oslo", "Bergen"]);
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// An edit of one of the alt text's two fields leaves the other as the sidecar has it. Before,
@@ -3456,8 +3415,7 @@ mod tests {
     /// window saved meanwhile was cleared by an edit of the alt text.
     #[test]
     fn an_alt_text_edit_keeps_the_other_field_written_meanwhile() {
-        let dir = std::env::temp_dir().join(format!("glimt-test-alt-both-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let file = dir.join("a.jpg");
         std::fs::write(&file, b"").unwrap();
         let only = |text: Option<&str>, extended: Option<&str>| AltTextChange {
@@ -3473,7 +3431,6 @@ mod tests {
         assert_eq!(read_all(&file).2, expected);
         write_alt_text(&file, &only(None, Some(""))).unwrap();
         assert_eq!(read_all(&file).2.text, "Pier");
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// An edit of one alt text field in a sidecar without either field keeps the image's own
@@ -3481,8 +3438,7 @@ mod tests {
     /// the whole alt text from it, so the image's extended description read as empty.
     #[test]
     fn an_alt_text_edit_keeps_the_images_other_field() {
-        let dir = std::env::temp_dir().join(format!("glimt-test-alt-own-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let file = dir.join("a.jpg");
         jpeg_with_xmp(
             &file,
@@ -3509,7 +3465,6 @@ mod tests {
         let read = read_all(&file).2;
         assert_eq!(read.text, "");
         assert_eq!(read.extended_description, "A dog on a beach");
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// Every writer of a sidecar keeps each language of the image's comment, alt text and
@@ -3520,8 +3475,7 @@ mod tests {
     /// and from then on every program that reads the sidecar first saw only that one.
     #[test]
     fn the_first_sidecar_keeps_every_language_of_the_image() {
-        let dir = std::env::temp_dir().join(format!("glimt-test-languages-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let file = dir.join("a.jpg");
         let two = |tag: &str, shown: &str, other: &str| {
             format!(
@@ -3612,7 +3566,6 @@ mod tests {
             std::fs::remove_file(sidecar(&file)).unwrap();
         }
         assert!(lost.is_empty(), "{}", lost.join("\n\n"));
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// A property written twice, under two prefixes bound to its namespace, is read whole, as
@@ -3621,9 +3574,7 @@ mod tests {
     /// so the keywords of the second were lost.
     #[test]
     fn a_property_written_twice_is_read_and_kept_whole() {
-        let dir =
-            std::env::temp_dir().join(format!("glimt-test-prop-twice-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let file = dir.join("a.jpg");
         std::fs::write(&file, b"").unwrap();
         let bag = |name: &str, item: &str| {
@@ -3678,7 +3629,6 @@ mod tests {
                          dc:subject=\"Fjord &amp; sea\"/>";
         assert_eq!(parse(attribute).keywords, ["Fjord & sea"]);
         assert!(has_keywords_or_comment(attribute));
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// A sidecar that binds Dublin Core to another prefix, as a tool that makes up its prefixes
@@ -3687,8 +3637,7 @@ mod tests {
     /// namespace is not taken for Dublin Core's.
     #[test]
     fn properties_are_found_by_their_namespace() {
-        let dir = std::env::temp_dir().join(format!("glimt-test-ns1-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let file = dir.join("a.jpg");
         std::fs::write(&file, b"").unwrap();
         let packet = "<x:xmpmeta xmlns:x=\"adobe:ns:meta/\"><rdf:RDF><rdf:Description \
@@ -3714,7 +3663,6 @@ mod tests {
         assert!(written.contains("<dc:subject>x</dc:subject>"), "{written}");
         assert!(written.contains("<dc1:subject>"), "{written}");
         assert_eq!(parse(&written).keywords, ["Oslo"]);
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// Keyword tree paths from another program are added to an image in one write. Its own
@@ -3722,8 +3670,7 @@ mod tests {
     /// there.
     #[test]
     fn adds_tags_of_another_program() {
-        let dir = std::env::temp_dir().join(format!("glimt-test-addtags-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let photo = dir.join("a.jpg");
         std::fs::write(&photo, b"").unwrap();
         super::write_changed(&photo, adding(&["Mine".into()]), None).unwrap();
@@ -3736,14 +3683,12 @@ mod tests {
         let mut paths = super::tree_paths(&photo);
         paths.sort();
         assert_eq!(paths, ["Mine", "People|Ann", "Places|Norway|Oslo"]);
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// Keywords added from several threads at once are not lost.
     #[test]
     fn changes_at_once_are_all_kept() {
-        let dir = std::env::temp_dir().join(format!("glimt-test-lock-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let path = dir.join("a.png");
         image::RgbaImage::new(2, 2).save(&path).unwrap();
         let photo = &path;
@@ -3756,7 +3701,6 @@ mod tests {
         });
         crate::support::threads::at_once(adds, drop);
         assert_eq!(read(&path).keywords.len(), 80);
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     /// Keywords and a comment written again replace those a sidecar has in any form: an element
@@ -3813,8 +3757,7 @@ mod tests {
             tree_paths_for(&lr, k(&["Places|Norway|Oslo", "Norway"])),
             ["Places|Norway|Oslo"]
         );
-        let dir = std::env::temp_dir().join(format!("glimt-test-keep-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let file = dir.join("a.jpg");
         std::fs::write(&file, b"").unwrap();
         std::fs::write(
@@ -3833,15 +3776,13 @@ mod tests {
         let x = std::fs::read_to_string(sidecar(&file)).unwrap();
         assert_eq!(read(&file).keywords, ["Rose", "rose", "Oslo"]);
         assert!(x.contains(">Hello<") && x.contains(">Hallo<"), "{x}");
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     /// Saving an edited comment keeps keywords set in the background since it was read, and the
     /// tree paths inside an image count as the keywords there do.
     #[test]
     fn edits_keep_what_others_set() {
-        let dir = std::env::temp_dir().join(format!("glimt-test-edit-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let file = dir.join("a.jpg");
         std::fs::write(&file, b"").unwrap();
         write_changed(&file, adding(&["a".into()]), None).unwrap();
@@ -3873,13 +3814,11 @@ mod tests {
         assert_eq!(tree_paths(&jpeg), ["Places|Oslo"]);
         tag_file(&jpeg, "Events|Party", true).unwrap();
         assert_eq!(tree_paths(&jpeg), ["Places|Oslo", "Events|Party"]);
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
     fn sidecar_follows_the_file() {
-        let dir = std::env::temp_dir().join(format!("glimt-test-meta-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let (a, b, c) = (dir.join("a.png"), dir.join("b.png"), dir.join("c.png"));
         image::RgbaImage::new(2, 2).save(&a).unwrap();
         assert_eq!(read(&a), KeywordsAndComment::default());
@@ -3927,16 +3866,13 @@ mod tests {
             .is_err()
         );
         assert_eq!(read(&a), other);
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     /// Lightroom's `IMG_1.xmp` belongs to the RAW file `IMG_1.CR2`, also with an `IMG_1.JPG`
     /// beside it, but to neither of two RAW files of that name, nor to a DNG or a JPEG.
     #[test]
     fn adobe_sidecars_belong_to_their_raw_file_alone() {
-        let dir = std::env::temp_dir().join(format!("glimt-test-adobe-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let p = |name: &str| dir.join(name);
         let moving = |found: Vec<(FoundSidecar, PathBuf)>| -> Vec<(PathBuf, PathBuf)> {
             found
@@ -3997,16 +3933,13 @@ mod tests {
         // A RAW file that an operation brings to the stem counts as another one.
         let mut arriving = AdobeNames::arriving([p("IMG_3.NEF"), p("IMG_3.CR2")]);
         assert!(adobe_sidecars_of(&p("IMG_3.CR2"), &ours, &mut arriving).is_empty());
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     /// A sidecar that is a link is not read, because a downloaded folder could point it at
     /// another file of the user's. Neither the search nor the panel reads through it.
     #[test]
     fn a_linked_sidecar_is_not_read() {
-        let dir =
-            std::env::temp_dir().join(format!("glimt-test-linked-read-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let (other, a) = (dir.join("other.png"), dir.join("a.png"));
         image::RgbaImage::new(2, 2).save(&other).unwrap();
         image::RgbaImage::new(2, 2).save(&a).unwrap();
@@ -4017,15 +3950,13 @@ mod tests {
             read_all(&a).0.keywords.is_empty(),
             "the panel read through the link"
         );
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     /// A sidecar that is a link (a downloaded folder pointing IMG.jpg.xmp at a private key) is
     /// not copied through, so a copy and a crop get none. Moved, the link goes as itself.
     #[test]
     fn a_linked_sidecar_is_not_copied_through() {
-        let dir = std::env::temp_dir().join(format!("glimt-test-linked-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let (secret, a, b, c) = (
             dir.join("key"),
             dir.join("a.png"),
@@ -4067,7 +3998,6 @@ mod tests {
         let moved = crate::files::file_io::is_link(&sidecar(&dir.join("d.png")));
         assert!(moved.unwrap(), "moved as itself");
         assert_eq!(std::fs::read_to_string(&secret).unwrap(), "PRIVATE KEY");
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     /// A sidecar that is a link, whose move may have been done (a share that linked it at its
@@ -4076,9 +4006,7 @@ mod tests {
     /// behind, also when it was only at its new name (#282).
     #[test]
     fn a_linked_sidecar_whose_move_may_have_been_done_is_not_left_behind() {
-        let dir =
-            std::env::temp_dir().join(format!("glimt-test-linked-lost-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let dir = crate::support::test_support::temp_dir();
         std::fs::create_dir_all(dir.join("to")).unwrap();
         let (a, moved) = (dir.join("a.png"), dir.join("to/a.png"));
         std::fs::write(dir.join("key"), "key").unwrap();
@@ -4101,7 +4029,6 @@ mod tests {
         assert_eq!(not_followed.failed.len(), 1);
         assert_eq!(not_followed.failed[0].0, sidecar(&a));
         assert!(not_followed.left_behind.is_empty());
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     /// A link swapped in at a sidecar's name, again and again while it is read, is never read
@@ -4109,8 +4036,7 @@ mod tests {
     /// there between them showed another file of the user's as the photo's keywords.
     #[test]
     fn a_link_swapped_in_is_not_read_through() {
-        let dir = std::env::temp_dir().join(format!("glimt-test-swapped-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let (secret, photo) = (dir.join("key"), dir.join("a.jpg"));
         let (file, link) = (dir.join("file"), dir.join("link"));
         std::fs::write(&secret, "PRIVATE KEY").unwrap();
@@ -4140,7 +4066,6 @@ mod tests {
         let works: [Work; 2] = [Box::new(swap), Box::new(read)];
         crate::support::threads::at_once(works, |found| read_through |= found);
         assert!(!read_through, "read through a link swapped in");
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     /// Sidecars broken in thousands of ways are read and written to without a panic.
@@ -4506,10 +4431,7 @@ mod tests {
     /// the keywords went into whatever was there.
     #[test]
     fn a_sidecar_that_cannot_be_looked_at_is_not_written() {
-        let dir =
-            std::env::temp_dir().join(format!("glimt-test-unseen-side-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let photo = dir.join("a.jpg");
         std::fs::write(&photo, "a").unwrap();
         let side = super::sidecar(&photo);
@@ -4519,7 +4441,6 @@ mod tests {
         drop(share);
         assert!(written.is_err());
         assert!(!side.exists());
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// Returns a grey TIFF of one pixel whose XMP (tag 700) claims `claimed` bytes, followed by
@@ -4554,8 +4475,7 @@ mod tests {
     /// refused such an XMP, and the panel showed no keywords.
     #[test]
     fn a_tiffs_xmp_long_for_its_pixels_is_shown() {
-        let dir = std::env::temp_dir().join(format!("glimt-test-tiff-xmp-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let xmp = b"<x:xmpmeta xmlns:x='adobe:ns:meta/'><rdf:RDF xmlns:rdf='http://www.w3.org/1999/02/22-rdf-syntax-ns#'><rdf:Description rdf:about='' xmlns:dc='http://purl.org/dc/elements/1.1/'><dc:subject><rdf:Bag><rdf:li>KeptWord</rdf:li></rdf:Bag></dc:subject></rdf:Description></rdf:RDF></x:xmpmeta>";
         let tiff = tiff_of_one_pixel(xmp, xmp.len() as u32);
         let mut shown = Vec::new();
@@ -4575,9 +4495,7 @@ mod tests {
     /// 511 MB made the tiff crate zero-fill them outside the budget before its read failed.
     #[test]
     fn a_tiffs_xmp_is_counted_and_a_count_past_its_file_refused() {
-        let dir =
-            std::env::temp_dir().join(format!("glimt-test-tiff-count-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let (counted, lying) = (dir.join("counted.tif"), dir.join("lying.tif"));
         std::fs::write(&counted, tiff_of_one_pixel(&[b' '; 1000], 1000)).unwrap();
         std::fs::write(&lying, tiff_of_one_pixel(&[b' '; 1000], 511 << 20)).unwrap();
@@ -4602,9 +4520,7 @@ mod tests {
     /// that image as without keywords, as before. Before, the sidecar was written.
     #[test]
     fn no_sidecar_is_started_when_the_images_xmp_cannot_be_read() {
-        let dir =
-            std::env::temp_dir().join(format!("glimt-test-xmp-unread-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let path = dir.join("a.tif");
         std::fs::write(&path, tiff_of_one_pixel(&[b' '; 1000], 511 << 20)).unwrap();
         let keyword = super::add_keywords(&path, &["Oslo".into()]);
@@ -4632,11 +4548,7 @@ mod tests {
     /// it was. The risk is that the type's way in or out changes a sidecar that nobody edited.
     #[test]
     fn a_sidecar_handed_back_unchanged_stays_byte_for_byte() {
-        let dir = std::env::temp_dir().join(format!(
-            "glimt-test-sidecar-unchanged-{}",
-            std::process::id()
-        ));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let file = dir.join("a.jpg");
         std::fs::write(&file, b"").unwrap();
         let text = "\u{feff}<x:xmpmeta xmlns:x='adobe:ns:meta/'>\r\n<rdf:RDF>\
@@ -4648,6 +4560,5 @@ mod tests {
             assert_eq!(handed_back.is_err(), is_refused);
             assert_eq!(std::fs::read(sidecar(&file)).unwrap(), bytes);
         }
-        std::fs::remove_dir_all(dir).unwrap();
     }
 }

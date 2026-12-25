@@ -387,8 +387,8 @@ mod tests {
     #[test]
     fn the_pdf_to_print_is_this_users_alone() {
         use std::os::unix::fs::PermissionsExt;
-        let name = format!("glimt-test-print-{}.pdf", std::process::id());
-        let at = std::env::temp_dir().join(name);
+        let dir = crate::support::test_support::temp_dir();
+        let at = dir.join("at.pdf");
         let file = super::create_unnamed(&at).unwrap();
         assert_eq!(file.metadata().unwrap().permissions().mode() & 0o777, 0o600);
         let gone = std::fs::symlink_metadata(&at).unwrap_err();
@@ -486,7 +486,8 @@ mod tests {
             b'l', 2, 1, 1, 9, 0, 0, 0, 1, 0, 0, 0, 15, 0, 0, 0, 5, 1, b'u', 0, 1, 0, 0, 0, 8, 1,
             b'g', 0, 1, b's', 0, 0, 4, 0, 0, 0, b':', b'1', b'.', b'1', 0,
         ];
-        let at = std::env::temp_dir().join(format!("glimt-test-bus-{}", std::process::id()));
+        let dir = crate::support::test_support::temp_dir();
+        let at = dir.join("at");
         let listener = std::os::unix::net::UnixListener::bind(&at).unwrap();
         crate::support::threads::spawn_in_a_test(move || {
             let (mut stream, _) = listener.accept().unwrap();

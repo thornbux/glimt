@@ -139,8 +139,7 @@ mod tests {
     /// said to be outside them, not "– of 3".
     #[test]
     fn a_hidden_image_is_not_among_the_matches() {
-        let dir = std::env::temp_dir().join(format!("glimt-test-speak-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let (mut app, _ctx) = app_on(&dir);
         app.list
             .set_files((0..5).map(|i| format!("{i}.png").into()).collect());
@@ -149,16 +148,13 @@ mod tests {
         assert_eq!(app.spoken_place(), "not among the matches");
         app.list.set_shown(2);
         assert_eq!(app.spoken_place(), "2 of 3");
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     /// The grid in the image area reads out the image shown, as the image does, so a move in it
     /// with the arrows is heard, and each of its cells says which file it is.
     #[test]
     fn the_grid_in_the_image_area_speaks() {
-        let name = format!("glimt-test-speak-grid-{}", std::process::id());
-        let dir = std::env::temp_dir().join(name);
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let (mut app, ctx) = app_on(&dir);
         (app.list).set_files(["a.png", "b.png", "c.png"].map(Into::into).to_vec());
         app.panel.toggle_area_grid();
@@ -172,16 +168,13 @@ mod tests {
         let said = |role, text| (nodes.iter()).any(|n| n.role() == role && n.label() == Some(text));
         assert!(said(egui::Role::Image, "a.png, 1 of 3"));
         assert!(said(egui::Role::ListItem, "b.png"));
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     /// A notice is a status that a screen reader reads out as it comes, over the image and over
     /// the grid in the image area, and the status stays, empty, while there is no notice.
     #[test]
     fn notices_are_read_out() {
-        let name = format!("glimt-test-speak-notice-{}", std::process::id());
-        let dir = std::env::temp_dir().join(name);
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let (mut app, ctx) = app_on(&dir);
         (app.list).set_files(["a.png", "b.png"].map(Into::into).to_vec());
         ctx.enable_accesskit();
@@ -238,6 +231,5 @@ mod tests {
             heard.last(),
             "the second notice was not read out"
         );
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

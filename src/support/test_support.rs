@@ -1493,6 +1493,30 @@ impl KilledJob<'_> {
         std::env::temp_dir().join(format!("glimt-test-killed-{name}-{id}-{seed}-{at}"))
     }
 }
+/// A folder of a test's own in the temporary folder. It is there from the start, and goes with
+/// all it holds when the value is dropped, also when the test fails.
+#[derive(Debug)]
+pub(crate) struct TempDir(std::path::PathBuf);
+
+impl std::ops::Deref for TempDir {
+    type Target = std::path::PathBuf;
+    fn deref(&self) -> &std::path::PathBuf {
+        &self.0
+    }
+}
+
+impl AsRef<std::path::Path> for TempDir {
+    fn as_ref(&self) -> &std::path::Path {
+        &self.0
+    }
+}
+
+impl Drop for TempDir {
+    fn drop(&mut self) {
+        // Not told: a test may have removed it itself.
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
 
 /// An `App` for a test, on folder `dir`, listed: its own settings, no remote control,
 /// nothing kept in the user's files (no recent list, thumbnails or last folder; marks are
@@ -1569,13 +1593,21 @@ pub(crate) fn unlisted_with<T>(
         .collect()
 }
 
+/// Makes a temporary folder that no other test has.
+pub(crate) fn temp_dir() -> TempDir {
+    static MADE: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let n = MADE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let dir = std::env::temp_dir().join(format!("glimt-test-{}-{n}", std::process::id()));
+    // Not told: there is a folder here only when an earlier run with this process id left one.
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    TempDir(dir)
+}
+
 /// A folder for the contract: a.png (red) and b.png (blue), each with a sidecar saying whose
 /// it is, a folder sub, and a collection naming both images.
-pub(crate) fn contract_folder(name: &str) -> std::path::PathBuf {
-    let dir =
-        std::env::temp_dir().join(format!("glimt-test-contract-{name}-{}", std::process::id()));
-    // Not told: there is a folder here only when an earlier run left one.
-    let _ = std::fs::remove_dir_all(&dir);
+pub(crate) fn contract_folder() -> TempDir {
+    let dir = temp_dir();
     std::fs::create_dir_all(dir.join("sub")).unwrap();
     for (file, colour) in [("a", [255, 0, 0]), ("b", [0, 0, 255])] {
         let png = dir.join(format!("{file}.png"));
@@ -2919,8 +2951,7 @@ mod tests {
     #[test]
     #[should_panic(expected = "no call reached")]
     fn a_rule_that_fails_no_look_fails_the_test() {
-        let id = std::process::id();
-        let dir = std::env::temp_dir().join(format!("glimt-test-share-unused-{id}"));
+        let dir = crate::support::test_support::temp_dir();
         let share = super::SimulatedShare::over(&dir);
         share.fails(&dir.join("looked.jpg"), libc::EIO);
         share.fails(&dir.join("never.jpg"), libc::EIO);
@@ -2937,12 +2968,10 @@ mod tests {
     /// German, and a test of the sizes beside it read "850,0 kB".
     #[test]
     fn a_window_for_a_test_speaks_english() {
-        let dir = std::env::temp_dir().join(format!("glimt-test-english-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let (app, _) = super::app_on(&dir);
         assert_eq!(crate::support::lang::tr("Open Folder"), "Open Folder");
         assert_eq!(app.config.language, "en");
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// A setting that every window of the process shares is changed by a test only while it
@@ -3012,9 +3041,7 @@ mod tests {
     /// notice in the channel, and New Collection's test now and then read the notice before it.
     #[test]
     fn what_work_told_before_it_ended_is_taken() {
-        let id = std::process::id();
-        let dir = std::env::temp_dir().join(format!("glimt-test-told-before-end-{id}"));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let (mut app, ctx) = super::app_on(&dir);
         let (go, wait) = std::sync::mpsc::channel::<()>();
         let kept = crate::files::file_ops::Names::Kept;
@@ -3034,7 +3061,6 @@ mod tests {
         });
         assert!(ended);
         assert_eq!(app.notice.text(), Some("told at the end"));
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// Risk: `run_background_until` sleeping past an answer that asked for a frame, so every
@@ -3042,9 +3068,7 @@ mod tests {
     #[test]
     fn a_frame_asked_for_wakes_the_wait_for_work() {
         use std::sync::{Arc, atomic::AtomicBool, atomic::Ordering};
-        let id = std::process::id();
-        let dir = std::env::temp_dir().join(format!("glimt-test-woken-{id}"));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let (mut app, ctx) = super::app_on(&dir);
         let answered = Arc::new(AtomicBool::new(false));
         let (set, asks) = (answered.clone(), ctx.clone());
@@ -3063,6 +3087,5 @@ mod tests {
         );
         answering.join().unwrap();
         assert!(woken);
-        std::fs::remove_dir_all(dir).unwrap();
     }
 }

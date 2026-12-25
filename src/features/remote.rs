@@ -2583,8 +2583,7 @@ mod tests {
     /// of that name.
     #[test]
     fn an_open_uri_is_mounted() {
-        let dir = std::env::temp_dir().join(format!("glimt-test-open-uri-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let (mut app, ctx) = app_on(&dir);
         // An address that starts with "-" is refused before gio runs, so no program starts.
         app.remote_command(&ctx, "open -glimt-test://nas/photos")
@@ -2595,7 +2594,6 @@ mod tests {
         assert!(app.must_wait("select /a.jpg", true));
         assert!(app.must_wait("next", false));
         assert!(!app.must_wait("open /a.jpg", false));
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// A Flatpak window takes its sidecar locks in the host's Glimt folder where the sandbox
@@ -2725,9 +2723,7 @@ mod tests {
         assert_eq!(answer.done.err(), Some(super::Broke));
         drop(pointer);
         assert_eq!(busy.load(std::sync::atomic::Ordering::Acquire), 0);
-        let dir =
-            std::env::temp_dir().join(format!("glimt-test-name-broke-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let (mut app, ctx) = app_on(&dir);
         let (reply, answer) = std::sync::mpsc::channel();
         let broke = super::NameAnswer {
@@ -2747,15 +2743,13 @@ mod tests {
         app.receive_remote(&ctx);
         let shown = app.notice.text().unwrap_or_default();
         assert!(shown.contains(super::NAMING_BROKE), "{shown}");
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// A window's socket is linked to its new name, so it answers there, but never over the
     /// socket of a Glimt that answers. One left by a Glimt gone is replaced.
     #[test]
     fn a_new_name_links_the_socket() {
-        let dir = std::env::temp_dir().join(format!("glimt-test-rename-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let (a, b, c) = (dir.join("a.sock"), dir.join("b.sock"), dir.join("c.sock"));
         let _listener = std::os::unix::net::UnixListener::bind(&a).unwrap();
         super::link_socket(&a, &b).unwrap();
@@ -2771,7 +2765,6 @@ mod tests {
         });
         assert!(replaced);
         assert!(std::os::unix::net::UnixStream::connect(&c).is_ok());
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// A rename's first link to the new name waits for the lock that a starting window holds
@@ -2779,9 +2772,7 @@ mod tests {
     /// and the starting window removed it and took the name, so the renamed window had none.
     #[test]
     fn a_new_names_first_link_waits_for_the_lock() {
-        let dir = std::env::temp_dir().join(format!("glimt-test-link-lock-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let (a, b) = (dir.join("a.sock"), dir.join("b.sock"));
         let _listener = std::os::unix::net::UnixListener::bind(&a).unwrap();
         let starting_windows_lock =
@@ -2798,7 +2789,6 @@ mod tests {
             "linked while a starting window held the lock"
         );
         assert!(std::os::unix::net::UnixStream::connect(&b).is_ok());
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// A look for a running Glimt on a socket does not wait for a connection that a Glimt that
@@ -2866,10 +2856,10 @@ mod tests {
     /// taken, so the window keeps its old socket, and with it remote control.
     #[test]
     fn a_name_too_long_for_the_socket_keeps_the_old_one() {
-        let base = std::env::temp_dir().join(format!("glimt-test-long-{}-", std::process::id()));
+        let base = crate::support::test_support::temp_dir();
         // The path of `glimt-left.sock` takes the 107 bytes exactly, and `left.123456` more.
-        let padding = 107 - "/glimt-left.sock".len() - base.as_os_str().len();
-        let dir = std::path::PathBuf::from(format!("{}{}", base.display(), "x".repeat(padding)));
+        let padding = 107 - "//glimt-left.sock".len() - base.as_os_str().len();
+        let dir = base.join("x".repeat(padding));
         std::fs::create_dir_all(&dir).unwrap();
         let old = dir.join(super::socket_name("old"));
         let _own = std::os::unix::net::UnixListener::bind(&old).unwrap();
@@ -2877,7 +2867,6 @@ mod tests {
         let ids = ["left".to_owned(), "left.123456".to_owned()];
         assert!(super::move_socket(&dir, "old", &ids).is_err());
         assert!(std::os::unix::net::UnixStream::connect(&old).is_ok());
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// A rename of a window that listens: its socket answers under the new name and no longer
@@ -2886,8 +2875,7 @@ mod tests {
     #[test]
     fn a_rename_moves_the_listening_socket() {
         use std::os::unix::net::{UnixListener, UnixStream};
-        let dir = std::env::temp_dir().join(format!("glimt-test-move-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let socket = |id: &str| dir.join(super::socket_name(id));
         let _own = UnixListener::bind(socket("old")).unwrap();
         let focused = dir.join(super::FOCUSED_FILE);
@@ -2911,22 +2899,19 @@ mod tests {
         assert!(UnixStream::connect(socket("left.42")).is_ok());
         assert!(!socket("right").exists());
         assert_eq!(std::fs::read_to_string(&focused).unwrap(), "7");
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// A command sent to a name connects only to the windows of that name, so a window of
     /// another name sees no connection that sends nothing.
     #[test]
     fn a_command_to_a_name_connects_only_to_its_windows() {
-        let dir = std::env::temp_dir().join(format!("glimt-test-send-to-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let other = std::os::unix::net::UnixListener::bind(dir.join("glimt-right.sock")).unwrap();
         other.set_nonblocking(true).unwrap();
         assert!(!super::send_to(Some(dir.clone()), "left", "next"));
         // Every connection waiting on the other window is counted, also one closed at once.
         let connections = std::iter::from_fn(|| other.accept().ok()).count();
         assert_eq!(connections, 0, "the window named right was connected to");
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// `name` takes one name or none, and a name that --name would refuse is not taken.
@@ -2949,8 +2934,7 @@ mod tests {
     /// takes the word alone.
     #[test]
     fn identify_shows_the_id_for_a_while() {
-        let dir = std::env::temp_dir().join(format!("glimt-test-identify-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let (mut app, ctx) = app_on(&dir);
         assert_eq!(app.remote.identify_until, None);
         app.remote_command(&ctx, "identify").unwrap();
@@ -2959,15 +2943,13 @@ mod tests {
         let words = |s: &str| s.split(' ').map(String::from).collect::<Vec<_>>();
         assert!(super::is_known_command(&words("identify")));
         assert!(!super::is_known_command(&words("identify left")));
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// `run ACTION` does an action a script may run, as its key would, and nothing for one that
     /// changes files, such as Delete, so no file goes, and no question is asked.
     #[test]
     fn run_does_only_the_actions_for_scripts() {
-        let dir = std::env::temp_dir().join(format!("glimt-test-run-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         for name in ["a.png", "b.png", "c.png"] {
             std::fs::write(dir.join(name), b"").unwrap();
         }
@@ -3007,7 +2989,6 @@ mod tests {
         assert!(app.dialogs.asks_about_files());
         assert_eq!(app.list.files().len(), 3);
         assert!(dir.join("c.png").exists());
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     /// A script's `run` does nothing while a text field has the focus, as the keys do nothing
@@ -3016,9 +2997,7 @@ mod tests {
     /// act, as a remote control's buttons.
     #[test]
     fn run_does_nothing_while_a_text_field_has_the_focus() {
-        let dir =
-            std::env::temp_dir().join(format!("glimt-test-run-typing-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let (mut app, ctx) = app_on(&dir);
         app.list
             .set_files(["a.png", "b.png", "c.png"].map(Into::into).to_vec());
@@ -3041,7 +3020,6 @@ mod tests {
         ctx.memory_mut(|m| m.surrender_focus(field.unwrap()));
         app.remote_command(&ctx, "run Next").unwrap();
         assert_eq!(app.list.shown(), 2);
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     /// In a kiosk, `--remote` stays the operator's control. This pins which commands a kiosk
@@ -3054,8 +3032,7 @@ mod tests {
     /// command of `COMMANDS` is decided here, so a new one must be too.
     #[test]
     fn a_kiosk_takes_the_operators_commands() {
-        let dir = std::env::temp_dir().join(format!("glimt-test-kiosk-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let (mut app, ctx) = app_on(&dir);
         app.list.set_files(vec!["a.png".into(), "b.png".into()]);
         app.window = crate::ui::window::Window::new(true);
@@ -3107,7 +3084,6 @@ mod tests {
                 "{word}: not decided for a kiosk here"
             );
         }
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     /// A `run` that the window refuses is told as not done, with the window's reason. A kiosk
@@ -3115,9 +3091,7 @@ mod tests {
     /// empty list. Before, both were answered as done, so the script exited 0.
     #[test]
     fn a_run_refused_is_not_done() {
-        let dir =
-            std::env::temp_dir().join(format!("glimt-test-run-refused-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let (mut app, ctx) = app_on(&dir);
         let why = app.remote_command(&ctx, "run CopyPath").unwrap_err();
         assert_eq!(why, "there is no image to act on");
@@ -3128,7 +3102,6 @@ mod tests {
         // What a kiosk does is done as before.
         app.remote_command(&ctx, "run Next").unwrap();
         assert_eq!(app.list.shown(), 1);
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     /// The commands that can change the list wait behind a waiting select, run among them, and the
@@ -3191,8 +3164,7 @@ mod tests {
     #[test]
     fn uses_only_its_own_runtime_folder() {
         use std::os::unix::fs::MetadataExt;
-        let dir = std::env::temp_dir().join(format!("glimt-test-runtime-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let uid = std::fs::metadata(&dir).unwrap().uid();
         assert!(super::is_own_or_missing(&dir, uid));
         assert!(!super::is_own_or_missing(&dir, uid + 1));
@@ -3202,7 +3174,6 @@ mod tests {
         assert!(!super::is_own_or_missing(&link, uid));
         std::fs::write(dir.join("file"), "").unwrap();
         assert!(!super::is_own_or_missing(&dir.join("file"), uid));
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// At closing, a client that sends its query after the window last answered is answered
@@ -3231,7 +3202,8 @@ mod tests {
     /// yet, is seen as waiting, so closing waits for it too.
     #[test]
     fn sees_a_client_queued_for_accept() {
-        let path = std::env::temp_dir().join(format!("glimt-queued-{}.sock", std::process::id()));
+        let dir = crate::support::test_support::temp_dir();
+        let path = dir.join("path.sock");
         let listener = super::bind_socket(&path).unwrap();
         let fd = std::os::fd::AsRawFd::as_raw_fd(&listener);
         assert!(!super::has_waiting_client(fd));
@@ -3252,8 +3224,7 @@ mod tests {
     #[test]
     fn a_command_not_done_is_told() {
         use std::io::{Read, Write};
-        let dir = std::env::temp_dir().join(format!("glimt-test-not-done-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let (mut app, ctx) = app_on(&dir);
         app.list
             .set_files(["a.png", "b.png"].map(Into::into).to_vec());
@@ -3294,7 +3265,6 @@ mod tests {
         let mut got = Vec::new();
         client.read_to_end(&mut got).unwrap();
         assert!(super::not_done_reason(&got).is_some(), "{got:?}");
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// A command sent with `--wait` is answered when the work it started has ended, and not
@@ -3304,8 +3274,7 @@ mod tests {
     /// "done" came when the command was taken, and a script never learnt of a failed write.
     #[test]
     fn a_command_sent_with_wait_tells_the_outcome_of_its_work() {
-        let dir = std::env::temp_dir().join(format!("glimt-test-wait-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let (mut app, ctx) = app_on(&dir);
         app.list
             .set_files(["a.png", "b.png", "c.png"].map(Into::into).to_vec());
@@ -3375,7 +3344,6 @@ mod tests {
         app.tell_failed_write("Could not save the state");
         let why = super::not_done_reason(&outcome(&mut app, &answer).unwrap());
         assert_eq!(why.as_deref(), Some("Could not save the state"));
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// An edit that goes on without its lock (NFS without lockd, a lock planted beside a
@@ -3384,8 +3352,7 @@ mod tests {
     /// answered "not done" (exit 3) although the edit was made.
     #[test]
     fn wait_answers_done_after_an_edit_without_its_lock() {
-        let dir =
-            std::env::temp_dir().join(format!("glimt-test-wait-unlocked-{}", std::process::id()));
+        let dir = crate::support::test_support::temp_dir();
         std::fs::create_dir_all(dir.join(".marks.lock")).unwrap();
         let (mut app, ctx) = app_on(&dir);
         app.list
@@ -3417,7 +3384,6 @@ mod tests {
         assert!(failed.is_empty(), "told as a failed write: {failed:?}");
         let shown = app.notice.text().unwrap_or_default();
         assert!(shown.starts_with("Could not lock"), "{shown:?}");
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// A hidden window runs `logic`, which calls `receive_remote`, but no `ui`. An `open` sent
@@ -3426,8 +3392,7 @@ mod tests {
     /// of a minimized window waited until its time ran out and was told "no answer".
     #[test]
     fn a_hidden_window_answers_what_waits_for_its_work() {
-        let dir =
-            std::env::temp_dir().join(format!("glimt-test-hidden-wait-{}", std::process::id()));
+        let dir = crate::support::test_support::temp_dir();
         let other = dir.join("other");
         std::fs::create_dir_all(&other).unwrap();
         image::RgbImage::new(4, 4)
@@ -3461,7 +3426,6 @@ mod tests {
         assert!(sent.is_ok());
         app.receive_remote(&ctx);
         assert_eq!(answer.try_recv().unwrap(), Vec::<u8>::new());
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// A window that closes for another reason while an `open` sent with `--wait` is still
@@ -3469,8 +3433,7 @@ mod tests {
     /// folder that was never shown.
     #[test]
     fn a_close_before_the_folder_is_read_is_not_done() {
-        let dir =
-            std::env::temp_dir().join(format!("glimt-test-close-open-{}", std::process::id()));
+        let dir = crate::support::test_support::temp_dir();
         let other = dir.join("other");
         std::fs::create_dir_all(&other).unwrap();
         let (mut app, ctx) = app_on(&dir);
@@ -3496,7 +3459,6 @@ mod tests {
             why.as_ref().is_some_and(|w| w.contains("folder was read")),
             "{why:?}"
         );
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// A write in a thread of its own (`threads::told_work`) that breaks while a `--wait`
@@ -3504,8 +3466,7 @@ mod tests {
     /// stops counting as writing.
     #[test]
     fn wait_sees_a_failure_told_by_a_writing_thread() {
-        let dir = std::env::temp_dir().join(format!("glimt-test-wait-told-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let (mut app, ctx) = app_on(&dir);
         app.list
             .set_files(["a.png", "b.png"].map(Into::into).to_vec());
@@ -3534,7 +3495,6 @@ mod tests {
             why.is_some_and(|w| w.contains("could not be saved")),
             "{got:?}"
         );
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// The client reads `OUTCOME_DONE` as done, and any other answer to a command sent with
@@ -3542,8 +3502,7 @@ mod tests {
     /// nothing, which without `--wait` counts as done.
     #[test]
     fn an_answer_without_the_outcome_is_not_done() {
-        let dir = std::env::temp_dir().join(format!("glimt-test-outcome-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let (running, gone) = (dir.join("glimt-old.sock"), dir.join("glimt-gone.sock"));
         let _old_window = std::os::unix::net::UnixListener::bind(&running).unwrap();
         let reason = |answer: &[u8], path| super::waited_outcome_reason(answer, path);
@@ -3574,9 +3533,7 @@ mod tests {
             let mut reader = std::io::Cursor::new(bytes);
             while let Some(Ok(_)) = super::read_command(&mut reader) {}
         }
-        let dir =
-            std::env::temp_dir().join(format!("glimt-test-broken-commands-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let (mut app, ctx) = app_on(&dir);
         // The window acts on each command it takes, so the weekly run's millions are spent on
         // the socket's reader above, and the window takes the first 20,000 of each.
@@ -3586,7 +3543,6 @@ mod tests {
             }
         }
         drop(app);
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
@@ -3731,8 +3687,8 @@ mod tests {
     #[test]
     fn a_client_that_waited_for_a_place_is_not_served_past_its_time() {
         use std::io::Write;
-        let path =
-            std::env::temp_dir().join(format!("glimt-placewait-{}.sock", std::process::id()));
+        let dir = crate::support::test_support::temp_dir();
+        let path = dir.join("path.sock");
         let _ = std::fs::remove_file(&path);
         let listener = std::os::unix::net::UnixListener::bind(&path).unwrap();
         let (tx, rx) = std::sync::mpsc::channel();
@@ -3768,7 +3724,6 @@ mod tests {
         let why = super::not_done_reason(&got);
         assert_eq!(why.as_deref(), Some(super::TIME_RAN_OUT));
         drop(first_reply);
-        std::fs::remove_file(path).unwrap();
     }
 
     /// A line that is not UTF-8 is refused, and the client told so. Before, the window closed
@@ -3785,8 +3740,7 @@ mod tests {
     #[test]
     fn a_link_at_the_socket_folder_changes_nothing() {
         use std::os::unix::fs::PermissionsExt;
-        let base =
-            std::env::temp_dir().join(format!("glimt-test-socket-folder-{}", std::process::id()));
+        let base = crate::support::test_support::temp_dir();
         let target = base.join("target");
         std::fs::create_dir_all(&target).unwrap();
         std::fs::set_permissions(&target, std::fs::Permissions::from_mode(0o755)).unwrap();
@@ -3798,7 +3752,6 @@ mod tests {
         assert!(super::make_own_folder_private(&target).is_ok());
         let mode = std::fs::metadata(&target).unwrap().permissions().mode();
         assert_eq!(mode & 0o777, 0o700);
-        std::fs::remove_dir_all(base).unwrap();
     }
 
     /// A line too long, longer too than the socket's buffer, reaches the client over a real
@@ -3827,7 +3780,8 @@ mod tests {
     /// is done. Before, every client that connected got a thread of its own, with no end.
     #[test]
     fn serves_at_most_so_many_clients_at_once() {
-        let path = std::env::temp_dir().join(format!("glimt-clients-{}.sock", std::process::id()));
+        let dir = crate::support::test_support::temp_dir();
+        let path = dir.join("path.sock");
         let _ = std::fs::remove_file(&path);
         let listener = std::os::unix::net::UnixListener::bind(&path).unwrap();
         let (started, starts) = std::sync::mpsc::channel();
@@ -3847,7 +3801,6 @@ mod tests {
             wait(5000).is_ok(),
             "the third client was not served when one was done"
         );
-        std::fs::remove_file(path).unwrap();
     }
 
     /// A command whose answer does not come in time (it waits for a look-up that never answers)
@@ -3856,7 +3809,8 @@ mod tests {
     #[test]
     fn a_command_not_answered_in_time_frees_its_place() {
         use std::io::{Read, Write};
-        let path = std::env::temp_dir().join(format!("glimt-slow-{}.sock", std::process::id()));
+        let dir = crate::support::test_support::temp_dir();
+        let path = dir.join("path.sock");
         let _ = std::fs::remove_file(&path);
         let listener = std::os::unix::net::UnixListener::bind(&path).unwrap();
         let (tx, rx) = std::sync::mpsc::channel();
@@ -3880,7 +3834,6 @@ mod tests {
         first.read_to_end(&mut got).unwrap();
         assert_eq!(super::not_done_reason(&got).as_deref(), Some("no answer"));
         drop((first_reply, second_reply));
-        std::fs::remove_file(path).unwrap();
     }
 
     /// A command sent with `--wait` gives its client's place to the next client while its work
@@ -3890,7 +3843,8 @@ mod tests {
     #[test]
     fn commands_that_wait_for_their_work_keep_no_query_out() {
         use std::io::{Read, Write};
-        let path = std::env::temp_dir().join(format!("glimt-waits-{}.sock", std::process::id()));
+        let dir = crate::support::test_support::temp_dir();
+        let path = dir.join("path.sock");
         let _ = std::fs::remove_file(&path);
         let listener = std::os::unix::net::UnixListener::bind(&path).unwrap();
         let (tx, rx) = std::sync::mpsc::channel();
@@ -3928,7 +3882,6 @@ mod tests {
         let why = super::not_done_reason(&got);
         assert_eq!(why.as_deref(), Some(super::TOO_MANY_WAITING));
         drop(waiting_reply);
-        std::fs::remove_file(path).unwrap();
     }
 
     /// A client that sends its command a byte at a time, each byte within the time limit of one
@@ -4025,8 +3978,7 @@ mod tests {
     #[test]
     fn a_command_that_waits_reaches_every_window_before_it_waits() {
         use std::io::{BufRead, Write};
-        let dir = std::env::temp_dir().join(format!("glimt-test-wait-all-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let window = |id: &str,
                       has_it: std::sync::mpsc::Sender<()>,
                       other_has_it: std::sync::mpsc::Receiver<()>| {
@@ -4058,7 +4010,6 @@ mod tests {
                 "a window got the command only after the other's work"
             );
         }
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// A query sent to two windows, as `--remote-all selection` does, gets the whole answer of
@@ -4070,8 +4021,7 @@ mod tests {
     /// wait for it then.
     #[test]
     fn a_long_answer_is_read_whole_while_another_window_answers() {
-        let dir = std::env::temp_dir().join(format!("glimt-test-long-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let wait = std::time::Duration::from_secs(5);
         let long_answer = b"/a/long/path/to/a/file.jpg\0".repeat(40_000);
         let window = |id: &str,
@@ -4125,7 +4075,6 @@ mod tests {
             long_answer.len(),
             "the second answer was cut short"
         );
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// An answer of paths is cut short when it ends inside a path, without the NUL byte that
@@ -4148,8 +4097,7 @@ mod tests {
     /// it would leave that Glimt unreachable.
     #[test]
     fn a_socket_not_answering_is_left_alone() {
-        let dir = std::env::temp_dir().join(format!("glimt-test-live-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let (quiet, answering) = (dir.join("glimt-1.sock"), dir.join("glimt-2.sock"));
         drop(std::os::unix::net::UnixListener::bind(&quiet).unwrap());
         let _listening = std::os::unix::net::UnixListener::bind(&answering).unwrap();
@@ -4162,7 +4110,6 @@ mod tests {
         assert!(passed_over);
         assert!(super::is_running(Some(dir.clone()), Some("2")));
         assert!(quiet.exists());
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// `open` with a path that cannot be sent finds a running window of a name as every other
@@ -4170,21 +4117,20 @@ mod tests {
     /// a new Glimt started and took the name.
     #[test]
     fn a_window_of_a_name_is_found_running_by_each_of_its_sockets() {
-        let dir = std::env::temp_dir().join(format!("glimt-test-running-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let _listening =
             std::os::unix::net::UnixListener::bind(dir.join("glimt-left.4242.sock")).unwrap();
         assert!(super::is_running(Some(dir.clone()), Some("left")));
         assert!(super::is_running(Some(dir.clone()), Some("4242")));
         assert!(super::is_running(Some(dir.clone()), None));
         assert!(!super::is_running(Some(dir.clone()), Some("right")));
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// A socket that a Glimt answers on is kept, and one it left behind is taken over.
     #[test]
     fn claims_only_a_left_socket() {
-        let path = std::env::temp_dir().join(format!("glimt-claim-{}.sock", std::process::id()));
+        let dir = crate::support::test_support::temp_dir();
+        let path = dir.join("path.sock");
         let first = super::bind_socket(&path).unwrap();
         assert!(super::bind_socket(&path).is_err_and(|e| e.is_none()));
         drop(first);
@@ -4196,7 +4142,6 @@ mod tests {
         });
         assert!(taken);
         std::fs::remove_file(path.with_extension("lock")).unwrap();
-        std::fs::remove_file(path).unwrap();
     }
 
     /// A link planted at the lock of a left socket is not followed, so the file it points to is
@@ -4204,8 +4149,7 @@ mod tests {
     /// opened with `File::create`, which emptied it.
     #[test]
     fn the_socket_lock_leaves_a_planted_link_alone() {
-        let dir = std::env::temp_dir().join(format!("glimt-test-sock-link-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let (path, target) = (dir.join("glimt.sock"), dir.join("notes.txt"));
         // A socket left by a Glimt gone, which answers no one.
         drop(std::os::unix::net::UnixListener::bind(&path).unwrap());
@@ -4213,7 +4157,6 @@ mod tests {
         std::os::unix::fs::symlink(&target, path.with_extension("lock")).unwrap();
         assert!(super::bind_socket(&path).is_err_and(|e| e.is_some()));
         assert_eq!(std::fs::read_to_string(&target).unwrap(), "keep");
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// A socket that another window takes after a left one was removed and before this window
@@ -4222,7 +4165,8 @@ mod tests {
     /// other window's socket.
     #[test]
     fn a_socket_taken_while_a_left_one_is_replaced_counts_as_taken() {
-        let path = std::env::temp_dir().join(format!("glimt-taken-{}.sock", std::process::id()));
+        let dir = crate::support::test_support::temp_dir();
+        let path = dir.join("path.sock");
         std::fs::create_dir_all(&path).unwrap();
         assert!(super::bind_where_removed(&path, Ok(())).is_err_and(|e| e.is_none()));
         std::fs::remove_dir(path).unwrap();
@@ -4249,8 +4193,7 @@ mod tests {
     /// as a file.
     #[test]
     fn a_left_socket_that_stays_is_told_and_the_name_is_shared() {
-        let dir =
-            std::env::temp_dir().join(format!("glimt-test-left-stays-{}", std::process::id()));
+        let dir = crate::support::test_support::temp_dir();
         let socket = |id: &str| dir.join(super::socket_name(id));
         std::fs::create_dir_all(socket("left")).unwrap();
         assert!(super::bind_socket(&socket("left")).is_err_and(|e| e.is_some()));
@@ -4269,7 +4212,6 @@ mod tests {
         let ids = ["left".to_owned()];
         let moved = super::move_socket(&dir, "left.42", &ids);
         assert!(moved.is_err_and(|why| !why.contains("runs already")));
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// `--remote selection` answers each selected file's path as `App::path` makes it, also for
@@ -4277,8 +4219,7 @@ mod tests {
     /// the path made in one buffer rather than anew for each file.
     #[test]
     fn the_selection_is_answered_with_each_path() {
-        let dir = std::env::temp_dir().join(format!("glimt-test-sel-paths-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let (mut app, _ctx) = app_on(&dir);
         let names = ["a.png", "sub/b.png", "/elsewhere/c.png"];
         app.list.set_files(names.map(Into::into).to_vec());
@@ -4286,15 +4227,13 @@ mod tests {
         let (a, b) = (dir.join("a.png"), dir.join("sub/b.png"));
         let answer = format!("{}\0{}\0/elsewhere/c.png\0", a.display(), b.display());
         assert_eq!(app.remote_query("selection"), answer.into_bytes());
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// `--remote select` of a file the search hides selects nothing and answers every path, so
     /// the script does not take the files as selected. The selection stays as it was.
     #[test]
     fn a_select_of_a_file_the_search_hides_selects_nothing() {
-        let dir = std::env::temp_dir().join(format!("glimt-test-sel-hid-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let (mut app, ctx) = app_on(&dir);
         app.list
             .set_files(["a.png", "b.png", "c.png"].map(Into::into).to_vec());
@@ -4309,7 +4248,6 @@ mod tests {
         );
         assert_eq!(app.list.selected(), &[2].into());
         assert!(app.notice.text().is_some());
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// Two `--remote select` waiting while the folder is read each get their answer. The
@@ -4317,8 +4255,7 @@ mod tests {
     /// every file found.
     #[test]
     fn waiting_selects_each_get_their_answer() {
-        let dir = std::env::temp_dir().join(format!("glimt-test-selects-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         image::RgbImage::new(4, 4).save(dir.join("a.png")).unwrap();
         let (mut app, ctx) = app_on(&dir);
         let (tx, rx) = std::sync::mpsc::channel();
@@ -4339,7 +4276,6 @@ mod tests {
         let got: Vec<Vec<u8>> = answers.iter().map(|a| a.try_recv().unwrap()).collect();
         assert!(got[0].is_empty(), "a.png is there");
         assert!(String::from_utf8_lossy(&got[1]).contains("none.png"));
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// A command after a waiting select waits its turn, so another script's `open` does not
@@ -4347,7 +4283,7 @@ mod tests {
     /// waiting, the client is told to try again.
     #[test]
     fn commands_behind_a_waiting_select_wait_their_turn() {
-        let dir = std::env::temp_dir().join(format!("glimt-test-turn-{}", std::process::id()));
+        let dir = crate::support::test_support::temp_dir();
         let other = dir.join("other");
         std::fs::create_dir_all(&other).unwrap();
         image::RgbImage::new(4, 4).save(dir.join("a.png")).unwrap();
@@ -4382,7 +4318,7 @@ mod tests {
         app.receive_remote(&ctx);
         assert!(current.try_recv().is_ok(), "current answered at once");
         assert!(current_after_open.try_recv().is_err());
-        assert_eq!(app.folder.dir(), dir, "open waits behind the select");
+        assert_eq!(app.folder.dir(), *dir, "open waits behind the select");
         assert!(matches!(
             more[62].try_recv(),
             Err(std::sync::mpsc::TryRecvError::Disconnected)
@@ -4412,7 +4348,6 @@ mod tests {
             let why = super::not_done_reason(&answer.try_recv().unwrap());
             assert_eq!(why.as_deref(), Some("this Glimt is closing"));
         }
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// Returns a time by which a command sent in a test must be done, far enough off for any
@@ -4423,8 +4358,7 @@ mod tests {
     #[cfg(feature = "marks")]
     #[test]
     fn select_mark_with_wait_answers_after_the_marks_read_again() {
-        let dir = std::env::temp_dir().join(format!("glimt-test-wait-mark-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let file = dir.join("marks");
         crate::metadata::marks::TEST_FILE.with(|f| *f.borrow_mut() = Some(file.clone()));
         let (mut app, ctx) = app_on(&dir);
@@ -4457,7 +4391,6 @@ mod tests {
         };
         assert_eq!(got, super::OUTCOME_DONE.as_bytes());
         crate::metadata::marks::TEST_FILE.with(|f| *f.borrow_mut() = None);
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     fn later() -> std::time::Instant {
@@ -4472,9 +4405,7 @@ mod tests {
     /// which would tell the script that the files are not in the list.
     #[test]
     fn a_command_is_not_done_after_its_clients_time_runs_out() {
-        let dir =
-            std::env::temp_dir().join(format!("glimt-test-time-ran-out-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let (mut app, ctx) = app_on(&dir);
         app.list
             .set_files(["a.png", "b.png", "c.png"].map(Into::into).to_vec());
@@ -4510,7 +4441,6 @@ mod tests {
         let why = super::not_done_reason(&late.try_recv().unwrap());
         assert_eq!(why.as_deref(), Some(super::TIME_RAN_OUT));
         assert_eq!(app.list.shown(), 0, "a next was done after its time");
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// The window gives up a waiting command at least a second before its client stops
@@ -4559,15 +4489,13 @@ mod tests {
         assert_eq!(super::is_query("where Next"), cfg!(feature = "test-hooks"));
         #[cfg(not(feature = "test-hooks"))]
         {
-            let dir = std::env::temp_dir().join(format!("glimt-test-where-{}", std::process::id()));
-            std::fs::create_dir_all(&dir).unwrap();
+            let dir = crate::support::test_support::temp_dir();
             let (mut app, ctx) = app_on(&dir);
             app.list.set_files(["a.png"].map(Into::into).to_vec());
             let (reply, answer) = std::sync::mpsc::channel();
             app.handle_remote(&ctx, "where Next", Some(reply));
             let why = super::not_done_reason(&answer.try_recv().unwrap());
             assert!(why.is_some_and(|w| w.contains("where Next")));
-            std::fs::remove_dir_all(dir).unwrap();
         }
     }
 
@@ -4607,7 +4535,7 @@ mod tests {
     /// `current` names the file opened, and `run ParentFolder` goes up from its folder.
     #[test]
     fn commands_after_an_open_act_on_the_place_it_opens() {
-        let dir = std::env::temp_dir().join(format!("glimt-test-open-then-{}", std::process::id()));
+        let dir = crate::support::test_support::temp_dir();
         let other = dir.join("other");
         std::fs::create_dir_all(&other).unwrap();
         image::RgbImage::new(4, 4).save(dir.join("a.png")).unwrap();
@@ -4632,19 +4560,18 @@ mod tests {
         }));
         assert_eq!(answer.unwrap(), format!("{}\0", b.display()).into_bytes());
         assert!(
-            receive_remote_until(&mut app, &ctx, |app| app.folder.dir() == dir),
+            receive_remote_until(&mut app, &ctx, |app| app.folder.dir() == *dir),
             "Up from {}, not from {}",
             other.display(),
             dir.display()
         );
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// `slideshow on` after `open`, with subfolders in random order, runs on the folder opened,
     /// in random order.
     #[test]
     fn a_slideshow_after_an_open_runs_on_the_folder_opened() {
-        let dir = std::env::temp_dir().join(format!("glimt-test-open-show-{}", std::process::id()));
+        let dir = crate::support::test_support::temp_dir();
         let other = dir.join("other");
         std::fs::create_dir_all(&other).unwrap();
         image::RgbImage::new(4, 4).save(dir.join("a.png")).unwrap();
@@ -4662,7 +4589,6 @@ mod tests {
         let shown = receive_remote_until(&mut app, &ctx, |app| app.slideshow.is_running());
         assert!(shown && app.folder.dir() == other);
         assert!(app.config.slideshow_random);
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// A `quit` closes the window at once, while a look-up never answers (a share that stopped
@@ -4670,8 +4596,7 @@ mod tests {
     #[test]
     fn quit_does_not_wait_for_a_look_up() {
         use eframe::egui::{RawInput, ViewportCommand, ViewportId};
-        let dir = std::env::temp_dir().join(format!("glimt-test-quit-now-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let (mut app, ctx) = app_on(&dir);
         let (tx, rx) = std::sync::mpsc::channel();
         app.remote.rx = rx;
@@ -4682,7 +4607,6 @@ mod tests {
         let commands = out.viewport_commands.get(&ViewportId::ROOT);
         assert!(commands.is_some_and(|c| c.contains(&ViewportCommand::Close)));
         assert_eq!(app.remote.waiting_commands.len(), 1, "next still waits");
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// An `open` replaces a look-up that never answers, also while a command waits for it, so a
@@ -4690,7 +4614,7 @@ mod tests {
     /// done, and a later one acts on the place opened. Before, the `open` waited behind it.
     #[test]
     fn an_open_replaces_a_look_up_that_never_answers() {
-        let dir = std::env::temp_dir().join(format!("glimt-test-open-over-{}", std::process::id()));
+        let dir = crate::support::test_support::temp_dir();
         let other = dir.join("other");
         std::fs::create_dir_all(&other).unwrap();
         image::RgbImage::new(4, 4)
@@ -4724,7 +4648,6 @@ mod tests {
             Some("the place is no longer being opened")
         );
         assert_eq!(opened.try_recv().unwrap(), b"");
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// The keys and values of an `info` answer, one pair to a line.
@@ -4742,8 +4665,7 @@ mod tests {
     #[test]
     fn info_prints_a_known_file_in_its_frozen_form() {
         use crate::metadata::xmp;
-        let dir = std::env::temp_dir().join(format!("glimt-test-info-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let file = dir.join("a.png");
         let exif = crate::support::test_support::CANON_EXIF;
         crate::support::test_support::png_with_raw_profile(
@@ -4788,15 +4710,13 @@ mod tests {
             without_marks.contains("\nstars\t\nmarks\t\n"),
             "{without_marks}"
         );
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// A file without metadata, and a path that is no file, have every key, in the same order
     /// as a file with all of them, and an empty value where there is nothing to tell.
     #[test]
     fn info_of_a_file_without_metadata_has_every_key_empty() {
-        let dir = std::env::temp_dir().join(format!("glimt-test-info-bare-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let file = dir.join("bare.png");
         let mut png = Vec::new();
         let mut cursor = std::io::Cursor::new(&mut png);
@@ -4829,7 +4749,6 @@ mod tests {
             missing.iter().skip(1).all(|l| l.1.is_empty()),
             "{missing:?}"
         );
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// A value's backslash, tab and line breaks are written so that a script can undo them, a
@@ -4885,8 +4804,7 @@ mod tests {
     #[test]
     fn info_is_answered_through_the_socket() {
         use std::io::{Read, Write};
-        let dir =
-            std::env::temp_dir().join(format!("glimt-test-info-serve-{}", std::process::id()));
+        let dir = crate::support::test_support::temp_dir();
         let other = dir.join("other");
         std::fs::create_dir_all(&other).unwrap();
         let mut png = Vec::new();
@@ -4945,7 +4863,6 @@ mod tests {
         let words = |s: &str| s.split(' ').map(String::from).collect::<Vec<_>>();
         assert!(super::is_known_command(&words("info")));
         assert!(super::is_known_command(&words("info /a.jpg /b.jpg")));
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// The man page describes each start option and remote command in an entry of its own (the
@@ -4979,8 +4896,7 @@ mod tests {
     /// answers, `next` moves, `run Next` is done and `title` sets the title.
     #[test]
     fn the_window_takes_every_listed_command() {
-        let dir = std::env::temp_dir().join(format!("glimt-test-commands-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         std::fs::write(dir.join("a.png"), b"").unwrap();
         std::fs::write(dir.join("b.png"), b"").unwrap();
         let (mut app, ctx) = app_on(&dir);
@@ -5033,6 +4949,5 @@ mod tests {
                 }
             }
         }
-        std::fs::remove_dir_all(dir).unwrap();
     }
 }

@@ -501,9 +501,7 @@ mod tests {
     /// there is still a problem.
     #[test]
     fn checks_a_settings_file_that_is_not_there_yet() {
-        let dir =
-            std::env::temp_dir().join(format!("glimt-test-check-config-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let none = dir.join("config");
         assert_eq!(
             super::config_check(&none, false),
@@ -520,7 +518,6 @@ mod tests {
         );
         std::fs::write(&none, "thumbnail=true\n").unwrap();
         assert_eq!(super::config_check(&none, true).unwrap_err().len(), 1);
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// After `--` every argument is a file or folder, also `-h` or one named like an option.
@@ -584,8 +581,7 @@ mod tests {
                 .map(Into::into)
                 .collect::<Vec<std::ffi::OsString>>()
         };
-        let dir = std::env::temp_dir().join(format!("glimt-test-glob-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         for name in ["--kiosk", "--layout"] {
             std::fs::write(dir.join(name), b"").unwrap();
         }
@@ -595,6 +591,5 @@ mod tests {
         let (s, rest) = Start::parse_in(args(&["--kiosk", "a.jpg", "--fullscreen"]), &dir).unwrap();
         assert!(!s.kiosk && s.fullscreen);
         assert_eq!(rest, args(&["--kiosk", "a.jpg"]));
-        std::fs::remove_dir_all(dir).unwrap();
     }
 }

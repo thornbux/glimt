@@ -568,7 +568,7 @@ mod tests {
     /// identity and passed without a look.
     #[test]
     fn an_entry_no_listing_has_checked_is_refused() {
-        let dir = crate::support::test_support::contract_folder("unchecked-entry");
+        let dir = crate::support::test_support::contract_folder();
         std::fs::write(dir.join("show.m3u"), "a.png\n").unwrap();
         let (mut app, ctx) = app_on(&dir);
         crate::support::test_support::open_now(&mut app, &ctx, dir.join("show.m3u"));
@@ -580,7 +580,6 @@ mod tests {
             |a| !a.list.has_unchecked_entries() && !a.folder.is_listing()
         ));
         assert!(app.listed_file(0).check().is_ok());
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// A file planted with line breaks and a mark that turns the text around in its name is
@@ -590,9 +589,7 @@ mod tests {
     /// Risk: a planted name adds words of its own to the list, the title or the delete question.
     #[test]
     fn a_name_is_shown_with_its_control_characters_escaped() {
-        let dir =
-            std::env::temp_dir().join(format!("glimt-test-name-escaped-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let planted = "a.jpg\"?\n\nOnly the cached copy goes.\u{202e}.png";
         image::RgbImage::new(2, 2).save(dir.join(planted)).unwrap();
         let (app, _ctx) = app_on(&dir);
@@ -600,7 +597,6 @@ mod tests {
             app.name(0),
             "a.jpg\"?\\n\\nOnly the cached copy goes.\\u{202e}.png"
         );
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     /// Next on the last image, a click on the shown image's row and a pane step that clamps to
@@ -608,8 +604,7 @@ mod tests {
     /// when another image is shown.
     #[test]
     fn the_shown_image_stays_as_it_is_when_it_stays() {
-        let dir = std::env::temp_dir().join(format!("glimt-test-stays-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let (mut app, ctx) = app_on(&dir);
         app.list.set_files(vec!["a.png".into(), "b.png".into()]);
         app.list.set_shown(1);
@@ -633,7 +628,6 @@ mod tests {
         app.show_file(&ctx, 0);
         assert!(!app.list.has_full_resolution_failed(0));
         assert_eq!(app.viewing.turn(), (1, false));
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// When the search hides every selected file, an action on the selection acts on none of
@@ -641,8 +635,7 @@ mod tests {
     /// right-click on the shown image selects it, so its menu acts on it.
     #[test]
     fn a_selection_the_search_hides_is_not_the_shown_image() {
-        let dir = std::env::temp_dir().join(format!("glimt-test-hidden-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let (mut app, ctx) = app_on(&dir);
         let names = ["apple.jpg", "banana.jpg", "cherry.jpg"];
         app.list.set_files(names.iter().map(Into::into).collect());
@@ -661,7 +654,6 @@ mod tests {
         assert!(app.list.select_on_right_click(shown));
         assert_eq!(app.targets().as_deref(), Some(&[shown][..]));
         assert!(app.list.hidden_selected().is_empty());
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// A feature that selects the files it acts on and is given none acts on nothing, never on
@@ -670,9 +662,7 @@ mod tests {
     /// Risk: an action meant for files the user picked acts on the shown image instead.
     #[test]
     fn selecting_no_files_for_an_action_gives_no_targets() {
-        let dir =
-            std::env::temp_dir().join(format!("glimt-test-none-picked-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let (mut app, ctx) = app_on(&dir);
         app.list.set_files(vec!["a.jpg".into(), "b.jpg".into()]);
         app.list.set_shown(1);
@@ -683,7 +673,6 @@ mod tests {
             app.select_for_action(&ctx, [0].into()).as_deref(),
             Some(&[0][..])
         );
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// When the search hides some of the selected files, an action acts on the others, and the
@@ -691,9 +680,7 @@ mod tests {
     /// while it is open. Without hidden files it says nothing of them.
     #[test]
     fn a_partly_hidden_selection_says_what_it_leaves_out() {
-        let dir =
-            std::env::temp_dir().join(format!("glimt-test-part-hidden-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let (mut app, ctx) = app_on(&dir);
         let names = ["apple.jpg", "banana.jpg", "cherry.jpg", "cherry2.jpg"];
         app.list.set_files(names.iter().map(Into::into).collect());
@@ -717,7 +704,6 @@ mod tests {
         assert_eq!(app.hidden_selection_notice(), None);
         app.request_delete(&ctx, crate::files::file_ops::Removal::Trash);
         assert_eq!(app.dialogs.asked_left_out(), None);
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// A question's answer finds the files it asked about by their names and identities, so a
@@ -727,9 +713,7 @@ mod tests {
     /// Risk: an answer that takes in the photo that took the name of the one asked about.
     #[test]
     fn an_answer_leaves_out_a_name_another_file_took_meanwhile() {
-        let dir =
-            std::env::temp_dir().join(format!("glimt-test-asked-taken-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         for name in ["a.png", "b.png", "c.png"] {
             std::fs::write(dir.join(name), name).unwrap();
         }
@@ -757,15 +741,13 @@ mod tests {
             app.asked_targets().map(|(found, _)| found.to_vec()),
             Some(vec![1])
         );
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// Moving the end of a Shift range changes the selection as selecting the range anew does,
     /// in the list and among search matches, also across the anchor.
     #[test]
     fn a_range_end_moved_is_the_range_anew() {
-        let dir = std::env::temp_dir().join(format!("glimt-test-range-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let (mut app, ctx) = app_on(&dir);
         app.list
             .set_files((0..10).map(|i| format!("{i}.png").into()).collect());
@@ -791,6 +773,5 @@ mod tests {
         app.list.select([0, 2, 9].into());
         app.selection_changed(&ctx);
         assert!(!app.move_range_end(2, 0, 1));
-        std::fs::remove_dir_all(dir).unwrap();
     }
 }

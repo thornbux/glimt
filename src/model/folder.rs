@@ -3982,8 +3982,7 @@ mod tests {
     /// Before, either stayed as a broken row until the collection was opened again.
     #[test]
     fn an_entry_that_names_no_file_is_gone() {
-        let dir = std::env::temp_dir().join(format!("glimt-test-no-file-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         std::fs::write(dir.join("f"), "").unwrap();
         std::os::unix::fs::symlink(dir.join("loop"), dir.join("loop")).unwrap();
         let mut left_out = Vec::new();
@@ -3993,7 +3992,6 @@ mod tests {
         let link = dir.join("loop");
         assert!(super::looked_at(link.metadata(), &link, &mut left_out).is_none());
         assert!(left_out.is_empty(), "{left_out:?}");
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     use crate::support::test_support::{app_on, contract_folder, run_background_until};
@@ -4004,9 +4002,7 @@ mod tests {
     /// found the other photo, until another folder was opened.
     #[test]
     fn a_name_another_file_took_is_read_again() {
-        let dir =
-            std::env::temp_dir().join(format!("glimt-test-names-swapped-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         for name in ["a.png", "b.png", "c.png"] {
             std::fs::write(dir.join(name), name).unwrap();
         }
@@ -4028,7 +4024,6 @@ mod tests {
         app.replace_files(&ctx, listing(&["a.png", "c.png", "b.png"]), None);
         assert!(app.search.reads_exif_again("a.png") && app.search.reads_exif_again("c.png"));
         assert!(!app.search.reads_exif_again("b.png"));
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// A refresh selects again the files that were selected, but not a name that another file
@@ -4037,11 +4032,7 @@ mod tests {
     /// The selected files that the search hides go the same way.
     #[test]
     fn a_name_another_file_took_is_not_selected_again() {
-        let dir = std::env::temp_dir().join(format!(
-            "glimt-test-taken-not-reselected-{}",
-            std::process::id()
-        ));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         for name in ["a.png", "b.png", "c.png", "d.png"] {
             std::fs::write(dir.join(name), name).unwrap();
         }
@@ -4071,7 +4062,6 @@ mod tests {
             .map(|&i| app.list.files()[i].clone())
             .collect();
         assert_eq!(selected, ["b.png"]);
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// The decodes still being made when the list is read again (a tree's next part, which moves
@@ -4081,9 +4071,7 @@ mod tests {
     /// next image behind them all. Before that, the workers judged a job by its old place.
     #[test]
     fn decodes_being_made_follow_their_files_to_a_new_list() {
-        let dir =
-            std::env::temp_dir().join(format!("glimt-test-decodes-follow-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let names = ["a.png", "b.png", "c.png", "d.png"];
         for name in names {
             image::RgbImage::new(8, 8).save(dir.join(name)).unwrap();
@@ -4119,16 +4107,13 @@ mod tests {
                     .all(|i| app.list.loaded_images().contains_key(i))
         };
         assert!(run_background_until(&mut app, &ctx, decoded));
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// A tree's whole list that is the same as its last part keeps the sizes and dates read for
     /// the part, as the same walk read both. Before, the rows on screen read them again.
     #[test]
     fn a_whole_list_like_its_last_part_keeps_the_sizes_read() {
-        let dir =
-            std::env::temp_dir().join(format!("glimt-test-whole-as-part-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         for name in ["a.png", "b.png"] {
             std::fs::write(dir.join(name), name).unwrap();
         }
@@ -4150,7 +4135,6 @@ mod tests {
         app.list.keep_sizes_and_dates(read.clone());
         app.take_listed_files(&ctx, part(), true);
         assert_eq!(app.list.sizes_and_dates(), &read);
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// The folder shown last is looked up in the background at start, as any path, and when it
@@ -4158,7 +4142,7 @@ mod tests {
     /// the window opened, which a share that stopped answering held for ever.
     #[test]
     fn a_last_folder_that_is_gone_opens_the_current_one() {
-        let dir = contract_folder("last-folder");
+        let dir = contract_folder();
         let (mut app, ctx) = app_on(&dir);
         let wait = std::time::Duration::from_secs(5);
         app.open_last_folder(&ctx, dir.join("gone"));
@@ -4170,7 +4154,6 @@ mod tests {
         app.open_last_folder(&ctx, dir.join("sub"));
         app.receive_looked_up(&ctx, wait);
         assert_eq!(app.folder.dir(), dir.join("sub").canonicalize().unwrap());
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// A collection open in this window follows a move that another window wrote into the
@@ -4178,7 +4161,7 @@ mod tests {
     /// it kept the old names until it was opened again.
     #[test]
     fn a_collection_follows_its_file_changed_by_another_window() {
-        let dir = contract_folder("collection-watched");
+        let dir = contract_folder();
         let (mut app, ctx) = app_on(&dir.join("col.gqv"));
         assert_eq!(app.list.files().len(), 2);
         // The watcher reads the file's time when it starts, which is to be before the change.
@@ -4201,14 +4184,13 @@ mod tests {
             (app.list.files().iter()).any(|f| std::path::Path::new(f).ends_with("c.png"))
         };
         assert!(run_background_until(&mut app, &ctx, has_c));
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// Folders shown together are watched, each of them, so an image added to one is listed.
     /// A change in a folder that is not shown lists nothing. Before, no watcher ran for them.
     #[test]
     fn folders_shown_together_are_watched() {
-        let dir = std::env::temp_dir().join(format!("glimt-test-together-{}", std::process::id()));
+        let dir = crate::support::test_support::temp_dir();
         let (x, y, z) = (dir.join("x"), dir.join("y"), dir.join("z"));
         for d in [&x, &y, &z] {
             std::fs::create_dir_all(d).unwrap();
@@ -4232,7 +4214,6 @@ mod tests {
         app.poll_background(&ctx);
         app.receive_listing(&ctx, std::time::Duration::from_millis(500));
         assert_eq!(app.folder.last_listed(), listings_before);
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// Files put in a folder join the list of folders shown together only in one of them, or
@@ -4241,7 +4222,7 @@ mod tests {
     /// did not.
     #[test]
     fn files_join_the_list_only_in_the_places_shown() {
-        let dir = std::env::temp_dir().join(format!("glimt-test-joined-{}", std::process::id()));
+        let dir = crate::support::test_support::temp_dir();
         let (x, y) = (dir.join("x"), dir.join("y"));
         for d in [&x, &y] {
             std::fs::create_dir_all(d.join("sub")).unwrap();
@@ -4266,14 +4247,13 @@ mod tests {
         assert!(app.folder.collection().is_some());
         app.folder.include_subfolders(true);
         assert!(!app.folder.takes_files_put_in(&z));
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// A path that is not there, among several, is left out. Before, it was taken for a file
     /// and stood for its parent folder, which was shown with the others.
     #[test]
     fn a_missing_path_among_several_is_left_out() {
-        let dir = std::env::temp_dir().join(format!("glimt-test-typo-{}", std::process::id()));
+        let dir = crate::support::test_support::temp_dir();
         let (x, y) = (dir.join("x"), dir.join("y"));
         for d in [&x, &y] {
             std::fs::create_dir_all(d).unwrap();
@@ -4287,7 +4267,6 @@ mod tests {
         assert!(
             matches!(found, super::Found::Folder { dir, is_there: true, .. } if dir == real(&x))
         );
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// A path that could not be looked at (here one below a link that loops) is no path that is
@@ -4295,10 +4274,7 @@ mod tests {
     /// Before, it counted as gone, and Open Recent forgot it.
     #[test]
     fn a_path_that_cannot_be_looked_at_is_not_gone() {
-        let dir =
-            std::env::temp_dir().join(format!("glimt-test-unseen-path-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         std::os::unix::fs::symlink(dir.join("loop"), dir.join("loop")).unwrap();
         let unseen = dir.join("loop").join("photos");
         let found = super::look_up(std::slice::from_ref(&unseen));
@@ -4315,7 +4291,6 @@ mod tests {
         std::fs::create_dir_all(&other).unwrap();
         let found = super::look_up(&[unseen, other]);
         assert!(matches!(found, super::Found::Folders(f) if f.len() == 2));
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// A folder that cannot be read is told, and a listing that fails leaves the list shown and
@@ -4324,10 +4299,7 @@ mod tests {
     /// list, so the files came back unselected with the next listing.
     #[test]
     fn a_folder_that_cannot_be_read_is_told_and_the_list_stays() {
-        let dir =
-            std::env::temp_dir().join(format!("glimt-test-unread-folder-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         for name in ["a.png", "b.png"] {
             std::fs::write(dir.join(name), name).unwrap();
         }
@@ -4372,7 +4344,6 @@ mod tests {
         // The folder is watched no more, as on cifs its time changes at each look (#382).
         assert!(app.folder.watched.is_empty(), "{:?}", app.folder.watched);
         assert!(generation.load(std::sync::atomic::Ordering::Relaxed) > watcher);
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// An edit that waits for a collection's listing is dropped and told as a failed write
@@ -4380,7 +4351,7 @@ mod tests {
     /// waited for F5 with nothing told, and the `--wait` answered done.
     #[test]
     fn a_failed_listing_tells_the_edits_that_waited_for_it() {
-        let dir = contract_folder("unchecked-listing-fails");
+        let dir = contract_folder();
         std::fs::write(dir.join("show.m3u"), "a.png\n").unwrap();
         let (mut app, ctx) = app_on(&dir);
         crate::support::test_support::open_now(&mut app, &ctx, dir.join("show.m3u"));
@@ -4402,7 +4373,6 @@ mod tests {
         tx.send(listed).unwrap();
         app.receive_answers(&ctx);
         assert_eq!(app.window.failed_writes_told(), 1);
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// A folder among several, or an entry of a collection, that cannot be read is left out
@@ -4411,9 +4381,7 @@ mod tests {
     /// file operation back for good.
     #[test]
     fn a_part_that_cannot_be_read_is_left_out_and_told_once() {
-        let dir =
-            std::env::temp_dir().join(format!("glimt-test-unread-part-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let dir = crate::support::test_support::temp_dir();
         for sub in ["a", "b"] {
             std::fs::create_dir_all(dir.join(sub)).unwrap();
             image::RgbImage::new(2, 2)
@@ -4453,7 +4421,6 @@ mod tests {
         assert_eq!(app.list.files(), [in_root("a/1.png")]);
         assert!(!app.list.has_unchecked_entries());
         assert_eq!(app.notice.text(), None);
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// Risk: a subfolder that cannot be read again has the whole tree read again, and stays
@@ -4461,9 +4428,7 @@ mod tests {
     /// read from the start for ever (#382), or one that is gone is told as an error.
     #[test]
     fn a_subfolder_that_cannot_be_read_again_keeps_the_tree_as_listed() {
-        let dir =
-            std::env::temp_dir().join(format!("glimt-test-sub-unread-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let dir = crate::support::test_support::temp_dir();
         std::fs::create_dir_all(dir.join("sub")).unwrap();
         image::RgbImage::new(2, 2).save(dir.join("a.png")).unwrap();
         image::RgbImage::new(2, 2)
@@ -4530,7 +4495,6 @@ mod tests {
         assert!(told.ends_with("Permission denied"), "{told}");
         let watched: Vec<_> = app.folder.watched.iter().map(|(p, _)| p.clone()).collect();
         assert_eq!(watched, std::slice::from_ref(&dir));
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// A part left out of a listing keeps the files of it that the list shows, with their
@@ -4540,8 +4504,7 @@ mod tests {
     /// part was told at every listing.
     #[test]
     fn a_part_left_out_keeps_its_shown_files_and_the_rest_is_listed() {
-        let dir = std::env::temp_dir().join(format!("glimt-test-held-part-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let dir = crate::support::test_support::temp_dir();
         std::fs::create_dir_all(dir.join("sub")).unwrap();
         image::RgbImage::new(2, 2).save(dir.join("a.png")).unwrap();
         // Larger than a.png, so that an order by size tells the two apart.
@@ -4638,7 +4601,6 @@ mod tests {
         // "su" is no folder of "sub/b.png".
         send(&mut app, "su");
         assert_eq!(app.list.files(), ["a.png", "c.png"]);
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// A folder opened again with a saved list shows that list at once, as entries no listing
@@ -4653,10 +4615,7 @@ mod tests {
     fn a_saved_list_shows_at_once_and_the_listing_puts_it_right() {
         use std::os::unix::fs::PermissionsExt;
         let _lists = crate::support::test_support::saved_lists_held();
-        let dir =
-            std::env::temp_dir().join(format!("glimt-test-saved-list-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         for name in ["a.png", "b.png"] {
             image::RgbImage::new(2, 2).save(dir.join(name)).unwrap();
         }
@@ -4751,7 +4710,6 @@ mod tests {
         crate::model::saved_list::save(&key, &plain, before);
         crate::files::file_io::wait_for_queued_writes();
         assert!(crate::files::file_io::is_surely_gone(&file));
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// Remember Last Folder keeps a place that opened. Before the first look-up answers, it
@@ -4760,7 +4718,7 @@ mod tests {
     /// listed the whole disk).
     #[test]
     fn the_place_remembered_is_one_that_opened() {
-        let dir = std::env::temp_dir().join(format!("glimt-test-remember-{}", std::process::id()));
+        let dir = crate::support::test_support::temp_dir();
         let (x, y) = (dir.join("x"), dir.join("y"));
         for d in [&x, &y] {
             std::fs::create_dir_all(d).unwrap();
@@ -4777,7 +4735,6 @@ mod tests {
         app.receive_looked_up(&ctx, std::time::Duration::from_secs(5));
         assert_eq!(app.folder.folders().len(), 2);
         assert_eq!(app.folder.place_to_remember(), Some(x.as_path()));
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// With Include Subfolders on, the tree's subfolders are watched too, so an image added to
@@ -4785,8 +4742,7 @@ mod tests {
     /// the top folder was watched, and the image stayed out of the list.
     #[test]
     fn subfolders_of_a_tree_are_watched() {
-        let base =
-            std::env::temp_dir().join(format!("glimt-test-tree-watch-{}", std::process::id()));
+        let base = crate::support::test_support::temp_dir();
         let (top, sub, outside) = (base.join("top"), base.join("top/sub"), base.join("outside"));
         for d in [&sub, &outside] {
             std::fs::create_dir_all(d).unwrap();
@@ -4812,7 +4768,6 @@ mod tests {
         app.poll_background(&ctx);
         app.receive_listing(&ctx, std::time::Duration::from_millis(500));
         assert_eq!(app.folder.last_listed(), listings_before);
-        std::fs::remove_dir_all(base).unwrap();
     }
 
     /// A burst of changes, as a sync client writes, lists a folder whose last listing took long
@@ -4820,9 +4775,7 @@ mod tests {
     /// watcher saw listed it again at once, and a large tree was read about once a second.
     #[test]
     fn a_burst_of_changes_is_listed_once_after_a_rest() {
-        let dir =
-            std::env::temp_dir().join(format!("glimt-test-change-burst-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         image::RgbImage::new(2, 2).save(dir.join("a.png")).unwrap();
         let (mut app, ctx) = app_on(&dir);
         // As after a listing of a large tree that took a quarter of a second.
@@ -4843,7 +4796,6 @@ mod tests {
             .folder
             .is_listing()));
         assert_eq!(app.folder.last_listed(), before + 1);
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// A change that the watcher saw in one subfolder of a tree reads that subfolder again, and
@@ -4853,8 +4805,7 @@ mod tests {
     /// which on a share takes minutes.
     #[test]
     fn a_change_in_one_subfolder_reads_only_that_subfolder_again() {
-        let dir = std::env::temp_dir().join(format!("glimt-test-subfolder-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let dir = crate::support::test_support::temp_dir();
         for sub in ["s1", "s2/deep"] {
             std::fs::create_dir_all(dir.join(sub)).unwrap();
         }
@@ -4909,7 +4860,6 @@ mod tests {
         let before = last_listed(&app);
         assert!(run_background_until(&mut app, &ctx, |app| last_listed(app) > before));
         assert_eq!(names(&app), ["a.png", "s2/e.png", "s2/new/f.png"]);
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// Stops the folder watcher of `app`, in a test that tells the changes itself.
@@ -4989,13 +4939,14 @@ mod tests {
     /// Opens a tree of its own that holds `files`, small images, and links as `(link, target)`,
     /// with the watcher silenced.
     fn tree_shown(
-        name: &str,
         files: &[&str],
         links: &[(&str, &str)],
-    ) -> (PathBuf, crate::App, eframe::egui::Context) {
-        let dir =
-            std::env::temp_dir().join(format!("glimt-test-shown-{name}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+    ) -> (
+        crate::support::test_support::TempDir,
+        crate::App,
+        eframe::egui::Context,
+    ) {
+        let dir = crate::support::test_support::temp_dir();
         for file in files {
             std::fs::create_dir_all(dir.join(file).parent().unwrap()).unwrap();
             image::RgbImage::new(2, 2).save(dir.join(file)).unwrap();
@@ -5012,7 +4963,7 @@ mod tests {
             .is_listing()));
         silence_the_watcher(&app);
         assert_list_holds_the_tree(&app, "as opened");
-        (app.folder.dir().to_path_buf(), app, ctx)
+        (dir, app, ctx)
     }
 
     /// Changes in two subfolders read those two again and not the rest of the tree, which on a
@@ -5028,7 +4979,7 @@ mod tests {
             "s2/deep/er/d.png",
             "s3/e.png",
         ];
-        let (dir, mut app, ctx) = tree_shown("two-subfolders", &files, &[]);
+        let (dir, mut app, ctx) = tree_shown(&files, &[]);
         for gone in ["s1/b.png", "s2/c.png", "s3/e.png"] {
             std::fs::remove_file(dir.join(gone)).unwrap();
         }
@@ -5053,7 +5004,6 @@ mod tests {
             vec![dir.join("s1"), dir.clone()]
         ));
         assert_list_holds_the_tree(&app, "read whole");
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// A folder told late that is not in the tree any more is read as the nearest one above it
@@ -5062,14 +5012,13 @@ mod tests {
     #[test]
     fn a_folder_told_late_that_left_the_tree_stays_out_of_the_list() {
         let files = ["s1/a.png", "s2/b.png", "s2/.hidden/c.png"];
-        let (dir, mut app, ctx) = tree_shown("told-late", &files, &[]);
+        let (dir, mut app, ctx) = tree_shown(&files, &[]);
         image::RgbImage::new(2, 2)
             .save(dir.join("s2/d.png"))
             .unwrap();
         let changed = vec![dir.join("s1"), dir.join("s2/.hidden")];
         assert!(!read_changes(&mut app, &ctx, changed));
         assert_eq!(app.list.files(), ["s1/a.png", "s2/b.png", "s2/d.png"]);
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// The folder's size is summed anew when some of its subfolders are read again, whether the
@@ -5077,7 +5026,7 @@ mod tests {
     /// delete in one subfolder left the size without the photo it put back.
     #[test]
     fn subfolders_read_again_sum_the_folder_anew() {
-        let (dir, mut app, ctx) = tree_shown("sizes", &["s1/a.png", "s2/b.png"], &[]);
+        let (dir, mut app, ctx) = tree_shown(&["s1/a.png", "s2/b.png"], &[]);
         let total = |a: &crate::App| a.status_bar.folder_total();
         assert!(run_background_until(&mut app, &ctx, |a| total(a).is_some()));
         let mut want = total(&app).unwrap();
@@ -5095,7 +5044,6 @@ mod tests {
         let asked = super::ListingReads::Folders([dir.join("s2")].into());
         assert!(app.folder.read_again(asked).is_some());
         assert!(run_background_until(&mut app, &ctx, |a| total(a) == Some(sum)));
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// Changes that come faster than the folder's size is summed do not start the sum anew. It
@@ -5106,7 +5054,7 @@ mod tests {
     fn changes_faster_than_a_sum_leave_it_to_end() {
         let clock = crate::support::threads::TestClock::on_this_thread();
         let second = std::time::Duration::from_secs(1);
-        let (dir, mut app, ctx) = tree_shown("sum-ends", &["s1/a.png", "s2/b.png"], &[]);
+        let (dir, mut app, ctx) = tree_shown(&["s1/a.png", "s2/b.png"], &[]);
         assert!(run_background_until(&mut app, &ctx, |a| a
             .status_bar
             .folder_total()
@@ -5141,7 +5089,6 @@ mod tests {
         assert!(run_background_until(&mut app, &ctx, |a| {
             !a.status_bar.is_summing_the_folder() && a.status_bar.folder_total() == Some(want)
         }));
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// A sum of the folder's size that is due starts only when the read of some folders that runs
@@ -5152,7 +5099,7 @@ mod tests {
     fn a_sum_owed_starts_after_the_read_that_runs() {
         // The time stands still, so no sum rests, and only the read holds it back.
         let _clock = crate::support::threads::TestClock::on_this_thread();
-        let (dir, mut app, ctx) = tree_shown("sum-waits", &["s1/a.png", "s2/b.png"], &[]);
+        let (dir, mut app, ctx) = tree_shown(&["s1/a.png", "s2/b.png"], &[]);
         app.config.auto_refresh = false;
         assert!(run_background_until(&mut app, &ctx, |a| {
             !a.folder.is_listing() && a.status_bar.folder_total().is_some()
@@ -5185,7 +5132,6 @@ mod tests {
             }));
             assert_eq!(app.status_bar.folder_total(), Some(want));
         }
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// The folder's size is right in the end when a delete, or its Undo, runs beside a sum, which
@@ -5198,7 +5144,7 @@ mod tests {
         use crate::files::file_ops::JobWrites;
         // The time stands still, so no sum owed rests, and only the delete holds it back.
         let _clock = crate::support::threads::TestClock::on_this_thread();
-        let (dir, mut app, ctx) = tree_shown("sum-undo", &["s1/a.png", "s2/b.png"], &[]);
+        let (dir, mut app, ctx) = tree_shown(&["s1/a.png", "s2/b.png"], &[]);
         // Only what the operations ask for is read.
         app.config.auto_refresh = false;
         let ends = |app: &mut crate::App, want: u64| {
@@ -5261,7 +5207,6 @@ mod tests {
         std::fs::remove_file(&a).unwrap();
         drop(job);
         ends(&mut app, one);
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// The list saved for the next time the tree opens follows when some of its folders are read
@@ -5269,7 +5214,7 @@ mod tests {
     #[test]
     fn subfolders_read_again_are_in_the_saved_list() {
         let _lists = crate::support::test_support::saved_lists_held();
-        let (dir, mut app, ctx) = tree_shown("saved", &["s1/a.png", "s2/b.png"], &[]);
+        let (dir, mut app, ctx) = tree_shown(&["s1/a.png", "s2/b.png"], &[]);
         app.set_remember_file_lists(true);
         std::fs::copy(dir.join("s1/a.png"), dir.join("s1/c.png")).unwrap();
         assert!(!read_changes(&mut app, &ctx, vec![dir.join("s1")]));
@@ -5287,7 +5232,6 @@ mod tests {
         }));
         app.set_remember_file_lists(false);
         crate::files::file_io::wait_for_queued_writes();
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// A folder read again looks at each image once for what it is sorted by, new or not, but in
@@ -5300,7 +5244,7 @@ mod tests {
     fn a_folder_read_again_looks_at_each_image_once() {
         use crate::model::listing::{FILES_LOOKED_AT, FolderReadWhole, Sort, Types};
         let files = ["s/a.png", "s/b.png", "s/c.png"];
-        let (dir, app, _ctx) = tree_shown("looks", &files, &[]);
+        let (dir, app, _ctx) = tree_shown(&files, &[]);
         let before = app.list.listed_names();
         let (new, taken) = (dir.join("s/d.png"), dir.join("s/new.png"));
         std::fs::copy(dir.join("s/a.png"), &new).unwrap();
@@ -5350,7 +5294,6 @@ mod tests {
             assert_eq!(FILES_LOOKED_AT.get(), looks, "{by:?}, case {k}");
             assert_eq!(keys.iter().flatten().count(), looks, "{by:?}, case {k}");
         }
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// In an EXIF date order a photo that another file has taken the name of goes to its new place
@@ -5358,7 +5301,7 @@ mod tests {
     #[test]
     fn a_photo_replaced_in_a_subfolder_moves_in_an_exif_order() {
         let files = ["s1/a.jpg", "s1/b.jpg", "s2/c.jpg"];
-        let (dir, mut app, ctx) = tree_shown("exif-replaced", &files, &[]);
+        let (dir, mut app, ctx) = tree_shown(&files, &[]);
         app.config.sort = crate::model::listing::Sort::ExifOriginal;
         app.sort_changed(&ctx);
         assert!(run_background_until(&mut app, &ctx, |a| !a
@@ -5376,14 +5319,13 @@ mod tests {
         // A photo with a date comes before those without one.
         assert!(!read_changes(&mut app, &ctx, vec![dir.join("s1")]));
         assert_eq!(app.list.files(), ["s1/b.jpg", "s1/a.jpg", "s2/c.jpg"]);
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// A listing of some folders whose thread broke is followed by one of the whole tree, as what
     /// it was to read is forgotten.
     #[test]
     fn a_listing_of_some_folders_that_broke_has_the_whole_tree_read() {
-        let (dir, mut app, ctx) = tree_shown("broken-some", &["s1/a.png", "s2/b.png"], &[]);
+        let (dir, mut app, ctx) = tree_shown(&["s1/a.png", "s2/b.png"], &[]);
         app.start_listing_of(&ctx, super::ListingReads::Folders([dir.join("s1")].into()));
         let (tx, rx) = std::sync::mpsc::channel::<super::Listed>();
         app.folder.hold_listing(rx);
@@ -5392,7 +5334,6 @@ mod tests {
         std::fs::remove_file(dir.join("s1/a.png")).unwrap();
         assert!(read_changes(&mut app, &ctx, vec![dir.join("s2")]));
         assert_list_holds_the_tree(&app, "read whole");
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// A folder that only a link reaches, as a hidden one, is listed and leaves with its link,
@@ -5401,7 +5342,7 @@ mod tests {
     #[test]
     fn a_folder_reached_by_a_link_alone_has_the_whole_tree_read() {
         let files = ["s1/a.png", "s2/.hidden/b.png", "s3/c.png"];
-        let (dir, mut app, ctx) = tree_shown("link-alone", &files, &[]);
+        let (dir, mut app, ctx) = tree_shown(&files, &[]);
         assert_eq!(app.list.files(), ["s1/a.png", "s3/c.png"]);
         let link = dir.join("s1/in");
         std::os::unix::fs::symlink("../s2/.hidden", &link).unwrap();
@@ -5416,7 +5357,6 @@ mod tests {
         assert_eq!(app.list.files(), ["s1/a.png", "s3/c.png"]);
         // Without such a folder, only the folders that changed are read again.
         assert!(!read_changes(&mut app, &ctx, changed()));
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// A mount made below the tree since it was read has the whole tree read, as it may give a
@@ -5424,7 +5364,7 @@ mod tests {
     /// an automount does, has it read no more. Before, each coming and going had it read again.
     #[test]
     fn a_mount_made_below_the_tree_has_it_read_whole_once() {
-        let (dir, mut app, ctx) = tree_shown("mount-made", &["s1/a.png", "s2/b.png"], &[]);
+        let (dir, mut app, ctx) = tree_shown(&["s1/a.png", "s2/b.png"], &[]);
         let mut read = |sub: &str, mounted: Option<&str>| {
             crate::files::file_ops::test_mount(&dir.join(sub), mounted);
             read_changes(&mut app, &ctx, vec![dir.join("s1")])
@@ -5444,7 +5384,6 @@ mod tests {
         read("s2", None);
         read("s1", None);
         assert_eq!((one, two), ([true, false, false], [false, true, false]));
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// The rest after a listing of the whole tree counts also the reading of some folders that
@@ -5452,7 +5391,7 @@ mod tests {
     #[test]
     fn the_rest_counts_the_read_that_found_the_whole_tree_needed() {
         use std::time::Duration;
-        let (dir, mut app, ctx) = tree_shown("rest-of-both", &["s1/a.png"], &[]);
+        let (dir, mut app, ctx) = tree_shown(&["s1/a.png"], &[]);
         let (tx, rx) = std::sync::mpsc::channel();
         app.folder.hold_listing(rx);
         let needed = super::Listed {
@@ -5473,7 +5412,6 @@ mod tests {
         // The listing after that rests for itself alone.
         read_changes_once(&mut app, &ctx, vec![dir.join("s1")]);
         assert!(rest(&app) < Duration::from_secs(35), "{:?}", rest(&app));
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// Whatever changes in the folders of a tree, once the folders that changed are told the list
@@ -5494,7 +5432,7 @@ mod tests {
                 "s2/.h/d.png",
                 "s3/e.png",
             ];
-            let (dir, mut app, ctx) = tree_shown(&format!("changes-{seed}"), &files, &[]);
+            let (dir, mut app, ctx) = tree_shown(&files, &[]);
             let orders = [Sort::Name, Sort::Modified, Sort::Size, Sort::Created];
             let sort = orders[usize::try_from(seed).unwrap() % orders.len()];
             let order = (sort, seed % 3 == 0, true);
@@ -5527,7 +5465,6 @@ mod tests {
                 assert_eq!(watched, read, "the folders watched: {at}");
             }
             assert!(whole < 25, "seed {seed} only read the whole tree");
-            std::fs::remove_dir_all(dir).unwrap();
         }
     }
 
@@ -5639,9 +5576,7 @@ mod tests {
     /// another file's, until F5.
     #[test]
     fn a_subfolder_read_again_gives_a_name_its_new_file() {
-        let dir =
-            std::env::temp_dir().join(format!("glimt-test-subfolder-taken-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let dir = crate::support::test_support::temp_dir();
         std::fs::create_dir_all(dir.join("s2")).unwrap();
         image::RgbImage::new(4, 4)
             .save(dir.join("s2/a.png"))
@@ -5677,7 +5612,6 @@ mod tests {
         );
         assert_ne!(size(&app), Some([4, 4]), "s2/a.png shows the photo it held");
         assert!(run_background_until(&mut app, &ctx, |a| size(a) == Some([6, 6])));
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// The last part of a subfolder read again is taken also when it is sent while the window
@@ -5686,8 +5620,7 @@ mod tests {
     /// Risk: a new image in a subfolder never comes into the list.
     #[test]
     fn a_part_sent_while_the_window_waits_for_the_listing_is_taken() {
-        let dir = std::env::temp_dir().join(format!("glimt-test-late-part-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let dir = crate::support::test_support::temp_dir();
         std::fs::create_dir_all(dir.join("s")).unwrap();
         image::RgbImage::new(2, 2)
             .save(dir.join("s/a.png"))
@@ -5710,7 +5643,6 @@ mod tests {
         app.receive_listing(&ctx, std::time::Duration::from_secs(10));
         assert!(!app.folder.is_listing());
         assert_eq!(app.list.files(), ["s/a.png", "s/b.png"]);
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// A write refused because another file has taken a name makes only the window whose list
@@ -5718,7 +5650,7 @@ mod tests {
     /// test's refusal had another test's window list during its rest.
     #[test]
     fn a_name_taken_in_one_window_has_only_that_window_read_its_folder() {
-        let base = std::env::temp_dir().join(format!("glimt-test-list-old-{}", std::process::id()));
+        let base = crate::support::test_support::temp_dir();
         let (one, other) = (base.join("one"), base.join("other"));
         for dir in [&one, &other] {
             std::fs::create_dir_all(dir).unwrap();
@@ -5739,7 +5671,6 @@ mod tests {
         );
         first.poll_background(&ctx);
         assert!(first.folder.is_listing());
-        std::fs::remove_dir_all(base).unwrap();
     }
 
     /// A window that is not drawn (minimized, or on another workspace) takes the list late.
@@ -5749,8 +5680,7 @@ mod tests {
     /// that wait, so the time the work itself takes on a loaded machine is no part of it (#387).
     #[test]
     fn the_rest_after_a_listing_does_not_count_the_time_the_window_was_not_drawn() {
-        let dir = std::env::temp_dir().join(format!("glimt-test-late-rest-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         image::RgbImage::new(2, 2).save(dir.join("a.png")).unwrap();
         let (mut app, ctx) = app_on(&dir);
         let before = app.folder.last_listed();
@@ -5770,7 +5700,6 @@ mod tests {
         assert!(run_background_until(&mut app, &ctx, listed));
         let rest = app.folder.rest_until.saturating_duration_since(clock.now());
         assert_eq!(rest, Duration::ZERO);
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// The changes that the watcher sees between listings keep each folder of the tree once,
@@ -5780,7 +5709,7 @@ mod tests {
     #[test]
     fn changes_seen_between_listings_keep_each_folder_once() {
         use super::{ListingReads, MOST_FOLDERS_READ_AGAIN};
-        let dir = contract_folder("changes-seen");
+        let dir = contract_folder();
         let (mut app, _ctx) = app_on(&dir);
         silence_the_watcher(&app);
         // A folder outside the open one, told late by the watcher of another, starts nothing.
@@ -5808,7 +5737,6 @@ mod tests {
             .unwrap();
         app.folder.receive_changes();
         assert_eq!(app.folder.changes_seen.reads, ListingReads::Whole);
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// The changes that the watcher sees are taken by `receive_answers`, which a minimized
@@ -5817,7 +5745,7 @@ mod tests {
     /// Risk: a minimized window piles up the watcher's changes in its channel.
     #[test]
     fn the_watchers_changes_are_taken_without_a_frame() {
-        let dir = contract_folder("changes-without-a-frame");
+        let dir = contract_folder();
         let (mut app, ctx) = app_on(&dir);
         (app.folder.watcher_generation).fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         app.folder.changed_tx.send(vec![dir.join("sub")]).unwrap();
@@ -5828,7 +5756,6 @@ mod tests {
         );
         assert!(app.folder.changed_on_disk());
         assert!(!app.folder.changed_on_disk());
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// A change taken before a listing starts is read by that listing, so `changed_on_disk` no
@@ -5838,7 +5765,7 @@ mod tests {
     /// Risk: a change already read starts a listing of the whole tree again.
     #[test]
     fn a_listing_reads_the_changes_taken_before_it() {
-        let dir = contract_folder("changes-before-a-listing");
+        let dir = contract_folder();
         let (mut app, ctx) = app_on(&dir);
         (app.folder.watcher_generation).fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         app.folder.changed_tx.send(vec![dir.join("sub")]).unwrap();
@@ -5848,7 +5775,6 @@ mod tests {
             !app.folder.changed_on_disk(),
             "told after the listing read it"
         );
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// The watcher looks at the open folders every second, and at the tree's subfolders a
@@ -5931,9 +5857,7 @@ mod tests {
     /// photo that had left the name.
     #[test]
     fn a_name_another_file_has_taken_keeps_nothing_of_the_file_before() {
-        let dir =
-            std::env::temp_dir().join(format!("glimt-test-name-taken-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         image::RgbImage::new(4, 4).save(dir.join("a.png")).unwrap();
         image::RgbImage::new(6, 6).save(dir.join("b.png")).unwrap();
         let (mut app, ctx) = app_on(&dir);
@@ -5949,15 +5873,13 @@ mod tests {
         assert!(run_background_until(&mut app, &ctx, |a| a.list.identity(0) != before));
         assert_ne!(size(&app), Some([4, 4]), "a.png shows the photo it held");
         assert!(run_background_until(&mut app, &ctx, |a| size(a) == Some([6, 6])));
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// A slideshow of one pane at a time goes on from the image it showed last after the list
     /// is read again or put in another order. It started from the top after every change.
     #[test]
     fn a_new_list_keeps_the_last_slide() {
-        let dir = std::env::temp_dir().join(format!("glimt-test-last-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         for name in ["a.png", "b.png", "c.png", "d.png", "e.png"] {
             image::RgbImage::new(4, 4).save(dir.join(name)).unwrap();
         }
@@ -5979,15 +5901,13 @@ mod tests {
         app.replace_files(&ctx, files, shown);
         let last = &app.list.files()[app.list.last_slide()];
         assert_eq!(last, "d.png");
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// A folder read again selects again by name the selected files a search hides, so they come
     /// back when the search is cleared, as they do without the new list.
     #[test]
     fn a_new_list_keeps_the_selected_files_a_search_hides() {
-        let dir = std::env::temp_dir().join(format!("glimt-test-held-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         for name in ["a.png", "b.png", "c.png"] {
             image::RgbImage::new(4, 4).save(dir.join(name)).unwrap();
         }
@@ -6008,7 +5928,6 @@ mod tests {
         app.search.set_query("");
         app.update_search(&ctx);
         assert_eq!(app.list.selected(), &[1, 2].into());
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// The sizes and dates read for the rows go from one part of a tree to the next, and to
@@ -6016,9 +5935,7 @@ mod tests {
     /// whole list read again after a whole one reads them anew.
     #[test]
     fn the_parts_of_a_tree_keep_the_sizes_read() {
-        let dir =
-            std::env::temp_dir().join(format!("glimt-test-part-sizes-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let (mut app, ctx) = app_on(&dir);
         assert!(run_background_until(&mut app, &ctx, |a| !a
             .folder
@@ -6038,7 +5955,6 @@ mod tests {
         assert_eq!(known(&app), Some(Some((7, 1))));
         app.take_listed_files(&ctx, listed(&["a/w.png", "b/x.png"]), true);
         assert_eq!(known(&app), None);
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// The next part of a tree waits for four times as long as the window took to take the
@@ -6051,9 +5967,7 @@ mod tests {
         assert_eq!(super::next_part_after(ms(90), ms(400)), ms(1600));
         assert_eq!(super::next_part_after(ms(90), ms(20)), ms(360));
         assert_eq!(super::next_part_after(ms(1), ms(1)), ms(250));
-        let dir =
-            std::env::temp_dir().join(format!("glimt-test-part-pacing-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let dir = crate::support::test_support::temp_dir();
         std::fs::create_dir_all(dir.join("sub")).unwrap();
         (image::RgbImage::new(2, 2))
             .save(dir.join("sub").join("a.png"))
@@ -6066,7 +5980,6 @@ mod tests {
             .is_listing()));
         assert_eq!(app.list.files(), ["sub/a.png"]);
         assert!(app.folder.part_taken_in.load(super::Ordering::Relaxed) > 0);
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// A random slideshow of a tree gets the tree's images while the tree is read, and the list
@@ -6077,9 +5990,7 @@ mod tests {
     /// into the list itself.
     #[test]
     fn a_random_slideshow_takes_its_tree_in_parts() {
-        let dir =
-            std::env::temp_dir().join(format!("glimt-test-random-parts-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let dir = crate::support::test_support::temp_dir();
         std::fs::create_dir_all(dir.join("sub")).unwrap();
         for i in 0..6 {
             (image::RgbImage::new(2, 2))
@@ -6116,7 +6027,6 @@ mod tests {
         assert_eq!(app.list.files(), all);
         assert_eq!(app.list.shown(), 2, "the image shown");
         assert!(app.slideshow.is_running());
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// A part of a tree that comes while a slideshow runs keeps the image that the slideshow
@@ -6127,9 +6037,7 @@ mod tests {
     /// slide waited for a new one (#256).
     #[test]
     fn a_part_keeps_the_next_slide_and_the_images_shown() {
-        let dir = std::env::temp_dir().join(format!("glimt-test-part-kept-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let add = |names: std::ops::Range<usize>, end: &str| {
             for i in names {
                 (image::RgbImage::new(2, 2))
@@ -6193,7 +6101,6 @@ mod tests {
         assert_eq!(app.list.files(), sorted, "the list in its order");
         app.move_along(&ctx, crate::ui::actions::Action::Next);
         assert_eq!(shown(&app), name, "the next slide");
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// The parts of a slideshow's own listing of its tree hold only the images found since the
@@ -6202,8 +6109,7 @@ mod tests {
     /// looked at every name of it in random order, 0.65 s for each part of 500,000 names (#256).
     #[test]
     fn the_parts_of_a_slideshows_tree_hold_only_the_new_images() {
-        let dir = std::env::temp_dir().join(format!("glimt-test-new-names-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let dir = crate::support::test_support::temp_dir();
         for name in ["top.png", "a/1.png", "b/2.png"] {
             std::fs::create_dir_all(dir.join(name).parent().unwrap()).unwrap();
             (image::RgbImage::new(2, 2)).save(dir.join(name)).unwrap();
@@ -6245,15 +6151,13 @@ mod tests {
             .folder
             .is_listing()));
         assert_eq!(app.list.files(), all);
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// Other files taken out of the list leave the shown image as it was. Its turn not saved
     /// yet and its zoom stay, also when it moves up to another place.
     #[test]
     fn removing_other_files_keeps_the_shown_image_as_it_is() {
-        let dir = std::env::temp_dir().join(format!("glimt-test-remove-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         for name in ["a.png", "b.png", "c.png"] {
             image::RgbImage::new(4, 4).save(dir.join(name)).unwrap();
         }
@@ -6272,7 +6176,6 @@ mod tests {
         // When the shown image itself is taken out, the next one shows afresh.
         app.remove_indices(&ctx, &[1]);
         assert_eq!((app.list.shown(), app.viewing.turn()), (0, (0, false)));
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// With Compare on and a search, a delete of other files or a refresh keeps the decodes of
@@ -6280,9 +6183,7 @@ mod tests {
     /// new place was set and before its search ran, and each dropped one of them.
     #[test]
     fn a_delete_in_compare_keeps_the_shown_decode() {
-        let name = format!("glimt-test-remove-cmp-{}", std::process::id());
-        let dir = std::env::temp_dir().join(name);
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         for k in 0..12 {
             image::RgbImage::new(4, 4)
                 .save(dir.join(format!("{k:02}.png")))
@@ -6311,16 +6212,13 @@ mod tests {
         app.replace_files(&ctx, files, shown);
         assert_eq!((app.list.shown(), app.compared_image()), (5, Some(9)));
         assert!(both(&app, 5, 9));
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// A file renamed in a collection leaves the search's matches it no longer fits. The list's
     /// names changed in place, and the listing that followed found nothing new.
     #[test]
     fn a_rename_in_a_collection_runs_the_search_again() {
-        let name = format!("glimt-test-col-rename-{}", std::process::id());
-        let dir = std::env::temp_dir().join(name);
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let (a, b) = (dir.join("apple.png"), dir.join("banana.png"));
         image::RgbImage::new(2, 2).save(&a).unwrap();
         let file = dir.join("c.gqv");
@@ -6339,14 +6237,12 @@ mod tests {
         assert_eq!(app.list.matches().map(<[usize]>::len), Some(0));
         // The collection follows in the writer thread, which is let finish before the folder goes.
         crate::files::file_io::wait_for_queued_writes();
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// A file of the folder shown is gone to without reading the folder again.
     #[test]
     fn opening_a_file_of_the_folder_shown_keeps_the_list() {
-        let dir = std::env::temp_dir().join(format!("glimt-test-reopen-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         for name in ["a.png", "b.png"] {
             image::RgbImage::new(4, 4).save(dir.join(name)).unwrap();
         }
@@ -6358,7 +6254,6 @@ mod tests {
         crate::support::test_support::open_now(&mut app, &ctx, dir.join("b.png"));
         assert_eq!((app.list.shown(), app.list.version()), (1, version));
         assert!(!app.folder.is_listing());
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// An image moved or taken out of a collection while it is read stays so when the listing
@@ -6366,7 +6261,7 @@ mod tests {
     /// plain list a removal was lost for good.
     #[test]
     fn a_collection_edited_while_it_is_read_keeps_the_edit() {
-        let d = contract_folder("collection-edit");
+        let d = contract_folder();
         let txt = d.join("list.txt");
         let text = format!(
             "{}\n{}\n",
@@ -6400,7 +6295,6 @@ mod tests {
             .folder
             .is_listing()));
         assert_eq!(names(&app), ["b.png"]);
-        std::fs::remove_dir_all(d).unwrap();
     }
 
     /// Several folders opened, one of them through a link, list its files by their real path,
@@ -6408,8 +6302,7 @@ mod tests {
     /// `--remote select`, whose client follows the links, finds them.
     #[test]
     fn several_folders_through_a_link_are_listed_by_their_real_paths() {
-        let dir =
-            std::env::temp_dir().join(format!("glimt-test-folders-link-{}", std::process::id()));
+        let dir = crate::support::test_support::temp_dir();
         for sub in ["a", "b"] {
             std::fs::create_dir_all(dir.join(sub)).unwrap();
             image::RgbImage::new(4, 4)
@@ -6437,7 +6330,6 @@ mod tests {
         app.open_folders(&ctx, vec![dir.join("link"), dir.join("a")]);
         app.receive_looked_up(&ctx, std::time::Duration::from_secs(5));
         assert!(app.folder.folders.is_empty() && app.folder.dir == real.join("a"));
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// Several folders given out of name order, with and without their subfolders, are one
@@ -6447,9 +6339,7 @@ mod tests {
     /// in the order the folders were given, while the parts went in by byte order across them.
     #[test]
     fn several_folders_are_one_list_in_the_order_of_their_parts() {
-        let dir =
-            std::env::temp_dir().join(format!("glimt-test-folders-order-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let dir = crate::support::test_support::temp_dir();
         for name in ["b/1.png", "b/s/2.png", "a/3.png", "a/s/4.png"] {
             std::fs::create_dir_all(dir.join(name).parent().unwrap()).unwrap();
             image::RgbImage::new(2, 2).save(dir.join(name)).unwrap();
@@ -6485,14 +6375,13 @@ mod tests {
                 "descending, with subfolders {subfolders}"
             );
         }
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// A refresh of a collection that started before a rename landed (auto refresh saw the
     /// folder change first) loses neither the image in the list nor its entry in the file.
     #[test]
     fn a_collection_refreshed_before_a_rename_landed_keeps_it() {
-        let d = contract_folder("collection-race");
+        let d = contract_folder();
         let gqv = d.join("col.gqv");
         let (mut app, ctx) = app_on(&gqv);
         let (a, c) = (d.join("a.png"), d.join("c.png"));
@@ -6513,16 +6402,13 @@ mod tests {
             .is_none()
             && has_c(app)));
         assert!(std::fs::read_to_string(&gqv).unwrap().contains("c.png"));
-        std::fs::remove_dir_all(d).unwrap();
     }
 
     /// A folder in EXIF date order that is read again keeps its order, but Refresh sorts it
     /// anew, so a date changed by another program under the same name takes its place.
     #[test]
     fn refresh_sorts_an_exif_date_order_anew() {
-        let dir =
-            std::env::temp_dir().join(format!("glimt-test-exif-order-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         for name in ["a.png", "b.png"] {
             image::RgbImage::new(2, 2).save(dir.join(name)).unwrap();
         }
@@ -6536,15 +6422,13 @@ mod tests {
         assert!(app.folder.listed_as.is_some());
         app.run(&ctx, crate::ui::actions::Action::Refresh);
         assert!(app.folder.listed_as.is_none());
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// Refresh in a folder that has not changed decodes the image shown again, because an editor
     /// may have saved it under its own name. It asked for nothing, and the busy pointer stayed.
     #[test]
     fn refresh_decodes_the_shown_image_again() {
-        let dir = std::env::temp_dir().join(format!("glimt-test-refresh-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         image::RgbImage::new(4, 4).save(dir.join("a.png")).unwrap();
         let (mut app, ctx) = app_on(&dir);
         let shown = app.list.shown();
@@ -6562,7 +6446,6 @@ mod tests {
                 || a.list.decodes_pending().keys().any(|k| k.0 == shown)
         };
         assert!(asked(&app), "the image shown decoded again");
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// Another order by the names puts the list's own names in it, with no read of the folder,
@@ -6571,9 +6454,7 @@ mod tests {
     #[test]
     fn a_name_order_sorts_the_list_without_reading_the_folder() {
         let _lists = crate::support::test_support::saved_lists_held();
-        let dir = std::env::temp_dir().join(format!("glimt-test-name-sort-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         for name in ["a.png", "b.png", "c.png"] {
             image::RgbImage::new(2, 2).save(dir.join(name)).unwrap();
         }
@@ -6608,7 +6489,6 @@ mod tests {
         }));
         app.set_remember_file_lists(false);
         crate::files::file_io::wait_for_queued_writes();
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// An order that looks at the files takes the keys of the files listed in a thread, with
@@ -6617,9 +6497,7 @@ mod tests {
     #[test]
     fn an_order_that_looks_at_files_takes_its_keys_on_a_thread() {
         use crate::model::listing::{FILES_LOOKED_AT, Sort, SortKey};
-        let dir = std::env::temp_dir().join(format!("glimt-test-size-sort-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         for (name, side) in [("a.png", 64), ("b.png", 2), ("c.png", 16)] {
             let noise = image::RgbImage::from_fn(side, side, |x, y| {
                 image::Rgb([(x * 37 + y * 11) as u8, (x * y) as u8, (x ^ y) as u8])
@@ -6645,17 +6523,13 @@ mod tests {
         assert_eq!(app.folder.last_listed(), whole);
         let rows = app.list.rows();
         assert!((0..rows.len()).all(|i| matches!(rows.key(i), Some(SortKey::Size(Some(_))))));
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// A second change of order while the first is still sorted sorts the list again, with no
     /// read of the folder. It read the whole folder again.
     #[test]
     fn a_second_order_during_a_sort_does_not_read_the_folder() {
-        let dir =
-            std::env::temp_dir().join(format!("glimt-test-sort-twice-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         for name in ["a.png", "b.png", "c.png"] {
             image::RgbImage::new(2, 2).save(dir.join(name)).unwrap();
         }
@@ -6677,7 +6551,6 @@ mod tests {
             .is_listing()));
         assert_eq!(app.list.files(), ["c.png", "b.png", "a.png"]);
         assert_eq!(app.folder.last_listed(), whole);
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// A tree read with a folder left out is not saved as its whole list by a change of order,
@@ -6685,8 +6558,7 @@ mod tests {
     #[test]
     fn a_sort_saves_no_list_of_a_tree_with_a_folder_left_out() {
         use super::ListRead;
-        let dir = std::env::temp_dir().join(format!("glimt-test-sort-left-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let dir = crate::support::test_support::temp_dir();
         std::fs::create_dir_all(dir.join("sub")).unwrap();
         image::RgbImage::new(2, 2).save(dir.join("a.png")).unwrap();
         image::RgbImage::new(2, 2)
@@ -6725,7 +6597,6 @@ mod tests {
         // The sort's thread saves after its answer and cannot be waited for, so what the save
         // is decided from is checked: the list as read, kept through the sort.
         assert_eq!(read(&app), Some(ListRead::PartsLeftOut));
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// A subfolder read again leaves a tree read with another folder left out as not read
@@ -6733,8 +6604,7 @@ mod tests {
     #[test]
     fn a_subfolder_read_again_keeps_a_folder_left_out() {
         use super::ListRead;
-        let dir = std::env::temp_dir().join(format!("glimt-test-sub-left-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let dir = crate::support::test_support::temp_dir();
         for sub in ["x", "y"] {
             std::fs::create_dir_all(dir.join(sub)).unwrap();
             image::RgbImage::new(2, 2)
@@ -6783,7 +6653,6 @@ mod tests {
         );
         assert!(app.folder.left_out.is_empty(), "y is still left out");
         assert_eq!(read(&app), Some(ListRead::PartsLeftOut));
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// A file Glimt wrote while the list is sorted again keeps its identity forgotten. The sort's
@@ -6791,10 +6660,7 @@ mod tests {
     #[test]
     fn a_file_written_during_a_sort_stays_forgotten() {
         use crate::model::list::IdentityInTheList;
-        let dir =
-            std::env::temp_dir().join(format!("glimt-test-sort-write-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         for name in ["a.png", "b.png"] {
             image::RgbImage::new(2, 2).save(dir.join(name)).unwrap();
         }
@@ -6811,15 +6677,13 @@ mod tests {
         assert_eq!(app.list.files(), ["b.png", "a.png"]);
         let forgotten = app.list.identity_in_the_list(1);
         assert!(matches!(forgotten, IdentityInTheList::ForgottenUntilListed));
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// Sort by name with Case on (the default) puts a collection in name order. It kept the
     /// collection's own order.
     #[test]
     fn sort_by_name_orders_a_collection() {
-        let dir = std::env::temp_dir().join(format!("glimt-test-col-sort-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let mut gqv = String::from("#GQview collection\n");
         for name in ["b.png", "a.png"] {
             image::RgbImage::new(2, 2).save(dir.join(name)).unwrap();
@@ -6848,15 +6712,13 @@ mod tests {
         assert_eq!(names, ["a.png", "b.png"]);
         // The order is saved in the writer thread, which is let finish before the folder goes.
         crate::files::file_io::wait_for_queued_writes();
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// A sort asked of one collection whose listing is still on its way is not carried to the
     /// next collection opened. It sorted that one and rewrote its file in the new order.
     #[test]
     fn a_sort_asked_of_one_collection_does_not_reach_the_next() {
-        let dir = std::env::temp_dir().join(format!("glimt-test-col-leak-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let collection = |name: &str, files: &[&str]| {
             let mut gqv = String::from("#GQview collection\n");
             for f in files {
@@ -6882,7 +6744,6 @@ mod tests {
             .map(|f| std::path::Path::new(f).file_name().unwrap())
             .collect();
         assert_eq!(names, ["d.png", "b.png"]);
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// A list opened by a relative name is the collection by its absolute path, as Open Recent
@@ -6904,7 +6765,7 @@ mod tests {
     /// no folder can be deleted as an entry of the list.
     #[test]
     fn a_list_keeps_only_files() {
-        let dir = std::env::temp_dir().join(format!("glimt-test-list-dirs-{}", std::process::id()));
+        let dir = crate::support::test_support::temp_dir();
         std::fs::create_dir_all(dir.join("sub")).unwrap();
         image::RgbImage::new(4, 4).save(dir.join("a.png")).unwrap();
         std::fs::write(dir.join("show.m3u"), "sub\n.\n..\n/\na.png\n").unwrap();
@@ -6913,16 +6774,13 @@ mod tests {
             .map(std::path::Path::new)
             .collect();
         assert_eq!(files, [dir.join("a.png").strip_prefix("/").unwrap()]);
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// A plain list lists only the files a folder would: a `.m3u` or a downloaded list that names
     /// a document or a dot file shows neither, for Select All and Delete to act on.
     #[test]
     fn a_list_shows_only_the_files_a_folder_would() {
-        let dir =
-            std::env::temp_dir().join(format!("glimt-test-list-types-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         for name in ["a.png", ".b.png"] {
             image::RgbImage::new(4, 4).save(dir.join(name)).unwrap();
         }
@@ -6932,7 +6790,6 @@ mod tests {
         let real = dir.canonicalize().unwrap().join("a.png");
         assert_eq!(app.list.files().len(), 1);
         assert_eq!(app.path(0), real);
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// A collection's or a plain list's entry named through a link to a folder is listed by its
@@ -6940,7 +6797,7 @@ mod tests {
     /// Listed as written, the entry showed none of them and the select missed it.
     #[test]
     fn collection_entries_through_a_link_are_listed_by_their_real_paths() {
-        let dir = std::env::temp_dir().join(format!("glimt-test-gqv-real-{}", std::process::id()));
+        let dir = crate::support::test_support::temp_dir();
         std::fs::create_dir_all(dir.join("real")).unwrap();
         image::RgbImage::new(4, 4)
             .save(dir.join("real/a.png"))
@@ -6961,7 +6818,6 @@ mod tests {
             let missing = app.remote_select(&ctx, &format!("select {}\0", real.display()));
             assert!(missing.is_empty(), "{file}");
         }
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// A collection's entries through a link are named by their real paths as soon as it opens,
@@ -6969,7 +6825,7 @@ mod tests {
     /// the listing's real names were other files, and the view went back to the first image.
     #[test]
     fn a_collection_through_a_link_keeps_the_image_gone_to_when_listed() {
-        let dir = std::env::temp_dir().join(format!("glimt-test-gqv-keep-{}", std::process::id()));
+        let dir = crate::support::test_support::temp_dir();
         std::fs::create_dir_all(dir.join("real")).unwrap();
         for name in ["a.png", "b.png"] {
             image::RgbImage::new(4, 4)
@@ -6996,7 +6852,6 @@ mod tests {
         assert_eq!(app.list.shown(), 1);
         let real = dir.canonicalize().unwrap().join("real/b.png");
         assert_eq!(app.path(1), real);
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// A collection's entries are looked at with one call each: those found are kept with
@@ -7020,7 +6875,7 @@ mod tests {
     /// for the disk there, which a share that stopped answering held for ever.
     #[test]
     fn opening_waits_for_its_look_up_in_the_background() {
-        let dir = std::env::temp_dir().join(format!("glimt-test-look-up-{}", std::process::id()));
+        let dir = crate::support::test_support::temp_dir();
         std::fs::create_dir_all(dir.join("a")).unwrap();
         std::fs::create_dir_all(dir.join("b")).unwrap();
         std::os::unix::fs::symlink(dir.join("b"), dir.join("link")).unwrap();
@@ -7031,7 +6886,6 @@ mod tests {
         assert!(app.folder.dir() == a && app.folder.is_listing());
         let b = dir.join("b").canonicalize().unwrap();
         assert!(run_background_until(&mut app, &ctx, |app| app.folder.dir() == b));
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// A look-up that takes long, as on a share that stopped answering, tells that the place is
@@ -7039,7 +6893,7 @@ mod tests {
     /// Before, only the busy pointer showed that something was waited for.
     #[test]
     fn a_look_up_that_takes_long_is_told() {
-        let dir = std::env::temp_dir().join(format!("glimt-test-slow-{}", std::process::id()));
+        let dir = crate::support::test_support::temp_dir();
         std::fs::create_dir_all(dir.join("share")).unwrap();
         let (mut app, ctx) = app_on(&dir);
         let share = dir.join("share");
@@ -7076,7 +6930,6 @@ mod tests {
         app.notice.keep_until_drawn("a warning".into());
         app.open(&ctx, dir.clone());
         assert_eq!(app.notice.text(), Some("a warning"));
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// Back pressed twice before the look-up of the place answers goes back one step, and puts
@@ -7084,7 +6937,7 @@ mod tests {
     /// the history as that click makes it. Before, the history changed at each request.
     #[test]
     fn back_changes_the_history_at_the_answer() {
-        let dir = std::env::temp_dir().join(format!("glimt-test-back-{}", std::process::id()));
+        let dir = crate::support::test_support::temp_dir();
         for sub in ["a", "b", "c"] {
             std::fs::create_dir_all(dir.join(sub)).unwrap();
         }
@@ -7108,7 +6961,6 @@ mod tests {
         assert_eq!(app.folder.dir(), real("c"));
         assert_eq!(app.folder.back, [real("a"), real("b")]);
         assert!(app.folder.forward.is_empty());
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// A path chosen from Open Recent or typed in the path field that is gone is told, and
@@ -7118,8 +6970,7 @@ mod tests {
     #[test]
     fn a_path_gone_is_told_and_leaves_open_recent() {
         use crate::files::config;
-        let dir = std::env::temp_dir().join(format!("glimt-test-path-gone-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let (mut app, ctx) = app_on(&dir);
         let gone = dir.join("gone");
         let kept = dir.join("kept");
@@ -7156,7 +7007,6 @@ mod tests {
             (config::recent_text(&all), ())
         })
         .unwrap();
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// A collection that cannot be read is told, opens nothing, and leaves Go → Back and
@@ -7164,10 +7014,7 @@ mod tests {
     /// Back went to the place still shown.
     #[test]
     fn a_collection_that_cannot_be_read_leaves_the_history() {
-        let dir = std::env::temp_dir().join(format!(
-            "glimt-test-unread-collection-{}",
-            std::process::id()
-        ));
+        let dir = crate::support::test_support::temp_dir();
         // A collection larger than any file Glimt reads cannot be read, also by root, who
         // reads a file of mode 000. It is sparse, so it takes no room on the disk.
         let unreadable = dir.join("bad.gqv");
@@ -7188,7 +7035,6 @@ mod tests {
         assert!(app.folder.back.is_empty(), "{:?}", app.folder.back);
         assert_eq!(app.folder.forward, [ahead]);
         assert!(app.folder.collection().is_none());
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// A share mounted after the user opened another folder is not opened over it. Before, a
@@ -7196,7 +7042,7 @@ mod tests {
     /// selected meanwhile were gone.
     #[test]
     fn a_late_mount_leaves_the_folder_opened_since() {
-        let dir = std::env::temp_dir().join(format!("glimt-test-mount-{}", std::process::id()));
+        let dir = crate::support::test_support::temp_dir();
         let (here, share) = (dir.join("here"), dir.join("share"));
         std::fs::create_dir_all(&here).unwrap();
         std::fs::create_dir_all(&share).unwrap();
@@ -7210,7 +7056,6 @@ mod tests {
         let _ = tx.send(mounted);
         app.receive_mount(&ctx);
         assert_eq!(app.folder.dir(), here.canonicalize().unwrap());
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// A file of the same name opened in another folder is another image, so it opens fitted,
@@ -7218,8 +7063,7 @@ mod tests {
     /// decided when the look-up's answer is applied, not when the open is asked for.
     #[test]
     fn the_same_name_in_another_folder_opens_fitted() {
-        let name = format!("glimt-test-same-name-{}", std::process::id());
-        let dir = std::env::temp_dir().join(name);
+        let dir = crate::support::test_support::temp_dir();
         for sub in ["a", "b"] {
             std::fs::create_dir_all(dir.join(sub)).unwrap();
             image::RgbImage::new(4, 4)
@@ -7239,7 +7083,6 @@ mod tests {
         visit(&mut app, dir.join("b/x.png"));
         assert!(app.folder.dir().ends_with("b"));
         assert!(app.zoom.is_fitted(), "another folder's x.png opens fitted");
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// On a share the status bar sums no sizes, of the folder, its tree, the selection or the
@@ -7250,8 +7093,7 @@ mod tests {
     fn sizes_on_a_share_are_not_summed() {
         use crate::files::file_ops::test_mount;
         use crate::support::format::{NOT_COUNTED_ON_A_SHARE, size_text};
-        let dir =
-            std::env::temp_dir().join(format!("glimt-test-share-sizes-{}", std::process::id()));
+        let dir = crate::support::test_support::temp_dir();
         std::fs::create_dir_all(dir.join("sub")).unwrap();
         for name in ["a.png", "sub/b.png"] {
             image::RgbImage::new(2, 2).save(dir.join(name)).unwrap();
@@ -7300,7 +7142,6 @@ mod tests {
                 (&Default::default(), &|| true)
             ) > 0
         );
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// A share mounted in a folder of a tree on a disk of its own, such as a NAS at
@@ -7311,8 +7152,7 @@ mod tests {
     fn a_share_mounted_inside_the_tree_is_not_summed() {
         use crate::files::file_ops::test_mount;
         use crate::support::format::NOT_COUNTED_ON_A_SHARE;
-        let dir =
-            std::env::temp_dir().join(format!("glimt-test-share-inside-{}", std::process::id()));
+        let dir = crate::support::test_support::temp_dir();
         std::fs::create_dir_all(dir.join("nas")).unwrap();
         for name in ["a.png", "nas/b.png"] {
             image::RgbImage::new(2, 2).save(dir.join(name)).unwrap();
@@ -7345,7 +7185,6 @@ mod tests {
             ) > 0
         );
         test_mount(&dir.join("nas"), None);
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// A collection's list is under "/", which no walk reads as a tree, also with View →
@@ -7355,10 +7194,7 @@ mod tests {
     #[test]
     fn a_collection_with_subfolders_on_is_not_taken_for_a_tree() {
         use crate::files::file_ops::test_mount;
-        let dir = std::env::temp_dir().join(format!(
-            "glimt-test-share-collection-{}",
-            std::process::id()
-        ));
+        let dir = crate::support::test_support::temp_dir();
         std::fs::create_dir_all(dir.join("nas")).unwrap();
         image::RgbImage::new(2, 2).save(dir.join("a.png")).unwrap();
         let dir = crate::model::listing::real_dir(&dir);
@@ -7383,7 +7219,6 @@ mod tests {
         );
         assert!(total > 0 && total != crate::support::format::NOT_COUNTED_ON_A_SHARE);
         test_mount(&dir.join("nas"), None);
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// A tree opened with View → Subfolders gets each part into the list in the order chosen,
@@ -7395,9 +7230,7 @@ mod tests {
     #[test]
     fn the_parts_of_a_tree_go_into_the_list_in_its_order() {
         use crate::model::listing::Sort;
-        let dir =
-            std::env::temp_dir().join(format!("glimt-test-part-order-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let dir = crate::support::test_support::temp_dir();
         let names = [
             "c.png", "B.png", "a/1.png", "a/10.png", "a/2.png", "b/x.png", "b/Y.png",
         ];
@@ -7442,7 +7275,6 @@ mod tests {
                 "the whole list as the parts: {order:?}"
             );
         }
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     /// In an order by date, the listing of a tree looks at each image once: a part looks at its
@@ -7456,9 +7288,7 @@ mod tests {
     #[test]
     fn a_tree_in_date_order_looks_at_each_image_once() {
         use crate::model::listing::{FILES_LOOKED_AT, Sort};
-        let dir =
-            std::env::temp_dir().join(format!("glimt-test-looked-once-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let dir = crate::support::test_support::temp_dir();
         // The dates go the other way to the names, so a part put in by its names would be in
         // the wrong place.
         let names: Vec<String> = (["x.png", "y.png"].map(String::from).into_iter())
@@ -7519,7 +7349,6 @@ mod tests {
             whole.files(),
             "the parts in the order of the whole list"
         );
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     /// Show Hidden Files turned off takes the hidden images out of the list at once, also those
@@ -7529,9 +7358,7 @@ mod tests {
     /// hidden.
     #[test]
     fn images_no_longer_shown_leave_the_list_at_once() {
-        let dir =
-            std::env::temp_dir().join(format!("glimt-test-hidden-out-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let dir = crate::support::test_support::temp_dir();
         for name in ["a.png", ".b.png", ".h/c.png", "s/d.png"] {
             std::fs::create_dir_all(dir.join(name).parent().unwrap()).unwrap();
             image::RgbImage::new(2, 2).save(dir.join(name)).unwrap();
@@ -7561,7 +7388,6 @@ mod tests {
         assert!(run_background_until(&mut app, &ctx, |a| !a
             .folder
             .is_listing()));
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     /// On a share, in an order that looks at the files, a part's looks at its images wait for
@@ -7573,9 +7399,7 @@ mod tests {
     #[test]
     fn a_parts_looks_wait_for_the_image_awaited() {
         use std::time::{Duration, Instant};
-        let dir =
-            std::env::temp_dir().join(format!("glimt-test-looks-wait-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let dir = crate::support::test_support::temp_dir();
         std::fs::create_dir_all(dir.join("s")).unwrap();
         image::RgbImage::new(2, 2).save(dir.join("a.png")).unwrap();
         let (mut app, ctx) = app_on(&dir);
@@ -7634,7 +7458,6 @@ mod tests {
         );
         crate::files::file_ops::test_mount(&dir, None);
         awaited.set(Vec::new());
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     /// On a share, in an order that looks at the files, the looks that put the list's rows in
@@ -7647,9 +7470,7 @@ mod tests {
     #[test]
     fn every_look_of_a_walk_waits_for_the_image_awaited() {
         use std::time::{Duration, Instant};
-        let dir =
-            std::env::temp_dir().join(format!("glimt-test-rekey-waits-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let dir = crate::support::test_support::temp_dir();
         std::fs::create_dir_all(dir.join("s")).unwrap();
         image::RgbImage::new(2, 2).save(dir.join("a.png")).unwrap();
         let (mut app, ctx) = app_on(&dir);
@@ -7694,7 +7515,6 @@ mod tests {
         );
         crate::files::file_ops::test_mount(&dir, None);
         awaited.set(Vec::new());
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     /// A rename of the shown image while its decode is on the way asks for it again under its
@@ -7703,10 +7523,7 @@ mod tests {
     /// another file's, and the image stayed blank and the window busy.
     #[test]
     fn a_rename_asks_again_for_a_decode_on_the_way() {
-        let dir =
-            std::env::temp_dir().join(format!("glimt-test-rename-decode-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         image::RgbImage::new(2, 2).save(dir.join("b.png")).unwrap();
         let (mut app, ctx) = app_on(&dir);
         app.config.auto_refresh = false;
@@ -7723,7 +7540,6 @@ mod tests {
         assert!(run_background_until(&mut app, &ctx, |a| !a.working()));
         let loaded = app.list.loaded_images().get(&0).map(|s| s.path.clone());
         assert_eq!(loaded, Some(dir.join("c.png")));
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     /// A rename moves the renamed row to its place in the list's order, by name in Name order
@@ -7735,12 +7551,7 @@ mod tests {
     fn a_rename_keeps_the_rows_in_their_order() {
         use crate::model::listing::Sort;
         for order in [(Sort::Name, true, true), (Sort::ExifOriginal, true, true)] {
-            let dir = std::env::temp_dir().join(format!(
-                "glimt-test-rename-order-{:?}-{}",
-                order.0,
-                std::process::id()
-            ));
-            let _ = std::fs::remove_dir_all(&dir);
+            let dir = crate::support::test_support::temp_dir();
             for name in ["a.png", "b.png", "c.png", "d.png", "m/1.png", "m/2.png"] {
                 std::fs::create_dir_all(dir.join(name).parent().unwrap()).unwrap();
                 image::RgbImage::new(2, 2).save(dir.join(name)).unwrap();
@@ -7776,7 +7587,6 @@ mod tests {
                 names.map(OsString::from),
                 "the folder read after the rename: {order:?}"
             );
-            std::fs::remove_dir_all(&dir).unwrap();
         }
     }
 
@@ -8308,11 +8118,7 @@ mod tests {
     fn play_a_tree_through_events(seed: u64, random: bool, repeat: bool) {
         use crate::ui::actions::Action;
         let case = format!("seed {seed:x}, random {random}, repeat {repeat}");
-        let dir = std::env::temp_dir().join(format!(
-            "glimt-test-order-kept-{seed:x}-{random}-{repeat}-{}",
-            std::process::id()
-        ));
-        let _ = std::fs::remove_dir_all(&dir);
+        let dir = crate::support::test_support::temp_dir();
         let mut subfolders: Vec<String> = (0..4).map(|k| format!("s{k}")).collect();
         for name in ["t0.png", "t1.png", "t2.png", "U.png", "a.png"] {
             std::fs::create_dir_all(&dir).unwrap();
@@ -8342,7 +8148,8 @@ mod tests {
                 file.unwrap().set_modified(when).unwrap();
             }
         }
-        let few: Vec<PathBuf> = (1..=3).map(|k| few_names_tree(seed, k, &case)).collect();
+        let few: Vec<crate::support::test_support::TempDir> =
+            (1..=3).map(|k| few_names_tree(seed, k)).collect();
         let (mut app, ctx) = app_on(&dir);
         app.config.sort = crate::model::listing::Sort::Name;
         app.config.sort_ascending = true;
@@ -9002,14 +8809,11 @@ mod tests {
         }
     }
 
-    /// Makes a tree of its own for the run `case` of `play_a_tree_through_events`, with `k`
-    /// images at its top and two folders below, and returns it. Its images have sizes and dates
-    /// in other orders than their names.
-    fn few_names_tree(seed: u64, k: usize, case: &str) -> PathBuf {
-        let case = case.replace([' ', ','], "");
-        let pid = std::process::id();
-        let dir = std::env::temp_dir().join(format!("glimt-test-few-names-{k}-{case}-{pid}"));
-        let _ = std::fs::remove_dir_all(&dir);
+    /// Makes a tree of its own for a run of `play_a_tree_through_events`, with `k` images at its
+    /// top and two folders below, and returns it. Its images have sizes and dates in other orders
+    /// than their names.
+    fn few_names_tree(seed: u64, k: usize) -> crate::support::test_support::TempDir {
+        let dir = crate::support::test_support::temp_dir();
         let mut x = seed ^ k as u64;
         let mut next = || {
             x = x.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
@@ -9119,11 +8923,7 @@ mod tests {
     fn a_collections_sizes_on_a_share_wait_for_the_images_awaited() {
         use crate::files::file_ops::test_mount;
         use std::time::{Duration, Instant};
-        let dir = std::env::temp_dir().join(format!(
-            "glimt-test-collection-sizes-{}",
-            std::process::id()
-        ));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         image::RgbImage::new(2, 2).save(dir.join("a.png")).unwrap();
         test_mount(&dir, Some("cifs"));
         let awaited = crate::model::listing::ImagesAwaited::default();
@@ -9169,7 +8969,6 @@ mod tests {
         assert!(took < Duration::from_secs(1), "{took:?}");
         awaited.set(Vec::new());
         test_mount(&dir, None);
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     /// The sort keys of a sorted collection on a share are looked at after the images that the
@@ -9183,9 +8982,7 @@ mod tests {
         use crate::support::threads::Took;
         use std::sync::atomic::Ordering;
         use std::time::{Duration, Instant};
-        let dir =
-            std::env::temp_dir().join(format!("glimt-test-collection-keys-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let mut gqv = String::from("#GQview collection\n");
         for k in 0..100 {
             let path = dir.join(format!("{k:03}.png"));
@@ -9219,6 +9016,5 @@ mod tests {
         awaited.set(Vec::new());
         test_mount(&dir, None);
         crate::files::file_io::wait_for_queued_writes();
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

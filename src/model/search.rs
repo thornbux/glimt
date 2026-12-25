@@ -1119,8 +1119,7 @@ mod tests {
     /// selecting adds a hidden one.
     #[test]
     fn a_search_keeps_the_selection_to_its_matches() {
-        let dir = std::env::temp_dir().join(format!("glimt-test-sel-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let (mut app, ctx) = app_on(&dir);
         let names = ["a.jpg", "b.jpg", "beach.jpg", "beach2.jpg"];
         app.list.set_files(names.iter().map(Into::into).collect());
@@ -1163,7 +1162,6 @@ mod tests {
             app.update_search(&ctx);
             assert!(!app.list.selected().contains(&1));
         }
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     /// A query on its way to the one meant finds nothing for a moment: `re:` before `re:IMG`,
@@ -1171,8 +1169,7 @@ mod tests {
     /// comes back once the query shows its files again, so an action after acts on all of them.
     #[test]
     fn a_query_typed_letter_by_letter_keeps_the_selection() {
-        let dir = std::env::temp_dir().join(format!("glimt-test-typed-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let (mut app, ctx) = app_on(&dir);
         let names = ["IMG_1.jpg", "IMG_2.jpg", "other.jpg"];
         app.list.set_files(names.iter().map(Into::into).collect());
@@ -1198,7 +1195,6 @@ mod tests {
         assert!(crate::support::test_support::run_background_until(
             &mut app, &ctx, read
         ));
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     /// A reading of the EXIF index that ends without its answer starts no new reading of the
@@ -1210,9 +1206,7 @@ mod tests {
     fn an_index_reading_that_died_is_not_started_again() {
         use std::collections::HashMap;
         use std::ffi::OsString;
-        let dir =
-            std::env::temp_dir().join(format!("glimt-test-index-gone-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let (mut app, ctx) = app_on(&dir);
         app.list
             .set_files(["a.jpg", "b.jpg"].iter().map(Into::into).collect());
@@ -1234,7 +1228,6 @@ mod tests {
         assert!(crate::support::test_support::run_background_until(
             &mut app, &ctx, read
         ));
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     /// A combined search finds nothing while an `exif:` term in it is not known yet, before the
@@ -1242,8 +1235,7 @@ mod tests {
     /// match, so `-exif:canon` showed every file, the Canon photos too.
     #[test]
     fn a_term_not_known_yet_hides_every_file() {
-        let dir = std::env::temp_dir().join(format!("glimt-test-unknown-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let (mut app, ctx) = app_on(&dir);
         app.list
             .set_files(["a.jpg", "b.jpg"].iter().map(Into::into).collect());
@@ -1270,7 +1262,6 @@ mod tests {
         };
         texts.remove(std::ffi::OsStr::new("b.jpg"));
         assert_eq!(shown(&mut app, "-exif:canon"), Some(Vec::new()));
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     /// A search by marks or stars shows the new matches after a change of them, wherever its
@@ -1280,8 +1271,7 @@ mod tests {
     #[cfg(feature = "marks")]
     #[test]
     fn a_search_by_marks_follows_their_change_wherever_its_term_stands() {
-        let dir = std::env::temp_dir().join(format!("glimt-test-bymarks-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let names = ["sunset1.jpg", "sunset2.jpg", "other.jpg"];
         let paths: Vec<_> = names.iter().map(|n| dir.join(n)).collect();
         use crate::support::test_support::unlisted;
@@ -1308,7 +1298,6 @@ mod tests {
             app.receive_answers(&ctx);
             assert!(!app.list.matches().unwrap().contains(&1) || query == "-mark:1");
         }
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     /// What a search depends on is read from its tree, as `parse` reads it, and never by a
@@ -1518,8 +1507,7 @@ mod tests {
     #[test]
     fn a_file_has_its_exif_day_else_its_modification_day() {
         use super::{Day, day_of};
-        let dir = std::env::temp_dir().join(format!("glimt-test-dayof-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let file = dir.join("a.jpg");
         std::fs::write(&file, b"x").unwrap();
         let when = modified_at(&file, JUNE_15_2024);
@@ -1541,7 +1529,6 @@ mod tests {
         }
         assert_eq!(day_of(&file, None), Some(when));
         assert_eq!(day_of(&dir.join("gone.jpg"), None), None);
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     /// A "date:" term finds the files of its days by their EXIF date, and by their modification
@@ -1550,8 +1537,7 @@ mod tests {
     /// Risk: a file is found by its modification time although its EXIF date is outside.
     #[test]
     fn a_date_term_finds_the_files_of_its_days() {
-        let dir = std::env::temp_dir().join(format!("glimt-test-bydate-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let mut jpeg = vec![0xff, 0xd8, 0xff, 0xe1];
         let exif = crate::support::test_support::exif_with_every_row();
         jpeg.extend(u16::try_from(exif.len() + 2).unwrap().to_be_bytes());
@@ -1603,7 +1589,6 @@ mod tests {
         assert_eq!(shown("date:2020..2024 every"), found(&[0]));
         assert_eq!(shown("date:2024-06-31"), (Some(Vec::new()), true));
         assert_eq!(shown("plain date:junk"), (Some(Vec::new()), true));
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     /// Sets the modification time of `file` to `secs` after 1970, and returns its day in local

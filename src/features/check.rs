@@ -301,8 +301,7 @@ mod tests {
     /// user who trusted the mark could delete good photos.
     #[test]
     fn a_file_that_could_not_be_read_is_not_called_broken() {
-        let dir = std::env::temp_dir().join(format!("glimt-test-unchecked-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         image::RgbImage::new(4, 4)
             .save(dir.join("away.png"))
             .unwrap();
@@ -327,7 +326,6 @@ mod tests {
         assert_eq!(broken, ["text.png"]);
         assert_eq!(app.broken_files.len(), 1);
         assert!(app.broken_files.contains(std::ffi::OsStr::new("text.png")));
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// Select Them selects only the broken files that are still as the check read them. One
@@ -337,9 +335,7 @@ mod tests {
     /// Risk: Select Them picks a good photo that took a broken one's name, ready to be deleted.
     #[test]
     fn select_them_leaves_out_a_file_written_anew_since_the_check() {
-        let name = format!("glimt-test-check-rewritten-{}", std::process::id());
-        let dir = std::env::temp_dir().join(name);
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         for name in ["a.png", "b.png"] {
             std::fs::write(dir.join(name), b"not a picture").unwrap();
         }
@@ -368,7 +364,6 @@ mod tests {
         let a = app.list.files().iter().position(|n| n == "a.png").unwrap();
         assert_eq!(app.list.selected(), &[a].into());
         assert!(!app.broken_files.contains(std::ffi::OsStr::new("b.png")));
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// A check stopped after 300 of 5,000 files says it stopped, not "None broken.", which it

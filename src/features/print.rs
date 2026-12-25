@@ -1443,8 +1443,8 @@ mod tests {
     /// it lacks is left out with the words around it, as in the full screen info.
     #[test]
     fn captions_from_the_template() {
-        let file =
-            std::env::temp_dir().join(format!("glimt-test-caption-{}.png", std::process::id()));
+        let dir = crate::support::test_support::temp_dir();
+        let file = dir.join("file.png");
         image::RgbImage::new(30, 20).save(&file).unwrap();
         let name = file.file_name().unwrap().to_string_lossy().into_owned();
         let text = super::caption(
@@ -1459,7 +1459,6 @@ mod tests {
         // header.
         let turned = super::caption("%dimensions%", &file, 0, 1, Some([20, 30]));
         assert_eq!(turned, "20 × 30");
-        std::fs::remove_file(file).unwrap();
     }
 
     /// Filling its box, a wide image is as high as the box and wider, and cut to it in the PDF.
@@ -1615,8 +1614,7 @@ mod tests {
     /// link points to as it was.
     #[test]
     fn prints_to_a_link_without_following_it() {
-        let dir = std::env::temp_dir().join(format!("glimt-test-print-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let png = dir.join("a.png");
         image::RgbImage::new(4, 4).save(&png).unwrap();
         let (secret, link) = (dir.join("secret"), dir.join("a.pdf"));
@@ -1638,7 +1636,6 @@ mod tests {
         assert_eq!(std::fs::read_to_string(&secret).unwrap(), "keep");
         let pdf = std::fs::symlink_metadata(&link).unwrap();
         assert!(pdf.is_file());
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// Print to File replaces only the file the chooser let it replace. A file put at a name
@@ -1646,9 +1643,7 @@ mod tests {
     /// made, stays as it is.
     #[test]
     fn prints_only_over_the_file_picked() {
-        let dir =
-            std::env::temp_dir().join(format!("glimt-test-print-picked-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let (png, pdf) = (dir.join("a.png"), dir.join("album.pdf"));
         image::RgbImage::new(4, 4).save(&png).unwrap();
         let (mut app, ctx) = crate::support::test_support::app_on(&dir);
@@ -1685,14 +1680,12 @@ mod tests {
             std::fs::read(&pdf).unwrap().starts_with(b"%PDF"),
             "{told:?}"
         );
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// Print to File under an image's name is refused: the image stays as it was.
     #[test]
     fn prints_never_over_an_image() {
-        let dir = std::env::temp_dir().join(format!("glimt-test-print-img-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let jpg = dir.join("a.jpg");
         image::RgbImage::new(4, 4).save(&jpg).unwrap();
         let before = std::fs::read(&jpg).unwrap();
@@ -1709,16 +1702,13 @@ mod tests {
         let told = app.notices.recv_timeout(std::time::Duration::from_secs(5));
         assert!(told.is_ok());
         assert_eq!(std::fs::read(&jpg).unwrap(), before);
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// A PDF file that could not be written is told as a failed write, which keeps a close that
     /// waited for it open. Before, it was a plain notice, and the window closed over it.
     #[test]
     fn a_pdf_not_written_is_a_failed_write() {
-        let dir =
-            std::env::temp_dir().join(format!("glimt-test-print-fails-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let png = dir.join("a.png");
         image::RgbImage::new(4, 4).save(&png).unwrap();
         let (mut app, ctx) = crate::support::test_support::app_on(&dir);
@@ -1734,7 +1724,6 @@ mod tests {
         app.print(&ctx, job, super::PrintTo::File(pdf, None));
         let told = app.notices.recv_timeout(std::time::Duration::from_secs(5));
         assert!(matches!(told, Ok(super::Told::FailedWrite(_))), "{told:?}");
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// A file that breaks a reader gets no caption, and the print goes on. Before, the panic
@@ -1742,10 +1731,8 @@ mod tests {
     /// asked for the captions again at every frame.
     #[test]
     fn a_file_that_breaks_its_caption_gets_none() {
-        let path = std::env::temp_dir().join(format!(
-            "glimt-test-caption-breaks-{}.png",
-            std::process::id()
-        ));
+        let dir = crate::support::test_support::temp_dir();
+        let path = dir.join("path.png");
         let breaking = &crate::support::threads::BREAKING_FILES;
         crate::support::threads::lock_even_if_poisoned(breaking).push(path.clone());
         let caption = super::caption("%name%", &path, 0, 1, None);

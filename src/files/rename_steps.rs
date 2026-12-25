@@ -372,10 +372,7 @@ mod tests {
     #[test]
     fn a_case_only_rename_of_a_name_that_is_not_utf8_is_a_swap() {
         use std::os::unix::ffi::OsStrExt;
-        let dir =
-            std::env::temp_dir().join(format!("glimt-test-latin1-swap-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let name = |bytes: &[u8]| dir.join(std::ffi::OsStr::from_bytes(bytes));
         let (from, to) = (name(b"\xe9IMG.JPG"), name(b"\xe9img.jpg"));
         std::fs::write(&from, "photo").unwrap();
@@ -386,6 +383,5 @@ mod tests {
         share.take_rules_not_reached();
         drop(share);
         assert!(matches!(swap, Ok(true)), "{:?}", swap.map_err(|e| e.text));
-        std::fs::remove_dir_all(dir).unwrap();
     }
 }

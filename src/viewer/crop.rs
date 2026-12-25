@@ -216,8 +216,7 @@ mod tests {
     /// the Enter then belongs to the field.
     #[test]
     fn enter_in_a_text_field_does_not_save_the_crop() {
-        let dir = std::env::temp_dir().join(format!("glimt-test-crop-keys-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let (mut app, ctx) = crate::support::test_support::app_on(&dir);
         let crop = super::Crop {
             path: dir.join("a.png"),
@@ -253,15 +252,13 @@ mod tests {
         // Without the field, Enter takes the crop to save it (here a crop of nothing).
         enter(&mut app, false);
         assert!(!app.viewing.is_cropping());
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// G for the grid in the image area ends a crop, so the Enter that opens an image from the
     /// grid never saves a part chosen before. Crop chosen in the grid opens the image.
     #[test]
     fn the_grid_ends_a_crop() {
-        let dir = std::env::temp_dir().join(format!("glimt-test-crop-grid-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let (mut app, ctx) = crate::support::test_support::app_on(&dir);
         let crop = super::Crop {
             path: dir.join("a.png"),
@@ -275,15 +272,13 @@ mod tests {
         // And Crop chosen in the grid opens the image, where the part is chosen.
         app.start_crop();
         assert!(app.panel.is_area_grid_on() && !app.panel.is_area_grid_shown());
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// Esc (or Q) back to the grid from an image opened from it ends a crop of that image.
     /// Before, the crop stayed behind the grid, and the next Enter there saved the part.
     #[test]
     fn going_back_to_the_grid_ends_a_crop() {
-        let dir = std::env::temp_dir().join(format!("glimt-test-crop-esc-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let (mut app, ctx) = crate::support::test_support::app_on(&dir);
         app.run(&ctx, crate::ui::actions::Action::ImageAreaGrid);
         app.panel.open_from_grid();
@@ -296,15 +291,13 @@ mod tests {
         app.viewing.start_crop(crop);
         app.run(&ctx, crate::ui::actions::Action::LeaveFullScreen);
         assert!(app.panel.is_area_grid_shown() && !app.viewing.is_cropping());
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// A crop is of what is shown only while the image area shows its image. Behind the grid
     /// it is not, however the grid came back, so its part is never saved from there.
     #[test]
     fn a_crop_behind_the_grid_is_not_shown() {
-        let dir = std::env::temp_dir().join(format!("glimt-test-crop-hid-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let (mut app, _ctx) = crate::support::test_support::app_on(&dir);
         app.list.set_files(vec!["a.png".into()]);
         let crop = super::Crop {
@@ -316,7 +309,6 @@ mod tests {
         assert!(app.crop_shown(&crop));
         app.panel.toggle_area_grid();
         assert!(!app.crop_shown(&crop));
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// A part in whole pixels, inside the image and never empty.
@@ -343,9 +335,7 @@ mod tests {
     #[test]
     fn a_crop_gets_the_stars_of_its_image() {
         use crate::support::test_support::{app_on, run_background_until};
-        let dir =
-            std::env::temp_dir().join(format!("glimt-test-crop-stars-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let a = dir.join("a.png");
         image::RgbImage::new(8, 8).save(&a).unwrap();
         let (mut app, ctx) = app_on(&dir);
@@ -373,6 +363,5 @@ mod tests {
             == 4));
         // Copied, not moved: the original keeps its stars.
         assert_eq!(app.marks.get(&a).1, 4);
-        std::fs::remove_dir_all(dir).unwrap();
     }
 }

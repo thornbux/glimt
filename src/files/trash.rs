@@ -1090,11 +1090,7 @@ mod tests {
     /// Risk: a share's cached name makes a file that went to the trash count as one that stayed.
     #[test]
     fn a_trash_that_lost_its_answer_is_told_as_one_that_may_have_gone() {
-        let dir = std::env::temp_dir().join(format!(
-            "glimt-test-trash-answer-lost-{}",
-            std::process::id()
-        ));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let file = dir.join("a.png");
         std::fs::write(&file, "x").unwrap();
         let share = crate::support::test_support::SimulatedShare::over(&dir);
@@ -1110,7 +1106,6 @@ mod tests {
             )])
             .is_empty()
         );
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// A sidecar whose rename out of the trash may have been done, and which is at neither of
@@ -1118,8 +1113,7 @@ mod tests {
     /// name in the trash counted it as out at its own name.
     #[test]
     fn a_sidecar_at_neither_name_is_not_taken_for_one_put_back() {
-        let dir =
-            std::env::temp_dir().join(format!("glimt-test-trash-lost-{}", std::process::id()));
+        let dir = crate::support::test_support::temp_dir();
         let side = super::TrashEntry {
             from: dir.join("a.jpg.xmp"),
             date: String::new(),
@@ -1193,7 +1187,7 @@ mod tests {
     #[test]
     fn trashes_by_hand() {
         use std::os::unix::fs::PermissionsExt;
-        let dir = std::env::temp_dir().join(format!("glimt-test-byhand-{}", std::process::id()));
+        let dir = crate::support::test_support::temp_dir();
         let (pics, trash) = (dir.join("pics"), dir.join("Trash"));
         std::fs::create_dir_all(pics.join("sub")).unwrap();
         let (a, b) = (pics.join("a.png"), pics.join("sub/a.png"));
@@ -1221,14 +1215,13 @@ mod tests {
         let want: [(std::path::PathBuf, std::ffi::OsString); 2] =
             [(a, "a.png".into()), (b, "a.1.png".into())];
         assert_eq!(back, want);
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     /// A move into the trash whose result the disk did not give (EIO after the file was linked
     /// into files/) keeps its .trashinfo, so that the trash lists the file and Undo finds it.
     #[test]
     fn a_move_into_the_trash_that_may_have_been_done_keeps_its_trashinfo() {
-        let dir = std::env::temp_dir().join(format!("glimt-test-lostmove-{}", std::process::id()));
+        let dir = crate::support::test_support::temp_dir();
         let (pics, trash) = (dir.join("pics"), dir.join("Trash"));
         std::fs::create_dir_all(&pics).unwrap();
         let a = pics.join("a.png");
@@ -1243,7 +1236,6 @@ mod tests {
         assert!(a.exists() && trash.join("files/a.png").exists());
         let listed = super::read_trash(&trash, std::path::Path::new("/"));
         assert_eq!(listed.iter().map(|t| &t.from).collect::<Vec<_>>(), [&a]);
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     /// Without gio, a file on another file system than the home trash (a USB stick) goes by
@@ -1310,8 +1302,8 @@ mod tests {
         let real = shm.join(format!("glimt-test-trash-linked-{pid}"));
         let pictures = real.join("pictures");
         std::fs::create_dir_all(&pictures).unwrap();
-        let link = std::env::temp_dir().join(format!("glimt-test-trash-link-{pid}"));
-        let _ = std::fs::remove_file(&link);
+        let dir = crate::support::test_support::temp_dir();
+        let link = dir.join("link");
         std::os::unix::fs::symlink(&pictures, &link).unwrap();
         let name = format!("linked {pid}.png");
         let file = link.join(&name);
@@ -1497,8 +1489,7 @@ mod tests {
     /// with the bytes that a URL may not hold escaped, as the trash spec asks.
     #[test]
     fn names_a_file_in_the_home_trash_by_its_absolute_path() {
-        let dir = std::env::temp_dir().join(format!("glimt-test-home-path-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let file = dir.join("a b%.png");
         std::fs::write(&file, "x").unwrap();
         let home = crate::files::config::host_xdg_dir("XDG_DATA_HOME", ".local/share", "Trash");
@@ -1523,7 +1514,6 @@ mod tests {
         assert!(want.contains("=/") && text.contains(&want), "{text}");
         std::fs::remove_file(&entry.file).unwrap();
         std::fs::remove_file(&entry.info).unwrap();
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     /// When gio fails, each file is judged by its own name, as gio goes on with the others. One
@@ -1533,8 +1523,7 @@ mod tests {
     /// Risk: after gio fails, the files that went lose their Undo.
     #[test]
     fn a_failed_program_leaves_each_file_judged_by_its_own_name() {
-        let dir =
-            std::env::temp_dir().join(format!("glimt-test-gio-failed-{}", std::process::id()));
+        let dir = crate::support::test_support::temp_dir();
         std::fs::create_dir_all(dir.join("share")).unwrap();
         let went = dir.join("went.png");
         let stayed = dir.join("stayed.png");
@@ -1554,7 +1543,6 @@ mod tests {
         assert_eq!(left[0].1.failure().1, StepFailed::SurelyNot);
         assert_eq!(left[1].1.failure().1, StepFailed::MayHaveBeenDone);
         assert_eq!(left[2].1.failure().1, StepFailed::MayHaveBeenDone);
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     /// Files trashed by hand together have their .trashinfo files put on disk with one sync of
@@ -1563,8 +1551,7 @@ mod tests {
     /// take hours. Before 0.84, each .trashinfo was still synced on its own.
     #[test]
     fn syncs_the_trash_once_for_files_trashed_together() {
-        let dir = std::env::temp_dir().join(format!("glimt-test-one-sync-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let files: Vec<_> = (0..3).map(|n| dir.join(format!("{n}.png"))).collect();
         for f in &files {
             std::fs::write(f, "x").unwrap();
@@ -1602,7 +1589,6 @@ mod tests {
             std::fs::remove_file(&t.file).unwrap();
             std::fs::remove_file(&t.info).unwrap();
         }
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     /// Files trashed by hand into a trash on FUSE or a share have each .trashinfo synced on its
@@ -1611,7 +1597,7 @@ mod tests {
     /// lists. In 0.84 before this, they were left to that sync alone.
     #[test]
     fn syncs_each_trashinfo_where_a_file_system_sync_does_not_reach_the_disk() {
-        let dir = std::env::temp_dir().join(format!("glimt-test-fuse-sync-{}", std::process::id()));
+        let dir = crate::support::test_support::temp_dir();
         let (pics, trash) = (dir.join("pics"), dir.join("Trash"));
         std::fs::create_dir_all(&pics).unwrap();
         let files: Vec<_> = (0..3).map(|n| pics.join(format!("{n}.png"))).collect();
@@ -1633,14 +1619,13 @@ mod tests {
             [trash.join("info")]
         );
         assert!(files.iter().all(|f| !f.exists()));
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     /// A file whose name leaves no room for ".trashinfo" goes into the trash by hand under a
     /// shorter name, a second of the same name beside it, and Undo finds both where they were.
     #[test]
     fn trashes_a_long_name_by_hand() {
-        let dir = std::env::temp_dir().join(format!("glimt-test-longhand-{}", std::process::id()));
+        let dir = crate::support::test_support::temp_dir();
         let (pics, trash) = (dir.join("pics"), dir.join("Trash"));
         std::fs::create_dir_all(pics.join("sub")).unwrap();
         let long = format!("{}.jpg", "ø".repeat(124));
@@ -1667,14 +1652,13 @@ mod tests {
         assert_eq!(super::name_in_trash("a.png".as_ref(), 0), "a.png");
         let ext = format!("a.{}", "e".repeat(250));
         assert_eq!(super::name_in_trash(ext.as_ref(), 1), "a.1");
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     /// A moved file, a file in a moved folder, and one not moved; no trailing slash. A
     /// .trashinfo larger than `MAX_TRASHINFO_BYTES` is passed over.
     #[test]
     fn reads_the_trash() {
-        let dir = std::env::temp_dir().join(format!("glimt-test-trash-{}", std::process::id()));
+        let dir = crate::support::test_support::temp_dir();
         std::fs::create_dir_all(dir.join("info")).unwrap();
         let info = |name: &str, path: &str, date: &str| {
             let text = format!("[Trash Info]\nPath={path}\nDeletionDate={date}\n");
@@ -1709,7 +1693,6 @@ mod tests {
                 ("/mnt/p/a.jpg".into(), file("a.jpg")),
             ]
         );
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// A trash folder at the top of a file system is read only when it is the user's own folder
@@ -1717,7 +1700,7 @@ mod tests {
     #[test]
     fn reads_only_the_users_own_trash_folders() {
         use std::os::unix::fs::{MetadataExt, PermissionsExt};
-        let dir = std::env::temp_dir().join(format!("glimt-test-own-trash-{}", std::process::id()));
+        let dir = crate::support::test_support::temp_dir();
         let (mine, shared) = (dir.join(".Trash-1000"), dir.join(".Trash"));
         std::fs::create_dir_all(&mine).unwrap();
         std::fs::create_dir_all(&shared).unwrap();
@@ -1735,7 +1718,6 @@ mod tests {
         assert!(super::open_top_trash(&shared, None, true).is_none());
         std::fs::set_permissions(&shared, mode(0o1777)).unwrap();
         assert!(super::open_top_trash(&shared, None, true).is_some());
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// At a disk's top, the user's trash is `.Trash/UID` when the administrator's `.Trash` has
@@ -1743,7 +1725,7 @@ mod tests {
     #[test]
     fn chooses_the_top_trash_as_the_spec_says() {
         use std::os::unix::fs::{MetadataExt, PermissionsExt};
-        let top = std::env::temp_dir().join(format!("glimt-test-top-trash-{}", std::process::id()));
+        let top = crate::support::test_support::temp_dir();
         std::fs::create_dir_all(top.join(".Trash")).unwrap();
         let uid = super::own_uid().unwrap();
         let mode = |m| std::fs::Permissions::from_mode(m);
@@ -1756,7 +1738,6 @@ mod tests {
         let shared = top.join(".Trash").join(uid.to_string());
         assert_eq!(opened(&top).ino(), inode(&shared));
         assert!(super::open_top_trash(&shared, Some(uid), false).is_some());
-        std::fs::remove_dir_all(top).unwrap();
     }
 
     /// A trash entry whose name is not UTF-8, as gio makes for such a file, is read with the
@@ -1764,7 +1745,7 @@ mod tests {
     #[test]
     fn reads_a_name_that_is_not_utf8() {
         use std::os::unix::ffi::OsStrExt;
-        let dir = std::env::temp_dir().join(format!("glimt-test-latin1-{}", std::process::id()));
+        let dir = crate::support::test_support::temp_dir();
         std::fs::create_dir_all(dir.join("info")).unwrap();
         let name = std::ffi::OsStr::from_bytes(b"caf\xe9.jpg");
         let mut info = name.to_owned();
@@ -1775,7 +1756,6 @@ mod tests {
         assert_eq!(read.len(), 1);
         assert_eq!(read[0].file, dir.join("files").join(name));
         assert_eq!(read[0].from, std::path::Path::new("/photos").join(name));
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// Undo of a move to the trash puts back what that move put there and nothing else: not an
@@ -1784,7 +1764,7 @@ mod tests {
     #[test]
     fn restores_only_what_the_move_trashed() {
         use std::time::{Duration, SystemTime};
-        let dir = std::env::temp_dir().join(format!("glimt-test-restore-{}", std::process::id()));
+        let dir = crate::support::test_support::temp_dir();
         let (trash, photos) = (dir.join("trash"), dir.join("photos"));
         for d in [trash.join("files"), trash.join("info"), photos.clone()] {
             std::fs::create_dir_all(d).unwrap();
@@ -1939,14 +1919,13 @@ mod tests {
         };
         let super::Restored { back, error, .. } = super::restore(&own, dirs);
         assert_eq!((back, error), (vec![photos.join("IMG_0008.jpg")], None));
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// Undo from the trash puts each file back with its sidecar, so a file that cannot come back
     /// never leaves a restored file's sidecar in the trash.
     #[test]
     fn a_failed_restore_never_splits_a_file_from_its_sidecar() {
-        let dir = std::env::temp_dir().join(format!("glimt-test-pairs-{}", std::process::id()));
+        let dir = crate::support::test_support::temp_dir();
         let (trash, x, y) = (dir.join("trash"), dir.join("x"), dir.join("y"));
         for d in [trash.join("files"), trash.join("info"), x.clone()] {
             std::fs::create_dir_all(d).unwrap();
@@ -1982,16 +1961,13 @@ mod tests {
         assert_eq!(back, [x.join("a.jpg")]);
         assert!(error.is_some());
         assert!(x.join("a.jpg.xmp").exists());
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// Risk: a Move to Trash's take-back, or a start's, leaves a photo in the trash, apart from
     /// the sidecar the trash refused, when the look at it there fails, though its own log knows it.
     #[test]
     fn a_take_back_puts_back_a_file_whose_look_in_the_trash_fails() {
-        let pid = std::process::id();
-        let dir = std::env::temp_dir().join(format!("glimt-test-take-back-unread-{pid}"));
-        let _ = std::fs::remove_dir_all(&dir);
+        let dir = crate::support::test_support::temp_dir();
         let (trash, x) = (dir.join("trash"), dir.join("x"));
         for d in [trash.join("files"), trash.join("info"), x.clone()] {
             std::fs::create_dir_all(d).unwrap();
@@ -2021,7 +1997,6 @@ mod tests {
         drop(share);
         assert_eq!(restored.back, std::slice::from_ref(&a), "{restored:?}");
         assert_eq!(std::fs::read_to_string(&a).unwrap(), "a");
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// Undo of a move to the trash looks up the trash folders once for each folder of the files,
@@ -2029,8 +2004,7 @@ mod tests {
     /// delete of 500,000 files took millions of them to undo.
     #[test]
     fn undo_looks_up_the_trash_folders_once_for_each_folder() {
-        let dir = std::env::temp_dir().join(format!("glimt-test-back-once-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let dir = crate::support::test_support::temp_dir();
         let (trash, x) = (dir.join("trash"), dir.join("x"));
         for d in [trash.join("files"), trash.join("info"), x.clone()] {
             std::fs::create_dir_all(d).unwrap();
@@ -2079,15 +2053,13 @@ mod tests {
         // Once for the folder as named, and once for its real path when that is another.
         let spellings = 1 + usize::from(crate::model::listing::real_dir(&x) != x);
         assert_eq!(looked_up.get(), spellings);
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// Undo from the trash leaves a file in the trash when its sidecar cannot come back, and says
     /// so. Before, the file came back without its sidecar, which waited in the trash.
     #[test]
     fn a_file_comes_back_from_the_trash_only_with_its_sidecar() {
-        let dir = std::env::temp_dir().join(format!("glimt-test-back-pair-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let dir = crate::support::test_support::temp_dir();
         let (trash, x) = (dir.join("trash"), dir.join("x"));
         for d in [trash.join("files"), trash.join("info"), x.clone()] {
             std::fs::create_dir_all(d).unwrap();
@@ -2124,7 +2096,6 @@ mod tests {
         assert!(error.unwrap().contains("stays in the trash"));
         assert_eq!(std::fs::read_dir(&x).unwrap().count(), 0);
         assert!(trash.join("files/a.jpg").exists() && trash.join("info/a.jpg.trashinfo").exists());
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// Undo from the trash whose file goes back into the trash, as its sidecar cannot come out,
@@ -2133,9 +2104,7 @@ mod tests {
     /// the trash was listed by no trash view.
     #[test]
     fn a_way_back_into_the_trash_that_may_have_been_done_keeps_the_trashinfo() {
-        let dir =
-            std::env::temp_dir().join(format!("glimt-test-back-in-maybe-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let dir = crate::support::test_support::temp_dir();
         let (trash, x) = (dir.join("trash"), dir.join("x"));
         for d in [trash.join("files"), trash.join("info"), x.clone()] {
             std::fs::create_dir_all(d).unwrap();
@@ -2189,7 +2158,6 @@ mod tests {
         };
         let super::Restored { back, error, .. } = super::restore(&again, dirs);
         assert_eq!(back, [x.join("a.jpg")], "{error:?}");
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// A sidecar whose way back from the trash failed with an error that may hide a rename done
@@ -2199,9 +2167,7 @@ mod tests {
     /// .trashinfo that the next file of its name would take back.
     #[test]
     fn a_file_stays_out_of_the_trash_when_its_sidecar_may_be_back() {
-        let dir =
-            std::env::temp_dir().join(format!("glimt-test-back-maybe-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let dir = crate::support::test_support::temp_dir();
         let (trash, x) = (dir.join("trash"), dir.join("x"));
         for d in [trash.join("files"), trash.join("info"), x.clone()] {
             std::fs::create_dir_all(d).unwrap();
@@ -2244,14 +2210,13 @@ mod tests {
         );
         assert!(!trash.join("files/a.jpg.xmp").exists());
         assert!(!trash.join("info/a.jpg.xmp.trashinfo").exists());
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// A file that cannot come back from the trash stays there with its sidecar, and the files
     /// after it still come back. Undo stopped at the first one.
     #[test]
     fn a_file_that_cannot_come_back_holds_none_back() {
-        let dir = std::env::temp_dir().join(format!("glimt-test-holds-{}", std::process::id()));
+        let dir = crate::support::test_support::temp_dir();
         let (trash, x) = (dir.join("trash"), dir.join("x"));
         for d in [trash.join("files"), trash.join("info"), x.clone()] {
             std::fs::create_dir_all(d).unwrap();
@@ -2286,14 +2251,13 @@ mod tests {
         assert!(error.is_some());
         assert!(x.join("a.jpg.xmp").exists() && !x.join("b.jpg.xmp").exists());
         assert!(trash.join("files/b.jpg.xmp").exists());
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// Undo from the trash leaves a file in the trash when a sidecar of its name has appeared
     /// since, so the photo neither gets that sidecar's keywords nor loses its own.
     #[test]
     fn a_restore_is_refused_by_a_sidecar_that_took_the_name() {
-        let dir = std::env::temp_dir().join(format!("glimt-test-stray-{}", std::process::id()));
+        let dir = crate::support::test_support::temp_dir();
         let (trash, x) = (dir.join("trash"), dir.join("x"));
         for d in [trash.join("files"), trash.join("info"), x.clone()] {
             std::fs::create_dir_all(d).unwrap();
@@ -2327,7 +2291,6 @@ mod tests {
         assert!(trash.join("files/a.jpg").exists() && trash.join("files/a.jpg.xmp").exists());
         let stranger = std::fs::read_to_string(x.join("a.jpg.xmp")).unwrap();
         assert_eq!(stranger, "stranger");
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// A file named through a link to another disk (a collection's entry `~/link/a.jpg` with
@@ -2336,8 +2299,7 @@ mod tests {
     /// under the name the list gave it.
     #[test]
     fn restores_a_file_named_through_a_link_to_another_disk() {
-        let dir =
-            std::env::temp_dir().join(format!("glimt-test-restore-link-{}", std::process::id()));
+        let dir = crate::support::test_support::temp_dir();
         std::fs::create_dir_all(dir.join("disk/photos")).unwrap();
         let disk = dir.join("disk").canonicalize().unwrap();
         let trash = disk.join(".Trash-1000");
@@ -2373,6 +2335,5 @@ mod tests {
         let super::Restored { back, error, .. } = super::restore(&trash_move, dirs);
         assert_eq!((back, error), (vec![file], None));
         assert!(disk.join("photos/a.jpg").exists() && disk.join("photos/a.jpg.xmp").exists());
-        std::fs::remove_dir_all(dir).unwrap();
     }
 }

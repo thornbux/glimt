@@ -680,8 +680,7 @@ mod tests {
     /// is still drawn.
     #[test]
     fn refuses_an_svg_that_takes_too_much_memory_or_time() {
-        let dir = std::env::temp_dir().join(format!("glimt-test-svg-cost-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let svg = |body: &str| {
             format!(
                 "<svg xmlns=\"http://www.w3.org/2000/svg\" \
@@ -752,7 +751,6 @@ mod tests {
         let [r, g, b, a] = img.to_rgba8().get_pixel(25, 25).0;
         assert_eq!([r, g, b], [255, 0, 0]);
         assert!((60..=68).contains(&a), "{a}");
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// An SVG whose references loop is drawn at once, without the part that loops. With resvg
@@ -761,8 +759,7 @@ mod tests {
     /// with a stack overflow (resvg #1194). A downloaded SVG could do either.
     #[test]
     fn draws_an_svg_whose_references_loop() {
-        let dir = std::env::temp_dir().join(format!("glimt-test-svg-loop-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let svg = |body: &str| {
             format!(
                 "<svg xmlns=\"http://www.w3.org/2000/svg\" \
@@ -797,7 +794,6 @@ mod tests {
                 panic!("{name}: {why}");
             }
         }
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// An SVG with a clip group and an opacity group over the whole of it is drawn at the
@@ -805,8 +801,7 @@ mod tests {
     /// whatever the size, and a clip group at 8192 pixels needs some 830 MB.
     #[test]
     fn draws_a_clipped_svg_at_the_largest_size() {
-        let dir = std::env::temp_dir().join(format!("glimt-test-svg-clip-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let svg = |w: u32, h: u32| {
             format!(
                 "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{w}\" height=\"{h}\">\
@@ -829,7 +824,6 @@ mod tests {
         std::fs::write(&file, svg(8000, 6000)).unwrap();
         let (img, _) = super::draw_in_child_outside_budget(&file, None, limit, &[]).unwrap();
         assert_eq!((img.width(), img.height()), (8000, 6000));
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// An SVG that links a photo of 6000×4000 is drawn with the photo, for a thumbnail and for
@@ -837,8 +831,7 @@ mod tests {
     /// while it is decoded, and the SVG was not shown.
     #[test]
     fn draws_an_svg_that_links_a_photo() {
-        let dir = std::env::temp_dir().join(format!("glimt-test-svg-photo-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         // Noise in the lower four bits, so the PNG is some 40 MB, under the 64 MB a linked
         // file may have, as a photo's is.
         let noise: Vec<u8> = (0..6000 * 4000 * 3u32)
@@ -859,7 +852,6 @@ mod tests {
             let [r, _, _, a] = img.to_rgba8().get_pixel(100, 100).0;
             assert!(a == 255 && r >= 128, "{max:?}: {r} {a}");
         }
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// A drawing child draws text with the fonts of the list its parent gives it, and reads no
@@ -867,8 +859,7 @@ mod tests {
     /// on the list it draws in Inter. Before, each child read the system's fonts again.
     #[test]
     fn a_drawing_child_takes_its_fonts_from_the_parent() {
-        let dir = std::env::temp_dir().join(format!("glimt-test-svg-fonts-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let file = dir.join("text.svg");
         let svg = "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"200\" height=\"100\">\
                    <text x=\"0\" y=\"90\" font-family=\"Inter\" font-size=\"90\">WW</text></svg>";
@@ -889,7 +880,6 @@ mod tests {
         let list = super::font_list(&inter);
         assert_eq!(super::fonts_from_list(&list).faces().count(), 1);
         assert!(inked(Vec::leak(list)) > 1000);
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// A list of fonts broken in thousands of ways is read without a panic.
@@ -954,21 +944,20 @@ mod tests {
         // A file gzipped twice is refused, not handed to usvg's own unpacking.
         let mut twice = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::best());
         twice.write_all(&packed).unwrap();
-        let file = std::env::temp_dir().join(format!("glimt-twice-{}.svgz", std::process::id()));
+        let dir = crate::support::test_support::temp_dir();
+        let file = dir.join("file.svgz");
         std::fs::write(&file, twice.finish().unwrap()).unwrap();
         assert_eq!(
             super::load(&file, None).err().map(|e| e.cause).as_deref(),
             Some("SVG gzipped twice")
         );
-        std::fs::remove_file(file).unwrap();
     }
 
     /// An SVG that points at /dev/zero, or at a picture claiming 100,000×100,000 pixels, is
     /// drawn without them, at once.
     #[test]
     fn svg_pictures_have_limits() {
-        let dir = std::env::temp_dir().join(format!("glimt-test-svg-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         // A PNG header claims 100,000 × 100,000. Its CRC is right, so readers believe it.
         let mut ihdr = b"IHDR".to_vec();
         ihdr.extend(100_000u32.to_be_bytes());
@@ -1059,15 +1048,13 @@ mod tests {
         assert!(!from_inner("out/p.jpg") && !from_inner("p.jpg"));
         assert!(!from_inner("r.jpg") && !from_inner("linked/s.jpg"));
         assert!(from_inner("real/s.jpg") && from_inner("./real/./s.jpg"));
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// An SVG whose entities would grow to gigabytes is refused before usvg expands them. One
     /// with a few short entities, as Illustrator writes, is drawn.
     #[test]
     fn refuses_an_svg_of_growing_entities() {
-        let dir = std::env::temp_dir().join(format!("glimt-test-svg-bomb-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let bomb = svg_bomb();
         let file = dir.join("bomb.svg");
         std::fs::write(&file, &bomb).unwrap();
@@ -1108,7 +1095,6 @@ mod tests {
             let led = bomb.replacen(at, put, 1);
             assert!(super::entities_too_large(led.as_bytes()), "{put}");
         }
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// The start of an SVG of growing entities, broken in thousands of ways, is measured
@@ -1151,8 +1137,7 @@ mod tests {
     /// shrunk, and its own size is still told. Its alpha is straight, so red stays red.
     #[test]
     fn draws_a_huge_svg_at_the_size_shown() {
-        let dir = std::env::temp_dir().join(format!("glimt-test-svg-huge-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let file = dir.join("huge.svg");
         let svg = "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"100000\" height=\"50000\">\
                    <rect width=\"100000\" height=\"50000\" fill=\"red\"/></svg>";
@@ -1163,6 +1148,5 @@ mod tests {
         assert!(orig[0] >= 8192 && orig[1] >= 4096, "{orig:?}");
         let (img, _) = super::load(&file, Some([8, 8])).unwrap();
         assert_eq!(img.to_rgba8().get_pixel(2, 2).0, [255, 0, 0, 255]);
-        std::fs::remove_dir_all(dir).unwrap();
     }
 }

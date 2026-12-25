@@ -1729,7 +1729,7 @@ mod tests {
     fn save_list_as_saves_the_rows_shown_in_their_order() {
         use super::Pick;
         use crate::support::test_support::run_background_until;
-        let dir = std::env::temp_dir().join(format!("glimt-test-save-list-{}", std::process::id()));
+        let dir = crate::support::test_support::temp_dir();
         std::fs::create_dir_all(dir.join("lists")).unwrap();
         for name in ["a.png", "b.png", "c.png"] {
             image::RgbImage::new(2, 2).save(dir.join(name)).unwrap();
@@ -1755,7 +1755,6 @@ mod tests {
         // Outside the list's folder, so written absolute.
         let (c, a) = (paths[0].to_str().unwrap(), paths[1].to_str().unwrap());
         assert!(text.ends_with(&format!("\n{c}\n{a}\n")), "{text}");
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// A list is written only at a name that opens as a plain list, by Save List As and by the
@@ -1767,8 +1766,7 @@ mod tests {
     fn a_list_is_saved_only_at_a_name_that_is_a_list() {
         use super::Pick;
         use crate::support::test_support::run_background_until;
-        let dir = std::env::temp_dir().join(format!("glimt-test-list-name-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         image::RgbImage::new(2, 2).save(dir.join("a.png")).unwrap();
         std::fs::write(dir.join("c.gqv"), "#GQview collection\n").unwrap();
         let (mut app, ctx) = app_on(&dir);
@@ -1793,7 +1791,6 @@ mod tests {
                 assert_eq!(app.notice.text(), Some(refused.as_str()), "{name}");
             }
         }
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// Save List As is refused, and says why, while the folder is read: a list saved then held
@@ -1803,8 +1800,7 @@ mod tests {
     fn save_list_as_waits_until_the_folder_is_read() {
         use super::Pick;
         use crate::support::test_support::{app_on, run_background_until};
-        let dir = std::env::temp_dir().join(format!("glimt-test-list-wait-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         image::RgbImage::new(2, 2).save(dir.join("a.png")).unwrap();
         let (mut app, ctx) = app_on(&dir);
         app.visit(&ctx, dir.clone());
@@ -1823,7 +1819,6 @@ mod tests {
             app.dialogs.file_dialog.take(),
             Some(Pick::SaveList(_))
         ));
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// The folders picked in Open Several Folders are split only where zenity put them apart,
@@ -1869,11 +1864,7 @@ mod tests {
     fn a_refused_repair_is_asked_about_again_with_a_way_out() {
         use crate::files::journal;
         use crate::support::test_support::run_background_until;
-        let dir = std::env::temp_dir().join(format!(
-            "glimt-test-cut-short-way-out-{}",
-            std::process::id()
-        ));
-        let _ = std::fs::remove_dir_all(&dir);
+        let dir = crate::support::test_support::temp_dir();
         let (plans, p) = (dir.join("plans"), |n: &str| dir.join(n));
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(p("a.txt"), "a").unwrap();
@@ -1917,7 +1908,6 @@ mod tests {
         assert!(journal::cut_short_plans(&plans).is_empty());
         assert_eq!(std::fs::read_to_string(p("b.txt")).unwrap(), "a, edited");
         assert!(!p("a.txt").exists());
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// The start's repair of a Rename Many cut short gives the photo the mark that another
@@ -1941,9 +1931,7 @@ mod tests {
             (false, Some((0, 4)), 4, 0, 2),
             (true, None, 5, 2, 5),
         ] {
-            let dir =
-                std::env::temp_dir().join(format!("glimt-test-start-marks-{}", std::process::id()));
-            let _ = std::fs::remove_dir_all(&dir);
+            let dir = crate::support::test_support::temp_dir();
             let (plans, p) = (dir.join("plans"), |n: &str| dir.join(n));
             std::fs::create_dir_all(&dir).unwrap();
             std::fs::write(p("a.png"), "a").unwrap();
@@ -1982,7 +1970,6 @@ mod tests {
                 (stars_a, stars_c),
                 "{case:?}"
             );
-            std::fs::remove_dir_all(dir).unwrap();
         }
     }
 
@@ -1998,9 +1985,7 @@ mod tests {
         use crate::files::file_io::write_later_in_user_folders;
         use crate::files::journal;
         use crate::support::test_support::run_background_until;
-        let dir =
-            std::env::temp_dir().join(format!("glimt-test-swap-of-0-114-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let dir = crate::support::test_support::temp_dir();
         let (plans, p) = (dir.join("plans"), |n: &str| dir.join(n));
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(p("a.png"), "a").unwrap();
@@ -2063,7 +2048,6 @@ mod tests {
         let _ = app.file_operations.report_sender().send(report);
         assert!(run_background_until(&mut app, &ctx, is_followed));
         assert_eq!((stars(&app, "a.png"), stars(&app, "b.png")), (2, 1));
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// Move To opens the folder chooser before the files picked are looked at, so that a file
@@ -2077,9 +2061,7 @@ mod tests {
         use crate::files::file_io::PickedFiles;
         use crate::support::test_support::run_background_until;
         use crate::support::threads::lock_even_if_poisoned;
-        let dir =
-            std::env::temp_dir().join(format!("glimt-test-pick-stall-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let dir = crate::support::test_support::temp_dir();
         std::fs::create_dir_all(dir.join("sub")).unwrap();
         let (a, b) = (dir.join("a.png"), dir.join("b.png"));
         for path in [&a, &b] {
@@ -2107,22 +2089,19 @@ mod tests {
         }));
         *lock_even_if_poisoned(&CHOOSER_PICKS) = None;
         assert!(dir.join("sub/b.png").exists());
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// A name that a window cannot take is told in a text of its own, which is translated,
     /// and not with the English reason that `--remote name` prints. The name is kept as it was.
     #[test]
     fn a_window_name_refused_is_told_in_the_users_language() {
-        let dir = std::env::temp_dir().join(format!("glimt-test-name-told-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let (mut app, ctx) = app_on(&dir);
         app.name_window(&ctx, "4242");
         let told = "Could not name this window: a name holds letters, digits, - and _, \
                     not only digits, and at most 64 bytes";
         assert_eq!(app.notice.text(), Some(told));
         assert!(include_str!("../../po/no_nb.po").contains(told));
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// Open With Default App asks before it opens more than five files, each in a program of
@@ -2131,8 +2110,7 @@ mod tests {
     #[test]
     fn opening_many_files_in_their_default_applications_asks_first() {
         use crate::ui::actions::Action;
-        let dir = std::env::temp_dir().join(format!("glimt-test-open-many-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         for i in 0..6 {
             image::RgbImage::new(2, 2)
                 .save(dir.join(format!("{i}.png")))
@@ -2160,7 +2138,6 @@ mod tests {
         };
         let _ = ctx.run_ui(input, |ui| app.confirm_open_dialog(ui.ctx()));
         assert!(app.dialogs.files_to_open.is_empty());
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// Rename and Rename Many refuse a new name that starts with a dot, which the list hides,
@@ -2170,8 +2147,7 @@ mod tests {
     fn a_new_name_that_would_be_hidden_is_refused() {
         use super::Prompt;
         use crate::ui::actions::Action;
-        let dir = std::env::temp_dir().join(format!("glimt-test-dot-name-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         for name in ["a.png", "b.png"] {
             image::RgbImage::new(2, 2).save(dir.join(name)).unwrap();
         }
@@ -2190,7 +2166,6 @@ mod tests {
         assert!(dir.join("a.png").exists() && dir.join("b.png").exists());
         assert!(include_str!("../../po/no_nb.po").contains(&told("{text}")));
         assert!(crate::model::listing::refused_name(".a.png", true).is_none());
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// Rename Many's preview warns when the first new name has a character that the camera card
@@ -2200,8 +2175,7 @@ mod tests {
     fn rename_many_warns_of_what_fat_refuses() {
         use crate::files::file_ops::test_mount;
         use std::ffi::OsStr;
-        let d = std::env::temp_dir().join(format!("glimt-test-fat-many-{}", std::process::id()));
-        std::fs::create_dir_all(&d).unwrap();
+        let d = crate::support::test_support::temp_dir();
         image::RgbImage::new(2, 2).save(d.join("a.png")).unwrap();
         let (mut app, ctx) = app_on(&d);
         let listed = |a: &crate::App| !a.list.files().is_empty();
@@ -2235,7 +2209,6 @@ mod tests {
         assert!(told.contains("vfat"), "{told}");
         assert_eq!(super::fat_warning(OsStr::new("a_001.png"), fat), None);
         assert_eq!(super::fat_warning(OsStr::new("12:30_001.png"), None), None);
-        std::fs::remove_dir_all(d).unwrap();
     }
 
     /// The question to delete for good what the trash refused opens by itself, so an Enter in
@@ -2244,9 +2217,7 @@ mod tests {
     /// screen for a moment.
     #[test]
     fn an_enter_as_the_trash_refused_question_opens_does_not_delete() {
-        let dir =
-            std::env::temp_dir().join(format!("glimt-test-enter-after-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let (mut app, ctx) = app_on(&dir);
         // Only whether the dialog answers is tested here: what it then deletes is
         // file_ops.rs's `asks_to_delete_for_good_what_the_trash_refused_on_a_network_mount`.
@@ -2291,7 +2262,6 @@ mod tests {
             app.dialogs.confirm_delete.is_none(),
             "a later Enter did not answer"
         );
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// Enter on the button with the keyboard focus answers with that button. With Tab moved to
@@ -2299,8 +2269,7 @@ mod tests {
     /// the whole input and deleted the file for good. Enter with no focus still deletes.
     #[test]
     fn enter_on_a_focused_cancel_deletes_nothing() {
-        let dir = std::env::temp_dir().join(format!("glimt-test-focus-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         image::RgbImage::new(2, 2).save(dir.join("a.png")).unwrap();
         let (mut app, ctx) = app_on(&dir);
         let listed = |a: &crate::App| !a.list.files().is_empty();
@@ -2359,7 +2328,6 @@ mod tests {
             !dir.join("a.png").exists(),
             "Enter with no focus did not delete"
         );
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// Esc in a text field only leaves the field. egui takes the field's focus away before the
@@ -2367,8 +2335,7 @@ mod tests {
     /// The next Esc, with nothing focused, answers.
     #[test]
     fn esc_in_a_text_field_only_leaves_it() {
-        let dir = std::env::temp_dir().join(format!("glimt-test-esc-field-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let (app, ctx) = app_on(&dir);
         let field = egui::Id::unique("a text field");
         let esc = |focus: bool| {
@@ -2396,16 +2363,13 @@ mod tests {
         esc(true);
         assert!(!esc(false), "Esc that left a text field answered");
         assert!(esc(false), "Esc with nothing focused did not answer");
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// Enter with Ctrl or Alt is no answer, and stays for the user's own shortcut on it. The
     /// crop and the grid's Enter read only a key without them before.
     #[test]
     fn enter_with_ctrl_or_alt_is_no_answer() {
-        let dir =
-            std::env::temp_dir().join(format!("glimt-test-ctrl-enter-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let (app, ctx) = app_on(&dir);
         let enter = |modifiers: egui::Modifiers| {
             let event = |pressed| egui::Event::Key {
@@ -2430,7 +2394,6 @@ mod tests {
         assert!(!enter(egui::Modifiers::ALT), "Alt+Enter answered");
         assert!(enter(egui::Modifiers::SHIFT), "Shift+Enter did not answer");
         assert!(enter(egui::Modifiers::NONE), "Enter did not answer");
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// Rename, and Rename Folder, answered with the name they opened with rename nothing. The
@@ -2439,7 +2402,7 @@ mod tests {
     #[test]
     fn an_unchanged_name_renames_nothing() {
         use std::os::unix::ffi::OsStrExt;
-        let dir = std::env::temp_dir().join(format!("glimt-test-same-{}", std::process::id()));
+        let dir = crate::support::test_support::temp_dir();
         let latin1 = std::ffi::OsStr::from_bytes(b"caf\xe9.png");
         for name in [latin1, " holiday.png".as_ref()] {
             let _ = std::fs::remove_dir_all(&dir);
@@ -2468,15 +2431,13 @@ mod tests {
             ));
             assert!(dir.join(name).is_file(), "{name:?} was renamed");
         }
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     /// New Collection selects the files it asked about through set_selection, so what follows
     /// a selection (a Shift range's end ends) happens too, not the selection alone.
     #[test]
     fn new_collection_selects_what_it_asked_about() {
-        let dir = std::env::temp_dir().join(format!("glimt-test-new-col-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let (mut app, ctx) = app_on(&dir);
         app.list
             .set_files(["a.png", "b.png", "c.png"].map(Into::into).to_vec());
@@ -2526,15 +2487,13 @@ mod tests {
         );
         assert_eq!(app.notice.text(), Some(taken.as_str()));
         std::fs::remove_file(&file).unwrap();
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     /// The delete dialog names the files it asked about, also after the selection changed
     /// while it was open, and its answer acts on those files.
     #[test]
     fn the_delete_dialog_names_the_files_it_asked_about() {
-        let dir = std::env::temp_dir().join(format!("glimt-test-asked-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let (mut app, ctx) = app_on(&dir);
         app.list
             .set_files(["a.png", "b.png", "c.png"].map(Into::into).to_vec());
@@ -2547,14 +2506,13 @@ mod tests {
             app.asked_targets().map(|(found, _)| found.to_vec()),
             Some(vec![0])
         );
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     /// A frame and a PDF are saved beside their image, also in a collection, whose folder is
     /// not the image's.
     #[test]
     fn a_frame_is_saved_beside_its_image() {
-        let d = std::env::temp_dir().join(format!("glimt-test-frame-start-{}", std::process::id()));
+        let d = crate::support::test_support::temp_dir();
         let images = d.join("images");
         std::fs::create_dir_all(&images).unwrap();
         let image = images.join("a.png");
@@ -2567,7 +2525,6 @@ mod tests {
         let how = app.shown_copy();
         let start = app.dialog_start(&super::Pick::SaveFrame(image.clone(), 2, how));
         assert_eq!(start, images.join("a-frame-3.png"));
-        std::fs::remove_dir_all(d).unwrap();
     }
 
     /// Draws one frame as the window does, with `key` pressed and let go in it, and `draw` for
@@ -2604,9 +2561,7 @@ mod tests {
     #[test]
     fn a_key_after_the_focused_widget_is_gone_runs() {
         use crate::ui::actions::Action;
-        let dir =
-            std::env::temp_dir().join(format!("glimt-test-focus-gone-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let (mut app, ctx) = app_on(&dir);
         let field = egui::Id::unique("a field that is drawn once");
         frame(&mut app, &ctx, None, |_, ctx| {
@@ -2619,7 +2574,6 @@ mod tests {
             Some(Action::Next),
             "the key after the focused widget was gone did nothing"
         );
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// Esc in the Rename prompt closes it, and the next key runs its shortcut. The prompt gave
@@ -2627,9 +2581,7 @@ mod tests {
     #[test]
     fn the_key_after_esc_closed_a_prompt_runs() {
         use crate::ui::actions::Action;
-        let dir =
-            std::env::temp_dir().join(format!("glimt-test-prompt-esc-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         image::RgbImage::new(2, 2).save(dir.join("a.png")).unwrap();
         let (mut app, ctx) = app_on(&dir);
         let listed = |a: &crate::App| !a.list.files().is_empty();
@@ -2647,7 +2599,6 @@ mod tests {
             Some(Action::Next),
             "the key after Esc closed the prompt did nothing"
         );
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// A theme that could not be saved is told as a failed write, which keeps a close that
@@ -2655,9 +2606,7 @@ mod tests {
     /// for the theme, and the failure was a plain notice.
     #[test]
     fn a_theme_not_saved_is_a_failed_write() {
-        let dir =
-            std::env::temp_dir().join(format!("glimt-test-theme-fails-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let (mut app, ctx) = app_on(&dir);
         let name = format!("glimt-test-saved-theme-{}", std::process::id());
         let themes = crate::ui::theme::own_themes_dir().unwrap();
@@ -2674,16 +2623,13 @@ mod tests {
         );
         assert_eq!(std::fs::read_to_string(&file).unwrap(), "hand-edited");
         std::fs::remove_file(file).unwrap();
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// Leaving the names of a plan that another window has put right already says that
     /// nothing was changed here. Before, it said that the names were left as they are.
     #[test]
     fn leaving_names_another_window_put_right_says_nothing_was_changed() {
-        let dir =
-            std::env::temp_dir().join(format!("glimt-test-leave-other-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let (app, _ctx) = crate::support::test_support::app_on(&dir);
         // The plan is gone: another window took it.
         let moves = vec![(dir.join("a.jpg"), dir.join("b.jpg"))];
@@ -2702,7 +2648,6 @@ mod tests {
             panic!("{told:?}")
         };
         assert!(text.contains("Nothing was changed here"), "{text}");
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// Leaving the names of a plan that another window has open is told as a failure, and the
@@ -2715,9 +2660,7 @@ mod tests {
     fn leaving_names_of_a_plan_open_elsewhere_is_told_as_not_done() {
         use crate::files::job_log::{LogRead, Record, read_job_log_without_lock};
         use crate::files::journal;
-        let dir =
-            std::env::temp_dir().join(format!("glimt-test-leave-held-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let dir = crate::support::test_support::temp_dir();
         let plans = dir.join("plans");
         std::fs::create_dir_all(&dir).unwrap();
         let (app, _ctx) = crate::support::test_support::app_on(&dir);
@@ -2748,7 +2691,6 @@ mod tests {
             .filter(|record| matches!(record, Record::Step { .. }))
             .count();
         assert_eq!((job, steps), ("rename", 1));
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// Leaving the names while their stick is not mounted asks about the plan again at once,
@@ -2759,9 +2701,7 @@ mod tests {
     fn leaving_names_whose_stick_is_not_mounted_asks_again() {
         use crate::files::journal;
         use crate::support::test_support::run_background_until;
-        let dir =
-            std::env::temp_dir().join(format!("glimt-test-leave-stick-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let dir = crate::support::test_support::temp_dir();
         let (stick, plans) = (dir.join("stick"), dir.join("plans"));
         std::fs::create_dir_all(&stick).unwrap();
         let (mut app, ctx) = crate::support::test_support::app_on(&dir);
@@ -2802,7 +2742,6 @@ mod tests {
         let list = app.file_operations.names_left().map(|(list, _)| list);
         assert_eq!(list, Some("the list"));
         assert_eq!(journal::cut_short_plans(&plans).len(), 1);
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// Risk: a Leave that asks one plan again drops the failure of another plan it could not
@@ -2811,9 +2750,7 @@ mod tests {
     #[test]
     fn leaving_names_tells_a_plan_held_elsewhere_beside_one_asked_again() {
         use crate::files::journal;
-        let dir =
-            std::env::temp_dir().join(format!("glimt-test-leave-both-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let dir = crate::support::test_support::temp_dir();
         let (stick, plans) = (dir.join("stick"), dir.join("plans"));
         std::fs::create_dir_all(&stick).unwrap();
         let (app, _ctx) = crate::support::test_support::app_on(&dir);
@@ -2876,6 +2813,5 @@ mod tests {
             (texts[1..].iter()).all(|t| t.contains("another window has them open")),
             "{texts:?}"
         );
-        std::fs::remove_dir_all(dir).unwrap();
     }
 }

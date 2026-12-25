@@ -1947,15 +1947,13 @@ mod tests {
     /// A damaged HEIC's EXIF block is found or not, never a panic.
     #[test]
     fn survives_broken_heif_heads() {
-        let dir = std::env::temp_dir().join(format!("glimt-test-heif-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let file = dir.join("a.heic");
         let seed = b"\0\0\0\x18ftypheic\0\0\0\0mif1heic\0\0\0\x10Exif\0\0MM\0*\0\0\0\x08\0\0";
         for bytes in crate::support::test_support::broken(seed) {
             std::fs::write(&file, &bytes).unwrap();
             let _ = super::read_exif_block(&file);
         }
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// A TIFF's first IFD read for one entry (`first_ifd_entry`), broken in thousands of ways,
@@ -1986,8 +1984,7 @@ mod tests {
     /// such files at once. Before, each thread of the pass held up to 512 MB outside it.
     #[test]
     fn a_raw_read_whole_for_its_exif_counts_in_the_budget() {
-        let dir = std::env::temp_dir().join(format!("glimt-test-late-raw-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let file = dir.join("late.cr2");
         let mut preview = Vec::new();
         (image::RgbImage::new(8, 8).write_to(
@@ -2003,7 +2000,6 @@ mod tests {
         let _ = super::read_exif_block(&file);
         let held = crate::images::decode::held_by_this_job().unwrap();
         assert!(held >= bytes.len() as u64, "{held}");
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// A PNG's EXIF in the text chunk that exiv2 and ImageMagick write is read for the panel
@@ -2011,8 +2007,7 @@ mod tests {
     #[test]
     fn reads_exif_from_png_text() {
         use crate::support::test_support::{CANON_EXIF, png_with_raw_profile};
-        let dir = std::env::temp_dir().join(format!("glimt-test-pngtext-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let file = dir.join("a.png");
         let prefixed = [&b"Exif\0\0"[..], CANON_EXIF].concat();
         for (chunk, key, block) in [
@@ -2038,7 +2033,6 @@ mod tests {
         // Another key's text is not taken for EXIF.
         png_with_raw_profile(&file, "zTXt", "Raw profile type iptc", CANON_EXIF);
         assert_eq!(read_exif_block(&file).unwrap(), None);
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// A date written with dashes reads in EXIF's own form, so it sorts among the others.
@@ -2046,8 +2040,7 @@ mod tests {
     fn a_date_with_dashes_reads_with_colons() {
         use crate::support::test_support::CANON_EXIF;
         use image::ImageEncoder;
-        let dir = std::env::temp_dir().join(format!("glimt-test-dashes-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let file = dir.join("a.png");
         let mut exif = CANON_EXIF.to_vec();
         let at = exif.windows(10).position(|w| w == b"2020:01:02").unwrap();
@@ -2056,7 +2049,6 @@ mod tests {
         enc.set_exif_metadata(exif).unwrap();
         image::RgbImage::new(2, 2).write_with_encoder(enc).unwrap();
         assert_eq!(date(&file, false).as_deref(), Some("2020:01:02 03:04:05"));
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// A damaged PNG raw profile, and a damaged PNG around one, give an EXIF block or none,
@@ -2064,8 +2056,7 @@ mod tests {
     #[test]
     fn survives_broken_png_raw_profiles() {
         use crate::support::test_support::{CANON_EXIF, broken, png_with_raw_profile};
-        let dir = std::env::temp_dir().join(format!("glimt-test-pngraw-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let file = dir.join("a.png");
         png_with_raw_profile(&file, "tEXt", "Raw profile type exif", CANON_EXIF);
         let png = std::fs::read(&file).unwrap();
@@ -2076,7 +2067,6 @@ mod tests {
         for text in broken(b"\nexif\n      14\n4d4d002a00000008\n00000000aabb\n") {
             let _ = raw_profile(&String::from_utf8_lossy(&text));
         }
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     use super::*;
@@ -2095,8 +2085,8 @@ mod tests {
     #[test]
     fn saves_the_turn_on_what_was_shown() {
         use image::metadata::Orientation as O;
-        let file =
-            std::env::temp_dir().join(format!("glimt-test-shown-{}.jpg", std::process::id()));
+        let dir = crate::support::test_support::temp_dir();
+        let file = dir.join("file.jpg");
         image::RgbImage::new(4, 2).save(&file).unwrap();
         let stored = || {
             use image::ImageDecoder;
@@ -2112,7 +2102,6 @@ mod tests {
         assert_eq!(stored(), O::Rotate90);
         super::write_orientation(&file, 1, false, true).unwrap();
         assert_eq!(stored(), O::Rotate180);
-        std::fs::remove_file(file).unwrap();
     }
 
     #[test]
@@ -2171,8 +2160,7 @@ mod tests {
     /// the whole file; none if the image data comes first.
     #[test]
     fn reads_jpeg_exif_from_head() {
-        let dir = std::env::temp_dir().join(format!("glimt-head-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let mut base = Vec::new();
         image::RgbImage::new(4, 2)
             .write_to(
@@ -2215,15 +2203,13 @@ mod tests {
         assert!(matches!(from_head(), Some(Some(_))));
         assert_eq!(camera(&base), None);
         assert_eq!(from_head(), Some(None));
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// An orientation field with several values points elsewhere, maybe out of the EXIF block
     /// into the picture: it is refused and the file left as it was.
     #[test]
     fn refuses_an_orientation_field_with_several_values() {
-        let dir = std::env::temp_dir().join(format!("glimt-orient-many-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let file = dir.join("a.jpg");
         let mut base = Vec::new();
         image::RgbImage::new(4, 2)
@@ -2255,14 +2241,12 @@ mod tests {
             assert!(super::write_orientation(&file, 1, false, true).is_err());
             assert_eq!(std::fs::read(&file).unwrap(), jpeg);
         }
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// A JPEG without EXIF gets one; turning again changes the field in place.
     #[test]
     fn writes_orientation() {
-        let dir = std::env::temp_dir().join(format!("glimt-orient-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let file = dir.join("a.jpg");
         image::RgbImage::new(4, 2).save(&file).unwrap();
         super::write_orientation(&file, 1, false, true).unwrap();
@@ -2312,7 +2296,6 @@ mod tests {
         super::write_orientation(&link, 1, false, true).unwrap();
         assert!(link.is_symlink());
         assert_eq!(o(&file), image::metadata::Orientation::NoTransforms);
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// A little-endian TIFF block: IFD0 with Make, Model and an Exif IFD with exposure,

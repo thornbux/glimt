@@ -2043,8 +2043,7 @@ mod tests {
             Action::HomeFolder,
             Action::ParentFolder,
         ];
-        let dir = std::env::temp_dir().join(format!("glimt-test-empty-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let (mut app, ctx) = crate::support::test_support::app_on(&dir);
         // View → Filter, colour management and the other settings that the whole process shares
         // are held from the other tests while they are changed, and put back.
@@ -2061,7 +2060,6 @@ mod tests {
             }
         }
         drop(held);
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// Each view and window opened on the only file is drawn again after that file is gone,
@@ -2090,7 +2088,7 @@ mod tests {
             Action::FullScreen,
             Action::HideFileList,
         ];
-        let dir = std::env::temp_dir().join(format!("glimt-test-view-gone-{}", std::process::id()));
+        let dir = crate::support::test_support::temp_dir();
         for &action in OPENS_A_VIEW {
             std::fs::create_dir_all(&dir).unwrap();
             image::RgbImage::new(4, 4).save(dir.join("a.png")).unwrap();
@@ -2117,7 +2115,6 @@ mod tests {
             frame(&mut app);
             frame(&mut app);
         }
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// With the Delete key turned off, Help's keyboard map and shortcut list leave Delete and
@@ -2665,9 +2662,7 @@ mod tests {
     #[test]
     fn no_window_reads_its_keys_past_a_dialog() {
         use eframe::egui;
-        let dir =
-            std::env::temp_dir().join(format!("glimt-test-keys-dialog-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         for name in ["a.png", "b.png"] {
             image::RgbImage::new(2, 2).save(dir.join(name)).unwrap();
         }
@@ -2736,8 +2731,7 @@ mod tests {
     #[test]
     fn a_zoomed_image_moves_only_with_the_arrows_alone() {
         use eframe::egui;
-        let dir = std::env::temp_dir().join(format!("glimt-test-pan-keys-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let (mut app, ctx) = crate::support::test_support::app_on(&dir);
         app.zoom.one_to_one();
         app.zoom.set_pan_room(egui::vec2(500.0, 500.0));
@@ -2761,7 +2755,6 @@ mod tests {
         assert_eq!(press(super::SHIFT), Some(Action::Next));
         // Alone, the arrow moves the image and browses no further.
         assert_eq!(press(super::NONE), None);
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     /// Shift extends the selection only with the keys the help names (the arrows, Page Up/Down,
@@ -2770,9 +2763,7 @@ mod tests {
     #[test]
     fn only_the_range_keys_extend_the_selection_with_shift() {
         use eframe::egui;
-        let id = std::process::id();
-        let dir = std::env::temp_dir().join(format!("glimt-test-shift-space-{id}"));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         for name in ["a.png", "b.png", "c.png", "d.png"] {
             image::RgbImage::new(4, 4).save(dir.join(name)).unwrap();
         }
@@ -2853,8 +2844,7 @@ mod tests {
     #[test]
     fn esc_in_a_text_field_or_a_menu_runs_no_shortcut() {
         use eframe::egui;
-        let dir = std::env::temp_dir().join(format!("glimt-test-esc-keys-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let (mut app, ctx) = crate::support::test_support::app_on(&dir);
         let field = egui::Id::unique("a text field");
         let menu = egui::Id::unique("a menu");
@@ -2905,7 +2895,6 @@ mod tests {
             Some(Action::LeaveFullScreen),
             "Esc with nothing focused did nothing"
         );
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// A mark or a star on a file whose name has a line break is refused with a notice, and the
@@ -2914,8 +2903,7 @@ mod tests {
     #[cfg(feature = "marks")]
     #[test]
     fn a_name_with_a_line_break_is_refused_a_mark() {
-        let dir = std::env::temp_dir().join(format!("glimt-test-mark-nl-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let (mut app, ctx) = crate::support::test_support::app_on(&dir);
         app.list
             .set_files(["a\nb.png", "c.png"].map(Into::into).to_vec());
@@ -2928,7 +2916,6 @@ mod tests {
             errors.iter().any(|e| e.contains("line break")),
             "{errors:?}"
         );
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// The focus ring shows on a widget that has the focus without Tab, as egui's menus give it
@@ -2938,8 +2925,7 @@ mod tests {
     #[test]
     fn the_focus_ring_shows_without_tab_and_goes_with_a_press() {
         use eframe::egui;
-        let dir = std::env::temp_dir().join(format!("glimt-test-ring-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::support::test_support::temp_dir();
         let (app, ctx) = crate::support::test_support::app_on(&dir);
         // Draws a frame with a button, given the focus without a direction when `focus`, and
         // returns whether the ring was drawn, and where the button is.
