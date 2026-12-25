@@ -5,6 +5,8 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.127.0] - 2026-12-25
+
 ### Added
 
 - Find Duplicates tells how a delete of the files it found went, in a line above the groups, such
@@ -5692,7 +5694,8 @@ The first release. Glimt is not 1.0 yet: it is in daily use, but expect rough ed
 - Remote control from the command line: `glimt --remote` and `--remote-all`.
 - Remembers the folder, window size and position.
 
-[Unreleased]: https://github.com/thornbux/glimt/compare/v0.126.0...HEAD
+[Unreleased]: https://github.com/thornbux/glimt/compare/v0.127.0...HEAD
+[0.127.0]: https://github.com/thornbux/glimt/compare/v0.126.0...v0.127.0
 [0.126.0]: https://github.com/thornbux/glimt/compare/v0.125.0...v0.126.0
 [0.125.0]: https://github.com/thornbux/glimt/compare/v0.124.0...v0.125.0
 [0.124.0]: https://github.com/thornbux/glimt/compare/v0.123.0...v0.124.0
