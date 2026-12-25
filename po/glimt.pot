@@ -3547,3 +3547,51 @@ msgstr ""
 #: src/files/file_ops.rs
 msgid "Finishing…"
 msgstr ""
+
+#: src/features/duplicates.rs
+msgid "{files} moved to the trash."
+msgstr ""
+
+#: src/features/duplicates.rs
+msgid "{gone} of {files} moved to the trash."
+msgstr ""
+
+#: src/features/duplicates.rs
+msgid "{files} deleted."
+msgstr ""
+
+#: src/features/duplicates.rs
+msgid "{gone} of {files} deleted."
+msgstr ""
+
+#: src/features/duplicates.rs
+msgid "Stopped: {result}"
+msgstr ""
+
+#: src/features/duplicates.rs
+msgid "1 is still there."
+msgstr ""
+
+#: src/features/duplicates.rs
+msgid "{n} are still there."
+msgstr ""
+
+#: src/features/duplicates.rs
+msgid "1 may still be there."
+msgstr ""
+
+#: src/features/duplicates.rs
+msgid "{n} may still be there."
+msgstr ""
+
+#: src/features/duplicates.rs
+msgid "1 is no longer there."
+msgstr ""
+
+#: src/features/duplicates.rs
+msgid "{n} are no longer there."
+msgstr ""
+
+#: src/features/duplicates.rs
+msgid "No duplicates left."
+msgstr ""

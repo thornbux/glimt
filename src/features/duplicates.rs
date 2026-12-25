@@ -1,6 +1,7 @@
 //! Find Duplicates, as in Geeqie: groups of images that are the same file, have the same name,
 //! size or dimensions, or look alike. Runs over the images of the list in background threads.
 
+use crate::files::delete_plan::{DeleteEnded, NotDeleted, RanTo, came_back};
 use crate::files::file_io::{AsSeen, FileFingerprint, fingerprint, fingerprint_of_file_read};
 use crate::files::file_ops::{Removal, StopButton};
 use crate::support::format::{
@@ -167,6 +168,9 @@ pub(crate) struct FindDuplicates {
     /// Whether the window warns that the checked files may be different images, and waits
     /// for Move to Trash Anyway.
     is_warning_before_trash: bool,
+    /// How the last delete of files that the search found went, until the next search, the next
+    /// such delete, or an Undo that brings one of them back.
+    result: Option<ShownText>,
 }
 
 impl FindDuplicates {
@@ -192,6 +196,11 @@ impl FindDuplicates {
     /// runs (`busy`) the buttons are off, as the groups are put right when it ends.
     fn results(&mut self, ui: &mut egui::Ui, show: &mut Option<PathBuf>, busy: bool) -> bool {
         let files: usize = self.groups.iter().map(Vec::len).sum();
+        // While a job runs, its line is shown, and the result may be of the delete before it.
+        if let Some(result) = self.result.as_ref().filter(|_| !busy) {
+            let label = ui.show_label(result);
+            crate::support::test_hooks::noted(&label, result);
+        }
         ui.show_label(tf!(
             "{groups}, {files}, among {images}",
             groups = count(self.groups.len(), "group"),
@@ -296,6 +305,7 @@ impl FindDuplicates {
             searched: 0,
             found_by: duplicates::By::Checksum,
             is_warning_before_trash: false,
+            result: None,
         }
     }
 
@@ -321,8 +331,56 @@ impl FindDuplicates {
         self.searched = 0;
     }
 
+    /// Follows the report of a file operation: takes the files that went out of the groups, and
+    /// keeps how a delete (`ended`) of the search's files went. The files that were asked for are
+    /// `requested`, those that surely went `gone`, and `back` those that an Undo put back from the
+    /// trash. A file with nothing at its name leaves the groups too, as it is no copy any more.
+    ///
+    /// The result is in numbers of the search's files alone, whatever else the delete was asked
+    /// for. The search's files are those of `seen`, which keeps the files that left the groups, so
+    /// that a file refused by the trash is still known when it is deleted for good, though its
+    /// group fell to one.
+    pub(crate) fn follow_report(
+        &mut self,
+        requested: &[PathBuf],
+        gone: &[PathBuf],
+        ended: Option<&DeleteEnded>,
+        back: &[PathBuf],
+    ) {
+        let taken_away = (ended.iter().flat_map(|ended| &ended.not_deleted))
+            .filter(|(_, how)| *how == NotDeleted::NothingAtItsName)
+            .map(|(p, _)| p);
+        self.remove(
+            &gone
+                .iter()
+                .chain(taken_away)
+                .map(PathBuf::as_path)
+                .collect(),
+        );
+        let back: HashSet<&Path> = back.iter().map(PathBuf::as_path).collect();
+        if !back.is_empty() && self.seen.keys().any(|p| came_back(&back, p)) {
+            self.result = None;
+        }
+        let is_found = |p: &&PathBuf| self.seen.contains_key(*p);
+        let requested = requested.iter().filter(is_found).count();
+        if let Some(ended) = ended.filter(|_| requested > 0) {
+            let gone = gone.iter().filter(is_found).count();
+            let not_deleted = (ended.not_deleted.iter())
+                .filter(|(p, _)| is_found(&p))
+                .map(|(_, how)| *how);
+            let mut told = delete_result(ended, (requested, gone), not_deleted);
+            // Told once, at the delete: a Move could empty the groups later, and its Undo would
+            // bring the copies back.
+            if self.groups.is_empty() {
+                told.push(&ShownText::untranslated(" "));
+                told.push(&tr("No duplicates left."));
+            }
+            self.result = Some(told);
+        }
+    }
+
     /// Take out files that are gone; groups of one are no groups.
-    pub(crate) fn remove(&mut self, gone: &HashSet<&Path>) {
+    fn remove(&mut self, gone: &HashSet<&Path>) {
         for g in &mut self.groups {
             g.retain(|p| !gone.contains(p.as_path()));
         }
@@ -363,6 +421,7 @@ impl crate::App {
                 find_duplicates.seen = seen;
                 find_duplicates.checked.clear();
                 find_duplicates.is_warning_before_trash = false;
+                find_duplicates.result = None;
                 find_duplicates.remove(&HashSet::new());
             }
         }
@@ -464,6 +523,7 @@ impl crate::App {
         let (by, progress) = (find_duplicates.by, Arc::new(Progress::default()));
         let (rotate, save) = (self.config.auto_rotate, self.config.save_thumbnails);
         find_duplicates.searched = paths.len();
+        find_duplicates.result = None;
         find_duplicates.found_by = by;
         find_duplicates.progress = progress.clone();
         find_duplicates.groups_rx = Receiving::of(rx);
@@ -518,6 +578,51 @@ impl crate::App {
         };
         self.request_delete_as_seen(ctx, Removal::Trash, targets, Some(&as_seen));
     }
+}
+
+/// Returns the text of how a delete, `ended`, of `requested` files went, of which `gone` surely
+/// went and the others are as `not_deleted` says. Each number comes from what the delete judged
+/// of each file, not from its count of files handled.
+fn delete_result(
+    ended: &DeleteEnded,
+    (requested, gone): (usize, usize),
+    not_deleted: impl Iterator<Item = NotDeleted>,
+) -> ShownText {
+    let (files, some) = (count(requested, "file"), thousands(gone));
+    let mut went = match (ended.removal, gone == requested) {
+        (Removal::Trash, true) => tf!("{files} moved to the trash.", files),
+        (Removal::Trash, false) => tf!("{gone} of {files} moved to the trash.", gone = some, files),
+        (Removal::ForGood, true) => tf!("{files} deleted.", files),
+        (Removal::ForGood, false) => tf!("{gone} of {files} deleted.", gone = some, files),
+    };
+    if ended.ran_to == RanTo::AStop {
+        went = tf!("Stopped: {result}", result = went);
+    }
+    let (mut there, mut maybe, mut taken) = (0, 0, 0);
+    for how in not_deleted {
+        *match how {
+            NotDeleted::LeftAlone | NotDeleted::StillThere => &mut there,
+            NotDeleted::MayBeThere => &mut maybe,
+            NotDeleted::NothingAtItsName => &mut taken,
+        } += 1;
+    }
+    let there = match there {
+        0 => None,
+        1 => Some(tr("1 is still there.")),
+        n => Some(tf!("{n} are still there.", n = thousands(n))),
+    };
+    let maybe = match maybe {
+        0 => None,
+        1 => Some(tr("1 may still be there.")),
+        n => Some(tf!("{n} may still be there.", n = thousands(n))),
+    };
+    let taken = match taken {
+        0 => None,
+        1 => Some(tr("1 is no longer there.")),
+        n => Some(tf!("{n} are no longer there.", n = thousands(n))),
+    };
+    let sentences = [Some(went), there, maybe, taken];
+    ShownText::join(sentences.iter().flatten(), &ShownText::untranslated(" "))
 }
 
 /// Returns the fingerprints of the name `path` and of the file read through it, or `None` when
@@ -1022,6 +1127,7 @@ fn block_matches(
 
 #[cfg(test)]
 mod tests {
+    use super::{DeleteEnded, NotDeleted, RanTo, Removal};
     use crate::support::threads::lock_even_if_poisoned;
     /// Move to Trash with a checked file that the search hides trashes nothing, says why, and
     /// leaves the selection as it was. It said the checked files were no longer in the list,
@@ -1202,6 +1308,164 @@ mod tests {
         );
         assert!(run_background_until(&mut app, &ctx, |app| !app.working()));
         assert!(b.exists());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// Find Duplicates tells how a delete of its files went by what the delete judged of each,
+    /// not by how many files it handled.
+    /// Risk: the user cannot tell whether every duplicate is gone (#421), or is told so when a
+    /// file is still there.
+    #[test]
+    fn the_result_tells_how_a_delete_went() {
+        use crate::files::delete_plan::NotDeleted::{
+            LeftAlone, MayBeThere, NothingAtItsName, StillThere,
+        };
+        use Removal::{ForGood, Trash};
+        let told = |removal, ran_to, gone: usize, not_deleted: &[NotDeleted]| {
+            let ended = DeleteEnded {
+                removal,
+                ran_to,
+                not_deleted: Vec::new(),
+            };
+            let asked = (gone + not_deleted.len(), gone);
+            super::delete_result(&ended, asked, not_deleted.iter().copied()).to_string()
+        };
+        let end = RanTo::TheEnd;
+        assert_eq!(
+            told(Trash, end, 1200, &[]),
+            "1,200 files moved to the trash."
+        );
+        assert_eq!(told(ForGood, end, 1, &[]), "1 file deleted.");
+        assert_eq!(
+            told(Trash, end, 4, &[StillThere, LeftAlone]),
+            "4 of 6 files moved to the trash. 2 are still there."
+        );
+        assert_eq!(
+            told(ForGood, end, 0, &[MayBeThere, MayBeThere]),
+            "0 of 2 files deleted. 2 may still be there."
+        );
+        assert_eq!(
+            told(Trash, end, 1, &[StillThere, MayBeThere, NothingAtItsName]),
+            "1 of 4 files moved to the trash. 1 is still there. 1 may still be there. 1 is no \
+             longer there."
+        );
+        assert_eq!(
+            told(ForGood, end, 1, &[NothingAtItsName, NothingAtItsName]),
+            "1 of 3 files deleted. 2 are no longer there."
+        );
+        assert_eq!(
+            told(Trash, RanTo::AStop, 1, &[StillThere]),
+            "Stopped: 1 of 2 files moved to the trash. 1 is still there."
+        );
+    }
+
+    /// The result follows the reports of deletes of the files that the search found, whoever
+    /// started them, and no other. Each step here is one report after the one before it.
+    /// Risk: an old result stays beside a newer delete or an Undo, or "No duplicates left." is
+    /// told while a group is left.
+    #[test]
+    fn the_result_follows_the_deletes_of_the_searchs_files() {
+        use crate::files::delete_plan::NotDeleted::{MayBeThere, NothingAtItsName};
+        let p = |n: &str| PathBuf::from(format!("/dup/{n}"));
+        let mut window = super::FindDuplicates::new();
+        window.groups = vec![vec![p("a"), p("b")], vec![p("c"), p("d")]];
+        let print = (None, 1, (2, 3));
+        window.seen = ["a", "b", "c", "d"]
+            .map(|n| {
+                let seen = super::SeenAs {
+                    name: print,
+                    read: print,
+                };
+                (p(n), seen)
+            })
+            .into();
+        let mut report = |removal, gone: &[&str], left: &[(&str, NotDeleted)], back: &[&str]| {
+            let gone: Vec<PathBuf> = gone.iter().map(|n| p(n)).collect();
+            let not_deleted: Vec<_> = left.iter().map(|(n, how)| (p(n), *how)).collect();
+            let requested: Vec<PathBuf> = (gone.iter().cloned())
+                .chain(not_deleted.iter().map(|(p, _)| p.clone()))
+                .collect();
+            let back: Vec<PathBuf> = back.iter().map(|n| p(n)).collect();
+            let ended = (!requested.is_empty()).then_some(DeleteEnded {
+                removal,
+                ran_to: RanTo::TheEnd,
+                not_deleted,
+            });
+            window.follow_report(&requested, &gone, ended.as_ref(), &back);
+            window.result.as_ref().map(|t| t.to_string())
+        };
+        // Both files of a group were asked for, from the main list too, beside another file.
+        let refused = [("b", MayBeThere)];
+        let one_left = Some("1 of 2 files moved to the trash. 1 may still be there.".to_owned());
+        assert_eq!(
+            report(Removal::Trash, &["a", "other"], &refused, &[]),
+            one_left
+        );
+        // A delete of other files, and an Undo of them, change nothing.
+        assert_eq!(report(Removal::Trash, &["other"], &[], &[]), one_left);
+        assert_eq!(report(Removal::Trash, &[], &[], &["other"]), one_left);
+        // The delete for good of the file refused, whose group is gone, takes the place.
+        assert_eq!(
+            report(Removal::ForGood, &["b"], &[], &[]).as_deref(),
+            Some("1 file deleted.")
+        );
+        // Another program took one of the last group.
+        assert_eq!(
+            report(Removal::Trash, &[], &[("c", NothingAtItsName)], &[]).as_deref(),
+            Some("0 of 1 file moved to the trash. 1 is no longer there. No duplicates left.")
+        );
+        // An Undo that brings a file of the search back, or a folder of them.
+        assert_eq!(report(Removal::Trash, &[], &[], &["a"]), None);
+        assert!(report(Removal::Trash, &["d"], &[], &[]).is_some());
+        assert_eq!(report(Removal::Trash, &[], &[], &[""]), None);
+    }
+
+    /// A Move to Trash of checked files, and its Undo, reach the result in the window through
+    /// the job's own reports.
+    /// Risk: the report of a job leaves out what the result is told from.
+    #[test]
+    fn a_delete_and_its_undo_reach_the_result() {
+        use crate::support::test_support::{app_on, run_background_until};
+        let dir = std::env::temp_dir().join(format!("glimt-test-dup-told-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let pid = std::process::id();
+        let (a, b) = (
+            dir.join(format!("a{pid}.png")),
+            dir.join(format!("b{pid}.png")),
+        );
+        image::RgbImage::new(3, 3).save(&a).unwrap();
+        std::fs::copy(&a, &b).unwrap();
+        let (mut app, ctx) = app_on(&dir);
+        assert!(run_background_until(&mut app, &ctx, |a| !a
+            .folder
+            .is_listing()));
+        let progress = super::Progress::default();
+        let (groups, seen) = super::find(
+            vec![a.clone(), b.clone()],
+            super::By::Checksum,
+            false,
+            false,
+            &progress,
+        );
+        let mut window = super::FindDuplicates::new();
+        (window.groups, window.seen) = (groups, seen);
+        app.find_duplicates = Some(window);
+        let at = (0..2).find(|&i| app.is_file(i, &b)).unwrap();
+        let targets = crate::model::selection::Targets::at(vec![at]);
+        app.delete_targets(&ctx, Removal::Trash, targets, None);
+        let result = |app: &crate::App| {
+            let window = app.find_duplicates.as_ref().unwrap();
+            window.result.as_ref().map(|t| t.to_string())
+        };
+        assert!(run_background_until(&mut app, &ctx, |app| !app.working()));
+        assert_eq!(
+            result(&app).as_deref(),
+            Some("1 file moved to the trash. No duplicates left.")
+        );
+        app.undo(&ctx);
+        assert!(run_background_until(&mut app, &ctx, |app| !app.working() && b.exists()));
+        assert_eq!(result(&app), None);
         std::fs::remove_dir_all(dir).unwrap();
     }
 

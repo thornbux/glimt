@@ -4426,3 +4426,63 @@ msgstr "{name}: Glimt při spouštění nástroje narazil na chybu"
 #, fuzzy
 msgid "Finishing…"
 msgstr "Dokončuje se…"
+
+#: src/features/duplicates.rs
+#, fuzzy
+msgid "{files} moved to the trash."
+msgstr "Přesunuto do koše: {files}."
+
+#: src/features/duplicates.rs
+#, fuzzy
+msgid "{gone} of {files} moved to the trash."
+msgstr "Přesunuto do koše: {gone} (celkem {files})."
+
+#: src/features/duplicates.rs
+#, fuzzy
+msgid "{files} deleted."
+msgstr "Smazáno: {files}."
+
+#: src/features/duplicates.rs
+#, fuzzy
+msgid "{gone} of {files} deleted."
+msgstr "Smazáno: {gone} (celkem {files})."
+
+#: src/features/duplicates.rs
+#, fuzzy
+msgid "Stopped: {result}"
+msgstr "Zastaveno: {result}"
+
+#: src/features/duplicates.rs
+#, fuzzy
+msgid "1 is still there."
+msgstr "Stále na místě: 1."
+
+#: src/features/duplicates.rs
+#, fuzzy
+msgid "{n} are still there."
+msgstr "Stále na místě: {n}."
+
+#: src/features/duplicates.rs
+#, fuzzy
+msgid "1 may still be there."
+msgstr "Možná stále na místě: 1."
+
+#: src/features/duplicates.rs
+#, fuzzy
+msgid "{n} may still be there."
+msgstr "Možná stále na místě: {n}."
+
+#: src/features/duplicates.rs
+#, fuzzy
+msgid "1 is no longer there."
+msgstr "Už není na místě: 1."
+
+#: src/features/duplicates.rs
+#, fuzzy
+msgid "{n} are no longer there."
+msgstr "Už není na místě: {n}."
+
+#: src/features/duplicates.rs
+#, fuzzy
+msgid "No duplicates left."
+msgstr "Nezbývají žádné duplikáty."

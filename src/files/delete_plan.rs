@@ -96,6 +96,25 @@ impl NotDeleted {
     }
 }
 
+/// Whether a delete came to every file it was given.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) enum RanTo {
+    /// It handled each file, also when Stop was pressed while the last ones were handled.
+    #[default]
+    TheEnd,
+    /// Stop kept it from files that it had not come to.
+    AStop,
+}
+
+/// How a delete of files ended, beside the files it was asked for and those that went
+/// (`OperationReport`), for Find Duplicates to tell.
+pub(crate) struct DeleteEnded {
+    pub(crate) removal: Removal,
+    pub(crate) ran_to: RanTo,
+    /// The files that did not surely go.
+    pub(crate) not_deleted: Vec<(PathBuf, NotDeleted)>,
+}
+
 /// Where a sidecar of a photo moved to the trash is, by the answer of its own step.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum SidecarWent {

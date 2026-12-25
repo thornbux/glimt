@@ -4402,3 +4402,63 @@ msgstr "{name} : Glimt a rencontré une erreur en lançant l'outil"
 #, fuzzy
 msgid "Finishing…"
 msgstr "Finalisation…"
+
+#: src/features/duplicates.rs
+#, fuzzy
+msgid "{files} moved to the trash."
+msgstr "{files} mis à la corbeille."
+
+#: src/features/duplicates.rs
+#, fuzzy
+msgid "{gone} of {files} moved to the trash."
+msgstr "{gone} sur {files} mis à la corbeille."
+
+#: src/features/duplicates.rs
+#, fuzzy
+msgid "{files} deleted."
+msgstr "{files} supprimés."
+
+#: src/features/duplicates.rs
+#, fuzzy
+msgid "{gone} of {files} deleted."
+msgstr "{gone} sur {files} supprimés."
+
+#: src/features/duplicates.rs
+#, fuzzy
+msgid "Stopped: {result}"
+msgstr "Arrêté : {result}"
+
+#: src/features/duplicates.rs
+#, fuzzy
+msgid "1 is still there."
+msgstr "1 est toujours là."
+
+#: src/features/duplicates.rs
+#, fuzzy
+msgid "{n} are still there."
+msgstr "{n} sont toujours là."
+
+#: src/features/duplicates.rs
+#, fuzzy
+msgid "1 may still be there."
+msgstr "1 est peut-être toujours là."
+
+#: src/features/duplicates.rs
+#, fuzzy
+msgid "{n} may still be there."
+msgstr "{n} sont peut-être toujours là."
+
+#: src/features/duplicates.rs
+#, fuzzy
+msgid "1 is no longer there."
+msgstr "1 n'est plus là."
+
+#: src/features/duplicates.rs
+#, fuzzy
+msgid "{n} are no longer there."
+msgstr "{n} ne sont plus là."
+
+#: src/features/duplicates.rs
+#, fuzzy
+msgid "No duplicates left."
+msgstr "Il ne reste aucun doublon."

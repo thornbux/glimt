@@ -2609,6 +2609,8 @@ as_version new
 rm -rf $H/.local/share/Trash
 start /tmp/duplicates-new
 key d; click 525 82 2; click 147 129; click 459 129 3
+told="2 files moved to the trash. No duplicates left."
+expect "the window tells how the delete went" "$(until_drawn "$told" && echo told)" told
 quit
 expect "the list as it was: the checked in the trash" \
     "$(ls $H/.local/share/Trash/files 2>/dev/null | tr '\n' ' ')" "b.jpg c.jpg "

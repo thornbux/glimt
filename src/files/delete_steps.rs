@@ -3,8 +3,8 @@
 //! through file_io.
 
 use crate::files::delete_plan::{
-    self, AfterTheDelete, KeepLog, LookAfter, NotDeleted, Removed, TrashedSidecar, WentToTheTrash,
-    after_the_delete, kept_after_a_failed_give_back, kept_after_a_failed_put_aside,
+    self, AfterTheDelete, KeepLog, LookAfter, NotDeleted, RanTo, Removed, TrashedSidecar,
+    WentToTheTrash, after_the_delete, kept_after_a_failed_give_back, kept_after_a_failed_put_aside,
 };
 use crate::files::file_io::{
     Checked, PendingSync, PickedFingerprints, RemoveAnswered, StepOutcome, Transfer,
@@ -30,6 +30,7 @@ pub(super) struct Deleted {
     pub(super) sides: Vec<TrashedSidecar>,
     /// The files that did not surely go, each with what the delete knows of it.
     pub(super) not_deleted: Vec<(PathBuf, NotDeleted)>,
+    pub(super) ran_to: RanTo,
 }
 
 /// Returns the files of `paths`, which the trash refused, that are on a network or cloud mount,
@@ -131,6 +132,7 @@ pub(super) fn delete_in_chunks(
                 not_deleted: (left.into_iter())
                     .map(|p| (p, NotDeleted::MayBeThere))
                     .collect(),
+                ran_to: RanTo::TheEnd,
             }
         });
         for (p, _) in &of_chunk.not_deleted {
@@ -143,6 +145,9 @@ pub(super) fn delete_in_chunks(
         job.count_done(chunk.len());
     }
     job.read_stop_the_last_time();
+    if reached < chunks.len() {
+        deleted.ran_to = RanTo::AStop;
+    }
     let after_a_stop = chunks.into_iter().skip(reached).flatten();
     (deleted.not_deleted).extend(after_a_stop.map(|p| (p, NotDeleted::StillThere)));
     deleted
@@ -266,6 +271,7 @@ fn delete_chunk(
         gone,
         sides,
         not_deleted,
+        ran_to: RanTo::TheEnd,
     }
 }
 

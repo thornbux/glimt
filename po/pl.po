@@ -4414,3 +4414,63 @@ msgstr "{name}: Glimt napotkał błąd podczas uruchamiania narzędzia"
 #, fuzzy
 msgid "Finishing…"
 msgstr "Kończenie…"
+
+#: src/features/duplicates.rs
+#, fuzzy
+msgid "{files} moved to the trash."
+msgstr "Przeniesiono do kosza: {files}."
+
+#: src/features/duplicates.rs
+#, fuzzy
+msgid "{gone} of {files} moved to the trash."
+msgstr "Przeniesiono do kosza: {gone} (łącznie {files})."
+
+#: src/features/duplicates.rs
+#, fuzzy
+msgid "{files} deleted."
+msgstr "Usunięto: {files}."
+
+#: src/features/duplicates.rs
+#, fuzzy
+msgid "{gone} of {files} deleted."
+msgstr "Usunięto: {gone} (łącznie {files})."
+
+#: src/features/duplicates.rs
+#, fuzzy
+msgid "Stopped: {result}"
+msgstr "Zatrzymano: {result}"
+
+#: src/features/duplicates.rs
+#, fuzzy
+msgid "1 is still there."
+msgstr "Nadal na miejscu: 1."
+
+#: src/features/duplicates.rs
+#, fuzzy
+msgid "{n} are still there."
+msgstr "Nadal na miejscu: {n}."
+
+#: src/features/duplicates.rs
+#, fuzzy
+msgid "1 may still be there."
+msgstr "Być może nadal na miejscu: 1."
+
+#: src/features/duplicates.rs
+#, fuzzy
+msgid "{n} may still be there."
+msgstr "Być może nadal na miejscu: {n}."
+
+#: src/features/duplicates.rs
+#, fuzzy
+msgid "1 is no longer there."
+msgstr "Nie ma już na miejscu: 1."
+
+#: src/features/duplicates.rs
+#, fuzzy
+msgid "{n} are no longer there."
+msgstr "Nie ma już na miejscu: {n}."
+
+#: src/features/duplicates.rs
+#, fuzzy
+msgid "No duplicates left."
+msgstr "Nie ma już duplikatów."

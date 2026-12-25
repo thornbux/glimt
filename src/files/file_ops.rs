@@ -204,6 +204,10 @@ pub(crate) struct OperationReport {
     pub(crate) requested: Vec<PathBuf>,
     pub(crate) gone: Vec<PathBuf>,
     pub(crate) any_failed: bool,
+    /// How a delete of `requested` ended, and `None` for any other operation.
+    pub(crate) delete: Option<delete_plan::DeleteEnded>,
+    /// The files or folder that an Undo put back from the trash.
+    pub(crate) back_from_the_trash: Vec<PathBuf>,
     /// The files moved or copied, and how that is known (`FilesMoved`).
     pub(crate) moved: FilesMoved,
     /// Whether the folder is to be read again, because a tool edited files in it or a repair
@@ -1439,6 +1443,7 @@ impl crate::App {
             let how = (removal, delete_log.as_mut());
             let deleted = delete_in_chunks(&paths, &picked, how, &job, &mut errors);
             let (gone, sides, not_deleted) = (deleted.gone, deleted.sides, deleted.not_deleted);
+            let ran_to = deleted.ran_to;
             let mut told = delete_plan::told(removal, gone.len(), &errors, &job);
             // The log's failure is told as a failed write of its own, beside the delete's text.
             let log_failure = delete_log
@@ -1482,6 +1487,11 @@ impl crate::App {
                 requested: paths,
                 gone,
                 any_failed: !errors.is_empty() || job.is_stopped() || any_left,
+                delete: Some(delete_plan::DeleteEnded {
+                    removal,
+                    ran_to,
+                    not_deleted,
+                }),
                 undo: (undo.zip(undo_on_the_way))
                     .map(|(undo, token)| ReportedUndo::New(undo, token)),
                 ..Default::default()
@@ -1501,6 +1511,8 @@ impl crate::App {
                 requested,
                 gone,
                 any_failed,
+                delete,
+                back_from_the_trash,
                 moved,
                 read_folder_again,
                 undo,
@@ -1563,8 +1575,8 @@ impl crate::App {
                 self.file_operations.keep_reported(undo);
             }
             if let Some(find_duplicates) = &mut self.find_duplicates {
-                // Those that failed are still there.
-                find_duplicates.remove(&gone.iter().map(PathBuf::as_path).collect());
+                let ended = delete.as_ref();
+                find_duplicates.follow_report(&requested, &gone, ended, &back_from_the_trash);
             }
             // The files are found by the name the list has, which includes their folders in
             // the list with subfolders and in a collection.
@@ -2812,6 +2824,7 @@ impl crate::App {
                 .map(Undo::Trash);
             let _ = report_tx.send(OperationReport {
                 read_folder_again: true,
+                back_from_the_trash: back.clone(),
                 undo: undo.map(|undo| ReportedUndo::Remainder(undo, undo_taken)),
                 restored_marks: marks,
                 ..Default::default()
