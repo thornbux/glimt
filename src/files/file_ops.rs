@@ -1426,8 +1426,8 @@ impl crate::App {
     /// Returns whether a job or other work that runs takes files out of the folders shown, gives
     /// them other names or puts them there: a delete, a move, a rename or their Undo. The new
     /// files of a copy or of Export Frames are none of these, and show as they come. Every frame
-    /// asks it while a change waits for such work, so it goes by the folders of the files
-    /// (`FilesHeld`) and not by the files.
+    /// asks it while a change waits for such work and while the folder's size is summed or a sum
+    /// is owed, so it goes by the folders of the files (`FilesHeld`) and not by the files.
     pub(crate) fn a_job_works_in_the_places_shown(&self) -> bool {
         let is_shown = |held: &FilesHeld| self.folder.takes_files_put_in_any(&held.folders);
         let operations = &self.file_operations;

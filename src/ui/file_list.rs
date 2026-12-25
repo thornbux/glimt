@@ -510,6 +510,11 @@ impl FolderSize {
         self.is_sum_owed |= self.total != Some(NOT_COUNTED_ON_A_SHARE);
     }
 
+    /// Returns whether a sum is owed or under way.
+    pub(crate) fn is_summed_or_owed(&self) -> bool {
+        self.is_sum_owed || self.sums.is_some()
+    }
+
     /// Returns whether the sum owed is to start now. It waits for the sum under way, for the rest
     /// after it, at whose end it asks for a frame, and while `files_leave`: a delete, a move or a
     /// rename takes files out of the folder. The bytes of a delete are subtracted at its start, so

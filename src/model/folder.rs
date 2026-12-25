@@ -3435,11 +3435,18 @@ impl crate::App {
 
     /// Sums the folder's size once more in the background when that is owed and due
     /// (`FolderSize::is_sum_due`). The size of several folders or a collection is summed by
-    /// their listings alone.
+    /// their listings alone. The sum waits for a listing that runs, whose end draws a frame: a
+    /// file written after the sum passed its folder and before the listing read it is in the list
+    /// and is told by no watcher, so a sum beside the listing could miss it for good. Listings for
+    /// changes rest after each other, which leaves the sum room to start.
     pub(crate) fn sum_folder_when_owed(&mut self, ctx: &egui::Context) {
-        let files_leave = self.a_job_works_in_the_places_shown();
         let is_one_place = self.folder.collection.is_none() && self.folder.folders.is_empty();
-        if !is_one_place || !self.status_bar.folder_size().is_sum_due(files_leave, ctx) {
+        if !is_one_place || !self.status_bar.folder_size().is_summed_or_owed() {
+            return;
+        }
+        let files_leave = self.a_job_works_in_the_places_shown();
+        let is_due = self.status_bar.folder_size().is_sum_due(files_leave, ctx);
+        if !is_due || self.folder.listing_rx.is_some() {
             return;
         }
         let (tx, rx) = mpsc::channel();
@@ -5124,6 +5131,47 @@ mod tests {
         assert!(run_background_until(&mut app, &ctx, |a| {
             !a.status_bar.is_summing_the_folder() && a.status_bar.folder_total() == Some(want)
         }));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// A sum of the folder's size that is due starts only when the read of some folders that runs
+    /// is taken, and in that same frame. A sum under way when the read starts, and done before it,
+    /// is followed by one more. Before, the sum ran beside the read, and missed a file written
+    /// after the sum passed its folder and before the read came to it.
+    #[test]
+    fn a_sum_owed_starts_after_the_read_that_runs() {
+        // The time stands still, so no sum rests, and only the read holds it back.
+        let _clock = crate::support::threads::TestClock::on_this_thread();
+        let (dir, mut app, ctx) = tree_shown("sum-waits", &["s1/a.png", "s2/b.png"], &[]);
+        app.config.auto_refresh = false;
+        assert!(run_background_until(&mut app, &ctx, |a| {
+            !a.folder.is_listing() && a.status_bar.folder_total().is_some()
+        }));
+        let mut want = app.status_bar.folder_total().unwrap();
+        for is_summing_already in [false, true] {
+            let new = dir.join(format!("s1/{is_summing_already}.png"));
+            want += std::fs::copy(dir.join("s1/a.png"), new).unwrap();
+            let (sums, rx) = std::sync::mpsc::channel();
+            if is_summing_already {
+                app.status_bar.folder_size().sum_again(rx);
+            }
+            let asked = super::ListingReads::Folders([dir.join("s1")].into());
+            assert!(app.folder.read_again(asked).is_some());
+            app.poll_background(&ctx);
+            drop(sums);
+            app.receive_sizes();
+            app.sum_folder_when_owed(&ctx);
+            assert!(app.folder.is_listing());
+            assert!(!app.status_bar.is_summing_the_folder(), "beside the read");
+            assert!(run_background_until(&mut app, &ctx, |a| !a
+                .folder
+                .is_listing()));
+            assert!(app.status_bar.is_summing_the_folder(), "not after the read");
+            assert!(run_background_until(&mut app, &ctx, |a| {
+                !a.status_bar.is_summing_the_folder()
+            }));
+            assert_eq!(app.status_bar.folder_total(), Some(want));
+        }
         std::fs::remove_dir_all(dir).unwrap();
     }
 
