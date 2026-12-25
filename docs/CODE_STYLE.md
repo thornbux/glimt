@@ -171,7 +171,7 @@ that it cannot format).
   `// SAFETY:` comment that says why the call is sound. New `unsafe` needs a reason that no safe
   API covers, in the standard library or in a crate already in `Cargo.toml`. A function of the
   C library is called through `libc`, never declared by hand in an `extern "C"` block, whose
-  types are a guess (`source_rules::foreign_functions_come_from_libc`).
+  types are a guess (`unsafe_code` refuses the block).
 
 ## Lints and raw calls
 
