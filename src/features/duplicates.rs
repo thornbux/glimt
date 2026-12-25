@@ -207,8 +207,9 @@ impl FindDuplicates {
     /// Returns the line that tells how many groups have every file checked, so that none of their
     /// files is left, or `None` when each keeps one. Only Checksum's groups are of copies.
     fn none_left(&self) -> Option<ShownText> {
-        let is_checked = |group: &&Vec<PathBuf>| group.iter().all(|p| self.checked.contains(p));
-        let n = self.groups.iter().filter(is_checked).count();
+        // A file that the search could not look at is left alone.
+        let goes = |p| self.checked.contains(p) && self.seen.get(p).is_some_and(Option::is_some);
+        let n = (self.groups.iter().filter(|group| group.iter().all(goes))).count();
         Some(match (n, self.found_by) {
             (0, _) => return None,
             (1, By::Checksum) => tr("No copy is left of 1 group."),
