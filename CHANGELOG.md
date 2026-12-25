@@ -13,6 +13,12 @@ and versions follow [Semantic Versioning](https://semver.org/).
   not answer, how many are no longer there because something else took them away, and whether the
   delete was stopped. The line stays until the next search, the next delete of files it found,
   or an Undo that brings one of them back.
+- Find Duplicates can delete the checked files permanently, with a button beside the one that
+  moves them to the trash. It always asks first, also with "Confirm permanent file delete" off.
+  With "Use no trash at all" on it is the only one of the two; before, the window moved files to
+  the trash also then. As before the trash, the window warns when the groups were not found by
+  checksum, and leaves a file alone that changed after the search, or whose group has an
+  unchecked file that did.
 
 ### Changed
 
@@ -29,6 +35,9 @@ and versions follow [Semantic Versioning](https://semver.org/).
 - When the trash refuses files on a network share, Glimt asks whether to delete them for good
   without looking at each file once more.
 - Find Duplicates takes a file out of its groups when a delete finds that it is no longer there.
+- When the trash refused a copy checked in Find Duplicates and Glimt asks whether to delete it for
+  good, the copy now stays if the unchecked file of its group was edited after the search. Before,
+  it was deleted, though it could be the last copy of the original.
 
 ## [0.126.0] - 2026-12-20
 
