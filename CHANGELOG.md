@@ -24,7 +24,8 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 - When a delete, move, copy, rename, or keyword or star write has handled its last file and only
   finishes its work, the status bar and Find Duplicates show "Finishing…" without a Stop. Before,
-  they showed a full count and a Stop that did nothing. Keywords or stars written to one file
+  they showed a full count and a Stop that did nothing. The same goes for a Rename Many that was
+  stopped or failed, while it puts the old names back. Keywords or stars written to one file
   show no Stop, as Stop never reached such a write.
 - With subfolders shown, changes in several of them have Glimt read only those folders again, and
   no longer the whole tree, which on a network share could take minutes. A delete, move or copy,
@@ -47,6 +48,11 @@ and versions follow [Semantic Versioning](https://semver.org/).
 - When the trash refused a copy checked in Find Duplicates and Glimt asks whether to delete it for
   good, the copy now stays if the unchecked file of its group was edited after the search. Before,
   it was deleted, though it could be the last copy of the original.
+- Find Duplicates no longer keeps a file checked that its list does not show. When the unchecked
+  file of a group was deleted or moved from the main list, the checked copy beside it left the
+  window but stayed checked, and the next Move to Trash took it too. When a larger group loses its
+  only unchecked file, its checked files are now unchecked, so that no click takes every copy. A
+  group you checked in full stays checked.
 - With subfolders shown, images new in a subfolder could be missing from the list after Glimt read
   that subfolder again, until the next time it was read.
 - With subfolders shown, the images of a hidden folder that a new link leads to no longer go
