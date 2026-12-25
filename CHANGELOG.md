@@ -26,6 +26,15 @@ and versions follow [Semantic Versioning](https://semver.org/).
   finishes its work, the status bar and Find Duplicates show "Finishing…" without a Stop. Before,
   they showed a full count and a Stop that did nothing. Keywords or stars written to one file
   show no Stop, as Stop never reached such a write.
+- With subfolders shown, changes in several of them have Glimt read only those folders again, and
+  no longer the whole tree, which on a network share could take minutes. A delete, move or copy,
+  or its Undo, that needs the list read again also reads only the folders it worked in. A change
+  in the open folder itself still reads the whole tree. So does a change when more than 1,000
+  folders changed, when a disk was newly mounted in the tree, or when a folder of the tree is
+  reached only through a link or has two names.
+- While Glimt deletes, moves or renames files in the folders shown, it reads the list again for
+  changes on disk only when it is done. Before, a long delete on a network share had the tree
+  read again and again, which slowed the delete. F5 still reads at once.
 
 ### Fixed
 
@@ -38,6 +47,10 @@ and versions follow [Semantic Versioning](https://semver.org/).
 - When the trash refused a copy checked in Find Duplicates and Glimt asks whether to delete it for
   good, the copy now stays if the unchecked file of its group was edited after the search. Before,
   it was deleted, though it could be the last copy of the original.
+- With subfolders shown, images new in a subfolder could be missing from the list after Glimt read
+  that subfolder again, until the next time it was read.
+- With subfolders shown, the images of a hidden folder that a new link leads to no longer go
+  missing from the list when the folder around it changes.
 
 ## [0.126.0] - 2026-12-20
 
