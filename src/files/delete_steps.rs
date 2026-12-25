@@ -142,6 +142,7 @@ pub(super) fn delete_in_chunks(
         reached += 1;
         job.count_done(chunk.len());
     }
+    job.read_stop_the_last_time();
     let after_a_stop = chunks.into_iter().skip(reached).flatten();
     (deleted.not_deleted).extend(after_a_stop.map(|p| (p, NotDeleted::StillThere)));
     deleted

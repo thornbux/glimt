@@ -1469,7 +1469,7 @@ msgid "Zoom"
 msgstr ""
 
 #: src/main.rs
-msgid "{doing} {done} of {total}…{more}"
+msgid "{activity} {done} of {total}…{more}"
 msgstr ""
 
 #: src/main.rs
@@ -3542,4 +3542,8 @@ msgstr ""
 
 #: src/ui/menus.rs
 msgid "{name}: Glimt met an error while it ran the tool"
+msgstr ""
+
+#: src/files/file_ops.rs
+msgid "Finishing…"
 msgstr ""

@@ -1823,8 +1823,8 @@ msgstr "Přiblížení"
 
 #: src/main.rs
 #, fuzzy
-msgid "{doing} {done} of {total}…{more}"
-msgstr "{doing} {done} z {total}…{more}"
+msgid "{activity} {done} of {total}…{more}"
+msgstr "{activity} {done} z {total}…{more}"
 
 #: src/main.rs
 #, fuzzy
@@ -4421,3 +4421,8 @@ msgstr "Barevný profil nelze změnit, protože Glimt narazil na chybu"
 #, fuzzy
 msgid "{name}: Glimt met an error while it ran the tool"
 msgstr "{name}: Glimt při spouštění nástroje narazil na chybu"
+
+#: src/files/file_ops.rs
+#, fuzzy
+msgid "Finishing…"
+msgstr "Dokončuje se…"

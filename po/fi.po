@@ -1648,8 +1648,8 @@ msgstr "Zoomaus"
 
 #: src/main.rs
 #, fuzzy
-msgid "{doing} {done} of {total}…{more}"
-msgstr "{doing} {done}/{total}…{more}"
+msgid "{activity} {done} of {total}…{more}"
+msgstr "{activity} {done}/{total}…{more}"
 
 #: src/main.rs
 #, fuzzy
@@ -4397,3 +4397,8 @@ msgstr "Väriprofiilia ei voitu vaihtaa, koska Glimt kohtasi virheen"
 #, fuzzy
 msgid "{name}: Glimt met an error while it ran the tool"
 msgstr "{name}: Glimt kohtasi virheen työkalua ajaessaan"
+
+#: src/files/file_ops.rs
+#, fuzzy
+msgid "Finishing…"
+msgstr "Viimeistellään…"

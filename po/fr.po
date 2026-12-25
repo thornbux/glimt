@@ -1648,8 +1648,8 @@ msgstr "Zoom"
 
 #: src/main.rs
 #, fuzzy
-msgid "{doing} {done} of {total}…{more}"
-msgstr "{doing} {done} sur {total}…{more}"
+msgid "{activity} {done} of {total}…{more}"
+msgstr "{activity} {done} sur {total}…{more}"
 
 #: src/main.rs
 #, fuzzy
@@ -4397,3 +4397,8 @@ msgstr "Le profil de couleur n'a pas pu être changé, car Glimt a rencontré un
 #, fuzzy
 msgid "{name}: Glimt met an error while it ran the tool"
 msgstr "{name} : Glimt a rencontré une erreur en lançant l'outil"
+
+#: src/files/file_ops.rs
+#, fuzzy
+msgid "Finishing…"
+msgstr "Finalisation…"

@@ -1648,8 +1648,8 @@ msgstr "Zoom"
 
 #: src/main.rs
 #, fuzzy
-msgid "{doing} {done} of {total}…{more}"
-msgstr "{doing} {done} van {total} …{more}"
+msgid "{activity} {done} of {total}…{more}"
+msgstr "{activity} {done} van {total} …{more}"
 
 #: src/main.rs
 #, fuzzy
@@ -4397,3 +4397,8 @@ msgstr "Het kleurprofiel kon niet worden gewijzigd, omdat Glimt op een fout stui
 #, fuzzy
 msgid "{name}: Glimt met an error while it ran the tool"
 msgstr "{name}: Glimt stuitte op een fout bij het uitvoeren van het hulpmiddel"
+
+#: src/files/file_ops.rs
+#, fuzzy
+msgid "Finishing…"
+msgstr "Afronden…"

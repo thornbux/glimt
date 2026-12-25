@@ -484,6 +484,7 @@ impl crate::App {
                 outcome.copy_into((path, &still_the_one_picked), into, &kept, naming);
                 job.count_done(1);
             }
+            job.read_stop_the_last_time();
             let stopped = job.is_stopped().then(|| job.stopped_text());
             if listed && outcome.copied > 0 {
                 let _ = report_tx.send(OperationReport {

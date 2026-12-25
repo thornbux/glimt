@@ -2,7 +2,7 @@
 //! size or dimensions, or look alike. Runs over the images of the list in background threads.
 
 use crate::files::file_io::{AsSeen, FileFingerprint, fingerprint, fingerprint_of_file_read};
-use crate::files::file_ops::Removal;
+use crate::files::file_ops::{Removal, StopButton};
 use crate::support::format::{
     ShownText, count, escaped_file_name, escaped_name, human_size, thousands,
 };
@@ -367,7 +367,7 @@ impl crate::App {
             }
         }
         let (mut open, mut start, mut trash, mut show) = (true, false, false, None);
-        let busy = self.file_operations.first_job_and_count().is_some();
+        let busy = self.file_operations.is_any_job_running();
         crate::ui::menus::window(tr("Find Duplicates"))
             .open(&mut open)
             .default_size([620.0, 480.0])
@@ -437,30 +437,19 @@ impl crate::App {
         }
     }
 
-    /// The file job running, as the status line tells it, with a bar and Stop: a Move to Trash
-    /// of the checked files takes a while, and the window shows it until the groups are put
-    /// right at its end.
+    /// The file job running, as the status line tells it, with a bar and Stop. A Move to
+    /// Trash of the checked files takes a while, and the window shows it until the groups are
+    /// put right at its end.
     fn file_job_line(&self, ctx: &egui::Context, ui: &mut egui::Ui) {
-        let Some((job, jobs)) = self.file_operations.first_job_and_count() else {
+        let Some(line) = self.file_operations.jobs_line() else {
             return;
-        };
-        let done = job.done.load(Ordering::Relaxed);
-        let more = match jobs - 1 {
-            0 => ShownText::default(),
-            n => tf!(", and {n} more", n),
         };
         ui.horizontal(|ui| {
             // The count beside the bar, not on it, as in Check Images.
-            let progress = done as f32 / job.total.max(1) as f32;
-            ui.add(egui::ProgressBar::new(progress).desired_width(200.0));
-            ui.show_label(tf!(
-                "{doing} {done} of {total}…{more}",
-                doing = &job.activity,
-                done = thousands(done),
-                total = thousands(job.total),
-                more
-            ));
-            if crate::ui::menus::button(ui, tr("Stop")).clicked() {
+            ui.add(egui::ProgressBar::new(line.progress).desired_width(200.0));
+            ui.show_label(line.text);
+            if line.stop == StopButton::Shown && crate::ui::menus::button(ui, tr("Stop")).clicked()
+            {
                 self.file_operations.stop_jobs();
             }
         });

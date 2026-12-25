@@ -202,7 +202,7 @@ const RETIRED_NAMES: &[&str] = &[
     // Found missing in 0.74.0's first audit.
     "clean_in",          // remove_orphaned_thumbnails_in
     "deleted_rx",        // report_rx
-    "jobs_shown",        // first_job_and_count
+    "jobs_shown",        // jobs_line
     "list_place",        // opened_folder_hash
     "other_lines",       // non_entry_lines
     "root_now",          // typed_root_folder

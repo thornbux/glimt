@@ -4,6 +4,7 @@
 use crate::files::config::{sort_folders_from, sort_folders_path};
 use crate::files::external::is_video;
 use crate::files::file_io::{Identity, is_another_file};
+use crate::files::file_ops::StopButton;
 use crate::model::folder::add_sent_sizes;
 use crate::model::listing::{ImagesAwaited, ReadsFirst, SORTS, Types, list_folder};
 use crate::support::format::{
@@ -2146,20 +2147,12 @@ impl crate::App {
                 if let Some(counted) = &counted {
                     crate::support::test_hooks::noted(&label, counted);
                 }
-                if let Some((job, jobs)) = self.file_operations.first_job_and_count() {
+                if let Some(line) = self.file_operations.jobs_line() {
                     ui.separator();
-                    let more = match jobs - 1 {
-                        0 => ShownText::default(),
-                        n => tf!(", and {n} more", n),
-                    };
-                    ui.show_label(tf!(
-                        "{doing} {done} of {total}…{more}",
-                        doing = &job.activity,
-                        done = thousands(job.done.load(Ordering::Relaxed)),
-                        total = thousands(job.total),
-                        more
-                    ));
-                    if crate::ui::menus::small_button(ui, tr("Stop")).clicked() {
+                    ui.show_label(line.text);
+                    if line.stop == StopButton::Shown
+                        && crate::ui::menus::small_button(ui, tr("Stop")).clicked()
+                    {
                         self.file_operations.stop_jobs();
                     }
                 }

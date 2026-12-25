@@ -1459,8 +1459,8 @@ msgid "Zoom"
 msgstr "Zoom"
 
 #: src/main.rs
-msgid "{doing} {done} of {total}…{more}"
-msgstr "{doing} {done} av {total} …{more}"
+msgid "{activity} {done} of {total}…{more}"
+msgstr "{activity} {done} av {total} …{more}"
 
 #: src/main.rs
 msgid "{name} is gone"
@@ -3533,3 +3533,7 @@ msgstr "Kunne ikke bytte fargeprofil, fordi Glimt fikk en feil"
 #: src/ui/menus.rs
 msgid "{name}: Glimt met an error while it ran the tool"
 msgstr "{name}: Glimt fikk en feil mens verktøyet kjørte"
+
+#: src/files/file_ops.rs
+msgid "Finishing…"
+msgstr "Fullfører …"

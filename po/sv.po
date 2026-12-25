@@ -1648,8 +1648,8 @@ msgstr "Zoom"
 
 #: src/main.rs
 #, fuzzy
-msgid "{doing} {done} of {total}…{more}"
-msgstr "{doing} {done} av {total} …{more}"
+msgid "{activity} {done} of {total}…{more}"
+msgstr "{activity} {done} av {total} …{more}"
 
 #: src/main.rs
 #, fuzzy
@@ -4397,3 +4397,8 @@ msgstr "Färgprofilen kunde inte bytas, eftersom Glimt stötte på ett fel"
 #, fuzzy
 msgid "{name}: Glimt met an error while it ran the tool"
 msgstr "{name}: Glimt stötte på ett fel när verktyget kördes"
+
+#: src/files/file_ops.rs
+#, fuzzy
+msgid "Finishing…"
+msgstr "Slutför …"

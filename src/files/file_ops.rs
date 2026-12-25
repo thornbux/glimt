@@ -520,6 +520,8 @@ pub(crate) struct Job {
     pub(crate) total: usize,
     pub(crate) done: AtomicUsize,
     pub(crate) stop_requested: std::sync::atomic::AtomicBool,
+    /// Whether the job has read `stop_requested` for the last time (`read_stop_the_last_time`).
+    is_past_stop: AtomicBool,
     pub(crate) started: Instant,
     /// Every job writes files, so closing waits for it as long as its thread holds the job.
     _writing: Working,
@@ -542,6 +544,7 @@ impl Job {
             total,
             done: AtomicUsize::new(0),
             stop_requested: Default::default(),
+            is_past_stop: Default::default(),
             started: Instant::now(),
             _writing: Working::new(&crate::files::file_io::WRITING),
             writes,
@@ -558,6 +561,28 @@ impl Job {
     /// Whether Stop was pressed.
     pub(crate) fn is_stopped(&self) -> bool {
         self.stop_requested.load(Ordering::Relaxed)
+    }
+
+    /// Says that the job has read its Stop for the last time: every file was handled, or a Stop
+    /// ended it, and only the work after the files is left, such as the syncs of their folders
+    /// and the report. From then on the job line says so, no Stop is offered for it, and a Stop
+    /// meant for another job does not count it as stopped. A job that never says so is offered
+    /// Stop until it ends. The count of files does not tell this, as a rename counts a photo
+    /// before its sidecars have followed it.
+    pub(crate) fn read_stop_the_last_time(&self) {
+        self.is_past_stop.store(true, Ordering::Relaxed);
+    }
+
+    fn is_past_stop(&self) -> bool {
+        self.is_past_stop.load(Ordering::Relaxed)
+    }
+
+    /// Returns whether a Stop pressed now reaches the job. It does not reach a sidecar write of
+    /// one file. That is an edit the user made, such as the info panel's save, which may wait
+    /// behind a long job. Stop acts between files, so it has nothing to cut short there, and the
+    /// edit would only be lost while the panel shows it as saved.
+    fn takes_stop(&self) -> bool {
+        !self.is_past_stop() && !(self.writes_sidecars() && self.total == 1)
     }
 
     pub(crate) fn count_done(&self, n: usize) {
@@ -595,6 +620,22 @@ impl Job {
             None
         }
     }
+}
+
+/// Whether a Stop button is shown beside the jobs that run.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum StopButton {
+    Shown,
+    /// A Stop would reach none of them.
+    Hidden,
+}
+
+/// What the status bar and Find Duplicates show of the jobs that run (`FileOperations::jobs_line`).
+pub(crate) struct JobsLine {
+    pub(crate) text: ShownText,
+    /// How far the job in the text is, from 0 to 1.
+    pub(crate) progress: f32,
+    pub(crate) stop: StopButton,
 }
 
 /// File operations in the background. It holds the jobs, the files they touch, what they
@@ -874,18 +915,51 @@ impl FileOperations {
             .collect()
     }
 
-    /// The first job running, for the status bar, and how many run.
-    pub(crate) fn first_job_and_count(&self) -> Option<(&Job, usize)> {
-        Some((self.jobs.first()?, self.jobs.len()))
+    /// Returns whether any job runs.
+    pub(crate) fn is_any_job_running(&self) -> bool {
+        !self.jobs.is_empty()
     }
 
-    /// Every job stops after the file at hand, except a sidecar write of one file. That is an
-    /// edit the user made, such as the info panel's save, which may wait behind a long job.
-    /// Stop acts between files, so it has nothing to cut short there, and the edit would only
-    /// be lost while the panel shows it as saved.
+    /// Returns what to show of the jobs that run, or `None` when none does. The first job that
+    /// still handles its files is told, with how many run beside it. Once every job has handled
+    /// its files, the line says that they finish, as a full count does not tell why a job goes on.
+    pub(crate) fn jobs_line(&self) -> Option<JobsLine> {
+        if self.jobs.is_empty() {
+            return None;
+        }
+        let stop = match self.jobs.iter().any(|job| job.takes_stop()) {
+            true => StopButton::Shown,
+            false => StopButton::Hidden,
+        };
+        let Some(job) = self.jobs.iter().find(|job| !job.is_past_stop()) else {
+            return Some(JobsLine {
+                text: tr("Finishing…"),
+                progress: 1.0,
+                stop,
+            });
+        };
+        let done = job.done.load(Ordering::Relaxed);
+        let more = match self.jobs.len() - 1 {
+            0 => ShownText::default(),
+            n => tf!(", and {n} more", n),
+        };
+        Some(JobsLine {
+            text: tf!(
+                "{activity} {done} of {total}…{more}",
+                activity = &job.activity,
+                done = thousands(done),
+                total = thousands(job.total),
+                more
+            ),
+            progress: done as f32 / job.total.max(1) as f32,
+            stop,
+        })
+    }
+
+    /// Every job that a Stop still reaches (`Job::takes_stop`) stops after the file at hand.
     pub(crate) fn stop_jobs(&self) {
         (self.jobs.iter())
-            .filter(|job| !(job.writes_sidecars() && job.total == 1))
+            .filter(|job| job.takes_stop())
             .for_each(|job| job.stop_requested.store(true, Ordering::Relaxed));
     }
 
@@ -2947,6 +3021,7 @@ impl crate::App {
                 }
                 job.count_done(1);
             }
+            job.read_stop_the_last_time();
             if let Some(first) = refused {
                 crate::files::file_io::save_failed(first);
             }
@@ -7942,6 +8017,82 @@ mod tests {
         assert_eq!(app.window.failed_writes_told(), 0);
         assert!(app.notice.text().unwrap_or_default().contains("stopped"));
         assert!(d.join("a.png").exists() && !d.join("c.png").exists());
+        std::fs::remove_dir_all(d).unwrap();
+    }
+
+    /// The job line of the status bar and Find Duplicates offers Stop only while a job still
+    /// reads it, and says that the jobs finish once none does. A Stop then pressed for another
+    /// job does not count a job that has handled its files as stopped.
+    /// Risk: a finished delete shows a full count and a Stop that does nothing (#421), or a Stop
+    /// for a copy keeps a refused trash from asking about its files.
+    #[test]
+    fn a_job_that_handled_its_files_offers_no_stop() {
+        use super::StopButton::{Hidden, Shown};
+        let (mut app, _ctx) = app_on(std::path::Path::new("/none"));
+        let mut start = |activity: &'static str, total, writes| {
+            app.start_job_of(activity, total, writes, Vec::new())
+                .unwrap()
+        };
+        let deleting = start("Deleting", 2, super::JobWrites::TheFiles);
+        let line = |app: &crate::App| {
+            let line = app.file_operations.jobs_line().unwrap();
+            (line.text.to_string(), line.stop)
+        };
+        deleting.count_done(2);
+        assert_eq!(line(&app), ("Deleting 2 of 2…".into(), Shown));
+        deleting.read_stop_the_last_time();
+        assert_eq!(line(&app), ("Finishing…".into(), Hidden));
+        let copies = super::JobWrites::Copies;
+        let copying = app.start_job_of("Copying", 3, copies, Vec::new()).unwrap();
+        assert_eq!(line(&app), ("Copying 0 of 3…, and 1 more".into(), Shown));
+        app.file_operations.stop_jobs();
+        assert!(copying.is_stopped() && !deleting.is_stopped());
+        copying.read_stop_the_last_time();
+        // An edit of one sidecar is told, and no Stop reaches it.
+        let edit = super::JobWrites::TheirSidecars;
+        let edit = app.start_job_of("Keywords", 1, edit, Vec::new()).unwrap();
+        assert_eq!(line(&app), ("Keywords 0 of 1…, and 2 more".into(), Hidden));
+        drop((deleting, copying, edit));
+        app.file_operations.drop_ended_jobs();
+        assert!(app.file_operations.jobs_line().is_none());
+    }
+
+    /// Every job that reads its Stop between files says when it has read it for the last time:
+    /// after the last file, and after a Stop.
+    /// Risk: a job line that never says that the job finishes, or a rename that takes no Stop
+    /// while the sidecars of its last photo still follow it.
+    #[test]
+    fn each_job_says_when_no_stop_reaches_it() {
+        let d = contract_folder("past-stop");
+        let a = d.join("a.png");
+        let picked = crate::files::file_io::PickedFiles::new(vec![a.clone()]);
+        let (_, picked) = picked.wait_for_fingerprints();
+        let new = |writes| super::Job::new("Working", 1, writes, Vec::new());
+        let job = new(super::JobWrites::Copies);
+        let into = (&picked, d.join("sub"));
+        std::fs::create_dir_all(&into.1).unwrap();
+        super::put_files(
+            std::slice::from_ref(&a),
+            (into.0, &into.1),
+            super::Transfer::Copy,
+            &job,
+        );
+        assert!(job.is_past_stop(), "a copy");
+        let job = new(super::JobWrites::TheFiles);
+        rename_files(vec![a.clone()], vec![d.join("r.png")], &job).unwrap();
+        assert!(job.is_past_stop(), "a rename");
+        rename_files(vec![d.join("r.png")], vec![a.clone()], &job).unwrap();
+        for is_stopped in [false, true] {
+            let job = new(super::JobWrites::TheFiles);
+            job.stop_requested
+                .store(is_stopped, super::Ordering::Relaxed);
+            let how = (super::Removal::ForGood, None);
+            let photos = std::slice::from_ref(&a);
+            super::delete_in_chunks(photos, &picked, how, &job, &mut Vec::new());
+            assert!(job.is_past_stop(), "a delete");
+            assert_eq!(a.exists(), is_stopped);
+            std::fs::write(&a, "photo").unwrap();
+        }
         std::fs::remove_dir_all(d).unwrap();
     }
 

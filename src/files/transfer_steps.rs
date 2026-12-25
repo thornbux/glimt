@@ -290,6 +290,7 @@ fn put_photos(
         }
         outcomes.push((target.clone(), outcome));
     }
+    job.inspect(|job| job.read_stop_the_last_time());
     let errors = sync_the_folders_of(from, &outcomes, transfer, pending.into_syncs());
     (outcomes, errors)
 }

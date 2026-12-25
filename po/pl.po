@@ -1648,8 +1648,8 @@ msgstr "Powiększenie"
 
 #: src/main.rs
 #, fuzzy
-msgid "{doing} {done} of {total}…{more}"
-msgstr "{doing} {done} z {total}…{more}"
+msgid "{activity} {done} of {total}…{more}"
+msgstr "{activity} {done} z {total}…{more}"
 
 #: src/main.rs
 #, fuzzy
@@ -4409,3 +4409,8 @@ msgstr "Nie można zmienić profilu kolorów, ponieważ Glimt napotkał błąd"
 #, fuzzy
 msgid "{name}: Glimt met an error while it ran the tool"
 msgstr "{name}: Glimt napotkał błąd podczas uruchamiania narzędzia"
+
+#: src/files/file_ops.rs
+#, fuzzy
+msgid "Finishing…"
+msgstr "Kończenie…"
