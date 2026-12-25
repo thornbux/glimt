@@ -58,12 +58,11 @@ and versions follow [Semantic Versioning](https://semver.org/).
   that subfolder again, until the next time it was read.
 - With subfolders shown, the images of a hidden folder that a new link leads to no longer go
   missing from the list when the folder around it changes.
-- With subfolders shown and the list sorted by date or size, a photo that another program saved
-  anew in a subfolder now goes to its new place when Glimt reads that subfolder again. Before, it
-  kept its old place until F5. It still does so on an NFS share when the program wrote into the
-  photo's own file and did not replace it. Sorted by EXIF date, it still does so anywhere when
-  the file was not replaced, and also when it was on a FAT or exFAT memory card, an NTFS disk or
-  a network share other than NFS.
+- With subfolders shown and the list sorted by date, file creation date or size, a photo that
+  another program saved anew in a subfolder now goes to its new place when Glimt reads that
+  subfolder again. Before, it kept its old place until F5. On an NFS share it still does so when
+  the program wrote into the photo's own file and did not replace it. When the list is sorted by
+  an EXIF date, such a photo can still keep its old place.
 - With subfolders shown, the folder's size in the status bar is now right after another program
   adds, removes or changes photos in one subfolder, in a large tree after a while. Before, it
   stayed as it was until Glimt read the whole tree again.
