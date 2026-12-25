@@ -7,6 +7,7 @@ use crate::images::save::DiskIdentity;
 use crate::support::threads::lock_even_if_poisoned;
 use crate::viewer::view::Failure;
 use crate::{images::raw, metadata::exif};
+use std::collections::hash_map::Entry;
 use std::collections::{HashMap, HashSet};
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
@@ -1463,6 +1464,15 @@ impl ListingProgress {
     }
 }
 
+/// A folder that a walk came to and did not read, which a read of only a part of the tree goes
+/// by (`walk_by_from`).
+pub(crate) enum PassedOver {
+    /// A folder that the walk had read under another name, as a bind mount gives it two.
+    SecondName,
+    /// The folder of the tree, relative to it, that a link leads to, outside the folders walked.
+    LinkLeadsTo(PathBuf),
+}
+
 /// The count of one folder while it is read. A folder whose reading fails partway is not
 /// listed, so when it is dropped without `done`, it takes its folder and images back out of the
 /// listing's counts.
@@ -1616,30 +1626,39 @@ where
     Real: Fn(&Path) -> std::io::Result<PathBuf>,
     List: Fn(&Path, Types) -> std::io::Result<(Vec<PathBuf>, Vec<ListedName>)>,
 {
-    walk_by_from((dir, Path::new("")), types, disk_identity, canonical, list)
+    let whole = [PathBuf::new()];
+    walk_by_from((dir, &whole), types, disk_identity, canonical, list, |_| {})
 }
 
-/// Walks the tree at `dir` as `walk_by` does, but only the folder `from` in it, a path relative
-/// to `dir`, and the folders below it. Its folders and images are named relative to `dir`, as
-/// in a walk of the whole tree, so a subfolder read again replaces its own names in the list. A
-/// link to a folder of the tree outside `from` is not followed. An error for `from` stops it, as
-/// one for `dir` stops the walk of the whole tree.
-pub(crate) fn walk_by_from<Id, Real, List>(
-    (dir, from): (&Path, &Path),
+/// Walks the tree at `dir` as `walk_by` does, but only the folders `starts` in it, paths relative
+/// to `dir` of which none is below another, and the folders below them. Their folders and images
+/// are named relative to `dir`, as in a walk of the whole tree, so subfolders read again replace
+/// their own names in the list. A link to a folder of the tree outside `starts` is not followed.
+/// An error for `dir` itself stops the walk, and one for another start does not. `passed_over`
+/// gets each folder that the walk came to and left out for having another name.
+pub(crate) fn walk_by_from<Id, Real, List, Passed>(
+    (dir, starts): (&Path, &[PathBuf]),
     types: Types,
     disk_identity: Id,
     canonical: Real,
     list: List,
-) -> impl Iterator<Item = Result<WalkedFolder, Unread>> + use<Id, Real, List>
+    mut passed_over: Passed,
+) -> impl Iterator<Item = Result<WalkedFolder, Unread>> + use<Id, Real, List, Passed>
 where
     Id: Fn(&Path) -> Option<DiskIdentity>,
     Real: Fn(&Path) -> std::io::Result<PathBuf>,
     List: Fn(&Path, Types) -> std::io::Result<(Vec<PathBuf>, Vec<ListedName>)>,
+    Passed: FnMut(PassedOver),
 {
-    let start = from.to_path_buf();
-    let (dir, mut todo) = (dir.to_path_buf(), vec![start.clone()]);
+    let starts = starts.to_vec();
+    // Last in, first out: pushed backwards, the folders are read in name order.
+    let (dir, mut todo) = (
+        dir.to_path_buf(),
+        starts.iter().rev().cloned().collect::<Vec<_>>(),
+    );
     let mut failed = false;
-    let mut seen: HashSet<DiskIdentity> = HashSet::new();
+    // Each folder read, with the name in the tree it was read by.
+    let mut seen: HashMap<DiskIdentity, PathBuf> = HashMap::new();
     let folder_id = move |full: &Path| disk_identity(full).unwrap_or_else(|| Err(real_dir(full)));
     let real = real_dir(&dir);
     std::iter::from_fn(move || {
@@ -1649,8 +1668,7 @@ where
             }
             let mut rel = todo.pop()?;
             let full = dir.join(&rel);
-            // The folder the walk starts from, the top of the tree or a subfolder of it.
-            let is_top = rel == start;
+            let is_top = rel.as_os_str().is_empty();
             // A followed link's folder is named by its real path in the tree, so every file has
             // one name, the one `--remote select`'s client gives and marks and stars are kept
             // by. Named through the link, the file was another name than its own. A folder that
@@ -1663,18 +1681,33 @@ where
                         failed = true;
                         return Some(Err((full, e)));
                     }
-                    // A link from the subfolder read again to another part of the tree is
+                    // A subfolder read again that is a link now and leads nowhere is told, as
+                    // one that cannot be read.
+                    Err(e) if starts.contains(&rel) => return Some(Err((full, e))),
+                    // A link from a subfolder read again to a part of the tree not read now is
                     // left out, as the walk of the whole tree reads that part by its own name.
                     // Followed, a link to the top read the whole tree again, and the folders
                     // it read were added to the watched ones again at every change.
                     real_path => match inside(real_path, &real) {
-                        Some(real_rel) if real_rel.starts_with(&start) => rel = real_rel,
-                        _ => continue,
+                        Some(real_rel) if starts.iter().any(|s| real_rel.starts_with(s)) => {
+                            rel = real_rel;
+                        }
+                        Some(real_rel) => {
+                            passed_over(PassedOver::LinkLeadsTo(real_rel));
+                            continue;
+                        }
+                        None => continue,
                     },
                 }
             }
-            if !seen.insert(folder_id(&full)) {
-                continue;
+            match seen.entry(folder_id(&full)) {
+                Entry::Occupied(read) => {
+                    if *read.get() != rel {
+                        passed_over(PassedOver::SecondName);
+                    }
+                    continue;
+                }
+                Entry::Vacant(new) => drop(new.insert(rel.clone())),
             }
             // The time is taken before the folder is read, so the folder watcher sees a file
             // made while it is read, which the read itself may have missed.
@@ -1829,10 +1862,10 @@ pub fn list_tree(
     top: impl FnOnce(&[PathBuf]),
     part: impl FnMut(&FolderReadWhole),
 ) -> Result<ListedTree, Unread> {
-    let whole = Path::new("");
+    let whole = [PathBuf::new()];
     let (counted, _) = ListingCounter::new();
-    walk_tree((dir, whole), types, stop, awaited, &counted, top, part).map(
-        |(own, mut out, read, left_out)| {
+    walk_tree((dir, &whole), types, stop, awaited, &counted, top, part).map(
+        |((own, mut out, read, left_out), _)| {
             // In name order, as list_folder gives a single folder; sort_by_names builds on that.
             out.sort_unstable();
             (own, out, read, left_out)
@@ -1843,18 +1876,19 @@ pub fn list_tree(
 /// Reads the tree at `dir` as `list_tree` does, but gives its images in the order the walk
 /// found them, which is the order of the images that `part` gets. The listing of a tree keeps
 /// what it looked at of each image by its place in that order, for the sort of the whole list.
-/// With `from` other than empty, it reads only that subfolder of the tree and the folders below
-/// it (`walk_by_from`), with their names relative to `dir`, and `top` is not called. Each folder
-/// and image it reads is counted with `counted`, for the status bar.
+/// It reads only the folders `starts` of the tree and those below them (`walk_by_from`), with
+/// their names relative to `dir`. The whole tree is the one start "", and without it `top` is
+/// not called and no start that cannot be read fails the walk. Each folder and image it reads is
+/// counted with `counted`, for the status bar. Returns with the tree what the walk passed over.
 pub fn walk_tree(
-    (dir, from): (&Path, &Path),
+    (dir, starts): (&Path, &[PathBuf]),
     types: Types,
     stop: &std::sync::atomic::AtomicBool,
     awaited: &ImagesAwaited,
     counted: &ListingCounter,
     top: impl FnOnce(&[PathBuf]),
     mut part: impl FnMut(&FolderReadWhole),
-) -> Result<ListedTree, Unread> {
+) -> Result<(ListedTree, Vec<PassedOver>), Unread> {
     use std::sync::atomic::Ordering::Relaxed;
     let (mut own, mut top, mut out) = (Vec::new(), Some(top), Vec::new());
     let (mut read, mut left_out) = (Vec::new(), Vec::new());
@@ -1875,19 +1909,21 @@ pub fn walk_tree(
         )
     };
     let canonical = |p: &Path| std::fs::canonicalize(p);
+    let passed = std::cell::RefCell::new(Vec::new());
     let walked = walk_by_from(
-        (dir, from),
+        (dir, starts),
         types,
         crate::images::save::disk_identity,
         canonical,
         list,
+        |folder| passed.borrow_mut().push(folder),
     );
     for walked in walked.take_while(|_| !stop.load(Relaxed)) {
         let (rel, dirs, files, modified) = match walked {
             Ok(walked) => walked,
             // The walk stops after an error for `dir`, so that one is the only error that
             // comes before `dir` itself was read.
-            Err(unread) if read.is_empty() => return Err(unread),
+            Err(unread) if unread.0 == dir => return Err(unread),
             // The folder is not watched, because its time alone tells nothing that can be read.
             // On cifs a folder without access answers a new time at each look, and the tree
             // was read again from the start for ever (#382). A change of its name or a removal
@@ -1921,7 +1957,7 @@ pub fn walk_tree(
             own = dirs;
         }
     }
-    Ok((own, out, read, left_out))
+    Ok(((own, out, read, left_out), passed.into_inner()))
 }
 
 /// Returns `dir` in the form Glimt keeps and compares folders by: its real path, with its links
@@ -2697,18 +2733,60 @@ mod tests {
             hidden: false,
         };
         let real = |p: &std::path::Path| std::fs::canonicalize(p);
-        let from = std::path::Path::new("s1");
+        let mut led_to = Vec::new();
         let walked = super::walk_by_from(
-            (&dir, from),
+            (&dir, &["s1".into()]),
             types,
             crate::images::save::disk_identity,
             real,
             super::list_folder,
+            |passed| match passed {
+                super::PassedOver::LinkLeadsTo(folder) => led_to.push(folder),
+                super::PassedOver::SecondName => panic!("a second name"),
+            },
         );
         let mut folders: Vec<std::path::PathBuf> =
             walked.map(Result::unwrap).map(|(rel, ..)| rel).collect();
         folders.sort();
+        led_to.sort();
+        assert_eq!(led_to, ["", "s2"].map(std::path::PathBuf::from));
         assert_eq!(folders, ["s1", "s1/deep"].map(std::path::PathBuf::from));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// A folder that two of the folders read again both hold, as a bind mount gives it a second
+    /// name, is read once and told, as only a walk of the whole tree knows which name it has.
+    #[test]
+    fn a_folder_with_a_second_name_is_told() {
+        let dir = std::env::temp_dir().join(format!("glimt-test-twins-{}", std::process::id()));
+        for sub in ["s1/twin", "s2/twin"] {
+            std::fs::create_dir_all(dir.join(sub)).unwrap();
+        }
+        let types = super::Types {
+            images: true,
+            raw: true,
+            videos: true,
+            hidden: false,
+        };
+        let identity = |p: &std::path::Path| match p.ends_with("twin") {
+            true => Some(Ok((0, 0))),
+            false => crate::images::save::disk_identity(p),
+        };
+        let mut second_names = 0;
+        let walked = super::walk_by_from(
+            (&dir, &["s1".into(), "s2".into()]),
+            types,
+            identity,
+            |p| std::fs::canonicalize(p),
+            super::list_folder,
+            |passed| second_names += usize::from(matches!(passed, super::PassedOver::SecondName)),
+        );
+        let folders: Vec<_> = walked.map(Result::unwrap).map(|(rel, ..)| rel).collect();
+        assert_eq!(
+            folders,
+            ["s1", "s1/twin", "s2"].map(std::path::PathBuf::from)
+        );
+        assert_eq!(second_names, 1);
         std::fs::remove_dir_all(dir).unwrap();
     }
 
