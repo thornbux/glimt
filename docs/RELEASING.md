@@ -46,7 +46,8 @@ standing authorization below covering it.
   standing authorization below.
 - **A standing authorization.** Since 2026-11-28 the maintainer has authorized each next
   planned release to be rolled out without asking for the bump, the tag, `main` or the website,
-  once its audit is clean and every check is green, until the maintainer withdraws it. It does
+  once its audit is done with no must fix known and every check is green (GitHub's own run of the
+  release tests is not waited for, see *The steps*), until the maintainer withdraws it. It does
   not cover 1.0: its work, branch, bump and tag wait for the maintainer's explicit yes.
   Everything else is asked as before (AGENTS.md, *What an agent decides, and what it asks*),
   and a red check stops the rollout and is reported.
@@ -137,21 +138,25 @@ The limits decided, one record each in [docs/adr/](adr/):
 A release gathers its work on a release branch, `release-X.Y.Z`. Each feature or fix is a
 branch made from it and merged back into it; `main` gets the release branch only at the tag.
 
-1. **The version.** The version in `Cargo.toml` and in the header of `docs/glimt.1`, a section
-   in `CHANGELOG.md` with its link (`source_rules::every_release_in_the_changelog_has_its_link`),
-   and a `<release>` line in `assets/io.github.thornbux.Glimt.metainfo.xml`. New command-line
+1. **The Flatpak image.** Dependabot does not move a container's digest, so take the tag's
+   current digest (the command is in `release.yml`), which brings the image's fixes. This
+   step comes first, so the audit covers it.
+2. **The audit.** Two rounds, and more only for a must fix (*The rules a release follows*). The dry
+   run, the release tests and the tests under load run once beside round 1, on the commit it reads.
+3. **The version,** set after the audit's last round. The version in `Cargo.toml` and in the
+   header of `docs/glimt.1`, a section in `CHANGELOG.md` with its link
+   (`source_rules::every_release_in_the_changelog_has_its_link`), and a `<release>` line in `assets/io.github.thornbux.Glimt.metainfo.xml`. New command-line
    options go in the man page too. The release workflow checks each, and CI validates the
    metainfo and the desktop file (`appstreamcli`, `desktop-file-validate`). After the bump, run
    `cargo update -p glimt --offline`, `python3 tools/sbom.py` and `python3 tools/flatpak-sources.py`
    (through `tools/check.sh "…"` on a computer without cargo), so `Cargo.lock`, `sbom.cdx.json`
    and `flatpak/cargo-sources.json` follow the version; CI refuses a commit where they do not.
-2. **The Flatpak image.** Dependabot does not move a container's digest, so take the tag's
-   current digest (the command is in `release.yml`), which brings the image's fixes. These two
-   steps come first, so the audit covers them.
-3. **The audit.** Two rounds, and more only for a must fix (*The rules a release follows*). The dry
-   run, the release tests and the tests under load run once beside round 1, on the commit it reads.
+   The main session reads this commit itself, and steps 4 to 6 run on it.
 4. **The release tests.** `tools/release-tests/run.sh` on the very commit that gets the tag
-   (below), a full run, never `QUICK=1`.
+   (below), a full run, never `QUICK=1`. When that run is green on the maintainer's test machine,
+   the tag does not wait for GitHub's own run of the same tests on the same commit. That run is
+   read when it ends, and a failure in it is examined like any other. One already red before the tag
+   stops the tag.
 5. **The dry run.** Start the Release workflow by hand on the release branch, which builds and
    smoke-tests every package and publishes nothing. The branch must be on GitHub first
    (`git push origin release-X.Y.Z`; delete it there afterwards):
@@ -167,7 +172,7 @@ branch made from it and merged back into it; `main` gets the release branch only
    of 0.100.0 unseen.
 7. **The tag.** `main` is fast-forwarded to the tested commit
    (`git merge --ff-only release-X.Y.Z`). If it cannot be, the release branch is first rebased
-   onto `main` or merged with it, and steps 3 to 6 run again on the new commit. The tag
+   onto `main` or merged with it, and steps 2 to 6 run again on the new commit. The tag
    `vX.Y.Z` is an annotated tag (`git tag -a vX.Y.Z -m "Glimt X.Y.Z"`) on that same commit, and
    `main` and the tag are pushed together (`git push --atomic origin main vX.Y.Z`), so the
    workflow never sees the tag before `main` holds it. The release workflow builds and
