@@ -95,7 +95,9 @@ mark, start = ('echo "-- ', "\nas_version new\n") if old else ('section "', "")
 first = s.index("\n" + mark, user)
 end = s.index('\necho "-- not tested here')
 head, body = s[:first], s[first:end]
-sections = [x for x in re.split("\n(?=" + re.escape(mark) + ")", body) if x.strip()]
+def split(text):
+    return [x for x in re.split("\n(?=" + re.escape(mark) + ")", text) if x.strip()]
+sections = split(body)
 timings = [x for x in sections if x.startswith(mark + "timings")]
 checks = [x for x in sections if not x.startswith(mark + "timings")]
 # Each section's seconds in an earlier run (section-times.txt, "seconds<tab>title", from the
@@ -131,9 +133,10 @@ if calls:
 # NEW alone. One that names OLD anywhere but in its loop and its notes compares the two, and runs both.
 both = "for v in new old; do"
 try:
-    before = open(f"{work}/old/tools/release-tests/tests.sh").read()
+    text = open(f"{work}/old/tools/release-tests/tests.sh").read()
+    before = {x.strip() for x in split(text[:text.index('\necho "-- not tested here')])}
 except OSError:
-    before = ""
+    before = set()
 def compares(x):
     rest = re.sub(r'\bnote "[^"]*(?:"[^"\n]*"[^"\n]*)*"', "", code(x).replace(both, ""))
     return re.search(r"(?<![a-zA-Z])old(?![a-zA-Z])", rest)
