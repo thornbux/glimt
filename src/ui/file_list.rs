@@ -2633,7 +2633,9 @@ fn status_line(
     ShownText::join(&parts, &ShownText::untranslated(" · "))
 }
 
-/// Draws the Stop of `job` with `button` while one reaches it, and that it stops once pressed.
+/// Draws the Stop of `job` with `button` while one reaches it, and that it stops once pressed. The
+/// Stop is named by the job, so that a click or a key begun on another button, or on another job's
+/// Stop, does not reach it when it comes in that one's place.
 pub(crate) fn stop_or_stopping(
     ui: &mut egui::Ui,
     job: &Job,
@@ -2641,7 +2643,7 @@ pub(crate) fn stop_or_stopping(
 ) {
     match job.state() {
         JobState::Running(StopButton::Shown) => {
-            if button(ui).clicked() {
+            if ui.push_id(std::ptr::from_ref(job), button).inner.clicked() {
                 job.ask_to_stop();
             }
         }
@@ -2681,15 +2683,11 @@ fn job_row(ui: &mut egui::Ui, job: &Job) {
     if job.state() == JobState::Finishing {
         ui.show_label(tr("Finishing…"));
     }
-    // Named by the job, as the rows move up when one ends, and a click must not reach the Stop
-    // that came in its place.
-    ui.push_id(std::ptr::from_ref(job), |ui| {
-        stop_or_stopping(ui, job, |ui| {
-            let stop = button(ui, tr("Stop"));
-            let said = ShownText::join([&tr("Stop"), &job.line()], &ShownText::untranslated(", "));
-            stop.widget_info(|| crate::ui::menus::spoken(egui::Role::Button, true, &said));
-            crate::support::test_hooks::noted(&stop, &format!("Stop, {}", job.activity))
-        });
+    stop_or_stopping(ui, job, |ui| {
+        let stop = button(ui, tr("Stop"));
+        let said = ShownText::join([&tr("Stop"), &job.line()], &ShownText::untranslated(", "));
+        stop.widget_info(|| crate::ui::menus::spoken(egui::Role::Button, true, &said));
+        crate::support::test_hooks::noted(&stop, &format!("Stop, {}", job.activity))
     });
 }
 
@@ -3356,8 +3354,16 @@ mod tests {
         let texts = frame(&mut app, Vec::new());
         assert!(!is_drawn(&texts, "Exporting") && !copying.0.was_stopped());
         frame(&mut app, click_at(middle_of(&texts, "2 jobs")));
+        // The Stop takes the place of the button while the mouse is pressed on it, and is not
+        // clicked by the release.
+        let (_, button) = texts.iter().find(|(t, _)| t.starts_with("2 jobs")).unwrap();
+        let mut press = click_at(button.left_center() + egui::vec2(2.0, 0.0));
+        let release = press.pop().unwrap();
+        frame(&mut app, press);
         drop(exporting);
         app.file_operations.drop_ended_jobs();
+        frame(&mut app, vec![release]);
+        assert!(!copying.0.was_stopped());
         frame(&mut app, Vec::new());
         let texts = frame(&mut app, Vec::new());
         assert!(!is_drawn(&texts, "2 jobs") && !is_drawn(&texts, "Exporting"));
