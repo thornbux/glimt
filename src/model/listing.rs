@@ -829,12 +829,10 @@ impl NameHashes {
     /// Notes in `read` the folder of `folder` that the walk read whole, when the list may hold a
     /// name in or below it that is gone: fewer of the list's names were found in it than it
     /// had, or a folder of the list below it is not among those it holds now. A folder is judged
-    /// gone only by the rules the walk read its parent by (`lists_folder_named`). One that the
-    /// read leaves out by rule, a hidden folder while hidden files are not shown, is in the list
-    /// because the walk reached it through a link, so only its own read tells which of its
-    /// names are gone, and its names stay when its parent is read. A hidden folder listed while
-    /// hidden files were shown is not among them: Show Hidden Files turned off takes its names
-    /// out of the list before the next listing begins (`App::leave_out_names_not_shown`).
+    /// gone only by the rules the walk read its parent by (`lists_folder_named`), here and in
+    /// `ReadWhole::leaves_out`. A hidden folder listed while hidden files were shown is not among
+    /// those that the rules leave out: Show Hidden Files turned off takes its names out of the
+    /// list before the next listing begins (`App::leave_out_names_not_shown`).
     pub fn note_folder(&self, folder: &FolderReadWhole, read: &mut ReadWhole) {
         let at = folder.folder.as_os_str().as_encoded_bytes();
         let images = &folder.so_far[folder.first..];
@@ -847,21 +845,18 @@ impl NameHashes {
             .filter_map(|d| d.file_name())
             .map(|n| folder.folder.join(n).into_os_string().into_encoded_bytes())
             .collect();
-        let below = self.below.get(at).into_iter().flatten();
-        let is_read_by_rule = |child: &&Vec<u8>| {
+        let mut below = self.below.get(at).into_iter().flatten();
+        let is_read_by_rule = |child: &Vec<u8>| {
             let name = child.rsplit(|&b| b == b'/').next().unwrap_or(child);
             lists_folder_named(name, folder.types)
         };
-        let vanished = (below.clone())
-            .filter(is_read_by_rule)
-            .any(|child| !subfolders.contains(child));
+        let vanished = below.any(|child| is_read_by_rule(child) && !subfolders.contains(child));
         if fewer || vanished {
+            read.types = Some(folder.types);
             read.folders.insert(at.to_vec());
             let names = images.iter().map(|f| name_hash(f.0.as_encoded_bytes()));
             let subfolders = subfolders.iter().map(|f| name_hash(f));
-            let reached_through_links = below.filter(|c| !is_read_by_rule(c)).map(|c| name_hash(c));
-            read.found
-                .extend(names.chain(subfolders).chain(reached_through_links));
+            read.found.extend(names.chain(subfolders));
         }
     }
 }
@@ -890,6 +885,8 @@ pub struct FolderReadWhole<'a> {
 pub struct ReadWhole {
     folders: HashSet<Vec<u8>>,
     found: HashSet<u64>,
+    /// The types the walk lists, once a folder is here.
+    types: Option<Types>,
 }
 
 impl ReadWhole {
@@ -900,7 +897,11 @@ impl ReadWhole {
 
     /// Returns whether `name`, a name of the list relative to the tree, lies in a folder read
     /// whole that no longer holds it, or below a folder read whole that no longer holds the
-    /// folder on its way. Each folder above it is one lookup.
+    /// folder on its way. Each folder above it is one lookup. A folder on its way that the walk
+    /// leaves out by rule, a hidden one while hidden files are not shown, is in the list because
+    /// the walk reached it through a link, so only its own read tells which of its names are
+    /// gone. Before, only those that the list held when the listing began were spared, and the
+    /// images of one that a new link led to left the list again when its parent was read.
     pub fn leaves_out(&self, name: &std::ffi::OsStr) -> bool {
         if self.folders.is_empty() {
             return false;
@@ -913,7 +914,13 @@ impl ReadWhole {
         for end in ends {
             let folder = &name[..above];
             if self.folders.contains(folder) && !self.found.contains(&name_hash(&name[..end])) {
-                return true;
+                let step = name[above..end]
+                    .strip_prefix(b"/")
+                    .unwrap_or(&name[above..end]);
+                let is_judged = |types| end == name.len() || lists_folder_named(step, types);
+                if self.types.is_none_or(is_judged) {
+                    return true;
+                }
             }
             above = end;
         }
@@ -2339,6 +2346,9 @@ mod tests {
                 false => assert_eq!(gone, [&list[2]], "hidden off"),
                 true => assert_eq!(gone, [&list[1], &list[2]], "hidden on"),
             }
+            // One that a new link leads to, which the list did not hold, stays as well.
+            let new_there = std::ffi::OsStr::new("..new/d.png");
+            assert_eq!(read.leaves_out(new_there), hidden, "a new hidden folder");
         }
     }
 
