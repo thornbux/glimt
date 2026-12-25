@@ -1363,7 +1363,8 @@ impl crate::App {
             repaint.request_repaint();
             let mut errors = Vec::new();
             let how = (removal, delete_log.as_mut());
-            let (gone, sides, changed) = delete_in_chunks(&paths, &picked, how, &job, &mut errors);
+            let deleted = delete_in_chunks(&paths, &picked, how, &job, &mut errors);
+            let (gone, sides, not_deleted) = (deleted.gone, deleted.sides, deleted.not_deleted);
             let mut told = delete_plan::told(removal, paths.len(), &errors, &job);
             // The log's failure is told as a failed write of its own, beside the delete's text.
             let log_failure = delete_log
@@ -1398,7 +1399,7 @@ impl crate::App {
             });
             let failed_and_stopped = (!errors.is_empty(), job.is_stopped());
             let refused =
-                delete_plan::refused_by_the_trash(removal, failed_and_stopped, &paths, &changed);
+                delete_plan::refused_by_the_trash(removal, failed_and_stopped, &not_deleted);
             let _ = report_tx.send(OperationReport {
                 untrashable: refused.and_then(|refused| left_by_trash_as_picked(&refused, &picked)),
                 requested: paths,
@@ -6699,13 +6700,14 @@ mod tests {
                     super::Job::new("Deleting", all.len(), super::JobWrites::TheFiles, vec![]);
                 let mut errors = Vec::new();
                 crate::metadata::xmp::FOLDERS_LISTED.with(|listed| listed.set(0));
-                let (gone, sides, _) = crate::files::delete_steps::delete_in_chunks(
+                let deleted = crate::files::delete_steps::delete_in_chunks(
                     &all,
                     &picked,
                     (removal, None),
                     &job,
                     &mut errors,
                 );
+                let (gone, sides) = (deleted.gone, deleted.sides);
                 let case = format!("{removal:?} {stays:?} {errors:?}");
                 // The folder is read once for the whole job, not once for each chunk.
                 let listed = crate::metadata::xmp::FOLDERS_LISTED.with(|listed| listed.get());
@@ -6884,7 +6886,7 @@ mod tests {
         let picked = crate::files::file_io::PickedFiles::new(case.picked.clone());
         let (_, picked) = picked.wait_for_fingerprints();
         let (how, mut errors) = ((removal, log.as_mut()), Vec::new());
-        let (_gone, _sides, _changed) = crate::files::delete_steps::delete_in_chunks(
+        let _deleted = crate::files::delete_steps::delete_in_chunks(
             &case.picked,
             &picked,
             how,
@@ -8881,23 +8883,14 @@ mod tests {
         std::fs::remove_dir_all(dir).unwrap();
     }
 
-    /// Of the files the trash refused, only those still there on a network or cloud mount are
-    /// left to ask about, with that mount's type. A file that went after all and a file of a
-    /// local folder are not. Each folder's mount is looked up once.
+    /// Of the files the trash refused, only those on a network or cloud mount are left to ask
+    /// about, with that mount's type. A file of a local folder is not. Each folder's mount is
+    /// looked up once, and no file is looked at, as the delete has judged each: the files here are
+    /// not on the disk (#421).
     #[test]
-    fn leaves_to_ask_about_only_files_still_on_a_network_mount() {
+    fn leaves_to_ask_about_only_files_on_a_network_mount() {
         use std::path::{Path, PathBuf};
-        let dir = std::env::temp_dir().join(format!("glimt-test-left-{}", std::process::id()));
-        let (cloud, local) = (dir.join("cloud"), dir.join("local"));
-        std::fs::create_dir_all(&cloud).unwrap();
-        std::fs::create_dir_all(&local).unwrap();
-        for file in [
-            cloud.join("a.png"),
-            cloud.join("b.png"),
-            local.join("c.png"),
-        ] {
-            crate::files::file_io::create_file(&file, "").unwrap();
-        }
+        let (cloud, local) = (PathBuf::from("/none/cloud"), PathBuf::from("/none/local"));
         let looked = std::cell::Cell::new(0);
         let file_system_type = |folder: &Path| {
             looked.set(looked.get() + 1);
@@ -8910,7 +8903,7 @@ mod tests {
                 .to_owned(),
             )
         };
-        let paths: Vec<PathBuf> = ["a.png", "gone.png", "b.png"]
+        let paths: Vec<PathBuf> = ["a.png", "b.png"]
             .map(|n| cloud.join(n))
             .into_iter()
             .chain([local.join("c.png")])
@@ -8931,6 +8924,106 @@ mod tests {
         let davfs = |_: &Path| Some("fuse.https://me@dav.example/photos".to_owned());
         let left = crate::files::delete_steps::left_by_trash(&[cloud.join("a.png")], davfs);
         assert_eq!(left, Some(("fuse".into(), vec![cloud.join("a.png")])));
+    }
+
+    /// A delete judges every file it was given, each once: it is gone, or the delete says what it
+    /// knows of it. On a share, a file that the failed gio took is told from one it refused by
+    /// the look that judged it, and one on a share that is no longer mounted (ENOTCONN) may still
+    /// be there. After the job, no refused file is looked at again.
+    /// Risk: the question asks about files that went, or the share is looked through twice.
+    #[test]
+    fn a_delete_judges_every_file_once() {
+        use crate::files::delete_plan::NotDeleted::{
+            self, LeftAlone, MayBeThere, NothingAtItsName, StillThere,
+        };
+        use crate::support::threads::BREAKING_FILES;
+        let dir = std::env::temp_dir().join(format!("glimt-test-judged-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let pid = std::process::id();
+        let photo = |n: &str| dir.join(format!("{n}-{pid}.jpg"));
+        let deleted = |removal,
+                       names: &[&str],
+                       after_the_pick: &dyn Fn(&super::Job),
+                       expected: &[(&str, NotDeleted)]| {
+            let photos: Vec<PathBuf> = names.iter().map(|n| photo(n)).collect();
+            photos
+                .iter()
+                .for_each(|p| std::fs::write(p, "photo").unwrap());
+            let picked = crate::files::file_io::PickedFiles::new(photos.clone());
+            let (_, picked) = picked.wait_for_fingerprints();
+            let writes = super::JobWrites::TheFiles;
+            let job = super::Job::new("Deleting", photos.len(), writes, Vec::new());
+            after_the_pick(&job);
+            let mut errors = Vec::new();
+            let deleted =
+                super::delete_in_chunks(&photos, &picked, (removal, None), &job, &mut errors);
+            crate::files::trash::GIO_REFUSES_IN_A_TEST.set(None);
+            let mut told = deleted.not_deleted.clone();
+            told.sort_by(|a, b| a.0.cmp(&b.0));
+            let mut expected: Vec<_> = expected.iter().map(|(n, how)| (photo(n), *how)).collect();
+            expected.sort_by(|a, b| a.0.cmp(&b.0));
+            assert_eq!(told, expected, "{removal:?} {names:?} {errors:?}");
+            let judged = deleted.gone.iter().chain(told.iter().map(|(p, _)| p));
+            let judged: std::collections::BTreeSet<&PathBuf> = judged.collect();
+            assert_eq!(judged, photos.iter().collect(), "{removal:?} {names:?}");
+            assert_eq!(deleted.gone.len() + told.len(), photos.len());
+            empty_trash_of(&dir);
+        };
+        let (trash, for_good) = (super::Removal::Trash, super::Removal::ForGood);
+        let change = |_: &super::Job| {
+            std::fs::write(photo("changed"), "another photo").unwrap();
+            std::fs::remove_file(photo("taken")).unwrap();
+        };
+        for removal in [trash, for_good] {
+            let names = ["changed", "goes", "taken"];
+            let expected = [("changed", LeftAlone), ("taken", NothingAtItsName)];
+            deleted(removal, &names, &change, &expected);
+            let stop = |job: &super::Job| job.stop_requested.store(true, super::Ordering::Relaxed);
+            deleted(
+                removal,
+                &["a", "b"],
+                &stop,
+                &[("a", StillThere), ("b", StillThere)],
+            );
+            let breaks = |_: &super::Job| lock_even_if_poisoned(&BREAKING_FILES).push(photo("br"));
+            deleted(removal, &["br"], &breaks, &[("br", MayBeThere)]);
+            lock_even_if_poisoned(&BREAKING_FILES).retain(|p| *p != photo("br"));
+        }
+        // gio takes "goes" and refuses "refused", on this disk and on a share.
+        let refuse = |_: &super::Job| {
+            crate::files::trash::GIO_REFUSES_IN_A_TEST.set(Some(vec![photo("refused")]));
+        };
+        deleted(
+            trash,
+            &["goes", "refused"],
+            &refuse,
+            &[("refused", StillThere)],
+        );
+        let share = crate::support::test_support::SimulatedShare::over(&dir);
+        share.mounts_nfs_at(&dir);
+        let expected = [("goes", NothingAtItsName), ("refused", MayBeThere)];
+        deleted(trash, &["goes", "refused"], &refuse, &expected);
+        // The share is unmounted while gio runs: the look after it answers nothing.
+        let unmount = |job: &super::Job| {
+            refuse(job);
+            share.fails_after_step(
+                &photo("goes"),
+                &[&photo("goes"), &photo("refused")],
+                libc::ENOTCONN,
+            );
+        };
+        let expected = [("goes", MayBeThere), ("refused", MayBeThere)];
+        deleted(trash, &["goes", "refused"], &unmount, &expected);
+        // The question's list is made without a look.
+        let looks = share.looks_made();
+        let left = crate::files::delete_steps::left_by_trash(
+            &[photo("refused")],
+            |_: &std::path::Path| Some("cifs".to_owned()),
+        );
+        assert!(left.is_some());
+        assert_eq!(share.looks_made(), looks);
+        drop(share);
         std::fs::remove_dir_all(dir).unwrap();
     }
 

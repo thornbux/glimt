@@ -8,6 +8,7 @@
 //! stem, is the rule of a Move (`transfer_plan::Leaving`), counted over the whole job with the
 //! folders read once (`xmp::AdobeNames::leaving`), whatever the chunks.
 
+use crate::files::file_io::StepError;
 use crate::files::file_ops::{Job, Removal};
 use crate::files::transfer_plan::StepFailed;
 use crate::files::trash::TrashMove;
@@ -36,6 +37,52 @@ impl FolderTrashed {
         match self {
             FolderTrashed::Gone => vec![dir.to_path_buf()],
             FolderTrashed::Failed => Vec::new(),
+        }
+    }
+}
+
+/// What a delete knows of a file that it was asked to delete and that did not surely go. Each
+/// is judged where its step or its look was made, so that nothing after the delete looks at the
+/// file again: on a share, a second look at each of 100,000 refused files took minutes (#421).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum NotDeleted {
+    /// The delete did nothing to it, as it is no longer the file picked, or no look could tell
+    /// that it is.
+    LeftAlone,
+    /// Its step surely did nothing, it was put back, or the delete stopped before it.
+    StillThere,
+    /// Its step may have been done, as when a share lost the answer.
+    MayBeThere,
+    /// A look found nothing at its name. Another program took the file away, or on a share the
+    /// trash's program did before it failed.
+    NothingAtItsName,
+}
+
+impl NotDeleted {
+    /// Returns what the look right before a delete tells of a file that it refused with
+    /// `error` (`PickedFingerprints::still_the_one_picked`, whose NotFound is only ever that of
+    /// a look that found nothing).
+    pub(crate) fn by_the_look_before(error: &std::io::Error) -> NotDeleted {
+        match error.kind() {
+            std::io::ErrorKind::NotFound => NotDeleted::NothingAtItsName,
+            _ => NotDeleted::LeftAlone,
+        }
+    }
+
+    /// Returns what the failed step of a file tells, by its error and how it failed.
+    pub(crate) fn by_its_step((error, failed): (&StepError, StepFailed)) -> NotDeleted {
+        match failed {
+            _ if error.has_nothing_at_its_name() => NotDeleted::NothingAtItsName,
+            StepFailed::SurelyNot => NotDeleted::StillThere,
+            StepFailed::MayHaveBeenDone => NotDeleted::MayBeThere,
+        }
+    }
+
+    /// Returns whether the file may be deleted for good instead, when the trash did not take it.
+    fn is_worth_asking_about(self) -> bool {
+        match self {
+            NotDeleted::StillThere | NotDeleted::MayBeThere => true,
+            NotDeleted::LeftAlone | NotDeleted::NothingAtItsName => false,
         }
     }
 }
@@ -314,22 +361,27 @@ pub(crate) fn told(
     told
 }
 
-/// Returns the files of `paths` that the trash refused, for the question whether to delete them
-/// for good: after a move to the trash (`removal`) that told an error and was not stopped, those
-/// not left alone (`left_alone`), as a file left alone is another file now. Those not reached
-/// after a Stop are still there, as after a failure, and no question is asked. Returns `None`
-/// when no question is asked.
+/// Returns the files that the trash refused, for the question whether to delete them for good:
+/// after a move to the trash (`removal`) that told an error and was not stopped, those of
+/// `not_deleted` that are or may be there as they were picked. A file left alone is another file
+/// now, and a file with nothing at its name went or was taken away. Those not reached after a
+/// Stop are still there, as after a failure, and no question is asked. Returns `None` when no
+/// question is asked.
+///
+/// shortcut: a file whose rename into or out of the trash lost its answer on a share is asked
+/// about though it may have gone, as no look follows the job. The list, read again, then lacks
+/// it, and the notice about files no longer shown counts it as refused; look at those few alone
+/// if users meet it.
 pub(crate) fn refused_by_the_trash(
     removal: Removal,
     (any_failed, is_stopped): (bool, bool),
-    paths: &[PathBuf],
-    left_alone: &HashSet<PathBuf>,
+    not_deleted: &[(PathBuf, NotDeleted)],
 ) -> Option<Vec<PathBuf>> {
     let is_refused = removal == Removal::Trash && any_failed && !is_stopped;
     is_refused.then(|| {
-        (paths.iter())
-            .filter(|p| !left_alone.contains(*p))
-            .cloned()
+        (not_deleted.iter())
+            .filter(|(_, how)| how.is_worth_asking_about())
+            .map(|(p, _)| p.clone())
             .collect()
     })
 }
@@ -547,17 +599,22 @@ mod tests {
         );
     }
 
-    /// Risk: the question to delete for good is asked of a file left alone, or after a Stop.
+    /// Risk: the question to delete for good is asked of a file left alone or gone, or after a
+    /// Stop.
     #[test]
     fn the_trash_refuses_only_after_a_failure() {
-        let paths = [p("a.jpg"), p("b.jpg")];
-        let alone = HashSet::from([p("b.jpg")]);
+        let not_deleted = [
+            (p("a.jpg"), NotDeleted::StillThere),
+            (p("b.jpg"), NotDeleted::LeftAlone),
+            (p("c.jpg"), NotDeleted::MayBeThere),
+            (p("d.jpg"), NotDeleted::NothingAtItsName),
+        ];
         let refused = |removal, failed_and_stopped| {
-            refused_by_the_trash(removal, failed_and_stopped, &paths, &alone)
+            refused_by_the_trash(removal, failed_and_stopped, &not_deleted)
         };
         assert_eq!(
             refused(Removal::Trash, (true, false)),
-            Some(vec![p("a.jpg")])
+            Some(vec![p("a.jpg"), p("c.jpg")])
         );
         assert_eq!(refused(Removal::Trash, (true, true)), None);
         assert_eq!(refused(Removal::Trash, (false, false)), None);

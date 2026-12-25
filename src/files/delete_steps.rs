@@ -3,7 +3,7 @@
 //! through file_io.
 
 use crate::files::delete_plan::{
-    self, AfterTheDelete, KeepLog, LookAfter, Removed, TrashedSidecar, WentToTheTrash,
+    self, AfterTheDelete, KeepLog, LookAfter, NotDeleted, Removed, TrashedSidecar, WentToTheTrash,
     after_the_delete, kept_after_a_failed_give_back, kept_after_a_failed_put_aside,
 };
 use crate::files::file_io::{
@@ -20,11 +20,23 @@ use crate::{files::journal, metadata::xmp, tf};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
-/// Returns the files of `paths` that are still there on a network or cloud mount, with the
-/// mount's type as it is shown to the user (`shown_type`), after the trash refused them. Returns
-/// `None` when there are none, such as when the trash failed in a local folder that cannot be
-/// written. `file_system_type` gives a folder's file system, and it is asked once for each
-/// folder.
+/// What a delete did to its files. Every file it was given is either in `gone` or in
+/// `not_deleted`.
+#[derive(Default)]
+pub(super) struct Deleted {
+    /// The files that surely went.
+    pub(super) gone: Vec<PathBuf>,
+    /// The sidecars of those, each by its step's answer.
+    pub(super) sides: Vec<TrashedSidecar>,
+    /// The files that did not surely go, each with what the delete knows of it.
+    pub(super) not_deleted: Vec<(PathBuf, NotDeleted)>,
+}
+
+/// Returns the files of `paths`, which the trash refused, that are on a network or cloud mount,
+/// with the mount's type as it is shown to the user (`shown_type`). Returns `None` when there are
+/// none, such as when the trash failed in a local folder that cannot be written. No file is
+/// looked at, as the delete has judged each (`NotDeleted`). `file_system_type` gives a folder's
+/// file system, and it is asked once for each folder.
 pub(super) fn left_by_trash(
     paths: &[PathBuf],
     file_system_type: impl Fn(&Path) -> Option<String>,
@@ -38,7 +50,7 @@ pub(super) fn left_by_trash(
             .clone()
     };
     let left: Vec<PathBuf> = (paths.iter())
-        .filter(|p| !is_surely_gone(p) && remote(p).is_some())
+        .filter(|p| remote(p).is_some())
         .cloned()
         .collect();
     let kind = remote(left.first()?)?;
@@ -65,16 +77,16 @@ pub(super) fn left_by_trash_as_picked(
 /// delete's log, when there is one, on disk before it is hidden, so that the next start puts it
 /// right when Glimt is killed or the power is cut. After a sudden end the marks of the files that
 /// went may stay at their names, and a Move to Trash keeps no log (docs/adr/0011). Each failure is
-/// added to `errors`. Returns the files gone, the sidecars of those, each by its
-/// step's answer, and the files left alone because they are no longer the ones `picked`.
+/// added to `errors`. A file that is no longer the one `picked` is left alone. Returns what
+/// became of each file.
 pub(super) fn delete_in_chunks(
     paths: &[PathBuf],
     picked: &PickedFingerprints,
     (removal, mut delete_log): (Removal, Option<&mut journal::DeleteLog>),
     job: &Job,
     errors: &mut Vec<ShownText>,
-) -> (Vec<PathBuf>, Vec<TrashedSidecar>, HashSet<PathBuf>) {
-    let (mut gone, mut sides, mut changed) = (Vec::new(), Vec::new(), HashSet::new());
+) -> Deleted {
+    let (mut deleted, mut reached) = (Deleted::default(), 0);
     // Which RAW files of a name stem leave is decided for the whole job, as a Move does, with
     // each folder read once before the first file goes, whatever the chunks.
     let mut leaving = Leaving::new(paths, Transfer::Move);
@@ -83,7 +95,8 @@ pub(super) fn delete_in_chunks(
     // not become thousands of processes. The chunks are small enough that Stop and the count in
     // the status bar keep up, and each holds only a few of the sidecar locks, which a gio call
     // that hangs on a share would hold for good.
-    for chunk in xmp::chunks_by_sidecar_lock(paths, 100) {
+    let chunks = xmp::chunks_by_sidecar_lock(paths, 100);
+    for chunk in &chunks {
         let chunk = &chunk[..];
         if job.is_stopped() {
             break;
@@ -95,7 +108,7 @@ pub(super) fn delete_in_chunks(
         let job_so_far = (&mut leaving, &mut names, &mut found);
         let finished =
             catch_panic(|| delete_chunk(chunk, picked, (removal, log), job_so_far, errors));
-        let (went, side, left_alone) = finished.unwrap_or_else(|| {
+        let of_chunk = finished.unwrap_or_else(|| {
             errors.push(tf!(
                 "{name}: {e}",
                 name = escaped_name(&chunk[0]),
@@ -105,34 +118,40 @@ pub(super) fn delete_in_chunks(
             // name tells which went, which a share's cache may answer wrongly (class 2); only
             // the sidecars, found before the trash's call, are counted without a look, as ones
             // that may have gone. A step's answer kept outside the panic would end the look.
-            let went: Vec<PathBuf> = (chunk.iter())
-                .filter(|p| is_surely_gone(p))
-                .cloned()
-                .collect();
+            let (gone, left): (Vec<PathBuf>, Vec<PathBuf>) =
+                (chunk.iter().cloned()).partition(|p| is_surely_gone(p));
             let no_answer = Some(StepFailed::MayHaveBeenDone);
-            let side: Vec<TrashedSidecar> = (found.into_iter())
-                .filter(|(photo, _)| went.contains(photo))
+            let sides: Vec<TrashedSidecar> = (found.into_iter())
+                .filter(|(photo, _)| gone.contains(photo))
                 .map(|(photo, sidecar)| TrashedSidecar::new(photo, sidecar, no_answer))
                 .collect();
-            (went, side, Vec::new())
+            Deleted {
+                gone,
+                sides,
+                not_deleted: (left.into_iter())
+                    .map(|p| (p, NotDeleted::MayBeThere))
+                    .collect(),
+            }
         });
-        for p in chunk.iter().filter(|p| !went.contains(p)) {
+        for (p, _) in &of_chunk.not_deleted {
             leaving.stays(p);
         }
-        gone.extend(went);
-        sides.extend(side);
-        changed.extend(left_alone);
+        deleted.gone.extend(of_chunk.gone);
+        deleted.sides.extend(of_chunk.sides);
+        deleted.not_deleted.extend(of_chunk.not_deleted);
+        reached += 1;
         job.count_done(chunk.len());
     }
-    (gone, sides, changed)
+    let after_a_stop = chunks.into_iter().skip(reached).flatten();
+    (deleted.not_deleted).extend(after_a_stop.map(|p| (p, NotDeleted::StillThere)));
+    deleted
 }
 
 /// Deletes the files of `chunk` that are still the ones `picked`, to the trash or for good as
 /// `removal` says, and then their sidecars, for `delete_now`'s thread. A delete for good notes the
 /// sidecars it puts aside in the delete's `log`, when there is one, and a Move to Trash keeps
 /// none. Each failure is added to
-/// `errors`. Returns the files gone, their sidecars by their steps' answers, and the files left
-/// alone because they are no longer the ones picked. The RAW files of a stem leaving with the job
+/// `errors`. Returns what became of each file. The RAW files of a stem leaving with the job
 /// are counted in `leaving`, from the folders in `names`, and each sidecar is written in `found`
 /// with its photo before the trash's call, for a panic after it.
 fn delete_chunk(
@@ -145,7 +164,7 @@ fn delete_chunk(
         &mut Vec<(PathBuf, PathBuf)>,
     ),
     errors: &mut Vec<ShownText>,
-) -> (Vec<PathBuf>, Vec<TrashedSidecar>, Vec<PathBuf>) {
+) -> Deleted {
     #[cfg(test)]
     chunk
         .iter()
@@ -159,38 +178,22 @@ fn delete_chunk(
         return delete_for_good(chunk, picked, (log, leaving, names), errors);
     }
     let since = std::time::SystemTime::now();
-    // Only the files that are still the ones picked go, each looked at just before. Another
-    // program or window may have given the name to another photo while the question was open.
-    let (mut kept, mut left_alone) = (Vec::with_capacity(chunk.len()), Vec::new());
-    let mut checked = Vec::with_capacity(chunk.len());
-    for p in chunk {
-        match picked.still_the_one_picked(p) {
-            Ok(proof) => {
-                kept.push(p.clone());
-                checked.push(proof);
-            }
-            Err(e) => {
-                errors.push(tf!("{name}: {e}", name = escaped_name(p), e));
-                leaving.reached(p);
-                leaving.stays(p);
-                left_alone.push(p.clone());
-            }
-        }
-    }
+    let (checked, mut not_deleted) = still_picked(chunk, picked, leaving, errors);
     // Their sidecars go the same way, so that a new file with the same name does not get their
     // keywords. Each file's sidecars are named before it goes and go just before it, in the same
     // call, so that Glimt killed halfway never leaves a sidecar at the name of a photo that is
     // gone. Adobe's sidecar of two RAW files of one name stem goes with the last of them, as in
     // `put_files`, so that one of them that stays can take it back below.
     let mut named = HashSet::new();
-    let found_of_file: Vec<(PathBuf, Vec<xmp::FoundSidecar>)> = (kept.iter())
-        .map(|p| {
+    let found_of_file: Vec<(PathBuf, Vec<xmp::FoundSidecar>)> = (checked.iter())
+        .map(|checked| {
+            let p = checked.path();
             let sides = xmp::sidecars_moving_with(p, p, leaving.reached(p), names);
             let sides = sides.into_iter().map(|(side, _)| side);
             let sides = sides
                 .filter(|s| named.insert(s.path().to_path_buf()))
                 .collect();
-            (p.clone(), sides)
+            (p.to_path_buf(), sides)
         })
         .collect();
     found.extend(
@@ -198,7 +201,7 @@ fn delete_chunk(
             (sides.iter()).map(|side| (p.clone(), side.path().to_path_buf()))
         }),
     );
-    // Each file goes as the proof of its look above, in the order of `kept`, after the
+    // Each file goes as the proof of its look above, in the order looked at, after the
     // sidecars found for it now.
     let mut proofs = checked.into_iter();
     let in_order: Vec<Checked> = (found_of_file.iter())
@@ -228,28 +231,66 @@ fn delete_chunk(
     let answers: HashMap<PathBuf, StepFailed> = (failed.iter())
         .map(|(p, step)| (p.clone(), step.failure().1))
         .collect();
+    let by_step: HashMap<&PathBuf, NotDeleted> = (failed.iter())
+        .map(|(p, step)| (p, NotDeleted::by_its_step(step.failure())))
+        .collect();
     let judged = delete_plan::after_the_trash(sidecars_of_file, &answers);
     let (judged_went, sidecars_back, stayed) = judged.into_parts();
     // A sidecar that stays is told, as the photo's own errors are, because the next file of that
     // name would show its keywords.
-    let mut back = HashSet::new();
+    let mut back = HashMap::new();
     if let Some(e) = crate::files::trash::told_failure(&failed) {
         take_back_sidecars(sidecars_back, since, errors);
         back = take_back_from_the_trash(&judged_went, since, errors);
         errors.push(e);
     }
-    for p in stayed.iter().chain(&back) {
-        leaving.stays(p);
-    }
     let went_for_good = judged_went
         .into_iter()
-        .filter(|w| !back.contains(w.photo()));
-    let (mut went, mut side) = (Vec::new(), Vec::new());
+        .filter(|w| !back.contains_key(w.photo()));
+    let (mut gone, mut sides) = (Vec::new(), Vec::new());
     for (photo, sidecars) in went_for_good.map(WentToTheTrash::into_parts) {
-        side.extend(sidecars);
-        went.push(photo);
+        sides.extend(sidecars);
+        gone.push(photo);
     }
-    (went, side, left_alone)
+    not_deleted.extend(back);
+    // Every photo that stayed is among the trash's answers, as only those made it stay.
+    not_deleted.extend((stayed.into_iter()).filter_map(|p| {
+        let how = *by_step.get(&p)?;
+        Some((p, how))
+    }));
+    for (p, _) in &not_deleted {
+        leaving.stays(p);
+    }
+    Deleted {
+        gone,
+        sides,
+        not_deleted,
+    }
+}
+
+/// Looks at each file of `chunk` right before a move to the trash. Only the files that are still
+/// the ones `picked` go, as another program or window may have given a name to another photo
+/// while the question was open. Returns the proofs of those, and the others, each told in
+/// `errors`.
+fn still_picked<'a>(
+    chunk: &'a [PathBuf],
+    picked: &PickedFingerprints,
+    leaving: &mut Leaving,
+    errors: &mut Vec<ShownText>,
+) -> (Vec<Checked<'a>>, Vec<(PathBuf, NotDeleted)>) {
+    let (mut checked, mut not_deleted) = (Vec::with_capacity(chunk.len()), Vec::new());
+    for p in chunk {
+        match picked.still_the_one_picked(p) {
+            Ok(proof) => checked.push(proof),
+            Err(e) => {
+                leaving.reached(p);
+                leaving.stays(p);
+                not_deleted.push((p.clone(), NotDeleted::by_the_look_before(&e)));
+                errors.push(tf!("{name}: {e}", name = escaped_name(p), e));
+            }
+        }
+    }
+    (checked, not_deleted)
 }
 
 /// Deletes the files of `chunk` as `delete_chunk` does, with the RAW files leaving with the
@@ -260,11 +301,16 @@ pub(super) fn delete_chunk_alone(
     picked: &PickedFingerprints,
     how: (Removal, Option<&mut journal::DeleteLog>),
     errors: &mut Vec<ShownText>,
-) -> (Vec<PathBuf>, Vec<TrashedSidecar>, Vec<PathBuf>) {
+) -> (
+    Vec<PathBuf>,
+    Vec<TrashedSidecar>,
+    Vec<(PathBuf, NotDeleted)>,
+) {
     let mut leaving = Leaving::new(chunk, Transfer::Move);
     let mut names = xmp::AdobeNames::leaving(chunk);
     let job_so_far = (&mut leaving, &mut names, &mut Vec::new());
-    delete_chunk(chunk, picked, how, job_so_far, errors)
+    let deleted = delete_chunk(chunk, picked, how, job_so_far, errors);
+    (deleted.gone, deleted.sides, deleted.not_deleted)
 }
 
 /// Writes down in the delete's `log`, when there is one, that the file `path` is gone.
@@ -322,8 +368,8 @@ fn take_back_sidecars(
 /// stays under its hidden name, which no later file takes. Each is told in `errors`. Deleted
 /// first, the photo left a sidecar that could not go at the old name, where the next file of
 /// that name would show its keywords. Adobe's sidecar of two RAW files of one name stem goes
-/// only with the last of them that goes, so it never stays behind without one. Returns the
-/// files gone, the sidecars gone and the files left alone.
+/// only with the last of them that goes, so it never stays behind without one. Returns what
+/// became of each file.
 fn delete_for_good(
     chunk: &[PathBuf],
     picked: &PickedFingerprints,
@@ -333,16 +379,20 @@ fn delete_for_good(
         &mut xmp::AdobeNames,
     ),
     errors: &mut Vec<ShownText>,
-) -> (Vec<PathBuf>, Vec<TrashedSidecar>, Vec<PathBuf>) {
-    let (mut went, mut sides, mut left_alone) = (Vec::new(), Vec::new(), Vec::new());
+) -> Deleted {
+    let mut deleted = Deleted::default();
     let mut failed =
         |at: &Path, e: std::io::Error| errors.push(tf!("{name}: {e}", name = escaped_name(at), e));
     for p in chunk {
         let ours = leaving.reached(p);
-        let Ok(checked) = picked.still_the_one_picked(p).map_err(|e| failed(p, e)) else {
-            leaving.stays(p);
-            left_alone.push(p.clone());
-            continue;
+        let checked = match picked.still_the_one_picked(p) {
+            Ok(checked) => checked,
+            Err(e) => {
+                leaving.stays(p);
+                (deleted.not_deleted).push((p.clone(), NotDeleted::by_the_look_before(&e)));
+                failed(p, e);
+                continue;
+            }
         };
         let (mut aside, mut all_aside, mut pending) = (Vec::new(), Ok(()), PendingSync::new());
         let to_put_aside = noted_aside(p, ours, names, log.as_deref_mut());
@@ -381,22 +431,12 @@ fn delete_for_good(
         // A test's kill comes here, between the sidecars put aside and the photo deleted.
         #[cfg(test)]
         (aside.iter()).for_each(|(side, _)| crate::support::threads::panic_in_a_test_at(side));
-        let removed = match all_aside.map_err(|(at, e)| failed(&at, e)) {
-            Err(()) => Removed::No,
-            Ok(()) => {
-                // Delete without the trash, the one place. A delete that a share did and lost
-                // the answer of is done, its sidecars kept.
-                match crate::files::file_io::remove_checked(checked).outcome() {
-                    StepOutcome::Done(RemoveAnswered::Done) => Removed::Answered,
-                    StepOutcome::Done(RemoveAnswered::AfterAnError) => Removed::AfterAnError,
-                    // A delete that may have been done keeps the photo's sidecars, given back,
-                    // and its marks after a sudden end are best effort (docs/adr/0011).
-                    StepOutcome::NotDone(e) | StepOutcome::MaybeDone(e) => {
-                        failed(p, e.into());
-                        Removed::No
-                    }
-                }
+        let (removed, if_not_gone) = match all_aside {
+            Err((at, e)) => {
+                failed(&at, e);
+                (Removed::No, NotDeleted::StillThere)
             }
+            Ok(()) => remove_photo(checked, p, &mut failed),
         };
         let look = match removed {
             Removed::No => LookAfter::NotSurelyGone,
@@ -408,10 +448,11 @@ fn delete_for_good(
                 keep_the_log(log.as_deref_mut(), keep, p);
                 give_back_put_aside(aside, (p, removed), log.as_deref_mut(), &mut failed);
                 leaving.stays(p);
+                deleted.not_deleted.push((p.clone(), if_not_gone));
                 continue;
             }
             AfterTheDelete::KeepAside => {
-                went.push(p.clone());
+                deleted.gone.push(p.clone());
                 keep_aside_of_a_photo_gone_without_answer(
                     log.as_deref_mut(),
                     p,
@@ -420,13 +461,39 @@ fn delete_for_good(
                 );
                 continue;
             }
-            AfterTheDelete::RemoveHidden => went.push(p.clone()),
+            AfterTheDelete::RemoveHidden => deleted.gone.push(p.clone()),
         }
         // Written down before its hidden sidecars go: a step without it keeps them for a start.
         note_gone(log.as_deref_mut(), p);
-        sides.extend(remove_hidden_sidecars(p, aside, &mut failed));
+        (deleted.sides).extend(remove_hidden_sidecars(p, aside, &mut failed));
     }
-    (went, sides, left_alone)
+    deleted
+}
+
+/// Deletes the photo `p`, `checked` right before, without the trash, the one place. A delete that
+/// a share did and lost the answer of is done, its sidecars kept. Returns what the delete
+/// answered, and what is known of the photo when it is not found gone after it. A failure is
+/// told through `failed`.
+fn remove_photo(
+    checked: Checked<'_>,
+    p: &Path,
+    failed: &mut impl FnMut(&Path, std::io::Error),
+) -> (Removed, NotDeleted) {
+    let (e, how) = match crate::files::file_io::remove_checked(checked).outcome() {
+        StepOutcome::Done(RemoveAnswered::Done) => {
+            return (Removed::Answered, NotDeleted::MayBeThere);
+        }
+        StepOutcome::Done(RemoveAnswered::AfterAnError) => {
+            return (Removed::AfterAnError, NotDeleted::MayBeThere);
+        }
+        // A delete that may have been done keeps the photo's sidecars, given back, and its
+        // marks after a sudden end are best effort (docs/adr/0011).
+        StepOutcome::NotDone(e) => (e, StepFailed::SurelyNot),
+        StepOutcome::MaybeDone(e) => (e, StepFailed::MayHaveBeenDone),
+    };
+    let not_deleted = NotDeleted::by_its_step((&e, how));
+    failed(p, e.into());
+    (Removed::No, not_deleted)
 }
 
 /// Deletes the sidecars `aside` of the photo `p`, which a delete for good deleted, from the
@@ -597,14 +664,14 @@ pub(super) fn trash_folder(
 /// the trash began at `since`. A sidecar whose move may have been done is looked for in the trash
 /// and not counted in the way at its name, as for an Undo (`sidecars_for_the_undo`), so that it
 /// comes back to its photo wherever it is. Returns the files taken back, each told in `errors`,
-/// and the files whose rename out of the trash failed and may have been done
+/// as still there, and the files whose rename out of the trash failed and may have been done
 /// (`trash::Restored::may_be_back`), which may be at either name, so they stay too. A file that
 /// cannot come back stays in the trash, and its Undo puts it back beside the sidecar left.
 fn take_back_from_the_trash(
     went: &[WentToTheTrash],
     since: std::time::SystemTime,
     errors: &mut Vec<ShownText>,
-) -> HashSet<PathBuf> {
+) -> HashMap<PathBuf, NotDeleted> {
     let mut trash_move = TrashMove {
         out_without_answer: Default::default(),
         files: Vec::new(),
@@ -627,7 +694,7 @@ fn take_back_from_the_trash(
         trash_move.sidecars_left.extend(left);
     }
     if trash_move.files.is_empty() {
-        return HashSet::new();
+        return HashMap::new();
     }
     let restored = restore(&trash_move, trash_dirs);
     let Restored {
@@ -635,7 +702,7 @@ fn take_back_from_the_trash(
         may_be_back,
         error,
     } = restored;
-    let mut back: HashSet<PathBuf> = back.into_iter().collect();
+    let back: HashSet<PathBuf> = back.into_iter().collect();
     for (file, side) in first_left.iter().filter(|(file, _)| back.contains(file)) {
         errors.push(tf!(
             "{side} could not go to the trash, so {file} stays where it was, with its sidecar",
@@ -644,6 +711,10 @@ fn take_back_from_the_trash(
         ));
     }
     errors.extend(error);
-    back.extend(may_be_back.into_iter().map(|(photo, _)| photo));
-    back
+    // A file surely back is so, also when a step of its sidecar may have been done.
+    let mut not_deleted: HashMap<PathBuf, NotDeleted> = (may_be_back.into_iter())
+        .map(|(photo, _)| (photo, NotDeleted::MayBeThere))
+        .collect();
+    not_deleted.extend(back.into_iter().map(|p| (p, NotDeleted::StillThere)));
+    not_deleted
 }
