@@ -11,8 +11,9 @@
 # as AGENTS.md says, but not checked here (reading Rust in a script cost 0.116 three audit rounds).
 # The line marks a choice made on purpose; it locks nothing, as anyone can write it.
 #
-# It reads the commits from BASE to HEAD, merges left out, and prints each commit that needs the
-# line and lacks it, with the reasons, and exits 1 when there is one.
+# It reads the commits from BASE to HEAD, and prints each commit that needs the line and lacks it,
+# with the reasons, and exits 1 when there is one. Of a merge it reads what the merge itself
+# changed: how its files differ from those git's own merge of the two parents gives.
 #
 # Usage: tools/approved-check.sh [BASE]   (BASE defaults to the merge base with origin/main)
 #        tools/approved-check.sh --self-test   (checks the verdicts on a throw-away repository)
@@ -68,9 +69,24 @@ def table_rows(text):
                 row = None
     return rows
 
+def before(commit, parents):
+    """Returns what a commit is compared with: its parent, or for a merge the tree that git's own
+    merge of its two parents gives, with the conflicts marked in the files."""
+    if len(parents) == 1:
+        return parents[0]
+    # Exits 1 on a conflict, and prints the tree first all the same.
+    merged = subprocess.run(["git", *ISOLATED, "merge-tree", "--write-tree", *parents], cwd=REPO,
+                            env=ENVIRONMENT, capture_output=True, text=True)
+    if merged.returncode not in (0, 1):
+        raise SystemExit(f"{commit}: git merge-tree failed: {merged.stderr}")
+    return merged.stdout.split("\n")[0]
+
 def reasons_of(commit):
     """Returns the reasons a commit needs the line, and an empty list when it needs none."""
-    parent = f"{commit}^"
+    parents = git("log", "-1", "--format=%P", commit).split()
+    if len(parents) > 2:
+        return ["merges more than two branches at once, which this check cannot read"]
+    parent = before(commit, parents)
     reasons = []
     changed = {}
     for line in git("diff", "-M", "--name-status", parent, commit).splitlines():
@@ -84,16 +100,16 @@ def reasons_of(commit):
         if re.search(r"^-(?!--)", diff, re.M):
             reasons.append("takes a line out of src/keys-1.0.txt")
     if "src/support/source_rules.rs" in changed:
-        before = table_rows(show(parent, "src/support/source_rules.rs"))
-        after = table_rows(show(commit, "src/support/source_rules.rs"))
-        added = sum((after - before).values())
+        old = table_rows(show(parent, "src/support/source_rules.rs"))
+        new = table_rows(show(commit, "src/support/source_rules.rs"))
+        added = sum((new - old).values())
         if added:
             reasons.append(f"adds {added} row(s) to ALLOWED_RAW_CALLS")
     return reasons
 
 def check(base):
     missing = []
-    for commit in git("rev-list", "--no-merges", "--reverse", f"{base}..HEAD").split():
+    for commit in git("rev-list", "--reverse", f"{base}..HEAD").split():
         message = git("log", "-1", "--format=%B", commit)
         if re.search(r"^Approved-by: maintainer\s*$", message, re.M):
             continue
@@ -165,6 +181,23 @@ def self_test():
             if passed != passes:
                 failed.append(f"{name}: {'passed' if passed else 'needs the line'}, "
                               f"expected {'pass' if passes else 'needs the line'}")
+        # A merge of two approved changes needs no line, also when both changed clippy.toml. One
+        # that changes clippy.toml itself does.
+        top, middle = "a = 1\n\n\n\n\n\n\n\n", "b = 1\n"
+        git("checkout", "-q", "--detach", base)
+        start = commit({"clippy.toml": top + middle}, "start\n\nApproved-by: maintainer")
+        one = commit({"clippy.toml": "a = 2" + top[5:] + middle}, "one\n\nApproved-by: maintainer")
+        git("checkout", "-q", "--detach", start)
+        commit({"clippy.toml": top + "b = 2\n"}, "two\n\nApproved-by: maintainer")
+        git("merge", "-q", "--no-ff", "-m", "merge", one)
+        clean = not check(base)
+        with open(os.path.join(folder, "clippy.toml"), "w") as f:
+            f.write("")
+        git("commit", "-q", "-a", "--amend", "-m", "merge that empties clippy.toml")
+        for name, right in [("clean merge", clean), ("merge with a change", bool(check(base)))]:
+            cases.append(name)
+            if not right:
+                failed.append(f"{name}: the wrong verdict")
     for entry in failed:
         print(entry)
     print(f"approved-check self-test: {len(cases) - len(failed)} of {len(cases)} verdicts right.")
