@@ -18,8 +18,9 @@ use crate::images::decode::catch_panic_as_error;
 use crate::images::save::save_rotated;
 #[cfg(feature = "marks")]
 use crate::metadata::marks::MovesKnownFrom;
-use crate::model::folder::{ListingNumber, ListingReads, total_size};
+use crate::model::folder::total_size;
 use crate::model::listing::pattern_name;
+use crate::model::listing_thread::{ListingNumber, ListingReads};
 use crate::model::selection::Targets;
 use crate::support::format::{ShownText, count, escaped_name};
 use crate::support::lang::tr;

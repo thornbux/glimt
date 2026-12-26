@@ -3092,7 +3092,7 @@ fn every_listing_of_a_tree_sends_parts() {
     };
     let (mut trees, mut wrong) = (0, Vec::new());
     for f in &graph.functions {
-        if f.file != "model/folder.rs" || f.owner.as_deref() != Some("Listing") {
+        if f.file != "model/listing_thread.rs" || f.owner.as_deref() != Some("Listing") {
             continue;
         }
         let calls = graph.calls_of(f);

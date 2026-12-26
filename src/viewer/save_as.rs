@@ -245,7 +245,7 @@ impl crate::App {
                     // copy gets the marks and stars of the original, as it got its sidecar,
                     // unless it was stripped.
                     let _ = report_tx.send(OperationReport {
-                        read_again: crate::model::folder::ListingReads::Whole,
+                        read_again: crate::model::listing_thread::ListingReads::Whole,
                         overwritten: vec![new.clone()],
                         moved: FilesMoved::ByTheJob(
                             Transfer::Copy,
