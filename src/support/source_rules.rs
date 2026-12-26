@@ -4318,6 +4318,11 @@ fn one_rule_tells_the_folder_a_log_noted() {
         "files/job_log.rs",
         "files/job_decisions.rs",
         "files/file_ops.rs",
+        "files/folder_ops.rs",
+        "files/jobs.rs",
+        "files/new_names.rs",
+        "files/renames.rs",
+        "files/sidecar_writes.rs",
         "files/delete_steps.rs",
         "files/rename_steps.rs",
     ];
