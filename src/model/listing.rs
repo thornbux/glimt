@@ -113,6 +113,12 @@ static PROGRAM_STARTED_AT: std::sync::Mutex<Option<std::time::Instant>> =
 /// most this long, which only lets a look there go without the wait at the gate, or wait there.
 const SHARES_ASKED_FOR: std::time::Duration = std::time::Duration::from_secs(1);
 
+/// The longest time that a file system gives one and the same change time: some keep whole
+/// seconds, as ext3 does. In tests it is nothing, as their folders are made right before they are
+/// read.
+const LONGEST_TICK: std::time::Duration =
+    std::time::Duration::from_secs(if cfg!(test) { 0 } else { 2 });
+
 thread_local! {
     /// The folders that this thread asked whether they are on a share in the last
     /// `SHARES_ASKED_FOR`, with the answers, and when the first was asked
@@ -968,7 +974,8 @@ pub struct FolderState {
     /// Its device and inode, and its change time in seconds and nanoseconds, or `None` when the
     /// folder could not be looked at or has no inode of its own. The change time tells it from
     /// another folder that was given the inode of one removed, which a copy with the same
-    /// modification time (`cp -a`) would else pass for.
+    /// modification time (`cp -a`) would else pass for. It is `None` too while the change time is
+    /// so new (`LONGEST_TICK`) that a change made after the look may have been given the same.
     who: Option<((u64, u64), (i64, i64))>,
 }
 
@@ -987,10 +994,12 @@ impl FolderState {
         let Ok(meta) = look else {
             return FolderState::default();
         };
+        let changed = (meta.ctime(), meta.ctime_nsec());
         let id = crate::images::save::disk_identity_from_metadata(path, &meta).ok();
         FolderState {
             modified: meta.modified().ok(),
-            who: id.map(|id| (id, (meta.ctime(), meta.ctime_nsec()))),
+            who: (id.map(|id| (id, changed)))
+                .filter(|_| is_past(changed, std::time::SystemTime::now(), LONGEST_TICK)),
         }
     }
 
@@ -1541,9 +1550,9 @@ pub(crate) enum PassedOver {
     /// The folder of the tree, relative to it, that a link leads to, in a walk of only some
     /// folders.
     LinkLeadsTo(PathBuf),
-    /// A link that leads to nothing. It may lead to a hidden folder made later in another folder,
-    /// which only a walk of the whole tree then finds.
-    LinkLeadsNowhere,
+    /// There is a link in the folders read, told once. What it leads to may change with no change
+    /// in the folder that holds it.
+    ALink,
 }
 
 /// The count of one folder while it is read. A folder whose reading fails partway is not
@@ -1853,6 +1862,20 @@ where
     })
 }
 
+/// Returns whether the time `changed`, in seconds and nanoseconds, is `tick` or more before `now`.
+/// One after `now`, as the clock of a server gives, is not.
+fn is_past(
+    (secs, nanos): (i64, i64),
+    now: std::time::SystemTime,
+    tick: std::time::Duration,
+) -> bool {
+    let (Ok(secs), Ok(nanos)) = (u64::try_from(secs), u32::try_from(nanos)) else {
+        return true; // before 1970
+    };
+    let changed = std::time::SystemTime::UNIX_EPOCH + std::time::Duration::new(secs, nanos);
+    (now.duration_since(changed)).is_ok_and(|ago| ago >= tick)
+}
+
 /// Notes that a program was just started on a file, so that the reading of a share that nobody
 /// waits for waits a moment for it (`wait_for_reads_that_go_first`). A program of the user's is
 /// started through `external::start_users_program`, which calls it.
@@ -2015,13 +2038,16 @@ pub fn walk_tree(
         awaited.clone(),
         on_a_share,
     ));
-    let passed = std::cell::RefCell::new(Vec::new());
+    let (passed, has_link) = (
+        std::cell::RefCell::new(Vec::new()),
+        std::cell::Cell::new(false),
+    );
     let list = |folder: &Path, types: Types| {
         list_folder_after(
             folder,
             types,
             &mut || gate.borrow_mut().before_a_look(folder),
-            &mut || passed.borrow_mut().push(PassedOver::LinkLeadsNowhere),
+            &mut || has_link.set(true),
             Some(counted),
         )
     };
@@ -2092,7 +2118,11 @@ pub fn walk_tree(
             own = dirs;
         }
     }
-    Ok(((own, out, read, left_out), passed.into_inner()))
+    let mut passed = passed.into_inner();
+    if has_link.get() {
+        passed.push(PassedOver::ALink);
+    }
+    Ok(((own, out, read, left_out), passed))
 }
 
 /// Returns `dir` in the form Glimt keeps and compares folders by: its real path, with its links
@@ -2140,6 +2170,13 @@ pub fn holds_links(folder: &Path) -> bool {
 /// a link as what it points to. Only files are images: a folder named 2019.jpg is a folder, and
 /// a pipe or a link to /dev/zero named a.jpg would block or fill memory when read.
 pub fn kind(entry: &std::fs::DirEntry) -> (bool, bool) {
+    let (file, folder, _) = kind_and_link(entry);
+    (file, folder)
+}
+
+/// Returns what `kind` returns, and whether the entry is a link, which one whose own kind cannot
+/// be told counts as.
+fn kind_and_link(entry: &std::fs::DirEntry) -> (bool, bool, bool) {
     use crate::files::file_io::Look;
     match crate::files::file_io::entry_kind(entry) {
         // A link that cannot be followed is neither, so it is not read as an image or folder.
@@ -2152,10 +2189,12 @@ pub fn kind(entry: &std::fs::DirEntry) -> (bool, bool) {
             (
                 is_file,
                 !is_file && crate::files::file_io::is_surely_dir(&path),
+                true,
             )
         }
-        Look::There(kind, _) => (kind.is_file(), kind.is_dir()),
-        Look::Gone(_) | Look::CannotTell(..) => (false, false),
+        Look::There(kind, _) => (kind.is_file(), kind.is_dir(), false),
+        Look::Gone(_) => (false, false, false),
+        Look::CannotTell(..) => (false, false, true),
     }
 }
 
@@ -2186,7 +2225,7 @@ pub(crate) fn list_folder_counted(
 /// (`ReadsFirst::before_a_look`). Before, a folder of hundreds of entries held the share for
 /// that many calls in a row, and the image awaited waited behind them.
 ///
-/// `leads_nowhere` is called for each link that leads to nothing.
+/// `link_found` is called for each entry that is a link or may be one, hidden ones too.
 ///
 /// With `counted`, the folder is counted once it is opened and each image as it is found. A
 /// folder that cannot be opened is not counted, and one whose reading fails partway is taken
@@ -2195,7 +2234,7 @@ fn list_folder_after(
     dir: &Path,
     types: Types,
     before_each: &mut dyn FnMut(),
-    leads_nowhere: &mut dyn FnMut(),
+    link_found: &mut dyn FnMut(),
     counted: Option<&ListingCounter>,
 ) -> std::io::Result<(Vec<PathBuf>, Vec<ListedName>)> {
     use crate::images::save::identity_of_entry;
@@ -2209,7 +2248,10 @@ fn list_folder_after(
         let entry = entry?;
         let path = entry.path();
         before_each();
-        let (file, folder) = kind(&entry);
+        let (file, folder, link) = kind_and_link(&entry);
+        if link {
+            link_found();
+        }
         if file && is_listed(&path, types) {
             images.push((entry.file_name(), identity_of_entry(&entry)));
             if let Some(folder_counted) = &mut folder_counted {
@@ -2217,9 +2259,6 @@ fn list_folder_after(
             }
         } else if folder && lists_folder_named(entry.file_name().as_encoded_bytes(), types) {
             dirs.push(path);
-        } else if !file && !folder && crate::files::file_io::is_link(&path).unwrap_or(true) {
-            // An entry that cannot be looked at may be such a link too.
-            leads_nowhere();
         }
     }
     // Byte-wise comparison of the whole path gives name order for paths in one folder, and is
@@ -2835,6 +2874,18 @@ mod tests {
             // and it is named by its real path in the tree.
             assert_eq!(files, [".inner/c.jpg", "a.jpg"], "{top:?}");
         }
+    }
+
+    /// A change time proves that a folder is as it was read only when a change after the look must
+    /// have been given a later one: on a file system that keeps whole seconds, files made in the
+    /// second the folder was read were else never listed.
+    #[test]
+    fn a_new_change_time_proves_nothing() {
+        use std::time::{Duration, SystemTime};
+        let now = SystemTime::UNIX_EPOCH + Duration::from_millis(100_900);
+        let is_past = |secs, nanos| super::is_past((secs, nanos), now, Duration::from_secs(2));
+        assert!(is_past(98, 900_000_000) && is_past(-1, 0));
+        assert!(!is_past(99, 0) && !is_past(100, 0) && !is_past(200, 0));
     }
 
     /// A subfolder read again does not follow a link to another part of the tree, which the

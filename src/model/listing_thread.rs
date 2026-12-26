@@ -136,10 +136,18 @@ pub(super) struct TreeNames {
     /// goes or comes back does not. Before, any difference had the whole tree read, and an
     /// automount, which comes with a read and goes when it rests, had it read again each time.
     pub(super) mounts: HashSet<(PathBuf, OsString)>,
-    /// Whether a link in the tree leads to nothing. It may lead to a hidden folder made later,
-    /// so a change in the open folder itself then has the whole tree read, as it always did
-    /// before.
-    pub(super) has_dangling_link: bool,
+    /// Whether there is a link in the tree. A change in the open folder may change what it leads
+    /// to, such as a photo that is gone or a hidden folder made there, with no change in the
+    /// folder that holds the link.
+    pub(super) has_link: bool,
+}
+
+impl TreeNames {
+    /// Returns whether the whole tree has to be read for changes in some of its folders, the open
+    /// folder itself among them or not (`has_open_folder`).
+    pub(super) fn need_the_whole_tree(&self, has_open_folder: bool) -> bool {
+        self.only_whole || (self.has_link && has_open_folder)
+    }
 }
 
 /// The images of a listing as its thread sends them.
@@ -527,8 +535,9 @@ impl Listing {
     /// read as the nearest one above it that is still there, which also holds what took its
     /// place. So is one that is not in the tree any more, which the watcher told late: read on
     /// its own, a hidden folder that no link leads to any more came back into the list. Returns
-    /// `None` when the whole tree has to be read: when the open folder is gone, and when there is
-    /// a mount below it that is new.
+    /// `None` when the whole tree has to be read: when the open folder is gone, when there is a
+    /// mount below it that is new, and when the names in the tree need it
+    /// (`TreeNames::need_the_whole_tree`).
     fn folders_to_walk(&self, changed: &BTreeSet<PathBuf>) -> Option<Vec<PathBuf>> {
         let mounts = crate::files::new_names::mounts_below_or_test(&self.dir);
         if !mounts.is_subset(&self.known.names.mounts) {
@@ -559,6 +568,10 @@ impl Listing {
                 folder = folder.parent()?;
             }
             there.insert(folder.to_path_buf());
+        }
+        let has_open_folder = there.contains(&self.dir);
+        if self.known.names.need_the_whole_tree(has_open_folder) {
+            return None;
         }
         (there.iter())
             .map(|folder| Some(folder.strip_prefix(&self.dir).ok()?.to_path_buf()))
@@ -604,14 +617,14 @@ impl Listing {
             read: read.iter().map(|(path, _)| in_tree(path)).collect(),
             ..ReadAlone::default()
         };
-        let (mut second_name, mut has_dangling_link) = (false, names.has_dangling_link);
+        let (mut second_name, mut has_link) = (false, names.has_link);
         let mut led_to: Vec<PathBuf> = Vec::new();
         for passed in passed_over {
             match passed {
                 PassedOver::StillAsRead(folder) => drop(folders.still_as_read.insert(folder)),
                 PassedOver::SecondName => second_name = true,
                 PassedOver::LinkLeadsTo(folder) => led_to.push(self.dir.join(folder)),
-                PassedOver::LinkLeadsNowhere => has_dangling_link = true,
+                PassedOver::ALink => has_link = true,
             }
         }
         let unread: HashSet<&Path> = left_out.iter().map(|(path, _)| path.as_path()).collect();
@@ -646,7 +659,7 @@ impl Listing {
             .filter(|_| left_out.is_empty());
         let tree_names = TreeNames {
             only_whole: holds_folder_reached_by_link(&self.dir, (&watched, &left_out), self.types),
-            has_dangling_link,
+            has_link,
             ..names
         };
         let listed = Listed {
@@ -745,7 +758,7 @@ impl Listing {
             only_whole: has_second_name
                 || holds_folder_reached_by_link(&self.dir, (&read, &left_out), self.types),
             mounts: std::mem::take(&mut self.known.names.mounts),
-            has_dangling_link: passed_over.contains(&PassedOver::LinkLeadsNowhere),
+            has_link: passed_over.contains(&PassedOver::ALink),
         };
         if !has_second_name {
             tree_names.mounts.extend(mounts);

@@ -624,9 +624,8 @@ impl Folder {
 
     /// Returns what is read again for the changes that the watcher saw since the last listing
     /// began: the folders that changed, when the whole tree is listed (`listed_whole_as` gives
-    /// how) and watched, nothing else asked for it to be read whole, and no folder of the tree has
-    /// a name that only a walk of the whole tree finds, nor may get one by a change of the open
-    /// folder (`TreeNames`). Otherwise it is the whole tree.
+    /// how) and watched, nothing else asked for it to be read whole, and the names in the tree do
+    /// not need it either (`TreeNames::need_the_whole_tree`). Otherwise it is the whole tree.
     fn reads_for_changes(&self, listed_whole_as: &ListedAs) -> ListingReads {
         let one_tree = self.collection.is_none() && self.folders.is_empty() && self.recursive;
         let listed = self.listed_as() == Some(listed_whole_as);
@@ -635,9 +634,8 @@ impl Folder {
         match &self.changes_seen.reads {
             ListingReads::Folders(changed)
                 if in_parts
-                    && !self.tree_names.only_whole
                     && !changed.is_empty()
-                    && !(self.tree_names.has_dangling_link && changed.contains(&self.dir)) =>
+                    && !(self.tree_names).need_the_whole_tree(changed.contains(&self.dir)) =>
             {
                 ListingReads::Folders(changed.clone())
             }
@@ -4436,7 +4434,10 @@ mod tests {
             for step in 0..25 {
                 let mut changed: Vec<PathBuf> = Vec::new();
                 for change in 0..=random.below(3) {
-                    changed.extend(change_the_tree(&dir, &mut random, (step, change)));
+                    // With a link in the tree, a change in the open folder reads it whole, so half
+                    // of the trees get none.
+                    let links = seed % 2 == 0;
+                    changed.extend(change_the_tree(&dir, &mut random, (step, change), links));
                 }
                 if changed.is_empty() {
                     continue;
@@ -4477,8 +4478,9 @@ mod tests {
     }
 
     /// A folder whose old name is now a link to it is read as the folder that holds the link, so
-    /// its images are not listed at both names. And a hidden folder made in the open folder, where
-    /// a link that led to nothing leads, is found, which takes a read of the whole tree.
+    /// its images are not listed at both names. And what a link leads to in the open folder is
+    /// found as it is now, though the folder that holds the link did not change: a hidden folder
+    /// made there, also when only the folder it was renamed from is told, and a photo gone.
     #[test]
     fn a_link_in_a_folders_place_and_one_that_led_nowhere_give_the_whole_list() {
         use std::os::unix::fs::symlink;
@@ -4496,15 +4498,31 @@ mod tests {
         (image::RgbImage::new(2, 2).save(dir.join(".h/c.png"))).unwrap();
         assert!(read_changes(&mut app, &ctx, vec![dir.clone()]));
         assert_eq!(app.list.files(), [".h/c.png", "s2/b.png", "s2/k/a.png"]);
+
+        let (dir, mut app, ctx) = tree_shown(&["s1/a.png", "s2/b.png"], &[]);
+        symlink("../.h", dir.join("s2/to")).unwrap();
+        read_changes(&mut app, &ctx, vec![dir.join("s2")]);
+        std::fs::rename(dir.join("s1"), dir.join(".h")).unwrap();
+        read_changes(&mut app, &ctx, vec![dir.join("s1")]);
+        assert_eq!(app.list.files(), [".h/a.png", "s2/b.png"]);
+
+        let (dir, mut app, ctx) = tree_shown(&["a.png", "b.png", "s1/c.png"], &[]);
+        symlink("../b.png", dir.join("s1/d.png")).unwrap();
+        read_changes(&mut app, &ctx, vec![dir.join("s1")]);
+        assert_eq!(app.list.files(), ["a.png", "b.png", "s1/c.png", "s1/d.png"]);
+        std::fs::remove_file(dir.join("b.png")).unwrap();
+        read_changes(&mut app, &ctx, vec![dir.clone()]);
+        assert_eq!(app.list.files(), ["a.png", "s1/c.png"]);
     }
 
     /// Makes one random change in the tree at `dir`, the open folder itself included, with names
     /// made of the numbers `at`, and returns the folders to tell as changed: those whose time it
-    /// changed, and those that it removed.
+    /// changed, and those that it removed. Only with `links` does it make any.
     fn change_the_tree(
         dir: &std::path::Path,
         random: &mut crate::support::test_support::Seeded,
         at: (usize, usize),
+        links: bool,
     ) -> Vec<PathBuf> {
         let mut folders = vec![dir.to_path_buf()];
         let mut todo = vec![dir.to_path_buf()];
@@ -4549,7 +4567,7 @@ mod tests {
                 std::fs::remove_dir_all(&folder).unwrap();
                 vec![above(&folder), folder]
             }
-            5 => {
+            5 if links => {
                 std::os::unix::fs::symlink(&other, folder.join(new("l"))).unwrap();
                 vec![folder]
             }
@@ -4577,7 +4595,7 @@ mod tests {
                 vec![above(&folder)]
             }
             // It moves, and a link at its old name leads to the new one.
-            10 if !is_kept(&folder) && !other.starts_with(&folder) => {
+            10 if links && !is_kept(&folder) && !other.starts_with(&folder) => {
                 let to = other.join(new("k"));
                 std::fs::rename(&folder, &to).unwrap();
                 std::os::unix::fs::symlink(&to, &folder).unwrap();
