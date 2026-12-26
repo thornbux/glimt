@@ -11233,9 +11233,9 @@ mod tests {
         lock_even_if_poisoned(&crate::support::threads::BREAKING_FILES).retain(|p| *p != a);
     }
 
-    /// Makes `a.png` and a larger `b.png` in a new folder, and the files
-    /// picked, `a.png` with the fingerprint it has now. Then it swaps the two names, as another
-    /// window or program may while a question about `a.png` is open.
+    /// Makes `a.png` and a larger `b.png` in a new folder, and the files picked, `a.png` with the
+    /// fingerprint it has now. Then it swaps the two names, as another window or program may while
+    /// a question about `a.png` is open.
     fn picked_then_swapped() -> (
         crate::support::test_support::TempDir,
         crate::files::file_io::PickedFiles,

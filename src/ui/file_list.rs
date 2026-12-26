@@ -2748,7 +2748,7 @@ fn fade_scrolled_edges<R>(ui: &egui::Ui, scrolled: &egui::scroll_area::ScrollAre
 mod tests {
     use super::Panel;
 
-    /// A folder `a.png` with a subfolder `sub/b.png`, made for a test.
+    /// Makes a folder of a test's own with `a.png` and `sub/b.png` in it, and returns it.
     fn small_tree() -> crate::support::test_support::TempDir {
         let d = crate::support::test_support::temp_dir();
         std::fs::create_dir_all(d.join("sub")).unwrap();

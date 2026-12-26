@@ -2079,34 +2079,40 @@ fn line_starts(text: &str) -> Vec<usize> {
     starts.extend(text.match_indices('\n').map(|(at, _)| at + 1));
     starts
 }
+
 /// A test's files go into the folder that `test_support::temp_dir()` gives. Two tests that made
 /// their own at one name removed each other's while they ran at once.
 #[test]
 fn tests_get_their_folders_from_temp_dir() {
-    let mut wrong = Vec::new();
-    for (file, text) in rust_sources() {
-        let lines = code_lines(&text);
-        let tests = tests_start(&lines).min(lines.len());
-        let by_hand = |i: &usize| {
-            // rustfmt may put the join on the next line.
-            let code = format!(
-                "{}{}",
-                lines[*i].trim(),
-                lines.get(i + 1).map_or("", |l| l.trim())
-            );
-            lines[*i].contains("env::temp_dir()") && code.contains("env::temp_dir().join(")
-        };
-        wrong.extend(
-            (tests..lines.len())
-                .filter(by_hand)
-                .map(|i| format!("{file}:{}", i + 1)),
-        );
-    }
+    let wrong: Vec<String> = (rust_sources().iter())
+        .flat_map(|(file, text)| {
+            (temporary_paths_by_hand(text).into_iter()).map(move |line| format!("{file}:{line}"))
+        })
+        .collect();
     assert!(
         wrong.is_empty(),
         "use test_support::temp_dir():\n{}",
         wrong.join("\n")
     );
+    let by_hand = "let d = std::env::temp_dir();\nmod tests {\n    let d = std::env::temp_dir();\n    \
+        let e = std::env::temp_dir()\n        .join(name);\n    look(&std::env::temp_dir());\n}\n";
+    assert_eq!(temporary_paths_by_hand(by_hand), [3, 4]);
+}
+
+/// Returns the lines of the tests of `text` that bind the temporary folder itself or join a name
+/// to it, also on the next line.
+fn temporary_paths_by_hand(text: &str) -> Vec<usize> {
+    let lines = code_lines(text);
+    let by_hand = |i: &usize| {
+        let next = lines.get(i + 1).map_or("", |l| l.trim_start());
+        (lines[*i].split_once("env::temp_dir()")).is_some_and(|(_, rest)| {
+            rest.starts_with([';', '.']) || rest.is_empty() && next.starts_with('.')
+        })
+    };
+    (tests_start(&lines)..lines.len())
+        .filter(by_hand)
+        .map(|i| i + 1)
+        .collect()
 }
 
 /// $XDG_RUNTIME_DIR is read in one place, `remote::runtime_dir`, which gives the tests a runtime
@@ -2556,7 +2562,15 @@ fn crate_names(code: &str) -> Vec<String> {
 /// with `crate::`.
 #[test]
 fn imports_name_where_defined() {
-    let main = code_lines(&source("main.rs")).join("\n");
+    let sources = rust_sources();
+    let modules: Vec<&str> = (sources.iter())
+        .flat_map(|(file, _)| file.trim_end_matches(".rs").split('/'))
+        .collect();
+    // Its lines without `pub(crate)`, so a name passed on is read as an import too.
+    let main: Vec<String> = (code_lines(&source("main.rs")).iter())
+        .map(|line| without_qualifiers(line).to_owned())
+        .collect();
+    let main = main.join("\n");
     let uses: Vec<&str> = (main.split("\nuse ").skip(1))
         .filter_map(|rest| rest.split(';').next())
         .collect();
@@ -2568,11 +2582,11 @@ fn imports_name_where_defined() {
         }
     }
     let mut wrong: Vec<String> = (uses.iter())
-        .filter(|path| main.contains(&format!("\nmod {};", path.split("::").next().unwrap())))
+        .filter(|path| modules.contains(&path.split("::").next().unwrap()))
         .map(|path| format!("main.rs: use {path}"))
         .collect();
-    for (file, text) in rust_sources() {
-        let lines = code_lines(&text);
+    for (file, text) in &sources {
+        let lines = code_lines(text);
         let names = crate_names(&lines.join("\n"));
         let through = |n: &&String| !n.is_empty() && through_main.contains(n);
         wrong.extend((names.iter().filter(through)).map(|n| format!("{file}: crate::{n}")));
@@ -8767,9 +8781,10 @@ fn is_dropped(statement: &str, writer: &str) -> bool {
 /// A write that fails is told, never dropped: the result of each of file_io's writers is
 /// handled, or passed on with `?`. A copy, a sidecar or one of Glimt's own files that was not
 /// written would otherwise look saved. `write_atomic` and `write_later` tell their failures
-/// themselves. A raw removal in the files of the jobs is not folded into a `bool` either, which
-/// cannot tell a removal that may have been done. The steps of a job answer with a
-/// `file_io::Stepped`, which has no such method.
+/// themselves. A raw removal in files/, images/save.rs and metadata/xmp.rs is not folded into a
+/// `bool` either, which cannot tell a removal that may have been done. The steps of a job answer
+/// with a `file_io::Stepped`, which has no such method. images/thumbs.rs is not read, as it folds
+/// its removals in the thumbnail cache on purpose.
 #[test]
 fn write_results_are_not_dropped() {
     let (mut wrong, sources) = (Vec::new(), rust_sources());
@@ -8781,10 +8796,9 @@ fn write_results_are_not_dropped() {
                 .map(|line| format!("{file}:{line}")),
         );
     }
-    for (file, text) in sources
-        .iter()
-        .filter(|(file, _)| file.starts_with("files/"))
-    {
+    for (file, text) in sources.iter().filter(|(file, _)| {
+        file.starts_with("files/") || ["images/save.rs", "metadata/xmp.rs"].contains(&file.as_str())
+    }) {
         let folded = removals_folded_into_a_bool(text);
         wrong.extend(folded.iter().map(|line| format!("{file}:{line}")));
     }

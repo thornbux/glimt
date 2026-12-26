@@ -1372,7 +1372,7 @@ mod tests {
     }
 
     /// An `App` on a folder of its own, with a.png and its copy b.png found by Find Duplicates and
-    /// b.png checked, and that folder last.
+    /// b.png checked. The last value is the temporary folder that holds the `App`'s folder.
     fn copies_found() -> (
         crate::App,
         egui::Context,

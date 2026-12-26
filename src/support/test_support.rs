@@ -1493,6 +1493,7 @@ impl KilledJob<'_> {
         std::env::temp_dir().join(format!("glimt-test-killed-{name}-{id}-{seed}-{at}"))
     }
 }
+
 /// A folder of a test's own in the temporary folder. It is there from the start, and goes with
 /// all it holds when the value is dropped, also when the test fails.
 #[derive(Debug)]
