@@ -957,8 +957,9 @@ pub(crate) fn first_ifd_entry(
         read => read?,
     }
     let is_little_endian = match &head[..4] {
-        b"II*\0" => true,
-        b"MM\0*" => false,
+        // ORF (three kinds) and RW2 are classic TIFFs but for these header bytes.
+        b"II*\0" | b"IIRO" | b"IIRS" | b"IIU\0" => true,
+        b"MM\0*" | b"MMOR" => false,
         _ => return Ok(FirstIfdEntry::NotClassicTiff),
     };
     let cut_short = || std::io::Error::from(std::io::ErrorKind::UnexpectedEof);

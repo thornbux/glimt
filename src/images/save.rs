@@ -1452,9 +1452,11 @@ fn derived_metadata<'a>(
     let stored = (decoder.as_mut())
         .filter(|_| rotate)
         .map(|d| exif::stored_orientation(d, exif.as_deref()));
-    // A TIFF's XMP is read by the panel's reader of it, as the image crate's refuses a long one.
+    // A TIFF's XMP is read by the panel's reader of it, as the image crate's refuses a long one,
+    // and so is that of a RAW whose format is not known, as an ORF or RW2.
     let read = match (format, &mut decoder) {
         (Some(image::ImageFormat::Tiff), _) => crate::metadata::xmp::tiff_xmp(file),
+        (None, _) if is_raw => crate::metadata::xmp::tiff_xmp(file),
         (_, Some(d)) => d.xmp_metadata(),
         (_, None) => Ok(None),
     };
@@ -3165,8 +3167,9 @@ mod tests {
     }
 
     /// The keywords of a TIFF or DNG whose first image is raw sensor data (CFA), which the tiff
-    /// crate does not decode, are shown, and a copy keeps them. Before, its XMP was read as
-    /// none, so a keyword edit started a sidecar that hid the file's own keywords.
+    /// crate does not decode, are shown, and a copy keeps them, and so are those of an ORF or RW2,
+    /// whose headers differ from a TIFF's. Before, its XMP was read as none, so a keyword edit
+    /// started a sidecar that hid the file's own keywords.
     #[test]
     fn a_tiff_whose_first_image_is_raw_sensor_data_keeps_its_xmp() {
         let dir = crate::support::test_support::temp_dir();
@@ -3193,9 +3196,15 @@ mod tests {
         tiff.extend([0; 4 + 1]);
         tiff.extend(xmp);
         let mut kept = Vec::new();
-        for name in ["a.tif", "a.dng"] {
+        for (name, head) in [
+            ("a.tif", b"II*\0"),
+            ("a.dng", b"II*\0"),
+            ("a.orf", b"IIRO"),
+            ("b.orf", b"IIRS"),
+            ("a.rw2", b"IIU\0"),
+        ] {
             let file = dir.join(name);
-            std::fs::write(&file, &tiff).unwrap();
+            std::fs::write(&file, [head, &tiff[4..]].concat()).unwrap();
             let shown = crate::metadata::xmp::read(&file).keywords;
             let source = &crate::images::decode::Source::read(&file).unwrap();
             let copied = super::derived_metadata(source, true, 0, (4, 4), super::Derived::Copy)

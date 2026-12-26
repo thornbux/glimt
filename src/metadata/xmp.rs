@@ -709,7 +709,9 @@ fn read_embedded(path: &Path) -> Result<Option<Packet>, ShownText> {
             let read = match reader.format() {
                 // The image crate reads no TIFF's XMP of more than a 32nd of its pixels' bytes,
                 // and a DNG's first image is a small preview, so their keywords were not shown.
+                // An ORF or RW2 is a TIFF with a header of its own, so its format is not known.
                 Some(image::ImageFormat::Tiff) => tiff_xmp(path),
+                None if is_raw => tiff_xmp(path),
                 _ => (reader.into_decoder()).and_then(|mut decoder| decoder.xmp_metadata()),
             };
             match read {
@@ -4471,8 +4473,8 @@ mod tests {
     }
 
     /// The panel and the search show the keywords of a TIFF or a DNG whose XMP is long for its
-    /// first image's pixels, as a DNG's small preview makes it. Before, the image crate's read
-    /// refused such an XMP, and the panel showed no keywords.
+    /// first image's pixels, as a DNG's small preview makes it. Before, the image crate's
+    /// read refused such an XMP, and the panel showed no keywords.
     #[test]
     fn a_tiffs_xmp_long_for_its_pixels_is_shown() {
         let dir = crate::support::test_support::temp_dir();
