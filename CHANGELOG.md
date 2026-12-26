@@ -5,6 +5,12 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed
+
+- Cleaned up inside: tests and checks that are no longer needed are merged or gone, and the tests
+  share one way to make their temporary folders, about 3,600 lines fewer in all. Nothing changes in
+  use.
+
 ## [0.128.0] - 2026-12-25
 
 ### Added
