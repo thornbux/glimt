@@ -5,6 +5,20 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- Stars that other programs have set can be shown: "Also read stars from XMP sidecars and image
+  files" in Preferences, off by default. The file list, the image info in full screen, `stars:` in the
+  search field and `--remote info` then tell them for files without stars in Glimt, from the sidecar
+  (`photo.jpg.xmp`) when it has a rating, and else from inside the image (JPEG, TIFF, PNG, WebP, and
+  RAW files that are TIFFs, such as DNG, NEF, CR2, ARW, ORF and RW2). `Alt+0` hides them in Glimt.
+  Glimt writes nothing to the files for it.
+
+### Fixed
+
+- On a network folder that is still being read, a delete or a move out of the folder no longer looks
+  at each file before the first one goes (#433).
+
 ## [0.131.0] - 2026-12-26
 
 ### Fixed
