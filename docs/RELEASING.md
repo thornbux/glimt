@@ -165,8 +165,9 @@ branch made from it and merged back into it; `main` gets the release branch only
    (its log says which way it went), so a dry run on the commit to be tagged also makes the
    tag's run faster.
 6. **By hand.** The checks below that no script makes, and CI on the release branch
-   (`gh run list --branch release-X.Y.Z`): its last run, on the commit to be tagged, is green, and
-   every earlier run that failed was read and its cause found and fixed. A test that fails now
+   (`gh run list --branch release-X.Y.Z`): the last run of each workflow, on the commit to be
+   tagged, is green (*Release tests* is not waited for, as step 4 says), and every earlier run
+   that failed was read and its cause found and fixed. A test that fails now
    and then on CI's slower runners is a bug of the test or of Glimt, never noise: in 0.101.0 one
    stopped the tag's workflow and hid a real bug, and another had failed on the release branch
    of 0.100.0 unseen.

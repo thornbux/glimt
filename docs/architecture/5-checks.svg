@@ -133,18 +133,18 @@
     <!-- Column 4: before a tag -->
     <rect x="945" y="124" width="235" height="510" rx="6" fill="#ffffff" stroke="#8e44ad" stroke-width="1.5"/>
     <g font-size="12">
-      <text x="957" y="146" fill="#57606a">on the commit that gets the tag</text>
+      <text x="957" y="146" fill="#57606a">on the release branch</text>
       <text x="957" y="174" font-weight="700">Audit rounds</text>
       <text x="957" y="192">another agent or session reads</text>
       <text x="957" y="208">the diff since the last tag,</text>
       <text x="957" y="224">ranks each finding: must fix,</text>
       <text x="957" y="240">should fix or hardening;</text>
-      <text x="957" y="256">fixed and audited again until</text>
-      <text x="957" y="272">a round finds nothing</text>
+      <text x="957" y="256">two rounds, and more only</text>
+      <text x="957" y="272">for a must fix</text>
       <text x="957" y="298" font-weight="700">Release tests</text>
       <text x="957" y="316" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace">tools/release-tests/</text>
       <text x="957" y="332" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace">run.sh</text>
-      <text x="1006" y="332">builds this commit</text>
+      <text x="1006" y="332">builds the tag's commit</text>
       <text x="957" y="348">and the last release in Docker;</text>
       <text x="957" y="364" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace">tests.sh</text>
       <text x="1022" y="364">runs both under Xvfb,</text>
