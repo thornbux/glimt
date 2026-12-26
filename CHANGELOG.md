@@ -5,6 +5,13 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed
+
+- With subfolders shown, a file or folder made, renamed or removed in the open folder itself reads
+  only that folder again, and the folders in it that are new or changed. Before, it read the whole
+  tree, which takes long on a share with many folders. On a disk or share that does not number its
+  files lastingly, such as SMB or a camera card, the whole tree is still read (#423).
+
 ## [0.129.0] - 2026-12-26
 
 ### Changed
