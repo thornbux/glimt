@@ -1011,7 +1011,14 @@ impl FolderState {
 }
 
 /// The folders a listing read, each with what it was when it was read.
-pub type FoldersRead = Vec<(PathBuf, FolderState)>;
+pub type FoldersRead = Vec<FolderRead>;
+
+/// A folder that a listing read, and what it was then.
+pub type FolderRead = (PathBuf, FolderState);
+
+/// Some folders of a tree to read, and those that a listing before read, which the walk may leave
+/// as they are.
+type SomeOfATree<'a> = (&'a [PathBuf], &'a [FolderRead]);
 
 /// A tree as `list_tree` reads it: the top folder's own folders, the images of the tree, the
 /// folders read, and the folders below the top that could not be read.
@@ -2019,7 +2026,7 @@ pub fn list_tree(
 /// Each folder and image it reads is
 /// counted with `counted`, for the status bar. Returns with the tree what the walk passed over.
 pub fn walk_tree(
-    (dir, some): (&Path, Option<(&[PathBuf], &FoldersRead)>),
+    (dir, some): (&Path, Option<SomeOfATree>),
     types: Types,
     stop: &std::sync::atomic::AtomicBool,
     awaited: &ImagesAwaited,

@@ -7,10 +7,11 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
-- With subfolders shown, a file or folder made, renamed or removed in the open folder itself reads
-  only that folder again, and the folders in it that are new or changed. Before, it read the whole
-  tree, which takes long on a share with many folders. The whole tree is still read when there is a
-  link in it, and on a disk or share that does not number its files lastingly, such as SMB or a
+- With subfolders shown, a file or folder made, renamed or removed reads only the folder it is in
+  again, and the folders in that one that are new or changed. Before, a change in the open folder
+  itself read the whole tree, and one in a subfolder everything below it, which takes long on a
+  share with many folders. Everything below the changed folder is still read when there is a link
+  in the tree, and on a disk or share that does not number its files lastingly, such as SMB or a
   camera card (#423).
 
 ## [0.129.0] - 2026-12-26

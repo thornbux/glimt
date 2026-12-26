@@ -6,9 +6,9 @@ use crate::files::file_io::{Look, forget_passing_identities, look_at, look_throu
 use crate::model::folder::{file_size, modified, send_folder_sizes};
 use crate::model::folder::{send_sizes, send_sizes_unless_on_a_share};
 use crate::model::listing::{
-    FolderReadWhole, FolderState, FoldersRead, ListedName, ListedTree, ListingCounter, NameHashes,
-    PassedOver, ReadAlone, ReadWhole, Rows, SortKey, Types, Unread, is_listed, list_folder_counted,
-    walk_tree,
+    FolderRead, FolderReadWhole, FolderState, FoldersRead, ListedName, ListedTree, ListingCounter,
+    NameHashes, PassedOver, ReadAlone, ReadWhole, Rows, SortKey, Types, Unread, is_listed,
+    list_folder_counted, walk_tree,
 };
 use crate::model::saved_list;
 use crate::model::saved_list::{ListKey, SaveTicket, SavedListUse};
@@ -21,6 +21,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, mpsc};
 use std::time::{Duration, Instant};
+
 /// How many changed folders of a tree are kept to be read again on their own. When more have
 /// changed, the whole tree is read, so a tree that a sync client writes into every second does
 /// not grow what is kept during a long rest.
@@ -49,8 +50,8 @@ pub(crate) struct Listed {
     /// The parts that could not be read and are left out of `files`: folders of a tree or of
     /// several folders, and entries of a collection.
     pub(super) left_out: Vec<Unread>,
-    /// The folders of the place shown, with the modification times they had when they were read,
-    /// for the folder watcher.
+    /// The folders of the place shown, each with what it was when it was read (`FolderState`), for
+    /// the folder watcher and for the next listing of some of them.
     pub(super) read: FoldersRead,
     /// What it found of the names of the tree's folders.
     pub(super) tree_names: TreeNames,
@@ -120,6 +121,18 @@ pub(super) struct TreeKnown {
     pub(super) left_out: Vec<PathBuf>,
     /// What was found of the names of its folders.
     pub(super) names: TreeNames,
+}
+
+impl TreeKnown {
+    /// Returns the folders that a read of some of the tree may leave as they were read. With a
+    /// link in the tree there are none, as one that did not change may hold a link to what is no
+    /// longer there.
+    fn to_go_by(&self) -> &[FolderRead] {
+        match self.names.has_link {
+            true => &[],
+            false => &self.watched,
+        }
+    }
 }
 
 /// What a listing found of the names of a tree's folders, by which a later one tells whether some
@@ -722,7 +735,7 @@ impl Listing {
             false => HashSet::new(),
         };
         let mut sent = self.parts.parts_sent();
-        let some = (starts.as_deref()).map(|starts| (starts, &self.known.watched));
+        let some = (starts.as_deref()).map(|starts| (starts, self.known.to_go_by()));
         // The images of a tree come in the order the walk found them, which is the order that
         // what the parts looked at is kept by, for the sort of the whole list.
         let listed = match self.recursive {

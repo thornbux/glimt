@@ -1574,10 +1574,10 @@ impl crate::App {
     }
 
     /// Reads the folder again after the folder watcher saw it change: only the folders of the tree
-    /// that changed, each with everything below it, when that is enough
-    /// (`Folder::reads_for_changes`), and the whole folder or tree otherwise. A change in the open
-    /// folder itself reads the whole tree. Before, changes in two subfolders read the whole tree
-    /// again, which on a share takes minutes (#418).
+    /// that changed, each alone, with the folders in it that are new or no longer as they were
+    /// read, when that is enough (`Folder::reads_for_changes`), and the whole folder or tree
+    /// otherwise. Before, changes in two subfolders read the whole tree again (#418), and so did a
+    /// change in the open folder itself (#423), which on a share takes minutes.
     pub(crate) fn relist_changes(&mut self, ctx: &egui::Context) {
         let reads = self.folder.reads_for_changes(&self.tree_listed_as());
         self.start_listing_of(ctx, reads);
@@ -4513,6 +4513,18 @@ mod tests {
         std::fs::remove_file(dir.join("b.png")).unwrap();
         read_changes(&mut app, &ctx, vec![dir.clone()]);
         assert_eq!(app.list.files(), ["a.png", "s1/c.png"]);
+
+        // The same below a subfolder, when only that one is told.
+        let (dir, mut app, ctx) = tree_shown(&["s1/b.png", "s1/d/c.png"], &[]);
+        symlink("../b.png", dir.join("s1/d/e.png")).unwrap();
+        symlink("../.h", dir.join("s1/d/to")).unwrap();
+        read_changes(&mut app, &ctx, vec![dir.join("s1/d")]);
+        assert_eq!(app.list.files(), ["s1/b.png", "s1/d/c.png", "s1/d/e.png"]);
+        std::fs::remove_file(dir.join("s1/b.png")).unwrap();
+        std::fs::create_dir(dir.join("s1/.h")).unwrap();
+        (image::RgbImage::new(2, 2).save(dir.join("s1/.h/f.png"))).unwrap();
+        read_changes(&mut app, &ctx, vec![dir.join("s1")]);
+        assert_eq!(app.list.files(), ["s1/.h/f.png", "s1/d/c.png"]);
     }
 
     /// Makes one random change in the tree at `dir`, the open folder itself included, with names
