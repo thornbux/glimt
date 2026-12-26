@@ -4,7 +4,7 @@
 use crate::files::config::{sort_folders_from, sort_folders_path};
 use crate::files::external::is_video;
 use crate::files::file_io::{Identity, is_another_file};
-use crate::files::file_ops::{Job, JobState, StopButton};
+use crate::files::jobs::{Job, JobState, StopButton};
 use crate::model::folder::{REST_AFTER_LISTING, add_sent_sizes};
 use crate::model::listing::{ImagesAwaited, ReadsFirst, SORTS, Types, list_folder};
 use crate::support::format::{
@@ -3296,7 +3296,7 @@ mod tests {
     /// Risk: a Stop meant for one job also ends the other (#427).
     #[test]
     fn a_stop_in_the_list_of_jobs_reaches_only_its_job() {
-        use crate::files::file_ops::JobWrites::Copies;
+        use crate::files::jobs::JobWrites::Copies;
         use crate::support::test_support::{app_on, click_at, middle_of, texts_drawn};
         use eframe::egui;
         let (mut app, ctx) = app_on(std::path::Path::new("/none"));

@@ -8,7 +8,8 @@ use crate::files::file_io::{
     StepOutcome, Stepped, Transfer, copy_never_over_until_stopped, fingerprint,
     move_never_over_until_stopped,
 };
-use crate::files::file_ops::{Job, Moved, StopReader, name_in_the_way, name_put_in};
+use crate::files::file_ops::{Moved, name_in_the_way, name_put_in};
+use crate::files::jobs::{Job, StopReader};
 use crate::files::journal;
 use crate::files::transfer_plan::{FileIs, InTheUndo, Leaving, PhotoOutcome, Stayed, StepFailed};
 use crate::metadata::xmp;
@@ -590,7 +591,7 @@ mod tests {
             let job = super::Job::new(
                 "Moving",
                 1,
-                crate::files::file_ops::JobWrites::TheFiles,
+                crate::files::jobs::JobWrites::TheFiles,
                 Vec::new(),
             );
             let paths = [from.join("a.cr2")];
@@ -655,7 +656,7 @@ mod tests {
         let job = super::Job::new(
             "Moving",
             2,
-            crate::files::file_ops::JobWrites::TheFiles,
+            crate::files::jobs::JobWrites::TheFiles,
             Vec::new(),
         );
         let paths = [from.join("a.cr2"), from.join("a.nef")];
@@ -741,7 +742,7 @@ mod tests {
         let job = super::Job::new(
             "Moving",
             paths.len(),
-            crate::files::file_ops::JobWrites::TheFiles,
+            crate::files::jobs::JobWrites::TheFiles,
             Vec::new(),
         );
         let picked = crate::files::file_io::PickedFiles::new(paths.clone());
@@ -905,7 +906,7 @@ mod tests {
         let paths = [from.join("a.jpg")];
         let picked = crate::files::file_io::PickedFiles::new(paths.to_vec());
         let (_, picked) = picked.wait_for_fingerprints();
-        let writes = crate::files::file_ops::JobWrites::TheFiles;
+        let writes = crate::files::jobs::JobWrites::TheFiles;
         let job = super::Job::new("Moving", 1, writes, Vec::new());
         // The sidecar is linked at its new name, and the unlink of its old one loses its answer.
         let share = crate::support::test_support::SimulatedShare::over(&dir);
@@ -962,7 +963,7 @@ mod tests {
             let job = super::Job::new(
                 "Copying",
                 1,
-                crate::files::file_ops::JobWrites::TheFiles,
+                crate::files::jobs::JobWrites::TheFiles,
                 Vec::new(),
             );
             let names = from.clone();
@@ -1009,7 +1010,7 @@ mod tests {
         let paths = [from.join("a.jpg")];
         let picked = crate::files::file_io::PickedFiles::new(paths.to_vec());
         let (_, picked) = picked.wait_for_fingerprints();
-        let writes = crate::files::file_ops::JobWrites::TheFiles;
+        let writes = crate::files::jobs::JobWrites::TheFiles;
         let job = super::Job::new("Copying", 1, writes, Vec::new());
         let how = super::Transfer::Copy;
         let (errors, put) = super::put_files(&paths, (&picked, &to), how, (&job, job.offer_stop()));
@@ -1204,7 +1205,7 @@ mod tests {
                 let job = super::Job::new(
                     "Moving",
                     paths.len(),
-                    crate::files::file_ops::JobWrites::TheFiles,
+                    crate::files::jobs::JobWrites::TheFiles,
                     Vec::new(),
                 );
                 let picked_now = crate::files::file_io::PickedFiles::new(paths.clone());
@@ -1454,7 +1455,7 @@ mod tests {
                 let job = super::Job::new(
                     "Moving",
                     1,
-                    crate::files::file_ops::JobWrites::TheFiles,
+                    crate::files::jobs::JobWrites::TheFiles,
                     Vec::new(),
                 );
                 let job = std::sync::Arc::new(job);
@@ -1745,7 +1746,7 @@ mod tests {
         let job = super::Job::new(
             "Moving",
             1,
-            crate::files::file_ops::JobWrites::TheFiles,
+            crate::files::jobs::JobWrites::TheFiles,
             Vec::new(),
         );
         let picked = crate::files::file_io::PickedFiles::new(vec![a.clone()]);
@@ -1835,7 +1836,7 @@ mod tests {
                     CaseJob::Copy => super::Transfer::Copy,
                     _ => super::Transfer::Move,
                 };
-                let writes = crate::files::file_ops::JobWrites::TheFiles;
+                let writes = crate::files::jobs::JobWrites::TheFiles;
                 let job = super::Job::new("Moving", case.picked.len(), writes, Vec::new());
                 let picked = crate::files::file_io::PickedFiles::new(case.picked.clone());
                 let (_, picked) = picked.wait_for_fingerprints();

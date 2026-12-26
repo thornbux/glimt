@@ -172,7 +172,7 @@ pub(crate) struct InfoPanel {
     /// (`read_info_again`, or an image shown while its own save waits in the writer). Read at
     /// once, it could read the file before the writer reached it. The panel's fields cannot be
     /// edited meanwhile, as they show the file as it was.
-    reread_after_write: Option<(PathBuf, Vec<std::sync::Weak<crate::files::file_ops::Job>>)>,
+    reread_after_write: Option<(PathBuf, Vec<std::sync::Weak<crate::files::jobs::Job>>)>,
     /// Alt+K: put the focus in the keywords field when the panel shows next.
     keywords_take_focus: bool,
     /// The keyword tree (Geeqie's), as paths "Places|Norway|Oslo", sorted; in the info panel.
@@ -1939,7 +1939,7 @@ mod tests {
             .start_job_of(
                 "Other",
                 1,
-                crate::files::file_ops::JobWrites::TheirSidecars,
+                crate::files::jobs::JobWrites::TheirSidecars,
                 Vec::new(),
             )
             .unwrap();
@@ -1971,7 +1971,7 @@ mod tests {
             .start_job_of(
                 "Other",
                 1,
-                crate::files::file_ops::JobWrites::TheirSidecars,
+                crate::files::jobs::JobWrites::TheirSidecars,
                 vec![b.clone()],
             )
             .unwrap();
@@ -1986,7 +1986,7 @@ mod tests {
             .start_job_of(
                 "Saving",
                 1,
-                crate::files::file_ops::JobWrites::TheirSidecars,
+                crate::files::jobs::JobWrites::TheirSidecars,
                 vec![a.clone()],
             )
             .unwrap();
@@ -2046,7 +2046,7 @@ mod tests {
             .start_job_of(
                 "Saving",
                 1,
-                crate::files::file_ops::JobWrites::TheirSidecars,
+                crate::files::jobs::JobWrites::TheirSidecars,
                 vec![b.clone()],
             )
             .unwrap();

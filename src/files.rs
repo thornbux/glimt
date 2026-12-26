@@ -11,6 +11,7 @@ pub(crate) mod file_io;
 pub(crate) mod file_ops;
 pub(crate) mod job_decisions;
 pub(crate) mod job_log;
+pub(crate) mod jobs;
 pub(crate) mod journal;
 #[cfg(feature = "portals")]
 pub(crate) mod portal;

@@ -73,7 +73,8 @@ holds only its `mod` lines, and a new module goes into the folder of what it doe
 | `src/files.rs` | **The files/ folder:** how files change on disk |
 | `src/files/config.rs` | `Config` (the `config!` macro), the window state, the XDG paths, and the paths of Glimt's own files that may be removed (`OwnPath`) |
 | `src/files/backup.rs` | File → Back Up and `--back-up` |
-| `src/files/file_ops.rs` | File operations as jobs with progress and Stop (`Job`), and Undo |
+| `src/files/file_ops.rs` | File operations as jobs of the background, and Undo |
+| `src/files/jobs.rs` | A job in the background (`Job`): its progress, its Stop and the files it holds back |
 | `src/files/transfer_plan.rs` | What a Move, a Copy and the Undo of a Move decide for each photo and its sidecars, as pure functions without I/O: how each sidecar follows (`sidecar_step`), what is done after a sidecar could not follow (`after_failure`), which RAW files of a name stem leave (`Leaving`), and how a job counts and tells what became of a photo (`PhotoOutcome`) |
 | `src/files/transfer_steps.rs` | The carrying-out of a Move, a Copy and the Undo of a Move: `put_files` and `move_back`, the one loop over their photos (`put_photos`), and a photo's sidecars following it or its way back (`follow_or_go_back`), each step through file_io as transfer_plan.rs decides |
 | `src/files/file_io.rs` | The one way each change on disk is made (also `sync_folder_of`), the writer threads (`write_later` for Glimt's own files, `write_later_in_user_folders` for collections), `save_failed` |

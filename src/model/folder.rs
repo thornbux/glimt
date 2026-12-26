@@ -5141,7 +5141,7 @@ mod tests {
     /// that then went.
     #[test]
     fn a_delete_and_its_undo_beside_a_sum_end_with_the_right_size() {
-        use crate::files::file_ops::JobWrites;
+        use crate::files::jobs::JobWrites;
         // The time stands still, so no sum owed rests, and only the delete holds it back.
         let _clock = crate::support::threads::TestClock::on_this_thread();
         let (dir, mut app, ctx) = tree_shown(&["s1/a.png", "s2/b.png"], &[]);

@@ -3,7 +3,8 @@
 
 use crate::files::delete_plan::{DeleteEnded, NotDeleted, RanTo, came_back};
 use crate::files::file_io::{AsSeen, FileFingerprint, fingerprint, fingerprint_of_file_read};
-use crate::files::file_ops::{AsksFirst, Job, Removal};
+use crate::files::file_ops::{AsksFirst, Removal};
+use crate::files::jobs::Job;
 use crate::support::format::{
     ShownText, count, escaped_file_name, escaped_name, human_size, thousands,
 };
@@ -1780,7 +1781,7 @@ mod tests {
             click_at, middle_of, run_background_until, texts_drawn,
         };
         let (mut app, ctx, found, [_, b], _dir) = copies_found();
-        let copies = crate::files::file_ops::JobWrites::Copies;
+        let copies = crate::files::jobs::JobWrites::Copies;
         let copying = app.start_job_of("Copying", 3, copies, Vec::new()).unwrap();
         let stop = copying.offer_stop();
         let draw = |app: &mut crate::App, events| {

@@ -1491,7 +1491,7 @@ mod tests {
     /// refused while a Move of them runs, and while work that is not a job moves their names.
     #[test]
     fn an_add_waits_only_for_what_moves_its_files() {
-        use crate::files::file_ops::JobWrites;
+        use crate::files::jobs::JobWrites;
         use crate::support::test_support::run_background_until;
         let dir = crate::support::test_support::temp_dir();
         let a = dir.join("a.png");

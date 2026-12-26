@@ -10,7 +10,8 @@ use crate::files::file_io::{
     Checked, PendingSync, PickedFingerprints, RemoveAnswered, StepOutcome, Transfer,
     is_surely_gone, rename_never_over,
 };
-use crate::files::file_ops::{Job, PickedAs, Removal, StopReader, broke_here};
+use crate::files::file_ops::{PickedAs, Removal, broke_here};
+use crate::files::jobs::{Job, StopReader};
 use crate::files::transfer_plan::{Leaving, StepFailed};
 use crate::files::trash::{Restored, TrashMove, restore, trash_dirs};
 use crate::support::format::{ShownText, escaped_name};

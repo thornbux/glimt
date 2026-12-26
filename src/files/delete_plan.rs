@@ -9,7 +9,8 @@
 //! folders read once (`xmp::AdobeNames::leaving`), whatever the chunks.
 
 use crate::files::file_io::StepError;
-use crate::files::file_ops::{Job, Removal};
+use crate::files::file_ops::Removal;
+use crate::files::jobs::Job;
 use crate::files::transfer_plan::StepFailed;
 use crate::files::trash::TrashMove;
 use crate::metadata::xmp;
@@ -698,7 +699,7 @@ mod tests {
         let job = Job::new(
             "Deleting",
             3,
-            crate::files::file_ops::JobWrites::TheFiles,
+            crate::files::jobs::JobWrites::TheFiles,
             Vec::new(),
         );
         job.count_done(1);
