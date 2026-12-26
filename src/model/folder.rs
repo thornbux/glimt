@@ -2208,9 +2208,10 @@ impl crate::App {
         // again, which on a slow share kept the list busy until the tree was read.
         let after_a_part = std::mem::replace(&mut self.folder.list_is_a_part, !whole);
         // Another program may have given the files other stars, in sidecars the list does not show.
-        #[cfg(feature = "marks")]
         if !after_a_part {
+            #[cfg(feature = "marks")]
             self.marks.held_by_files().forget_all();
+            self.read_stars_of_search_again(ctx);
         }
         // When nothing changed (most refreshes, after Glimt's own writes beside the files), the
         // list, the selection and the search stay as they are, and the list takes the rows'
@@ -2653,11 +2654,7 @@ impl crate::App {
         self.list.forget_sizes_and_dates();
         // So are the stars that the files hold, which another program may have set.
         #[cfg(feature = "marks")]
-        if self.config.read_xmp_stars {
-            self.marks.held_by_files().forget_all();
-            self.search.read_exif_again(self.list.files().to_vec());
-            self.update_search(ctx);
-        }
+        self.marks.held_by_files().forget_all();
         // The Pan view reads every date again too, as a file edited elsewhere may have a new one.
         if let Some(pan) = &mut self.pan_view {
             pan.forget_dates();

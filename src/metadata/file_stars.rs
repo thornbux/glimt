@@ -45,16 +45,23 @@ impl FileStars {
         0
     }
 
-    /// Takes the stars read in the background. A file whose question was dropped, or that could
-    /// not be read, is asked about again when it is drawn again.
-    pub(crate) fn receive(&mut self) {
+    /// Takes the stars read in the background, and returns them by path. A file whose question
+    /// was dropped is asked about again when it is drawn again.
+    fn receive(&mut self) -> Vec<(PathBuf, u8)> {
+        let mut read = Vec::new();
         loop {
             match self.found.next() {
-                Took::Answer(((), path, Some(stars))) => drop(self.known.insert(path, Some(stars))),
+                Took::Answer(((), path, Some(stars))) => {
+                    self.known.insert(path.clone(), Some(stars));
+                    read.push((path, stars));
+                }
                 Took::Answer(((), path, None)) => drop(self.known.remove(&path)),
                 // The thread broke. What it had not answered is asked again.
-                Took::Gone => return self.forget(&[]),
-                Took::Nothing => return,
+                Took::Gone => {
+                    self.forget(&[]);
+                    return read;
+                }
+                Took::Nothing => return read,
             }
         }
     }
@@ -91,6 +98,20 @@ impl crate::App {
         )
     }
 
+    /// Takes the stars that the files on screen hold. A `stars:` search is run again when it held
+    /// other stars of one of them, so that it never finds a file by other stars than its row shows.
+    pub(crate) fn receive_file_stars(&mut self, ctx: &eframe::egui::Context) {
+        let mut changed = false;
+        for (path, stars) in self.marks.held_by_files().receive() {
+            if let Ok(name) = path.strip_prefix(self.folder.dir()) {
+                changed |= self.search.correct_stars_of(name.as_os_str(), stars);
+            }
+        }
+        if changed && self.search.is_about_marks() {
+            self.update_search(ctx);
+        }
+    }
+
     /// Turns `read_xmp_stars` on or off. What was read of the files without it goes, as the
     /// index then holds no stars.
     pub(crate) fn set_read_xmp_stars(&mut self, ctx: &eframe::egui::Context, on: bool) {
@@ -102,10 +123,12 @@ impl crate::App {
     }
 }
 
-/// Returns the stars that the file at `path` holds itself (`xmp::stars`). A file that breaks its
-/// reader has none: asked about again, it would break it again.
+/// Returns the stars that the file at `path` holds itself (`xmp::stars`). A file that cannot be
+/// read, or breaks its reader, has none until it is listed again, as in the search's index: asked
+/// about at each frame, it would be read at each frame.
 pub(crate) fn stars_held(path: &Path) -> Option<u8> {
-    catch_panic(|| crate::metadata::xmp::stars(path)).unwrap_or(Some(0))
+    let stars = catch_panic(|| crate::metadata::xmp::stars(path)).flatten();
+    Some(stars.unwrap_or(0))
 }
 
 #[cfg(test)]
@@ -174,6 +197,19 @@ mod tests {
         let is_there = |a: &crate::App| a.list.files().len() == 4 && !a.folder.is_listing();
         assert!(run_background_until(&mut app, &ctx, is_there));
         assert_eq!(shown(&mut app), ["", "★", "★★"]);
+        assert_eq!(app.list.matches().unwrap(), [1, 2], "the search follows");
+        // So does a search on when a sidecar comes and the list stays, for a row not on screen.
+        found(&mut app, "-stars:1");
+        crate::metadata::marks::write_xmp(&dir.join("d.png"), 5).unwrap();
+        app.start_listing(&ctx);
+        assert!(run_background_until(&mut app, &ctx, |a| {
+            !a.folder.is_listing() && !a.search.reads_index()
+        }));
+        assert_eq!(
+            app.list.matches().unwrap(),
+            [0],
+            "a photo just rated is still found"
+        );
 
         app.set_read_xmp_stars(&ctx, false);
         assert_eq!(found(&mut app, "stars:1"), [1]);

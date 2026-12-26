@@ -140,6 +140,11 @@ impl Packet {
         !properties_named(&self.bytes, tag).is_empty()
     }
 
+    /// Returns whether the whole packet is UTF-8, as the readers of keywords ask.
+    pub(crate) fn is_text(&self) -> bool {
+        self.text().is_some()
+    }
+
     /// Returns the value of the top-level property `tag` (`properties_named`), an attribute or an
     /// element, or `None` when the packet has none or it is not UTF-8.
     pub(crate) fn property_text(&self, tag: &str) -> Option<&str> {

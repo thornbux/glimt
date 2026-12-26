@@ -71,7 +71,8 @@ release that drops its format, so that no user's file or mark is lost in the upg
 - the words of a search (`search_term` lines, from `search::PREFIXES` and `search::OPERATORS`,
   which the parser reads): `exif:`, `re:`, `mark:`, `stars:` and `date:`, and `-`, `|`, `(`
   and `)`. Their meaning is frozen with them: `exif:` searches the keywords and comments too,
-  `stars:N` finds N stars or more (with `read_xmp_stars` also those a file holds itself), and `mark:N` finds mark N exactly.
+  `stars:N` finds N stars or more (with `read_xmp_stars` also those a file holds itself), and
+  `mark:N` finds mark N exactly.
 
 The tests that hold this:
 

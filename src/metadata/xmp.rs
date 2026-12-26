@@ -664,32 +664,40 @@ pub fn read(path: &Path) -> KeywordsAndComment {
     source(path).map_or_else(KeywordsAndComment::default, |x| parse(&x))
 }
 
-/// `read`, and the stars that the file holds (`stars`), for the search. Its sidecar and the XMP
-/// inside it are each read once.
+/// `read`, and the stars that the file holds (`stars_from`), 0 when they could not be read, for
+/// the search. Its sidecar and the XMP inside it are each read once.
 pub(crate) fn read_with_stars(path: &Path) -> (KeywordsAndComment, u8) {
-    let side = own_sidecar_text(path);
+    let side = own_sidecar(path).map(|side| side.map(Packet::from_bytes));
     let inside = std::cell::OnceCell::new();
-    let inside = || inside.get_or_init(|| embedded(path)).clone();
-    let stars = side.as_ref().and_then(rating);
-    let stars = stars.or_else(|| rating(&inside()?)).unwrap_or(0);
-    let source = side.filter(has_keywords_or_comment).or_else(inside);
+    let inside = || inside.get_or_init(|| read_embedded(path).ok()).clone();
+    let stars = stars_from(&side, inside).unwrap_or(0);
+    let side = side.ok().flatten().filter(Packet::is_text);
+    let source = (side.filter(has_keywords_or_comment)).or_else(|| inside().flatten());
     let read = source.map_or_else(KeywordsAndComment::default, |x| parse(&x));
     (read, stars)
 }
 
-/// Returns the stars that the file at `path` holds, 0 to 5: from its sidecar if that has a rating,
-/// and otherwise from the image. A video has them only in a sidecar. Returns `None` when either
-/// could not be read, so that it is not taken for a file without stars.
+/// Returns the stars that the file at `path` holds (`stars_from`), without its keywords.
 #[cfg(feature = "marks")]
 pub(crate) fn stars(path: &Path) -> Option<u8> {
-    let side = own_sidecar(path).ok()?.map(Packet::from_bytes);
-    if let Some(stars) = side.as_ref().and_then(rating) {
-        return Some(stars);
+    let side = own_sidecar(path).map(|side| side.map(Packet::from_bytes));
+    stars_from(&side, || match crate::files::external::is_video(path) {
+        true => Some(None),
+        false => read_embedded(path).ok(),
+    })
+}
+
+/// Returns the stars that a file holds, 0 to 5: from its sidecar `side` if that has a rating, and
+/// otherwise from the XMP `inside` it. Returns `None` when either could not be read. It is the
+/// one rule for a row, the search and `--remote info`, so that they never tell different stars.
+fn stars_from(
+    side: &std::io::Result<Option<Packet>>,
+    inside: impl FnOnce() -> Option<Option<Packet>>,
+) -> Option<u8> {
+    match side.as_ref().ok()?.as_ref().and_then(rating) {
+        Some(stars) => Some(stars),
+        None => Some(inside()?.as_ref().and_then(rating).unwrap_or(0)),
     }
-    if crate::files::external::is_video(path) {
-        return Some(0);
-    }
-    Some((read_embedded(path).ok()?.as_ref().and_then(rating)).unwrap_or(0))
 }
 
 /// Returns the stars of xmp:Rating in `xmp`, or `None` when it has no rating. A rejected image
@@ -2783,6 +2791,13 @@ mod tests {
             assert_eq!(super::read_with_stars(&photo).1, stars, "{inside} {side:?}");
             stars
         };
+        // One byte that is not UTF-8 hides no rating, for a row or for the search.
+        jpeg_with_xmp(&photo, &packet(" xmp:Rating=\"5\">"));
+        let mut side = packet(" xmp:Rating=\"1\"><xmp:Label>?</xmp:Label>").into_bytes();
+        *side.iter_mut().rfind(|b| **b == b'?').unwrap() = 0xe9;
+        std::fs::write(super::sidecar(&photo), side).unwrap();
+        let read = (super::stars(&photo), super::read_with_stars(&photo).1);
+        assert_eq!(read, (Some(1), 1));
         for (written, expected) in [
             (" xmp:Rating=\"4\">", 4),
             ("><xmp:Rating> 3 </xmp:Rating>", 3),
@@ -2799,7 +2814,9 @@ mod tests {
         assert_eq!(stars(" xmp:Rating=\"4\">", Some(">")), 4);
         std::fs::remove_file(super::sidecar(&photo)).unwrap();
         std::fs::create_dir(super::sidecar(&photo)).unwrap();
+        jpeg_with_xmp(&photo, &packet(" xmp:Rating=\"4\">"));
         assert_eq!(super::stars(&photo), None);
+        assert_eq!(super::read_with_stars(&photo).1, 0, "not the image's");
     }
 
     /// A keyword hierarchy that only the image holds, as Lightroom exports it, goes into the

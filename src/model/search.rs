@@ -190,6 +190,9 @@ pub(crate) struct Search {
     /// When to sum the matches' size, once the search has stayed the same for a moment.
     match_size_due: Option<Instant>,
     exif_index: ExifIndex,
+    /// The folder was listed again since the index was read, so another program may have given
+    /// its files other stars. The next `stars:` search that reads them reads every file again.
+    stars_may_be_old: bool,
     /// The files whose keywords or comment changed after they were indexed. The next search
     /// that looks in the index ("exif:" or "date:") reads only these files again, not the whole
     /// folder.
@@ -224,12 +227,22 @@ impl Search {
     }
 
     /// Whether a search that looks in the index ("exif:" or "date:", and "stars:" when it
-    /// `reads_stars`) waits for files that are
-    /// read again once their writes end.
+    /// `reads_stars`) waits for files that are read again once their writes end.
     pub(crate) fn indexed_search_waits_for_writes(&self, reads_stars: bool) -> bool {
         let mut words = INDEX_TERMS.map(|(word, _)| word).to_vec();
         words.extend(reads_stars.then_some("stars:"));
         !self.exif_to_read_again.is_empty() && self.has_term_with(&words)
+    }
+
+    /// Gives the index the stars that the file `name` was just read to hold. Returns whether it
+    /// held others.
+    #[cfg(feature = "marks")]
+    pub(crate) fn correct_stars_of(&mut self, name: &std::ffi::OsStr, stars: u8) -> bool {
+        let (ExifIndex::Read(index) | ExifIndex::Died(index)) = &mut self.exif_index else {
+            return false;
+        };
+        let held = index.get_mut(name).map(|entry| &mut entry.stars);
+        held.is_some_and(|held| std::mem::replace(held, stars) != stars)
     }
 
     /// Drops the EXIF index of the folder, which exif: and date: terms read, and stops its
@@ -722,11 +735,32 @@ impl crate::App {
         n.trim().parse().ok().filter(|&n| n > 0)
     }
 
+    /// Files that hold `n` stars or more themselves, as `index_matches` finds them. After the
+    /// folder was listed again every file is read again, and the index there is answers meanwhile.
+    fn files_holding_stars(&mut self, ctx: &egui::Context, n: u8) -> Option<Vec<usize>> {
+        let is_old = std::mem::take(&mut self.search.stars_may_be_old);
+        if is_old
+            && (self.search.exif_index.texts().is_some() || self.search.exif_index_rx.is_some())
+        {
+            self.search.read_exif_again(self.list.files().to_vec());
+        }
+        self.index_matches(ctx, |entry| entry.stars >= n)
+    }
+
+    /// Has a `stars:` search that reads the files' own stars read them again, as the folder was
+    /// listed again. One that is on now does so at once, and another when it is typed.
+    pub(crate) fn read_stars_of_search_again(&mut self, ctx: &egui::Context) {
+        self.search.stars_may_be_old = self.config.read_xmp_stars;
+        if self.config.read_xmp_stars && self.search.has_term_with(&["stars:"]) {
+            self.update_search(ctx);
+        }
+    }
+
     /// Files with `n` stars or more, in Glimt or else in the file itself, in list order. Returns
     /// `None` until every file in the list is read, as `index_matches` does.
     #[cfg(feature = "marks")]
     fn star_matches(&mut self, ctx: &egui::Context, n: u8) -> Option<Vec<usize>> {
-        let in_files = self.index_matches(ctx, |entry| entry.stars >= n)?;
+        let in_files = self.files_holding_stars(ctx, n)?;
         let decided = self.marked_names(crate::metadata::marks::decides_the_stars);
         let own = self.marked_names(|(_, stars)| stars >= n);
         let mut is_hit = vec![false; self.list.files().len()];
@@ -741,7 +775,7 @@ impl crate::App {
 
     #[cfg(not(feature = "marks"))]
     fn star_matches(&mut self, ctx: &egui::Context, n: u8) -> Option<Vec<usize>> {
-        self.index_matches(ctx, |entry| entry.stars >= n)
+        self.files_holding_stars(ctx, n)
     }
 
     /// "mark:2" shows the files with mark 2, "stars:3" those with three stars or more.
