@@ -7765,12 +7765,16 @@ fn finds_a_rename_without_its_folder_synced() {
 /// `.cargo/config`, a workflow, a script of the tools) lowers them with a flag. And every build
 /// unwinds a panic, as `catch_panic` can catch nothing in a build that aborts, and `cargo test`
 /// unwinds whatever the profile says. The calls that clippy.toml refuses are held by
-/// tools/approved-check.sh: a commit that changes the file needs the maintainer's yes.
+/// tools/approved-check.sh: a commit that changes the file needs the maintainer's yes. A
+/// `.clippy.toml` is refused, as clippy reads it in place of clippy.toml (#431).
 #[test]
 fn the_lints_stay_on() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     let cargo = std::fs::read_to_string(root.join("Cargo.toml")).unwrap();
     let mut wrong = Vec::new();
+    if root.join(".clippy.toml").exists() {
+        wrong.push(".clippy.toml: clippy reads it in place of clippy.toml".to_owned());
+    }
     for (section, lint) in [
         ("[lints.rust]", "unsafe_code"),
         ("[lints.clippy]", "undocumented_unsafe_blocks"),
