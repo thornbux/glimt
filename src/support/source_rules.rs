@@ -331,7 +331,7 @@ const NEEDS_NO_GATE: &[(&str, &str, &str)] = &[
         "the look-up that an operation waits for",
     ),
     (
-        "files/file_ops.rs",
+        "files/renames.rs",
         "rename_files_of",
         "the look-up that a rename waits for",
     ),
@@ -4734,7 +4734,7 @@ fn sidecars_are_written_through_write_sidecars() {
         ),
         (
             "sidecar_writer(",
-            &[("files/file_ops.rs", "write_in_sidecar_thread")],
+            &[("files/sidecar_writes.rs", "write_in_sidecar_thread")],
         ),
     ];
     // A writer is found however its call is spelled: by its name after a `use`, renamed in a

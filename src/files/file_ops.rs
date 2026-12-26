@@ -10,10 +10,10 @@ use crate::files::file_io::{
     FileFingerprint, ListedFile, PickedFiles, Transfer, fingerprint, is_surely_gone,
     same_fingerprint,
 };
-use crate::files::jobs::{FilesHeld, Job, JobState, JobWrites, StopReader};
-use crate::files::new_names::{
-    NOT_ON_FAT, file_system_type_or_test, not_renamed, refused_on_fat, refused_transfer,
-};
+use crate::files::jobs::{FilesHeld, Job, JobState, JobWrites};
+use crate::files::new_names::{file_system_type_or_test, refused_transfer};
+use crate::files::renames::{RenameJob, RenameOutcome};
+use crate::files::sidecar_writes::WaitingSidecarWrite;
 use crate::files::transfer_steps::{move_back, put_files};
 use crate::files::trash::{TrashMove, restore, trash_dirs};
 use crate::images::decode::catch_panic_as_error;
@@ -21,7 +21,6 @@ use crate::images::save::save_rotated;
 #[cfg(feature = "marks")]
 use crate::metadata::marks::MovesKnownFrom;
 use crate::model::folder::total_size;
-use crate::model::listing::pattern_name;
 use crate::model::listing_thread::{ListingNumber, ListingReads};
 use crate::model::selection::Targets;
 use crate::support::format::{ShownText, count, escaped_name};
@@ -29,15 +28,13 @@ use crate::support::lang::tr;
 use crate::support::threads::{self, Busy, Unwaited};
 use crate::support::threads::{
     KeptAnswerSender, Receiving, Tellings, Told, Took, Working, answer_channel, catch_panic,
-    kept_answer_channel, lock_even_if_poisoned, told_work,
+    kept_answer_channel, lock_even_if_poisoned,
 };
 use crate::ui::actions::Action;
 use crate::ui::dialogs::Pick;
 use crate::ui::dialogs::{Asked, Prompt};
 use crate::viewer::view::Failure;
-use crate::{
-    files::journal, images::decode, metadata::exif, metadata::xmp, model::collections, tf,
-};
+use crate::{files::journal, images::decode, metadata::exif, model::collections, tf};
 use eframe::egui;
 use std::collections::{HashMap, HashSet};
 use std::ffi::{OsStr, OsString};
@@ -65,121 +62,6 @@ static JOB_LOGS_KEPT_FOR: std::sync::Mutex<Vec<PathBuf>> = std::sync::Mutex::new
 #[cfg(test)]
 thread_local! {
     static REAL_PATHS_LOOKED_UP: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-}
-
-/// A Rename Many running in the background. It holds the files renamed with their new names,
-/// and which of them was shown.
-pub(crate) struct RenameJob {
-    /// The old names, for the marks and a collection's entries to follow.
-    from: Vec<PathBuf>,
-    to: Vec<PathBuf>,
-    /// The deepest folder that holds every file renamed, found once at the start, so that a
-    /// frame can tell whether the folder shown holds any of them.
-    folder: PathBuf,
-    shown: Option<usize>,
-    /// Whether this is an Undo giving the old names back. Such a rename is not undone itself.
-    undoing: bool,
-    /// The marks that the window knew at the new names when the job began, by which a mark set
-    /// there during the job is told from an old one (`journal::MarksAtNewNames`).
-    marks_at_new_names: journal::MarksAtNewNames,
-}
-
-/// What a rename's thread answers: how it went, the places in the job of the files that an
-/// Undo left alone because other files have taken their names (in order), and the Undo it
-/// leaves. That is the Undo of a rename that went through, or the part that a failed Undo
-/// still has to do.
-pub(crate) struct RenameOutcome {
-    pub(super) result: Result<(), RenameFailed>,
-    pub(super) left_alone: Vec<usize>,
-    /// The Undo of a rename that went through, with the token the rename took when it
-    /// started, or the remainder of an Undo that failed, with the token of Ctrl+Z's take. The
-    /// outcome holds the token until the window has taken the Undo, so Ctrl+Z waits for it,
-    /// and no outcome can leave an Undo without one.
-    pub(super) undo: Option<ReportedUndo>,
-    /// The plan of the renames done, kept on disk until the window has followed them with the
-    /// marks and collections, or of those put back after a failure, until the marks set at the
-    /// new names have gone back with their photos. `None` when its plan went already, or stays
-    /// for the next start.
-    pub(super) plan: Option<journal::RenamesDone>,
-}
-
-/// Why `rename_files_planned_in` failed, and where the names of its files are now.
-#[derive(Debug)]
-pub(crate) struct RenameFailed {
-    pub(super) text: ShownText,
-    pub(super) names: NamesAfterAFailure,
-    /// The plan of the renames put back, kept until the window has followed the marks set at
-    /// the new names back to the old ones (`journal::Journal::into_put_back`).
-    pub(super) put_back: Option<Box<journal::RenamesDone>>,
-}
-
-impl From<ShownText> for RenameFailed {
-    /// A failure before the first rename, which leaves every name as it was.
-    fn from(text: ShownText) -> Self {
-        RenameFailed {
-            text,
-            names: NamesAfterAFailure::PutBack,
-            put_back: None,
-        }
-    }
-}
-
-/// Where the names are after a Rename Many failed. One value says it, where two bools allowed
-/// a stop that left names unknown, which no rename ends with.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) enum NamesAfterAFailure {
-    /// Every file has its old name back.
-    PutBack,
-    /// A Stop, also that of a second close, ended the rename with every old name back. That is
-    /// told as a stop, not as a failed write that would keep the window open.
-    PutBackByAStop,
-    /// Not every old name could be put back, so a file may be under a name the rename does not
-    /// know.
-    NotAllPutBack,
-}
-
-impl NamesAfterAFailure {
-    /// Returns where the names are when every old name is back, `stopped` saying whether a
-    /// Stop ended the rename.
-    pub(super) fn all_put_back(stopped: bool) -> NamesAfterAFailure {
-        match stopped {
-            true => NamesAfterAFailure::PutBackByAStop,
-            false => NamesAfterAFailure::PutBack,
-        }
-    }
-}
-
-/// What words the end of a sidecar job, from how many files failed (`write_sidecars`).
-type SidecarReport = Box<dyn FnOnce(usize, &Job) -> Option<ShownText> + Send>;
-
-/// Writes the sidecar of the file at a place in a sidecar write's list, given by that place and
-/// the file's name now (`write_sidecars`). Returns the text of its failure.
-type SidecarWrite = Box<dyn Fn(usize, &Path) -> Result<(), ShownText> + Send>;
-
-/// A sidecar write that waited and is settled: its activity, its files with their places among
-/// the files it was asked for, its write and its report.
-type SettledWrite = (
-    ShownText,
-    Vec<(ListedFile, usize)>,
-    SidecarWrite,
-    SidecarReport,
-);
-
-/// A sidecar write asked for while a rename runs or the list's entries are not yet checked to
-/// be files (`write_sidecars`). It is sent once the rename is over, to the names its files have
-/// then, and once the list is checked.
-struct WaitingSidecarWrite {
-    activity: ShownText,
-    files: Vec<ListedFile>,
-    /// For each file, whether it was an entry of the list while the list was unchecked. Such
-    /// an entry is written only when the checked list still has it, as one may be a folder.
-    is_unchecked_entry: Vec<bool>,
-    write: SidecarWrite,
-    report: SidecarReport,
-    /// Closing waits for a write that waits for a rename, as for one that was sent. A write
-    /// that waits for the list does not hold it, because a close ends it
-    /// (`end_sidecar_writes_waiting_for_the_list`) and then waits for what that sends.
-    _writing: Option<Working>,
 }
 
 /// What a delete, move, copy or tool reports, in one message. It holds the files it was asked
@@ -363,7 +245,7 @@ impl JobAfterLookUp {
 /// dropped before `started` is called, because the job was refused or the look before it was
 /// given up, it goes back as a remainder. So Ctrl+Z can try it again, and does not say that
 /// there is nothing to undo.
-struct UndoUntilStarted {
+pub(super) struct UndoUntilStarted {
     undo: Option<(Undo, UndoTaken)>,
     report_tx: KeptAnswerSender<OperationReport>,
 }
@@ -371,7 +253,7 @@ struct UndoUntilStarted {
 impl UndoUntilStarted {
     /// Lets the Undo go, because the job that does it has started. Returns the token of its
     /// take, which the job's remainder goes back with.
-    fn started(mut self) -> Option<UndoTaken> {
+    pub(super) fn started(mut self) -> Option<UndoTaken> {
         self.undo.take().map(|(_, undo_taken)| undo_taken)
     }
 }
@@ -710,6 +592,40 @@ impl FileOperations {
         self.report_tx.clone()
     }
 
+    /// Returns whether a Rename Many runs, or its end is not yet taken in.
+    pub(super) fn is_renaming(&self) -> bool {
+        self.renaming.is_some()
+    }
+
+    /// Notes that `job` was started, whose thread answers through `rx`.
+    pub(super) fn rename_started(
+        &mut self,
+        job: RenameJob,
+        rx: mpsc::Receiver<(RenameOutcome, Working)>,
+    ) {
+        self.renaming = Some(job);
+        self.renaming_rx = Receiving::of(rx);
+    }
+
+    /// Has sidecar `writes` wait, after those that wait already.
+    pub(super) fn hold_sidecar_writes(
+        &mut self,
+        writes: impl IntoIterator<Item = WaitingSidecarWrite>,
+    ) {
+        self.sidecar_writes_waiting.extend(writes);
+    }
+
+    /// Takes the sidecar writes that wait, in the order they were asked for. Those that have to
+    /// wait on are given back (`hold_sidecar_writes`).
+    pub(super) fn take_waiting_sidecar_writes(&mut self) -> Vec<WaitingSidecarWrite> {
+        std::mem::take(&mut self.sidecar_writes_waiting)
+    }
+
+    /// Returns whether a sidecar write waits.
+    pub(super) fn has_waiting_sidecar_writes(&self) -> bool {
+        !self.sidecar_writes_waiting.is_empty()
+    }
+
     /// Marks an operation that will leave an Undo as running. Its thread holds what this
     /// returns and hands it on with its Undo (`ReportedUndo::New`, `RenameOutcome`), and Undo
     /// waits for it meanwhile.
@@ -737,7 +653,7 @@ impl FileOperations {
     }
 
     /// Sets the Undo a report or a rename's outcome left: a new one, or a remainder.
-    fn keep_reported(&mut self, undo: ReportedUndo) {
+    pub(super) fn keep_reported(&mut self, undo: ReportedUndo) {
         match undo {
             ReportedUndo::New(undo, token) => self.set_new_undo(undo, token),
             ReportedUndo::Remainder(undo, undo_taken) => self.keep_remainder(undo, undo_taken),
@@ -1678,7 +1594,7 @@ impl crate::App {
     /// new name while the job ran staying with its photo (`marks_at_new_names`), and the
     /// collections' entries. The job's `plan` goes once they are written
     /// (`follow_entries_of_a_plan`).
-    fn follow_renames_of_the_job(
+    pub(super) fn follow_renames_of_the_job(
         &mut self,
         pairs: &[(PathBuf, PathBuf)],
         marks_at_new_names: journal::MarksAtNewNames,
@@ -1996,291 +1912,6 @@ impl crate::App {
             .filter(|&i| names.contains(self.list.files()[i].as_os_str()))
             .collect();
         self.remove_indices(ctx, &gone);
-    }
-
-    /// Renames the selected files by `pattern`, numbered in list order. Nothing is overwritten.
-    /// If a new name is taken by a file outside the selection, nothing is renamed. When new
-    /// names swap with old ones, the files go through temporary names.
-    pub(crate) fn rename_many(
-        &mut self,
-        ctx: &egui::Context,
-        pattern: &str,
-        targets: Targets,
-        picked: PickedFiles,
-    ) {
-        let listed: Vec<ListedFile> = targets.iter().map(|&i| self.listed_file(i)).collect();
-        let from: Vec<PathBuf> = targets.iter().map(|&i| self.path(i)).collect();
-        if !self.are_free_to_change(&from) {
-            return;
-        }
-        let to: Vec<PathBuf> = (from.iter().enumerate())
-            .map(|(k, p)| p.with_file_name(pattern_name(pattern, p, k + 1)))
-            .collect();
-        let unique: HashSet<&PathBuf> = to.iter().collect();
-        if unique.len() < to.len() {
-            self.notice.give_error(tr(
-                "The pattern gives several files the same name; add # for a number",
-            ));
-            return;
-        }
-        self.rename_in_background(ctx, listed, to, picked);
-    }
-
-    /// Renames `from` to `to`, one file or many, in the background, because thousands of files
-    /// or a network share that stalls would hold the window. `finish_rename_many` takes the result.
-    /// Each file of `from` that is no longer the one `picked` keeps its name, and is told.
-    pub(crate) fn rename_in_background(
-        &mut self,
-        ctx: &egui::Context,
-        from: Vec<ListedFile>,
-        to: Vec<PathBuf>,
-        picked: PickedFiles,
-    ) {
-        self.rename_files_of(ctx, (from, to), picked, None);
-    }
-
-    /// Renames `from` to `to` in the background, as `rename_in_background` says. Each file at
-    /// `from` that is no longer the one `picked` is left alone. An Undo (`undoing`) gives the
-    /// fingerprints the files had after the rename it undoes, and is put back when its job
-    /// does not start.
-    fn rename_files_of(
-        &mut self,
-        ctx: &egui::Context,
-        (listed, to): (Vec<ListedFile>, Vec<PathBuf>),
-        picked: PickedFiles,
-        undoing: Option<UndoUntilStarted>,
-    ) {
-        // A camera card refuses some characters. Saying so before the job starts names the
-        // reason, where a rename that fails halfway would only give the system's error. Only a
-        // new name with such a character needs the look at its folder's file system. That look
-        // reads only the mount table, which never waits for a share, but it reads a file, and
-        // the window's thread reads none (`the_window_thread_never_waits_for_the_disk`). So it
-        // is made in the background before the job starts.
-        let Some(folder) = (to.iter())
-            .find(|t| (t.file_name()).is_some_and(|n| n.to_string_lossy().contains(NOT_ON_FAT)))
-            .and_then(|t| t.parent())
-            .map(Path::to_path_buf)
-        else {
-            return self.start_renaming(ctx, (listed, to), picked, undoing);
-        };
-        let held_back_files = (listed.iter().map(|f| f.path().to_path_buf()))
-            .chain(to.iter().cloned())
-            .collect();
-        let (found_tx, found) = mpsc::channel();
-        let names = to.clone();
-        // One given up ends when the share answers, or never.
-        threads::spawn(Busy::NoPointer(Unwaited::LookUpBeforeAJob), move || {
-            drop(found_tx.send(refused_on_fat(&names, file_system_type_or_test)));
-        });
-        self.wait_for_look_up_before_the_job(
-            folder,
-            (held_back_files, JobAfterLookUp::Rename),
-            found,
-            move |app, ctx, refused| match refused {
-                Some(refused) => app.notice.give_error(not_renamed(refused)),
-                None => app.start_renaming(ctx, (listed, to), picked, undoing),
-            },
-        );
-    }
-
-    /// Starts the job of `rename_files_of`, once no new name is one that its file system
-    /// refuses.
-    fn start_renaming(
-        &mut self,
-        ctx: &egui::Context,
-        (listed, to): (Vec<ListedFile>, Vec<PathBuf>),
-        picked: PickedFiles,
-        undoing: Option<UndoUntilStarted>,
-    ) {
-        let from: Vec<PathBuf> = listed.iter().map(|f| f.path().to_path_buf()).collect();
-        // It is a job like every other writer. Closing waits for it, the status bar counts it,
-        // and its Stop puts back the names done so far.
-        let held_back_files = from.iter().chain(&to).cloned().collect();
-        let Some(steps) = self.start_job(tr("Renaming"), from.len(), held_back_files) else {
-            return;
-        };
-        let stop = steps.offer_stop();
-        let undoing = undoing.and_then(UndoUntilStarted::started);
-        let shown = from.iter().position(|f| self.is_file(self.list.shown(), f));
-        let marks = journal::MarksWhenBegun {
-            at_old_names: self.marks_at_old_names(&from),
-            at_new_names: self.marks_at_new_names(&from, &to),
-        };
-        let job = RenameJob {
-            folder: folder_of_all(&from),
-            from: from.clone(),
-            to: to.clone(),
-            shown,
-            undoing: undoing.is_some(),
-            marks_at_new_names: marks.at_new_names.clone(),
-        };
-        let (tx, rx) = answer_channel(&self.busy);
-        let undo_on_the_way = self.file_operations.undo_on_the_way();
-        // Its failures are told when the window takes the answer (`finish_rename_many`), and a
-        // panic by `run_in_background`.
-        self.run_in_background(ctx, Vec::new(), Names::Kept, move || {
-            #[cfg(test)]
-            from.iter()
-                .for_each(|p| crate::support::threads::panic_in_a_test_at(p));
-            let (_, picked) = picked.wait_for_fingerprints();
-            let plans = crate::files::job_log::jobs_dir().map(|jobs| jobs.to_path_buf());
-            let renamed = crate::files::rename_steps::rename_undoable(
-                plans,
-                (listed, to),
-                (&picked, undoing, undo_on_the_way),
-                (&steps, stop),
-                &marks,
-            );
-            let _ = tx.send(renamed);
-            drop(steps);
-            None
-        });
-        self.file_operations.renaming = Some(job);
-        self.file_operations.renaming_rx = Receiving::of(rx);
-    }
-
-    /// Returns the marks that this window knows at each old name `from` of a Rename Many, (0, 0)
-    /// for none (`journal::MarksAtOldNames`).
-    pub(crate) fn marks_at_old_names(&self, from: &[PathBuf]) -> journal::MarksAtOldNames {
-        #[cfg(feature = "marks")]
-        {
-            (from.iter())
-                .map(|from| (from.clone(), self.marks.get(from)))
-                .collect()
-        }
-        #[cfg(not(feature = "marks"))]
-        {
-            let _ = from;
-            journal::MarksAtOldNames::new()
-        }
-    }
-
-    /// Returns the marks that this window knows at each new name `to` of a Rename Many of the
-    /// files `from`, but for a new name that is also an old one, whose marks are another photo's
-    /// (`journal::MarksAtNewNames`).
-    fn marks_at_new_names(&self, from: &[PathBuf], to: &[PathBuf]) -> journal::MarksAtNewNames {
-        #[cfg(feature = "marks")]
-        {
-            let old: HashSet<&PathBuf> = from.iter().collect();
-            (to.iter())
-                .filter(|to| !old.contains(to))
-                .map(|to| (to.clone(), self.marks.get(to)))
-                .collect()
-        }
-        #[cfg(not(feature = "marks"))]
-        {
-            let _ = (from, to);
-            journal::MarksAtNewNames::new()
-        }
-    }
-
-    /// Brings the list along after Rename Many has run, with the shown image under its new
-    /// name.
-    pub(crate) fn finish_rename_many(
-        &mut self,
-        ctx: &egui::Context,
-        job: RenameJob,
-        answer: RenameOutcome,
-    ) {
-        let RenameOutcome {
-            result,
-            left_alone,
-            undo,
-            plan,
-        } = answer;
-        let names = result.as_ref().err().map(|e| e.names);
-        // Each file is under a name the rename knows: its new one, or its old one again.
-        let names_known = names != Some(NamesAfterAFailure::NotAllPutBack);
-        let stopped = names == Some(NamesAfterAFailure::PutBackByAStop);
-        let result = result.map_err(|e| e.text);
-        let failed = result.is_err();
-        // The files left alone are told by name, as an Undo of a move tells them.
-        let other = match job.undoing {
-            true => tr("another file has taken its place"),
-            false => tr("the file was changed meanwhile"),
-        };
-        let mut errors: Vec<ShownText> = (left_alone.iter())
-            .map(|&k| {
-                tf!(
-                    "{name}: {e}",
-                    name = escaped_name(&job.from[k]),
-                    e = other.clone()
-                )
-            })
-            .collect();
-        let told = if !errors.is_empty() {
-            errors.extend(result.err());
-            let (count, first) = (count(errors.len(), "error"), &errors[0]);
-            Some(match job.undoing {
-                true => tf!("Undo failed ({count}): {first}", count, first),
-                false => tf!("Rename failed ({count}): {first}", count, first),
-            })
-        } else if stopped {
-            // A Stop that put every name back is no failure, and a second close then closes.
-            if let Err(text) = &result {
-                self.notice.give(text.clone());
-            }
-            None
-        } else {
-            result.err()
-        };
-        self.set_selection(ctx, Default::default());
-        // A rename that was itself an undo is not undone again, so Ctrl+Z twice does not give
-        // the new names back. A failed Undo stays to be done again, unless an operation that
-        // finished meanwhile left a newer Undo. The token goes once the Undo is in place.
-        if let Some(undo) = undo {
-            self.file_operations.keep_reported(undo);
-        }
-        // The files are found by their old names, because the list may have changed while they
-        // were renamed. When nothing was renamed, the names stay.
-        let renamed: Vec<(PathBuf, PathBuf)> = (job.from.iter().zip(&job.to).enumerate())
-            .filter(|(k, _)| left_alone.binary_search(k).is_err())
-            .map(|(_, (f, t))| (f.clone(), t.clone()))
-            .collect();
-        // A failed rename that put every old name back takes back to each photo the marks set
-        // at its new name while the job ran.
-        #[cfg(feature = "marks")]
-        if failed && names_known {
-            let back = crate::files::rename_plan::marks_put_back(&renamed, &job.marks_at_new_names);
-            self.marks.follow_renames(
-                back,
-                MovesKnownFrom::ARecord,
-                job.marks_at_new_names.clone(),
-            );
-        }
-        let pairs = match failed {
-            true => Vec::new(),
-            false => renamed,
-        };
-        // The writes asked for during the rename go first, as they were asked for before
-        // anything that follows the files now. When a failed rename left names it does not
-        // know, a write could land on another photo, so the writes are dropped.
-        let dropped = self.send_waiting_sidecar_writes(ctx, names_known.then_some(&pairs[..]));
-        // Each failure told here is a failed write of its own, which a close must not hide.
-        for failure in (told.map(Failure::from).into_iter()).chain(dropped) {
-            self.tell_failed_write(failure);
-        }
-        self.follow_renames_of_the_job(&pairs, job.marks_at_new_names, plan);
-        if self.folder.collection().is_some() {
-            return self.start_listing(ctx);
-        }
-        // When the image shown at the start is still shown (the user may have moved on), it
-        // stays shown under its new name, with any turn not saved yet, while the list is read
-        // again. It is read again rather than opened, so the view stays in the folder,
-        // subfolders or folders it shows. The shown image is checked by its name, so this holds
-        // also when the list changed while the files were renamed. Before, a list changed
-        // meanwhile was only read again, and the shown image's old name, gone from it, moved
-        // the view to another file.
-        if let Some(k) = job.shown
-            && !failed
-            && left_alone.binary_search(&k).is_err()
-            && self.is_file(self.list.shown(), &job.from[k])
-            && let Ok(rel) = job.to[k].strip_prefix(self.folder.dir())
-        {
-            let shown = self.list.shown();
-            self.rename_in_list(ctx, vec![(shown, rel.as_os_str().to_owned())]);
-        }
-        self.start_listing(ctx)
     }
 
     /// Writes the view's rotation into the shown file in the background, and then shows the
@@ -2674,332 +2305,6 @@ impl crate::App {
         let held = (writing, held_back, pointer);
         threads::spawn_told(self.notice_sender.clone(), ctx, held, work);
         true
-    }
-
-    /// Writes the sidecars of `paths` in the background. This window's keywords, stars and
-    /// Lightroom import all go through one thread (`sidecar_writer`), so changes to one file
-    /// land in the order they were made and never cross. The status bar counts them, and
-    /// `report` words the end from how many failed. A failure that `report` gives no words
-    /// is told by the text that `write` returned for it, the first of them, so `write` itself
-    /// tells nothing. The thread is its own rather than
-    /// `file_io::write_later`'s, so settings saved meanwhile do not wait behind 3,000 sidecars.
-    ///
-    /// Every sidecar write of the user's metadata goes through here, and this is the one rule
-    /// for when it runs beside other work on its files. It is never refused, because an edit
-    /// would be lost. Other work refuses to start while it runs (`are_free_to_change`). Work
-    /// that already runs takes each sidecar under its lock, so a write that comes later finds
-    /// the file gone and says so. Only a rename puts another photo under a name, as Rename Many
-    /// does when it swaps names. A write asked for while one runs therefore waits until it is
-    /// over, and is then sent to the names its files have (`send_waiting_sidecar_writes`).
-    /// Stop leaves a write of one file, which is an edit the user made (`stop_jobs`).
-    ///
-    /// Each file is checked right before its write, under its sidecar's lock, to be the one the
-    /// list showed under its name (`xmp::write_for`). One that another file has taken the name
-    /// of is left alone, told, and counted as failed.
-    ///
-    /// Each file in `files` comes with what is written to it, and `write` is given both. So
-    /// `write` never looks up its data by the path it is given: after a rename, that path may
-    /// be another photo's old name, and the data found under it would be that photo's. Before,
-    /// Lightroom's import did, and put each photo's keywords and stars on the other photo of a
-    /// swap.
-    pub(crate) fn write_sidecars<T: Send + 'static>(
-        &mut self,
-        ctx: &egui::Context,
-        activity: impl Into<ShownText>,
-        files: Vec<(ListedFile, T)>,
-        write: impl Fn(&Path, &T) -> Result<(), ShownText> + Send + 'static,
-        report: impl FnOnce(usize, &Job) -> Option<ShownText> + Send + 'static,
-    ) {
-        let (files, data): (Vec<ListedFile>, Vec<T>) = files.into_iter().unzip();
-        let write = move |k: usize, path: &Path| {
-            let d = data.get(k).ok_or_else(broke_here)?;
-            write(path, d)
-        };
-        // An entry of a list not yet checked may be a folder, which must get no sidecar. So the
-        // write waits for the listing that checks the list, rather than being refused after the
-        // panel has counted the edit as saved.
-        // Whether a file is such an entry is judged on the list shown now, never on what the
-        // list was when the file was picked: an edit kept in the info panel may be saved after
-        // the listing, or after another list took its place.
-        let is_unchecked = self.list.has_unchecked_entries();
-        if self.file_operations.renaming.is_some() || is_unchecked {
-            let is_unchecked_entry = match is_unchecked {
-                true => self.are_list_entries(&files),
-                false => vec![false; files.len()],
-            };
-            let waiting = WaitingSidecarWrite {
-                activity: activity.into(),
-                files,
-                is_unchecked_entry,
-                write: Box::new(write),
-                report: Box::new(report),
-                _writing: (!is_unchecked).then(|| Working::new(&crate::files::file_io::WRITING)),
-            };
-            return self.file_operations.sidecar_writes_waiting.push(waiting);
-        }
-        self.send_sidecar_write(ctx, activity.into(), files, write, report);
-    }
-
-    /// Sends the sidecar write of `write_sidecars` to the thread of the sidecar writes as a job,
-    /// once it waits for no rename and no listing. `write` is given the place of each of `files`
-    /// and its name.
-    fn send_sidecar_write(
-        &mut self,
-        ctx: &egui::Context,
-        activity: ShownText,
-        files: Vec<ListedFile>,
-        write: impl Fn(usize, &Path) -> Result<(), ShownText> + Send + 'static,
-        report: impl FnOnce(usize, &Job) -> Option<ShownText> + Send + 'static,
-    ) {
-        let paths: Vec<PathBuf> = files.iter().map(|f| f.path().to_path_buf()).collect();
-        let Some(job) = self.start_job_of(
-            activity,
-            paths.len(),
-            JobWrites::TheirSidecars,
-            paths.clone(),
-        ) else {
-            return;
-        };
-        // A write of one file is an edit the user made, such as the info panel's save, which may
-        // wait behind a long job. Stop acts between files, so it has nothing to cut short there,
-        // and the edit would only be lost while the panel shows it as saved.
-        let stop = (paths.len() > 1).then(|| job.offer_stop());
-        // "exif:" searches find keywords, comments and stars too, and "date:" searches read the
-        // same index, so these files are read again. That holds also when the first index is
-        // still being read, because it may have read them before this write.
-        let names = paths
-            .iter()
-            .filter_map(|p| p.strip_prefix(self.folder.dir()).ok());
-        (self.search).read_exif_again(names.map(|n| n.as_os_str().to_owned()));
-        // The job goes after its failure is told, so that a close that waited for it takes the
-        // failure first.
-        let held = (job.clone(), Working::new(&self.busy));
-        self.write_in_sidecar_thread(ctx, held, move || {
-            let (mut failed, mut refused, mut first_failure) = (0, None, None);
-            for (k, file) in files.iter().enumerate() {
-                if stop.as_ref().is_some_and(StopReader::is_stopped) {
-                    break;
-                }
-                // A file that another file has taken the name of since the list was read is
-                // left alone: `write_for` has it checked under the sidecar's lock, and the first
-                // refusal is told. A file that makes the writing panic counts as one that
-                // failed, and the files after it are still written.
-                let written = catch_panic(|| xmp::write_for(file, || write(k, file.path())));
-                match written.unwrap_or_else(|| (Err(broke_here()), None)) {
-                    (_, Some(refusal)) => {
-                        failed += 1;
-                        refused.get_or_insert(refusal);
-                    }
-                    (Err(e), None) => {
-                        failed += 1;
-                        first_failure.get_or_insert(e);
-                    }
-                    (Ok(()), None) => {}
-                }
-                job.count_done(1);
-            }
-            drop(stop);
-            if let Some(first) = refused {
-                crate::files::file_io::save_failed(first);
-            }
-            // The count that `report` gives is told with the first failure's own words beside
-            // it, and a Stop beside the failures. Before, the words and the Stop were dropped.
-            let mut told = Tellings::default();
-            match report(failed, &job) {
-                Some(text) if failed > 0 => {
-                    told.add(Told::FailedWrite(text.into()));
-                    told.add(first_failure.map(|e| Told::FailedWrite(e.into())));
-                }
-                Some(text) => told.add(Told::Notice(text)),
-                None => told.add(first_failure.map(|e| Told::FailedWrite(e.into()))),
-            }
-            if failed > 0 && job.was_stopped() {
-                told.add(Told::Notice(job.stopped_text()));
-            }
-            told.told()
-        });
-    }
-
-    /// Sends `work` to the thread of this window's sidecar writes (`sidecar_writer`), to be done
-    /// after the writes sent before it. The work runs through `told_work`, which tells what it
-    /// returns and a panic in it, and keeps what it `held` until it has told. So no work reaches
-    /// that thread that could end with nothing told. When the send fails, the work is dropped,
-    /// and what it held goes with it.
-    fn write_in_sidecar_thread(
-        &self,
-        ctx: &egui::Context,
-        held: impl Send + 'static,
-        work: impl FnOnce() -> Option<Told> + Send + 'static,
-    ) {
-        let work = told_work(self.notice_sender.clone(), ctx, held, work);
-        let _ = sidecar_writer().send(Box::new(work));
-    }
-
-    /// Sends the sidecar writes that waited for a rename to the names their files have now, in
-    /// the order they were asked for. `renamed` holds the `(from, to)` names that the rename
-    /// changed. When it is `None`, the rename stopped without saying which names it changed.
-    /// A write could then land on another photo, so the writes are dropped. Returns the text
-    /// that tells the user so, or `None` when no write was dropped.
-    #[must_use]
-    pub(crate) fn send_waiting_sidecar_writes(
-        &mut self,
-        ctx: &egui::Context,
-        renamed: Option<&[(PathBuf, PathBuf)]>,
-    ) -> Option<Failure> {
-        let waiting = std::mem::take(&mut self.file_operations.sidecar_writes_waiting);
-        let Some(renamed) = renamed else {
-            let files: usize = waiting.iter().map(|w| w.files.len()).sum();
-            return (files > 0).then(|| {
-                Failure::from(tf!(
-                    "Rename Many stopped, so the metadata edited for {count} was not saved",
-                    count = count(files, "file")
-                ))
-            });
-        };
-        let moved = moves_by_source(renamed);
-        // Each write goes back in the queue, in its order, with its files at their new names
-        // and what it knew of the list kept. `settle_sidecar_writes_waiting_for_the_list` then
-        // sends them, or keeps them for the listing, as any write that waits for the list.
-        // Sent from here as it was, an unchecked entry of a collection, such as a folder, got
-        // a sidecar.
-        for mut waiting in waiting {
-            waiting.files = (waiting.files.iter())
-                .map(|f| {
-                    let path = new_place(f.path(), &moved).unwrap_or_else(|| f.path().into());
-                    f.moved_to(path)
-                })
-                .collect();
-            self.file_operations.sidecar_writes_waiting.push(waiting);
-        }
-        self.settle_sidecar_writes_waiting_for_the_list(ctx);
-        None
-    }
-
-    /// Settles the sidecar writes that wait for the list's entries to be checked. This is the
-    /// one place they are sent or dropped: the window calls it every frame (`receive_answers`),
-    /// and the end of a listing and of Rename Many call it at once. When no rename runs, each
-    /// write is sent whose files are no unchecked entries of the list, and the others once the
-    /// list is checked. When the list stays unchecked with no listing coming, as after a
-    /// listing that failed, those others are ended (`end_sidecar_writes_waiting_for_the_list`),
-    /// so that a `--wait` does not answer done for an edit that is never written. A new list
-    /// ends them (`forget_old_list`), and so does a close (`refuse_or_delay_close`).
-    pub(crate) fn settle_sidecar_writes_waiting_for_the_list(&mut self, ctx: &egui::Context) {
-        if self.file_operations.sidecar_writes_waiting.is_empty()
-            || self.file_operations.renaming.is_some()
-        {
-            return;
-        }
-        self.send_sidecar_writes_waiting_for_the_list(ctx);
-        if self.list.has_unchecked_entries() && !self.folder.is_listing() {
-            self.end_sidecar_writes_waiting_for_the_list(ctx);
-        }
-    }
-
-    /// Ends the sidecar writes that wait for the list's entries to be checked, because the list
-    /// they were asked on will not be checked: a close, a new list and a listing that failed end
-    /// them. A file known by an identity that a read of the disk looked up (the info panel's
-    /// edit) is written, with that identity checked right before the write
-    /// (`ListedFile::check`), and so is a file that is no entry of the list. An entry known by
-    /// none may be a folder or no file at all, so it is left out, and told as a failed write.
-    pub(crate) fn end_sidecar_writes_waiting_for_the_list(&mut self, ctx: &egui::Context) {
-        let (waiting, still_waiting): (Vec<_>, Vec<_>) =
-            (std::mem::take(&mut self.file_operations.sidecar_writes_waiting).into_iter())
-                .partition(|w| w._writing.is_none());
-        self.file_operations.sidecar_writes_waiting = still_waiting;
-        let mut left_out = 0;
-        let mut writes = Vec::new();
-        for waiting in waiting {
-            let mut files = Vec::new();
-            for (k, (file, &is_entry)) in (waiting.files.iter())
-                .zip(&waiting.is_unchecked_entry)
-                .enumerate()
-            {
-                match is_entry && file.identity().is_none() {
-                    true => left_out += 1,
-                    false => files.push((file.clone(), k)),
-                }
-            }
-            writes.push((waiting.activity, files, waiting.write, waiting.report));
-        }
-        self.send_settled_sidecar_writes(ctx, writes);
-        if left_out > 0 {
-            self.tell_failed_write(tf!(
-                "The list is not yet read, so the metadata edited for {count} was not saved",
-                count = count(left_out, "file")
-            ));
-        }
-    }
-
-    /// Returns, for each of `files`, whether the list has it as an entry.
-    fn are_list_entries(&self, files: &[ListedFile]) -> Vec<bool> {
-        let names: HashSet<&OsStr> = self.list.files().iter().map(OsString::as_os_str).collect();
-        let dir = self.folder.dir();
-        (files.iter())
-            .map(|f| (f.path().strip_prefix(dir)).is_ok_and(|n| names.contains(n.as_os_str())))
-            .collect()
-    }
-
-    /// Sends the sidecar writes that waited for a rename or for the list's entries to be
-    /// checked, once no rename runs: a write of no unchecked entries at once, and the others once
-    /// the list is checked. A write asked for on a checked list, also one opened before the one
-    /// shown now, has no entries to check, and waits for no later list (#263). An entry that the
-    /// checked list no longer has, such as a folder, is left out and told. One it has is sent
-    /// with the identity the listing gave it, which the write's thread checks
-    /// (`ListedFile::check`). An edit known by the identity its read looked up is left out and
-    /// told too when the listing found another file at its name (`ListedFile::settled_on`).
-    fn send_sidecar_writes_waiting_for_the_list(&mut self, ctx: &egui::Context) {
-        if self.file_operations.renaming.is_some() {
-            return;
-        }
-        let is_unchecked = self.list.has_unchecked_entries();
-        let (waiting, still_waiting): (Vec<_>, Vec<_>) =
-            (std::mem::take(&mut self.file_operations.sidecar_writes_waiting).into_iter())
-                .partition(|w| !is_unchecked || !w.is_unchecked_entry.contains(&true));
-        self.file_operations.sidecar_writes_waiting = still_waiting;
-        let places: HashMap<&OsStr, usize> = (self.list.files().iter().enumerate())
-            .map(|(i, n)| (n.as_os_str(), i))
-            .collect();
-        let mut left_out = 0;
-        let mut writes = Vec::new();
-        for waiting in waiting {
-            let mut files = Vec::new();
-            for (k, (file, &is_entry)) in waiting
-                .files
-                .iter()
-                .zip(&waiting.is_unchecked_entry)
-                .enumerate()
-            {
-                let name = file.path().strip_prefix(self.folder.dir()).ok();
-                let found_at = name.and_then(|n| places.get(n.as_os_str()));
-                let listed = |&i| self.list.listed_identity(&self.folder, i);
-                let settled = found_at.map(listed).and_then(|row| file.settled_on(row));
-                match (is_entry, settled) {
-                    (false, _) => files.push((file.clone(), k)),
-                    (true, Some(settled)) => files.push((settled, k)),
-                    (true, None) => left_out += 1,
-                }
-            }
-            writes.push((waiting.activity, files, waiting.write, waiting.report));
-        }
-        self.send_settled_sidecar_writes(ctx, writes);
-        if left_out > 0 {
-            self.tell_failed_write(tf!(
-                "The metadata edited for {count} was not saved, as the list no longer has them",
-                count = count(left_out, "file")
-            ));
-        }
-    }
-
-    /// Sends `writes`, the sidecar writes that waited and are settled, each with its files and
-    /// their places among the files it was asked for. They are sent as they are, as they were
-    /// settled. Through `write_sidecars`, a write of another list went back to wait for this one.
-    fn send_settled_sidecar_writes(&mut self, ctx: &egui::Context, writes: Vec<SettledWrite>) {
-        for (activity, files, write, report) in writes {
-            let (files, places): (Vec<ListedFile>, Vec<usize>) = files.into_iter().unzip();
-            let write =
-                move |j: usize, path: &Path| write(*places.get(j).ok_or_else(broke_here)?, path);
-            self.send_sidecar_write(ctx, activity, files, write, report);
-        }
     }
 
     /// Save frame `only` of `path` as the PNG `to`, or every frame as PNG files in a new folder
@@ -3435,14 +2740,6 @@ pub(super) fn with_fingerprint((from, to): &(PathBuf, PathBuf)) -> Option<Moved>
     Some((from.clone(), to.clone(), fingerprint(to)?))
 }
 
-/// The thread for this window's sidecar writes, so keywords, comments, stars and imports land
-/// in the order they were made.
-fn sidecar_writer() -> &'static mpsc::Sender<crate::files::file_io::QueuedWrite> {
-    static WRITER: std::sync::OnceLock<mpsc::Sender<crate::files::file_io::QueuedWrite>> =
-        std::sync::OnceLock::new();
-    WRITER.get_or_init(crate::files::file_io::start_ordered_worker)
-}
-
 /// `(from, to)` pairs to look up by the old path.
 pub(crate) fn moves_by_source(pairs: &[(PathBuf, PathBuf)]) -> HashMap<&Path, &Path> {
     pairs
@@ -3462,17 +2759,6 @@ pub(crate) fn new_place(path: &Path, moved: &HashMap<&Path, &Path>) -> Option<Pa
             false => to.join(rest),
         })
     })
-}
-
-/// Returns the deepest folder that holds every file of `paths`, or `/` when they share none.
-fn folder_of_all(paths: &[PathBuf]) -> PathBuf {
-    let mut folder = (paths.first())
-        .and_then(|p| p.parent())
-        .map_or_else(|| PathBuf::from("/"), Path::to_path_buf);
-    for path in paths {
-        while !path.starts_with(&folder) && folder.pop() {}
-    }
-    folder
 }
 
 #[cfg(test)]
@@ -3789,7 +3075,7 @@ mod tests {
         from: Vec<PathBuf>,
         to: Vec<PathBuf>,
         job: &super::Job,
-    ) -> Result<(), super::RenameFailed> {
+    ) -> Result<(), crate::files::renames::RenameFailed> {
         let picked = crate::files::file_io::PickedFiles::new(from.clone());
         let (_, picked) = picked.wait_for_fingerprints();
         // The window removes the plan once it has followed the renames, or the marks put back.
@@ -4440,7 +3726,7 @@ mod tests {
         drop(share);
         let error = swapped.unwrap_err();
         assert!(
-            error.names == super::NamesAfterAFailure::NotAllPutBack
+            error.names == crate::files::renames::NamesAfterAFailure::NotAllPutBack
                 && error.text.contains("next start"),
             "{}",
             error.text
@@ -4511,7 +3797,10 @@ mod tests {
             &Default::default(),
         );
         let mut failed = failed.err().unwrap();
-        assert_eq!(failed.names, super::NamesAfterAFailure::PutBackByAStop);
+        assert_eq!(
+            failed.names,
+            crate::files::renames::NamesAfterAFailure::PutBackByAStop
+        );
         let mut put_back = failed.put_back.take().unwrap();
         // Risk: a second Rename Many of the photo while the window follows the plan put back
         // leaves two plans of it.
@@ -4881,7 +4170,10 @@ mod tests {
             &Default::default(),
         );
         let refused = refused.err().unwrap();
-        assert_eq!(refused.names, super::NamesAfterAFailure::PutBack);
+        assert_eq!(
+            refused.names,
+            crate::files::renames::NamesAfterAFailure::PutBack
+        );
         assert!(
             refused.text.contains("nothing was renamed"),
             "{}",
@@ -9154,7 +8446,7 @@ mod tests {
         let (p, q) = (d.join("p"), d.join("q"));
         let from = vec![p.join("a.png"), q.join("s").join("b.png")];
         app.file_operations.renaming = Some(super::RenameJob {
-            folder: super::folder_of_all(&from),
+            folder: crate::files::renames::folder_of_all(&from),
             to: vec![p.join("x.png"), q.join("s").join("y.png")],
             from,
             shown: None,
@@ -9169,7 +8461,10 @@ mod tests {
             !holds(&d.with_extension("apart")),
             "a folder apart was held"
         );
-        assert_eq!(super::folder_of_all(&[p.join("a"), p.join("b")]), p);
+        assert_eq!(
+            crate::files::renames::folder_of_all(&[p.join("a"), p.join("b")]),
+            p
+        );
     }
 
     /// The shown image renamed by Rename Many stays shown under its new name when the list
@@ -9511,9 +8806,9 @@ mod tests {
         );
         let job = app.file_operations.renaming.take().unwrap();
         let outcome = super::RenameOutcome {
-            result: Err(super::RenameFailed {
+            result: Err(crate::files::renames::RenameFailed {
                 text: "not all names could be put back".into(),
-                names: super::NamesAfterAFailure::NotAllPutBack,
+                names: crate::files::renames::NamesAfterAFailure::NotAllPutBack,
                 put_back: None,
             }),
             left_alone: Vec::new(),

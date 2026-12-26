@@ -19,6 +19,8 @@ pub(crate) mod new_names;
 pub(crate) mod portal;
 pub(crate) mod rename_plan;
 pub(crate) mod rename_steps;
+pub(crate) mod renames;
+pub(crate) mod sidecar_writes;
 pub(crate) mod transfer_plan;
 pub(crate) mod transfer_steps;
 pub(crate) mod trash;

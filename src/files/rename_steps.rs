@@ -6,8 +6,7 @@ use crate::files::file_io::{
     Checked, ListedFile, PickedFingerprints, Spelt, StandsAlone, StepOutcome,
 };
 use crate::files::file_ops::{
-    Moved, NamesAfterAFailure, RenameFailed, RenameOutcome, ReportedUndo, Undo, UndoOnTheWay,
-    UndoTaken, with_fingerprint,
+    Moved, ReportedUndo, Undo, UndoOnTheWay, UndoTaken, with_fingerprint,
 };
 use crate::files::jobs::{Job, StopReader};
 use crate::files::journal::StepProof;
@@ -15,6 +14,7 @@ use crate::files::new_names::name_in_the_way_told;
 use crate::files::rename_plan::{
     AfterAFailure, PhotoToRename, PhotosOfSteps, RenamePlan, StepEnded, StepNeeds, after_a_failure,
 };
+use crate::files::renames::{NamesAfterAFailure, RenameFailed, RenameOutcome};
 use crate::files::transfer_plan::StepFailed;
 use crate::support::format::{ShownText, escaped_file_name, escaped_name};
 use crate::support::lang::tr;
