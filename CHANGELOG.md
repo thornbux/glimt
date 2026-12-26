@@ -12,12 +12,12 @@ and versions follow [Semantic Versioning](https://semver.org/).
   search field and `--remote info` then tell them for files without stars in Glimt, from the sidecar
   (`photo.jpg.xmp`) when it has a rating, and else from inside the image (JPEG, TIFF, PNG, WebP, and
   RAW files that are TIFFs, such as DNG, NEF, CR2, ARW, ORF and RW2). `Alt+0` hides them in Glimt.
-  Glimt writes nothing to the files for it.
+  Reading them writes nothing to the files.
 
 ### Fixed
 
 - On a network folder that is still being read, a delete or a move out of the folder no longer looks
-  at each file before the first one goes (#433).
+  at each file once more for its size before the first one goes (#433).
 
 ## [0.131.0] - 2026-12-26
 
