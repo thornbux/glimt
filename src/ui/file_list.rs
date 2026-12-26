@@ -466,7 +466,7 @@ pub(crate) struct StatusBar {
     position_text: Option<(usize, usize, ShownText)>,
     /// The size of the images in the folder.
     folder_size: FolderSize,
-    /// Bytes freed by deletions in the background.
+    /// Bytes freed by deletes and moves in the background.
     freed_sender: KeptAnswerSender<u64>,
     /// The busy pointer, which bytes freed keep on until they are taken.
     busy: Arc<AtomicUsize>,
@@ -630,8 +630,9 @@ impl StatusBar {
     }
 
     /// Where the background tells of bytes that a delete or move frees of the folder shown.
-    /// Returns `None` when no size is counted, on a share, where each file would be looked at for
-    /// nothing before the first one goes.
+    /// Returns `None` once the folder is known to be on a share, where no size is counted and each
+    /// file would be looked at for nothing before the first one goes. While the folder is still
+    /// read, that is not known yet.
     pub(crate) fn freed_sender(&self) -> Option<KeptAnswerSender<u64>> {
         (self.folder_size.total != Some(NOT_COUNTED_ON_A_SHARE)).then(|| self.freed_sender.clone())
     }
@@ -676,9 +677,9 @@ impl StatusBar {
     }
 
     /// The folder's total, summed anew from `sums` once its listing, which starts now, has read
-    /// it whole. It is not known until then. Bytes still to be told of a delete that began before
-    /// are dropped: they may be another folder's, and a delete in this one has the folder summed
-    /// once more (`App::a_job_may_change_the_size`).
+    /// it whole. It is not known until then. Bytes still to be told of a delete or move that began
+    /// before are dropped: they may be another folder's, and one that still runs in this folder has
+    /// it summed once more (`App::a_job_may_change_the_size`).
     pub(crate) fn sum_folder(&mut self, sums: mpsc::Receiver<u64>) {
         (self.freed_sender, self.freed_bytes) = kept_answer_channel(&self.busy);
         self.folder_size = FolderSize {

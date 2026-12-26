@@ -12,11 +12,12 @@ and versions follow [Semantic Versioning](https://semver.org/).
   them behind a new sidecar without them. The search finds the keywords and comments (#327).
 - The folder's size in the status bar is right after a move out of a subfolder or out of several
   folders shown together, and, with several folders or a collection open, after F5 during a delete.
-  Before, it kept counting the files that were gone (#424).
+  Before, it kept counting the files that were gone until the folder was read again, which with Auto
+  refresh off was at the next F5 (#424).
 - The size of a folder opened while a large delete or move began in another is no longer made too
   small by it.
-- On a network folder, a delete or a move out of the folder no longer looks at each file first for a
-  size that is not counted there.
+- On a network folder that has been read, a delete or a move out of the folder no longer looks at each
+  file first for a size that is not counted there.
 
 ## [0.130.0] - 2026-12-26
 
