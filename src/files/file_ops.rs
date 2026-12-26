@@ -7,11 +7,13 @@ use crate::files::delete_plan;
 use crate::files::delete_steps::{delete_in_chunks, left_by_trash_as_picked};
 use crate::files::external;
 use crate::files::file_io::{
-    FileFingerprint, ListedFile, PickedFiles, StepOutcome, Through, Transfer, fingerprint,
-    is_surely_gone, rename_never_over, same_fingerprint,
+    FileFingerprint, ListedFile, PickedFiles, Transfer, fingerprint, is_surely_gone,
+    same_fingerprint,
 };
 use crate::files::jobs::{FilesHeld, Job, JobState, JobWrites, StopReader};
-use crate::files::transfer_plan::StepFailed;
+use crate::files::new_names::{
+    NOT_ON_FAT, file_system_type_or_test, not_renamed, refused_on_fat, refused_transfer,
+};
 use crate::files::transfer_steps::{move_back, put_files};
 use crate::files::trash::{TrashMove, restore, trash_dirs};
 use crate::images::decode::catch_panic_as_error;
@@ -43,9 +45,6 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 
-/// The characters that FAT and exFAT refuse in a name, as on a camera card.
-pub(crate) const NOT_ON_FAT: [char; 8] = [':', '?', '*', '"', '<', '>', '|', '\\'];
-
 /// How long a look at a folder before its job is waited for (`wait_for_look_up_before_the_job`),
 /// from its start or from its last sign that it goes on. A share that stopped answering waits for
 /// ever, and one that wakes from sleep answers within this. A test waits less for the look-up
@@ -54,12 +53,6 @@ pub(crate) const NOT_ON_FAT: [char; 8] = [':', '?', '*', '"', '<', '>', '|', '\\
 const LOOK_UP_GIVEN_UP_AFTER: std::time::Duration = std::time::Duration::from_secs(60);
 #[cfg(test)]
 const LOOK_UP_GIVEN_UP_AFTER: std::time::Duration = std::time::Duration::from_secs(3);
-
-// The file systems that tests give their folders, as (folder, type), with `test_mount`. No test
-// can mount a FAT card. Each test names a folder of its own, so the tests can run side by side,
-// and a job's thread sees the same folders as the test that started it.
-#[cfg(test)]
-static TEST_MOUNTS: std::sync::Mutex<Vec<(PathBuf, String)>> = std::sync::Mutex::new(Vec::new());
 
 // The folders whose jobs keep their logs in a test, each in its own folder `jobs`, with
 // `keep_job_logs_in_a_test`. The tests share one state folder, so a job elsewhere keeps no log.
@@ -343,16 +336,6 @@ pub(crate) struct UndoOnTheWay {
 /// needs an `UndoOnTheWay`, cannot be given as a remainder without the token (#328).
 pub(crate) struct UndoTaken {
     _taken: (),
-}
-
-/// What became of a Rename Folder (`rename_folder_logged`).
-enum FolderRenameEnded {
-    /// The folder has its new name, and a failed sync of the new name is told.
-    HasItsNewName(Option<Told>),
-    /// Another folder is at its path now, which keeps its name.
-    NotThePicked(Told),
-    /// The folder kept its name, as its log or its rename failed.
-    KeptItsName(Told),
 }
 
 /// The job that a look at a folder comes before (`App::wait_for_look_up_before_the_job`).
@@ -730,7 +713,7 @@ impl FileOperations {
     /// Marks an operation that will leave an Undo as running. Its thread holds what this
     /// returns and hands it on with its Undo (`ReportedUndo::New`, `RenameOutcome`), and Undo
     /// waits for it meanwhile.
-    fn undo_on_the_way(&self) -> UndoOnTheWay {
+    pub(super) fn undo_on_the_way(&self) -> UndoOnTheWay {
         UndoOnTheWay {
             _held: self.undo_on_the_way.clone(),
         }
@@ -2455,121 +2438,6 @@ impl crate::App {
         }
     }
 
-    /// Renames `folder_target` within its parent, never over another folder. The open folder,
-    /// or one inside it, is followed to the new name.
-    pub(crate) fn rename_folder(&mut self, ctx: &egui::Context, name: &str) {
-        let Some(picked) = self.dialogs.take_picked_folder() else {
-            return;
-        };
-        let Some(old) = picked.paths().first().cloned() else {
-            return;
-        };
-        let new = old.with_file_name(name);
-        if new == old {
-            return;
-        }
-        // This runs in the background, because a folder on a share that stopped answering
-        // would hold the window until the rename returns. What follows it comes back through
-        // `report_tx`. The new name is held too, as the marks of the folder's files follow
-        // there and would replace those that a job log cut short keeps under it.
-        let report_tx = self.file_operations.report_tx.clone();
-        let renamed = vec![old.clone(), new.clone()];
-        self.run_in_background(ctx, renamed, Names::Moved, move || {
-            // A camera card refuses some characters, and its own error would not say which. The
-            // look at its file system reads only the mount table, but that is a file, which the
-            // window's thread never reads, so the look is made here.
-            let new_name = std::slice::from_ref(&new);
-            if let Some(refused) = refused_on_fat(new_name, file_system_type_or_test) {
-                return Some(Told::Error(not_renamed(refused)));
-            }
-            let (_, picked) = picked.wait_for_fingerprints();
-            match rename_folder_logged(&old, &new, &picked) {
-                FolderRenameEnded::HasItsNewName(error) => {
-                    let _ = report_tx.send(OperationReport {
-                        folder_renamed: Some((old, new)),
-                        ..Default::default()
-                    });
-                    error
-                }
-                FolderRenameEnded::NotThePicked(told) => {
-                    // The tree and the list show the folder as it was, so they are read again.
-                    let _ = report_tx.send(OperationReport {
-                        read_again: ListingReads::folders_of([&old]),
-                        ..Default::default()
-                    });
-                    Some(told)
-                }
-                FolderRenameEnded::KeptItsName(told) => Some(told),
-            }
-        });
-    }
-
-    /// Makes the window follow the folder `old`, which was renamed to `new`.
-    fn folder_renamed(&mut self, ctx: &egui::Context, old: PathBuf, new: PathBuf) {
-        self.tree.forget(&old);
-        // When several folders are shown together, the renamed one is read under its new
-        // name. In a collection, its own file follows the folder it is in, and its images in
-        // the folder follow it to the new name, in its file too.
-        self.folder.follow_rename(&old, &new);
-        self.follow_moved_paths(vec![(old.clone(), new.clone())], Transfer::Move);
-        #[cfg(feature = "marks")]
-        self.marks.follow_folder(old.clone(), new.clone());
-        match self.folder.dir_renamed(&old, &new) {
-            // The shown file is under the new name now, also for a turn not saved yet.
-            Some(dir) => self.visit(ctx, dir),
-            None => self.start_listing(ctx),
-        }
-        // The collection's file or a folder shown together may have moved with the folder, and
-        // the watcher looks at the old name.
-        if self.folder.collection().is_some() || !self.folder.folders().is_empty() {
-            self.start_watching(ctx);
-        }
-    }
-
-    /// Moves `folder_target` and everything in it to the trash, in the background. When the
-    /// open folder is it or inside it, the window first goes to the folder above.
-    pub(crate) fn trash_folder(&mut self, ctx: &egui::Context) {
-        let Some(picked) = self.dialogs.take_picked_folder() else {
-            return;
-        };
-        let Some(dir) = picked.paths().first().cloned() else {
-            return;
-        };
-        if !self.are_free_to_change(std::slice::from_ref(&dir)) {
-            return;
-        }
-        self.tree.forget(&dir);
-        self.folder.forget_subdir(&dir);
-        if self.folder.dir().starts_with(&dir)
-            && let Some(parent) = dir.parent()
-        {
-            self.visit(ctx, parent.to_path_buf());
-        }
-        let report_tx = self.file_operations.report_tx.clone();
-        let collection = self.folder.collection().map(Path::to_path_buf);
-        let undo_on_the_way = self.file_operations.undo_on_the_way();
-        self.run_in_background(ctx, vec![dir.clone()], Names::Moved, move || {
-            let since = std::time::SystemTime::now();
-            let (_, picked) = picked.wait_for_fingerprints();
-            let (trashed, error) = crate::files::delete_steps::trash_folder(&dir, &picked);
-            let gone = trashed.gone(&dir);
-            let (removed, forgotten) = match forget_in_collection(collection.as_deref(), &gone) {
-                Ok(removed) => (removed, None),
-                Err(e) => (Vec::new(), Some(e)),
-            };
-            let undo =
-                delete_plan::undo_of_the_folder(gone.clone(), since, collection.zip(Some(removed)));
-            let _ = report_tx.send(OperationReport {
-                requested: vec![dir],
-                gone,
-                any_failed: error.is_some(),
-                undo: undo.map(|undo| ReportedUndo::New(Undo::Trash(undo), undo_on_the_way)),
-                ..Default::default()
-            });
-            delete_plan::told_after_the_folder(error, forgotten)
-        });
-    }
-
     /// Edit → Undo (Ctrl+Z). The last files or folder moved to the trash come back from it, the
     /// last files moved go back, and the last files renamed get their old names. It works once,
     /// so what it put back is not undone again. Nothing is put over a file that has taken the
@@ -3438,202 +3306,6 @@ pub(crate) fn forget_in_collection(
     edit.map(|()| removed)
 }
 
-/// Returns the type of the file system that `dir` is on, as `file_io::file_system_type` does. A
-/// test gives its folder a type with `test_mount` instead, because no test can mount a FAT card.
-pub(crate) fn file_system_type_or_test(dir: &Path) -> Option<String> {
-    test_mount_of(dir).or_else(|| crate::files::file_io::file_system_type(dir))
-}
-
-/// Returns the type of the mount that holds `dir`, as `file_io::mounted_type` does, a disk
-/// through FUSE as "fuseblk". A test gives its folder a type with `test_mount` instead.
-pub(crate) fn mounted_type_or_test(dir: &Path) -> Option<String> {
-    test_mount_of(dir).or_else(|| crate::files::file_io::mounted_type(dir))
-}
-
-/// Returns the place of the mount that holds `path`, as `file_io::mount_point_of` does. A test
-/// gives its folder a mount with `test_mount` instead, which is then the place.
-pub(crate) fn mount_point_of_or_test(path: &Path) -> Option<PathBuf> {
-    #[cfg(test)]
-    {
-        let mounts = crate::support::threads::lock_even_if_poisoned(&TEST_MOUNTS);
-        if let Some((at, _)) = mounts.iter().find(|(at, _)| path.starts_with(at)) {
-            return Some(at.clone());
-        }
-    }
-    crate::files::file_io::mount_point_of(path)
-}
-
-/// Returns the types of the mounts in the folders below `dir`, as `file_io::mounted_types_below`
-/// does, with those that a test gave a folder below `dir` with `test_mount`.
-pub(crate) fn mounted_types_below_or_test(dir: &Path) -> Vec<String> {
-    #[cfg(test)]
-    let mut kinds: Vec<String> = (crate::support::threads::lock_even_if_poisoned(&TEST_MOUNTS))
-        .iter()
-        .filter(|(at, _)| at != dir && at.starts_with(dir))
-        .map(|(_, kind)| kind.clone())
-        .collect();
-    #[cfg(not(test))]
-    let mut kinds = Vec::new();
-    kinds.extend(crate::files::file_io::mounted_types_below(dir));
-    kinds
-}
-
-/// Returns the mounts in the folders below `dir`, as `file_io::mounts_below` does, with those
-/// that a test gave a folder below `dir` with `test_mount`.
-pub(crate) fn mounts_below_or_test(dir: &Path) -> HashSet<(PathBuf, std::ffi::OsString)> {
-    #[cfg(test)]
-    let mut mounts: HashSet<_> = (crate::support::threads::lock_even_if_poisoned(&TEST_MOUNTS))
-        .iter()
-        .filter(|(at, _)| at != dir && at.starts_with(dir))
-        .map(|(at, kind)| (at.clone(), kind.into()))
-        .collect();
-    #[cfg(not(test))]
-    let mut mounts = HashSet::new();
-    mounts.extend(crate::files::file_io::mounts_below(dir));
-    mounts
-}
-
-/// Returns the type that a test gave `dir` or a folder above it with `test_mount`, and `None`
-/// outside the tests.
-fn test_mount_of(dir: &Path) -> Option<String> {
-    #[cfg(test)]
-    {
-        let mounts = crate::support::threads::lock_even_if_poisoned(&TEST_MOUNTS);
-        let kind = mounts.iter().find(|(at, _)| dir.starts_with(at));
-        if let Some((_, kind)) = kind {
-            return Some(kind.clone());
-        }
-    }
-    #[cfg(not(test))]
-    let _ = dir;
-    None
-}
-
-/// Gives `dir` and the folders below it the file system `kind` in a test, as if a card were
-/// mounted there. With `kind` as `None`, the folder is on its real file system again.
-#[cfg(test)]
-pub(crate) fn test_mount(dir: &Path, kind: Option<&str>) {
-    let mut mounts = crate::support::threads::lock_even_if_poisoned(&TEST_MOUNTS);
-    mounts.retain(|(at, _)| at != dir);
-    mounts.extend(kind.map(|kind| (dir.to_path_buf(), kind.to_owned())));
-}
-
-/// Returns the type of the file system that `dir` is on when it is FAT or exFAT, as on a camera
-/// card. Returns `None` on any other file system.
-pub(crate) fn fat_file_system_type(dir: &Path) -> Option<String> {
-    file_system_type_or_test(dir).filter(|kind| is_fat(kind))
-}
-
-/// Returns whether `kind`, a type of file system from `file_system_type`, is FAT or exFAT. An exFAT
-/// card through FUSE is "fuseblk" where udev's data cannot be read, as in a container or the
-/// Flatpak, and so is NTFS through ntfs-3g, which allows : ? * and the others. A fuseblk mount is
-/// not taken as FAT, so that no name is refused on NTFS. On such a card the copy or rename fails at
-/// that file with the system's error instead, as before 0.63.0.
-pub(crate) fn is_fat(kind: &str) -> bool {
-    matches!(kind, "vfat" | "msdos" | "exfat")
-}
-
-/// Finds a name of `to` with a character that the FAT or exFAT file system of its folder
-/// refuses, before anything is renamed, copied or moved. Returns that name with the type of its
-/// file system, or `None` when every name is allowed where it goes. `file_system_type` gives a
-/// folder's file system. Only the folder of a name with such a character is looked up, and each
-/// folder once, because a rename runs this in the window's thread and every lookup reads the
-/// mount table.
-fn refused_on_fat(
-    to: &[PathBuf],
-    file_system_type: impl Fn(&Path) -> Option<String>,
-) -> Option<(ShownText, ShownText)> {
-    let mut kinds: HashMap<&Path, Option<String>> = HashMap::new();
-    to.iter().find_map(|path| {
-        let name = path.file_name()?.to_string_lossy();
-        if !name.contains(NOT_ON_FAT) {
-            return None;
-        }
-        let dir = path.parent()?;
-        let kind = kinds
-            .entry(dir)
-            .or_insert_with(|| file_system_type(dir))
-            .clone()?;
-        is_fat(&kind).then(|| (escaped_name(&*name), escaped_name(&kind)))
-    })
-}
-
-/// Returns the notice for a rename that `refused_on_fat` refused, naming the file and its file
-/// system.
-fn not_renamed((name, kind): (ShownText, ShownText)) -> Failure {
-    Failure::from(tf!(
-        "\"{name}\": a {kind} file system, as on a camera card, allows none of : ? * \" < > | \\ in a name. Nothing was renamed.",
-        name,
-        kind
-    ))
-}
-
-/// Returns a notice when a file of `paths` has a name that the FAT or exFAT file system of
-/// `dest` refuses, so that a copy or a move (`transfer`) into it refuses all before the first file.
-/// Returns `None` when every name is allowed there. Every file goes into the one folder, so the
-/// first name with such a character decides, and the names after it are not looked at.
-fn refused_transfer(
-    paths: &[PathBuf],
-    dest: &Path,
-    transfer: Transfer,
-    file_system_type: impl Fn(&Path) -> Option<String>,
-) -> Option<Failure> {
-    let odd = (paths.iter().filter_map(|p| p.file_name()))
-        .find(|n| n.to_string_lossy().contains(NOT_ON_FAT))?;
-    let (name, kind) = refused_on_fat(&[dest.join(odd)], file_system_type)?;
-    Some(Failure::from(match transfer {
-        Transfer::Copy => tf!(
-            "\"{name}\": a {kind} file system, as on a camera card, allows none of : ? * \" < > | \\ in a name. Nothing was copied.",
-            name,
-            kind
-        ),
-        Transfer::Move => tf!(
-            "\"{name}\": a {kind} file system, as on a camera card, allows none of : ? * \" < > | \\ in a name. Nothing was moved.",
-            name,
-            kind
-        ),
-    }))
-}
-
-/// The name in the way of a file going to `to`, if any. It is `to` itself, or a sidecar at the
-/// new name that belongs to another file, whether or not the file has one of its own. (The
-/// photo would show that file's keywords and stars, and leave its own behind.) It is also the
-/// file whose sidecar `to` would be (`a.jpg` for `a.jpg.xmp`), because that file would take
-/// this one for its sidecar, and delete or move it with itself. For a RAW file it is also
-/// Adobe's sidecar at the new name (`IMG_1.xmp` for `IMG_1.CR2`), which Lightroom would read
-/// for the photo, unless another RAW file of that stem is or will be there, as it is then
-/// neither file's (`xmp::adobe_sidecars_of`). `ours` are the operation's own names, which a swap
-/// reuses, and `names` the folders it has read, with the files it brings. This is the one rule
-/// for Copy, Move, Rename, Rename Many and their Undo.
-pub(crate) fn name_in_the_way(
-    to: &Path,
-    ours: &HashSet<&PathBuf>,
-    names: &mut xmp::AdobeNames,
-) -> Option<PathBuf> {
-    // A name counts as taken also when it is a link that points nowhere, because nothing may be
-    // made in its place, and when the look at it failed.
-    name_in_the_way_told(to, ours, names, &mut |p| !is_surely_gone(p))
-}
-
-/// Returns the name in the way of a file going to `to`, as `name_in_the_way` does, with each
-/// name told there or not by `there`.
-pub(crate) fn name_in_the_way_told(
-    to: &Path,
-    ours: &HashSet<&PathBuf>,
-    names: &mut xmp::AdobeNames,
-    there: &mut dyn FnMut(&Path) -> bool,
-) -> Option<PathBuf> {
-    use std::os::unix::ffi::OsStrExt;
-    let sidecar_owner = (to.as_os_str().as_bytes().strip_suffix(b".xmp"))
-        .map(|owner| PathBuf::from(std::ffi::OsStr::from_bytes(owner)));
-    let adobe = xmp::adobe_sidecars_of(to, ours, names);
-    [to.to_path_buf(), xmp::sidecar(to)]
-        .into_iter()
-        .chain(adobe)
-        .chain(sidecar_owner)
-        .find(|p| !ours.contains(p) && there(p))
-}
-
 /// Puts right the jobs that Glimt was killed during, found at the start, and sends to the window,
 /// through `report_tx`, the plans of Rename Many whose renames were all done before the window had
 /// followed them. The marks and collections then follow the files renamed, as the job's report
@@ -3679,7 +3351,7 @@ fn is_any_held<'a>(held: impl Iterator<Item = &'a Path>, paths: &[PathBuf]) -> b
 /// tests share one state folder, and a test's job would leave its log there when the test does
 /// not take the report, so a test keeps the logs only of the folders it names
 /// (`keep_job_logs_in_a_test`), in their folder `jobs`.
-fn job_log_dir(path: &Path) -> Option<PathBuf> {
+pub(super) fn job_log_dir(path: &Path) -> Option<PathBuf> {
     #[cfg(not(test))]
     {
         // Only a test's logs go by the folder of the job.
@@ -3699,120 +3371,12 @@ pub(crate) fn keep_job_logs_in_a_test(folder: &Path) {
     lock_even_if_poisoned(&JOB_LOGS_KEPT_FOR).push(folder.to_path_buf());
 }
 
-/// Makes the log of a Rename Folder of `folder` to `to` through the hidden name `via`, as only the
-/// case changes (`journal::start_folder_log`). Returns `None` where no log is kept (in the
-/// tests), and the words of the failure when the log cannot be made, as the job then does not
-/// start: a kill between its two renames would leave the folder at the hidden name, where the
-/// user sees its photos as gone, with no log to bring it back.
-fn folder_log(
-    folder: &Path,
-    to: &Path,
-    via: &Path,
-) -> Result<Option<crate::files::job_log::JobLog>, Failure> {
-    let Some(dir) = job_log_dir(folder) else {
-        return Ok(None);
-    };
-    match journal::start_folder_log(&dir, folder, to, via) {
-        Ok(log) => Ok(Some(log)),
-        Err(e) => Err(log_not_saved((dir, e))),
-    }
-}
-
-/// Renames the folder `old`, picked as `picked`, to `new`, never over another folder, as
-/// `App::rename_folder`'s thread does, with a log of the hidden name that a rename to another
-/// case of the name goes through.
-fn rename_folder_logged(
-    old: &Path,
-    new: &Path,
-    picked: &crate::files::file_io::PickedFingerprints,
-) -> FolderRenameEnded {
-    // Another folder put at its path while the dialog was open keeps its name.
-    let checked = match picked.still_the_one_picked(old) {
-        Ok(checked) => checked,
-        Err(e) => {
-            let told = crate::tf!("{name}: {e}", name = escaped_name(old), e);
-            return FolderRenameEnded::NotThePicked(Told::FailedWrite(told.into()));
-        }
-    };
-    // A new name that differs only in case is the folder itself on a disk that ignores case,
-    // which keeps the old spelling after a rename onto it (FAT, rclone), so the folder goes
-    // through a hidden name, in two renames each to a free name, with a log of the hidden name.
-    // Any other rename is one step and keeps no log: after a sudden end, the marks of the files
-    // in the folder may stay at the old path (docs/adr/0011). Never over an empty folder of that
-    // name, also one made since the look.
-    let via = crate::images::save::names_fold_together(old, new).then(|| {
-        let tag = crate::files::file_io::instance_tag();
-        old.with_file_name(format!("{}{tag}-folder", journal::HIDDEN_NAME))
-    });
-    let (renamed, log) = match via {
-        None => (rename_never_over(checked, new), None),
-        Some(hidden) => {
-            let log = match folder_log(old, new, &hidden) {
-                Ok(log) => log,
-                Err(warning) => return FolderRenameEnded::KeptItsName(Told::FailedWrite(warning)),
-            };
-            match crate::files::file_io::rename_through(checked, &hidden, new) {
-                Through::Ended(renamed) => (renamed, log),
-                Through::LeftHidden(e) => {
-                    // The log stays, and the next start puts the folder right.
-                    drop(log);
-                    let told = crate::tf!(
-                        "{old} could not be renamed to {new} ({e}) and is at the hidden name {hidden}, which the next start puts right",
-                        old = crate::files::file_io::shown_path(old),
-                        new = crate::files::file_io::shown_path(new),
-                        e,
-                        hidden = crate::files::file_io::shown_path(&hidden)
-                    );
-                    return FolderRenameEnded::KeptItsName(Told::FailedWrite(told.into()));
-                }
-            }
-        }
-    };
-    let renamed = match renamed.outcome() {
-        StepOutcome::Done(renamed) => renamed,
-        StepOutcome::NotDone(e) => return failed_folder_rename(e, StepFailed::SurelyNot, log, new),
-        StepOutcome::MaybeDone(e) => {
-            return failed_folder_rename(e, StepFailed::MayHaveBeenDone, log, new);
-        }
-    };
-    // The marks and collections follow the new name, so it is on disk first. A failed sync is
-    // told, but the window still follows the folder, which has its new name. The log goes once
-    // the name is on disk, and stays for the next start when the sync failed, as a power cut
-    // could still leave the folder at the hidden name.
-    let synced = renamed.sync_folder_of(new);
-    if let (Some(log), Ok(())) = (log, &synced) {
-        log.remove_log();
-    }
-    let error = synced
-        .err()
-        .map(|e| Told::FailedWrite(crate::tf!("{name}: {e}", name = escaped_name(new), e).into()));
-    FolderRenameEnded::HasItsNewName(error)
-}
-
-/// Ends a Rename Folder to `new` whose rename failed with `e`, as `failed`, and tells it. Its
-/// `log`, kept for one to another case of its name, goes, unless its first rename may have been
-/// done all the same: then it stays, so that the next start finishes or undoes it when the folder
-/// is at the hidden name.
-fn failed_folder_rename(
-    e: crate::files::file_io::StepError,
-    failed: StepFailed,
-    log: Option<crate::files::job_log::JobLog>,
-    new: &Path,
-) -> FolderRenameEnded {
-    if let Some(mut log) = log {
-        log.note_last_step_failed(failed);
-        log.remove_log();
-    }
-    let told = crate::tf!("{name}: {e}", name = escaped_name(new), e);
-    FolderRenameEnded::KeptItsName(Told::FailedWrite(told.into()))
-}
-
 /// Words the failure that the log of a job in `dir` could not be made or written, `failure`. A
 /// Move or a delete goes on without the log, as in Glimt 0.80.0: a Move or a delete is how a
 /// full disk is cleared, and a kill halfway then only leaves the marks of the files that went
 /// behind. The failure is told as a failed write of Glimt's own file (`Tellings`), so a
 /// `--wait` answers that a write failed.
-fn log_not_saved((dir, failure): (PathBuf, std::io::Error)) -> Failure {
+pub(super) fn log_not_saved((dir, failure): (PathBuf, std::io::Error)) -> Failure {
     Failure::from(tf!(
         "Could not save {name}: {e}",
         name = escaped_name(&dir),
@@ -4467,70 +4031,6 @@ mod tests {
         assert_eq!(app.notice.text(), Some(stopped.as_str()));
     }
 
-    /// A name with a character that FAT refuses is refused before anything is renamed on a FAT
-    /// or exFAT folder, and allowed on another file system. Only the folder of such a name is
-    /// looked up, so a rename to plain names reads no mount table.
-    #[test]
-    fn refuses_names_that_fat_does_not_allow_before_renaming() {
-        use std::path::{Path, PathBuf};
-        let to = |names: &[&str]| -> Vec<PathBuf> {
-            names.iter().map(|n| Path::new("/card").join(n)).collect()
-        };
-        let on = |kind: &'static str| move |_: &Path| Some(kind.to_owned());
-        let told = super::refused_on_fat(&to(&["a.jpg", "12:30.jpg"]), on("vfat")).unwrap();
-        assert_eq!(told, ("12:30.jpg".into(), "vfat".into()));
-        let told = super::not_renamed(told).text();
-        assert!(
-            told.contains("\"12:30.jpg\"") && told.contains("vfat"),
-            "{told}"
-        );
-        assert!(super::refused_on_fat(&to(&["a?.jpg"]), on("exfat")).is_some());
-        assert!(super::refused_on_fat(&to(&["back\\slash.jpg"]), on("msdos")).is_some());
-        assert!(super::refused_on_fat(&to(&["12:30.jpg"]), on("ext4")).is_none());
-        let looked = std::cell::Cell::new(0);
-        let counted = |_: &Path| {
-            looked.set(looked.get() + 1);
-            Some("vfat".to_owned())
-        };
-        assert!(super::refused_on_fat(&to(&["a.jpg", "b c.jpg"]), counted).is_none());
-        assert_eq!(looked.get(), 0);
-        // A Rename Many to times of day on ext4 looks the folder up once, not once a name.
-        let times: Vec<String> = (0..1000).map(|i| format!("12:{i}.jpg")).collect();
-        let times: Vec<&str> = times.iter().map(String::as_str).collect();
-        let on_ext4 = |_: &Path| {
-            looked.set(looked.get() + 1);
-            Some("ext4".to_owned())
-        };
-        assert!(super::refused_on_fat(&to(&times), on_ext4).is_none());
-        assert_eq!(looked.get(), 1);
-    }
-
-    /// A Copy To of 200,000 files with a ':' at the end of every long name stops at the first
-    /// name, because one folder takes them all. It once joined every name to the folder in the
-    /// window's thread first, which took 170 ms where 50 ms are allowed here.
-    #[test]
-    fn a_copy_of_many_refused_names_looks_at_the_first() {
-        use std::path::{Path, PathBuf};
-        let long = "a".repeat(240);
-        let paths: Vec<PathBuf> = (0..200_000)
-            .map(|i| PathBuf::from(format!("/photos/{long}{i}:")))
-            .collect();
-        let on_ext4 = |_: &Path| Some("ext4".to_owned());
-        let start = std::time::Instant::now();
-        assert!(
-            super::refused_transfer(&paths, Path::new("/card"), super::Transfer::Copy, on_ext4)
-                .is_none()
-        );
-        let took = start.elapsed();
-        assert!(took < std::time::Duration::from_millis(50), "{took:?}");
-        let on_vfat = |_: &Path| Some("vfat".to_owned());
-        let told =
-            super::refused_transfer(&paths, Path::new("/card"), super::Transfer::Copy, on_vfat)
-                .unwrap();
-        let told = told.text();
-        assert!(told.contains(&format!("{long}0:")), "{told}");
-    }
-
     /// A Copy To or Move To onto a FAT card, given by its folder or by a link to it (`~/card` →
     /// `/media/u/CARD`), where one file's name has a character the card refuses, says so, copies
     /// or moves nothing and leaves every file in the list. The mount is looked up by the folder
@@ -4550,7 +4050,7 @@ mod tests {
         assert!(run_background_until(&mut app, &ctx, listed));
         let files = vec![d.join("a.png"), d.join("12:30.png")];
         let card = d.join("media/CARD").canonicalize().unwrap();
-        super::test_mount(&card, Some("vfat"));
+        crate::files::new_names::test_mount(&card, Some("vfat"));
         use super::Transfer::{Copy, Move};
         for (to, transfer) in [
             ("media/CARD", Copy),
@@ -4584,7 +4084,7 @@ mod tests {
             ("media/CARD/..", "vfat", "media/12:30.png"),
             ("media/CARD", "ext4", "media/CARD/12:30.png"),
         ] {
-            super::test_mount(&card, Some(file_system));
+            crate::files::new_names::test_mount(&card, Some(file_system));
             app.transfer(
                 crate::files::file_io::PickedFiles::new(files.clone()),
                 d.join(to),
@@ -4593,7 +4093,7 @@ mod tests {
             assert!(run_background_until(&mut app, &ctx, |a| !a.working()));
             assert!(d.join(copy).exists(), "{to}: {:?}", app.notice.text());
         }
-        super::test_mount(&card, None);
+        crate::files::new_names::test_mount(&card, None);
     }
 
     /// With subfolders and no auto refresh, a move into a link in the tree follows the rule the
@@ -4654,13 +4154,13 @@ mod tests {
         let d = crate::support::test_support::temp_dir();
         std::fs::create_dir_all(d.join("sub")).unwrap();
         let (mut app, ctx) = app_on(&d);
-        super::test_mount(&d, Some("exfat"));
+        crate::files::new_names::test_mount(&d, Some("exfat"));
         app.dialogs.act_on_folder(d.join("sub"));
         app.rename_folder(&ctx, "12:30");
         // The file system is looked at in the rename's thread, not in the window's.
         let told = |a: &crate::App| !a.working() && a.notice.text().is_some();
         assert!(run_background_until(&mut app, &ctx, told));
-        super::test_mount(&d, None);
+        crate::files::new_names::test_mount(&d, None);
         let told = app.notice.text().unwrap_or_default().to_owned();
         assert!(
             told.contains("\"12:30\"") && told.contains("exfat"),
@@ -4688,7 +4188,7 @@ mod tests {
             app.rename_in_background(&ctx, listed, vec![d.join("12:30.png")], picked);
             assert!(run_background_until(app, &ctx, |a| !a.working()));
         };
-        super::test_mount(&d, Some("vfat"));
+        crate::files::new_names::test_mount(&d, Some("vfat"));
         app.notice.clear();
         rename(&mut app);
         let told = app.notice.text().unwrap_or_default().to_owned();
@@ -4697,9 +4197,9 @@ mod tests {
             "{told}"
         );
         assert!(d.join("a.png").exists() && !d.join("12:30.png").exists());
-        super::test_mount(&d, Some("ext4"));
+        crate::files::new_names::test_mount(&d, Some("ext4"));
         rename(&mut app);
-        super::test_mount(&d, None);
+        crate::files::new_names::test_mount(&d, None);
         assert!(!d.join("a.png").exists() && d.join("12:30.png").exists());
     }
 
@@ -4725,10 +4225,10 @@ mod tests {
         let kept = |a: &crate::App| !a.working() && a.file_operations.undo.is_some();
         assert!(run_background_until(&mut app, &ctx, kept));
         // The card refuses the old name.
-        super::test_mount(&d, Some("vfat"));
+        crate::files::new_names::test_mount(&d, Some("vfat"));
         app.undo(&ctx);
         let kept_after_refusal = run_background_until(&mut app, &ctx, kept);
-        super::test_mount(&d, None);
+        crate::files::new_names::test_mount(&d, None);
         assert!(kept_after_refusal, "{:?}", app.notice.text());
         // A turn of the file is saved while the look runs.
         app.undo(&ctx);
@@ -5521,26 +5021,26 @@ mod tests {
         // sidecar, and the operation's own names never count.
         let ours: std::collections::HashSet<&std::path::PathBuf> = Default::default();
         assert_eq!(
-            super::name_in_the_way(&p("c.jpg"), &ours, &mut Default::default()),
+            crate::files::new_names::name_in_the_way(&p("c.jpg"), &ours, &mut Default::default()),
             Some(p("c.jpg.xmp"))
         );
         assert_eq!(
-            super::name_in_the_way(&p("b.jpg"), &ours, &mut Default::default()),
+            crate::files::new_names::name_in_the_way(&p("b.jpg"), &ours, &mut Default::default()),
             Some(p("b.jpg"))
         );
         assert_eq!(
-            super::name_in_the_way(&p("z.jpg"), &ours, &mut Default::default()),
+            crate::files::new_names::name_in_the_way(&p("z.jpg"), &ours, &mut Default::default()),
             None
         );
         let (b, bx) = (p("b.jpg"), p("b.jpg.xmp"));
         let ours = std::collections::HashSet::from([&b, &bx]);
         assert_eq!(
-            super::name_in_the_way(&p("b.jpg"), &ours, &mut Default::default()),
+            crate::files::new_names::name_in_the_way(&p("b.jpg"), &ours, &mut Default::default()),
             None
         );
         // A file renamed to another file's sidecar name would become that file's sidecar.
         assert_eq!(
-            super::name_in_the_way(
+            crate::files::new_names::name_in_the_way(
                 &p("d.jpg.xmp"),
                 &Default::default(),
                 &mut Default::default()
@@ -7369,9 +6869,12 @@ mod tests {
         share.fails(&hidden, libc::EIO);
         let picked = crate::files::file_io::PickedFiles::new(vec![old.clone()]);
         let (_, picked) = picked.wait_for_fingerprints();
-        let ended = super::rename_folder_logged(&old, &new, &picked);
+        let ended = crate::files::folder_ops::rename_folder_logged(&old, &new, &picked);
         drop(share);
-        assert!(matches!(ended, super::FolderRenameEnded::KeptItsName(_)));
+        assert!(matches!(
+            ended,
+            crate::files::folder_ops::FolderRenameEnded::KeptItsName(_)
+        ));
         assert!(hidden.is_dir());
         assert_eq!(std::fs::read_dir(&jobs).unwrap().count(), 1, "the log went");
         super::journal::start_on(&jobs);
@@ -7398,11 +6901,11 @@ mod tests {
         share.sync_fails(&photos, libc::EIO);
         let picked = crate::files::file_io::PickedFiles::new(vec![old.clone()]);
         let (_, picked) = picked.wait_for_fingerprints();
-        let ended = super::rename_folder_logged(&old, &new, &picked);
+        let ended = crate::files::folder_ops::rename_folder_logged(&old, &new, &picked);
         drop(share);
         assert!(matches!(
             ended,
-            super::FolderRenameEnded::HasItsNewName(Some(_))
+            crate::files::folder_ops::FolderRenameEnded::HasItsNewName(Some(_))
         ));
         assert!(new.is_dir());
         assert_eq!(std::fs::read_dir(&jobs).unwrap().count(), 1, "the log went");
@@ -10211,7 +9714,11 @@ mod tests {
         let to = dir.join("b.jpg");
         std::os::unix::fs::symlink(dir.join("nowhere"), &to).unwrap();
         assert_eq!(
-            super::name_in_the_way(&to, &Default::default(), &mut Default::default()),
+            crate::files::new_names::name_in_the_way(
+                &to,
+                &Default::default(),
+                &mut Default::default()
+            ),
             Some(to.clone())
         );
     }
@@ -11555,13 +11062,15 @@ mod tests {
     fn folder_job_on(case: &crate::support::test_support::Case, kind: &str) {
         use crate::support::test_support::CaseTo;
         super::keep_job_logs_in_a_test(&case.dir);
-        super::test_mount(&case.dir, Some(kind));
+        crate::files::new_names::test_mount(&case.dir, Some(kind));
         let folder = case.picked[0].parent().unwrap().to_path_buf();
         let picked = crate::files::file_io::PickedFiles::new(vec![folder.clone()]);
         let (_, picked) = picked.wait_for_fingerprints();
         // The log of a job that ended stays, as no window in this process follows it.
         match &case.to {
-            CaseTo::Names(to) => drop(super::rename_folder_logged(&folder, &to[0], &picked)),
+            CaseTo::Names(to) => drop(crate::files::folder_ops::rename_folder_logged(
+                &folder, &to[0], &picked,
+            )),
             _ => drop(crate::files::delete_steps::trash_folder(&folder, &picked)),
         }
     }
@@ -11580,7 +11089,7 @@ mod tests {
         case: &crate::support::test_support::Case,
         kind: &str,
     ) -> crate::support::test_support::Started {
-        super::test_mount(&case.dir, Some(kind));
+        crate::files::new_names::test_mount(&case.dir, Some(kind));
         super::journal::start_on(&case.logs());
         crate::support::test_support::Started::default()
     }
@@ -11676,9 +11185,12 @@ mod tests {
         share.loses_answers_from(&hidden, libc::EPERM);
         let picked = crate::files::file_io::PickedFiles::new(vec![sub.clone()]);
         let (_, picked) = picked.wait_for_fingerprints();
-        let ended = super::rename_folder_logged(&sub, &new, &picked);
+        let ended = crate::files::folder_ops::rename_folder_logged(&sub, &new, &picked);
         drop(share);
-        assert!(matches!(ended, super::FolderRenameEnded::HasItsNewName(..)));
+        assert!(matches!(
+            ended,
+            crate::files::folder_ops::FolderRenameEnded::HasItsNewName(..)
+        ));
         let names: Vec<_> = std::fs::read_dir(&dir)
             .unwrap()
             .map(|e| e.unwrap().file_name())
@@ -11698,8 +11210,11 @@ mod tests {
         std::fs::write(sub.join("a.jpg"), "a").unwrap();
         let picked = crate::files::file_io::PickedFiles::new(vec![sub.clone()]);
         let (_, picked) = picked.wait_for_fingerprints();
-        let ended = super::rename_folder_logged(&sub, &other, &picked);
-        assert!(matches!(ended, super::FolderRenameEnded::KeptItsName(_)));
+        let ended = crate::files::folder_ops::rename_folder_logged(&sub, &other, &picked);
+        assert!(matches!(
+            ended,
+            crate::files::folder_ops::FolderRenameEnded::KeptItsName(_)
+        ));
         assert_eq!(std::fs::read_to_string(sub.join("a.jpg")).unwrap(), "a");
         assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 2);
     }

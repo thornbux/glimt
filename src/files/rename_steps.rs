@@ -7,10 +7,11 @@ use crate::files::file_io::{
 };
 use crate::files::file_ops::{
     Moved, NamesAfterAFailure, RenameFailed, RenameOutcome, ReportedUndo, Undo, UndoOnTheWay,
-    UndoTaken, name_in_the_way_told, with_fingerprint,
+    UndoTaken, with_fingerprint,
 };
 use crate::files::jobs::{Job, StopReader};
 use crate::files::journal::StepProof;
+use crate::files::new_names::name_in_the_way_told;
 use crate::files::rename_plan::{
     AfterAFailure, PhotoToRename, PhotosOfSteps, RenamePlan, StepEnded, StepNeeds, after_a_failure,
 };

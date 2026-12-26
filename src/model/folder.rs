@@ -4351,7 +4351,7 @@ mod tests {
     fn a_mount_made_below_the_tree_has_it_read_whole_once() {
         let (dir, mut app, ctx) = tree_shown(&["s1/a.png", "s2/b.png"], &[]);
         let mut read = |sub: &str, mounted: Option<&str>| {
-            crate::files::file_ops::test_mount(&dir.join(sub), mounted);
+            crate::files::new_names::test_mount(&dir.join(sub), mounted);
             read_changes(&mut app, &ctx, vec![dir.join("s1")])
         };
         let one = [
@@ -5104,7 +5104,7 @@ mod tests {
         assert_eq!(app.list.files(), ["top.png"]);
         // On a share, with an image awaited, the walk waits a second between folders, so each
         // folder comes in a part of its own.
-        crate::files::file_ops::test_mount(&dir, Some("cifs"));
+        crate::files::new_names::test_mount(&dir, Some("cifs"));
         (app.decoding.images_awaited()).set(vec![dir.join("awaited.png")]);
         app.config.slideshow_subfolders = true;
         app.config.slideshow_random = false;
@@ -5119,7 +5119,7 @@ mod tests {
         {
             parts.push(part);
         }
-        crate::files::file_ops::test_mount(&dir, None);
+        crate::files::new_names::test_mount(&dir, None);
         let names_of =
             |part: &[super::ListedName]| part.iter().map(|f| f.0.clone()).collect::<Vec<_>>();
         let parts_names: Vec<Vec<std::ffi::OsString>> = parts.iter().map(|p| names_of(p)).collect();
@@ -6061,7 +6061,7 @@ mod tests {
     /// started on the share waited behind 500,000 round trips that nobody waited for.
     #[test]
     fn sizes_on_a_share_are_not_summed() {
-        use crate::files::file_ops::test_mount;
+        use crate::files::new_names::test_mount;
         use crate::support::format::{NOT_COUNTED_ON_A_SHARE, size_text};
         let dir = crate::support::test_support::temp_dir();
         std::fs::create_dir_all(dir.join("sub")).unwrap();
@@ -6120,7 +6120,7 @@ mod tests {
     /// the whole share again after each listing.
     #[test]
     fn a_share_mounted_inside_the_tree_is_not_summed() {
-        use crate::files::file_ops::test_mount;
+        use crate::files::new_names::test_mount;
         use crate::support::format::NOT_COUNTED_ON_A_SHARE;
         let dir = crate::support::test_support::temp_dir();
         std::fs::create_dir_all(dir.join("nas")).unwrap();
@@ -6163,7 +6163,7 @@ mod tests {
     /// the sizes of local files were said to be on a network folder.
     #[test]
     fn a_collection_with_subfolders_on_is_not_taken_for_a_tree() {
-        use crate::files::file_ops::test_mount;
+        use crate::files::new_names::test_mount;
         let dir = crate::support::test_support::temp_dir();
         std::fs::create_dir_all(dir.join("nas")).unwrap();
         image::RgbImage::new(2, 2).save(dir.join("a.png")).unwrap();
@@ -6399,7 +6399,7 @@ mod tests {
             took < Duration::from_millis(200),
             "a disk of its own: {took:?}"
         );
-        crate::files::file_ops::test_mount(&dir, Some("cifs"));
+        crate::files::new_names::test_mount(&dir, Some("cifs"));
         app.start_listing(&ctx);
         let mut fed = feed(&mut app);
         // The image became awaited after the walk's wait before the folder, and is decoded while
@@ -6426,7 +6426,7 @@ mod tests {
             took >= Duration::from_millis(900) && took < Duration::from_millis(2500),
             "a second in all: {took:?}"
         );
-        crate::files::file_ops::test_mount(&dir, None);
+        crate::files::new_names::test_mount(&dir, None);
         awaited.set(Vec::new());
     }
 
@@ -6450,7 +6450,7 @@ mod tests {
         assert!(run_background_until(&mut app, &ctx, |a| !a
             .folder
             .is_listing()));
-        crate::files::file_ops::test_mount(&dir, Some("cifs"));
+        crate::files::new_names::test_mount(&dir, Some("cifs"));
         let awaited = app.decoding.images_awaited().clone();
         let names = |prefix: &str, n: usize| -> Vec<super::ListedName> {
             (0..n)
@@ -6483,7 +6483,7 @@ mod tests {
             took >= Duration::from_millis(1800) && took < Duration::from_millis(4500),
             "the whole list's sort paused in each hundred looks: {took:?}"
         );
-        crate::files::file_ops::test_mount(&dir, None);
+        crate::files::new_names::test_mount(&dir, None);
         awaited.set(Vec::new());
     }
 
@@ -7891,7 +7891,7 @@ mod tests {
     /// image.
     #[test]
     fn a_collections_sizes_on_a_share_wait_for_the_images_awaited() {
-        use crate::files::file_ops::test_mount;
+        use crate::files::new_names::test_mount;
         use std::time::{Duration, Instant};
         let dir = crate::support::test_support::temp_dir();
         image::RgbImage::new(2, 2).save(dir.join("a.png")).unwrap();
@@ -7948,7 +7948,7 @@ mod tests {
     /// is on no share, so the keys did not wait, and the listing's stop did not end the wait.
     #[test]
     fn a_sorted_collections_keys_on_a_share_wait_for_the_images_awaited() {
-        use crate::files::file_ops::test_mount;
+        use crate::files::new_names::test_mount;
         use crate::support::threads::Took;
         use std::sync::atomic::Ordering;
         use std::time::{Duration, Instant};

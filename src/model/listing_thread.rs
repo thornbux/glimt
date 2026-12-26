@@ -526,7 +526,7 @@ impl Listing {
         let ListingReads::Folders(changed) = &self.reads else {
             return Some(vec![PathBuf::new()]);
         };
-        let mounts = crate::files::file_ops::mounts_below_or_test(&self.dir);
+        let mounts = crate::files::new_names::mounts_below_or_test(&self.dir);
         if !mounts.is_subset(&self.known.names.mounts) {
             return None;
         }
@@ -682,7 +682,7 @@ impl Listing {
         };
         // The mounts are looked at before the walk, so that one made during it is seen later.
         let mounts = match self.recursive {
-            true => crate::files::file_ops::mounts_below_or_test(&self.dir),
+            true => crate::files::new_names::mounts_below_or_test(&self.dir),
             false => HashSet::new(),
         };
         let mut sent = self.parts.parts_sent();

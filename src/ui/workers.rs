@@ -454,7 +454,7 @@ mod tests {
     /// files waited for the share (#264).
     #[test]
     fn a_share_inside_a_tree_sets_aside_only_its_own_thumbnails() {
-        use crate::files::file_ops::test_mount;
+        use crate::files::new_names::test_mount;
         let tree = crate::support::test_support::temp_dir();
         let nas = tree.join("nas");
         test_mount(&nas, Some("cifs"));

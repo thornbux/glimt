@@ -2994,7 +2994,7 @@ mod tests {
         let tree = dir.join("tree");
         std::fs::create_dir_all(tree.join("sub")).unwrap();
         std::fs::write(tree.join("sub").join("1.jpg"), "x").unwrap();
-        crate::files::file_ops::test_mount(&tree, Some("cifs"));
+        crate::files::new_names::test_mount(&tree, Some("cifs"));
         let walk = {
             let (tree, awaited) = (tree.clone(), app.decoding.images_awaited().clone());
             crate::support::threads::spawn_in_a_test(move || {
@@ -3016,7 +3016,7 @@ mod tests {
             app.receive_decoded(&ctx);
         }
         let walked = walk.join().unwrap();
-        crate::files::file_ops::test_mount(&tree, None);
+        crate::files::new_names::test_mount(&tree, None);
         assert!(waited, "the walk waits for the next image");
         assert!(walked);
         assert!(app.list.loaded_images().contains_key(&4), "decoded");
@@ -3273,7 +3273,7 @@ mod tests {
     /// to waited behind them.
     #[test]
     fn an_image_read_ahead_that_was_passed_leaves_the_decoders_at_once() {
-        use crate::files::file_ops::test_mount;
+        use crate::files::new_names::test_mount;
         use std::sync::atomic::{AtomicBool, AtomicUsize};
         use std::sync::{Arc, Mutex};
         use std::time::{Duration, Instant};
@@ -3333,7 +3333,7 @@ mod tests {
     /// and the image awaited waited behind them in the queue for up to five seconds (#295).
     #[test]
     fn a_decoder_is_left_for_the_image_awaited() {
-        use crate::files::file_ops::test_mount;
+        use crate::files::new_names::test_mount;
         use std::sync::atomic::{AtomicBool, AtomicUsize};
         use std::sync::{Arc, Mutex};
         use std::time::{Duration, Instant};

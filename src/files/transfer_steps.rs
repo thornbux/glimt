@@ -8,9 +8,10 @@ use crate::files::file_io::{
     StepOutcome, Stepped, Transfer, copy_never_over_until_stopped, fingerprint,
     move_never_over_until_stopped,
 };
-use crate::files::file_ops::{Moved, name_in_the_way, name_put_in};
+use crate::files::file_ops::{Moved, name_put_in};
 use crate::files::jobs::{Job, StopReader};
 use crate::files::journal;
+use crate::files::new_names::name_in_the_way;
 use crate::files::transfer_plan::{FileIs, InTheUndo, Leaving, PhotoOutcome, Stayed, StepFailed};
 use crate::metadata::xmp;
 use crate::metadata::xmp::FoundSidecar;

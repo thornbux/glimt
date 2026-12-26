@@ -9,10 +9,12 @@ pub(crate) mod delete_steps;
 pub(crate) mod external;
 pub(crate) mod file_io;
 pub(crate) mod file_ops;
+pub(crate) mod folder_ops;
 pub(crate) mod job_decisions;
 pub(crate) mod job_log;
 pub(crate) mod jobs;
 pub(crate) mod journal;
+pub(crate) mod new_names;
 #[cfg(feature = "portals")]
 pub(crate) mod portal;
 pub(crate) mod rename_plan;

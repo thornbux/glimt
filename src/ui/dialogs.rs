@@ -6,9 +6,8 @@ use crate::features::print::{PrintJob, PrintTo};
 use crate::files::config::xdg_dir;
 use crate::files::external::Login;
 use crate::files::file_io::{FileFingerprint, PickedFiles, Transfer, fingerprint, save_failed};
-use crate::files::file_ops::{
-    FilesMoved, NOT_ON_FAT, Names, OperationReport, Removal, fat_file_system_type,
-};
+use crate::files::file_ops::{FilesMoved, Names, OperationReport, Removal};
+use crate::files::new_names::{NOT_ON_FAT, fat_file_system_type};
 use crate::files::rename_plan;
 use crate::model::list::FileId;
 use crate::model::listing::pattern_name;
@@ -2173,7 +2172,7 @@ mod tests {
     /// dialog opens.
     #[test]
     fn rename_many_warns_of_what_fat_refuses() {
-        use crate::files::file_ops::test_mount;
+        use crate::files::new_names::test_mount;
         use std::ffi::OsStr;
         let d = crate::support::test_support::temp_dir();
         image::RgbImage::new(2, 2).save(d.join("a.png")).unwrap();

@@ -254,7 +254,7 @@ pub(crate) fn restore(
         });
         if is_out {
             came_out.insert(path.clone());
-        } else if let Some(at) = crate::files::file_ops::name_in_the_way(path, &left, &mut names) {
+        } else if let Some(at) = crate::files::new_names::name_in_the_way(path, &left, &mut names) {
             error.get_or_insert(tf!("{name} exists already", name = shown_path(&at)));
             continue;
         }
@@ -1569,7 +1569,7 @@ mod tests {
         }
         // On a disk of its own, as the home folder in a container may be on overlayfs, where
         // each .trashinfo is synced on its own.
-        crate::files::file_ops::test_mount(&home.join("info"), Some("ext4"));
+        crate::files::new_names::test_mount(&home.join("info"), Some("ext4"));
         crate::files::file_io::FOLDERS_SYNCED.take();
         crate::files::file_io::FILES_SYNCED.take();
         let trashed = super::trash(
@@ -1578,7 +1578,7 @@ mod tests {
                 .map(|f| crate::files::file_io::Checked::in_a_test(f))
                 .collect::<Vec<_>>(),
         );
-        crate::files::file_ops::test_mount(&home.join("info"), None);
+        crate::files::new_names::test_mount(&home.join("info"), None);
         assert!(trashed.is_empty(), "{trashed:?}");
         let synced = crate::files::file_io::FOLDERS_SYNCED.take();
         assert_eq!(synced, [home.join("info")]);
@@ -1607,11 +1607,11 @@ mod tests {
         let with_uris: Vec<_> = (files.iter())
             .map(|f| (f.as_path(), crate::images::thumbs::uri_path(f)))
             .collect();
-        crate::files::file_ops::test_mount(&dir, Some("fuse.gocryptfs"));
+        crate::files::new_names::test_mount(&dir, Some("fuse.gocryptfs"));
         crate::files::file_io::FOLDERS_SYNCED.take();
         crate::files::file_io::FILES_SYNCED.take();
         let failed = super::trash_by_hand(&trash, &with_uris);
-        crate::files::file_ops::test_mount(&dir, None);
+        crate::files::new_names::test_mount(&dir, None);
         assert!(failed.is_empty(), "{failed:?}");
         assert_eq!(crate::files::file_io::FILES_SYNCED.take(), 3);
         assert_eq!(

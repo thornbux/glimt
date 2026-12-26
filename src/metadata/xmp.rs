@@ -2316,9 +2316,9 @@ mod tests {
         // A file system whose type could not be read is in `DiskFacts`' own test, as no test
         // can make the mount table unreadable for one folder.
         let folder_id_on = |kind: &str| {
-            crate::files::file_ops::test_mount(&card, Some(kind));
+            crate::files::new_names::test_mount(&card, Some(kind));
             let id = super::folder_id(&super::sidecar(&card.join("a.jpg")));
-            crate::files::file_ops::test_mount(&card, None);
+            crate::files::new_names::test_mount(&card, None);
             id
         };
         for kind in ["vfat", "exfat", "fuse.sshfs", "cifs", "fuseblk"] {
@@ -2327,13 +2327,13 @@ mod tests {
         for kind in ["ext4", "btrfs", "xfs", "tmpfs", "overlay", "nfs4"] {
             assert!(matches!(folder_id_on(kind), Some(Ok(_))), "{kind}");
         }
-        crate::files::file_ops::test_mount(&card, Some("vfat"));
+        crate::files::new_names::test_mount(&card, Some("vfat"));
         let real = super::sidecar(&card.join("a.jpg"));
         let by_path = super::sidecar_hash(&real, None);
         let through_link = super::sidecar(&link.join("a.jpg"));
         let hashes = [&real, &through_link]
             .map(|side| super::sidecar_hash(side, super::folder_id(side).as_ref()));
-        crate::files::file_ops::test_mount(&card, None);
+        crate::files::new_names::test_mount(&card, None);
         assert_eq!(hashes, [by_path, by_path]);
     }
 
@@ -2402,10 +2402,10 @@ mod tests {
         std::fs::rename(&photos, dir.join("old")).unwrap();
         std::fs::create_dir_all(&photos).unwrap();
         let real = crate::model::listing::real_dir(&photos);
-        crate::files::file_ops::test_mount(&real, Some("vfat"));
+        crate::files::new_names::test_mount(&real, Some("vfat"));
         let side = super::sidecar(&photos.join("0.jpg"));
         let (known, fresh) = (super::known_folder_id(&side), super::folder_id(&side));
-        crate::files::file_ops::test_mount(&real, None);
+        crate::files::new_names::test_mount(&real, None);
         assert_eq!(known, fresh);
         assert_eq!(known, Some(Err(real)));
     }
@@ -2445,17 +2445,17 @@ mod tests {
         let fresh = || super::sidecar_hash(&side, super::folder_id(&side).as_ref());
         let wait = std::time::Duration::from_secs(5);
         let done = |app: &crate::App| !app.file_operations.is_writing_sidecars();
-        crate::files::file_ops::test_mount(&dir, Some("ext4"));
+        crate::files::new_names::test_mount(&dir, Some("ext4"));
         lock_in_a_job(&mut app);
         let first = hashes.recv_timeout(wait);
         assert!(run_background_until(&mut app, &ctx, done));
         // The folder is now a FAT card at the same device and inode, whose sidecars are locked
         // by their real paths.
-        crate::files::file_ops::test_mount(&dir, Some("vfat"));
+        crate::files::new_names::test_mount(&dir, Some("vfat"));
         lock_in_a_job(&mut app);
         let second = hashes.recv_timeout(wait);
         let fresh_on_fat = fresh();
-        crate::files::file_ops::test_mount(&dir, None);
+        crate::files::new_names::test_mount(&dir, None);
         assert_ne!(first.unwrap(), fresh_on_fat);
         assert_eq!(
             second.unwrap(),

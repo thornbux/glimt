@@ -2201,7 +2201,7 @@ fn look(path: &Path, follow: bool) -> std::io::Result<std::fs::Metadata> {
 /// after looking first (`Way::PlainRename`). On a file system that ignores case, a new name that
 /// is the old one spelt another way is taken, as the entry answers to it: such a rename goes
 /// through a hidden name, in two renames (`rename_steps::is_a_swap`,
-/// `file_ops::rename_folder_logged`). Where the probe could not be made, the ways are tried in
+/// `folder_ops::rename_folder_logged`). Where the probe could not be made, the ways are tried in
 /// turn, and the rename after looking is not one of them. The one way Glimt renames: a file
 /// moved, a copy or a new file given its name, a folder, a collection, a file back from the
 /// trash. A rename that failed but was done all the same counts as done (`done_after_all`), when
@@ -2907,11 +2907,11 @@ pub(crate) fn sync_file_system_of(folder: &Path) -> std::io::Result<()> {
 
 /// Returns whether one sync of the whole file system that holds `folder` puts every file written
 /// to it on disk as surely as a sync of each file, as `sync_file_system_of` counts on. It reads
-/// the type the mount itself has here (`file_ops::mounted_type_or_test`), so that no caller can
+/// the type the mount itself has here (`new_names::mounted_type_or_test`), so that no caller can
 /// hand it the type udev found on the disk (`file_system_type`), which an obvious saving would
 /// pass on (#165). Returns false when the type cannot be read.
 pub(crate) fn is_put_on_disk_by_one_sync(folder: &Path) -> bool {
-    crate::files::file_ops::mounted_type_or_test(folder)
+    crate::files::new_names::mounted_type_or_test(folder)
         .is_some_and(|kind| sync_of_the_whole_commits(&kind))
 }
 
@@ -4792,11 +4792,11 @@ fn has_lasting_inodes(kind: &str) -> bool {
 
 /// Returns what is known about the disk that `path` is on (`DiskFacts`), from the type of its
 /// file system as `file_system_type` gives it, with the type udev found on a disk through FUSE.
-/// A test gives its folder a type with `file_ops::test_mount` instead. It reads the mount table
+/// A test gives its folder a type with `new_names::test_mount` instead. It reads the mount table
 /// each time, and no answer is kept for later by the folder's device, as a folder can be
 /// mounted anew with another file system at the same device number.
 pub(crate) fn disk_facts(path: &Path) -> DiskFacts {
-    let kind = crate::files::file_ops::file_system_type_or_test(path);
+    let kind = crate::files::new_names::file_system_type_or_test(path);
     DiskFacts::of_type(kind.as_deref())
 }
 
@@ -5868,7 +5868,7 @@ mod tests {
     /// Risk: one sync is trusted on a FUSE mount, and a kill loses a file written there.
     #[test]
     fn the_one_sync_is_asked_of_a_folder_by_its_mounts_type() {
-        use crate::files::file_ops::test_mount;
+        use crate::files::new_names::test_mount;
         let folder = crate::support::test_support::temp_dir();
         test_mount(&folder, Some("fuseblk"));
         assert!(!super::is_put_on_disk_by_one_sync(&folder.join("info")));
@@ -6061,7 +6061,7 @@ mod tests {
     #[test]
     fn a_rename_whose_answer_was_lost_is_done_only_with_its_file_at_the_new_name() {
         use super::{BeforeRename, done_after_all};
-        use crate::files::file_ops::test_mount;
+        use crate::files::new_names::test_mount;
         let dir = crate::support::test_support::temp_dir();
         let (a, b) = (dir.join("a.jpg"), dir.join("b.jpg"));
         let lost = || Err(std::io::Error::from_raw_os_error(libc::EIO));
@@ -6142,7 +6142,7 @@ mod tests {
     #[test]
     fn a_rename_that_gave_its_file_a_new_time_counts_as_done() {
         use super::{BeforeRename, done_after_all};
-        use crate::files::file_ops::test_mount;
+        use crate::files::new_names::test_mount;
         let dir = crate::support::test_support::temp_dir();
         let (a, b) = (dir.join("a.jpg"), dir.join("b.jpg"));
         let lost = || Err(std::io::Error::from_raw_os_error(libc::EIO));

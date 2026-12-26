@@ -38,7 +38,7 @@ pub(crate) enum Stayed {
     /// Another file has taken the place of the one that a Move put there, which its Undo was to
     /// take back.
     Replaced,
-    /// A file is in the way at this name (`file_ops::name_in_the_way`).
+    /// A file is in the way at this name (`new_names::name_in_the_way`).
     NameInTheWay(PathBuf),
     /// The photo's step failed with this error.
     StepFailed(std::io::Error),

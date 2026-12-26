@@ -76,6 +76,8 @@ holds only its `mod` lines, and a new module goes into the folder of what it doe
 | `src/files/backup.rs` | File → Back Up and `--back-up` |
 | `src/files/file_ops.rs` | File operations as jobs of the background, and Undo |
 | `src/files/jobs.rs` | A job in the background (`Job`): its progress, its Stop and the files it holds back |
+| `src/files/folder_ops.rs` | Rename Folder and Move Folder to Trash |
+| `src/files/new_names.rs` | What a new name meets where it goes: the characters FAT refuses, the names in the way, and the looks at mounts that tests answer |
 | `src/files/transfer_plan.rs` | What a Move, a Copy and the Undo of a Move decide for each photo and its sidecars, as pure functions without I/O: how each sidecar follows (`sidecar_step`), what is done after a sidecar could not follow (`after_failure`), which RAW files of a name stem leave (`Leaving`), and how a job counts and tells what became of a photo (`PhotoOutcome`) |
 | `src/files/transfer_steps.rs` | The carrying-out of a Move, a Copy and the Undo of a Move: `put_files` and `move_back`, the one loop over their photos (`put_photos`), and a photo's sidecars following it or its way back (`follow_or_go_back`), each step through file_io as transfer_plan.rs decides |
 | `src/files/file_io.rs` | The one way each change on disk is made (also `sync_folder_of`), the writer threads (`write_later` for Glimt's own files, `write_later_in_user_folders` for collections), `save_failed` |

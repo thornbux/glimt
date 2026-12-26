@@ -4848,7 +4848,7 @@ mod tests {
     #[test]
     fn a_killed_delete_leaves_another_card_at_its_path_alone() {
         let dir = crate::support::test_support::contract_folder();
-        crate::files::file_ops::test_mount(&dir, Some("ext4"));
+        crate::files::new_names::test_mount(&dir, Some("ext4"));
         let logs = dir.join("logs");
         let (card, card_a) = (dir.join("card"), dir.join("card-a"));
         std::fs::create_dir(&card).unwrap();
@@ -4869,7 +4869,7 @@ mod tests {
         assert_eq!(start_counting(&logs), 1);
         assert!(!hidden[0].exists(), "the hidden sidecar of a.png stayed");
         assert_eq!(logs_in(&logs), 0);
-        crate::files::file_ops::test_mount(&dir, None);
+        crate::files::new_names::test_mount(&dir, None);
     }
 
     /// A start after a killed Delete for good, whose photo stayed but was changed before it, as
@@ -5097,7 +5097,7 @@ mod tests {
         let dir = crate::support::test_support::temp_dir();
         let (card, logs) = (dir.join("card"), dir.join("logs"));
         std::fs::create_dir_all(&card).unwrap();
-        crate::files::file_ops::test_mount(&card, Some("vfat"));
+        crate::files::new_names::test_mount(&card, Some("vfat"));
         (dir, card, logs)
     }
 
@@ -5141,7 +5141,7 @@ mod tests {
     fn remove_fat_card(dir: &std::path::Path, card: &std::path::Path) {
         card_volume(card, None);
         card_medium(card, None);
-        crate::files::file_ops::test_mount(card, None);
+        crate::files::new_names::test_mount(card, None);
         std::fs::remove_dir_all(dir).unwrap();
     }
 
@@ -5270,7 +5270,7 @@ mod tests {
     fn a_disk_back_under_another_device_number_finishes_its_log() {
         for file_system in ["vfat", "ext4"] {
             let (dir, card, logs) = fat_card();
-            crate::files::file_ops::test_mount(&card, Some(file_system));
+            crate::files::new_names::test_mount(&card, Some(file_system));
             let (a, b) = (card.join("a.png"), card.join("b.png"));
             std::fs::write(&b, "b").unwrap();
             card_volume(&card, Some("1111-AAAA"));
@@ -5624,7 +5624,7 @@ mod tests {
         std::fs::write(&b, "b").unwrap();
         super::ON_A_BLOCK_DEVICE.with_borrow_mut(|on| on.push(card.clone()));
         for (kind, volume) in [("vfat", Some("1111-AAAA")), ("ext4", None)] {
-            crate::files::file_ops::test_mount(&card, Some(kind));
+            crate::files::new_names::test_mount(&card, Some(kind));
             super::VOLUMES_UNREADABLE.set(volume.is_none());
             card_volume(&card, volume);
             card_medium(&card, Some("b007:1"));

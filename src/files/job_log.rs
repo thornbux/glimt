@@ -118,7 +118,7 @@ pub(crate) enum Record {
     Tree { from: PathBuf, to: Option<PathBuf> },
     /// The hidden name that the folder of the `Tree` record goes through on its way to its new
     /// name, which differs from the old one only in case, in two renames
-    /// (`file_ops::rename_folder_logged`). A start finds it there after a kill between them.
+    /// (`folder_ops::rename_folder_logged`). A start finds it there after a kill between them.
     /// Glimt 0.118 and older pass over it and leave the folder at that name.
     Via { hidden: PathBuf },
     /// The marks and stars of the step's file, written before the marks file forgets them.

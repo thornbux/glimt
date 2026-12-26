@@ -1822,12 +1822,12 @@ fn wait_for_reads_that_go_first(
 // shortcut: a share mounted in a hidden folder, which the walk leaves out, counts too; look at
 // the folders the walk reads if that leaves a tree's sizes uncounted for nothing.
 pub(crate) fn is_on_a_share(dir: &Path, with_subfolders: bool) -> bool {
-    use crate::files::{file_io::is_network, file_ops};
+    use crate::files::{file_io::is_network, new_names};
     // The mount table's own type is enough. Only a disk through FUSE has its file system read
     // from udev as well, and no disk is a share, so that read would only come before the gate.
-    file_ops::mounted_type_or_test(dir).is_some_and(|kind| is_network(&kind))
+    new_names::mounted_type_or_test(dir).is_some_and(|kind| is_network(&kind))
         || (with_subfolders
-            && (file_ops::mounted_types_below_or_test(dir).iter()).any(|kind| is_network(kind)))
+            && (new_names::mounted_types_below_or_test(dir).iter()).any(|kind| is_network(kind)))
 }
 
 /// Returns the place of the mount, or of the share on gvfs, that holds `path`
@@ -1836,7 +1836,7 @@ pub(crate) fn is_on_a_share(dir: &Path, with_subfolders: bool) -> bool {
 /// all such work shares one turn, as before there was a turn for each share.
 pub(crate) fn mount_point(path: &Path) -> PathBuf {
     asked_in_this_thread(&MOUNTS_ASKED, path, || {
-        crate::files::file_ops::mount_point_of_or_test(path).unwrap_or_default()
+        crate::files::new_names::mount_point_of_or_test(path).unwrap_or_default()
     })
 }
 
@@ -2476,19 +2476,19 @@ mod tests {
         let started = Instant::now().checked_sub(PROGRAM_STARTS_FOR - Duration::from_millis(400));
         *crate::support::threads::lock_even_if_poisoned(&super::PROGRAM_STARTED_AT) = started;
         assert!(list() < Duration::from_millis(300), "a disk of its own");
-        crate::files::file_ops::test_mount(&dir, Some("fuse.gvfsd-fuse"));
+        crate::files::new_names::test_mount(&dir, Some("fuse.gvfsd-fuse"));
         assert!(list() >= Duration::from_millis(200), "a share");
-        crate::files::file_ops::test_mount(&dir, None);
+        crate::files::new_names::test_mount(&dir, None);
         // A share mounted in a folder of a tree on a disk of its own, such as ~/Pictures/nas.
         // Before, only the tree's top folder was looked at.
         let started = Instant::now().checked_sub(PROGRAM_STARTS_FOR - Duration::from_millis(400));
         *crate::support::threads::lock_even_if_poisoned(&super::PROGRAM_STARTED_AT) = started;
-        crate::files::file_ops::test_mount(&dir.join("b"), Some("cifs"));
+        crate::files::new_names::test_mount(&dir.join("b"), Some("cifs"));
         assert!(
             list() >= Duration::from_millis(200),
             "a share inside the tree"
         );
-        crate::files::file_ops::test_mount(&dir.join("b"), None);
+        crate::files::new_names::test_mount(&dir.join("b"), None);
     }
 
     /// A tree on a share is read on only once the image that the window waits for is decoded,
@@ -2533,7 +2533,7 @@ mod tests {
             list(&awaited) < Duration::from_millis(300),
             "a disk of its own"
         );
-        crate::files::file_ops::test_mount(&dir, Some("cifs"));
+        crate::files::new_names::test_mount(&dir, Some("cifs"));
         let decoded = awaited.clone();
         let decoded = crate::support::threads::spawn_in_a_test(move || {
             std::thread::sleep(Duration::from_millis(400));
@@ -2541,7 +2541,7 @@ mod tests {
         });
         let took = list(&awaited);
         decoded.join().unwrap();
-        crate::files::file_ops::test_mount(&dir, None);
+        crate::files::new_names::test_mount(&dir, None);
         assert!(took >= Duration::from_millis(300), "a share: {took:?}");
         assert!(
             took < Duration::from_secs(3),
@@ -2563,7 +2563,7 @@ mod tests {
         std::fs::create_dir_all(dir.join("sub")).unwrap();
         std::fs::write(dir.join("1.jpg"), "x").unwrap();
         std::fs::write(dir.join("sub").join("2.jpg"), "x").unwrap();
-        crate::files::file_ops::test_mount(&dir, Some("cifs"));
+        crate::files::new_names::test_mount(&dir, Some("cifs"));
         let (awaited, walked) = (
             ImagesAwaited::default(),
             std::sync::Arc::new(AtomicBool::new(false)),
@@ -2602,7 +2602,7 @@ mod tests {
         let took = began.elapsed();
         walked.store(true, Relaxed);
         decodes.join().unwrap();
-        crate::files::file_ops::test_mount(&dir, None);
+        crate::files::new_names::test_mount(&dir, None);
         std::fs::remove_dir_all(&dir).unwrap();
         assert_eq!(files.len(), 2);
         assert!(took >= Duration::from_millis(1500), "it waited: {took:?}");
@@ -2614,7 +2614,7 @@ mod tests {
     /// was one, and the status bar called such a folder a network folder.
     #[test]
     fn a_local_fuse_folder_is_not_a_share() {
-        use crate::files::file_ops::test_mount;
+        use crate::files::new_names::test_mount;
         let dir = crate::support::test_support::temp_dir();
         for (kind, is_share) in [
             ("fuse.gocryptfs", false),
@@ -3856,7 +3856,7 @@ mod tests {
     #[test]
     fn each_share_has_a_turn_of_its_own() {
         use super::{ReadsFirst, TurnHolder};
-        use crate::files::file_ops::test_mount;
+        use crate::files::new_names::test_mount;
         use std::sync::mpsc;
         use std::time::{Duration, Instant};
         static TURN: TurnHolder = TurnHolder::new();
