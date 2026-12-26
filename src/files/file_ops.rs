@@ -1124,10 +1124,25 @@ impl crate::App {
     /// Returns whether a job or other work that runs takes files out of the folders shown, gives
     /// them other names or puts them there: a delete, a move, a rename or their Undo. The new
     /// files of a copy or of Export Frames are none of these, and show as they come. Every frame
-    /// asks it while a change waits for such work and while the folder's size is summed or a sum
-    /// is owed, so it goes by the folders of the files (`FilesHeld`) and not by the files.
+    /// asks it while a change waits for such work, so it goes by the folders of the files
+    /// (`FilesHeld`) and not by the files.
     pub(crate) fn a_job_works_in_the_places_shown(&self) -> bool {
-        let is_shown = |held: &FilesHeld| self.folder.takes_files_put_in_any(&held.folders);
+        self.a_job_works_where(|held| self.folder.takes_files_put_in_any(&held.folders))
+    }
+
+    /// Returns whether a job or other work that runs may change the size of the files shown, as
+    /// `a_job_works_in_the_places_shown` does. The files of a collection lie anywhere, so any
+    /// such work may. Every frame asks it while the size is summed or a sum is owed.
+    pub(crate) fn a_job_may_change_the_size(&self) -> bool {
+        match self.folder.collection() {
+            Some(_) => self.a_job_works_where(|_| true),
+            None => self.a_job_works_in_the_places_shown(),
+        }
+    }
+
+    /// Returns whether work that runs takes away, renames or puts back files that `is_shown`
+    /// answers for.
+    fn a_job_works_where(&self, is_shown: impl Fn(&FilesHeld) -> bool) -> bool {
         let operations = &self.file_operations;
         (operations.jobs.iter())
             .filter(|j| j.writes == JobWrites::TheFiles && Arc::strong_count(j) > 1)
@@ -1825,14 +1840,19 @@ impl crate::App {
         }
         let freed_tx = self.status_bar.freed_sender();
         let report_tx = self.file_operations.report_tx.clone();
-        let same_dir = paths.first().and_then(|p| p.parent()) == Some(self.folder.dir());
+        // A file that leaves the places shown takes its bytes off the folder's size. The size
+        // of a collection keeps them, as its entries follow the files.
+        let leaves_the_folder = self.folder.collection().is_none()
+            && !self.folder.takes_files_put_in(&dest)
+            && (paths.first().and_then(|p| p.parent()))
+                .is_some_and(|from| self.folder.takes_files_put_in(from));
         let read_again = ListingReads::Folders([dest.clone()].into());
         let undo_on_the_way =
             (transfer == Transfer::Move).then(|| self.file_operations.undo_on_the_way());
         let stop = job.offer_stop();
         self.run_in_background(ctx, Vec::new(), Names::Kept, move || {
             let (paths, picked) = picked.wait_for_fingerprints();
-            if (transfer == Transfer::Move) && same_dir {
+            if (transfer == Transfer::Move) && leaves_the_folder {
                 let _ = freed_tx.send(total_size(&paths));
             }
             let (errors, put) = put_files(&paths, (&picked, &dest), transfer, (&job, stop));

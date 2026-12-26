@@ -1351,7 +1351,7 @@ impl crate::App {
             false => self.status_bar.sum_folder(size_rx),
         }
         // The work may end before a frame sees it beside this sum, so the debt is noted here.
-        if self.a_job_works_in_the_places_shown() {
+        if self.a_job_may_change_the_size() {
             self.status_bar.folder_size().owe_a_sum();
         }
         let known = self.folder.known_for(&reads, &self.tree_listed_as());
@@ -2513,23 +2513,25 @@ impl crate::App {
     }
 
     /// Sums the folder's size once more in the background when that is owed and due
-    /// (`FolderSize::is_sum_due`). The size of several folders or a collection is summed by
-    /// their listings alone. The sum waits for a listing that runs, whose end draws a frame: a
+    /// (`FolderSize::is_sum_due`). Of several folders or a collection, the files of the list are
+    /// summed. The sum waits for a listing that runs, whose end draws a frame: a
     /// file written after the sum passed its folder and before the listing read it is in the list
     /// and is told by no watcher, so a sum beside the listing could miss it for good. Listings for
     /// changes rest after each other, which leaves the sum room to start. It waits too while a
     /// delete, a move or a rename takes files out of the folder, whose end also draws a frame.
     pub(crate) fn sum_folder_when_owed(&mut self, ctx: &egui::Context) {
-        let is_one_place = self.folder.collection.is_none() && self.folder.folders.is_empty();
-        if !is_one_place
-            || !self.status_bar.folder_size().is_sum_due(ctx)
+        if !self.status_bar.folder_size().is_sum_due(ctx)
             || self.folder.listing_rx.is_some()
-            || self.a_job_works_in_the_places_shown()
+            || self.a_job_may_change_the_size()
         {
             return;
         }
+        if self.folder.collection.is_some() || !self.folder.folders.is_empty() {
+            let sums = self.sum_in_background(ctx, self.list.files().to_vec());
+            return self.status_bar.folder_size().sum_again(sums);
+        }
         let (tx, rx) = mpsc::channel();
-        self.status_bar.folder_size().sum_again(rx);
+        self.status_bar.folder_size().sum_again(Receiving::of(rx));
         let (dir, recursive) = (self.folder.dir.clone(), self.folder.recursive);
         let (types, ctx) = (self.shown_types(), ctx.clone());
         let mut gate = listing::ReadsFirst::for_files_anywhere(self.decoding.images_awaited());
@@ -2543,7 +2545,7 @@ impl crate::App {
         // Asked before the sums are taken, as a sum of a small folder may begin and end between two
         // frames. The bytes of a delete are subtracted at its start, so a sum that ran beside it
         // is not right.
-        if self.status_bar.folder_size().is_summed() && self.a_job_works_in_the_places_shown() {
+        if self.status_bar.folder_size().is_summed() && self.a_job_may_change_the_size() {
             self.status_bar.folder_size().owe_a_sum();
         }
         self.status_bar.receive_sizes();
@@ -4049,7 +4051,9 @@ mod tests {
         let mut want = app.status_bar.folder_total().unwrap();
         // The sum under way is the test's, and takes ten changes.
         let (sums, rx) = std::sync::mpsc::channel();
-        app.status_bar.folder_size().sum_again(rx);
+        app.status_bar
+            .folder_size()
+            .sum_again(super::Receiving::of(rx));
         let mut change = |app: &mut crate::App, n: usize| {
             let new = dir.join(format!("s1/n{n}.png"));
             want += std::fs::copy(dir.join("s1/a.png"), new).unwrap();
@@ -4097,7 +4101,9 @@ mod tests {
             want += std::fs::copy(dir.join("s1/a.png"), new).unwrap();
             let (sums, rx) = std::sync::mpsc::channel();
             if is_summing_already {
-                app.status_bar.folder_size().sum_again(rx);
+                app.status_bar
+                    .folder_size()
+                    .sum_again(super::Receiving::of(rx));
             }
             let asked = super::ListingReads::Folders([dir.join("s1")].into());
             assert!(app.folder.read_again(asked).is_some());
@@ -4146,7 +4152,9 @@ mod tests {
             // The delete starts, and tells what it frees, beside a sum of the test's. A short one
             // is over before a frame sees its job.
             let (sums, rx) = std::sync::mpsc::channel();
-            app.status_bar.folder_size().sum_again(rx);
+            app.status_bar
+                .folder_size()
+                .sum_again(super::Receiving::of(rx));
             let job = is_job_seen
                 .then(|| app.start_job_of("Deleting", 1, JobWrites::TheFiles, vec![a.clone()]));
             app.status_bar.freed_sender().send(one).unwrap();
@@ -4168,7 +4176,9 @@ mod tests {
             ends(&mut app, one);
             // The Undo puts the file back beside a sum that has not counted it.
             let (sums, rx) = std::sync::mpsc::channel();
-            app.status_bar.folder_size().sum_again(rx);
+            app.status_bar
+                .folder_size()
+                .sum_again(super::Receiving::of(rx));
             std::fs::rename(&away, &a).unwrap();
             let undone = super::ListingReads::folders_of([&a]);
             assert!(app.folder.read_again(undone).is_some());
@@ -4194,6 +4204,65 @@ mod tests {
         std::fs::remove_file(&a).unwrap();
         drop(job);
         ends(&mut app, one);
+    }
+
+    /// The folder's size is right after a move of a subfolder's file out of the tree, and in
+    /// several folders and a collection after a delete that a whole read (F5) ran beside, with
+    /// Auto refresh off. Before, all three kept the bytes of the files gone.
+    #[test]
+    fn files_gone_leave_the_size_of_every_kind_of_list() {
+        use crate::files::jobs::JobWrites;
+        let ends = |app: &mut crate::App, ctx: &eframe::egui::Context, want: u64| {
+            assert!(
+                run_background_until(app, ctx, |a| {
+                    !a.status_bar.is_summing_the_folder()
+                        && a.status_bar.folder_total() == Some(want)
+                }),
+                "{:?} files, {:?}, not {want}",
+                app.list.files(),
+                app.status_bar.folder_total()
+            );
+        };
+        let (dir, mut app, ctx) = tree_shown(&["s1/a.png", "s2/b.png", "s2/c.png"], &[]);
+        let one = std::fs::metadata(dir.join("s1/a.png")).unwrap().len();
+        ends(&mut app, &ctx, 3 * one);
+        let away = crate::support::test_support::temp_dir();
+        app.transfer(
+            crate::files::file_io::PickedFiles::new(vec![dir.join("s1/a.png")]),
+            away.to_path_buf(),
+            crate::files::file_io::Transfer::Move,
+        );
+        ends(&mut app, &ctx, 2 * one);
+        std::fs::copy(away.join("a.png"), dir.join("s1/a.png")).unwrap();
+        let list = dir.join("list.gqv");
+        let (a, b) = (dir.join("s1/a.png"), dir.join("s2/b.png"));
+        let text = format!(
+            "#Geeqie collection\n\"{}\"\n\"{}\"\n",
+            a.display(),
+            b.display()
+        );
+        std::fs::write(&list, text).unwrap();
+        for (places, all) in [(vec![dir.join("s1"), dir.join("s2")], 3), (vec![list], 2)] {
+            app.open_folders(&ctx, places);
+            app.receive_looked_up(&ctx, std::time::Duration::from_secs(5));
+            ends(&mut app, &ctx, all * one);
+            let job = app.start_job_of("Deleting", 1, JobWrites::TheFiles, vec![a.clone()]);
+            app.start_listing(&ctx);
+            assert!(run_background_until(&mut app, &ctx, |a| {
+                !a.folder.is_listing() && !a.status_bar.is_summing_the_folder()
+            }));
+            // The file goes, and leaves the list, after the read's sum counted it.
+            std::fs::rename(&a, away.join("a.png")).unwrap();
+            let at = app
+                .list
+                .files()
+                .iter()
+                .position(|f| f.as_encoded_bytes().ends_with(b"a.png"));
+            app.remove_indices(&ctx, &[at.unwrap()]);
+            drop(job);
+            ends(&mut app, &ctx, (all - 1) * one);
+            std::fs::rename(away.join("a.png"), &a).unwrap();
+        }
     }
 
     /// The list saved for the next time the tree opens follows when some of its folders are read

@@ -538,10 +538,10 @@ impl FolderSize {
     }
 
     /// Takes the sum owed from `sums`, which starts now. The size known stays until it is done.
-    pub(crate) fn sum_again(&mut self, sums: mpsc::Receiver<u64>) {
+    pub(crate) fn sum_again(&mut self, sums: Receiving<u64>) {
         *self = FolderSize {
             total: self.total,
-            sums: Receiving::of(sums),
+            sums,
             began: Some(threads::now()),
             ..FolderSize::default()
         };

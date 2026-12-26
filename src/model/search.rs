@@ -411,6 +411,16 @@ impl crate::App {
             return;
         };
         let names: Vec<OsString> = m.iter().map(|&i| self.list.files()[i].clone()).collect();
+        self.search.match_size_rx = self.sum_in_background(ctx, names);
+    }
+
+    /// Sums the sizes of the files `names` of the list in the background. The sum stops when
+    /// what is returned is dropped.
+    pub(crate) fn sum_in_background(
+        &self,
+        ctx: &egui::Context,
+        names: Vec<OsString>,
+    ) -> Receiving<u64> {
         let (tx, rx) = mpsc::channel();
         let with_subfolders = self.folder.walks_subfolders();
         let (dir, places, ctx) = (
@@ -419,7 +429,6 @@ impl crate::App {
             ctx.clone(),
         );
         let mut gate = gate_for_sizes(&places, self.decoding.images_awaited());
-        // A new search drops the receiver, which stops the looks of this sum.
         let sum = Receiving::of(rx);
         let is_wanted = sum.is_waited_for();
         threads::spawn(Busy::NoPointer(Unwaited::LookUp), move || {
@@ -427,7 +436,7 @@ impl crate::App {
             let sizes = names.iter().filter_map(size);
             send_sizes_unless_on_a_share(&places, with_subfolders, sizes, tx, &ctx);
         });
-        self.search.match_size_rx = sum;
+        sum
     }
 
     /// Takes the index of exif: and date: searches once it is read, and runs the search again
