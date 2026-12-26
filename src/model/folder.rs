@@ -2207,6 +2207,11 @@ impl crate::App {
         // each part read them again, and an answer still on its way was dropped and asked
         // again, which on a slow share kept the list busy until the tree was read.
         let after_a_part = std::mem::replace(&mut self.folder.list_is_a_part, !whole);
+        // Another program may have given the files other stars, in sidecars the list does not show.
+        #[cfg(feature = "marks")]
+        if !after_a_part {
+            self.marks.held_by_files().forget_all();
+        }
         // When nothing changed (most refreshes, after Glimt's own writes beside the files), the
         // list, the selection and the search stay as they are, and the list takes the rows'
         // order. A name that another file has taken since is a change, as what was read of the
@@ -2220,8 +2225,6 @@ impl crate::App {
                     // walk read them.
                     if !after_a_part {
                         self.list.forget_sizes_and_dates();
-                        #[cfg(feature = "marks")]
-                        self.marks.held_by_files().forget_all();
                     }
                     // A rename keeps the list as it is but forgot the file's decoded image,
                     // which is asked for again here.

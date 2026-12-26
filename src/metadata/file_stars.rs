@@ -167,6 +167,14 @@ mod tests {
         assert_eq!(app.list.matches().unwrap(), [1], "after Alt+0");
         assert_eq!(shown(&mut app), ["", "★", ""]);
 
+        // Another program gives other stars while a file comes, so the list changes too.
+        crate::metadata::marks::write_xmp(&paths[2], 2).unwrap();
+        std::fs::copy(&paths[2], dir.join("d.png")).unwrap();
+        app.start_listing(&ctx);
+        let is_there = |a: &crate::App| a.list.files().len() == 4 && !a.folder.is_listing();
+        assert!(run_background_until(&mut app, &ctx, is_there));
+        assert_eq!(shown(&mut app), ["", "★", "★★"]);
+
         app.set_read_xmp_stars(&ctx, false);
         assert_eq!(found(&mut app, "stars:1"), [1]);
     }
