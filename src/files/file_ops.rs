@@ -1,7 +1,7 @@
-//! File operations: deleting or moving to the trash, copying and moving, Rename and Rename
-//! Many, and saving the orientation, each in a job of the background (jobs.rs). A copy is
-//! written under a hidden name and gets its own name once it is whole. No file is ever
-//! overwritten.
+//! File operations: deleting or moving to the trash, copying and moving, saving the orientation,
+//! and Undo, each in a job of the background (jobs.rs). Rename and Rename Many are in renames.rs,
+//! and Rename Folder and Move Folder to Trash in folder_ops.rs. A copy is written under a hidden
+//! name and gets its own name once it is whole. No file is ever overwritten.
 
 use crate::files::delete_plan;
 use crate::files::delete_steps::{delete_in_chunks, left_by_trash_as_picked};
