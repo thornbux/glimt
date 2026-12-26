@@ -71,7 +71,7 @@ release that drops its format, so that no user's file or mark is lost in the upg
 - the words of a search (`search_term` lines, from `search::PREFIXES` and `search::OPERATORS`,
   which the parser reads): `exif:`, `re:`, `mark:`, `stars:` and `date:`, and `-`, `|`, `(`
   and `)`. Their meaning is frozen with them: `exif:` searches the keywords and comments too,
-  `stars:N` finds N stars or more, and `mark:N` finds mark N exactly.
+  `stars:N` finds N stars or more (with `read_xmp_stars` also those a file holds itself), and `mark:N` finds mark N exactly.
 
 The tests that hold this:
 
@@ -116,7 +116,8 @@ No test pins the following, so they are kept by hand:
 
 - what the commands print;
 - the formats inside the files Glimt owns: `key=value` read by name, the marks file's
-  `bits\tstars\tpath`, the keyword tree's `A|B|C`, a path to a line, and the update check's
+  `bits\tstars\tpath` (bit 128 since 0.132: the user took the stars off, whatever the file
+  holds), the keyword tree's `A|B|C`, a path to a line, and the update check's
   `last_update_check` (YYYY-MM-DD, UTC) and `dismissed_update_version` (X.Y.Z);
 - the website's `https://glimt.pario.no/release.json`, `{"version": "X.Y.Z"}`, which the
   update check of every released Glimt since 0.118.0 reads, so the website keeps its place and

@@ -1451,6 +1451,7 @@ impl crate::App {
     pub(crate) fn full_screen_info_text(&mut self, ctx: &egui::Context) -> ShownText {
         self.request_and_take_exif(ctx);
         let path = self.path(self.list.shown());
+        let marks = self.mark_text(self.list.shown());
         let meta = self.info_panel.saved_drawn_for(&path);
         // What the file says is shown on the lines of the template, its line breaks as escapes.
         let said = ShownText::from_file_text_on_one_line;
@@ -1466,7 +1467,7 @@ impl crate::App {
                         crate::tf!("{w} × {h}", w, h)
                     })
                     .unwrap_or_default(),
-                "marks" => self.mark_text(self.list.shown()),
+                "marks" => marks.clone(),
                 "keywords" => meta
                     .map(|m| said(&m.keywords.join(", ")))
                     .unwrap_or_default(),

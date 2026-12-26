@@ -28,7 +28,7 @@ impl App {
                 text.push(&crate::tf!(", could not be shown: {e}", e));
             }
             #[cfg(feature = "marks")]
-            if let stars @ 1.. = self.marks.get(&path).1 {
+            if let stars @ 1.. = self.marks_shown(&path).1 {
                 text.push(&comma);
                 text.push(&crate::support::format::count(stars as usize, "star"));
             }

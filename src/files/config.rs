@@ -393,6 +393,9 @@ config! {
     remote_control: bool = true,
     /// Stars are also written as xmp:Rating to `<file>.xmp` sidecars, for darktable and digiKam.
     xmp_stars: bool = false,
+    /// Stars in `<file>.xmp` sidecars and inside the images are shown for the files that have
+    /// none in Glimt.
+    read_xmp_stars: bool = false,
     /// The file list holds the images of all subfolders too, with their folders in the name.
     /// It is kept across starts like the other View toggles, and the top folders show while
     /// the tree is read.

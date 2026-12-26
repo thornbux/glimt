@@ -66,7 +66,7 @@ pub(crate) const MAX_THUMBS: usize = 600;
 /// newest are answered first, as they are the rows on screen. The older ones are about rows
 /// scrolled past, and they are dropped, so that on a slow share the rows on screen do not wait
 /// behind thousands of them. A row dropped and still drawn is asked about again.
-const SIZES_AND_DATES_WAITING: usize = 500;
+const QUESTIONS_WAITING: usize = 500;
 
 /// The time of one pulse of the activity line, in seconds.
 const ACTIVITY_PULSE: f64 = 1.2;
@@ -567,7 +567,7 @@ impl FolderSize {
 }
 
 /// A file's name in the list, its path, and its size and date, or `None` when the question
-/// about it was dropped (`SIZES_AND_DATES_WAITING`) or the look at the file failed.
+/// about it was dropped (`QUESTIONS_WAITING`) or the look at the file failed.
 pub(crate) type SizeAndDate = (OsString, PathBuf, Option<(u64, i64)>);
 
 /// The pane the status bar tells about, the panes as [columns, rows], and each pane's image and
@@ -648,7 +648,7 @@ impl StatusBar {
             let (found, answers) = mpsc::channel();
             let (ctx, gate) = (ctx.clone(), ReadsFirst::for_files_anywhere(awaited));
             threads::spawn(Busy::NoPointer(Unwaited::LookUp), move || {
-                answer_sizes_and_dates(&questions, &found, &ctx, gate)
+                answer_newest_first(&questions, &found, &ctx, gate, size_and_date)
             });
             self.sizes_and_dates_found = Receiving::of(answers);
             asked
@@ -2442,16 +2442,25 @@ pub(crate) fn speak_item(response: &egui::Response, marked: bool, name: &ShownTe
     (response.ctx).accesskit_node_builder(response.id, |node| node.set_selected(marked));
 }
 
-/// Answers the questions about sizes and dates that come in `questions` through `found`, the
-/// newest first. Only the newest `SIZES_AND_DATES_WAITING` wait, and the older ones are answered
-/// as dropped, with no look at the disk. It returns when the window no longer asks or listens.
-fn answer_sizes_and_dates(
-    questions: &mpsc::Receiver<(OsString, PathBuf)>,
-    found: &mpsc::Sender<SizeAndDate>,
+/// Returns the size and modification time of the file at `path`, or `None` when it cannot be
+/// looked at.
+fn size_and_date(path: &Path) -> Option<(u64, i64)> {
+    use std::os::unix::fs::MetadataExt;
+    let looked = crate::files::file_io::look_through(path).metadata();
+    looked.map(|m| (m.len(), m.mtime())).ok()
+}
+
+/// Answers the questions about files on screen that come in `questions`, each a key and a path,
+/// through `found` with what `look` says of the file, the newest first. Only the newest
+/// `QUESTIONS_WAITING` wait, and the older ones are answered as dropped, with no look at the
+/// disk. It returns when the window no longer asks or listens.
+pub(crate) fn answer_newest_first<K, T>(
+    questions: &mpsc::Receiver<(K, PathBuf)>,
+    found: &mpsc::Sender<(K, PathBuf, Option<T>)>,
     ctx: &egui::Context,
     mut gate: ReadsFirst,
+    look: impl Fn(&Path) -> Option<T>,
 ) {
-    use std::os::unix::fs::MetadataExt;
     let mut waiting = Vec::new();
     loop {
         if waiting.is_empty() {
@@ -2461,27 +2470,24 @@ fn answer_sizes_and_dates(
             }
         }
         waiting.extend(questions.try_iter());
-        let stale = waiting.len().saturating_sub(SIZES_AND_DATES_WAITING);
-        for (name, path) in waiting.drain(..stale) {
-            if found.send((name, path, None)).is_err() {
+        let stale = waiting.len().saturating_sub(QUESTIONS_WAITING);
+        for (key, path) in waiting.drain(..stale) {
+            if found.send((key, path, None)).is_err() {
                 return;
             }
         }
-        let Some((name, path)) = waiting.pop() else {
+        let Some((key, path)) = waiting.pop() else {
             continue;
         };
-        // A look that failed (a share that dropped for a moment, a file just deleted) is no size
-        // and no date. It is answered as unknown, so the row stays blank and is asked again
-        // when it is drawn again, never shown as 0 bytes of 1970.
+        // A look that failed (a share that dropped for a moment, a file just deleted) is answered
+        // as unknown, so the row stays blank and is asked again when it is drawn again, never
+        // shown as 0 bytes of 1970.
         // Always wanted: a question that waits is one of the newest, as the older ones were
         // answered as dropped above, and the row drawn waits for it.
         let _turn = gate.before_work_nobody_waits_for(&path, || true);
-        let d = crate::files::file_io::look_through(&path)
-            .metadata()
-            .map(|m| (m.len(), m.mtime()))
-            .ok();
-        let is_known = d.is_some();
-        if found.send((name, path, d)).is_err() {
+        let answer = look(&path);
+        let is_known = answer.is_some();
+        if found.send((key, path, answer)).is_err() {
             return;
         }
         if is_known {
@@ -3489,23 +3495,24 @@ mod tests {
     }
 
     /// The thread that looks at sizes and dates answers the newest question first, and drops
-    /// those older than the newest `SIZES_AND_DATES_WAITING`, which are about rows scrolled
+    /// those older than the newest `QUESTIONS_WAITING`, which are about rows scrolled
     /// past. Before, it answered every question in order, so on a slow share the rows on
     /// screen waited behind every row scrolled past.
     #[test]
     fn sizes_and_dates_answer_the_newest_first() {
-        use super::{SIZES_AND_DATES_WAITING, answer_sizes_and_dates};
+        use super::{QUESTIONS_WAITING, answer_newest_first, size_and_date};
         use std::ffi::OsString;
         let (asked, questions) = std::sync::mpsc::channel();
         let (found, answers) = std::sync::mpsc::channel();
-        let count = SIZES_AND_DATES_WAITING + 100;
+        let count = QUESTIONS_WAITING + 100;
         for k in 0..count {
             let name = OsString::from(k.to_string());
             asked.send((name, std::env::temp_dir())).unwrap();
         }
         drop(asked);
         let gate = crate::model::listing::ReadsFirst::for_files_anywhere(&Default::default());
-        answer_sizes_and_dates(&questions, &found, &eframe::egui::Context::default(), gate);
+        let ctx = eframe::egui::Context::default();
+        answer_newest_first(&questions, &found, &ctx, gate, size_and_date);
         drop(found);
         let answers: Vec<_> = answers.into_iter().collect();
         assert_eq!(answers.len(), count);
@@ -3521,15 +3528,16 @@ mod tests {
     /// until the folder was read again.
     #[test]
     fn a_failed_look_is_no_size_and_no_date() {
-        use super::answer_sizes_and_dates;
+        use super::{answer_newest_first, size_and_date};
         let (asked, questions) = std::sync::mpsc::channel();
         let (found, answers) = std::sync::mpsc::channel();
         let dir = crate::support::test_support::temp_dir();
         let gone = dir.join("gone");
-        asked.send(("gone".into(), gone)).unwrap();
+        asked.send(("gone", gone)).unwrap();
         drop(asked);
         let gate = crate::model::listing::ReadsFirst::for_files_anywhere(&Default::default());
-        answer_sizes_and_dates(&questions, &found, &eframe::egui::Context::default(), gate);
+        let ctx = eframe::egui::Context::default();
+        answer_newest_first(&questions, &found, &ctx, gate, size_and_date);
         drop(found);
         let answers: Vec<_> = answers.into_iter().collect();
         assert_eq!(answers.len(), 1);

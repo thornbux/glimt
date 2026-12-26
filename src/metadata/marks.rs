@@ -14,6 +14,11 @@ use crate::support::threads::lock_even_if_poisoned;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
+/// The mark bit of a file whose stars the user took off (Alt+0) while the stars that files hold
+/// themselves are shown. Without it those would come back. It says nothing beside stars above 0.
+/// A Glimt before 0.132 shows only marks 1 to 6, and keeps the other bits as they are.
+const GIVEN_NO_STARS: u8 = 1 << 7;
+
 /// Each marks file as this window's marks hold it: as read, or as its own write left it when
 /// no other window had written since. A refresh that finds it so reads nothing.
 static KNOWN_STAMPS: std::sync::Mutex<std::collections::BTreeMap<PathBuf, Option<FileStamp>>> =
@@ -67,6 +72,8 @@ pub struct Marks {
     /// change goes through `edit` or `receive`, so a search by marks or stars learns of each
     /// one in one place: a key, an import, a crop, Undo, or another window's marks read again.
     changed: bool,
+    /// The stars that the files on screen hold themselves (`read_xmp_stars`).
+    in_files: crate::metadata::file_stars::FileStars,
 }
 
 impl Marks {
@@ -165,7 +172,18 @@ impl Marks {
         std::mem::take(&mut self.changed)
     }
 
-    /// Every file with a mark or stars, and them.
+    /// The stars that the files on screen hold themselves, to ask for, take or forget.
+    pub(crate) fn held_by_files(&mut self) -> &mut crate::metadata::file_stars::FileStars {
+        &mut self.in_files
+    }
+
+    /// `held_by_files`, for a test to look at.
+    #[cfg(test)]
+    pub(crate) fn seen_in_files(&self) -> &crate::metadata::file_stars::FileStars {
+        &self.in_files
+    }
+
+    /// Every file with a mark or stars, or that was given none (`GIVEN_NO_STARS`), and them.
     pub fn marked(&self) -> impl Iterator<Item = (&Path, (u8, u8))> {
         (self.by_path.iter()).map(|(p, &(bits, stars))| (p.as_path(), (bits, stars.min(5))))
     }
@@ -194,6 +212,13 @@ impl Marks {
     /// file only when the write did not leave it as this window holds it.
     pub fn rate(&mut self, files: &[ListedFile], stars: u8) {
         self.change(files, Change::Stars(stars));
+        self.read_file_again(false);
+    }
+
+    /// Takes the stars off `files`, also those that a file holds itself (`GIVEN_NO_STARS`). The
+    /// file is read back, as for `rate`.
+    pub fn take_stars_off(&mut self, files: &[ListedFile]) {
+        self.change(files, Change::NoStars);
         self.read_file_again(false);
     }
 
@@ -438,6 +463,8 @@ enum Change {
     /// A mark bit set on every path, or cleared when every path has it already.
     Toggle(u8),
     Stars(u8),
+    /// No stars, whatever the file itself holds (`GIVEN_NO_STARS`).
+    NoStars,
     /// These marks and stars, as they were.
     Set(u8, u8),
 }
@@ -786,7 +813,9 @@ fn apply(map: &mut HashMap<PathBuf, (u8, u8)>, paths: &[&Path], change: Change) 
         let new = match change {
             Change::Mark(bit, true) => (bits | bit, stars),
             Change::Mark(bit, false) => (bits & !bit, stars),
-            Change::Stars(stars) => (bits, stars),
+            Change::Stars(0) => (bits, 0),
+            Change::Stars(stars) => (bits & !GIVEN_NO_STARS, stars),
+            Change::NoStars => (bits | GIVEN_NO_STARS, 0),
             Change::Set(bits, stars) => (bits, stars),
             // A toggle was made a set or a clear above.
             Change::Toggle(_) => (bits, stars),
@@ -1226,6 +1255,12 @@ fn set_rating(xmp: &Packet, stars: u8) -> Option<Packet> {
     // packet's xap, so it is the same property as the rating there.
     let uri = "http://ns.adobe.com/xap/1.0/";
     xmp.with_attribute_added("xmp", uri, "Rating", &stars.to_string())
+}
+
+/// Whether the stars of a file with `(bits, stars)` in Glimt are those, and not the ones the file
+/// holds itself: it has stars in Glimt, or the user took them off.
+pub fn decides_the_stars((bits, stars): (u8, u8)) -> bool {
+    stars > 0 || bits & GIVEN_NO_STARS != 0
 }
 
 /// "★★★" for the stars and "1 4" for the marks, for the file list and overlay.
@@ -2227,6 +2262,26 @@ mod tests {
             assert!(!text.contains(line), "{line:?} in {text:?}");
         }
         super::TEST_FILE.with(|f| *f.borrow_mut() = None);
+    }
+
+    /// Stars taken off while the files' own are shown stay taken off through the marks file, in a
+    /// line that a Glimt before 0.132 reads and keeps, also when it gives stars and takes them.
+    /// Risk: the stars of the file come back after Alt+0.
+    #[test]
+    fn stars_taken_off_are_kept_in_a_line_older_versions_read() {
+        let dir = crate::support::test_support::temp_dir();
+        let file = dir.join("marks");
+        let change = |change| {
+            let files = crate::support::test_support::unlisted(["/a.jpg"]);
+            super::write(&file, vec![super::Edit::Change(files, change)]);
+            std::fs::read_to_string(&file).unwrap()
+        };
+        assert_eq!(change(super::Change::NoStars), "128\t0\t/a.jpg\n");
+        assert_eq!(change(super::Change::Stars(0)), "128\t0\t/a.jpg\n");
+        assert!(super::text((128, 0)).is_empty());
+        assert!(super::decides_the_stars((128, 0)) && !super::decides_the_stars((1, 0)));
+        assert_eq!(change(super::Change::Stars(2)), "0\t2\t/a.jpg\n");
+        assert_eq!(change(super::Change::Stars(0)), "");
     }
 
     /// Stars above 5, which a later Glimt may write in the marks file's frozen

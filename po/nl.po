@@ -1776,6 +1776,10 @@ msgstr "{images} op {days}"
 msgid "Also write stars to XMP sidecars (photo.jpg.xmp), for darktable and digiKam"
 msgstr "Sterren ook naar XMP-sidecar-bestanden schrijven (photo.jpg.xmp), voor darktable en digiKam"
 
+#, fuzzy
+msgid "Also read stars from XMP sidecars and image files"
+msgstr "Sterren ook uit XMP-sidecar-bestanden en afbeeldingsbestanden lezen"
+
 #: src/ui/preferences.rs
 #, fuzzy
 msgid "Auto rotate images using EXIF (Alt+X)"

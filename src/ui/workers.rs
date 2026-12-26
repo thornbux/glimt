@@ -101,6 +101,8 @@ impl crate::App {
         self.receive_window_name(ctx);
         #[cfg(feature = "marks")]
         self.receive_marks(ctx);
+        #[cfg(feature = "marks")]
+        self.marks.held_by_files().receive();
         self.folder.receive_sort_folders();
         self.folder.receive_changes();
         self.info_panel.receive_keyword_tree();
@@ -162,7 +164,11 @@ impl crate::App {
     /// or failed are taken. `guard_close` decides a close that waits for the files.
     pub(crate) fn receive_file_work(&mut self, ctx: &egui::Context) {
         // The keywords are written, so a search in the index reads the files it waited for.
-        if self.file_operations.drop_ended_jobs() && self.search.indexed_search_waits_for_writes() {
+        if self.file_operations.drop_ended_jobs()
+            && self
+                .search
+                .indexed_search_waits_for_writes(self.config.read_xmp_stars)
+        {
             self.update_search(ctx);
         }
         if self.take_saves_and_check_writing(ctx) {

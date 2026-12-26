@@ -140,6 +140,13 @@ impl Packet {
         !properties_named(&self.bytes, tag).is_empty()
     }
 
+    /// Returns the value of the top-level property `tag` (`properties_named`), an attribute or an
+    /// element, or `None` when the packet has none or it is not UTF-8.
+    pub(crate) fn property_text(&self, tag: &str) -> Option<&str> {
+        let place = properties_named(&self.bytes, tag).into_iter().next()?;
+        std::str::from_utf8(&self.bytes[place.value]).ok()
+    }
+
     /// Returns the rdf:li items of the top-level property `tag` (`items_with_languages`), each
     /// as its language and its text, or none when the packet is not UTF-8.
     pub(crate) fn items_with_languages(&self, tag: &str) -> Vec<(String, String)> {

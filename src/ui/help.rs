@@ -370,7 +370,11 @@ pub(crate) const MANUAL: &[(&str, &str)] = &[
          a while in large folders.\n\n\
          With the marks feature, `1–6` toggle a mark, `Ctrl+1–6` select the files with it and `Alt+0–5` \
          give stars. mark:2 or stars:3 in the search field shows those files; a setting also \
-         writes the stars to XMP sidecars for darktable and digiKam.\n\n\
+         writes the stars to XMP sidecars for darktable and digiKam. Another setting, off until you \
+         turn it on, shows and finds the stars that other programs have set, for the files without \
+         stars in Glimt: those in the sidecar (photo.jpg.xmp) if it has a rating, or else those \
+         inside the image. `Alt+0` then hides them in Glimt and leaves the file as it is. The first \
+         stars: search in a folder then reads all files once, and F5 reads them again.\n\n\
          These can be combined:\n\n\
          - terms one after the other must all match (sunset exif:canon stars:3)\n\
          - a - before exif:, re:, mark:, stars: or date: means it must not (sunset -exif:iphone)\n\

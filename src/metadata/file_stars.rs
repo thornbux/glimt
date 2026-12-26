@@ -1,0 +1,173 @@
+//! Stars set outside Glimt, in an XMP sidecar or inside the image (the setting `read_xmp_stars`).
+
+use crate::metadata::marks;
+use crate::model::listing::{ImagesAwaited, ReadsFirst};
+use crate::support::threads::{self, Busy, Receiving, Took, Unwaited, catch_panic};
+use crate::ui::file_list::answer_newest_first;
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::mpsc;
+
+/// The most files whose stars are kept, as only the rows on screen are asked about.
+const MOST_KEPT: usize = 20_000;
+
+/// The stars that the files on screen hold themselves, each read once, in the background.
+#[derive(Default)]
+pub(crate) struct FileStars {
+    /// The stars by path, `None` while they are read.
+    known: HashMap<PathBuf, Option<u8>>,
+    asked: Option<mpsc::Sender<((), PathBuf)>>,
+    found: Receiving<((), PathBuf, Option<u8>)>,
+}
+
+impl FileStars {
+    /// Returns the stars that the file at `path` holds, 0 until they are read, which the first
+    /// call asks for. On a share the read waits for the images `awaited`.
+    fn get(&mut self, (ctx, awaited): (&eframe::egui::Context, &ImagesAwaited), path: &Path) -> u8 {
+        if let Some(stars) = self.known.get(path) {
+            return stars.unwrap_or(0);
+        }
+        if self.known.len() >= MOST_KEPT {
+            self.forget_all();
+        }
+        let asked = self.asked.get_or_insert_with(|| {
+            let (asked, questions) = mpsc::channel();
+            let (found, answers) = mpsc::channel();
+            let (ctx, gate) = (ctx.clone(), ReadsFirst::for_files_anywhere(awaited));
+            threads::spawn(Busy::NoPointer(Unwaited::LookUp), move || {
+                answer_newest_first(&questions, &found, &ctx, gate, stars_held)
+            });
+            self.found = Receiving::of(answers);
+            asked
+        });
+        let _ = asked.send(((), path.to_path_buf()));
+        self.known.insert(path.to_path_buf(), None);
+        0
+    }
+
+    /// Takes the stars read in the background. A file whose question was dropped, or that could
+    /// not be read, is asked about again when it is drawn again.
+    pub(crate) fn receive(&mut self) {
+        loop {
+            match self.found.next() {
+                Took::Answer(((), path, Some(stars))) => drop(self.known.insert(path, Some(stars))),
+                Took::Answer(((), path, None)) => drop(self.known.remove(&path)),
+                // The thread broke. What it had not answered is asked again.
+                Took::Gone => return self.forget(&[]),
+                Took::Nothing => return,
+            }
+        }
+    }
+
+    /// Forgets the stars of `paths`, which changed, and what is still being read, as it may have
+    /// been read before the change.
+    pub(crate) fn forget(&mut self, paths: &[PathBuf]) {
+        self.asked = None;
+        self.found = Receiving::none();
+        self.known.retain(|_, stars| stars.is_some());
+        for path in paths {
+            self.known.remove(path);
+        }
+    }
+
+    /// Forgets every file's stars, so that the rows on screen are read again.
+    pub(crate) fn forget_all(&mut self) {
+        *self = FileStars::default();
+    }
+}
+
+impl crate::App {
+    /// Returns the (mark bits, stars) shown for the file at `path`: its marks and stars in Glimt,
+    /// and with `read_xmp_stars` the stars the file holds itself when Glimt has none for it.
+    pub(crate) fn marks_shown(&mut self, path: &Path) -> (u8, u8) {
+        let own = self.marks.get(path);
+        if !self.config.read_xmp_stars || marks::decides_the_stars(own) {
+            return own;
+        }
+        let awaited = self.decoding.images_awaited().clone();
+        (
+            own.0,
+            self.marks.held_by_files().get((&self.ctx, &awaited), path),
+        )
+    }
+
+    /// Turns `read_xmp_stars` on or off. What was read of the files without it goes, as the
+    /// index then holds no stars.
+    pub(crate) fn set_read_xmp_stars(&mut self, ctx: &eframe::egui::Context, on: bool) {
+        self.config.read_xmp_stars = on;
+        self.config.save();
+        self.marks.held_by_files().forget_all();
+        self.search.forget_exif_index();
+        self.update_search(ctx);
+    }
+}
+
+/// Returns the stars that the file at `path` holds itself (`xmp::stars`). A file that breaks its
+/// reader has none: asked about again, it would break it again.
+pub(crate) fn stars_held(path: &Path) -> Option<u8> {
+    catch_panic(|| crate::metadata::xmp::stars(path)).unwrap_or(Some(0))
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::support::test_support::{app_on, run_background_until};
+    use crate::ui::actions::Action;
+
+    /// With `read_xmp_stars` the stars in a sidecar show in the list and are found by `stars:`,
+    /// also under a "not" and beside stars set in Glimt, which come first. Stars taken off with
+    /// Alt+0 stay off. Without the setting, which is the default, nothing is read.
+    /// Risk: a search that finds other files than those the list shows stars on, which Select All
+    /// and Delete then act on.
+    #[test]
+    fn stars_in_sidecars_show_and_are_found_with_the_setting() {
+        let dir = crate::support::test_support::temp_dir();
+        for name in ["a.png", "b.png", "c.png"] {
+            image::RgbImage::new(2, 2).save(dir.join(name)).unwrap();
+        }
+        let (mut app, ctx) = app_on(&dir);
+        let paths: Vec<_> = (0..3).map(|i| app.path(i)).collect();
+        for (path, stars) in paths.iter().zip([4, 5]) {
+            crate::metadata::marks::write_xmp(path, stars).unwrap();
+        }
+        let own = crate::support::test_support::unlisted(&paths[1..2]);
+        app.marks.rate(&own, 1);
+        let shown = |app: &mut crate::App| -> Vec<String> {
+            for i in 0..3 {
+                app.mark_text(i);
+            }
+            let read = |a: &crate::App| a.marks.seen_in_files().known.values().all(Option::is_some);
+            assert!(run_background_until(app, &ctx, read));
+            (0..3).map(|i| app.mark_text(i).to_string()).collect()
+        };
+        let found = |app: &mut crate::App, query: &str| {
+            app.search.set_query(query);
+            app.update_search(&ctx);
+            assert!(run_background_until(app, &ctx, |a| !a.search.reads_index()));
+            app.list.matches().unwrap().to_vec()
+        };
+        assert_eq!(shown(&mut app), ["", "★", ""]);
+        assert!(
+            app.marks.seen_in_files().known.is_empty(),
+            "read without the setting"
+        );
+        assert_eq!(found(&mut app, "stars:1"), [1]);
+        assert!(!app.search.has_exif_index(), "read without the setting");
+
+        app.set_read_xmp_stars(&ctx, true);
+        assert_eq!(shown(&mut app), ["★★★★", "★", ""]);
+        assert_eq!(found(&mut app, "stars:1"), [0, 1]);
+        assert_eq!(found(&mut app, "stars:3"), [0]);
+        let others: Vec<usize> = (1..app.list.files().len()).collect();
+        assert_eq!(found(&mut app, "-stars:3"), others);
+
+        found(&mut app, "stars:1");
+        app.list.select([0].into());
+        app.run(&ctx, Action::Rate0);
+        app.receive_answers(&ctx);
+        assert_eq!(app.list.matches().unwrap(), [1], "after Alt+0");
+        assert_eq!(shown(&mut app), ["", "★", ""]);
+
+        app.set_read_xmp_stars(&ctx, false);
+        assert_eq!(found(&mut app, "stars:1"), [1]);
+    }
+}

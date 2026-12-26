@@ -1178,6 +1178,8 @@ impl crate::App {
         self.folder.resorted_rx.clear();
         self.thumbs.forget_all();
         self.status_bar.forget_sizes_and_dates_asked();
+        #[cfg(feature = "marks")]
+        self.marks.held_by_files().forget_all();
         self.search.forget_exif_index();
         // The Pan view's dates are by name in the old folder.
         if let Some(pan) = &mut self.pan_view {
@@ -2218,6 +2220,8 @@ impl crate::App {
                     // walk read them.
                     if !after_a_part {
                         self.list.forget_sizes_and_dates();
+                        #[cfg(feature = "marks")]
+                        self.marks.held_by_files().forget_all();
                     }
                     // A rename keeps the list as it is but forgot the file's decoded image,
                     // which is asked for again here.
@@ -2644,6 +2648,13 @@ impl crate::App {
         self.refill_preload();
         self.thumbs_changed();
         self.list.forget_sizes_and_dates();
+        // So are the stars that the files hold, which another program may have set.
+        #[cfg(feature = "marks")]
+        if self.config.read_xmp_stars {
+            self.marks.held_by_files().forget_all();
+            self.search.read_exif_again(self.list.files().to_vec());
+            self.update_search(ctx);
+        }
         // The Pan view reads every date again too, as a file edited elsewhere may have a new one.
         if let Some(pan) = &mut self.pan_view {
             pan.forget_dates();

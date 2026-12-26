@@ -664,6 +664,42 @@ pub fn read(path: &Path) -> KeywordsAndComment {
     source(path).map_or_else(KeywordsAndComment::default, |x| parse(&x))
 }
 
+/// `read`, and the stars that the file holds (`stars`), for the search. Its sidecar and the XMP
+/// inside it are each read once.
+pub(crate) fn read_with_stars(path: &Path) -> (KeywordsAndComment, u8) {
+    let side = own_sidecar_text(path);
+    let inside = std::cell::OnceCell::new();
+    let inside = || inside.get_or_init(|| embedded(path)).clone();
+    let stars = side.as_ref().and_then(rating);
+    let stars = stars.or_else(|| rating(&inside()?)).unwrap_or(0);
+    let source = side.filter(has_keywords_or_comment).or_else(inside);
+    let read = source.map_or_else(KeywordsAndComment::default, |x| parse(&x));
+    (read, stars)
+}
+
+/// Returns the stars that the file at `path` holds, 0 to 5: from its sidecar if that has a rating,
+/// and otherwise from the image. A video has them only in a sidecar. Returns `None` when either
+/// could not be read, so that it is not taken for a file without stars.
+#[cfg(feature = "marks")]
+pub(crate) fn stars(path: &Path) -> Option<u8> {
+    let side = own_sidecar(path).ok()?.map(Packet::from_bytes);
+    if let Some(stars) = side.as_ref().and_then(rating) {
+        return Some(stars);
+    }
+    if crate::files::external::is_video(path) {
+        return Some(0);
+    }
+    Some((read_embedded(path).ok()?.as_ref().and_then(rating)).unwrap_or(0))
+}
+
+/// Returns the stars of xmp:Rating in `xmp`, or `None` when it has no rating. A rejected image
+/// (-1) and a value that is no number have no stars, and one above 5 has 5.
+fn rating(xmp: &Packet) -> Option<u8> {
+    let rating = xmp.property_text("xmp:Rating")?.trim().parse::<f32>();
+    // The cast takes a number below 0, or none, as 0.
+    Some((rating.unwrap_or(0.0) as u8).min(5))
+}
+
 /// The XMP packet inside the image, for the panel and the search, which show one that could
 /// not be read as none (`read_embedded`).
 fn embedded(path: &Path) -> Option<Packet> {
@@ -2717,6 +2753,53 @@ mod tests {
         bytes.extend(app1);
         bytes.extend(&base[2..]);
         std::fs::write(path, bytes).unwrap();
+    }
+
+    /// The stars of a file are its sidecar's when that has a rating, also 0, and else the image's,
+    /// in every form tools write them, for a row and for the search. A sidecar that cannot be read
+    /// is not a file without stars.
+    /// Risk: a photo shown with the camera's stars after the user changed them in darktable.
+    #[test]
+    #[cfg(feature = "marks")]
+    fn stars_come_from_the_sidecar_and_then_the_image() {
+        let dir = crate::support::test_support::temp_dir();
+        let photo = dir.join("a.jpg");
+        let packet = |rating: &str| {
+            format!(
+                "<x:xmpmeta xmlns:x=\"adobe:ns:meta/\"><rdf:RDF \
+                 xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\"><rdf:Description \
+                 xmlns:xmp=\"http://ns.adobe.com/xap/1.0/\" \
+                 xmlns:ns1=\"http://ns.adobe.com/xap/1.0/\"{rating}</rdf:Description>\
+                 </rdf:RDF></x:xmpmeta>"
+            )
+        };
+        let stars = |inside: &str, side: Option<&str>| {
+            jpeg_with_xmp(&photo, &packet(inside));
+            let _ = std::fs::remove_file(super::sidecar(&photo));
+            if let Some(side) = side {
+                std::fs::write(super::sidecar(&photo), packet(side)).unwrap();
+            }
+            let stars = super::stars(&photo).unwrap();
+            assert_eq!(super::read_with_stars(&photo).1, stars, "{inside} {side:?}");
+            stars
+        };
+        for (written, expected) in [
+            (" xmp:Rating=\"4\">", 4),
+            ("><xmp:Rating> 3 </xmp:Rating>", 3),
+            (" ns1:Rating=\"2.0\">", 2),
+            (" xmp:Rating=\"-1\">", 0),
+            (" xmp:Rating=\"9\">", 5),
+            (" xmp:Rating=\"many\">", 0),
+            (">", 0),
+        ] {
+            assert_eq!(stars(written, None), expected, "{written}");
+        }
+        assert_eq!(stars(" xmp:Rating=\"4\">", Some(" xmp:Rating=\"1\">")), 1);
+        assert_eq!(stars(" xmp:Rating=\"4\">", Some(" xmp:Rating=\"0\">")), 0);
+        assert_eq!(stars(" xmp:Rating=\"4\">", Some(">")), 4);
+        std::fs::remove_file(super::sidecar(&photo)).unwrap();
+        std::fs::create_dir(super::sidecar(&photo)).unwrap();
+        assert_eq!(super::stars(&photo), None);
     }
 
     /// A keyword hierarchy that only the image holds, as Lightroom exports it, goes into the

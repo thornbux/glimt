@@ -915,7 +915,8 @@ impl crate::App {
     /// of each file, or of the image shown when no file is named. The files are read in a
     /// thread of their own, which sends the answer. Any readable file may be named, listed or
     /// not, as nothing is written. The marks and stars are this window's, as its list shows
-    /// them. Without a file named and no image shown, the answer is "not done".
+    /// them, with the stars a file holds itself (`read_xmp_stars`). Without a file named and no
+    /// image shown, the answer is "not done".
     pub(crate) fn remote_info(&self, command: &str, reply: Reply) {
         let paths: Vec<PathBuf> = match command.strip_prefix("info ") {
             Some(paths) => (paths.split('\0').filter(|p| !p.is_empty()))
@@ -933,12 +934,24 @@ impl crate::App {
         let marks: Vec<_> = paths.iter().map(|p| Some(self.marks.get(p))).collect();
         #[cfg(not(feature = "marks"))]
         let marks = vec![None; paths.len()];
+        #[cfg(feature = "marks")]
+        let reads_stars = self.config.read_xmp_stars;
         // Each record is sent as soon as it is read, so the client's time limit (`WAIT`) holds
         // for each file and not for all of them. The thread stops when the client is gone.
         threads::spawn(Busy::NoPointer(Unwaited::AClient), move || {
             for (path, marks) in paths.iter().zip(marks) {
                 // A blank line ends each record, so the answers of several windows
                 // (--remote-all) stay apart too.
+                #[cfg(feature = "marks")]
+                let marks = marks.map(|own| {
+                    match reads_stars && !crate::metadata::marks::decides_the_stars(own) {
+                        true => (
+                            own.0,
+                            crate::metadata::file_stars::stars_held(path).unwrap_or(0),
+                        ),
+                        false => own,
+                    }
+                });
                 let mut record = info_record(path, marks);
                 record.push(b'\n');
                 if reply.send(record).is_err() {

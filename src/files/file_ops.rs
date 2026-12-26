@@ -2076,6 +2076,8 @@ impl crate::App {
     /// read for itself. Every operation that changes what a name holds calls this: a change in
     /// place, a move, a rename, a delete.
     pub(crate) fn forget_names(&mut self, paths: &[PathBuf]) {
+        #[cfg(feature = "marks")]
+        self.marks.held_by_files().forget(paths);
         for path in paths {
             self.list.keep_loaded_images(|_, s| s.path != *path);
             if let Ok(name) = path.strip_prefix(self.folder.dir()) {

@@ -116,6 +116,8 @@ pub(crate) struct IndexEntry {
     /// The day of its EXIF DateTimeOriginal as written, else of its modification time in local
     /// time. It is `None` when neither could be read.
     day: Option<Day>,
+    /// The stars the file holds itself, 0 unless they are read (`read_xmp_stars`).
+    stars: u8,
 }
 
 /// A kind of term that looks in the EXIF index, as `INDEX_TERMS` names it.
@@ -221,10 +223,12 @@ impl Search {
         self.exif_to_read_again.extend(names);
     }
 
-    /// Whether a search that looks in the index ("exif:" or "date:") waits for files that are
+    /// Whether a search that looks in the index ("exif:" or "date:", and "stars:" when it
+    /// `reads_stars`) waits for files that are
     /// read again once their writes end.
-    pub(crate) fn indexed_search_waits_for_writes(&self) -> bool {
-        let words = INDEX_TERMS.map(|(word, _)| word);
+    pub(crate) fn indexed_search_waits_for_writes(&self, reads_stars: bool) -> bool {
+        let mut words = INDEX_TERMS.map(|(word, _)| word).to_vec();
+        words.extend(reads_stars.then_some("stars:"));
         !self.exif_to_read_again.is_empty() && self.has_term_with(&words)
     }
 
@@ -274,7 +278,11 @@ impl Search {
     }
 
     pub(crate) fn set_exif_index(&mut self, index: HashMap<OsString, String>) {
-        let entry = |text| IndexEntry { text, day: None };
+        let entry = |text| IndexEntry {
+            text,
+            day: None,
+            stars: 0,
+        };
         let index = index.into_iter().map(|(n, t)| (n, entry(t)));
         self.exif_index = ExifIndex::Read(index.collect());
     }
@@ -509,7 +517,10 @@ impl crate::App {
             Query::Term(term) => match index_term(term) {
                 Some((IndexTerm::Exif, words)) => self.exif_matches(ctx, words),
                 Some((IndexTerm::Date, dates)) => self.date_matches(ctx, dates),
-                None => Some(self.term_matches(ctx, term, 1).unwrap_or_default()),
+                None => match self.stars_read_for(term) {
+                    Some(n) => self.star_matches(ctx, n),
+                    None => Some(self.term_matches(ctx, term, 1).unwrap_or_default()),
+                },
             },
             Query::Not(inner) => {
                 let out = mask(&self.query_matches(ctx, inner)?);
@@ -575,6 +586,9 @@ impl crate::App {
                 return Some(self.date_matches(ctx, dates).unwrap_or_default());
             }
             None => {}
+        }
+        if let Some(n) = self.stars_read_for(term) {
+            return Some(self.star_matches(ctx, n).unwrap_or_default());
         }
         match term.strip_prefix("re:") {
             Some(pattern) if !pattern.is_empty() => Some(regex(self, pattern)),
@@ -645,6 +659,7 @@ impl crate::App {
         if self.list.has_unchecked_entries() {
             return None;
         }
+        let with_stars = cfg!(feature = "marks") && self.config.read_xmp_stars;
         let writing = self.file_operations.is_writing_sidecars();
         if !writing
             && self.search.exif_index.texts().is_some()
@@ -658,7 +673,7 @@ impl crate::App {
             self.search.exif_index_rx = Receiving::of(rx);
             let is_wanted = self.search.exif_index_rx.is_waited_for();
             threads::spawn_answering(tx, ctx, move || {
-                exif_index(&dir, &names, (&is_wanted, &awaited))
+                exif_index(&dir, &names, with_stars, (&is_wanted, &awaited))
             });
         }
         let Some(index) = self.search.exif_index.texts() else {
@@ -673,7 +688,7 @@ impl crate::App {
                 self.search.exif_index_rx = Receiving::of(rx);
                 let is_wanted = self.search.exif_index_rx.is_waited_for();
                 threads::spawn_answering(tx, ctx, move || {
-                    exif_index(&dir, &files, (&is_wanted, &awaited))
+                    exif_index(&dir, &files, with_stars, (&is_wanted, &awaited))
                 });
             }
             return None;
@@ -697,6 +712,36 @@ impl crate::App {
             },
         );
         (!is_unknown.into_inner()).then_some(hits)
+    }
+
+    /// Returns the stars that `term`, a "stars:" term, asks for, when the files' own stars must be
+    /// read to answer it (`read_xmp_stars`), which none are for 0 stars.
+    fn stars_read_for(&self, term: &str) -> Option<u8> {
+        let reads = cfg!(feature = "marks") && self.config.read_xmp_stars;
+        let n = term.strip_prefix("stars:").filter(|_| reads)?;
+        n.trim().parse().ok().filter(|&n| n > 0)
+    }
+
+    /// Files with `n` stars or more, in Glimt or else in the file itself, in list order. Returns
+    /// `None` until every file in the list is read, as `index_matches` does.
+    #[cfg(feature = "marks")]
+    fn star_matches(&mut self, ctx: &egui::Context, n: u8) -> Option<Vec<usize>> {
+        let in_files = self.index_matches(ctx, |entry| entry.stars >= n)?;
+        let decided = self.marked_names(crate::metadata::marks::decides_the_stars);
+        let own = self.marked_names(|(_, stars)| stars >= n);
+        let mut is_hit = vec![false; self.list.files().len()];
+        in_files.into_iter().for_each(|i| is_hit[i] = true);
+        let files = self.list.files().iter().enumerate();
+        let hits = files.filter(|(i, name)| match decided.contains(name.as_os_str()) {
+            true => own.contains(name.as_os_str()),
+            false => is_hit[*i],
+        });
+        Some(hits.map(|(i, _)| i).collect())
+    }
+
+    #[cfg(not(feature = "marks"))]
+    fn star_matches(&mut self, ctx: &egui::Context, n: u8) -> Option<Vec<usize>> {
+        self.index_matches(ctx, |entry| entry.stars >= n)
     }
 
     /// "mark:2" shows the files with mark 2, "stars:3" those with three stars or more.
@@ -1065,6 +1110,7 @@ fn day_of(path: &Path, exif_date: Option<&str>) -> Option<Day> {
 pub fn exif_index(
     dir: &Path,
     files: &[OsString],
+    with_stars: bool,
     (is_wanted, awaited): (&(dyn Fn() -> bool + Sync), &ImagesAwaited),
 ) -> HashMap<OsString, IndexEntry> {
     let index = crate::support::threads::in_parts(files, small_alloc_threads(), |part, _| {
@@ -1082,12 +1128,17 @@ pub fn exif_index(
             let entry = crate::support::threads::catch_panic(|| {
                 let (rows, date) = exif::read_with_date(&path);
                 let mut text: Vec<&str> = rows.iter().map(|r| r.1.as_str()).collect();
-                let meta = xmp::read(&path).text();
+                let (meta, stars) = match with_stars {
+                    true => xmp::read_with_stars(&path),
+                    false => (xmp::read(&path), 0),
+                };
+                let meta = meta.text();
                 text.push(&meta);
                 let day = day_of(&path, date.as_deref());
                 IndexEntry {
                     text: text.join(" ").to_lowercase(),
                     day,
+                    stars,
                 }
             });
             out.push((name.clone(), entry.unwrap_or_default()));
@@ -1119,7 +1170,11 @@ mod tests {
         ];
         for (query, waits) in waits.into_iter().chain([("re:a", false), ("abc", false)]) {
             search.set_query(query);
-            assert_eq!(search.indexed_search_waits_for_writes(), waits, "{query}");
+            assert_eq!(
+                search.indexed_search_waits_for_writes(false),
+                waits,
+                "{query}"
+            );
         }
     }
 

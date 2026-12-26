@@ -90,6 +90,7 @@ const SLIDESHOW: &[&str] = &[
 
 const FILE_LIST: &[&str] = &[
     "File list",
+    "Also read stars from XMP sidecars and image files",
     "Also write stars to XMP sidecars (photo.jpg.xmp), for darktable and digiKam",
     "Clear saved lists",
     "Copies of the pictures in your home folder: those of an encrypted volume or a stick stay readable there",
@@ -599,6 +600,14 @@ impl crate::App {
                 tr("Also write stars to XMP sidecars (photo.jpg.xmp), for darktable and digiKam"),
             )
             .changed();
+            #[cfg(feature = "marks")]
+            {
+                let mut on = self.config.read_xmp_stars;
+                let text = tr("Also read stars from XMP sidecars and image files");
+                if checkbox(ui, &mut on, text).changed() {
+                    self.set_read_xmp_stars(ctx, on);
+                }
+            }
         }
         changed
     }

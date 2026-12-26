@@ -1587,7 +1587,10 @@ impl crate::App {
         if kind == 'm' {
             self.marks.toggle(&files, n);
         } else {
-            self.marks.rate(&files, n);
+            match n == 0 && self.config.read_xmp_stars {
+                true => self.marks.take_stars_off(&files),
+                false => self.marks.rate(&files, n),
+            }
             // In the background: a thousand photos on a network share would hold the window.
             if self.config.xmp_stars {
                 self.write_sidecars(
