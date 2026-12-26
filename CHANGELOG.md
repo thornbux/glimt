@@ -5,6 +5,15 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed
+
+- Keywords, comments and alt texts that another program wrote inside an ORF or RW2 file (Olympus,
+  OM System and Panasonic) are shown and found by the search, a copy keeps them, and an edit no
+  longer hides them behind a new sidecar without them (#327).
+- The folder's size in the status bar is right after a move out of a subfolder, and, with several
+  folders or a collection open, after F5 during a delete. Before, it kept counting the files that
+  were gone (#424).
+
 ## [0.130.0] - 2026-12-26
 
 ### Changed
