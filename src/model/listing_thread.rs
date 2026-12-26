@@ -2,12 +2,13 @@
 //! collection, what it sends of it, a tree's images in parts, and what of a tree it reads again.
 //! folder.rs starts it and takes what it sends.
 
-use crate::files::file_io::{forget_passing_identities, look_at, look_through};
-use crate::model::folder::{file_size, is_dir_if_there, modified, send_folder_sizes};
+use crate::files::file_io::{Look, forget_passing_identities, look_at, look_through};
+use crate::model::folder::{file_size, modified, send_folder_sizes};
 use crate::model::folder::{send_sizes, send_sizes_unless_on_a_share};
 use crate::model::listing::{
-    FolderReadWhole, FoldersRead, ListedName, ListingCounter, NameHashes, PassedOver, ReadWhole,
-    Rows, SortKey, Types, Unread, is_listed, list_folder_counted, walk_tree,
+    FolderReadWhole, FolderState, FoldersRead, ListedName, ListedTree, ListingCounter, NameHashes,
+    PassedOver, ReadAlone, ReadWhole, Rows, SortKey, Types, Unread, is_listed, list_folder_counted,
+    walk_tree,
 };
 use crate::model::saved_list;
 use crate::model::saved_list::{ListKey, SaveTicket, SavedListUse};
@@ -62,8 +63,9 @@ pub(crate) struct Listed {
 pub(crate) enum ListingReads {
     /// All of it.
     Whole,
-    /// Only these folders of the open folder's tree, by their full paths, each with everything
-    /// below it. The rest of the list stays as it is.
+    /// Only these folders of the open folder's tree, by their full paths, each alone, with the
+    /// folders in it that are new or no longer the ones that were read. The rest of the list
+    /// stays as it is.
     Folders(BTreeSet<PathBuf>),
 }
 
@@ -111,7 +113,7 @@ pub(crate) type ListingNumber = u64;
 /// What is known of a tree from the listings before, for one that reads some of its folders again.
 #[derive(Default)]
 pub(super) struct TreeKnown {
-    /// The folders watched.
+    /// The folders watched, each with what it was when it was read.
     pub(super) watched: FoldersRead,
     /// The folders that could not be read. They are not watched, so they are tried again with the
     /// folders that changed, as the walk of the whole tree tried them before.
@@ -134,6 +136,10 @@ pub(super) struct TreeNames {
     /// goes or comes back does not. Before, any difference had the whole tree read, and an
     /// automount, which comes with a read and goes when it rests, had it read again each time.
     pub(super) mounts: HashSet<(PathBuf, OsString)>,
+    /// Whether a link in the tree leads to nothing. It may lead to a hidden folder made later,
+    /// so a change in the open folder itself then has the whole tree read, as it always did
+    /// before.
+    pub(super) has_dangling_link: bool,
 }
 
 /// The images of a listing as its thread sends them.
@@ -155,8 +161,8 @@ pub(crate) enum ListedRows {
 
 /// The folders of a tree that a listing read again, by their names relative to the tree.
 pub(crate) struct FoldersReadAgain {
-    /// The folders, each read with everything below it.
-    pub(super) folders: HashSet<PathBuf>,
+    /// The folders read, each alone, and those in them that are still what was read before.
+    pub(super) folders: ReadAlone,
     /// Every name they hold now, with the identities it was found with, which the names that
     /// stayed take.
     pub(super) names: Vec<ListedName>,
@@ -302,7 +308,7 @@ impl Listing {
             let listed = match self.recursive {
                 true => {
                     walk_tree(
-                        (d, &[PathBuf::new()]),
+                        (d, None),
                         self.types,
                         &self.stop,
                         &self.awaited,
@@ -313,7 +319,7 @@ impl Listing {
                 }
                 .map(|((_, _, tree, unread), _)| (Vec::new(), tree, unread)),
                 false => {
-                    let tree = vec![(d.clone(), modified(d))];
+                    let tree = vec![(d.clone(), only_time(d))];
                     (list_folder_counted(d, self.types, &self.counted))
                         .map(|(_, files)| (files, tree, Vec::new()))
                         .map_err(|e| (d.clone(), e))
@@ -515,17 +521,15 @@ impl Listing {
         sent.last = Some((Instant::now(), wait));
     }
 
-    /// Returns the folders to walk, relative to the open folder: "" for all of it, and otherwise
-    /// the folders that changed and those left out before, without those below another of them.
-    /// A folder that is gone, renamed or removed, is read as the nearest one above it that is
-    /// still there, which also holds what took its place. So is one that is not in the tree any
-    /// more, which the watcher told late: read on its own, a hidden folder that no link leads to
-    /// any more came back into the list. Returns `None` when the whole tree has to be read: when
-    /// that nearest one is the open folder, and when there is a mount below it that is new.
-    fn folders_to_walk(&self) -> Option<Vec<PathBuf>> {
-        let ListingReads::Folders(changed) = &self.reads else {
-            return Some(vec![PathBuf::new()]);
-        };
+    /// Returns the folders to read of `changed`, those of the tree that changed, and of those left
+    /// out before, relative to the open folder and each above those below it.
+    /// A folder that is gone, renamed or removed, or whose name a file or a link has taken, is
+    /// read as the nearest one above it that is still there, which also holds what took its
+    /// place. So is one that is not in the tree any more, which the watcher told late: read on
+    /// its own, a hidden folder that no link leads to any more came back into the list. Returns
+    /// `None` when the whole tree has to be read: when the open folder is gone, and when there is
+    /// a mount below it that is new.
+    fn folders_to_walk(&self, changed: &BTreeSet<PathBuf>) -> Option<Vec<PathBuf>> {
         let mounts = crate::files::new_names::mounts_below_or_test(&self.dir);
         if !mounts.is_subset(&self.known.names.mounts) {
             return None;
@@ -537,15 +541,18 @@ impl Listing {
             (watched.chain(&self.known.left_out).map(PathBuf::as_path)).collect();
         let asked: BTreeSet<&PathBuf> = changed.iter().chain(&self.known.left_out).collect();
         for folder in asked {
-            // The folders come in the order of their paths, so one above another comes before it.
-            if there.iter().any(|above| folder.starts_with(above)) {
-                continue;
-            }
             let mut folder = folder.as_path();
             loop {
                 if in_the_tree.contains(folder) {
                     gate.before_a_look(folder);
-                    if is_dir_if_there(folder).is_some() {
+                    let is_there = match look_at(folder) {
+                        // The open folder may be named by a link.
+                        Look::There(..) if folder == self.dir => true,
+                        Look::There(meta, _) => meta.is_dir(),
+                        Look::Gone(_) => false,
+                        Look::CannotTell(..) => true,
+                    };
+                    if is_there {
                         break;
                     }
                 }
@@ -553,20 +560,9 @@ impl Listing {
             }
             there.insert(folder.to_path_buf());
         }
-        let mut folders: Vec<PathBuf> = Vec::new();
-        for folder in there {
-            let in_tree = folder.strip_prefix(&self.dir).ok()?;
-            if in_tree.as_os_str().is_empty() {
-                return None;
-            }
-            if !folders
-                .last()
-                .is_some_and(|above| in_tree.starts_with(above))
-            {
-                folders.push(in_tree.to_path_buf());
-            }
-        }
-        Some(folders)
+        (there.iter())
+            .map(|folder| Some(folder.strip_prefix(&self.dir).ok()?.to_path_buf()))
+            .collect()
     }
 
     /// Sends that the whole tree has to be read in place of some of its folders.
@@ -584,41 +580,53 @@ impl Listing {
         }
     }
 
-    /// Sends what the walk of the `folders` read again found, `files`, as the last part, and then
-    /// the listing as done with the folders it `read` and those `left_out`, and with every name
-    /// of the folders and the identity it was found with. The list takes the parts in, which
-    /// replace the folders' names with what they hold now, and keeps the rest of the tree as it
-    /// is. The folders watched are those watched before, with the ones read again replaced by
-    /// what was read. As a whole listing does, it looks at what the names are sorted by. The
-    /// folder's size is summed later (`App::sum_folder_when_owed`). `before` is the list in an
-    /// order that looks at the files.
+    /// Sends what the walk of some folders found, `files`, as the last part, and then the listing
+    /// as done with the folders it `read` and those `left_out`, the open folder's own folders
+    /// `dirs` when it was read, and with every name of the folders and the identity it was found
+    /// with. The list takes the parts in, which replace the folders' names with what they hold
+    /// now, and keeps the rest of the tree as it is. The folders watched are those watched before
+    /// that are still in the tree, with the ones read again as they were read. As a whole listing
+    /// does, it looks at what the names are sorted by. The folder's size is summed later
+    /// (`App::sum_folder_when_owed`). `before` is the list in an order that looks at the files.
     fn send_folders_read_again(
         mut self,
-        (folders, mut files, before): (Vec<PathBuf>, Vec<ListedName>, Option<Vec<ListedName>>),
+        (dirs, mut files, before): (Vec<PathBuf>, Vec<ListedName>, Option<Vec<ListedName>>),
         (read, left_out): (FoldersRead, Vec<Unread>),
-        passed_over: &[PassedOver],
+        passed_over: Vec<PassedOver>,
         mut sent: PartsSent,
         part_tx: &mpsc::SyncSender<TreePart>,
     ) {
-        let folders: HashSet<PathBuf> = folders.into_iter().collect();
         let TreeKnown {
             mut watched, names, ..
         } = std::mem::take(&mut self.known);
+        let in_tree = |path: &Path| path.strip_prefix(&self.dir).unwrap_or(path).to_path_buf();
+        let mut folders = ReadAlone {
+            read: read.iter().map(|(path, _)| in_tree(path)).collect(),
+            ..ReadAlone::default()
+        };
+        let (mut second_name, mut has_dangling_link) = (false, names.has_dangling_link);
+        let mut led_to: Vec<PathBuf> = Vec::new();
+        for passed in passed_over {
+            match passed {
+                PassedOver::StillAsRead(folder) => drop(folders.still_as_read.insert(folder)),
+                PassedOver::SecondName => second_name = true,
+                PassedOver::LinkLeadsTo(folder) => led_to.push(self.dir.join(folder)),
+                PassedOver::LinkLeadsNowhere => has_dangling_link = true,
+            }
+        }
+        let unread: HashSet<&Path> = left_out.iter().map(|(path, _)| path.as_path()).collect();
+        // What was known below a folder that cannot be read now is known no more.
         watched.retain(|(path, _)| {
-            let in_tree = path.strip_prefix(&self.dir).unwrap_or(path);
-            !in_tree.ancestors().any(|above| folders.contains(above))
+            !folders.replaces(&in_tree(path)) && !path.ancestors().any(|at| unread.contains(at))
         });
         watched.extend(read);
         // A link to a folder that the tree does not hold otherwise, or a folder found under two
-        // names, takes a walk of the whole tree.
-        let whole_needed = {
+        // names, takes a walk of the whole tree. A folder that cannot be read is held too, as
+        // the walk could not read it either.
+        let whole_needed = second_name || {
             let in_the_tree: HashSet<&Path> = watched.iter().map(|w| w.0.as_path()).collect();
-            passed_over.iter().any(|passed| match passed {
-                PassedOver::SecondName => true,
-                PassedOver::LinkLeadsTo(folder) => {
-                    !in_the_tree.contains(self.dir.join(folder).as_path())
-                }
-            })
+            (led_to.iter().map(PathBuf::as_path))
+                .any(|to| !in_the_tree.contains(to) && !unread.contains(to))
         };
         if whole_needed {
             return self.send_whole_needed();
@@ -637,11 +645,12 @@ impl Listing {
             .zip(self.saved.ticket())
             .filter(|_| left_out.is_empty());
         let tree_names = TreeNames {
-            only_whole: holds_folder_reached_by_link(&self.dir, &watched, self.types),
+            only_whole: holds_folder_reached_by_link(&self.dir, (&watched, &left_out), self.types),
+            has_dangling_link,
             ..names
         };
         let listed = Listed {
-            dirs: Vec::new(),
+            dirs,
             files: Ok(ListedRows::InParts(FoldersReadAgain {
                 folders,
                 names: files,
@@ -656,6 +665,16 @@ impl Listing {
         if self.tx.send(listed).is_ok() {
             self.ctx.request_repaint();
         }
+    }
+
+    /// Lists the open folder without those below it, as `walk_tree` answers.
+    fn list_alone(&self) -> Result<(ListedTree, Vec<PassedOver>), Unread> {
+        // The time is taken before the folder is read, so a change made while it is read is seen
+        // too.
+        let read = vec![(self.dir.clone(), only_time(&self.dir))];
+        (list_folder_counted(&self.dir, self.types, &self.counted))
+            .map(|(dirs, files)| ((dirs, files, read, Vec::new()), Vec::new()))
+            .map_err(|e| (self.dir.clone(), e))
     }
 
     /// Lists a folder, or its tree, whose images it sends as they are read. `before` is the
@@ -677,8 +696,12 @@ impl Listing {
         if let (SavedListUse::ShowThenSave(_), Some(key)) = (&self.saved, &key) {
             self.send_saved_list(key);
         }
-        let Some(starts) = self.folders_to_walk() else {
-            return self.send_whole_needed();
+        let starts = match &self.reads {
+            ListingReads::Whole => None,
+            ListingReads::Folders(changed) => match self.folders_to_walk(changed) {
+                None => return self.send_whole_needed(),
+                starts => starts,
+            },
         };
         // The mounts are looked at before the walk, so that one made during it is seen later.
         let mounts = match self.recursive {
@@ -686,11 +709,12 @@ impl Listing {
             false => HashSet::new(),
         };
         let mut sent = self.parts.parts_sent();
+        let some = (starts.as_deref()).map(|starts| (starts, &self.known.watched));
         // The images of a tree come in the order the walk found them, which is the order that
         // what the parts looked at is kept by, for the sort of the whole list.
         let listed = match self.recursive {
             true => walk_tree(
-                (&self.dir, &starts),
+                (&self.dir, some),
                 self.types,
                 &self.stop,
                 &self.awaited,
@@ -702,14 +726,7 @@ impl Listing {
                 },
                 |read| self.send_part(read, &mut sent, &part_tx),
             ),
-            false => {
-                // The time is taken before the folder is read, so a change made while it is
-                // read is seen too.
-                let read = vec![(self.dir.clone(), modified(&self.dir))];
-                (list_folder_counted(&self.dir, self.types, &self.counted))
-                    .map(|(dirs, files)| ((dirs, files, read, Vec::new()), Vec::new()))
-                    .map_err(|e| (self.dir.clone(), e))
-            }
+            false => self.list_alone(),
         };
         // It stops when another folder is listed.
         if self.stop.load(Ordering::Relaxed) {
@@ -719,15 +736,16 @@ impl Listing {
             Ok(listed) => listed,
             Err(unread) => return self.send_unread(unread),
         };
-        if self.reads != ListingReads::Whole {
-            let (files, read) = ((starts, files, before), (read, left_out));
-            return self.send_folders_read_again(files, read, &passed_over, sent, &part_tx);
+        if starts.is_some() {
+            let (files, read) = ((dirs, files, before), (read, left_out));
+            return self.send_folders_read_again(files, read, passed_over, sent, &part_tx);
         }
         let has_second_name = (passed_over.iter()).any(|p| matches!(p, PassedOver::SecondName));
         let mut tree_names = TreeNames {
             only_whole: has_second_name
-                || holds_folder_reached_by_link(&self.dir, &read, self.types),
+                || holds_folder_reached_by_link(&self.dir, (&read, &left_out), self.types),
             mounts: std::mem::take(&mut self.known.names.mounts),
+            has_dangling_link: passed_over.contains(&PassedOver::LinkLeadsNowhere),
         };
         if !has_second_name {
             tree_names.mounts.extend(mounts);
@@ -1015,11 +1033,21 @@ fn looked_at(
     }
 }
 
-/// Returns whether the tree at `dir`, whose folders read are `read`, holds one that the walk
-/// reached only through a link: a hidden folder that `types` leave out, or one in a folder that
-/// was not read.
-fn holds_folder_reached_by_link(dir: &Path, read: &FoldersRead, types: Types) -> bool {
-    let folders: HashSet<&Path> = read.iter().map(|(path, _)| path.as_path()).collect();
+/// Returns what a folder listed alone is watched by, its modification time.
+fn only_time(folder: &Path) -> FolderState {
+    FolderState::of_time(modified(folder))
+}
+
+/// Returns whether the tree at `dir`, whose folders are those `read` and those `left_out`, holds
+/// one that the walk reached only through a link: a hidden folder that `types` leave out, or one
+/// in a folder that was not read.
+fn holds_folder_reached_by_link(
+    dir: &Path,
+    (read, left_out): (&FoldersRead, &[Unread]),
+    types: Types,
+) -> bool {
+    let read = read.iter().map(|(path, _)| path.as_path());
+    let folders: HashSet<&Path> = read.chain(left_out.iter().map(|u| u.0.as_path())).collect();
     (folders.iter()).filter(|path| **path != dir).any(|path| {
         let name = path.file_name().unwrap_or_default();
         !listing::lists_folder_named(name.as_encoded_bytes(), types)

@@ -4800,6 +4800,14 @@ pub(crate) fn disk_facts(path: &Path) -> DiskFacts {
     DiskFacts::of_type(kind.as_deref())
 }
 
+/// Returns whether the mount that holds `path` keeps a file's inode for as long as the file is
+/// there, from the mount's own type as `forget_passing_identities` reads it, so that a disk
+/// through FUSE counts as one that may not.
+pub(crate) fn mount_keeps_inodes(path: &Path) -> bool {
+    let kind = crate::files::new_names::mounted_type_or_test(path);
+    DiskFacts::of_type(kind.as_deref()).inodes_last()
+}
+
 /// Returns the name that udev gives in /dev/disk/by-uuid to the volume whose block device has
 /// the number `device`, the device a folder on it is on. For FAT and exFAT that name is the
 /// volume's serial number, which the camera or computer gave the card when it formatted it, so

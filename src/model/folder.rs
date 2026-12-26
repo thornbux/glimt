@@ -8,8 +8,8 @@ use crate::files::external::{Login, gio_mount};
 use crate::files::file_io::{ListIsOld, Look, is_another_file, look_through};
 use crate::model::list::{Carry, List, LoadedImage};
 use crate::model::listing::{
-    FoldersRead, ListedName, ListingCounter, ListingProgress, NameHashes, ReadWhole, Rows, SortKey,
-    Types, Unread, is_listed, walk,
+    FolderState, FoldersRead, ListedName, ListingCounter, ListingProgress, NameHashes, ReadWhole,
+    Rows, SortKey, Types, Unread, is_listed, walk,
 };
 use crate::model::listing_thread::{
     FoldersReadAgain, Listed, ListedRows, Listing, ListingNumber, ListingReads, PartsFrom,
@@ -624,9 +624,9 @@ impl Folder {
 
     /// Returns what is read again for the changes that the watcher saw since the last listing
     /// began: the folders that changed, when the whole tree is listed (`listed_whole_as` gives
-    /// how) and watched, nothing else asked for it to be read whole, the open folder itself did
-    /// not change, and no folder of the tree has a name that only a walk of the whole tree finds
-    /// (`TreeNames`). Otherwise it is the whole tree.
+    /// how) and watched, nothing else asked for it to be read whole, and no folder of the tree has
+    /// a name that only a walk of the whole tree finds, nor may get one by a change of the open
+    /// folder (`TreeNames`). Otherwise it is the whole tree.
     fn reads_for_changes(&self, listed_whole_as: &ListedAs) -> ListingReads {
         let one_tree = self.collection.is_none() && self.folders.is_empty() && self.recursive;
         let listed = self.listed_as() == Some(listed_whole_as);
@@ -637,7 +637,7 @@ impl Folder {
                 if in_parts
                     && !self.tree_names.only_whole
                     && !changed.is_empty()
-                    && !changed.contains(&self.dir) =>
+                    && !(self.tree_names.has_dangling_link && changed.contains(&self.dir)) =>
             {
                 ListingReads::Folders(changed.clone())
             }
@@ -1665,7 +1665,9 @@ impl crate::App {
         };
         // Their times are taken in the watcher's thread, as a share that stopped answering
         // would hold the window.
-        let read = watched.into_iter().map(|path| (path, None)).collect();
+        let read = (watched.into_iter())
+            .map(|path| (path, FolderState::default()))
+            .collect();
         self.watch_folders_read(ctx, read, true);
     }
 
@@ -1718,11 +1720,11 @@ impl crate::App {
             // does, so that on a share the image the window waits for goes first (#294).
             if times_unknown {
                 let is_wanted = || watcher_generation.load(Ordering::Relaxed) == generation;
-                for (path, time) in read.iter_mut() {
+                for (path, state) in read.iter_mut() {
                     let Some(_turn) = gate.before_work_nobody_waits_for(path, is_wanted) else {
                         break;
                     };
-                    *time = modified(path);
+                    state.modified = modified(path);
                 }
             }
             // The open folders come first, and the tree's subfolders after them. A tree of many
@@ -1859,15 +1861,15 @@ impl crate::App {
                 (rows, dirs, ListRead::Whole)
             }
             // Folders read again end as a whole listing does (`rows_with_folders_read_again`).
-            // They leave the open folder's own folders, and the rest of the tree, as they were
-            // read, so the tree is read whole only when it was before.
+            // They leave the rest of the tree as it was read, so the tree is read whole only
+            // when it was before, and the open folder's own folders too unless it was read.
             Ok(ListedRows::InParts(again)) => {
+                let dirs = match again.folders.read.contains(Path::new("")) {
+                    true => dirs,
+                    false => self.folder.subdirs.clone(),
+                };
                 let rows = self.rows_with_folders_read_again(again, &left_out);
-                (
-                    rows,
-                    self.folder.subdirs.clone(),
-                    self.folder.tree_read_before,
-                )
+                (rows, dirs, self.folder.tree_read_before)
             }
             Ok(ListedRows::WholeNeeded) => {
                 self.folder.took_for_nothing = read_in;
@@ -2013,7 +2015,7 @@ impl crate::App {
             if let Some((_, is_read)) = last.as_ref().filter(|(at, _)| at == folder) {
                 return *is_read;
             }
-            let is_read = folder.ancestors().any(|at| again.folders.contains(at))
+            let is_read = again.folders.replaces(folder)
                 && !folder.ancestors().any(|at| left_out.contains(at));
             last = Some((folder.to_path_buf(), is_read));
             is_read
@@ -2806,10 +2808,10 @@ fn look_this_second(
         if i >= open {
             spent += took;
         }
-        if now != read[i].1 {
+        if now != read[i].1.modified {
             changed.push(read[i].0.clone());
         }
-        read[i].1 = now;
+        read[i].1.modified = now;
     }
     (changed, looked)
 }
@@ -3458,13 +3460,16 @@ mod tests {
         let failed = super::Listed {
             dirs: Vec::new(),
             files: Ok(super::ListedRows::InParts(super::FoldersReadAgain {
-                folders: ["sub".into()].into(),
+                folders: crate::model::listing::ReadAlone {
+                    read: ["sub".into()].into(),
+                    ..Default::default()
+                },
                 names: Vec::new(),
                 keys: Vec::new(),
                 saved_as: None,
             })),
             left_out: vec![unread],
-            read: vec![(dir.clone(), None)],
+            read: vec![(dir.clone(), Default::default())],
             tree_names: Default::default(),
             read_in: std::time::Duration::ZERO,
         };
@@ -3786,8 +3791,8 @@ mod tests {
     /// A change that the watcher saw in one subfolder of a tree reads that subfolder again, and
     /// not the whole tree: its rows are what it holds now, also with a folder below it added and
     /// one removed, and the rows of the other subfolders stay as they were. A change in the open
-    /// folder itself still reads the whole tree. Before, any change read the whole tree again,
-    /// which on a share takes minutes.
+    /// folder itself reads that folder, and those in it that are no longer as they were read.
+    /// Before, any change read the whole tree again, which on a share takes minutes.
     #[test]
     fn a_change_in_one_subfolder_reads_only_that_subfolder_again() {
         let dir = crate::support::test_support::temp_dir();
@@ -3839,7 +3844,7 @@ mod tests {
             app.folder.listed_as.is_some(),
             "the list forgot how it was listed"
         );
-        // A change of the open folder itself reads the whole tree.
+        // A change of the open folder itself finds s1 no longer as it was read.
         app.folder.changed_tx.send(vec![dir.clone()]).unwrap();
         app.folder.rest_until = std::time::Instant::now();
         let before = last_listed(&app);
@@ -3982,13 +3987,12 @@ mod tests {
         watched.sort();
         let still_there = ["", "s1", "s2", "s3"].map(|sub| dir.join(sub));
         assert_eq!(watched, still_there);
-        // A change in the open folder itself reads the whole tree.
-        assert!(read_changes(
-            &mut app,
-            &ctx,
-            vec![dir.join("s1"), dir.clone()]
-        ));
-        assert_list_holds_the_tree(&app, "read whole");
+        // A change in the open folder itself reads it and what is new or changed in it (#423).
+        std::fs::create_dir(dir.join("s4")).unwrap();
+        (image::RgbImage::new(2, 2).save(dir.join("s4/h.png"))).unwrap();
+        let changed = vec![dir.join("s1"), dir.clone()];
+        assert!(!read_changes(&mut app, &ctx, changed));
+        assert_list_holds_the_tree(&app, "the open folder read again");
     }
 
     /// A folder told late that is not in the tree any more is read as the nearest one above it
@@ -4472,14 +4476,37 @@ mod tests {
         }
     }
 
-    /// Makes one random change in the subfolders of the tree at `dir`, with names made of the
-    /// numbers `at`, and returns the folders whose time it changed and those that it removed.
+    /// A folder whose old name is now a link to it is read as the folder that holds the link, so
+    /// its images are not listed at both names. And a hidden folder made in the open folder, where
+    /// a link that led to nothing leads, is found, which takes a read of the whole tree.
+    #[test]
+    fn a_link_in_a_folders_place_and_one_that_led_nowhere_give_the_whole_list() {
+        use std::os::unix::fs::symlink;
+        let (dir, mut app, ctx) = tree_shown(&["s1/d/a.png", "s2/b.png"], &[]);
+        std::fs::rename(dir.join("s1/d"), dir.join("s2/k")).unwrap();
+        symlink("../s2/k", dir.join("s1/d")).unwrap();
+        // The watcher tells s1 itself first when it comes to it.
+        let changed = vec![dir.join("s1/d"), dir.join("s2")];
+        assert!(!read_changes(&mut app, &ctx, changed));
+        assert_eq!(app.list.files(), ["s2/b.png", "s2/k/a.png"]);
+
+        symlink("../.h", dir.join("s1/to")).unwrap();
+        assert!(!read_changes(&mut app, &ctx, vec![dir.join("s1")]));
+        std::fs::create_dir(dir.join(".h")).unwrap();
+        (image::RgbImage::new(2, 2).save(dir.join(".h/c.png"))).unwrap();
+        assert!(read_changes(&mut app, &ctx, vec![dir.clone()]));
+        assert_eq!(app.list.files(), [".h/c.png", "s2/b.png", "s2/k/a.png"]);
+    }
+
+    /// Makes one random change in the tree at `dir`, the open folder itself included, with names
+    /// made of the numbers `at`, and returns the folders to tell as changed: those whose time it
+    /// changed, and those that it removed.
     fn change_the_tree(
         dir: &std::path::Path,
         random: &mut crate::support::test_support::Seeded,
         at: (usize, usize),
     ) -> Vec<PathBuf> {
-        let mut folders = Vec::new();
+        let mut folders = vec![dir.to_path_buf()];
         let mut todo = vec![dir.to_path_buf()];
         while let Some(folder) = todo.pop() {
             for entry in std::fs::read_dir(&folder).unwrap().flatten() {
@@ -4493,8 +4520,8 @@ mod tests {
         let folder = folders[random.below(folders.len())].clone();
         let other = folders[random.below(folders.len())].clone();
         let new = |kind: &str| format!("{kind}{}-{}", at.0, at.1);
-        // The four subfolders stay, so that the open folder itself does not change.
-        let is_kept = |f: &PathBuf| f.parent() == Some(dir);
+        // The open folder itself stays.
+        let is_kept = |f: &PathBuf| f == dir;
         let above = |f: &PathBuf| f.parent().unwrap().to_path_buf();
         // The files and links of the folder, by name.
         let mut names: Vec<PathBuf> = (std::fs::read_dir(&folder).unwrap().flatten())
@@ -4502,7 +4529,7 @@ mod tests {
             .map(|e| e.path())
             .collect();
         names.sort();
-        match random.below(9) {
+        match random.below(12) {
             0 | 1 => {
                 let image = folder.join(new("i") + ".png");
                 image::RgbImage::new(2, 2).save(image).unwrap();
@@ -4525,6 +4552,36 @@ mod tests {
             5 => {
                 std::os::unix::fs::symlink(&other, folder.join(new("l"))).unwrap();
                 vec![folder]
+            }
+            // Two folders swap names, and only those that hold them are told.
+            8 if !is_kept(&folder)
+                && !is_kept(&other)
+                && !other.starts_with(&folder)
+                && !folder.starts_with(&other) =>
+            {
+                let aside = dir.join("aside");
+                std::fs::rename(&folder, &aside).unwrap();
+                std::fs::rename(&other, &folder).unwrap();
+                std::fs::rename(&aside, &other).unwrap();
+                vec![dir.to_path_buf(), above(&folder), above(&other)]
+            }
+            // Another folder with the same modification time takes its place, as `cp -a` makes.
+            9 if !is_kept(&folder) => {
+                let time = std::fs::metadata(&folder).unwrap().modified().unwrap();
+                std::fs::remove_dir_all(&folder).unwrap();
+                std::fs::create_dir(&folder).unwrap();
+                let image = folder.join(new("c") + ".png");
+                image::RgbImage::new(2, 2).save(image).unwrap();
+                let made = std::fs::File::open(&folder).unwrap();
+                made.set_modified(time).unwrap();
+                vec![above(&folder)]
+            }
+            // It moves, and a link at its old name leads to the new one.
+            10 if !is_kept(&folder) && !other.starts_with(&folder) => {
+                let to = other.join(new("k"));
+                std::fs::rename(&folder, &to).unwrap();
+                std::os::unix::fs::symlink(&to, &folder).unwrap();
+                vec![above(&folder), other]
             }
             // An image of the folder is saved over, by another file that takes its name or in
             // place, where the folder is told for another change in it.
@@ -4790,7 +4847,7 @@ mod tests {
         let look_ms = 20;
         let read = |n: usize| -> crate::model::listing::FoldersRead {
             (0..n)
-                .map(|k| (format!("/watched-{k}").into(), None))
+                .map(|k| (format!("/watched-{k}").into(), Default::default()))
                 .collect()
         };
         let look = |_: &std::path::Path| {
@@ -4825,7 +4882,7 @@ mod tests {
         );
         assert!((1..=most).contains(&looked), "looked at {looked}");
         assert!(
-            on_share[..2].iter().all(|(_, t)| t.is_some()),
+            on_share[..2].iter().all(|(_, t)| t.modified.is_some()),
             "the open folders"
         );
         let mut local = read(2 + 1_500);

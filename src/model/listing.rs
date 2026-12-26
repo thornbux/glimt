@@ -959,23 +959,58 @@ impl ReadWhole {
     }
 }
 
-/// The folders a listing read, each with the modification time it had when it was read, so the
-/// folder watcher sees a change made after the reading. The time is `None` when it could not be
-/// read.
-pub type FoldersRead = Vec<(PathBuf, Option<std::time::SystemTime>)>;
+/// What a folder was as it was read, taken before the read, by which the folder watcher sees a
+/// change made after it, and a later listing tells whether the folder is still the one read.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct FolderState {
+    /// Its modification time, or `None` when it could not be read.
+    pub modified: Option<std::time::SystemTime>,
+    /// Its device and inode, and its change time in seconds and nanoseconds, or `None` when the
+    /// folder could not be looked at or has no inode of its own. The change time tells it from
+    /// another folder that was given the inode of one removed, which a copy with the same
+    /// modification time (`cp -a`) would else pass for.
+    who: Option<((u64, u64), (i64, i64))>,
+}
+
+impl FolderState {
+    /// Returns what is known of a folder by its modification time alone.
+    pub(crate) fn of_time(modified: Option<std::time::SystemTime>) -> FolderState {
+        FolderState {
+            modified,
+            who: None,
+        }
+    }
+
+    /// Returns the state of the folder at `path` from `look`, a look at it.
+    fn from_look(path: &Path, look: std::io::Result<std::fs::Metadata>) -> FolderState {
+        use std::os::unix::fs::MetadataExt;
+        let Ok(meta) = look else {
+            return FolderState::default();
+        };
+        let id = crate::images::save::disk_identity_from_metadata(path, &meta).ok();
+        FolderState {
+            modified: meta.modified().ok(),
+            who: id.map(|id| (id, (meta.ctime(), meta.ctime_nsec()))),
+        }
+    }
+
+    /// Returns whether this is surely the state `was`: the same folder with nothing in it made,
+    /// renamed or removed since. A folder that could not be told by its inode is never.
+    fn is_still(&self, was: &FolderState) -> bool {
+        self.who.is_some() && self == was
+    }
+}
+
+/// The folders a listing read, each with what it was when it was read.
+pub type FoldersRead = Vec<(PathBuf, FolderState)>;
 
 /// A tree as `list_tree` reads it: the top folder's own folders, the images of the tree, the
 /// folders read, and the folders below the top that could not be read.
 pub type ListedTree = (Vec<PathBuf>, Vec<ListedName>, FoldersRead, Vec<Unread>);
 
 /// A folder as `walk` reads it: its path relative to the tree, its folders, its images, and
-/// its change time, taken before it was read.
-pub type WalkedFolder = (
-    PathBuf,
-    Vec<PathBuf>,
-    Vec<ListedName>,
-    Option<std::time::SystemTime>,
-);
+/// what it was before it was read.
+pub type WalkedFolder = (PathBuf, Vec<PathBuf>, Vec<ListedName>, FolderState);
 
 /// A folder or file that a listing could not read, with why. When it is the one folder listed,
 /// the listing fails, and the window tells it and keeps the list it shows. A part of the listing
@@ -1494,13 +1529,21 @@ impl ListingProgress {
     }
 }
 
-/// A folder that a walk came to and did not read, which a read of only a part of the tree goes
-/// by (`walk_by_from`).
+/// What a walk came to and did not read, which a read of only a part of the tree goes by
+/// (`walk_by_from`).
+#[derive(Debug, PartialEq)]
 pub(crate) enum PassedOver {
+    /// The folder of the tree, relative to it, that is still what a listing before read
+    /// (`FolderState::is_still`).
+    StillAsRead(PathBuf),
     /// A folder that the walk had read under another name, as a bind mount gives it two.
     SecondName,
-    /// The folder of the tree, relative to it, that a link leads to, outside the folders walked.
+    /// The folder of the tree, relative to it, that a link leads to, in a walk of only some
+    /// folders.
     LinkLeadsTo(PathBuf),
+    /// A link that leads to nothing. It may lead to a hidden folder made later in another folder,
+    /// which only a walk of the whole tree then finds.
+    LinkLeadsNowhere,
 }
 
 /// The count of one folder while it is read. A folder whose reading fails partway is not
@@ -1531,6 +1574,34 @@ impl Drop for FolderCounted<'_> {
         use std::sync::atomic::Ordering::Relaxed;
         self.counter.0.folders.fetch_sub(1, Relaxed);
         self.counter.0.images.fetch_sub(self.images, Relaxed);
+    }
+}
+
+/// The folders of a tree that were read alone, and those directly in them that were still what a
+/// listing before read, all relative to the tree. By these the rest of the tree is told apart
+/// from what is no longer in it.
+#[derive(Default)]
+pub(crate) struct ReadAlone {
+    pub(crate) read: HashSet<PathBuf>,
+    pub(crate) still_as_read: HashSet<PathBuf>,
+}
+
+impl ReadAlone {
+    /// Returns whether `folder`, or a folder on its way, lies in a folder read that no longer
+    /// holds the one that was read there before: it is gone, or another folder or a link has its
+    /// name. A folder read itself is held.
+    fn no_longer_holds(&self, folder: &Path) -> bool {
+        folder.ancestors().any(|step| {
+            step.parent().is_some_and(|above| self.read.contains(above))
+                && !self.read.contains(step)
+                && !self.still_as_read.contains(step)
+        })
+    }
+
+    /// Returns whether what was known before of the images in `folder` holds no more: it was read
+    /// again, or is no longer in the tree.
+    pub(crate) fn replaces(&self, folder: &Path) -> bool {
+        self.read.contains(folder) || self.no_longer_holds(folder)
     }
 }
 
@@ -1656,36 +1727,47 @@ where
     Real: Fn(&Path) -> std::io::Result<PathBuf>,
     List: Fn(&Path, Types) -> std::io::Result<(Vec<PathBuf>, Vec<ListedName>)>,
 {
-    let whole = [PathBuf::new()];
-    walk_by_from((dir, &whole), types, disk_identity, canonical, list, |_| {})
+    let nothing_known = |_: &Path| false;
+    walk_by_from(
+        (dir, None),
+        types,
+        (disk_identity, canonical),
+        list,
+        nothing_known,
+        |_| {},
+    )
 }
 
-/// Walks the tree at `dir` as `walk_by` does, but only the folders `starts` in it, paths relative
-/// to `dir` of which none is below another, and the folders below them. Their folders and images
-/// are named relative to `dir`, as in a walk of the whole tree, so subfolders read again replace
-/// their own names in the list. A link to a folder of the tree outside `starts` is not followed.
-/// An error for `dir` itself stops the walk, and one for another start does not. `passed_over`
-/// gets each folder that the walk came to and left out for having another name.
-pub(crate) fn walk_by_from<Id, Real, List, Passed>(
-    (dir, starts): (&Path, &[PathBuf]),
+/// Walks the tree at `dir` as `walk_by` does, or with `starts` only those folders of it, paths
+/// relative to `dir`, each above those below it. Each start is read alone: of the folders in it,
+/// the walk goes into those that are not what they were (`is_still_as_read`, given a full path),
+/// and into theirs in the same way. Their folders and images are named relative to `dir`, as in a
+/// walk of the whole tree, so folders read again replace their own names in the list. No link is
+/// followed then, as the walk of the whole tree reads what it leads to by its own name. An error
+/// for `dir` itself stops the walk, and one for another start does not. `passed_over` gets what
+/// the walk came to and did not read.
+pub(crate) fn walk_by_from<Id, Real, List, Still, Passed>(
+    (dir, starts): (&Path, Option<&[PathBuf]>),
     types: Types,
-    disk_identity: Id,
-    canonical: Real,
+    (disk_identity, canonical): (Id, Real),
     list: List,
+    mut is_still_as_read: Still,
     mut passed_over: Passed,
-) -> impl Iterator<Item = Result<WalkedFolder, Unread>> + use<Id, Real, List, Passed>
+) -> impl Iterator<Item = Result<WalkedFolder, Unread>> + use<Id, Real, List, Still, Passed>
 where
     Id: Fn(&Path) -> Option<DiskIdentity>,
     Real: Fn(&Path) -> std::io::Result<PathBuf>,
     List: Fn(&Path, Types) -> std::io::Result<(Vec<PathBuf>, Vec<ListedName>)>,
+    Still: FnMut(&Path) -> bool,
     Passed: FnMut(PassedOver),
 {
-    let starts = starts.to_vec();
-    // Last in, first out: pushed backwards, the folders are read in name order.
-    let (dir, mut todo) = (
-        dir.to_path_buf(),
-        starts.iter().rev().cloned().collect::<Vec<_>>(),
-    );
+    let only_some = starts.is_some();
+    let starts = starts.map_or_else(|| vec![PathBuf::new()], <[PathBuf]>::to_vec);
+    let mut starts = starts.into_iter();
+    let dir = dir.to_path_buf();
+    // The folders found below the start read last. Last in, first out: pushed backwards, the
+    // folders are read in name order.
+    let mut todo: Vec<PathBuf> = Vec::new();
     let mut failed = false;
     // Each folder read, with the name in the tree it was read by.
     let mut seen: HashMap<DiskIdentity, PathBuf> = HashMap::new();
@@ -1696,7 +1778,10 @@ where
             if failed {
                 return None;
             }
-            let mut rel = todo.pop()?;
+            let (mut rel, is_start) = match todo.pop() {
+                Some(rel) => (rel, false),
+                None => (starts.next()?, true),
+            };
             let full = dir.join(&rel);
             let is_top = rel.as_os_str().is_empty();
             // A followed link's folder is named by its real path in the tree, so every file has
@@ -1713,15 +1798,13 @@ where
                     }
                     // A subfolder read again that is a link now and leads nowhere is told, as
                     // one that cannot be read.
-                    Err(e) if starts.contains(&rel) => return Some(Err((full, e))),
-                    // A link from a subfolder read again to a part of the tree not read now is
-                    // left out, as the walk of the whole tree reads that part by its own name.
-                    // Followed, a link to the top read the whole tree again, and the folders
-                    // it read were added to the watched ones again at every change.
+                    Err(e) if is_start => return Some(Err((full, e))),
+                    // A link from a folder read again is left out, as the walk of the whole
+                    // tree reads the folder it leads to by its own name. Followed, a link to
+                    // the top read the whole tree again, and the folders it read were added to
+                    // the watched ones again at every change.
                     real_path => match inside(real_path, &real) {
-                        Some(real_rel) if starts.iter().any(|s| real_rel.starts_with(s)) => {
-                            rel = real_rel;
-                        }
+                        Some(real_rel) if !only_some || is_top => rel = real_rel,
                         Some(real_rel) => {
                             passed_over(PassedOver::LinkLeadsTo(real_rel));
                             continue;
@@ -1739,12 +1822,10 @@ where
                 }
                 Entry::Vacant(new) => drop(new.insert(rel.clone())),
             }
-            // The time is taken before the folder is read, so the folder watcher sees a file
+            // The state is taken before the folder is read, so the folder watcher sees a file
             // made while it is read, which the read itself may have missed.
-            let modified = crate::files::file_io::look_through(&full)
-                .metadata()
-                .and_then(|m| m.modified())
-                .ok();
+            let look = crate::files::file_io::look_through(&full).metadata();
+            let state = FolderState::from_look(&full, look);
             let (dirs, files) = match list(&full, types) {
                 Ok(listed) => listed,
                 Err(e) if !is_top && e.kind() == std::io::ErrorKind::NotFound => Default::default(),
@@ -1756,14 +1837,18 @@ where
                     return Some(Err((at, e)));
                 }
             };
-            // Last in, first out: pushed backwards, the folders are read in name order.
-            todo.extend(
-                dirs.iter()
-                    .rev()
-                    .filter_map(|d| d.file_name())
-                    .map(|n| rel.join(n)),
-            );
-            return Some(Ok((rel, dirs, files, modified)));
+            for folder in dirs.iter().rev() {
+                let Some(name) = folder.file_name() else {
+                    continue;
+                };
+                let below = rel.join(name);
+                if only_some && is_still_as_read(folder) {
+                    passed_over(PassedOver::StillAsRead(below));
+                } else {
+                    todo.push(below);
+                }
+            }
+            return Some(Ok((rel, dirs, files, state)));
         }
     })
 }
@@ -1892,9 +1977,8 @@ pub fn list_tree(
     top: impl FnOnce(&[PathBuf]),
     part: impl FnMut(&FolderReadWhole),
 ) -> Result<ListedTree, Unread> {
-    let whole = [PathBuf::new()];
     let (counted, _) = ListingCounter::new();
-    walk_tree((dir, &whole), types, stop, awaited, &counted, top, part).map(
+    walk_tree((dir, None), types, stop, awaited, &counted, top, part).map(
         |((own, mut out, read, left_out), _)| {
             // In name order, as list_folder gives a single folder; sort_by_names builds on that.
             out.sort_unstable();
@@ -1906,12 +1990,13 @@ pub fn list_tree(
 /// Reads the tree at `dir` as `list_tree` does, but gives its images in the order the walk
 /// found them, which is the order of the images that `part` gets. The listing of a tree keeps
 /// what it looked at of each image by its place in that order, for the sort of the whole list.
-/// It reads only the folders `starts` of the tree and those below them (`walk_by_from`), with
-/// their names relative to `dir`. The whole tree is the one start "", and without it `top` is
-/// not called and no start that cannot be read fails the walk. Each folder and image it reads is
+/// With `starts` it reads only those folders of the tree, each alone, and the folders in them that
+/// are not what `known` says they were (`walk_by_from`), with their names relative to `dir`.
+/// Without the start "", `top` is not called and no start that cannot be read fails the walk.
+/// Each folder and image it reads is
 /// counted with `counted`, for the status bar. Returns with the tree what the walk passed over.
 pub fn walk_tree(
-    (dir, starts): (&Path, &[PathBuf]),
+    (dir, some): (&Path, Option<(&[PathBuf], &FoldersRead)>),
     types: Types,
     stop: &std::sync::atomic::AtomicBool,
     awaited: &ImagesAwaited,
@@ -1930,26 +2015,46 @@ pub fn walk_tree(
         awaited.clone(),
         on_a_share,
     ));
+    let passed = std::cell::RefCell::new(Vec::new());
     let list = |folder: &Path, types: Types| {
         list_folder_after(
             folder,
             types,
             &mut || gate.borrow_mut().before_a_look(folder),
+            &mut || passed.borrow_mut().push(PassedOver::LinkLeadsNowhere),
             Some(counted),
         )
     };
     let canonical = |p: &Path| std::fs::canonicalize(p);
-    let passed = std::cell::RefCell::new(Vec::new());
+    let known: HashMap<&Path, &FolderState> = (some.iter())
+        .flat_map(|(_, known)| known.iter().map(|(path, state)| (path.as_path(), state)))
+        .collect();
+    // Whether each device keeps its inodes, asked once for each in the walk.
+    let mut keeps_inodes: HashMap<u64, bool> = HashMap::new();
+    let is_still_as_read = |folder: &Path| {
+        let Some(was) = known.get(folder) else {
+            return false;
+        };
+        gate.borrow_mut().before_a_look(folder);
+        // Not through a link, which is no folder read.
+        let look = crate::files::file_io::look_at(folder).metadata();
+        let now = FolderState::from_look(folder, look);
+        now.is_still(was)
+            && now.who.is_some_and(|((device, _), _)| {
+                *(keeps_inodes.entry(device))
+                    .or_insert_with(|| crate::files::file_io::mount_keeps_inodes(folder))
+            })
+    };
     let walked = walk_by_from(
-        (dir, starts),
+        (dir, some.map(|(starts, _)| starts)),
         types,
-        crate::images::save::disk_identity,
-        canonical,
+        (crate::images::save::disk_identity, canonical),
         list,
+        is_still_as_read,
         |folder| passed.borrow_mut().push(folder),
     );
     for walked in walked.take_while(|_| !stop.load(Relaxed)) {
-        let (rel, dirs, files, modified) = match walked {
+        let (rel, dirs, files, state) = match walked {
             Ok(walked) => walked,
             // The walk stops after an error for `dir`, so that one is the only error that
             // comes before `dir` itself was read.
@@ -1963,7 +2068,7 @@ pub fn walk_tree(
                 continue;
             }
         };
-        read.push((dir.join(&rel), modified));
+        read.push((dir.join(&rel), state));
         let is_top = rel.as_os_str().is_empty();
         if is_top && let Some(top) = top.take() {
             top(&dirs);
@@ -2062,7 +2167,7 @@ pub fn kind(entry: &std::fs::DirEntry) -> (bool, bool) {
 /// as empty, or as the part read, a folder on a share that failed for a moment emptied the
 /// list, and the selection with it.
 pub fn list_folder(dir: &Path, types: Types) -> std::io::Result<(Vec<PathBuf>, Vec<ListedName>)> {
-    list_folder_after(dir, types, &mut || {}, None)
+    list_folder_after(dir, types, &mut || {}, &mut || {}, None)
 }
 
 /// Reads `dir` as `list_folder` does, and counts it and its images with `counted` as they are
@@ -2072,7 +2177,7 @@ pub(crate) fn list_folder_counted(
     types: Types,
     counted: &ListingCounter,
 ) -> std::io::Result<(Vec<PathBuf>, Vec<ListedName>)> {
-    list_folder_after(dir, types, &mut || {}, Some(counted))
+    list_folder_after(dir, types, &mut || {}, &mut || {}, Some(counted))
 }
 
 /// Reads `dir` as `list_folder` does, and calls `before_each` before the look at each entry. A
@@ -2081,6 +2186,8 @@ pub(crate) fn list_folder_counted(
 /// (`ReadsFirst::before_a_look`). Before, a folder of hundreds of entries held the share for
 /// that many calls in a row, and the image awaited waited behind them.
 ///
+/// `leads_nowhere` is called for each link that leads to nothing.
+///
 /// With `counted`, the folder is counted once it is opened and each image as it is found. A
 /// folder that cannot be opened is not counted, and one whose reading fails partway is taken
 /// back out of the counts with its images (`FolderCounted`).
@@ -2088,6 +2195,7 @@ fn list_folder_after(
     dir: &Path,
     types: Types,
     before_each: &mut dyn FnMut(),
+    leads_nowhere: &mut dyn FnMut(),
     counted: Option<&ListingCounter>,
 ) -> std::io::Result<(Vec<PathBuf>, Vec<ListedName>)> {
     use crate::images::save::identity_of_entry;
@@ -2109,6 +2217,9 @@ fn list_folder_after(
             }
         } else if folder && lists_folder_named(entry.file_name().as_encoded_bytes(), types) {
             dirs.push(path);
+        } else if !file && !folder && crate::files::file_io::is_link(&path).unwrap_or(true) {
+            // An entry that cannot be looked at may be such a link too.
+            leads_nowhere();
         }
     }
     // Byte-wise comparison of the whole path gives name order for paths in one folder, and is
@@ -2727,7 +2838,7 @@ mod tests {
     }
 
     /// A subfolder read again does not follow a link to another part of the tree, which the
-    /// walk of the whole tree reads by its own name, but does follow one inside the subfolder.
+    /// walk of the whole tree reads by its own name, nor one inside the subfolder.
     /// Before, a link to the top read the whole tree again, and a link to a sibling added the
     /// sibling's folders to the watched ones again at every change (#290).
     #[test]
@@ -2752,27 +2863,27 @@ mod tests {
         let real = |p: &std::path::Path| std::fs::canonicalize(p);
         let mut led_to = Vec::new();
         let walked = super::walk_by_from(
-            (&dir, &["s1".into()]),
+            (&dir, Some(&["s1".into()])),
             types,
-            crate::images::save::disk_identity,
-            real,
+            (crate::images::save::disk_identity, real),
             super::list_folder,
+            |_| false,
             |passed| match passed {
                 super::PassedOver::LinkLeadsTo(folder) => led_to.push(folder),
-                super::PassedOver::SecondName => panic!("a second name"),
+                other => panic!("{other:?}"),
             },
         );
         let mut folders: Vec<std::path::PathBuf> =
             walked.map(Result::unwrap).map(|(rel, ..)| rel).collect();
         folders.sort();
         led_to.sort();
-        assert_eq!(led_to, ["", "s2"].map(std::path::PathBuf::from));
+        assert_eq!(led_to, ["", "s1/deep", "s2"].map(std::path::PathBuf::from));
         assert_eq!(folders, ["s1", "s1/deep"].map(std::path::PathBuf::from));
     }
 
-    /// A link to a folder that cannot be read asks for no walk of the whole tree, which could not
-    /// read it either: the folder is tried again beside the one that holds the link, and is told
-    /// as left out once more. Otherwise each change beside the link read the whole tree in vain.
+    /// A link to a folder that cannot be read is told as one that leads there, and the folder is
+    /// tried again beside the one that holds the link, and is told as left out once more. By both
+    /// the listing knows that a walk of the whole tree could not read it either.
     #[test]
     fn a_link_to_a_folder_left_out_leads_to_a_folder_tried_again() {
         let dir = crate::support::test_support::temp_dir();
@@ -2787,20 +2898,23 @@ mod tests {
             videos: true,
             hidden: false,
         };
-        let mut passed_over = 0;
+        let mut passed_over = Vec::new();
         let walked: Vec<_> = super::walk_by_from(
-            (&dir, &["s1".into(), "s2/locked".into()]),
+            (&dir, Some(&["s1".into(), "s2/locked".into()])),
             types,
-            crate::images::save::disk_identity,
-            |p| std::fs::canonicalize(p),
+            (crate::images::save::disk_identity, |p: &std::path::Path| {
+                std::fs::canonicalize(p)
+            }),
             |p, types| match p.ends_with("locked") || p.ends_with("in") {
                 true => Err(std::io::ErrorKind::PermissionDenied.into()),
                 false => super::list_folder(p, types),
             },
-            |_| passed_over += 1,
+            |_| false,
+            |passed| passed_over.push(passed),
         )
         .collect();
-        assert_eq!(passed_over, 0);
+        let led_to = super::PassedOver::LinkLeadsTo("s2/locked".into());
+        assert_eq!(passed_over, [led_to]);
         let left_out: Vec<_> = walked.into_iter().filter_map(Result::err).collect();
         assert_eq!(left_out.len(), 1, "{left_out:?}");
         assert_eq!(left_out[0].0, dir.join("s2/locked"));
@@ -2826,11 +2940,11 @@ mod tests {
         };
         let mut second_names = 0;
         let walked = super::walk_by_from(
-            (&dir, &["s1".into(), "s2".into()]),
+            (&dir, Some(&["s1".into(), "s2".into()])),
             types,
-            identity,
-            |p| std::fs::canonicalize(p),
+            (identity, |p: &std::path::Path| std::fs::canonicalize(p)),
             super::list_folder,
+            |_| false,
             |passed| second_names += usize::from(matches!(passed, super::PassedOver::SecondName)),
         );
         let folders: Vec<_> = walked.map(Result::unwrap).map(|(rel, ..)| rel).collect();
@@ -3125,7 +3239,7 @@ mod tests {
             listed
         };
         let real = |p: &std::path::Path| std::fs::canonicalize(p);
-        for (rel, _, files, modified) in
+        for (rel, _, files, state) in
             super::walk_by(&dir, types, crate::images::save::disk_identity, real, list)
                 .map(Result::unwrap)
         {
@@ -3134,7 +3248,7 @@ mod tests {
                 .unwrap()
                 .modified()
                 .unwrap();
-            assert_ne!(modified, Some(now), "{rel:?}");
+            assert_ne!(state.modified, Some(now), "{rel:?}");
         }
     }
 
