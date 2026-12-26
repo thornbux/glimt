@@ -2579,12 +2579,12 @@ for v in new old; do
     nfd_want="$( (md5sum <"$b/nfd/$(printf 'Cafe\xcc\x81.jpg')"; md5sum <$b/nfd/b.jpg) | cut -c1-8 | sort | tr '\n' ' ')"
     start $m/nfd
     until_current $m/nfd/b.jpg 30
-    key ctrl+r; until_drawn "OK (Enter)"; key ctrl+a; xdotool type --delay 30 "$(printf 'Caf\xc3\xa9.jpg')"; key Return
+    key ctrl+r; until_drawn "OK (Enter)"; key ctrl+a
+    # Without a UTF-8 locale xdotool stops at the é, and the photo was named Caf, no image (#386).
+    LC_ALL=C.UTF-8 xdotool type --delay 30 "$(printf 'Caf\xc3\xa9.jpg')"; key Return
     until_ok "[ ! -e $b/nfd/b.jpg ]" 10 || until_error_notice rclone-fold-$V-nfd 10
     shot rclone-fold-$V-nfd
-    # #386: each photo on the server is in the list once the window has followed the rename.
-    # 0.119.0's shot, taken right after the rename, showed one row, the NFD photo. The cause was
-    # not found in the code; the window's own steps keep both rows on ext4 and through rclone.
+    # Each photo on the server is in the list once the window has followed the rename (#386).
     nfd_listed=
     for f in $b/nfd/*; do
         until_listed "$m/nfd/${f##*/}" 10 && nfd_listed="$nfd_listed yes" || nfd_listed="$nfd_listed no"
@@ -2594,9 +2594,7 @@ for v in new old; do
     if [ $V = new ]; then
         expect "rclone-fold: a rename to the NFC spelling of an NFD photo there keeps both photos whole" \
             "$got" "$nfd_want"
-        # #386, open: on rclone the list misses one of the two photos after this rename (both are
-        # on the server). Noted until its cause is found (the maintainer's decision, 2026-12-12).
-        note "known #386: rclone-fold: both photos in the list after that rename: listed:$nfd_listed (want yes yes)"
+        expect "rclone-fold: both photos in the list after that rename" "$nfd_listed" " yes yes"
     else
         note "old: rclone-fold: a rename to the NFC spelling of an NFD photo: $got (want $nfd_want), listed:$nfd_listed"
     fi
