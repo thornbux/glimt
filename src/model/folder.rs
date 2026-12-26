@@ -20,7 +20,7 @@ use crate::model::saved_list::{ListKey, SaveTicket, SavedListUse, SavesStopped};
 use crate::support::format::{NOT_COUNTED_ON_A_SHARE, ShownText, escaped_name};
 use crate::support::lang::tr;
 use crate::support::threads::{self, Busy, ShownBy, Unwaited};
-use crate::support::threads::{Receiving, Took};
+use crate::support::threads::{KeptAnswerSender, Receiving, Took};
 use crate::ui::actions::Action;
 use crate::ui::menus::DrawShown;
 use crate::ui::menus::{scroll_menu, with_icon};
@@ -2948,9 +2948,23 @@ pub(crate) fn add_sent_sizes(rx: &mut Receiving<u64>, total: &mut u64) {
     }
 }
 
+/// Tells the status bar through `freed_tx` how many bytes a delete or a move of `paths` is about
+/// to free. It looks at no file when `places` are on a share, where no size is counted: each look
+/// would hold back the first file to go. The places are asked about here, in the job's thread,
+/// because a folder still being read has no total that says so yet.
+pub(crate) fn send_bytes_to_free(
+    freed_tx: &KeptAnswerSender<u64>,
+    (places, with_subfolders): (&[PathBuf], bool),
+    paths: &[PathBuf],
+) {
+    if !is_any_on_a_share(places, with_subfolders) {
+        let _ = freed_tx.send(total_size(paths));
+    }
+}
+
 /// The sum of the file sizes, with one stat for each file. Files that cannot be read are not
 /// counted.
-pub(crate) fn total_size(paths: &[PathBuf]) -> u64 {
+fn total_size(paths: &[PathBuf]) -> u64 {
     paths
         .iter()
         .filter_map(|p| look_through(p).metadata().ok())
@@ -4159,7 +4173,7 @@ mod tests {
                 .sum_again(super::Receiving::of(rx));
             let job = is_job_seen
                 .then(|| app.start_job_of("Deleting", 1, JobWrites::TheFiles, vec![a.clone()]));
-            app.status_bar.freed_sender().unwrap().send(one).unwrap();
+            app.status_bar.freed_sender().send(one).unwrap();
             if job.is_none() {
                 std::fs::rename(&a, &away).unwrap();
             }
@@ -4247,7 +4261,7 @@ mod tests {
         );
         std::fs::write(&list, text).unwrap();
         for (places, all) in [(vec![dir.join("s1"), dir.join("s2")], 3), (vec![list], 2)] {
-            let told_of_before = app.status_bar.freed_sender().unwrap();
+            let told_of_before = app.status_bar.freed_sender();
             app.open_folders(&ctx, places);
             app.receive_looked_up(&ctx, std::time::Duration::from_secs(5));
             ends(&mut app, &ctx, all * one);
@@ -6241,10 +6255,11 @@ mod tests {
             && a.status_bar.folder_total().is_some()));
         assert_eq!(app.list.files(), ["a.png", "sub/b.png"]);
         assert_eq!(app.status_bar.folder_total(), Some(NOT_COUNTED_ON_A_SHARE));
-        assert!(
-            app.status_bar.freed_sender().is_none(),
-            "looked at for nothing"
-        );
+        // A delete looks at no file for its size, also while the folder is still read (#433).
+        let (freed_tx, freed) = crate::support::threads::kept_answer_channel(&app.busy);
+        let paths = [dir.join("a.png")];
+        super::send_bytes_to_free(&freed_tx, (&app.folder.places(), true), &paths);
+        assert!(freed.try_recv().is_err(), "looked at for nothing");
         assert_eq!(
             size_text(Some(NOT_COUNTED_ON_A_SHARE)),
             "not counted on a network folder"

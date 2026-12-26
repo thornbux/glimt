@@ -630,11 +630,9 @@ impl StatusBar {
     }
 
     /// Where the background tells of bytes that a delete or move frees of the folder shown.
-    /// Returns `None` once the folder is known to be on a share, where no size is counted and each
-    /// file would be looked at for nothing before the first one goes. While the folder is still
-    /// read, that is not known yet.
-    pub(crate) fn freed_sender(&self) -> Option<KeptAnswerSender<u64>> {
-        (self.folder_size.total != Some(NOT_COUNTED_ON_A_SHARE)).then(|| self.freed_sender.clone())
+    /// The job sends through `folder::send_bytes_to_free`.
+    pub(crate) fn freed_sender(&self) -> KeptAnswerSender<u64> {
+        self.freed_sender.clone()
     }
 
     /// Asks the background for the size and date of the file `name` of the list, at `path`.

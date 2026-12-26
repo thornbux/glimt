@@ -20,7 +20,7 @@ use crate::images::decode::catch_panic_as_error;
 use crate::images::save::save_rotated;
 #[cfg(feature = "marks")]
 use crate::metadata::marks::MovesKnownFrom;
-use crate::model::folder::total_size;
+use crate::model::folder::send_bytes_to_free;
 use crate::model::listing_thread::{ListingNumber, ListingReads};
 use crate::model::selection::Targets;
 use crate::support::format::{ShownText, count, escaped_name};
@@ -1225,6 +1225,7 @@ impl crate::App {
             .extend(targets.iter().map(|&i| self.list.files()[i].clone()));
         self.remove_indices(ctx, &targets);
         let freed_tx = self.status_bar.freed_sender();
+        let (places, walked) = (self.folder.places(), self.folder.walks_subfolders());
         let (repaint, report_tx) = (ctx.clone(), self.file_operations.report_sender());
         let collection = self.folder.collection().map(Path::to_path_buf);
         let is_trash = removal == Removal::Trash;
@@ -1240,9 +1241,7 @@ impl crate::App {
                 .filter(|_| removal == Removal::ForGood)
                 .map(journal::delete_log_in);
             // Read the size before deleting, so the status bar can subtract it.
-            if let Some(freed_tx) = freed_tx {
-                let _ = freed_tx.send(total_size(&paths));
-            }
+            send_bytes_to_free(&freed_tx, (&places, walked), &paths);
             repaint.request_repaint();
             let mut errors = Vec::new();
             let how = (removal, delete_log.as_mut());
@@ -1848,7 +1847,8 @@ impl crate::App {
             && !self.folder.takes_files_put_in(&dest)
             && (paths.first().and_then(|p| p.parent()))
                 .is_some_and(|from| self.folder.takes_files_put_in(from));
-        let freed_tx = (self.status_bar.freed_sender()).filter(|_| leaves_the_folder);
+        let freed_tx = leaves_the_folder.then(|| self.status_bar.freed_sender());
+        let (places, walked) = (self.folder.places(), self.folder.walks_subfolders());
         let read_again = ListingReads::Folders([dest.clone()].into());
         let undo_on_the_way =
             (transfer == Transfer::Move).then(|| self.file_operations.undo_on_the_way());
@@ -1856,7 +1856,7 @@ impl crate::App {
         self.run_in_background(ctx, Vec::new(), Names::Kept, move || {
             let (paths, picked) = picked.wait_for_fingerprints();
             if let Some(freed_tx) = freed_tx {
-                let _ = freed_tx.send(total_size(&paths));
+                send_bytes_to_free(&freed_tx, (&places, walked), &paths);
             }
             let (errors, put) = put_files(&paths, (&picked, &dest), transfer, (&job, stop));
             let gone: Vec<PathBuf> = match transfer {
