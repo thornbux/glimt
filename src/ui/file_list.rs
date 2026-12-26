@@ -468,6 +468,8 @@ pub(crate) struct StatusBar {
     folder_size: FolderSize,
     /// Bytes freed by deletions in the background.
     freed_sender: KeptAnswerSender<u64>,
+    /// The busy pointer, which bytes freed keep on until they are taken.
+    busy: Arc<AtomicUsize>,
     freed_bytes: mpsc::Receiver<(u64, Working)>,
     /// The size of the selected files. It is worked out in the background when the selection
     /// changes.
@@ -619,6 +621,7 @@ impl StatusBar {
                 ..FolderSize::default()
             },
             freed_sender: freed_tx,
+            busy: busy.clone(),
             freed_bytes: freed_rx,
             selected_size: None,
             selection_sum: Receiving::none(),
@@ -626,9 +629,11 @@ impl StatusBar {
         }
     }
 
-    /// Where the background tells of bytes freed by a delete.
-    pub(crate) fn freed_sender(&self) -> KeptAnswerSender<u64> {
-        self.freed_sender.clone()
+    /// Where the background tells of bytes that a delete or move frees of the folder shown.
+    /// Returns `None` when no size is counted, on a share, where each file would be looked at for
+    /// nothing before the first one goes.
+    pub(crate) fn freed_sender(&self) -> Option<KeptAnswerSender<u64>> {
+        (self.folder_size.total != Some(NOT_COUNTED_ON_A_SHARE)).then(|| self.freed_sender.clone())
     }
 
     /// Asks the background for the size and date of the file `name` of the list, at `path`.
@@ -671,8 +676,11 @@ impl StatusBar {
     }
 
     /// The folder's total, summed anew from `sums` once its listing, which starts now, has read
-    /// it whole. It is not known until then.
+    /// it whole. It is not known until then. Bytes still to be told of a delete that began before
+    /// are dropped: they may be another folder's, and a delete in this one has the folder summed
+    /// once more (`App::a_job_may_change_the_size`).
     pub(crate) fn sum_folder(&mut self, sums: mpsc::Receiver<u64>) {
+        (self.freed_sender, self.freed_bytes) = kept_answer_channel(&self.busy);
         self.folder_size = FolderSize {
             sums: Receiving::of(sums),
             ..FolderSize::default()

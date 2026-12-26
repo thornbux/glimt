@@ -1240,7 +1240,9 @@ impl crate::App {
                 .filter(|_| removal == Removal::ForGood)
                 .map(journal::delete_log_in);
             // Read the size before deleting, so the status bar can subtract it.
-            let _ = freed_tx.send(total_size(&paths));
+            if let Some(freed_tx) = freed_tx {
+                let _ = freed_tx.send(total_size(&paths));
+            }
             repaint.request_repaint();
             let mut errors = Vec::new();
             let how = (removal, delete_log.as_mut());
@@ -1838,21 +1840,22 @@ impl crate::App {
         if (transfer == Transfer::Move) && self.folder.collection().is_none() {
             self.moving_out(ctx, &paths, &dest);
         }
-        let freed_tx = self.status_bar.freed_sender();
         let report_tx = self.file_operations.report_tx.clone();
         // A file that leaves the places shown takes its bytes off the folder's size. The size
         // of a collection keeps them, as its entries follow the files.
-        let leaves_the_folder = self.folder.collection().is_none()
+        let leaves_the_folder = transfer == Transfer::Move
+            && self.folder.collection().is_none()
             && !self.folder.takes_files_put_in(&dest)
             && (paths.first().and_then(|p| p.parent()))
                 .is_some_and(|from| self.folder.takes_files_put_in(from));
+        let freed_tx = (self.status_bar.freed_sender()).filter(|_| leaves_the_folder);
         let read_again = ListingReads::Folders([dest.clone()].into());
         let undo_on_the_way =
             (transfer == Transfer::Move).then(|| self.file_operations.undo_on_the_way());
         let stop = job.offer_stop();
         self.run_in_background(ctx, Vec::new(), Names::Kept, move || {
             let (paths, picked) = picked.wait_for_fingerprints();
-            if (transfer == Transfer::Move) && leaves_the_folder {
+            if let Some(freed_tx) = freed_tx {
                 let _ = freed_tx.send(total_size(&paths));
             }
             let (errors, put) = put_files(&paths, (&picked, &dest), transfer, (&job, stop));

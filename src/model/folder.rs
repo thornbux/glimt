@@ -2527,6 +2527,8 @@ impl crate::App {
             return;
         }
         if self.folder.collection.is_some() || !self.folder.folders.is_empty() {
+            // shortcut: the list's names are copied in the UI thread, which takes about 10 ms for
+            // 500,000, once for each sum owed. Share the names with the thread if it is felt.
             let sums = self.sum_in_background(ctx, self.list.files().to_vec());
             return self.status_bar.folder_size().sum_again(sums);
         }
@@ -4157,7 +4159,7 @@ mod tests {
                 .sum_again(super::Receiving::of(rx));
             let job = is_job_seen
                 .then(|| app.start_job_of("Deleting", 1, JobWrites::TheFiles, vec![a.clone()]));
-            app.status_bar.freed_sender().send(one).unwrap();
+            app.status_bar.freed_sender().unwrap().send(one).unwrap();
             if job.is_none() {
                 std::fs::rename(&a, &away).unwrap();
             }
@@ -4208,7 +4210,8 @@ mod tests {
 
     /// The folder's size is right after a move of a subfolder's file out of the tree, and in
     /// several folders and a collection after a delete that a whole read (F5) ran beside, with
-    /// Auto refresh off. Before, all three kept the bytes of the files gone.
+    /// Auto refresh off. Before, all three kept the bytes of the files gone. Bytes that a delete
+    /// in the folder before tells late are not taken off the list opened since.
     #[test]
     fn files_gone_leave_the_size_of_every_kind_of_list() {
         use crate::files::jobs::JobWrites;
@@ -4233,6 +4236,7 @@ mod tests {
             crate::files::file_io::Transfer::Move,
         );
         ends(&mut app, &ctx, 2 * one);
+        assert!(run_background_until(&mut app, &ctx, |a| !a.working()));
         std::fs::copy(away.join("a.png"), dir.join("s1/a.png")).unwrap();
         let list = dir.join("list.gqv");
         let (a, b) = (dir.join("s1/a.png"), dir.join("s2/b.png"));
@@ -4243,9 +4247,11 @@ mod tests {
         );
         std::fs::write(&list, text).unwrap();
         for (places, all) in [(vec![dir.join("s1"), dir.join("s2")], 3), (vec![list], 2)] {
+            let told_of_before = app.status_bar.freed_sender().unwrap();
             app.open_folders(&ctx, places);
             app.receive_looked_up(&ctx, std::time::Duration::from_secs(5));
             ends(&mut app, &ctx, all * one);
+            assert!(told_of_before.send(one).is_err(), "taken off the next list");
             let job = app.start_job_of("Deleting", 1, JobWrites::TheFiles, vec![a.clone()]);
             app.start_listing(&ctx);
             assert!(run_background_until(&mut app, &ctx, |a| {
@@ -6235,6 +6241,10 @@ mod tests {
             && a.status_bar.folder_total().is_some()));
         assert_eq!(app.list.files(), ["a.png", "sub/b.png"]);
         assert_eq!(app.status_bar.folder_total(), Some(NOT_COUNTED_ON_A_SHARE));
+        assert!(
+            app.status_bar.freed_sender().is_none(),
+            "looked at for nothing"
+        );
         assert_eq!(
             size_text(Some(NOT_COUNTED_ON_A_SHARE)),
             "not counted on a network folder"

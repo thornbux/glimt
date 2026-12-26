@@ -474,7 +474,7 @@ mod tests {
     fn answers_that_need_no_frame_are_taken_without_one() {
         let dir = contract_folder();
         let (mut app, ctx) = app_on(&dir);
-        app.status_bar.freed_sender().send(1).unwrap();
+        app.status_bar.freed_sender().unwrap().send(1).unwrap();
         assert!(app.working_besides_image());
         app.receive_remote(&ctx);
         assert!(!app.working_besides_image());
