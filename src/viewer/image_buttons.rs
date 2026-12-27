@@ -64,23 +64,31 @@ impl crate::App {
             }
         }
         let place = |at| egui::Rect::from_center_size(at, egui::Vec2::splat(SIZE));
-        let is_on_one = buttons
-            .iter()
-            .any(|&(_, at, _)| place(at).contains(pointer));
+        let pointed_at = (buttons.iter()).find(|&&(_, at, _)| place(at).contains(pointer));
+        let is_on_drawn = pointed_at.is_some_and(|&(_, _, is_drawn)| is_drawn);
         let left = SHOWN_FOR - ui.input(|i| i.pointer.time_since_last_movement());
-        if !is_on_one {
-            if left <= 0.0 {
-                return None;
-            }
+        // A pointer at rest on a place without a button lets the others go, but the place still
+        // takes the click, as a click is no movement (#442).
+        let are_shown = left > 0.0 || is_on_drawn;
+        if !are_shown && pointed_at.is_none() {
+            return None;
+        }
+        if left > 0.0 && !is_on_drawn {
             let left = std::time::Duration::from_secs_f32(left);
             ui.ctx().request_repaint_after(left);
         }
         let mut clicked = None;
         for (action, at, is_drawn) in buttons {
+            let is_drawn = is_drawn && are_shown;
+            // Tab goes only to what is drawn.
+            let focus = match is_drawn {
+                true => egui::Sense::FOCUSABLE,
+                false => egui::Sense::empty(),
+            };
             let id = ui
                 .scope_id()
                 .with(("image button", action.label().as_str()));
-            let button = ui.interact(place(at), id, egui::Sense::click());
+            let button = ui.interact(place(at), id, egui::Sense::CLICK | focus);
             let label = action.label();
             button.widget_info(|| crate::ui::menus::spoken(egui::Role::Button, is_drawn, &label));
             if !is_drawn {
@@ -184,6 +192,10 @@ mod tests {
             !toggled,
             "full screen by a click that reached the end and one more"
         );
+
+        // Left at rest there, Previous goes too.
+        assert_eq!(draw(&mut app, 65.3, false, vec![]).0, [true, false, false]);
+        assert_eq!(draw(&mut app, 69.0, false, vec![]).0, [false; 3]);
 
         let _ = draw(&mut app, 70.0, true, moved(300.0, 200.0));
         assert_eq!(draw(&mut app, 70.1, true, vec![]).0, [true, false, true]);

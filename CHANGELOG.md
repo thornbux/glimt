@@ -5,6 +5,11 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed
+
+- After a click on Next or Previous that reached the end of the list, the other buttons over the
+  image go two seconds after the pointer stopped, as they do elsewhere (#442).
+
 ## [0.136.0] - 2026-12-27
 
 ### Added
