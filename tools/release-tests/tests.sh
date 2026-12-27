@@ -2318,7 +2318,8 @@ for v in new old; do
     config
     start $d/show.gqv
     until_at_rest                       # the collection's entries checked, or it is refused
-    key ctrl+a; key ctrl+r; until_drawn "OK (Enter)"
+    key ctrl+a; key ctrl+r
+    until_drawn "OK (Enter)" 60 || never_came "the question of Rename Many in 60 s"
     # Rename Many as *_###, in the background, and at once, with nothing selected, the last
     # image out of the collection.
     key Return ctrl+shift+a End Delete
@@ -3608,8 +3609,16 @@ for v in new old; do
     key ctrl+i; sleep 2
     xdotool mousemove 60 320; sleep 0.3; xdotool mousedown 1
     for y in $(seq 330 20 750); do xdotool mousemove 60 $y; sleep 0.05; done
-    # Held near the edge: the grid scrolls on, a little movement keeps frames coming.
-    for i in $(seq 30); do xdotool mousemove 61 760; sleep 0.1; xdotool mousemove 60 760; sleep 0.1; done
+    # Held near the edge: the grid scrolls on, a little movement keeps frames coming. How far it
+    # scrolls in a time follows how fast the machine draws, so it is held until enough rows have
+    # passed, up to a minute, and not for a fixed time (#435). They must stay selected after it.
+    held_until=$((SECONDS + 60))
+    while [ $SECONDS -lt $held_until ]; do
+        for i in 1 2 3 4 5; do
+            xdotool mousemove 61 760; sleep 0.1; xdotool mousemove 60 760; sleep 0.1
+        done
+        [ "$(remote selection 2>/dev/null | tr -cd '\0' | wc -c)" -ge 24 ] && break
+    done
     xdotool mouseup 1; sleep 1
     n=$(remote selection 2>/dev/null | tr -cd '\0' | wc -c)
     quit
