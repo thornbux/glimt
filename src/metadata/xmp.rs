@@ -5022,9 +5022,8 @@ mod tests {
             let write = std::thread::spawn(move || {
                 let file = ListedFile::not_from_the_list(path, Unlisted::Test);
                 match asked_for {
-                    true => {
-                        super::fill_in_sidecar(file.path(), None, super::SidecarFields::ALL).is_ok()
-                    }
+                    true => super::fill_in_sidecar(file.path(), None, super::SidecarFields::ALL)
+                        .is_ok_and(|(_, is_written)| is_written),
                     false => super::make_sidecar(&file, None, &false.into()).unwrap(),
                 }
             });

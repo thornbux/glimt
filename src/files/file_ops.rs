@@ -715,6 +715,11 @@ impl FileOperations {
             .map(Arc::as_ref)
     }
 
+    /// Whether a job that makes sidecars nobody asked for was stopped.
+    pub(crate) fn is_making_of_new_sidecars_stopped(&self) -> bool {
+        (self.jobs.iter()).any(|job| job.writes == JobWrites::NewSidecars && job.was_stopped())
+    }
+
     /// Stops the jobs that make sidecars nobody asked for, after the file at hand.
     pub(crate) fn stop_making_new_sidecars(&self) {
         (self.jobs.iter())

@@ -8,11 +8,13 @@ and versions follow [Semantic Versioning](https://semver.org/).
 ### Fixed
 
 - "Make missing XMP sidecars when a folder is opened": a `glimt --remote … --wait` no longer waits
-  until all of them are made (#438), a folder that failed to open gets them once F5 has read it
-  (#437), and in a folder with hundreds of thousands of images the window no longer stops for a
-  moment each time the work begins or goes on after a delete (#439).
-- A photo that takes another one's name while its metadata is read for a new sidecar no longer gets
-  that metadata, also on a disk where Glimt cannot tell files apart by their inode (#439).
+  until all of them are made (#438), and a folder that failed to open gets them once F5 has read it
+  (#437). They are made 10,000 at a time, so in a folder with hundreds of thousands of images the
+  window no longer stops for a moment each time the writing begins or goes on after a delete (#439).
+  When you leave the folder, the rest are made the next time you open it.
+- A photo that is changed, or whose name another photo takes, while its metadata is read for a
+  sidecar no longer gives that metadata to the sidecar, also on a disk where Glimt cannot tell files
+  apart by their inode. Check Sidecars tells that the file was changed (#439).
 
 ## [0.134.0] - 2026-12-27
 

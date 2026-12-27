@@ -50,7 +50,7 @@ impl Default for NewSidecars {
 
 impl NewSidecars {
     /// Nothing of the folder looked in, which is left. The job in it goes on, and says nothing
-    /// when it is put off.
+    /// when it is put off. The images after it wait until the folder is opened again.
     fn left(&mut self) -> Self {
         NewSidecars {
             in_work: (Vec::new(), std::mem::take(&mut self.in_work.1)),
@@ -145,13 +145,19 @@ impl crate::App {
     }
 
     /// Stops the making of new sidecars, which nobody asked for, for work that somebody did. It
-    /// goes on once no job runs. The images done by then have their sidecars and are passed over.
+    /// goes on once no job runs, unless the user has stopped it already. The images done by then
+    /// have their sidecars and are passed over.
     pub(crate) fn put_off_new_sidecars(&mut self) {
-        self.file_operations.stop_making_new_sidecars();
+        let is_stopped = self.file_operations.is_making_of_new_sidecars_stopped();
         let new = self.dialogs.new_sidecars();
         let (files, is_put_off) = std::mem::take(&mut new.in_work);
+        // Noted before the job is asked to stop, or it could take that for the user's Stop.
         is_put_off.store(true, Ordering::Relaxed);
-        new.found.extend(files);
+        match is_stopped && !files.is_empty() {
+            true => new.found.clear(),
+            false => new.found.extend(files),
+        }
+        self.file_operations.stop_making_new_sidecars();
     }
 
     /// Makes a sidecar for each of `files`, as a job in the status bar that can be stopped. The
@@ -182,17 +188,21 @@ impl crate::App {
                 Ok(())
             },
             move |failed, job| {
+                let is_stopped = job.was_stopped();
                 let is_put_off = is_put_off.load(Ordering::Relaxed);
-                was_stopped.store(job.was_stopped() && !is_put_off, Ordering::Relaxed);
+                was_stopped.store(is_stopped && !is_put_off, Ordering::Relaxed);
                 match made.load(Ordering::Relaxed) {
                     _ if failed > 0 => Some(tf!(
                         "The sidecar could not be written for {count}",
                         count = count(failed, "file")
                     )),
                     _ if is_put_off => None,
-                    _ if job.was_stopped() => Some(job.stopped_text()),
+                    _ if is_stopped => Some(job.stopped_text()),
                     n if n == 0 || !is_last => None,
-                    n => Some(tf!("Sidecars written: {n}", n = thousands(n))),
+                    n => {
+                        made.store(0, Ordering::Relaxed);
+                        Some(tf!("Sidecars written: {n}", n = thousands(n)))
+                    }
                 }
             },
         );
@@ -377,7 +387,9 @@ mod tests {
         let has_begun = |a: &crate::App| !a.file_operations.jobs().is_empty();
         assert!(run_background_until(&mut app, &ctx, has_begun));
         assert_eq!(app.dialogs.new_sidecars_seen().found.len(), 3);
+        // Other work that comes right after the Stop does not have it go on.
         app.file_operations.stop_jobs();
+        app.put_off_new_sidecars();
         drop(lock);
         assert!(run_background_until(&mut app, &ctx, is_done));
         assert!(made() <= 1, "{} made after the Stop", made());
