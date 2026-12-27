@@ -159,8 +159,8 @@ impl crate::App {
     }
 
     /// The shown image is left: its rotation saved (with Save Orientation on) or dropped, and a
-    /// TIFF page other than the first let go. Called while `dir` and `shown` still name the image,
-    /// so before the folder or the list changes.
+    /// TIFF page other than the first and the zoomed part of a large JPEG let go. Called while
+    /// `dir` and `shown` still name the image, so before the folder or the list changes.
     pub(crate) fn leave_image(&mut self, ctx: &egui::Context) {
         // A TIFF shown at another page than the first: its decoded page must not stay for when
         // it is shown again from the first page.

@@ -17,8 +17,10 @@ forward between folders. In full screen there are no buttons at all, also not fo
 - They show while the pointer has moved over the image in the last two seconds, and stay while it
   is on one of them. Nothing is drawn again while the pointer is still.
 - Previous and Next always change the image, also a zoomed one, where the arrow keys move the view.
-  An end of the list has no button that way. A slideshow has both.
-- Clicks on a button never turn full screen on or off, as a double click on the image does.
+  An end of the list has no button that way, but its place still takes the click. A slideshow has
+  both.
+- Clicks on a button never turn full screen on or off, as a double click on the image does,
+  also when the first of two quick clicks reaches the end of the list.
 - None in a kiosk, while cropping, with a dialog open, or in an area too small for them.
 - The zoom's bar lies over the place of the film strip, which shows with the pointer near the bottom.
 - One setting, `image_buttons`, on by default, in Preferences → Image.

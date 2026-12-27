@@ -9,8 +9,8 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 - Buttons over the image while the pointer moves: Previous and Next at its sides, and in full screen
   the zoom at the bottom. Previous and Next change the image also when it is zoomed, where the arrow
-  keys move the view. "Show buttons over the image when the pointer moves" in Preferences → Image turns them
-  off.
+  keys move the view. "Show buttons over the image when the pointer moves" in Preferences → Image
+  turns them off.
 
 ### Fixed
 
