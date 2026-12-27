@@ -763,8 +763,11 @@ impl crate::App {
     /// answers. That is a reading of its own, so the names that the index lacks never wait for it.
     #[cfg(feature = "marks")]
     fn files_holding_stars(&mut self, ctx: &egui::Context, n: u8) -> Option<Vec<usize>> {
-        let has_index = self.search.exif_index.texts().is_some();
-        if self.search.stars_may_be_old && has_index && self.search.stars_rx.is_none() {
+        // Not beside a reading of the index, which would add its older stars after these. The
+        // search is run again when that one ends.
+        let search = &self.search;
+        let is_index_read = search.exif_index.texts().is_some() && search.exif_index_rx.is_none();
+        if search.stars_may_be_old && is_index_read && search.stars_rx.is_none() {
             self.search.stars_may_be_old = false;
             let (tx, rx) = answer_channel(&self.busy);
             let (dir, files) = (self.folder.dir().to_path_buf(), self.list.files().to_vec());
@@ -1471,6 +1474,26 @@ mod tests {
             app.receive_answers(&ctx);
             assert!(!app.list.matches().unwrap().contains(&1) || query == "-mark:1");
         }
+    }
+
+    /// The files' stars are read again only once no reading of the index runs, which would add
+    /// the stars it read before.
+    /// Risk: a photo rated by another program stays under `-stars:1`, off screen, and is deleted.
+    #[test]
+    #[cfg(feature = "marks")]
+    fn stars_are_read_again_after_the_index_is_read() {
+        let dir = crate::support::test_support::contract_folder();
+        let (mut app, ctx) = app_on(&dir);
+        app.config.read_xmp_stars = true;
+        app.search.set_exif_index(Default::default());
+        app.search.set_query("-stars:1");
+        let (_reads, rx) = std::sync::mpsc::channel();
+        app.search.exif_index_rx = super::Receiving::of(rx);
+        app.read_stars_of_search_again(&ctx);
+        assert!(app.search.stars_rx.is_none(), "read beside the index");
+        app.search.exif_index_rx = super::Receiving::none();
+        app.update_search(&ctx);
+        assert!(app.search.stars_rx.is_some(), "not read after it");
     }
 
     /// What a search depends on is read from its tree, as `parse` reads it, and never by a

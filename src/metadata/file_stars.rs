@@ -207,7 +207,9 @@ mod tests {
         let is_there = |a: &crate::App| a.list.files().len() == 4 && !a.folder.is_listing();
         assert!(run_background_until(&mut app, &ctx, is_there));
         assert_eq!(shown(&mut app), ["", "★", "★★"]);
-        assert_eq!(app.list.matches().unwrap(), [1, 2], "the search follows");
+        // The file that came is unknown to the search until it is read.
+        let follows = |a: &crate::App| a.list.matches().is_some_and(|m| *m == [1, 2]);
+        assert!(run_background_until(&mut app, &ctx, follows));
         // So does a search on when a sidecar comes and the list stays, for a row not on screen.
         found(&mut app, "-stars:1");
         crate::metadata::marks::write_xmp(&dir.join("d.png"), 5).unwrap();
