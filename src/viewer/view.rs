@@ -241,6 +241,15 @@ impl Decoding {
         self.opened = Instant::now();
     }
 
+    /// Forgets the part of a large JPEG decoded for the image shown, which is left: a djpeg still
+    /// at work on it is stopped, also while the grid is shown and no image is drawn (#406), and a
+    /// djpeg that failed is tried again when the image is shown again. Before, a failure of a
+    /// moment, such as a share away, stayed with the file (#391).
+    pub(crate) fn forget_zoomed_part(&mut self) {
+        self.zoomed_part = None;
+        self.part_failed = None;
+    }
+
     /// The change of image shows at once, with no fade.
     pub(crate) fn stop_fade(&mut self) {
         self.fade = None;
@@ -2985,6 +2994,28 @@ mod tests {
         app.decoding.last_drawn = Some((sharp, [4, 4], file));
         let placeholder = app.placeholder().unwrap();
         assert_eq!((placeholder.0.id(), placeholder.2), (thumbnail.id(), true));
+    }
+
+    /// An image left lets go of the part of a large JPEG with no frame drawn, as in the grid, so
+    /// its djpeg is stopped (#406), and of a djpeg that failed, so that it is tried again (#391).
+    #[test]
+    fn an_image_left_lets_go_of_its_zoomed_part() {
+        let dir = crate::support::test_support::temp_dir();
+        for name in ["a.png", "b.png"] {
+            image::RgbImage::new(4, 4).save(dir.join(name)).unwrap();
+        }
+        let (mut app, ctx) = app_on(&dir);
+        let shown = app.list.shown();
+        let path = app.path(shown);
+        let part = super::ZoomedPart::new(path.clone(), eframe::egui::TextureId::Managed(1));
+        let wanted = part.wanted();
+        app.decoding.zoomed_part = Some(part);
+        app.decoding.part_failed =
+            Some((path, crate::support::format::ShownText::untranslated("x")));
+        app.show_file(&ctx, shown);
+        assert!(wanted.is_wanted() && app.decoding.part_failed.is_some());
+        app.show_file(&ctx, 1 - shown);
+        assert!(!wanted.is_wanted() && app.decoding.part_failed.is_none());
     }
 
     /// An image read ahead, whose decode was asked for before the window waited for it, holds

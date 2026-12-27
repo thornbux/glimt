@@ -172,6 +172,7 @@ impl crate::App {
         }
         // Everything that belonged to it, whole.
         self.viewing = Viewing::default();
+        self.decoding.forget_zoomed_part();
     }
 
     /// The file `delta` rows from the shown one, in the order the list shows (the search matches
