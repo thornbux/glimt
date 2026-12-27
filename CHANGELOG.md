@@ -11,10 +11,12 @@ and versions follow [Semantic Versioning](https://semver.org/).
   until all of them are made (#438), and a folder that failed to open gets them once F5 has read it
   (#437). They are made 10,000 at a time, so in a folder with hundreds of thousands of images the
   window no longer stops for a moment each time the writing begins or goes on after a delete (#439).
-  When you leave the folder, the rest are made the next time you open it.
-- A photo that is changed, or whose name another photo takes, while its metadata is read for a
-  sidecar no longer gives that metadata to the sidecar, also on a disk where Glimt cannot tell files
-  apart by their inode. Check Sidecars tells that the file was changed (#439).
+  When you leave the folder, the rest are made the next time you open it. A Stop is no longer undone
+  by a delete or an edit right after it, and the number told at the end counts all that were made,
+  also before a pause for other work.
+- A photo that is changed, or whose name another photo takes, while Check Sidecars or the setting
+  above reads its metadata no longer gives that metadata to its sidecar, also on a disk where Glimt
+  cannot tell files apart by their inode. Check Sidecars tells that the file was changed (#439).
 
 ## [0.134.0] - 2026-12-27
 

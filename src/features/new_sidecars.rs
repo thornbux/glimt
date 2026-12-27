@@ -381,18 +381,23 @@ mod tests {
             a.dialogs.new_sidecars_seen().found.is_empty() && a.file_operations.jobs().is_empty()
         };
 
-        // The last two are taken first, and "d.jpg" waits for its lock.
-        let lock = crate::metadata::xmp::lock_sidecar(&dir.join("d.jpg"));
-        app.dialogs.new_sidecars().found = files.clone();
-        let has_begun = |a: &crate::App| !a.file_operations.jobs().is_empty();
-        assert!(run_background_until(&mut app, &ctx, has_begun));
-        assert_eq!(app.dialogs.new_sidecars_seen().found.len(), 3);
-        // Other work that comes right after the Stop does not have it go on.
-        app.file_operations.stop_jobs();
-        app.put_off_new_sidecars();
-        drop(lock);
-        assert!(run_background_until(&mut app, &ctx, is_done));
-        assert!(made() <= 1, "{} made after the Stop", made());
+        // The last two are taken first, and "d.jpg" waits for its lock. Other work that comes right
+        // after the Stop does not have it go on.
+        for is_other_work_next in [true, false] {
+            let _ = std::fs::remove_file(dir.join("d.jpg.xmp"));
+            let lock = crate::metadata::xmp::lock_sidecar(&dir.join("d.jpg"));
+            app.dialogs.new_sidecars().found = files.clone();
+            let has_begun = |a: &crate::App| !a.file_operations.jobs().is_empty();
+            assert!(run_background_until(&mut app, &ctx, has_begun));
+            assert_eq!(app.dialogs.new_sidecars_seen().found.len(), 3);
+            app.file_operations.stop_jobs();
+            if is_other_work_next {
+                app.put_off_new_sidecars();
+            }
+            drop(lock);
+            assert!(run_background_until(&mut app, &ctx, is_done));
+            assert!(made() <= 1, "{} made after the Stop", made());
+        }
 
         app.dialogs.new_sidecars().found = files;
         assert!(run_background_until(&mut app, &ctx, is_done));

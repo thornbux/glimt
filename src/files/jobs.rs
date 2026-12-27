@@ -120,8 +120,9 @@ impl Job {
         self.done.load(Ordering::Relaxed) as f32 / self.total.max(1) as f32
     }
 
-    /// Stops the job after the file at hand, when a Stop still reaches it. What was noted before
-    /// this is seen by who sees the Stop (`put_off_new_sidecars`).
+    /// Stops the job after the file at hand, when a Stop still reaches it. What the caller
+    /// noted before this is seen by a thread that finds `was_stopped` true
+    /// (`put_off_new_sidecars`).
     pub(crate) fn ask_to_stop(&self) {
         if self.takes_stop() {
             self.stop.store(true, Ordering::Release);
