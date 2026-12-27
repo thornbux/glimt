@@ -229,6 +229,8 @@ pub(crate) struct Dialogs {
     /// Move Collection to Trash asked, with its fingerprint, so the answer acts on that
     /// collection and leaves alone another file put at its name meanwhile.
     confirm_collection: Option<PickedFiles>,
+    /// The Check Sidecars window, while open.
+    check_sidecars: Option<crate::features::check_sidecars::CheckSidecars>,
     /// Answer from an open file dialog (zenity or kdialog).
     file_dialog: Option<Pick>,
     /// The path picked, and the fingerprints of the files a Move To or Copy To picked. The busy
@@ -257,6 +259,13 @@ pub(crate) struct Dialogs {
 }
 
 impl Dialogs {
+    /// The Check Sidecars window, for its own module, the action that opens it and what closes it.
+    pub(crate) fn check_sidecars(
+        &mut self,
+    ) -> &mut Option<crate::features::check_sidecars::CheckSidecars> {
+        &mut self.check_sidecars
+    }
+
     /// Takes the type of the file system that Rename Many renames on, once its look-up in the
     /// background has answered.
     fn receive_fat_file_system_type(&mut self) {

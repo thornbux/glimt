@@ -4525,3 +4525,103 @@ msgstr "Z 1 grupy nie zostanie żaden plik."
 #, fuzzy
 msgid "No file is left of {n} groups."
 msgstr "Z {n} grup nie zostanie żaden plik."
+
+#: src/ui/actions.rs
+#, fuzzy
+msgid "Check Sidecars…"
+msgstr "Sprawdź pliki poboczne…"
+
+#: src/features/check_sidecars.rs
+#, fuzzy
+msgid "Check Sidecars"
+msgstr "Sprawdź pliki poboczne"
+
+#: src/features/check_sidecars.rs
+#, fuzzy
+msgid "Look in"
+msgstr "Szukaj w"
+
+#: src/features/check_sidecars.rs
+#, fuzzy
+msgid "The {count} in the list"
+msgstr "Na liście: {count}"
+
+#: src/features/check_sidecars.rs
+#, fuzzy
+msgid "The {n} selected"
+msgstr "Zaznaczone: {n}"
+
+#: src/features/check_sidecars.rs
+#, fuzzy
+msgid "File types"
+msgstr "Typy plików"
+
+#: src/features/check_sidecars.rs
+#, fuzzy
+msgid "The types in grey are not checked, as Glimt does not read their metadata."
+msgstr "Szare typy nie są sprawdzane, ponieważ Glimt nie odczytuje ich metadanych."
+
+#: src/features/check_sidecars.rs
+#, fuzzy
+msgid "Sidecars written: {n}"
+msgstr "Zapisane pliki poboczne: {n}"
+
+#: src/features/check_sidecars.rs
+#, fuzzy
+msgid "Missing:"
+msgstr "Brakuje:"
+
+#: src/features/check_sidecars.rs
+#, fuzzy
+msgid "Stars"
+msgstr "Gwiazdki"
+
+#: src/features/check_sidecars.rs
+#, fuzzy
+msgid "A sidecar with neither keywords nor a comment gets both, as it would otherwise hide the other in the image."
+msgstr "Plik poboczny bez słów kluczowych i komentarza otrzymuje oba, ponieważ inaczej ukryłby drugie z nich w obrazie."
+
+#: src/features/check_sidecars.rs
+#, fuzzy
+msgid "No sidecar lacks any of these."
+msgstr "Żadnemu plikowi pobocznemu nic z tego nie brakuje."
+
+#: src/features/check_sidecars.rs
+#, fuzzy
+msgid "Sidecars that lack some of these: {n}"
+msgstr "Pliki poboczne, którym czegoś z tego brakuje: {n}"
+
+#: src/features/check_sidecars.rs
+#, fuzzy
+msgid "Make {new} new sidecars and add to {old}? The image files are not changed."
+msgstr "Utworzyć nowe pliki poboczne ({new}) i uzupełnić istniejące ({old})? Pliki obrazów nie zostaną zmienione."
+
+#: src/features/check_sidecars.rs
+#, fuzzy
+msgid "Write"
+msgstr "Zapisz"
+
+#: src/features/check_sidecars.rs
+#, fuzzy
+msgid "Write Sidecars…"
+msgstr "Zapisz pliki poboczne…"
+
+#: src/features/check_sidecars.rs
+#, fuzzy
+msgid "Writing sidecars"
+msgstr "Zapisywanie plików pobocznych"
+
+#: src/features/check_sidecars.rs
+#, fuzzy
+msgid "The sidecar could not be written for {count}"
+msgstr "Nie udało się zapisać pliku pobocznego: {count}"
+
+#: src/features/check_sidecars.rs
+#, fuzzy
+msgid "{name}: {what} (added to the sidecar)"
+msgstr "{name}: {what} (dodane do pliku pobocznego)"
+
+#: src/features/check_sidecars.rs
+#, fuzzy
+msgid "{name}: {what} (new sidecar)"
+msgstr "{name}: {what} (nowy plik poboczny)"

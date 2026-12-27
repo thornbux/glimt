@@ -1162,6 +1162,9 @@ impl crate::App {
         if let Some(Some(check)) = self.check_images.take() {
             check.stop();
         }
+        if let Some(window) = self.dialogs.check_sidecars().take() {
+            window.stop();
+        }
         self.folder.opened_type = Types::NONE;
         // The old folder's watcher ends. A folder opened next starts its own (watch()).
         self.folder

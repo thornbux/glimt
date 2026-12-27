@@ -195,3 +195,4 @@ action PauseSlideshow
 action SaveListAs
 action ImageAreaGrid
 action CheckForUpdates
+action CheckSidecars

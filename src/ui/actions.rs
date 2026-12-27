@@ -212,6 +212,7 @@ pub const ALL: &[Action] = &[
     Action::BackUp,
     Action::CheckForUpdates,
     Action::CheckImages,
+    Action::CheckSidecars,
     Action::CloseWindow,
     Action::Compare,
     Action::CopyFilesToClipboard,
@@ -667,6 +668,7 @@ pub enum Action {
     Shortcuts,
     KeyboardMap,
     CheckForUpdates,
+    CheckSidecars,
     About,
     CopyForSharing,
     /// Save the list as shown, as a plain list of images (`App::save_list`).
@@ -880,6 +882,7 @@ impl Action {
             Shortcuts => "Keyboard Shortcuts",
             KeyboardMap => "Keyboard Map",
             CheckForUpdates => "Check for Updates…",
+            CheckSidecars => "Check Sidecars…",
             About => "About Glimt",
             CopyForSharing => "Copy for Sharing…",
         }
@@ -956,6 +959,7 @@ impl Action {
             MoveLast => "\u{e05c}",                            // arrow-line-down
             FindDuplicates => "\u{e2d2}",                      // intersect
             CheckImages => "\u{e184}",                         // check-circle
+            CheckSidecars => "\u{eadc}",                       // list-checks
             BackUp => "\u{e00c}",                              // archive
             FocusSearch => "\u{e30c}",                         // magnifying-glass
             NextPage => "\u{e12a}",                            // caret-double-right
@@ -1052,7 +1056,7 @@ impl Action {
             | FolderTree | Refresh | Slideshow | PauseSlideshow | RandomOrder | SlideshowFaster
             | SlideshowSlower | LeaveFullScreen | NewWindow | WindowTitle | WindowName
             | Projector | ProjectorPointer | Help | Shortcuts | KeyboardMap | About
-            | CheckForUpdates => Target::NoFile,
+            | CheckForUpdates | CheckSidecars => Target::NoFile,
             #[cfg(feature = "marks")]
             SelectMark1 | SelectMark2 | SelectMark3 | SelectMark4 | SelectMark5 | SelectMark6 => {
                 Target::NoFile
@@ -1285,6 +1289,7 @@ impl crate::App {
                 self.find_duplicates.get_or_insert_with(FindDuplicates::new);
             }
             Action::CheckImages => drop(self.check_images.get_or_insert(None)),
+            Action::CheckSidecars => drop(self.dialogs.check_sidecars().get_or_insert_default()),
             Action::BackUp => self.pick(ctx, Pick::BackUp),
             // A kiosk shows only the image.
             Action::FocusSearch if self.window.is_kiosk() => {}
@@ -1700,6 +1705,14 @@ impl crate::App {
         {
             check.stop();
         }
+        // And the Check Sidecars window.
+        if self.dialogs.check_sidecars().is_some()
+            && !self.dialog_open()
+            && self.answers(ctx, egui::Key::Escape)
+            && let Some(window) = self.dialogs.check_sidecars().take()
+        {
+            window.stop();
+        }
         // A zoomed image larger than the window: the arrow keys move it, as in Geeqie; along a
         // side where it fits they still browse. Only an arrow pressed alone moves it, because
         // `consume_key` ignores an extra Shift or Alt, which belong to the selection and panes.
@@ -1948,6 +1961,7 @@ mod tests {
             TrashCollection,
             // It starts curl and reaches the network.
             CheckForUpdates,
+            CheckSidecars,
             BackUp,
             Undo,
             #[cfg(feature = "marks")]
@@ -2086,6 +2100,7 @@ mod tests {
             Action::Print,
             Action::FindDuplicates,
             Action::CheckImages,
+            Action::CheckSidecars,
             Action::Preferences,
             Action::Help,
             Action::FullScreen,

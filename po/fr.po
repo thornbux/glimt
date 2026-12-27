@@ -4512,3 +4512,103 @@ msgstr "Il ne restera aucun fichier de 1 groupe."
 #, fuzzy
 msgid "No file is left of {n} groups."
 msgstr "Il ne restera aucun fichier de {n} groupes."
+
+#: src/ui/actions.rs
+#, fuzzy
+msgid "Check Sidecars…"
+msgstr "Vérifier les fichiers annexes…"
+
+#: src/features/check_sidecars.rs
+#, fuzzy
+msgid "Check Sidecars"
+msgstr "Vérifier les fichiers annexes"
+
+#: src/features/check_sidecars.rs
+#, fuzzy
+msgid "Look in"
+msgstr "Chercher dans"
+
+#: src/features/check_sidecars.rs
+#, fuzzy
+msgid "The {count} in the list"
+msgstr "Dans la liste : {count}"
+
+#: src/features/check_sidecars.rs
+#, fuzzy
+msgid "The {n} selected"
+msgstr "Sélectionnés : {n}"
+
+#: src/features/check_sidecars.rs
+#, fuzzy
+msgid "File types"
+msgstr "Types de fichiers"
+
+#: src/features/check_sidecars.rs
+#, fuzzy
+msgid "The types in grey are not checked, as Glimt does not read their metadata."
+msgstr "Les types en gris ne sont pas vérifiés, car Glimt ne lit pas leurs métadonnées."
+
+#: src/features/check_sidecars.rs
+#, fuzzy
+msgid "Sidecars written: {n}"
+msgstr "Fichiers annexes écrits : {n}"
+
+#: src/features/check_sidecars.rs
+#, fuzzy
+msgid "Missing:"
+msgstr "Manque :"
+
+#: src/features/check_sidecars.rs
+#, fuzzy
+msgid "Stars"
+msgstr "Étoiles"
+
+#: src/features/check_sidecars.rs
+#, fuzzy
+msgid "A sidecar with neither keywords nor a comment gets both, as it would otherwise hide the other in the image."
+msgstr "Un fichier annexe sans mots-clés ni commentaire reçoit les deux, sinon il masquerait l'autre dans l'image."
+
+#: src/features/check_sidecars.rs
+#, fuzzy
+msgid "No sidecar lacks any of these."
+msgstr "Il ne manque rien de cela à aucun fichier annexe."
+
+#: src/features/check_sidecars.rs
+#, fuzzy
+msgid "Sidecars that lack some of these: {n}"
+msgstr "Fichiers annexes auxquels il manque l'un de ces éléments : {n}"
+
+#: src/features/check_sidecars.rs
+#, fuzzy
+msgid "Make {new} new sidecars and add to {old}? The image files are not changed."
+msgstr "Créer de nouveaux fichiers annexes ({new}) et compléter ceux qui existent ({old}) ? Les fichiers image ne sont pas modifiés."
+
+#: src/features/check_sidecars.rs
+#, fuzzy
+msgid "Write"
+msgstr "Écrire"
+
+#: src/features/check_sidecars.rs
+#, fuzzy
+msgid "Write Sidecars…"
+msgstr "Écrire les fichiers annexes…"
+
+#: src/features/check_sidecars.rs
+#, fuzzy
+msgid "Writing sidecars"
+msgstr "Écriture des fichiers annexes"
+
+#: src/features/check_sidecars.rs
+#, fuzzy
+msgid "The sidecar could not be written for {count}"
+msgstr "Le fichier annexe n'a pas pu être écrit pour {count}"
+
+#: src/features/check_sidecars.rs
+#, fuzzy
+msgid "{name}: {what} (added to the sidecar)"
+msgstr "{name} : {what} (ajouté au fichier annexe)"
+
+#: src/features/check_sidecars.rs
+#, fuzzy
+msgid "{name}: {what} (new sidecar)"
+msgstr "{name} : {what} (nouveau fichier annexe)"

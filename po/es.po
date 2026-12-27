@@ -4512,3 +4512,103 @@ msgstr "No quedará ningún archivo de 1 grupo."
 #, fuzzy
 msgid "No file is left of {n} groups."
 msgstr "No quedará ningún archivo de {n} grupos."
+
+#: src/ui/actions.rs
+#, fuzzy
+msgid "Check Sidecars…"
+msgstr "Comprobar archivos complementarios…"
+
+#: src/features/check_sidecars.rs
+#, fuzzy
+msgid "Check Sidecars"
+msgstr "Comprobar archivos complementarios"
+
+#: src/features/check_sidecars.rs
+#, fuzzy
+msgid "Look in"
+msgstr "Buscar en"
+
+#: src/features/check_sidecars.rs
+#, fuzzy
+msgid "The {count} in the list"
+msgstr "En la lista: {count}"
+
+#: src/features/check_sidecars.rs
+#, fuzzy
+msgid "The {n} selected"
+msgstr "Seleccionados: {n}"
+
+#: src/features/check_sidecars.rs
+#, fuzzy
+msgid "File types"
+msgstr "Tipos de archivo"
+
+#: src/features/check_sidecars.rs
+#, fuzzy
+msgid "The types in grey are not checked, as Glimt does not read their metadata."
+msgstr "Los tipos en gris no se comprueban, porque Glimt no lee sus metadatos."
+
+#: src/features/check_sidecars.rs
+#, fuzzy
+msgid "Sidecars written: {n}"
+msgstr "Archivos complementarios escritos: {n}"
+
+#: src/features/check_sidecars.rs
+#, fuzzy
+msgid "Missing:"
+msgstr "Falta:"
+
+#: src/features/check_sidecars.rs
+#, fuzzy
+msgid "Stars"
+msgstr "Estrellas"
+
+#: src/features/check_sidecars.rs
+#, fuzzy
+msgid "A sidecar with neither keywords nor a comment gets both, as it would otherwise hide the other in the image."
+msgstr "Un archivo complementario sin palabras clave ni comentario recibe ambos, ya que de lo contrario ocultaría el otro en la imagen."
+
+#: src/features/check_sidecars.rs
+#, fuzzy
+msgid "No sidecar lacks any of these."
+msgstr "A ningún archivo complementario le falta nada de esto."
+
+#: src/features/check_sidecars.rs
+#, fuzzy
+msgid "Sidecars that lack some of these: {n}"
+msgstr "Archivos complementarios a los que les falta algo de esto: {n}"
+
+#: src/features/check_sidecars.rs
+#, fuzzy
+msgid "Make {new} new sidecars and add to {old}? The image files are not changed."
+msgstr "¿Crear archivos complementarios nuevos ({new}) y completar los existentes ({old})? Los archivos de imagen no se modifican."
+
+#: src/features/check_sidecars.rs
+#, fuzzy
+msgid "Write"
+msgstr "Escribir"
+
+#: src/features/check_sidecars.rs
+#, fuzzy
+msgid "Write Sidecars…"
+msgstr "Escribir archivos complementarios…"
+
+#: src/features/check_sidecars.rs
+#, fuzzy
+msgid "Writing sidecars"
+msgstr "Escribiendo archivos complementarios"
+
+#: src/features/check_sidecars.rs
+#, fuzzy
+msgid "The sidecar could not be written for {count}"
+msgstr "No se pudo escribir el archivo complementario de {count}"
+
+#: src/features/check_sidecars.rs
+#, fuzzy
+msgid "{name}: {what} (added to the sidecar)"
+msgstr "{name}: {what} (se añade al archivo complementario)"
+
+#: src/features/check_sidecars.rs
+#, fuzzy
+msgid "{name}: {what} (new sidecar)"
+msgstr "{name}: {what} (archivo complementario nuevo)"

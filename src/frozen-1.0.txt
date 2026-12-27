@@ -570,3 +570,4 @@ setting last_update_check
 setting dismissed_update_version
 job_record record via
 setting read_xmp_stars
+setting check_sidecars_types

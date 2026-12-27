@@ -5,6 +5,17 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- Edit → Check Sidecars… finds the images in the list or the selection with stars, keywords, a
+  comment or an alt text that their XMP sidecar lacks, by file type, and writes them to new or
+  existing sidecars once you say yes. A field that a sidecar has is never changed, nor are the image
+  files.
+
+### Changed
+
+- The manual tells what a slideshow reads ahead: the images it shows next, in random order too.
+
 ## [0.132.0] - 2026-12-27
 
 ### Added

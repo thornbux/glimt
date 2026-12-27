@@ -206,7 +206,6 @@ impl Packet {
     /// on its first rdf:Description, with the prefix in force there for `uri`, which is
     /// `prefix` declared there when none is (`prefix_in_force`). Returns `None` when it has no
     /// rdf:Description, or is not UTF-8.
-    #[cfg(feature = "marks")]
     pub(crate) fn with_attribute_added(
         &self,
         prefix: &str,

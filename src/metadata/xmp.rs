@@ -213,6 +213,48 @@ impl Properties {
     }
 }
 
+/// The fields that Check Sidecars looks for in a sidecar, each on when it is to be written.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub(crate) struct SidecarFields {
+    pub(crate) stars: bool,
+    pub(crate) keywords: bool,
+    pub(crate) comment: bool,
+    pub(crate) alt_text: bool,
+}
+
+/// What an image has and its sidecar has no field for (`lacking`). A field that the sidecar has is
+/// not lacking, also when it is empty, as one cleared in Glimt is, or differs from the image's.
+#[derive(Clone, Default, PartialEq, Debug)]
+pub(crate) struct Lacking {
+    pub(crate) has_sidecar: bool,
+    /// The stars, 0 when none are lacking.
+    pub(crate) stars: u8,
+    /// How many keywords.
+    pub(crate) keywords: usize,
+    pub(crate) comment: bool,
+    /// The alt text or the extended description, which are read as one.
+    pub(crate) alt_text: bool,
+}
+
+impl SidecarFields {
+    pub(crate) const ALL: SidecarFields = SidecarFields {
+        stars: true,
+        keywords: true,
+        comment: true,
+        alt_text: true,
+    };
+}
+
+impl Lacking {
+    /// Whether any of `fields` is lacking.
+    pub(crate) fn has_any_of(&self, fields: SidecarFields) -> bool {
+        (fields.stars && self.stars > 0)
+            || (fields.keywords && self.keywords > 0)
+            || (fields.comment && self.comment)
+            || (fields.alt_text && self.alt_text)
+    }
+}
+
 /// The fields a write of `write_keywords` changes. The others stay as the sidecar has them.
 #[derive(Clone, Copy, PartialEq)]
 enum Edited {
@@ -940,6 +982,119 @@ fn write_keywords(
     Ok(written)
 }
 
+/// Returns what the image at `path` has that its sidecar has no field for. `own_stars` are the
+/// stars that Glimt has for it, 0 when the user took them off, and `None` when those inside the
+/// image count. Returns an error when either could not be read, or when the sidecar is one that
+/// no write changes.
+pub(crate) fn lacking(path: &Path, own_stars: Option<u8>) -> Result<Lacking, ShownText> {
+    let side = sidecar(path);
+    refuse_link(&side)?;
+    let unread = |e: ShownText| crate::untranslated!("{name}: {e}", name = escaped_name(&side), e);
+    let packet = match own_sidecar(path).map_err(|e| unread(ShownText::of_error(&e)))? {
+        None => None,
+        Some(bytes) => match String::from_utf8(bytes) {
+            Ok(text) => Some(Packet::from_bytes(text.into_bytes())),
+            Err(e) => return Err(unread(ShownText::of_error(&e))),
+        },
+    };
+    let inside = read_embedded(path)?;
+    Ok(Lacking {
+        has_sidecar: packet.is_some(),
+        ..lacking_in(&packet.unwrap_or_default(), inside.as_ref(), own_stars)
+    })
+}
+
+/// `lacking` of the packets of a sidecar, `side`, and of the image, `inside`.
+fn lacking_in(side: &Packet, inside: Option<&Packet>, own_stars: Option<u8>) -> Lacking {
+    let read = inside.map_or_else(KeywordsAndComment::default, parse);
+    let in_image = || inside.and_then(rating).unwrap_or(0);
+    // Another program may have written the keywords as a tree alone, which are keywords too.
+    let has_keywords = ["dc:subject", "lr:hierarchicalSubject"]
+        .into_iter()
+        .chain(SLASHED_TREE_LISTS.iter().map(|(list, ..)| *list))
+        .any(|list| side.has_property(list));
+    Lacking {
+        has_sidecar: true,
+        stars: match side.has_property("xmp:Rating") {
+            true => 0,
+            false => own_stars.unwrap_or_else(in_image),
+        },
+        keywords: match has_keywords {
+            true => 0,
+            false => read.keywords.len(),
+        },
+        comment: !side.has_property("dc:description") && !read.comment.is_empty(),
+        alt_text: !has_alt_text(side)
+            && inside.is_some_and(|x| parse_alt_text(x) != AltText::default()),
+    }
+}
+
+/// Writes those of `fields` that the sidecar of `path` lacks (`lacking`) to it, or to a new one.
+/// What it lacks is judged again under its lock, so a field that another program wrote meanwhile
+/// stays as it is. Returns what the sidecar lacks after it.
+pub(crate) fn fill_in_sidecar(
+    path: &Path,
+    own_stars: Option<u8>,
+    fields: SidecarFields,
+) -> Result<Lacking, ShownText> {
+    // The image's own XMP is read before the lock, as `write_alt_text` reads it.
+    let inside = read_embedded(path)?;
+    let _lock = lock_sidecar(path);
+    let mut left = Lacking::default();
+    update(path, IfMissing::Create, |x| {
+        let filled = with_lacking(x, inside.as_ref(), own_stars, fields)?;
+        left = lacking_in(&filled, inside.as_ref(), own_stars);
+        Some(filled)
+    })?;
+    Ok(left)
+}
+
+/// `side` with those of `fields` that it lacks, from `inside` and `own_stars`. The keywords and
+/// the comment are read from a sidecar that has either (`source`), so one that has neither gets
+/// both when either is asked for, or it would hide the other in the image. Returns `None` if
+/// `side` has no rdf:Description.
+fn with_lacking(
+    side: &Packet,
+    inside: Option<&Packet>,
+    own_stars: Option<u8>,
+    fields: SidecarFields,
+) -> Option<Packet> {
+    let lacking = lacking_in(side, inside, own_stars);
+    let no_packet = Packet::default();
+    let from = inside.unwrap_or(&no_packet);
+    let read = parse(from);
+    let mut filled = side.clone();
+    if fields.stars && lacking.stars > 0 {
+        filled = set_rating(&filled, lacking.stars)?;
+    }
+    let (keywords, comment) = (
+        fields.keywords && lacking.keywords > 0,
+        fields.comment && lacking.comment,
+    );
+    let both = (keywords || comment) && !has_keywords_or_comment(side);
+    if keywords || (both && lacking.keywords > 0) {
+        let lists_in_image: Vec<&str> = (SLASHED_TREE_LISTS.iter())
+            .map(|(list, ..)| *list)
+            .filter(|list| from.has_property(list))
+            .collect();
+        filled = with_paths(filled, &tree_paths_in(from))?;
+        filled = with_keywords(&filled, &read.keywords, |_| String::new(), false)?;
+        filled = with_slashed_tree_lists(filled, &lists_in_image)?;
+    }
+    if comment || (both && lacking.comment) {
+        filled = set_comment(&filled, from, &read.comment, false)?;
+    }
+    if fields.alt_text && lacking.alt_text {
+        let alt_text = parse_alt_text(from);
+        let change = AltTextChange {
+            text: Some(alt_text.text),
+            extended_description: Some(alt_text.extended_description),
+        };
+        filled = set_alt_text(&filled, &change, inside, false)?;
+    }
+    Some(filled)
+}
+
 /// Runs `write`, a sidecar write of `file`, which has `file` checked to be the file the list
 /// showed (`ListedFile::check`) under the sidecar's lock, right before its sidecar is written
 /// (`update`). Another window's Rename Many holds that lock while it swaps names, so a check
@@ -1316,14 +1471,9 @@ fn update(
     // A link is not written through, because a downloaded folder may point IMG.jpg.xmp at
     // another file of the user's, which a keyword added here would then change. A sidecar
     // that cannot be looked at is not written either, as it may be such a link.
+    refuse_link(&side)?;
     let named =
         |e: std::io::Error| crate::untranslated!("{name}: {e}", name = escaped_name(&side), e);
-    if crate::files::file_io::is_link(&side).map_err(named)? {
-        return Err(crate::tf!(
-            "{name} is a link: not written through",
-            name = escaped_name(&side)
-        ));
-    }
     // The sidecar is looked at before it is read, so that one another program writes after the
     // read is not written over with what was read.
     let read = crate::files::file_io::fingerprint_if_there(&side).map_err(named)?;
@@ -1362,6 +1512,16 @@ fn update(
         |e: std::io::Error| crate::untranslated!("{name}: {e}", name = escaped_name(&side), e);
     let write = |f: &mut std::fs::File| std::io::Write::write_all(f, text.bytes_to_write());
     crate::files::file_io::replace_what_was_read(&side, read, write).map_err(named)
+}
+
+/// Returns an error when the sidecar at `side` is a link, or could not be looked at.
+fn refuse_link(side: &Path) -> Result<(), ShownText> {
+    let name = escaped_name(side);
+    match crate::files::file_io::is_link(side) {
+        Err(e) => Err(crate::untranslated!("{name}: {e}", name, e)),
+        Ok(true) => Err(crate::tf!("{name} is a link: not written through", name)),
+        Ok(false) => Ok(()),
+    }
 }
 
 /// Returns the sidecar of `path` when there is one, as a name in the folder. A link counts, also
@@ -1816,6 +1976,19 @@ fn tree_paths_for(keywords: &[String], paths: Vec<String>) -> Vec<String> {
     out
 }
 
+/// `xmp` with its rating set to `stars`, as an attribute of its first rdf:Description. Returns
+/// `None` if it has no rdf:Description to put it in.
+pub(crate) fn set_rating(xmp: &Packet, stars: u8) -> Option<Packet> {
+    // The rating it has goes first, under any prefix bound to XMP's namespace and in whatever
+    // form and quotes it was written, so the sidecar never holds two, which darktable and
+    // digiKam refuse as broken XML.
+    let xmp = xmp.without_property("xmp:Rating");
+    // It is written with the prefix that the sidecar binds to XMP's namespace, such as an old
+    // packet's xap, so it is the same property as the rating there.
+    let uri = "http://ns.adobe.com/xap/1.0/";
+    xmp.with_attribute_added("xmp", uri, "Rating", &stars.to_string())
+}
+
 /// `xmp` with `comment` in place of its comment's language shown, and the other languages of
 /// `read_from` kept (`comment_element`). An empty one is written as an empty element when
 /// `say_empty` is set. Returns `None` if `xmp` has no rdf:Description.
@@ -2043,6 +2216,12 @@ pub(crate) fn keyword_tree_changed(
         .chain(add.iter().map(String::as_str))
         .collect();
     keyword_paths(all.into_iter())
+}
+
+/// Writes a small JPEG at `path` with an XMP packet of `properties` (`tests::packet_of`).
+#[cfg(test)]
+pub(crate) fn jpeg_holding(path: &Path, properties: &str) {
+    tests::jpeg_with_xmp(path, &tests::packet_of(properties));
 }
 
 #[cfg(test)]
@@ -2750,7 +2929,7 @@ mod tests {
     }
 
     /// Writes a JPEG at `path` with the XMP packet `packet` inside it.
-    fn jpeg_with_xmp(path: &Path, packet: &str) {
+    pub(super) fn jpeg_with_xmp(path: &Path, packet: &str) {
         let mut base = Vec::new();
         let mut out = std::io::Cursor::new(&mut base);
         (image::RgbImage::new(4, 2).write_to(&mut out, image::ImageFormat::Jpeg)).unwrap();
@@ -4662,5 +4841,58 @@ mod tests {
             assert_eq!(handed_back.is_err(), is_refused);
             assert_eq!(std::fs::read(sidecar(&file)).unwrap(), bytes);
         }
+    }
+
+    /// A packet whose rdf:Description ends its start tag with the start of `properties`, and
+    /// holds the rest.
+    pub(super) fn packet_of(properties: &str) -> String {
+        format!(
+            "<x:xmpmeta xmlns:x=\"adobe:ns:meta/\"><rdf:RDF \
+             xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\"><rdf:Description \
+             rdf:about=\"\" xmlns:xmp=\"http://ns.adobe.com/xap/1.0/\" \
+             xmlns:dc=\"http://purl.org/dc/elements/1.1/\"{properties}</rdf:Description>\
+             </rdf:RDF></x:xmpmeta>"
+        )
+    }
+
+    /// A sidecar gets only the fields it lacks. One it has stays, also when it is empty, as a
+    /// comment cleared in Glimt is, or differs from the image's. With neither keywords nor a
+    /// comment it gets both, as it would otherwise hide the other in the image.
+    #[test]
+    fn only_what_a_sidecar_lacks_is_filled_in() {
+        use super::{SidecarFields, lacking_in, with_lacking};
+        let subject =
+            |k: &str| format!("<dc:subject><rdf:Bag><rdf:li>{k}</rdf:li></rdf:Bag></dc:subject>");
+        let comment = "<dc:description><rdf:Alt><rdf:li xml:lang=\"x-default\">Harbour</rdf:li>\
+                       </rdf:Alt></dc:description>";
+        let packet = |properties: String| Packet::for_test(&packet_of(&properties));
+        let inside = packet(format!(" xmp:Rating=\"3\">{}{comment}", subject("Oslo")));
+        let all = SidecarFields::ALL;
+        let only_keywords = SidecarFields {
+            stars: false,
+            comment: false,
+            alt_text: false,
+            ..all
+        };
+        let fill = |side: &Packet, own, fields| {
+            let filled = with_lacking(side, Some(&inside), own, fields).unwrap();
+            let read = super::parse(&filled);
+            let rating = super::rating(&filled).map_or(String::new(), |n| n.to_string());
+            [rating, read.keywords.join(","), read.comment]
+        };
+        let new = Packet::new_sidecar();
+        assert_eq!(fill(&new, None, all), ["3", "Oslo", "Harbour"]);
+        // Glimt's own stars go before the image's, also when they were taken off.
+        assert_eq!(fill(&new, Some(5), all)[0], "5");
+        assert_eq!(fill(&new, Some(0), all)[0], "");
+        assert_eq!(fill(&new, None, only_keywords), ["", "Oslo", "Harbour"]);
+        let bergen = subject("Bergen");
+        let cleared = "<dc:description><rdf:Alt/></dc:description>";
+        let own = packet(format!(" xmp:Rating=\"1\">{bergen}{cleared}"));
+        let filled = with_lacking(&own, Some(&inside), Some(5), all);
+        assert_eq!(text(filled), text(Some(own.clone())));
+        assert!(!lacking_in(&own, Some(&inside), Some(5)).has_any_of(all));
+        let half = packet(format!(">{bergen}"));
+        assert_eq!(fill(&half, None, all), ["3", "Bergen", "Harbour"]);
     }
 }

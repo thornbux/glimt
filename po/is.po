@@ -4512,3 +4512,103 @@ msgstr "Engin skrá verður eftir úr 1 hópi."
 #, fuzzy
 msgid "No file is left of {n} groups."
 msgstr "Engin skrá verður eftir úr {n} hópum."
+
+#: src/ui/actions.rs
+#, fuzzy
+msgid "Check Sidecars…"
+msgstr "Athuga hliðarskrár…"
+
+#: src/features/check_sidecars.rs
+#, fuzzy
+msgid "Check Sidecars"
+msgstr "Athuga hliðarskrár"
+
+#: src/features/check_sidecars.rs
+#, fuzzy
+msgid "Look in"
+msgstr "Leita í"
+
+#: src/features/check_sidecars.rs
+#, fuzzy
+msgid "The {count} in the list"
+msgstr "Á listanum: {count}"
+
+#: src/features/check_sidecars.rs
+#, fuzzy
+msgid "The {n} selected"
+msgstr "Valdar: {n}"
+
+#: src/features/check_sidecars.rs
+#, fuzzy
+msgid "File types"
+msgstr "Skráargerðir"
+
+#: src/features/check_sidecars.rs
+#, fuzzy
+msgid "The types in grey are not checked, as Glimt does not read their metadata."
+msgstr "Gráu gerðirnar eru ekki athugaðar, því Glimt les ekki lýsigögn þeirra."
+
+#: src/features/check_sidecars.rs
+#, fuzzy
+msgid "Sidecars written: {n}"
+msgstr "Skrifaðar hliðarskrár: {n}"
+
+#: src/features/check_sidecars.rs
+#, fuzzy
+msgid "Missing:"
+msgstr "Vantar:"
+
+#: src/features/check_sidecars.rs
+#, fuzzy
+msgid "Stars"
+msgstr "Stjörnur"
+
+#: src/features/check_sidecars.rs
+#, fuzzy
+msgid "A sidecar with neither keywords nor a comment gets both, as it would otherwise hide the other in the image."
+msgstr "Hliðarskrá án bæði efnisorða og athugasemdar fær hvort tveggja, því annars myndi hún fela hitt í myndinni."
+
+#: src/features/check_sidecars.rs
+#, fuzzy
+msgid "No sidecar lacks any of these."
+msgstr "Enga hliðarskrá vantar neitt af þessu."
+
+#: src/features/check_sidecars.rs
+#, fuzzy
+msgid "Sidecars that lack some of these: {n}"
+msgstr "Hliðarskrár sem vantar eitthvað af þessu: {n}"
+
+#: src/features/check_sidecars.rs
+#, fuzzy
+msgid "Make {new} new sidecars and add to {old}? The image files are not changed."
+msgstr "Búa til nýjar hliðarskrár ({new}) og bæta við þær sem fyrir eru ({old})? Myndskránum er ekki breytt."
+
+#: src/features/check_sidecars.rs
+#, fuzzy
+msgid "Write"
+msgstr "Skrifa"
+
+#: src/features/check_sidecars.rs
+#, fuzzy
+msgid "Write Sidecars…"
+msgstr "Skrifa hliðarskrár…"
+
+#: src/features/check_sidecars.rs
+#, fuzzy
+msgid "Writing sidecars"
+msgstr "Skrifar hliðarskrár"
+
+#: src/features/check_sidecars.rs
+#, fuzzy
+msgid "The sidecar could not be written for {count}"
+msgstr "Ekki tókst að skrifa hliðarskrá fyrir {count}"
+
+#: src/features/check_sidecars.rs
+#, fuzzy
+msgid "{name}: {what} (added to the sidecar)"
+msgstr "{name}: {what} (bætt við hliðarskrána)"
+
+#: src/features/check_sidecars.rs
+#, fuzzy
+msgid "{name}: {what} (new sidecar)"
+msgstr "{name}: {what} (ný hliðarskrá)"

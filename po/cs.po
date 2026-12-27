@@ -4538,3 +4538,103 @@ msgstr "Z 1 skupiny nezůstane žádný soubor."
 #, fuzzy
 msgid "No file is left of {n} groups."
 msgstr "Z {n} skupin nezůstane žádný soubor."
+
+#: src/ui/actions.rs
+#, fuzzy
+msgid "Check Sidecars…"
+msgstr "Zkontrolovat doprovodné soubory…"
+
+#: src/features/check_sidecars.rs
+#, fuzzy
+msgid "Check Sidecars"
+msgstr "Kontrola doprovodných souborů"
+
+#: src/features/check_sidecars.rs
+#, fuzzy
+msgid "Look in"
+msgstr "Hledat v"
+
+#: src/features/check_sidecars.rs
+#, fuzzy
+msgid "The {count} in the list"
+msgstr "V seznamu: {count}"
+
+#: src/features/check_sidecars.rs
+#, fuzzy
+msgid "The {n} selected"
+msgstr "Vybrané: {n}"
+
+#: src/features/check_sidecars.rs
+#, fuzzy
+msgid "File types"
+msgstr "Typy souborů"
+
+#: src/features/check_sidecars.rs
+#, fuzzy
+msgid "The types in grey are not checked, as Glimt does not read their metadata."
+msgstr "Šedé typy se nekontrolují, protože Glimt nečte jejich metadata."
+
+#: src/features/check_sidecars.rs
+#, fuzzy
+msgid "Sidecars written: {n}"
+msgstr "Zapsané doprovodné soubory: {n}"
+
+#: src/features/check_sidecars.rs
+#, fuzzy
+msgid "Missing:"
+msgstr "Chybí:"
+
+#: src/features/check_sidecars.rs
+#, fuzzy
+msgid "Stars"
+msgstr "Hvězdičky"
+
+#: src/features/check_sidecars.rs
+#, fuzzy
+msgid "A sidecar with neither keywords nor a comment gets both, as it would otherwise hide the other in the image."
+msgstr "Doprovodný soubor bez klíčových slov i komentáře dostane obojí, jinak by skryl to druhé v obrázku."
+
+#: src/features/check_sidecars.rs
+#, fuzzy
+msgid "No sidecar lacks any of these."
+msgstr "Žádnému doprovodnému souboru nic z toho nechybí."
+
+#: src/features/check_sidecars.rs
+#, fuzzy
+msgid "Sidecars that lack some of these: {n}"
+msgstr "Doprovodné soubory, kterým něco z toho chybí: {n}"
+
+#: src/features/check_sidecars.rs
+#, fuzzy
+msgid "Make {new} new sidecars and add to {old}? The image files are not changed."
+msgstr "Vytvořit nové doprovodné soubory ({new}) a doplnit stávající ({old})? Soubory obrázků se nezmění."
+
+#: src/features/check_sidecars.rs
+#, fuzzy
+msgid "Write"
+msgstr "Zapsat"
+
+#: src/features/check_sidecars.rs
+#, fuzzy
+msgid "Write Sidecars…"
+msgstr "Zapsat doprovodné soubory…"
+
+#: src/features/check_sidecars.rs
+#, fuzzy
+msgid "Writing sidecars"
+msgstr "Zápis doprovodných souborů"
+
+#: src/features/check_sidecars.rs
+#, fuzzy
+msgid "The sidecar could not be written for {count}"
+msgstr "Doprovodný soubor nelze zapsat pro {count}"
+
+#: src/features/check_sidecars.rs
+#, fuzzy
+msgid "{name}: {what} (added to the sidecar)"
+msgstr "{name}: {what} (doplní se do doprovodného souboru)"
+
+#: src/features/check_sidecars.rs
+#, fuzzy
+msgid "{name}: {what} (new sidecar)"
+msgstr "{name}: {what} (nový doprovodný soubor)"

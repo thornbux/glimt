@@ -561,6 +561,9 @@ config! {
     last_update_check: String = String::new(),
     /// The newer version whose offer the user dismissed in the status bar, as X.Y.Z.
     dismissed_update_version: String = String::new(),
+    /// The file types that Check Sidecars checks or leaves out other than it does by itself, which
+    /// is to check RAW files and no others, such as "NEF JPEG".
+    check_sidecars_types: String = String::new(),
 }
 
 impl Config {

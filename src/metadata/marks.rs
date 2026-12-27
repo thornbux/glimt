@@ -7,7 +7,6 @@ use crate::files::config::{OwnPath, fits_on_a_line, old_marks_file};
 use crate::files::file_io::{Checked, ListedFile, Transfer};
 use crate::files::journal::MarksAtNewNames;
 use crate::files::trash::ForgottenMarks;
-use crate::metadata::xmp_packet::Packet;
 use crate::support::format::ShownText;
 use crate::support::format::escaped_name;
 use crate::support::threads::lock_even_if_poisoned;
@@ -1237,24 +1236,12 @@ fn has_form_of_marks_line(line: &[u8]) -> bool {
 /// rdf:Description. Without a sidecar, 0 stars writes none.
 pub fn write_xmp(path: &Path, stars: u8) -> Result<(), ShownText> {
     use crate::files::file_io::IfMissing;
+    use crate::metadata::xmp;
     let if_missing = match stars {
         0 => IfMissing::LeaveMissing,
         _ => IfMissing::Create,
     };
-    crate::metadata::xmp::update_sidecar(path, if_missing, |x| set_rating(x, stars))
-}
-
-/// `xmp` with its rating set to `stars`, as an attribute of its first rdf:Description. Returns
-/// `None` if it has no rdf:Description to put it in.
-fn set_rating(xmp: &Packet, stars: u8) -> Option<Packet> {
-    // The rating it has goes first, under any prefix bound to XMP's namespace and in whatever
-    // form and quotes it was written, so the sidecar never holds two, which darktable and
-    // digiKam refuse as broken XML.
-    let xmp = xmp.without_property("xmp:Rating");
-    // It is written with the prefix that the sidecar binds to XMP's namespace, such as an old
-    // packet's xap, so it is the same property as the rating there.
-    let uri = "http://ns.adobe.com/xap/1.0/";
-    xmp.with_attribute_added("xmp", uri, "Rating", &stars.to_string())
+    xmp::update_sidecar(path, if_missing, |x| xmp::set_rating(x, stars))
 }
 
 /// Whether the stars of a file with `(bits, stars)` in Glimt are those, and not the ones the file
@@ -1286,7 +1273,7 @@ mod tests {
     /// `super::set_rating` of the packet `xmp`, as text.
     fn set_rating(xmp: &str, stars: u8) -> Option<String> {
         let packet = crate::metadata::xmp_packet::Packet::for_test(xmp);
-        super::set_rating(&packet, stars).map(|p| p.text_for_test().to_owned())
+        crate::metadata::xmp::set_rating(&packet, stars).map(|p| p.text_for_test().to_owned())
     }
 
     /// A mark set during Rename Many at the photo's new name is added to the photo's own marks

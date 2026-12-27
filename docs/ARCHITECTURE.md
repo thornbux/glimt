@@ -49,6 +49,7 @@ holds only its `mod` lines, and a new module goes into the folder of what it doe
 | `src/ui/theme.rs` | The look: fonts, themes (`themes/*.theme` and the user's own), the desktop's style |
 | `src/features.rs` | **The features/ folder:** features with a window or a job of their own |
 | `src/features/check.rs` | File → Check Images |
+| `src/features/check_sidecars.rs` | Edit → Check Sidecars: what sidecars lack of the images' and Glimt's stars, keywords, comments and alt texts, and the writing of it |
 | `src/features/copy_for_sharing.rs` | File → Copy for Sharing: its dialog and its job |
 | `src/features/duplicates.rs` | Find Duplicates |
 | `src/features/tools.rs` | Tools (Geeqie's plugins): desktop files whose command runs on the selected files |

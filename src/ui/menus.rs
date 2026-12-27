@@ -699,6 +699,7 @@ impl crate::App {
         // On the shown image, so not in the Select menu beside the copies of the selection.
         menu_item(ui, chosen, Action::CopyImage);
         menu_item(ui, chosen, Action::FocusKeywords);
+        menu_item(ui, chosen, Action::CheckSidecars);
         ui.separator();
         self.tools_menu(ui);
         ui.separator();

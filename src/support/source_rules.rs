@@ -3645,6 +3645,7 @@ fn every_setting_has_a_control_in_preferences() {
         ("print_footer", "the print dialog"),
         ("print_two_sided", "the print dialog"),
         ("last_update_check", "the daily update check"),
+        ("check_sidecars_types", "the Check Sidecars window"),
         (
             "dismissed_update_version",
             "the status bar's Dismiss of an update",
@@ -4723,6 +4724,10 @@ fn sidecars_are_written_through_write_sidecars() {
         ("metadata/lightroom.rs", "write_imported"),
     ];
     const HOMES: &[(&str, &[(&str, &str)])] = &[
+        (
+            "fill_in_sidecar(",
+            &[("features/check_sidecars.rs", "write_what_sidecars_lack")],
+        ),
         ("write_changed(", IN_WRITE_SIDECARS),
         ("write_alt_text(", IN_WRITE_SIDECARS),
         ("add_keywords(", IN_WRITE_SIDECARS),
@@ -4793,7 +4798,14 @@ fn language_fields_keep_the_languages_read() {
             ],
         ),
         ("set_keywords(", &[("metadata/xmp.rs", "write_keywords")]),
-        ("set_comment(", &[("metadata/xmp.rs", "write_keywords")]),
+        (
+            "set_comment(",
+            &[
+                ("metadata/xmp.rs", "write_keywords"),
+                // It is given the image's packet, which holds the comment that the sidecar lacks.
+                ("metadata/xmp.rs", "with_lacking"),
+            ],
+        ),
     ];
     // A new keyword writer that passes the sidecar for both packets is found.
     let new_writer =

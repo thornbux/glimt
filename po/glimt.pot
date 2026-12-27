@@ -3636,3 +3636,83 @@ msgstr ""
 #: src/features/duplicates.rs
 msgid "No file is left of {n} groups."
 msgstr ""
+
+#: src/ui/actions.rs
+msgid "Check Sidecars…"
+msgstr ""
+
+#: src/features/check_sidecars.rs
+msgid "Check Sidecars"
+msgstr ""
+
+#: src/features/check_sidecars.rs
+msgid "Look in"
+msgstr ""
+
+#: src/features/check_sidecars.rs
+msgid "The {count} in the list"
+msgstr ""
+
+#: src/features/check_sidecars.rs
+msgid "The {n} selected"
+msgstr ""
+
+#: src/features/check_sidecars.rs
+msgid "File types"
+msgstr ""
+
+#: src/features/check_sidecars.rs
+msgid "The types in grey are not checked, as Glimt does not read their metadata."
+msgstr ""
+
+#: src/features/check_sidecars.rs
+msgid "Sidecars written: {n}"
+msgstr ""
+
+#: src/features/check_sidecars.rs
+msgid "Missing:"
+msgstr ""
+
+#: src/features/check_sidecars.rs
+msgid "Stars"
+msgstr ""
+
+#: src/features/check_sidecars.rs
+msgid "A sidecar with neither keywords nor a comment gets both, as it would otherwise hide the other in the image."
+msgstr ""
+
+#: src/features/check_sidecars.rs
+msgid "No sidecar lacks any of these."
+msgstr ""
+
+#: src/features/check_sidecars.rs
+msgid "Sidecars that lack some of these: {n}"
+msgstr ""
+
+#: src/features/check_sidecars.rs
+msgid "Make {new} new sidecars and add to {old}? The image files are not changed."
+msgstr ""
+
+#: src/features/check_sidecars.rs
+msgid "Write"
+msgstr ""
+
+#: src/features/check_sidecars.rs
+msgid "Write Sidecars…"
+msgstr ""
+
+#: src/features/check_sidecars.rs
+msgid "Writing sidecars"
+msgstr ""
+
+#: src/features/check_sidecars.rs
+msgid "The sidecar could not be written for {count}"
+msgstr ""
+
+#: src/features/check_sidecars.rs
+msgid "{name}: {what} (added to the sidecar)"
+msgstr ""
+
+#: src/features/check_sidecars.rs
+msgid "{name}: {what} (new sidecar)"
+msgstr ""

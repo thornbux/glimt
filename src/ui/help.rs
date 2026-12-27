@@ -599,6 +599,21 @@ pub(crate) const MANUAL: &[(&str, &str)] = &[
          `Escape` ends a long check. A folder of 100,000 photos takes some minutes.",
     ),
     (
+        "Checking sidecars",
+        "Edit → Check Sidecars… finds the images with stars, keywords, a comment or an alt text \
+         that their XMP sidecar (photo.jpg.xmp) lacks, in the list or among the selected files. \
+         Choose the file types: RAW files are checked and others are not until you turn them on, \
+         and Glimt remembers the choice. CR3, RAF, HEIC and other types in grey are not checked, as \
+         Glimt does not read their metadata.\n\n\
+         Check only reads. Write Sidecars… then asks, and makes new sidecars or adds to those \
+         there. It never changes a field that a sidecar has, also an empty one, and never the \
+         image files. Stars given in Glimt go before those in the image. Untick a field under \
+         Missing to leave it out; but a sidecar with neither keywords nor a comment gets both, as \
+         it would otherwise hide the other in the image.\n\n\
+         darktable and digiKam read these sidecars. Lightroom and other Adobe programs do not: for \
+         a RAW file they read photo.xmp, which Glimt leaves alone.",
+    ),
+    (
         "Finding duplicates",
         "`D` (File → Find Duplicates) opens a window that compares the images in the list by:\n\n\
          - checksum (identical files; only files of the same size are read)\n\
