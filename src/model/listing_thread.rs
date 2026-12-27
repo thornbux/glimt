@@ -470,7 +470,7 @@ impl Listing {
         // EXIF of every entry in a row, and the next image of a slideshow waited behind them.
         let mut gate =
             listing::ReadsFirst::for_files_anywhere(&self.awaited).ended_by(self.stop.clone());
-        let sizes = keep_files_with_size(&mut files, |(f, identity)| {
+        let sizes = keep_files_with_size(&mut files, &self.stop, |(f, identity)| {
             let path = self.dir.join(f);
             gate.before_a_look(&path);
             let m = looked_at(look_at(&path).metadata(), &path, &mut left_out)?;
@@ -493,6 +493,10 @@ impl Listing {
             }),
             false => Rows::unsorted(files),
         };
+        // Another listing took its place, and the entries not looked at are missing.
+        if self.stop.load(Ordering::Relaxed) {
+            return;
+        }
         let listed = Listed {
             dirs: Vec::new(),
             files: Ok(ListedRows::Rows(rows)),
@@ -1030,13 +1034,16 @@ pub(super) fn next_part_after(in_thread: Duration, in_window: Duration) -> Durat
 
 /// Keeps the `files` that `size` finds, and returns their sizes in the order kept. `size` is
 /// called once for each file, because a collection of 500,000 entries on a share would
-/// otherwise take a second system call for each.
+/// otherwise take a second system call for each. Once `stop` is set no more files are looked at,
+/// and they are left out: before, a collection left at once was looked through to its end, on a
+/// share for a long time (#405).
 fn keep_files_with_size(
     files: &mut Vec<ListedName>,
+    stop: &AtomicBool,
     mut size: impl FnMut(&mut ListedName) -> Option<u64>,
 ) -> Vec<u64> {
     let mut sizes = Vec::new();
-    files.retain_mut(|f| size(f).map(|n| sizes.push(n)).is_some());
+    files.retain_mut(|f| !stop.load(Ordering::Relaxed) && size(f).map(|n| sizes.push(n)).is_some());
     sizes
 }
 
@@ -1101,12 +1108,13 @@ mod tests {
     }
 
     /// A collection's entries are looked at with one call each: those found are kept with
-    /// their sizes, and those gone leave the list.
+    /// their sizes, and those gone leave the list. None is looked at after a stop.
     #[test]
     fn a_collection_is_checked_with_one_call_per_entry() {
         let mut files = vec![("a.jpg".into(), None), ("gone.jpg".into(), None)];
         let mut calls = 0;
-        let sizes = super::keep_files_with_size(&mut files, |f| {
+        let stop = std::sync::atomic::AtomicBool::new(false);
+        let sizes = super::keep_files_with_size(&mut files, &stop, |f| {
             calls += 1;
             (f.0 != "gone.jpg").then_some(7)
         });
@@ -1114,5 +1122,13 @@ mod tests {
             (files, sizes, calls),
             (vec![("a.jpg".into(), None)], vec![7], 2)
         );
+        let mut files = vec![("a.jpg".into(), None), ("b.jpg".into(), None)];
+        let mut calls = 0;
+        super::keep_files_with_size(&mut files, &stop, |_| {
+            calls += 1;
+            stop.store(true, std::sync::atomic::Ordering::Relaxed);
+            Some(7)
+        });
+        assert_eq!(calls, 1);
     }
 }

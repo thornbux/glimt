@@ -8269,14 +8269,14 @@ mod tests {
         assert!(matches!(listed, Took::Answer(_)));
         // One second of waits for the sizes and one for the keys.
         assert!(took >= Duration::from_millis(1700), "{took:?}");
-        // Another listing ends the wait.
+        // Another listing ends the wait, and this one sends no answer.
         awaited.set(vec![dir.join("shown.jpg")]);
         let began = Instant::now();
         app.start_listing(&ctx);
         app.folder.listing_stop.store(true, Ordering::Relaxed);
         let listed = app.folder.listing_rx.wait(Duration::from_secs(10));
         let took = began.elapsed();
-        assert!(matches!(listed, Took::Answer(_)));
+        assert!(matches!(listed, Took::Gone));
         assert!(took < Duration::from_millis(700), "{took:?}");
         awaited.set(Vec::new());
         test_mount(&dir, None);
