@@ -2208,8 +2208,8 @@ impl crate::App {
         // again, which on a slow share kept the list busy until the tree was read.
         let after_a_part = std::mem::replace(&mut self.folder.list_is_a_part, !whole);
         // Another program may have given the files other stars, in sidecars the list does not show.
+        #[cfg(feature = "marks")]
         if !after_a_part {
-            #[cfg(feature = "marks")]
             self.marks.held_by_files().forget_all();
             self.read_stars_of_search_again(ctx);
         }

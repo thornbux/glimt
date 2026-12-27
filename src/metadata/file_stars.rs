@@ -112,6 +112,16 @@ impl crate::App {
         }
     }
 
+    /// Gives the search's index the stars that the rows show, after a reading that may have read a
+    /// file before its row did. So the search never finds a file by other stars than its row shows.
+    pub(crate) fn give_index_the_stars_of_rows(&mut self) {
+        for (path, stars) in &self.marks.held_by_files().known {
+            if let (Some(stars), Ok(name)) = (stars, path.strip_prefix(self.folder.dir())) {
+                self.search.correct_stars_of(name.as_os_str(), *stars);
+            }
+        }
+    }
+
     /// Turns `read_xmp_stars` on or off. What was read of the files without it goes, as the
     /// index then holds no stars.
     pub(crate) fn set_read_xmp_stars(&mut self, ctx: &eframe::egui::Context, on: bool) {
@@ -210,6 +220,20 @@ mod tests {
             [0],
             "a photo just rated is still found"
         );
+        // A reading that read a file before its row did gives the search no older stars.
+        assert_eq!(shown(&mut app), ["", "★", "★★"]);
+        let name = app.list.files()[2].clone();
+        app.search.correct_stars_of(&name, 0);
+        app.give_index_the_stars_of_rows();
+        assert_eq!(found(&mut app, "-stars:2"), [0, 1]);
+        // A file that comes is found while the others are still being read again.
+        found(&mut app, "stars:2");
+        let _never_ends = app.search.hold_stars_reading();
+        std::fs::copy(&paths[2], dir.join("e.png")).unwrap();
+        crate::metadata::marks::write_xmp(&dir.join("e.png"), 3).unwrap();
+        app.start_listing(&ctx);
+        let is_found = |a: &crate::App| a.list.matches().is_some_and(|m| *m == [2, 3, 4]);
+        assert!(run_background_until(&mut app, &ctx, is_found));
 
         app.set_read_xmp_stars(&ctx, false);
         assert_eq!(found(&mut app, "stars:1"), [1]);

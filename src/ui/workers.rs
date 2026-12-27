@@ -103,6 +103,8 @@ impl crate::App {
         self.receive_marks(ctx);
         #[cfg(feature = "marks")]
         self.receive_file_stars(ctx);
+        #[cfg(feature = "marks")]
+        self.receive_stars_of_files(ctx);
         self.folder.receive_sort_folders();
         self.folder.receive_changes();
         self.info_panel.receive_keyword_tree();

@@ -191,8 +191,12 @@ pub(crate) struct Search {
     match_size_due: Option<Instant>,
     exif_index: ExifIndex,
     /// The folder was listed again since the index was read, so another program may have given
-    /// its files other stars. The next `stars:` search that reads them reads every file again.
+    /// its files other stars. The next `stars:` search that reads them reads them all again.
+    #[cfg(feature = "marks")]
     stars_may_be_old: bool,
+    /// The stars of every file, read again (`files_holding_stars`).
+    #[cfg(feature = "marks")]
+    stars_rx: Receiving<(Vec<(OsString, u8)>, threads::Working)>,
     /// The files whose keywords or comment changed after they were indexed. The next search
     /// that looks in the index ("exif:" or "date:") reads only these files again, not the whole
     /// folder.
@@ -252,6 +256,10 @@ impl Search {
         self.exif_to_read_again.clear();
         // Its reading of every file ends, because no one waits for it now.
         self.exif_index_rx = Receiving::none();
+        #[cfg(feature = "marks")]
+        {
+            (self.stars_may_be_old, self.stars_rx) = (false, Receiving::none());
+        }
     }
 
     /// Adds the sums of the matches' size that came to `size`.
@@ -300,6 +308,15 @@ impl Search {
         self.exif_index = ExifIndex::Read(index.collect());
     }
 
+    /// Makes the search wait for a reading of the files' stars that ends when what is returned
+    /// is dropped.
+    #[cfg(feature = "marks")]
+    pub(crate) fn hold_stars_reading(&mut self) -> mpsc::Sender<impl Sized + use<>> {
+        let (tx, rx) = mpsc::channel();
+        self.stars_rx = Receiving::of(rx);
+        tx
+    }
+
     /// Whether a reading of the EXIF index has answered.
     pub(crate) fn has_exif_index(&self) -> bool {
         self.exif_index.texts().is_some()
@@ -314,6 +331,10 @@ impl Search {
     }
 
     pub(crate) fn reads_index(&self) -> bool {
+        #[cfg(feature = "marks")]
+        if self.stars_rx.is_some() {
+            return true;
+        }
         self.exif_index_rx.is_some()
     }
 
@@ -479,6 +500,8 @@ impl crate::App {
         };
         // The files read again go into the index there is. Otherwise this is the whole index.
         self.search.exif_index.add(index);
+        #[cfg(feature = "marks")]
+        self.give_index_the_stars_of_rows();
         // The index was read from the list as it was, so names that came since are read too.
         self.index_new_names();
         self.update_search(ctx);
@@ -736,22 +759,54 @@ impl crate::App {
     }
 
     /// Files that hold `n` stars or more themselves, as `index_matches` finds them. After the
-    /// folder was listed again every file is read again, and the index there is answers meanwhile.
+    /// folder was listed again every file's stars are read again, while the index there is
+    /// answers. That is a reading of its own, so the names that the index lacks never wait for it.
+    #[cfg(feature = "marks")]
     fn files_holding_stars(&mut self, ctx: &egui::Context, n: u8) -> Option<Vec<usize>> {
-        let is_old = std::mem::take(&mut self.search.stars_may_be_old);
-        if is_old
-            && (self.search.exif_index.texts().is_some() || self.search.exif_index_rx.is_some())
-        {
-            self.search.read_exif_again(self.list.files().to_vec());
+        let has_index = self.search.exif_index.texts().is_some();
+        if self.search.stars_may_be_old && has_index && self.search.stars_rx.is_none() {
+            self.search.stars_may_be_old = false;
+            let (tx, rx) = answer_channel(&self.busy);
+            let (dir, files) = (self.folder.dir().to_path_buf(), self.list.files().to_vec());
+            let awaited = self.decoding.images_awaited().clone();
+            self.search.stars_rx = Receiving::of(rx);
+            let is_wanted = self.search.stars_rx.is_waited_for();
+            threads::spawn_answering(tx, ctx, move || {
+                stars_of_files(&dir, &files, (&is_wanted, &awaited))
+            });
         }
         self.index_matches(ctx, |entry| entry.stars >= n)
     }
 
-    /// Has a `stars:` search that reads the files' own stars read them again, as the folder was
-    /// listed again. One that is on now does so at once, and another when it is typed.
+    /// Takes the files' stars once they are read again, and runs a `stars:` search again with
+    /// them. A search that ended meanwhile keeps them for the next.
+    #[cfg(feature = "marks")]
+    pub(crate) fn receive_stars_of_files(&mut self, ctx: &egui::Context) {
+        let (read, _pointer) = match self.search.stars_rx.take() {
+            Took::Nothing => return,
+            Took::Answer(answer) => (answer.0, Some(answer.1)),
+            Took::Gone => {
+                self.tell_background_stopped(tr("The EXIF index"));
+                (Vec::new(), None)
+            }
+        };
+        for (name, stars) in read {
+            self.search.correct_stars_of(&name, stars);
+        }
+        self.give_index_the_stars_of_rows();
+        if self.search.is_about_marks() {
+            self.update_search(ctx);
+        }
+    }
+
+    /// Notes that the folder was listed again, so that a `stars:` search reads the files' own
+    /// stars again: one that is on now at once, and another when it is typed.
+    #[cfg(feature = "marks")]
     pub(crate) fn read_stars_of_search_again(&mut self, ctx: &egui::Context) {
-        self.search.stars_may_be_old = self.config.read_xmp_stars;
-        if self.config.read_xmp_stars && self.search.has_term_with(&["stars:"]) {
+        let search = &mut self.search;
+        let is_read = search.exif_index.texts().is_some() || search.exif_index_rx.is_some();
+        search.stars_may_be_old = self.config.read_xmp_stars && is_read;
+        if search.stars_may_be_old && search.has_term_with(&["stars:"]) {
             self.update_search(ctx);
         }
     }
@@ -775,7 +830,7 @@ impl crate::App {
 
     #[cfg(not(feature = "marks"))]
     fn star_matches(&mut self, ctx: &egui::Context, n: u8) -> Option<Vec<usize>> {
-        self.files_holding_stars(ctx, n)
+        self.index_matches(ctx, |entry| entry.stars >= n)
     }
 
     /// "mark:2" shows the files with mark 2, "stars:3" those with three stars or more.
@@ -1134,6 +1189,26 @@ fn day_of(path: &Path, exif_date: Option<&str>) -> Option<Day> {
         Day::from_text(&crate::support::format::local_time(
             i64::try_from(secs).ok()?,
         ))
+    })
+}
+
+/// The stars that each of `files` holds itself, read in parallel, as `exif_index` reads its text.
+#[cfg(feature = "marks")]
+fn stars_of_files(
+    dir: &Path,
+    files: &[OsString],
+    (is_wanted, awaited): (&(dyn Fn() -> bool + Sync), &ImagesAwaited),
+) -> Vec<(OsString, u8)> {
+    crate::support::threads::in_parts(files, small_alloc_threads(), |part, _| {
+        let mut gate = ReadsFirst::for_files_anywhere(awaited);
+        let mut out = Vec::with_capacity(part.len());
+        for name in part.iter().take_while(|_| is_wanted()) {
+            let path = dir.join(name);
+            gate.before_a_look(&path);
+            let stars = crate::metadata::file_stars::stars_held(&path).unwrap_or(0);
+            out.push((name.clone(), stars));
+        }
+        out
     })
 }
 

@@ -375,7 +375,9 @@ pub(crate) const MANUAL: &[(&str, &str)] = &[
          stars in Glimt: those in the sidecar (photo.jpg.xmp) if it has a rating, or else those \
          inside the image. `Alt+0` then hides them in Glimt; the image is left as it is, and so is the \
          sidecar unless stars are also written to sidecars. The first \
-         stars: search in a folder then reads all files once.\n\n\
+         stars: search in a folder then reads all files, and they are read again when the folder \
+         changes. `F5` reads them again too, which shows stars that another program changed in a \
+         sidecar already there.\n\n\
          These can be combined:\n\n\
          - terms one after the other must all match (sunset exif:canon stars:3)\n\
          - a - before exif:, re:, mark:, stars: or date: means it must not (sunset -exif:iphone)\n\
