@@ -17,7 +17,9 @@ impl crate::App {
     /// Draws the buttons over the image area `area` while the pointer moves in it or is on one of
     /// them, and returns the action of the one clicked. The zoom's lie `above_bottom` over the
     /// bottom, which leaves the film strip its place, and only in full screen, as the toolbar has
-    /// them in the window. An end of the list has no button that way.
+    /// them in the window. An end of the list has no button that way, but its place still takes the
+    /// click: the second of two quick clicks can come after the first reached the end, and would
+    /// then turn full screen on, as a double click on the image does.
     pub(super) fn image_buttons(
         &self,
         ui: &egui::Ui,
@@ -44,9 +46,8 @@ impl crate::App {
             let leads_on = self
                 .step(delta, false)
                 .is_some_and(|to| to != self.list.shown());
-            if leads_on || self.slideshow.is_running() {
-                buttons.push((action, egui::pos2(x, area.center().y)));
-            }
+            let is_drawn = leads_on || self.slideshow.is_running();
+            buttons.push((action, egui::pos2(x, area.center().y), is_drawn));
         }
         if let Some(above) = zoom_above_bottom {
             let zooms = [
@@ -59,11 +60,13 @@ impl crate::App {
             let step = SIZE + 8.0;
             let first = area.center().x - 1.5 * step;
             for (n, action) in zooms.into_iter().enumerate() {
-                buttons.push((action, egui::pos2(first + n as f32 * step, y)));
+                buttons.push((action, egui::pos2(first + n as f32 * step, y), true));
             }
         }
         let place = |at| egui::Rect::from_center_size(at, egui::Vec2::splat(SIZE));
-        let is_on_one = buttons.iter().any(|&(_, at)| place(at).contains(pointer));
+        let is_on_one = buttons
+            .iter()
+            .any(|&(_, at, _)| place(at).contains(pointer));
         let left = SHOWN_FOR - ui.input(|i| i.pointer.time_since_last_movement());
         if !is_on_one {
             if left <= 0.0 {
@@ -73,13 +76,16 @@ impl crate::App {
             ui.ctx().request_repaint_after(left);
         }
         let mut clicked = None;
-        for (action, at) in buttons {
+        for (action, at, is_drawn) in buttons {
             let id = ui
                 .scope_id()
                 .with(("image button", action.label().as_str()));
             let button = ui.interact(place(at), id, egui::Sense::click());
             let label = action.label();
-            button.widget_info(|| crate::ui::menus::spoken(egui::Role::Button, true, &label));
+            button.widget_info(|| crate::ui::menus::spoken(egui::Role::Button, is_drawn, &label));
+            if !is_drawn {
+                continue;
+            }
             let shade = if button.hovered() { 210 } else { 150 };
             let p = ui.painter();
             p.circle_filled(at, SIZE / 2.0, egui::Color32::from_black_alpha(shade));
@@ -165,6 +171,19 @@ mod tests {
         assert_eq!(app.list.shown(), 2);
         assert!(!toggled, "full screen by two clicks on a button");
         assert_eq!(draw(&mut app, 61.3, false, vec![]).0, [true, false, false]);
+
+        // The first click reaches the last image, which has no button there for the second.
+        app.show_file(&ctx, 1);
+        let _ = draw(&mut app, 65.0, false, vec![]);
+        let clicks = [click_at(next), vec![], click_at(next), vec![]];
+        for (k, events) in clicks.into_iter().enumerate() {
+            toggled |= draw(&mut app, 65.1 + 0.05 * k as f64, false, events).1;
+        }
+        assert_eq!(app.list.shown(), 2);
+        assert!(
+            !toggled,
+            "full screen by a click that reached the end and one more"
+        );
 
         let _ = draw(&mut app, 70.0, true, moved(300.0, 200.0));
         assert_eq!(draw(&mut app, 70.1, true, vec![]).0, [true, false, true]);

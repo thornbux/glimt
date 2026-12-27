@@ -721,8 +721,8 @@ pub(crate) const MANUAL: &[(&str, &str)] = &[
          stays, as the busy pointer, and also while a window or menu is open. Preferences → \
          Image turns this off.\n\n\
          Buttons for the previous and the next image show at the sides of the image while the pointer \
-         moves over it, and in full screen the zoom's at the bottom too. They change the image also \
-         when it is zoomed, where the arrow keys move the view. Preferences → Image turns them off.\n\n\
+         moves over it, and in full screen the zoom's at the bottom too. Previous and Next change \
+         the image also when it is zoomed, where the arrow keys move the view. Preferences → Image turns them off.\n\n\
          In full screen, `I` shows or hides the name, place and EXIF over the image. Preferences → \
          Image info template says what it shows, in Geeqie's form: %name%, %keywords%, %camera%, \
          %taken% and the other fields that Preferences lists, | between parts that are left out when empty, \\n for a \
