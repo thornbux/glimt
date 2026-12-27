@@ -12,6 +12,14 @@ and versions follow [Semantic Versioning](https://semver.org/).
   the view. "Show buttons over the image when the pointer moves" in Preferences → Image turns them
   off.
 
+### Fixed
+
+- A large JPEG whose part on screen could not be decoded, such as from a share away for a moment, is
+  tried again at full resolution when it is shown again after another image (#391).
+- Decoding of the part on screen of a large JPEG stops when another image is chosen in the grid (#406).
+- A collection left while it is read is no longer looked through to its end in the background, which
+  took long on a share (#405).
+
 ## [0.135.0] - 2026-12-27
 
 ### Fixed
