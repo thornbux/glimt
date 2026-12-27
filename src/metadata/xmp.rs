@@ -10,6 +10,9 @@ use crate::files::file_io::{
     Checked, IfMissing, ListedFile, StandsAlone, StepOutcome, Stepped, Transfer, copy_never_over,
     move_never_over,
 };
+use crate::files::file_io::{
+    KnownAs, fingerprint, fingerprint_before_reading, is_still_the_file, still_as_fingerprinted,
+};
 use crate::files::transfer_plan::{self, AfterSidecarStep, SidecarStep, StepFailed};
 use crate::images::save::DiskIdentity;
 use crate::metadata::xmp_packet::Packet;
@@ -1076,9 +1079,12 @@ pub(crate) fn fill_in_sidecar(
     own_stars: Option<u8>,
     fields: SidecarFields,
 ) -> Result<FilledIn, ShownText> {
-    // The image's own XMP is read before the lock, as `write_alt_text` reads it.
+    // The image's own XMP is read before the lock, as `write_alt_text` reads it. A photo that took
+    // the name after the read would get it, which a disk without inodes tells by this alone.
+    let before = fingerprint_before_reading(path).map_err(|e| ShownText::of(&e))?;
     let inside = read_embedded(path)?;
     let _lock = lock_sidecar(path);
+    is_still_the_file(path, KnownAs::fingerprint(before)).map_err(|e| ShownText::of(&e))?;
     let (mut left, mut is_written) = (Lacking::default(), false);
     update(path, IfMissing::Create, |x| {
         let filled = with_lacking(x, inside.as_ref(), own_stars, fields)?;
@@ -1109,9 +1115,12 @@ pub(crate) fn make_sidecar(
     if is_left_out() {
         return Ok(false);
     }
+    let before = fingerprint(path);
     let inside = read_embedded(path)?;
     let _lock = lock_sidecar(path);
-    if is_left_out() {
+    // As in `fill_in_sidecar`, but nothing is told, as nobody asked for this sidecar.
+    let is_the_one_read = before.is_some_and(|f| still_as_fingerprinted(path, f).is_some());
+    if is_left_out() || !is_the_one_read {
         return Ok(false);
     }
     let mut is_made = false;
@@ -4995,5 +5004,37 @@ mod tests {
         let filled = with_lacking(&new, Some(&inside), None, all).unwrap();
         assert_eq!(super::tree_paths_in(&filled), ["Places|Norway"]);
         assert_eq!(super::parse(&filled).comment, "Harbour");
+    }
+
+    /// A photo that takes the name of another between the read of that one's metadata and the
+    /// write gets none of it, also on a disk that gives no identities. The photos are swapped while
+    /// the write waits for the sidecar's lock, some time after its read began.
+    #[test]
+    fn a_photo_swapped_in_gets_none_of_the_others_metadata() {
+        use crate::files::file_io::{ListedFile, Unlisted};
+        let dir = crate::support::test_support::temp_dir();
+        let image = dir.join("a.jpg");
+        let subject = "><dc:subject><rdf:Bag><rdf:li>Oslo</rdf:li></rdf:Bag></dc:subject>";
+        for asked_for in [false, true] {
+            super::jpeg_holding(&image, subject);
+            let lock = super::lock_sidecar(&image);
+            let path = image.clone();
+            let write = std::thread::spawn(move || {
+                let file = ListedFile::not_from_the_list(path, Unlisted::Test);
+                match asked_for {
+                    true => {
+                        super::fill_in_sidecar(file.path(), None, super::SidecarFields::ALL).is_ok()
+                    }
+                    false => super::make_sidecar(&file, None, &false.into()).unwrap(),
+                }
+            });
+            // Swapped before the read, the test passes without showing anything.
+            std::thread::sleep(std::time::Duration::from_millis(100));
+            image::RgbImage::new(9, 9).save(dir.join("b.jpg")).unwrap();
+            std::fs::rename(dir.join("b.jpg"), &image).unwrap();
+            drop(lock);
+            assert!(!write.join().unwrap(), "asked for: {asked_for}");
+            assert!(!super::sidecar(&image).exists());
+        }
     }
 }

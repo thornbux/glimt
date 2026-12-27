@@ -137,6 +137,8 @@ pub(crate) struct Folder {
     listing_sends_parts: bool,
     /// What the list shown was read and sorted as (`ListedAs`), and whether it was read whole.
     listed_as: Option<(ListedAs, ListRead)>,
+    /// Whether the last listing that ended failed, so the list is not of what the folder holds.
+    could_not_be_read: bool,
     /// The list's own rows put in the order chosen in the Sort menu, in a thread, with no read
     /// of the folder (`App::sort_changed`), and the list's version when they were taken.
     resorted_rx: Receiving<Rows>,
@@ -249,6 +251,7 @@ impl Folder {
             lists_tree_in_parts: false,
             listing_sends_parts: false,
             listed_as: None,
+            could_not_be_read: false,
             resorted_rx: Receiving::none(),
             resorted_version: 0,
             first_part_shown: None,
@@ -436,6 +439,11 @@ impl Folder {
     /// before it is read.
     pub(crate) fn is_listing(&self) -> bool {
         self.listing_rx.is_some() || self.looking_up.is_some() || self.resorted_rx.is_some()
+    }
+
+    /// Whether the last listing that ended failed.
+    pub(crate) fn could_not_be_read(&self) -> bool {
+        self.could_not_be_read
     }
 
     /// What the list shown was read and sorted as, whether or not it was read whole.
@@ -1816,6 +1824,7 @@ impl crate::App {
                 self.folder.saved_rx.clear();
                 // What it was to read is not known any more, so the next listing reads it all.
                 self.folder.listed_as = None;
+                self.folder.could_not_be_read = true;
                 return self.tell_background_stopped(tr("Reading the folder"));
             }
             Took::Nothing => return,
@@ -1967,6 +1976,7 @@ impl crate::App {
     /// whole, after a whole listing of a folder or tree, and none for a collection or several
     /// folders.
     fn note_listed_as(&mut self, read: ListRead) {
+        self.folder.could_not_be_read = false;
         let types = self.shown_types();
         let c = &self.config;
         self.folder.listed_as =
@@ -2060,6 +2070,7 @@ impl crate::App {
     /// where a folder without access answers a new time at each look, it was read and told
     /// again every few seconds (#382).
     fn listing_failed(&mut self, unread: Unread) {
+        self.folder.could_not_be_read = true;
         let (path, e) = unread;
         let heading = tf!("Could not open {name}", name = escaped_name(path));
         self.notice
@@ -3399,6 +3410,37 @@ mod tests {
         tx.send(listed).unwrap();
         app.receive_answers(&ctx);
         assert_eq!(app.window.failed_writes_told(), 1);
+    }
+
+    /// A folder whose first listing failed gets its new sidecars once F5 has read it. Before, it
+    /// counted as looked in, so none were made until it was opened again (#437).
+    #[test]
+    fn a_folder_that_failed_to_open_gets_new_sidecars_after_f5() {
+        let dir = crate::support::test_support::temp_dir();
+        let keywords = "><dc:subject><rdf:Bag><rdf:li>Oslo</rdf:li></rdf:Bag></dc:subject>";
+        crate::metadata::xmp::jpeg_holding(&dir.join("a.jpg"), keywords);
+        let (mut app, ctx) = app_on(&dir);
+        app.config.new_sidecars = true;
+        app.config.check_sidecars_types = "JPEG".into();
+        app.list.set_files(Vec::new());
+        let (tx, rx) = std::sync::mpsc::channel();
+        app.folder.hold_listing(rx);
+        let listed = super::Listed {
+            dirs: Vec::new(),
+            files: Err((dir.clone(), std::io::Error::other("the disk failed"))),
+            left_out: Vec::new(),
+            read: Vec::new(),
+            tree_names: Default::default(),
+            read_in: std::time::Duration::ZERO,
+        };
+        tx.send(listed).unwrap();
+        use crate::support::test_support::run_background_until;
+        assert!(run_background_until(&mut app, &ctx, |a| !a.working()));
+        app.poll_background(&ctx);
+        app.refresh(&ctx);
+        assert!(run_background_until(&mut app, &ctx, |_| dir
+            .join("a.jpg.xmp")
+            .exists()));
     }
 
     /// A folder among several, or an entry of a collection, that cannot be read is left out

@@ -479,6 +479,11 @@ impl Listener {
         }
     }
 
+    /// Whether a command sent with `--wait` waits for its work to end.
+    pub(crate) fn awaits_an_outcome(&self) -> bool {
+        !self.awaiting_outcome.is_empty()
+    }
+
     /// The time that the window's ID still shows for, after `--remote identify`. It is `None`
     /// when that time has run out, or when no window was asked to show it.
     pub(crate) fn identify_time_left(&self) -> Option<std::time::Duration> {
@@ -571,6 +576,8 @@ impl crate::App {
         if is_query(waited) {
             return (waited.to_owned(), Some(reply));
         }
+        // The sidecars that nobody asked for would hold the answer until all are made (#438).
+        self.put_off_new_sidecars();
         // A failed write told before the command came is taken first, so that it does not
         // count as the command's.
         self.take_saves(ctx);
@@ -653,10 +660,9 @@ impl crate::App {
             let _ = awaited.reply.send(outcome);
             false
         });
-        // A write ends in its own thread, which asks for no frame, so the window looks again.
-        if !self.remote.awaiting_outcome.is_empty() {
-            ctx.request_repaint_after(std::time::Duration::from_millis(100));
-        }
+        // A write ends in its own thread, which asks for no frame, so the window looks again. It
+        // does so after the last answer too, for the new sidecars that were put off.
+        ctx.request_repaint_after(std::time::Duration::from_millis(100));
     }
 
     /// Whether `command` must wait before it is done. Every command waits while the place to
@@ -3357,6 +3363,40 @@ mod tests {
         app.tell_failed_write("Could not save the state");
         let why = super::not_done_reason(&outcome(&mut app, &answer).unwrap());
         assert_eq!(why.as_deref(), Some("Could not save the state"));
+    }
+
+    /// New sidecars that nobody asked for do not hold the answer of a command sent with `--wait`:
+    /// they are put off when it comes, and go on once it is answered (#438).
+    #[test]
+    fn wait_is_not_held_by_new_sidecars() {
+        let dir = crate::support::test_support::temp_dir();
+        let keywords = "><dc:subject><rdf:Bag><rdf:li>Oslo</rdf:li></rdf:Bag></dc:subject>";
+        for name in ["a.jpg", "b.jpg"] {
+            crate::metadata::xmp::jpeg_holding(&dir.join(name), keywords);
+        }
+        let (mut app, ctx) = app_on(&dir);
+        // The folder was open when the setting was turned on, so it is not looked in.
+        app.make_new_sidecars(&ctx);
+        app.config.new_sidecars = true;
+        let lock = crate::metadata::xmp::lock_sidecar(&dir.join("a.jpg"));
+        let files = [0, 1].map(|i| app.listed_file(i)).into();
+        app.write_new_sidecars(&ctx, files);
+        let (reply, answer) = std::sync::mpsc::channel();
+        let next = ("wait next".to_owned(), Some(reply), later());
+        app.remote.tx.send(next).unwrap();
+        app.receive_remote(&ctx);
+        assert!(app.file_operations.jobs()[0].was_stopped());
+        drop(lock);
+        let start = std::time::Instant::now();
+        while answer.try_recv().is_err() {
+            assert!(start.elapsed() < std::time::Duration::from_secs(20));
+            assert!(!dir.join("b.jpg.xmp").exists(), "made before the answer");
+            std::thread::sleep(std::time::Duration::from_millis(10));
+            app.receive_remote(&ctx);
+        }
+        let is_made = |_: &crate::App| dir.join("b.jpg.xmp").exists();
+        let made = crate::support::test_support::run_background_until(&mut app, &ctx, is_made);
+        assert!(made, "not gone on with");
     }
 
     /// An edit that goes on without its lock (NFS without lockd, a lock planted beside a
