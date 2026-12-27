@@ -3,6 +3,8 @@
 //! together, at the start of a word or early in the name, rank first. Here is also the EXIF
 //! index that `exif:` terms search, with each file's fields and keywords as one line.
 
+#[cfg(feature = "marks")]
+use crate::files::file_io::{self, FileFingerprint};
 use crate::model::folder::size_through;
 use crate::model::folder::{add_sent_sizes, gate_for_sizes, send_sizes_unless_on_a_share};
 use crate::model::list::FileRow;
@@ -118,7 +120,19 @@ pub(crate) struct IndexEntry {
     day: Option<Day>,
     /// The stars the file holds itself, 0 unless they are read (`read_xmp_stars`).
     stars: u8,
+    /// The file and its sidecar as they were when the stars were last read again, or `None` when
+    /// they were not, or could not be read (`stars_of_files`).
+    #[cfg(feature = "marks")]
+    stars_read_from: Option<StarsReadFrom>,
 }
+
+/// The fingerprints of a file and of its sidecar, if there is one, taken before both are read.
+#[cfg(feature = "marks")]
+type StarsReadFrom = (FileFingerprint, Option<FileFingerprint>);
+
+/// A file whose stars were read, by its name, with its stars and what they were read from.
+#[cfg(feature = "marks")]
+type StarsRead = (OsString, u8, Option<StarsReadFrom>);
 
 /// A kind of term that looks in the EXIF index, as `INDEX_TERMS` names it.
 #[derive(Clone, Copy)]
@@ -191,12 +205,13 @@ pub(crate) struct Search {
     match_size_due: Option<Instant>,
     exif_index: ExifIndex,
     /// The folder was listed again since the index was read, so another program may have given
-    /// its files other stars. The next `stars:` search that reads them reads them all again.
+    /// its files other stars. The next `stars:` search that reads them looks at them all again,
+    /// and reads those that changed.
     #[cfg(feature = "marks")]
     stars_may_be_old: bool,
-    /// The stars of every file, read again (`files_holding_stars`).
+    /// The stars of the files that changed, read again (`files_holding_stars`).
     #[cfg(feature = "marks")]
-    stars_rx: Receiving<(Vec<(OsString, u8)>, threads::Working)>,
+    stars_rx: Receiving<(Vec<StarsRead>, threads::Working)>,
     /// The files whose keywords or comment changed after they were indexed. The next search
     /// that looks in the index ("exif:" or "date:") reads only these files again, not the whole
     /// folder.
@@ -245,8 +260,22 @@ impl Search {
         let (ExifIndex::Read(index) | ExifIndex::Died(index)) = &mut self.exif_index else {
             return false;
         };
-        let held = index.get_mut(name).map(|entry| &mut entry.stars);
-        held.is_some_and(|held| std::mem::replace(held, stars) != stars)
+        let Some(entry) = index.get_mut(name).filter(|entry| entry.stars != stars) else {
+            return false;
+        };
+        // These stars were not read from what was noted, so the file is read again next time.
+        (entry.stars, entry.stars_read_from) = (stars, None);
+        true
+    }
+
+    /// Notes what the stars of the file `name` were read from.
+    #[cfg(feature = "marks")]
+    fn note_stars_read_from(&mut self, name: &std::ffi::OsStr, from: Option<StarsReadFrom>) {
+        if let ExifIndex::Read(index) | ExifIndex::Died(index) = &mut self.exif_index
+            && let Some(entry) = index.get_mut(name)
+        {
+            entry.stars_read_from = from;
+        }
     }
 
     /// Drops the EXIF index of the folder, which exif: and date: terms read, and stops its
@@ -303,6 +332,8 @@ impl Search {
             text,
             day: None,
             stars: 0,
+            #[cfg(feature = "marks")]
+            stars_read_from: None,
         };
         let index = index.into_iter().map(|(n, t)| (n, entry(t)));
         self.exif_index = ExifIndex::Read(index.collect());
@@ -759,8 +790,9 @@ impl crate::App {
     }
 
     /// Files that hold `n` stars or more themselves, as `index_matches` finds them. After the
-    /// folder was listed again every file's stars are read again, while the index there is
-    /// answers. That is a reading of its own, so the names that the index lacks never wait for it.
+    /// folder was listed again the stars of the files that changed are read again, while the
+    /// index there is answers. That is a reading of its own, so the names that the index lacks
+    /// never wait for it.
     #[cfg(feature = "marks")]
     fn files_holding_stars(&mut self, ctx: &egui::Context, n: u8) -> Option<Vec<usize>> {
         // Not beside a reading of the index, which would add its older stars after these. The
@@ -770,7 +802,11 @@ impl crate::App {
         if search.stars_may_be_old && is_index_read && search.stars_rx.is_none() {
             self.search.stars_may_be_old = false;
             let (tx, rx) = answer_channel(&self.busy);
-            let (dir, files) = (self.folder.dir().to_path_buf(), self.list.files().to_vec());
+            let index = self.search.exif_index.texts();
+            let read_from =
+                |name: &OsString| index.and_then(|index| index.get(name)?.stars_read_from);
+            let files = (self.list.files().iter()).map(|name| (name.clone(), read_from(name)));
+            let (dir, files) = (self.folder.dir().to_path_buf(), files.collect::<Vec<_>>());
             let awaited = self.decoding.images_awaited().clone();
             self.search.stars_rx = Receiving::of(rx);
             let is_wanted = self.search.stars_rx.is_waited_for();
@@ -793,8 +829,9 @@ impl crate::App {
                 (Vec::new(), None)
             }
         };
-        for (name, stars) in read {
+        for (name, stars, read_from) in read {
             self.search.correct_stars_of(&name, stars);
+            self.search.note_stars_read_from(&name, read_from);
         }
         self.give_index_the_stars_of_rows();
         if self.search.is_about_marks() {
@@ -1195,24 +1232,49 @@ fn day_of(path: &Path, exif_date: Option<&str>) -> Option<Day> {
     })
 }
 
-/// The stars that each of `files` holds itself, read in parallel, as `exif_index` reads its text.
+/// Returns the stars that each of `files` holds itself, but for those that are, with their
+/// sidecars, as they were when their stars were last read. Each star that Glimt writes to a
+/// sidecar has the folder listed again, and before, every file was read again then (#434). The
+/// files are looked at and read in parallel, as `exif_index` reads its text.
 #[cfg(feature = "marks")]
 fn stars_of_files(
     dir: &Path,
-    files: &[OsString],
+    files: &[(OsString, Option<StarsReadFrom>)],
     (is_wanted, awaited): (&(dyn Fn() -> bool + Sync), &ImagesAwaited),
-) -> Vec<(OsString, u8)> {
+) -> Vec<StarsRead> {
     crate::support::threads::in_parts(files, small_alloc_threads(), |part, _| {
         let mut gate = ReadsFirst::for_files_anywhere(awaited);
-        let mut out = Vec::with_capacity(part.len());
-        for name in part.iter().take_while(|_| is_wanted()) {
+        let mut out = Vec::new();
+        for (name, before) in part.iter().take_while(|_| is_wanted()) {
             let path = dir.join(name);
             gate.before_a_look(&path);
-            let stars = crate::metadata::file_stars::stars_held(&path).unwrap_or(0);
-            out.push((name.clone(), stars));
+            let now = stars_read_from(&path);
+            if now.is_some() && now == *before {
+                continue;
+            }
+            // What could not be read is read again the next time, though nothing changed.
+            let read = threads::catch_panic(|| crate::metadata::xmp::stars(&path)).flatten();
+            out.push((
+                name.clone(),
+                read.unwrap_or(0),
+                now.filter(|_| read.is_some()),
+            ));
         }
         out
     })
+}
+
+/// Looks at the file at `path` and its sidecar. Returns `None` when either look failed, and when
+/// either was changed in the last few seconds: a file system may keep times of whole seconds, two
+/// on FAT, so another change just after this look could leave the same fingerprint.
+#[cfg(feature = "marks")]
+fn stars_read_from(path: &Path) -> Option<StarsReadFrom> {
+    let side = file_io::fingerprint_if_there(&crate::metadata::xmp::sidecar(path)).ok()?;
+    let file = file_io::fingerprint_of_file_read(path)?;
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
+    let settled = i64::try_from(now.ok()?.as_secs()).ok()? - 3;
+    let is_settled = |f: &FileFingerprint| f.2.0 < settled;
+    (is_settled(&file) && side.as_ref().is_none_or(is_settled)).then_some((file, side))
 }
 
 /// The EXIF fields of every file as one lowercase line, read in parallel (small_alloc_threads).
@@ -1251,6 +1313,8 @@ pub fn exif_index(
                     text: text.join(" ").to_lowercase(),
                     day,
                     stars,
+                    #[cfg(feature = "marks")]
+                    stars_read_from: None,
                 }
             });
             out.push((name.clone(), entry.unwrap_or_default()));
@@ -1494,6 +1558,44 @@ mod tests {
         app.search.exif_index_rx = super::Receiving::none();
         app.update_search(&ctx);
         assert!(app.search.stars_rx.is_some(), "not read after it");
+    }
+
+    /// Of files listed again, only those that changed, or whose sidecars did, have their stars
+    /// read again, and one that was changed a moment ago is always read.
+    /// Risk: with a `stars:` search shown, each star given reads a whole folder on a share.
+    #[test]
+    #[cfg(feature = "marks")]
+    fn only_changed_files_have_their_stars_read_again() {
+        let dir = crate::support::test_support::temp_dir();
+        let names = ["a.png", "b.png", "c.png"].map(std::ffi::OsString::from);
+        for name in &names {
+            image::RgbImage::new(4, 4).save(dir.join(name)).unwrap();
+        }
+        let long_ago = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_000_000_000);
+        let set_time = |path: &std::path::Path| {
+            let file = std::fs::File::options().write(true).open(path).unwrap();
+            file.set_modified(long_ago).unwrap();
+        };
+        names.iter().for_each(|name| set_time(&dir.join(name)));
+        let read = |files: &[(std::ffi::OsString, _)]| {
+            super::stars_of_files(&dir, files, (&|| true, &Default::default()))
+        };
+        let first: Vec<_> = names.iter().map(|name| (name.clone(), None)).collect();
+        let known: Vec<_> = (read(&first).into_iter())
+            .map(|(name, _, from)| (name, from))
+            .collect();
+        assert_eq!(known.len(), names.len());
+        assert!(read(&known).is_empty(), "read again though nothing changed");
+        let path = dir.join(&names[1]);
+        let side = crate::metadata::xmp::sidecar(&path);
+        crate::metadata::marks::write_xmp(&path, 4).unwrap();
+        for changed in ["just now", "settled"] {
+            let again = read(&known);
+            assert_eq!(again.len(), 1, "{changed}");
+            assert_eq!((&again[0].0, again[0].1), (&names[1], 4), "{changed}");
+            assert_eq!(again[0].2.is_some(), changed == "settled");
+            set_time(&side);
+        }
     }
 
     /// What a search depends on is read from its tree, as `parse` reads it, and never by a

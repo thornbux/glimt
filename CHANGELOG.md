@@ -12,6 +12,11 @@ and versions follow [Semantic Versioning](https://semver.org/).
   existing sidecars once you say yes. A field that a sidecar has is never changed, nor are the image
   files.
 
+### Fixed
+
+- With stars read from files and a `stars:` search shown, a star given no longer has every file of
+  the folder read again when Glimt writes it to a sidecar, but only the file that changed (#434).
+
 ### Changed
 
 - The manual tells what a slideshow reads ahead: the images it shows next, in random order too.
