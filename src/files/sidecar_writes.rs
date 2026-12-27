@@ -110,27 +110,24 @@ impl crate::App {
             };
             return self.file_operations.hold_sidecar_writes([waiting]);
         }
-        self.send_sidecar_write(ctx, activity.into(), files, write, report);
+        let writes = JobWrites::TheirSidecars;
+        self.send_sidecar_write(ctx, (activity.into(), writes), files, write, report);
     }
 
     /// Sends the sidecar write of `write_sidecars` to the thread of the sidecar writes as a job,
     /// once it waits for no rename and no listing. `write` is given the place of each of `files`
-    /// and its name.
-    fn send_sidecar_write(
+    /// and its name. The new sidecars that nobody asked for (`JobWrites::NewSidecars`) come here
+    /// at once, as they are only made while nothing else runs.
+    pub(crate) fn send_sidecar_write(
         &mut self,
         ctx: &egui::Context,
-        activity: ShownText,
+        (activity, writes): (ShownText, JobWrites),
         files: Vec<ListedFile>,
         write: impl Fn(usize, &Path) -> Result<(), ShownText> + Send + 'static,
         report: impl FnOnce(usize, &Job) -> Option<ShownText> + Send + 'static,
     ) {
         let paths: Vec<PathBuf> = files.iter().map(|f| f.path().to_path_buf()).collect();
-        let Some(job) = self.start_job_of(
-            activity,
-            paths.len(),
-            JobWrites::TheirSidecars,
-            paths.clone(),
-        ) else {
+        let Some(job) = self.start_job_of(activity, paths.len(), writes, paths.clone()) else {
             return;
         };
         // A write of one file is an edit the user made, such as the info panel's save, which may
@@ -374,7 +371,8 @@ impl crate::App {
             let (files, places): (Vec<ListedFile>, Vec<usize>) = files.into_iter().unzip();
             let write =
                 move |j: usize, path: &Path| write(*places.get(j).ok_or_else(broke_here)?, path);
-            self.send_sidecar_write(ctx, activity, files, write, report);
+            let writes = JobWrites::TheirSidecars;
+            self.send_sidecar_write(ctx, (activity, writes), files, write, report);
         }
     }
 }

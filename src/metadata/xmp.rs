@@ -1090,11 +1090,19 @@ pub(crate) fn fill_in_sidecar(
 }
 
 /// Makes a sidecar for the image at `path` with all that `lacking` finds, and returns whether it
-/// did. One that is there, or that cannot be looked at, is left as it is.
-pub(crate) fn make_sidecar(path: &Path, own_stars: Option<u8>) -> Result<bool, ShownText> {
+/// did. One that is there, or that cannot be looked at, is left as it is, and none is made for an
+/// image that was moved, renamed or deleted, or is no longer the `image` listed.
+pub(crate) fn make_sidecar(image: &ListedFile, own_stars: Option<u8>) -> Result<bool, ShownText> {
+    use crate::files::file_io::is_surely_gone;
+    let path = image.path();
+    let is_left_out =
+        || !is_surely_gone(&sidecar(path)) || is_surely_gone(path) || image.check().is_err();
+    if is_left_out() {
+        return Ok(false);
+    }
     let inside = read_embedded(path)?;
     let _lock = lock_sidecar(path);
-    if !crate::files::file_io::is_surely_gone(&sidecar(path)) {
+    if is_left_out() {
         return Ok(false);
     }
     let mut is_made = false;

@@ -15,8 +15,8 @@ use crate::support::threads::lock_even_if_poisoned;
 use crate::support::threads::{self, Busy, Unwaited};
 use crate::viewer::view::Failure;
 use std::collections::HashSet;
-use std::ffi::OsString;
-use std::os::unix::ffi::OsStringExt;
+use std::ffi::{OsStr, OsString};
+use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::path::{Path, PathBuf};
 
 /// The last save that failed, of a file of the user's or of Glimt's own, for the window to tell
@@ -4854,26 +4854,37 @@ pub(crate) fn device_of_volume_now(volume: &std::ffi::OsStr) -> Option<u64> {
     meta.file_type().is_block_device().then(|| meta.rdev())
 }
 
-/// Returns whether `dir` is on a memory card or a USB disk, as the kernel tells of its disk. Where
-/// that cannot be asked (btrfs, an encrypted disk), it is one mounted where the desktop mounts what
-/// is plugged in. A folder that cannot be looked at counts as on one.
+/// Returns whether `dir` is on a memory card or a USB disk, as the kernel tells of its disk, or of
+/// the disk its mount names where the file system has a number of its own (btrfs). Where neither
+/// tells, it is one mounted where the desktop mounts what is plugged in. A folder that cannot be
+/// looked at counts as on one.
 pub(crate) fn is_on_a_removable_disk(dir: &Path) -> bool {
     use std::os::unix::fs::MetadataExt;
+    let is_removable = |device: u64| {
+        let (major, minor) = (libc::major(device), libc::minor(device));
+        let disk = PathBuf::from(format!("/sys/dev/block/{major}:{minor}"));
+        is_removable(&crate::model::listing::real_dir(&disk))
+    };
     let device = match look_through(dir) {
         Look::There(meta, _) => meta.dev(),
         Look::Gone(_) | Look::CannotTell(..) => return true,
     };
-    let (major, minor) = (libc::major(device), libc::minor(device));
-    let disk = PathBuf::from(format!("/sys/dev/block/{major}:{minor}"));
-    is_removable(&crate::model::listing::real_dir(&disk)).unwrap_or_else(|| {
+    let of_its_mount = || {
+        let mounts = read_mount_table().ok()?;
+        let mounts = mounts_in(&mounts);
+        let disk = Path::new(OsStr::from_bytes(mount_holding(&mounts, dir)?.source));
+        let disk = disk.starts_with("/dev").then(|| look_through(disk))?;
+        is_removable(disk.metadata().ok()?.rdev())
+    };
+    (is_removable(device).or_else(of_its_mount)).unwrap_or_else(|| {
         let at = mount_point_of(dir).unwrap_or_default();
         at.starts_with("/media") || at.starts_with("/run/media")
     })
 }
 
 /// Returns whether the disk or partition in the folder `disk` of /sys can be taken out: it is on
-/// USB, is a memory card (SD) in a reader of its own, or says so itself. Returns `None` when the
-/// folder is of no real disk.
+/// USB, is a memory card (SD) in a reader of its own, or says so itself. An encrypted disk or a
+/// logical volume can when a disk under it can. Returns `None` when the folder is of no real disk.
 fn is_removable(disk: &Path) -> Option<bool> {
     use crate::images::decode::read_text;
     // A partition has its disk's folder above it.
@@ -4884,7 +4895,15 @@ fn is_removable(disk: &Path) -> Option<bool> {
     };
     let says = read("removable")?;
     if disk.components().any(|c| c.as_os_str() == "virtual") {
-        return None;
+        let under = disk.join("slaves");
+        let disks = names_in_folder(&under)?.into_iter();
+        let can =
+            disks.map(|name| is_removable(&crate::model::listing::real_dir(&under.join(name))));
+        return can.reduce(|a, b| match (a, b) {
+            (Some(true), _) | (_, Some(true)) => Some(true),
+            (Some(false), Some(false)) => Some(false),
+            _ => None,
+        })?;
     }
     let is_on_usb = |c: std::path::Component| c.as_os_str().as_encoded_bytes().starts_with(b"usb");
     let is_a_card = || read("device/type").is_some_and(|kind| kind.trim() == "SD");
@@ -8023,6 +8042,18 @@ mod tests {
             }
             assert_eq!(super::is_removable(&disk), expected, "{name}");
             assert_eq!(super::is_removable(&disk.join("part1")), expected, "{name}");
+        }
+        // An encrypted disk is as the disk under it.
+        let mapped = dir.join("virtual/block/dm-1");
+        std::fs::create_dir_all(mapped.join("slaves")).unwrap();
+        std::fs::write(mapped.join("removable"), "0\n").unwrap();
+        for (under, expected) in [
+            ("pci/nvme0/nvme0n1", false),
+            ("pci/usb2/2-1/block/sdb", true),
+        ] {
+            std::os::unix::fs::symlink(dir.join(under), mapped.join("slaves/x")).unwrap();
+            assert_eq!(super::is_removable(&mapped), Some(expected), "{under}");
+            std::fs::remove_file(mapped.join("slaves/x")).unwrap();
         }
     }
 }

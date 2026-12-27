@@ -140,6 +140,7 @@ const HANDED_TO_A_THREAD: &[&str] = &[
     "write_later_in_user_folders(",
     "run_in_background(",
     "write_sidecars(",
+    "send_sidecar_write(",
     "write_in_sidecar_thread(",
     "spawn_worker_pool(",
 ];
@@ -381,6 +382,7 @@ const WRITING_WORK: &[&str] = &[
     "start_job_of(",
     "run_in_background(",
     "write_sidecars(",
+    "send_sidecar_write(",
     "undo_on_the_way(",
     "WRITING",
 ];

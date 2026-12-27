@@ -715,6 +715,13 @@ impl FileOperations {
             .map(Arc::as_ref)
     }
 
+    /// Stops the jobs that make sidecars nobody asked for, after the file at hand.
+    pub(crate) fn stop_making_new_sidecars(&self) {
+        (self.jobs.iter())
+            .filter(|job| job.writes == JobWrites::NewSidecars)
+            .for_each(|job| job.ask_to_stop());
+    }
+
     /// Every job that a Stop still reaches stops after the file at hand.
     pub(crate) fn stop_jobs(&self) {
         self.jobs.iter().for_each(|job| job.ask_to_stop());
@@ -993,6 +1000,7 @@ impl crate::App {
     /// that were moved before their turn, and an Undo would put files back over a move.
     /// `start_job` and `run_in_background` ask it themselves, so no operation can leave it out.
     pub(crate) fn are_free_to_change(&mut self, paths: &[PathBuf]) -> bool {
+        self.put_off_new_sidecars();
         let saving =
             (self.file_operations.saving.iter()).any(|s| paths.iter().any(|p| s.starts_with(p)));
         let writing = (self.file_operations.jobs.iter())
@@ -1058,7 +1066,7 @@ impl crate::App {
             .map(|t| lock_even_if_poisoned(t))
             .collect();
         let running = (self.file_operations.jobs.iter())
-            .filter(|j| Arc::strong_count(j) > 1)
+            .filter(|j| Arc::strong_count(j) > 1 && j.writes != JobWrites::NewSidecars)
             .flat_map(|j| j.held_back_files.iter())
             .chain(held_back.iter().flat_map(|t| t.iter()))
             .chain(&for_logs.kept);
@@ -1177,7 +1185,10 @@ impl crate::App {
         // They wait for a checked list in `write_sidecars` instead, and their job holds back
         // every other operation (`are_free_to_change`'s `writing`). A job that changes none of
         // the user's files, such as a backup, is not refused either.
-        if writes != JobWrites::TheirSidecars
+        if writes != JobWrites::NewSidecars {
+            self.put_off_new_sidecars();
+        }
+        if !matches!(writes, JobWrites::TheirSidecars | JobWrites::NewSidecars)
             && !held_back_files.is_empty()
             && !self.are_free_to_change(&held_back_files)
         {

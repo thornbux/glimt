@@ -192,6 +192,11 @@ impl Window {
         self.close_requests < 3
     }
 
+    /// Returns whether a close waits for the files being written.
+    pub(crate) fn is_closing(&self) -> bool {
+        self.close_requests > 0
+    }
+
     /// Keeps a failed write for the frame's last notice, and forgets a close that waited for the
     /// writing. The window then stays open with the failure on screen, and the user's next close
     /// is a first close again.
@@ -372,6 +377,7 @@ impl crate::App {
         // open as in `guard_close`. Before, the close went on, and the failure was never told.
         #[cfg(test)]
         wait_in_a_test_for_the_writes_of_the_close();
+        self.put_off_new_sidecars();
         let failed_before = self.window.failed_writes_told;
         let is_writing = self.take_saves_and_check_writing(ctx);
         if self.window.failed_writes_told != failed_before && !self.window.is_closing_for_signal {

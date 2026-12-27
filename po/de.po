@@ -1786,7 +1786,7 @@ msgstr "Fehlende XMP-Begleitdateien beim Öffnen eines Ordners anlegen"
 
 #, fuzzy
 msgid "From the stars, keywords, comments and alt texts inside the images, for the file types chosen in Edit → Check Sidecars. Not on memory cards, USB disks or network folders."
-msgstr "Aus den Sternen, Schlagwörtern, Kommentaren und Alternativtexten in den Bildern, für die unter Bearbeiten → Begleitdateien prüfen  gewählten Dateitypen. Nicht auf Speicherkarten, USB-Datenträgern oder in Netzwerkordnern."
+msgstr "Aus den Sternen, Schlagwörtern, Kommentaren und Alternativtexten in den Bildern, für die unter Bearbeiten → Begleitdateien prüfen gewählten Dateitypen. Nicht auf Speicherkarten, USB-Datenträgern oder in Netzwerkordnern."
 
 #: src/ui/preferences.rs
 #, fuzzy
