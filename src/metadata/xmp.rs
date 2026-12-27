@@ -712,8 +712,8 @@ pub fn read(path: &Path) -> KeywordsAndComment {
     source(path).map_or_else(KeywordsAndComment::default, |x| parse(&x))
 }
 
-/// `read`, and the stars that the file holds (`stars_from`), 0 when they could not be read, for
-/// the search. Its sidecar and the XMP inside it are each read once.
+/// `read`, and the stars that the file holds (`stars_from`), or `None` when they could not be read,
+/// for the search. Its sidecar and the XMP inside it are each read once.
 pub(crate) fn read_with_stars(path: &Path) -> (KeywordsAndComment, Option<u8>) {
     let side = own_sidecar(path).map(|side| side.map(Packet::from_bytes));
     let inside = std::cell::OnceCell::new();
