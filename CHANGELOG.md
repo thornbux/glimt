@@ -5,6 +5,13 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed
+
+- With subfolders shown, some changes were not seen until F5 (#432): a photo that was edited in
+  place goes to its new place in an order by date or size once Glimt reads it again, a folder whose
+  modification time was put back after a change is read again, and the images of a subfolder that a
+  network folder failed to answer for stay in the list.
+
 ## [0.133.0] - 2026-12-27
 
 ### Added

@@ -173,6 +173,24 @@ impl SortKey {
             Sort::ExifOriginal | Sort::ExifDigitized => SortKey::Exif(true, None),
         }
     }
+
+    /// Returns whether this key in the order `by` is of another size or modification time than
+    /// the file read as `file` had, so that the file was written since the list was sorted.
+    pub(crate) fn is_older_than(
+        &self,
+        by: Sort,
+        (_, size, (secs, nanos)): crate::files::file_io::FileFingerprint,
+    ) -> bool {
+        match (by, self) {
+            (Sort::Size, SortKey::Size(Some(was))) => *was != size,
+            (Sort::Modified, SortKey::Time(Some(was))) => {
+                let now = i128::from(secs) * 1_000_000_000 + i128::from(nanos);
+                // Times before 1970 and after 2554 are not told apart in a key.
+                u64::try_from(now).is_ok_and(|now| now != *was)
+            }
+            _ => false,
+        }
+    }
 }
 
 /// Where the names of a list went when a part of a tree was merged into it
@@ -971,6 +989,9 @@ impl ReadWhole {
 pub struct FolderState {
     /// Its modification time, or `None` when it could not be read.
     pub modified: Option<std::time::SystemTime>,
+    /// Its change time in seconds and nanoseconds, which no program can put back, or `None` when
+    /// the folder could not be looked at or has no inode of its own.
+    changed: Option<(i64, i64)>,
     /// Its device and inode, and its change time in seconds and nanoseconds, or `None` when the
     /// folder could not be looked at or has no inode of its own. The change time tells it from
     /// another folder that was given the inode of one removed, which a copy with the same
@@ -984,23 +1005,41 @@ impl FolderState {
     pub(crate) fn of_time(modified: Option<std::time::SystemTime>) -> FolderState {
         FolderState {
             modified,
+            changed: None,
             who: None,
         }
     }
 
-    /// Returns the state of the folder at `path` from `look`, a look at it.
-    fn from_look(path: &Path, look: std::io::Result<std::fs::Metadata>) -> FolderState {
+    /// Returns the state of the folder at `path`, looked at with `look`.
+    pub(crate) fn of(
+        path: &Path,
+        look: impl FnOnce(&Path) -> crate::files::file_io::Look,
+    ) -> FolderState {
+        use crate::files::file_io::Look;
         use std::os::unix::fs::MetadataExt;
-        let Ok(meta) = look else {
-            return FolderState::default();
+        // Taken before the look, as a file may be made while a slow answer is on its way.
+        let before = std::time::SystemTime::now();
+        let meta = match look(path) {
+            Look::There(meta, _) => meta,
+            Look::Gone(_) | Look::CannotTell(..) => return FolderState::default(),
         };
         let changed = (meta.ctime(), meta.ctime_nsec());
         let id = crate::images::save::disk_identity_from_metadata(path, &meta).ok();
         FolderState {
             modified: meta.modified().ok(),
-            who: (id.map(|id| (id, changed)))
-                .filter(|_| is_past(changed, std::time::SystemTime::now(), LONGEST_TICK)),
+            changed: id.map(|_| changed),
+            who: (id.map(|id| (id, changed))).filter(|_| is_past(changed, before, LONGEST_TICK)),
         }
+    }
+
+    /// Returns whether the folder changed since it was `was`, by its times. A change time counts
+    /// only when both have one.
+    pub(crate) fn differs_from(&self, was: &FolderState) -> bool {
+        let put_back = self
+            .changed
+            .zip(was.changed)
+            .is_some_and(|(now, was)| now != was);
+        self.modified != was.modified || put_back
     }
 
     /// Returns whether this is surely the state `was`: the same folder with nothing in it made,
@@ -1806,7 +1845,8 @@ where
             // could not be looked at may be a link, so its real path is worked out too.
             // The top folder whose real path cannot be worked out is not read, and that is
             // told, as when it cannot be read.
-            if crate::files::file_io::is_link(&full).unwrap_or(true) {
+            let link = crate::files::file_io::is_link(&full);
+            if *link.as_ref().unwrap_or(&true) {
                 match canonical(&full) {
                     Err(e) if is_top => {
                         failed = true;
@@ -1815,6 +1855,11 @@ where
                     // A subfolder read again that is a link now and leads nowhere is told, as
                     // one that cannot be read.
                     Err(e) if is_start => return Some(Err((full, e))),
+                    // So is a folder whose look failed, as on a share that failed for a moment.
+                    // Before, it left the list with nothing told.
+                    Err(e) if link.is_err() && e.kind() != std::io::ErrorKind::NotFound => {
+                        return Some(Err((full, e)));
+                    }
                     // A link from a folder read again is left out, as the walk of the whole
                     // tree reads the folder it leads to by its own name. Followed, a link to
                     // the top read the whole tree again, and the folders it read were added to
@@ -1840,8 +1885,7 @@ where
             }
             // The state is taken before the folder is read, so the folder watcher sees a file
             // made while it is read, which the read itself may have missed.
-            let look = crate::files::file_io::look_through(&full).metadata();
-            let state = FolderState::from_look(&full, look);
+            let state = FolderState::of(&full, crate::files::file_io::look_through);
             let (dirs, files) = match list(&full, types) {
                 Ok(listed) => listed,
                 Err(e) if !is_top && e.kind() == std::io::ErrorKind::NotFound => Default::default(),
@@ -2070,8 +2114,7 @@ pub fn walk_tree(
         };
         gate.borrow_mut().before_a_look(folder);
         // Not through a link, which is no folder read.
-        let look = crate::files::file_io::look_at(folder).metadata();
-        let now = FolderState::from_look(folder, look);
+        let now = FolderState::of(folder, crate::files::file_io::look_at);
         now.is_still(was)
             && now.who.is_some_and(|((device, _), _)| {
                 *(keeps_inodes.entry(device))
@@ -2880,6 +2923,54 @@ mod tests {
             // The hidden folder is not listed itself, so its image is seen only through the link,
             // and it is named by its real path in the tree.
             assert_eq!(files, [".inner/c.jpg", "a.jpg"], "{top:?}");
+        }
+    }
+
+    /// A subfolder whose look fails is told as one that cannot be read, so that its images stay in
+    /// the list. Before, it was left out with nothing told, and its images left the list (#432).
+    #[test]
+    fn a_subfolder_whose_look_fails_is_told() {
+        let dir = crate::support::test_support::temp_dir();
+        // The system refuses to look at a name this long, but not because it is gone.
+        let fails = dir.join("x".repeat(300));
+        let walked: Vec<_> = super::walk_by(
+            &dir,
+            super::Types {
+                images: true,
+                raw: true,
+                videos: true,
+                hidden: false,
+            },
+            crate::images::save::disk_identity,
+            |p: &std::path::Path| std::fs::canonicalize(p),
+            |_, _| Ok((vec![fails.clone()], Vec::new())),
+        )
+        .collect();
+        let left_out: Vec<_> = walked.into_iter().filter_map(Result::err).collect();
+        assert_eq!(left_out.len(), 1, "{left_out:?}");
+        assert_eq!(left_out[0].0, fails);
+    }
+
+    /// A folder whose modification time was put back after a change differs from what it was, by
+    /// its change time. Before, the watcher never saw such a change (#432).
+    #[test]
+    fn a_folder_with_its_time_put_back_is_seen_to_change() {
+        use crate::files::file_io::look_through;
+        let dir = crate::support::test_support::temp_dir();
+        let was = super::FolderState::of(&dir, look_through);
+        assert!(!super::FolderState::of(&dir, look_through).differs_from(&was));
+        let start = std::time::Instant::now();
+        // The clock of the change times goes in ticks, so the change is made until one has passed.
+        loop {
+            std::fs::write(dir.join("a.jpg"), "x").unwrap();
+            let folder = std::fs::File::open(&*dir).unwrap();
+            folder.set_modified(was.modified.unwrap()).unwrap();
+            let now = super::FolderState::of(&dir, look_through);
+            assert_eq!(now.modified, was.modified);
+            if now.differs_from(&was) {
+                break;
+            }
+            assert!(start.elapsed() < std::time::Duration::from_secs(10));
         }
     }
 

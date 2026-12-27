@@ -1033,6 +1033,9 @@ impl crate::App {
                 && (!full
                     || idx == self.list.shown()
                     || self.images_in_other_panes().contains(&idx));
+            if let (true, Some(read)) = (wanted, d.read) {
+                self.note_if_written_since_sorted(idx, &d.path, read);
+            }
             match d.result {
                 Some(Ok((frames, orig, hist, pages))) if wanted => {
                     // A screen-size version must not replace a full-resolution one already loaded.
@@ -1117,6 +1120,27 @@ impl crate::App {
             }
         }
         self.publish_awaited_images();
+    }
+
+    /// Has the folder of the image at place `idx`, which is `path`, read again when the image,
+    /// read as `read`, was written since the list was sorted by size or date.
+    fn note_if_written_since_sorted(
+        &self,
+        idx: usize,
+        path: &std::path::Path,
+        read: crate::files::file_io::FileFingerprint,
+    ) {
+        let rows = self.list.rows();
+        let (Some((by, ..)), Some(key)) = (rows.order(), rows.key(idx)) else {
+            return;
+        };
+        // What a link was read as is the link's own size and time, not its file's.
+        let may_be_a_link = path
+            .parent()
+            .is_some_and(crate::model::listing::holds_links);
+        if key.is_older_than(by, read) && !may_be_a_link {
+            self.folder.note_written_in_place(path);
+        }
     }
 
     /// Decode the images and thumbnails again, to be shown in other colours.

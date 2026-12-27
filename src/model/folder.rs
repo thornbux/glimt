@@ -606,6 +606,15 @@ impl Folder {
         std::mem::take(&mut self.changes_seen.not_told)
     }
 
+    /// Has the folder of the file at `path` read again as one that the watcher saw change, because
+    /// the file was found written in place, which changes no folder, and so has an old place in
+    /// the list. Only of a tree, as the change is else read with the next one in the folder.
+    pub(crate) fn note_written_in_place(&self, path: &Path) {
+        if let Some(folder) = path.parent().filter(|_| self.walks_subfolders()) {
+            let _ = self.changed_tx.send(vec![folder.to_path_buf()]);
+        }
+    }
+
     /// Takes what the folder watcher saw change, keeping the folders for the next listing, so
     /// that a minimized window, which draws no frame, takes them too (`App::receive_answers`).
     /// Before, only a drawn frame took them, and they piled up in the channel while the window
@@ -1727,7 +1736,7 @@ impl crate::App {
                     let Some(_turn) = gate.before_work_nobody_waits_for(path, is_wanted) else {
                         break;
                     };
-                    state.modified = modified(path);
+                    *state = FolderState::of(path, look_through);
                 }
             }
             // The open folders come first, and the tree's subfolders after them. A tree of many
@@ -1750,7 +1759,7 @@ impl crate::App {
                     (&mut gate, &is_wanted),
                     |folder: &Path| {
                         let began = Instant::now();
-                        (modified(folder), began.elapsed())
+                        (FolderState::of(folder, look_through), began.elapsed())
                     },
                 );
                 next = (next + looked) % (read.len() - open).max(1);
@@ -2803,7 +2812,7 @@ fn look_this_second(
     (open, next): (usize, usize),
     on_a_share: bool,
     (gate, is_wanted): (&mut listing::ReadsFirst, &dyn Fn() -> bool),
-    look: impl Fn(&Path) -> (Option<std::time::SystemTime>, Duration),
+    look: impl Fn(&Path) -> (FolderState, Duration),
 ) -> (Vec<PathBuf>, usize) {
     let (mut changed, mut looked, mut spent) = (Vec::new(), 0, Duration::ZERO);
     for i in folders_this_second(open, read.len(), next) {
@@ -2824,10 +2833,10 @@ fn look_this_second(
         if i >= open {
             spent += took;
         }
-        if now != read[i].1.modified {
+        if now.differs_from(&read[i].1) {
             changed.push(read[i].0.clone());
         }
-        read[i].1.modified = now;
+        read[i].1 = now;
     }
     (changed, looked)
 }
@@ -4025,6 +4034,54 @@ mod tests {
         assert_list_holds_the_tree(&app, "the open folder read again");
     }
 
+    /// A photo in a subfolder that was written in place, which changes no folder, goes to its new
+    /// place in an order by size or date once it is decoded, by its folder read alone. Decoded
+    /// again it asks for nothing more. Before, it kept its old place until F5 (#432).
+    #[test]
+    fn a_photo_written_in_place_in_a_subfolder_goes_to_its_new_place() {
+        use crate::model::{listing::Sort, listing_thread::ListingReads};
+        for sort in [Sort::Size, Sort::Modified] {
+            let (dir, mut app, ctx) = tree_shown(&["s1/a.png", "s1/b.png", "s2/c.png"], &[]);
+            let time = |secs| std::time::UNIX_EPOCH + std::time::Duration::from_secs(secs);
+            for (name, size) in [("s1/a.png", 10), ("s1/b.png", 20), ("s2/c.png", 30)] {
+                image::RgbImage::from_fn(size, size, |x, y| image::Rgb([x as u8, y as u8, 7]))
+                    .save(dir.join(name))
+                    .unwrap();
+                let file = std::fs::File::open(dir.join(name)).unwrap();
+                file.set_modified(time(u64::from(size))).unwrap();
+            }
+            app.config.sort = sort;
+            app.start_listing(&ctx);
+            assert!(run_background_until(&mut app, &ctx, |a| !a
+                .folder
+                .is_listing()));
+            silence_the_watcher(&app);
+            assert_eq!(app.list.files(), ["s1/a.png", "s1/b.png", "s2/c.png"]);
+            let decode = |app: &mut crate::App, i: usize| {
+                app.list.forget_loaded_images();
+                app.request_decode(i, false);
+                let is_decoded = |a: &crate::App| a.list.loaded_images().contains_key(&i);
+                assert!(run_background_until(app, &ctx, is_decoded));
+            };
+            // Nothing is read for them by itself, as Auto refresh is off (`tree_shown`).
+            let nothing = ListingReads::default();
+            decode(&mut app, 0);
+            assert_eq!(app.folder.changes_seen.reads, nothing);
+
+            image::RgbImage::from_fn(40, 40, |x, y| image::Rgb([x as u8, y as u8, 7]))
+                .save(dir.join("s1/a.png"))
+                .unwrap();
+            decode(&mut app, 0);
+            let written = ListingReads::folders_of([&dir.join("s1/a.png")]);
+            assert_eq!(app.folder.changes_seen.reads, written, "{sort:?}");
+            let read_whole = read_changes(&mut app, &ctx, vec![dir.join("s1")]);
+            assert!(!read_whole, "the whole tree");
+            assert_eq!(app.list.files(), ["s1/b.png", "s2/c.png", "s1/a.png"]);
+            decode(&mut app, 2);
+            assert_eq!(app.folder.changes_seen.reads, nothing, "asked for again");
+        }
+    }
+
     /// A folder told late that is not in the tree any more is read as the nearest one above it
     /// that is, though it is still there. Read on its own, a hidden folder that no link leads to
     /// any more brought its images into the list.
@@ -4985,6 +5042,7 @@ mod tests {
         };
         let look = |_: &std::path::Path| {
             let found = Some(std::time::SystemTime::UNIX_EPOCH);
+            let found = crate::model::listing::FolderState::of_time(found);
             (found, Duration::from_millis(look_ms))
         };
         let gate =
@@ -4998,7 +5056,7 @@ mod tests {
         let slow_open = |p: &std::path::Path| {
             let open = p.ends_with("watched-0") || p.ends_with("watched-1");
             (
-                None,
+                Default::default(),
                 Duration::from_millis(if open { 150 } else { look_ms }),
             )
         };
@@ -5021,7 +5079,7 @@ mod tests {
         let mut local = read(2 + 1_500);
         let (_, looked) =
             super::look_this_second(&mut local, (2, 0), false, (&mut gate(), &|| true), |_| {
-                (None, Duration::ZERO)
+                (Default::default(), Duration::ZERO)
             });
         assert_eq!(looked, super::SUBFOLDERS_A_SECOND);
     }
