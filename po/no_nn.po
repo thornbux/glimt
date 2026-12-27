@@ -4583,6 +4583,11 @@ msgstr "Ei sidefil utan både nøkkelord og kommentar får begge delar, fordi ho
 
 #: src/features/check_sidecars.rs
 #, fuzzy
+msgid "Comments left out, as they would hide the keywords in the image: {n}"
+msgstr "Kommentarar utelatne, fordi dei ville skjule nøkkelorda i biletet: {n}"
+
+#: src/features/check_sidecars.rs
+#, fuzzy
 msgid "No sidecar lacks any of these."
 msgstr "Inga sidefil manglar noko av dette."
 

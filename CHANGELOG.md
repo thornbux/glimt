@@ -11,6 +11,9 @@ and versions follow [Semantic Versioning](https://semver.org/).
   place goes to its new place in an order by date or size once Glimt reads it again, a folder whose
   modification time was put back after a change is read again, and the images of a subfolder that a
   network folder failed to answer for stay in the list.
+- Check Sidecars tells the stars that will be written when you change them after the check, tells how
+  many comments it leaves out and why, and waits for the files of a collection to be checked instead of
+  refusing to write to them (#436).
 
 ## [0.133.0] - 2026-12-27
 

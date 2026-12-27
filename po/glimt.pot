@@ -3682,6 +3682,10 @@ msgid "A sidecar with neither keywords nor a comment gets both, as it would othe
 msgstr ""
 
 #: src/features/check_sidecars.rs
+msgid "Comments left out, as they would hide the keywords in the image: {n}"
+msgstr ""
+
+#: src/features/check_sidecars.rs
 msgid "No sidecar lacks any of these."
 msgstr ""
 

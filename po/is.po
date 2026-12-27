@@ -4570,6 +4570,11 @@ msgstr "Hliðarskrá án bæði efnisorða og athugasemdar fær hvort tveggja, �
 
 #: src/features/check_sidecars.rs
 #, fuzzy
+msgid "Comments left out, as they would hide the keywords in the image: {n}"
+msgstr "Athugasemdum sleppt, því þær myndu fela efnisorðin í myndinni: {n}"
+
+#: src/features/check_sidecars.rs
+#, fuzzy
 msgid "No sidecar lacks any of these."
 msgstr "Enga hliðarskrá vantar neitt af þessu."
 

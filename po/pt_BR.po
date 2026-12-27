@@ -4583,6 +4583,11 @@ msgstr "Um arquivo XMP sem palavras-chave nem comentário recebe ambos, pois do 
 
 #: src/features/check_sidecars.rs
 #, fuzzy
+msgid "Comments left out, as they would hide the keywords in the image: {n}"
+msgstr "Comentários omitidos, porque ocultariam as palavras-chave da imagem: {n}"
+
+#: src/features/check_sidecars.rs
+#, fuzzy
 msgid "No sidecar lacks any of these."
 msgstr "Nada disso falta em nenhum arquivo XMP."
 

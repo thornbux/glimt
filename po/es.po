@@ -4570,6 +4570,11 @@ msgstr "Un archivo complementario sin palabras clave ni comentario recibe ambos,
 
 #: src/features/check_sidecars.rs
 #, fuzzy
+msgid "Comments left out, as they would hide the keywords in the image: {n}"
+msgstr "Comentarios omitidos, porque ocultarían las palabras clave de la imagen: {n}"
+
+#: src/features/check_sidecars.rs
+#, fuzzy
 msgid "No sidecar lacks any of these."
 msgstr "A ningún archivo complementario le falta nada de esto."
 

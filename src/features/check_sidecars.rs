@@ -71,6 +71,8 @@ struct SidecarCheck {
     /// The places in `found` that lack one of the fields chosen, and how many of them have no
     /// sidecar.
     chosen: (Vec<usize>, usize),
+    /// How many of `found` have a comment that no write puts in (`Lacking::comment_left_out`).
+    left_out: usize,
 }
 
 /// A file whose sidecar lacks something, or that could not be read.
@@ -129,9 +131,7 @@ impl CheckSidecars {
         }
         if has_ended {
             // The places that the writes answer by hold until the last answer.
-            check
-                .found
-                .retain(|(_, lacking)| lacking.has_any_of(SidecarFields::ALL));
+            check.found.retain(|(_, lacking)| is_to_be_told(lacking));
         }
         if is_changed || has_ended {
             check.choose(self.fields);
@@ -219,7 +219,19 @@ impl CheckSidecars {
             });
         });
         let (rows, new) = (check.chosen.0.len(), check.chosen.1);
+        let left_out = if self.fields.comment {
+            check.left_out
+        } else {
+            0
+        };
+        if left_out > 0 {
+            ui.show_label(tf!(
+                "Comments left out, as they would hide the keywords in the image: {n}",
+                n = thousands(left_out)
+            ));
+        }
         match rows {
+            0 if left_out > 0 => {}
             // Said only of files that were all looked at.
             0 if done == check.total && check.failed.is_empty() => {
                 ui.show_label(tr("No sidecar lacks any of these."));
@@ -279,6 +291,8 @@ impl SidecarCheck {
         let is_new = |k: &&usize| !self.found[**k].1.has_sidecar;
         let new = chosen.iter().filter(is_new).count();
         self.chosen = (chosen, new);
+        let is_left_out = |(_, lacking): &&(ListedFile, Lacking)| lacking.comment_left_out;
+        self.left_out = self.found.iter().filter(is_left_out).count();
     }
 
     /// Draws a row for each file chosen, and for each that failed. Returns the file clicked.
@@ -348,6 +362,7 @@ impl crate::App {
         ];
         let busy = self.file_operations.is_any_job_running();
         let types_before = self.config.check_sidecars_types.clone();
+        let asked_before = window.asks;
         let (mut open, mut start, mut write, mut show) = (true, false, false, None);
         crate::ui::menus::window(tr("Check Sidecars"))
             .open(&mut open)
@@ -368,8 +383,12 @@ impl crate::App {
         if self.config.check_sidecars_types != types_before {
             self.config.save();
         }
-        if start {
+        // The write refuses the entries of a list not yet checked (`ListedFile::check`).
+        if start && self.is_list_checked() {
             self.start_check_sidecars(ctx, &mut window);
+        }
+        if window.asks && !asked_before {
+            self.take_own_stars_anew(&mut window);
         }
         if write {
             self.write_what_sidecars_lack(ctx, &mut window);
@@ -464,6 +483,7 @@ impl crate::App {
             failed: Vec::new(),
             unread: 0,
             chosen: Default::default(),
+            left_out: 0,
         };
         let (done, stop) = (check.done.clone(), check.stop.clone());
         threads::spawn_answering(tx, ctx, move || {
@@ -475,9 +495,11 @@ impl crate::App {
                     }
                     // One file that breaks its reader takes no other's answer with it.
                     let lacking = crate::images::decode::catch_panic_as_error(|| {
+                        #[cfg(test)]
+                        threads::panic_in_a_test_at(file.path());
                         xmp::lacking(file.path(), *own_stars)
                     });
-                    let is_whole = |l: &Lacking| !l.has_any_of(SidecarFields::ALL);
+                    let is_whole = |l: &Lacking| !is_to_be_told(l);
                     if !lacking.as_ref().is_ok_and(is_whole) {
                         checked.push((file.clone(), lacking));
                     }
@@ -501,6 +523,17 @@ impl crate::App {
     #[cfg(not(feature = "marks"))]
     fn own_stars(&mut self, _: &Path) -> Option<u8> {
         None
+    }
+
+    /// Has the rows and the question tell the stars that Glimt has now, which are the ones
+    /// written, as the user may have changed them since the check.
+    fn take_own_stars_anew(&mut self, window: &mut CheckSidecars) {
+        if let Some(check) = &mut window.check {
+            for (file, lacking) in &mut check.found {
+                lacking.take_own_stars(self.own_stars(file.path()));
+            }
+            check.choose(window.fields);
+        }
     }
 
     /// Write: the fields chosen go into the sidecars that lack them, through the one thread that
@@ -540,6 +573,11 @@ impl crate::App {
             },
         );
     }
+}
+
+/// Whether the window tells of a file whose sidecar is `lacking`.
+fn is_to_be_told(lacking: &Lacking) -> bool {
+    lacking.has_any_of(SidecarFields::ALL) || lacking.comment_left_out
 }
 
 /// The type of the files with `extension`, with no files counted.
@@ -601,7 +639,119 @@ fn row_text(path: &Path, lacking: &Lacking, fields: SidecarFields) -> ShownText 
 #[cfg(test)]
 mod tests {
     use super::CheckSidecars;
-    use crate::support::test_support::{app_on, temp_dir};
+    use crate::support::test_support::{app_on, click_at, middle_of, temp_dir, texts_drawn};
+    use eframe::egui;
+
+    /// Draws `window` until its check and its writes have ended, as it takes the answers when it
+    /// is drawn, and returns it.
+    fn ended(app: &mut crate::App, ctx: &egui::Context, window: CheckSidecars) -> CheckSidecars {
+        *app.dialogs.check_sidecars() = Some(window);
+        let start = std::time::Instant::now();
+        loop {
+            drop(ctx.run_ui(Default::default(), |ui| app.frame_ui(ui)));
+            let window = app.dialogs.check_sidecars().as_ref().unwrap();
+            let is_checking = window.check.as_ref().unwrap().found_rx.is_some();
+            if !is_checking && window.written_rx.is_none() {
+                return app.dialogs.check_sidecars().take().unwrap();
+            }
+            assert!(start.elapsed() < std::time::Duration::from_secs(30));
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+    }
+
+    /// A file that breaks its reader and a sidecar that takes no field are told with the rest
+    /// checked, and so are a comment left out and a check that died.
+    #[test]
+    fn what_a_check_cannot_do_is_told() {
+        use crate::support::threads::{BREAKING_FILES, lock_even_if_poisoned};
+        let dir = temp_dir();
+        let packet = |inside: &str| {
+            format!(
+                "<x:xmpmeta xmlns:x=\"adobe:ns:meta/\"><rdf:RDF \
+                 xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\">{inside}</rdf:RDF>\
+                 </x:xmpmeta>"
+            )
+        };
+        let both = "><dc:subject><rdf:Bag><rdf:li>Oslo</rdf:li></rdf:Bag></dc:subject>\
+            <dc:description><rdf:Alt><rdf:li xml:lang=\"x-default\">Harbour</rdf:li></rdf:Alt>\
+            </dc:description>";
+        for name in ["breaks.jpg", "no_field.jpg", "tree.jpg"] {
+            crate::metadata::xmp::jpeg_holding(&dir.join(name), both);
+        }
+        std::fs::write(dir.join("no_field.jpg.xmp"), packet("")).unwrap();
+        let tree = "<rdf:Description rdf:about=\"\" \
+            xmlns:lr=\"http://ns.adobe.com/lightroom/1.0/\"><lr:hierarchicalSubject><rdf:Bag>\
+            <rdf:li>Places|Norway</rdf:li></rdf:Bag></lr:hierarchicalSubject></rdf:Description>";
+        std::fs::write(dir.join("tree.jpg.xmp"), packet(tree)).unwrap();
+        let (mut app, ctx) = app_on(&dir);
+        super::toggle_type(&mut app.config.check_sidecars_types, "JPEG");
+        let broken = dir.join("breaks.jpg");
+        lock_even_if_poisoned(&BREAKING_FILES).push(broken.clone());
+        let mut window = CheckSidecars::default();
+        app.start_check_sidecars(&ctx, &mut window);
+        let mut window = ended(&mut app, &ctx, window);
+        lock_even_if_poisoned(&BREAKING_FILES).retain(|p| *p != broken);
+        let check = window.check.as_mut().unwrap();
+        let failed: Vec<_> = check.failed.iter().map(|(path, _)| path.clone()).collect();
+        assert_eq!(failed, [broken, dir.join("no_field.jpg")]);
+        assert_eq!((check.chosen.0.len(), check.left_out), (0, 1));
+
+        // A check whose thread died answers nothing.
+        check.found_rx = super::Receiving::of(super::mpsc::channel().1);
+        *app.dialogs.check_sidecars() = Some(window);
+        drop(ctx.run_ui(Default::default(), |ui| app.frame_ui(ui)));
+        let window = app.dialogs.check_sidecars().as_ref().unwrap();
+        assert!(window.check.is_none(), "it can be started again");
+        assert!(app.notice.text().is_some(), "nothing was told");
+    }
+
+    /// A file type turned on in the window is saved with the settings, a selection changed while
+    /// the whole list is looked in counts no types again, and the entries of a list not yet
+    /// checked are not looked in, as Write would refuse them.
+    #[test]
+    fn the_window_saves_the_types_and_waits_for_the_list() {
+        use crate::files::{config::config_path, file_io::WRITING};
+        let dir = temp_dir();
+        std::fs::write(dir.join("a.jpg"), b"x").unwrap();
+        let (mut app, ctx) = app_on(&dir);
+        *app.dialogs.check_sidecars() = Some(CheckSidecars::default());
+        let draw = |app: &mut crate::App, events| {
+            texts_drawn(&ctx, events, |ui| app.check_sidecars_window(ui.ctx()))
+        };
+        // A window is measured in its first frame.
+        draw(&mut app, Vec::new());
+        let texts = draw(&mut app, Vec::new());
+        draw(&mut app, click_at(middle_of(&texts, "JPEG (1)")));
+        assert_eq!(app.config.check_sidecars_types, "JPEG");
+        let is_saved = WRITING.load(super::Ordering::Relaxed) > 0
+            || std::fs::read_to_string(config_path().unwrap())
+                .is_ok_and(|text| text.contains("check_sidecars_types=JPEG"));
+        assert!(is_saved);
+
+        let mut window = app.dialogs.check_sidecars().take().unwrap();
+        window.types.clear();
+        app.list.set_selected(0, true);
+        app.count_types(&mut window);
+        assert!(window.types.is_empty(), "counted again");
+
+        // Another folder's saved list, whose listing has not come.
+        let dir = temp_dir();
+        let (mut app, ctx) = app_on(&dir);
+        let rows = crate::model::listing::Rows::unsorted(vec![("a.jpg".into(), None)]);
+        app.take_saved_list(&ctx, rows);
+        app.config.check_sidecars_types = "JPEG".into();
+        *app.dialogs.check_sidecars() = Some(CheckSidecars::default());
+        let draw = |app: &mut crate::App, events| {
+            texts_drawn(&ctx, events, |ui| app.check_sidecars_window(ui.ctx()))
+        };
+        draw(&mut app, Vec::new());
+        let texts = draw(&mut app, Vec::new());
+        let check = texts.iter().find(|(text, _)| text == "Check").unwrap();
+        draw(&mut app, click_at(check.1.center()));
+        let window = app.dialogs.check_sidecars().as_ref().unwrap();
+        assert!(window.check.is_none());
+        assert!(app.notice.text().is_some(), "nothing was told");
+    }
 
     /// Check finds what a sidecar lacks and writes nothing, and Write puts only that in, also
     /// the stars that Glimt has. A type that is off is not looked at, and what could not be
@@ -632,23 +782,7 @@ mod tests {
 
         super::toggle_type(&mut app.config.check_sidecars_types, "JPEG");
         app.start_check_sidecars(&ctx, &mut window);
-        let ends = |app: &mut crate::App, window: CheckSidecars| {
-            *app.dialogs.check_sidecars() = Some(window);
-            // The window takes the answers as it is drawn.
-            let start = std::time::Instant::now();
-            loop {
-                drop(ctx.run_ui(Default::default(), |ui| app.frame_ui(ui)));
-                let window = app.dialogs.check_sidecars().as_ref().unwrap();
-                let is_checking = window.check.as_ref().unwrap().found_rx.is_some();
-                if !is_checking && window.written_rx.is_none() {
-                    break;
-                }
-                assert!(start.elapsed() < std::time::Duration::from_secs(30));
-                std::thread::sleep(std::time::Duration::from_millis(5));
-            }
-            app.dialogs.check_sidecars().take().unwrap()
-        };
-        let mut window = ends(&mut app, window);
+        let mut window = ended(&mut app, &ctx, window);
         let check = window.check.as_ref().unwrap();
         assert_eq!(
             (check.total, check.chosen.0.len(), check.chosen.1),
@@ -665,9 +799,14 @@ mod tests {
         std::fs::write(dir.join("b.jpg.xmp"), other).unwrap();
         // The stars given since the check are the ones written.
         #[cfg(feature = "marks")]
-        app.marks.rate(&[app.listed_file(0)], 2);
+        {
+            app.marks.rate(&[app.listed_file(0)], 2);
+            app.take_own_stars_anew(&mut window);
+            let stars = window.check.as_ref().unwrap().found[0].1.stars;
+            assert_eq!(stars, 2, "the row and the question tell the same");
+        }
         app.write_what_sidecars_lack(&ctx, &mut window);
-        let window = ends(&mut app, window);
+        let window = ended(&mut app, &ctx, window);
         assert_eq!(window.written, Some(1), "b.jpg.xmp was not written");
         let check = window.check.unwrap();
         assert!(check.chosen.0.is_empty());

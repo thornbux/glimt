@@ -4570,6 +4570,11 @@ msgstr "Un fichier annexe sans mots-clés ni commentaire reçoit les deux, sinon
 
 #: src/features/check_sidecars.rs
 #, fuzzy
+msgid "Comments left out, as they would hide the keywords in the image: {n}"
+msgstr "Commentaires laissés de côté, car ils masqueraient les mots-clés de l'image : {n}"
+
+#: src/features/check_sidecars.rs
+#, fuzzy
 msgid "No sidecar lacks any of these."
 msgstr "Il ne manque rien de cela à aucun fichier annexe."
 

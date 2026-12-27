@@ -4570,6 +4570,11 @@ msgstr "Eine Begleitdatei ohne Schlagwörter und Kommentar erhält beides, da si
 
 #: src/features/check_sidecars.rs
 #, fuzzy
+msgid "Comments left out, as they would hide the keywords in the image: {n}"
+msgstr "Ausgelassene Kommentare, da sie die Schlagwörter im Bild verdecken würden: {n}"
+
+#: src/features/check_sidecars.rs
+#, fuzzy
 msgid "No sidecar lacks any of these."
 msgstr "Keiner Begleitdatei fehlt etwas davon."
 

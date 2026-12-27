@@ -4583,6 +4583,11 @@ msgstr "Plik poboczny bez słów kluczowych i komentarza otrzymuje oba, poniewa�
 
 #: src/features/check_sidecars.rs
 #, fuzzy
+msgid "Comments left out, as they would hide the keywords in the image: {n}"
+msgstr "Pominięte komentarze, ponieważ ukryłyby słowa kluczowe w obrazie: {n}"
+
+#: src/features/check_sidecars.rs
+#, fuzzy
 msgid "No sidecar lacks any of these."
 msgstr "Żadnemu plikowi pobocznemu nic z tego nie brakuje."
 

@@ -4570,6 +4570,11 @@ msgstr "Sivutiedosto, jossa ei ole avainsanoja eikä kommenttia, saa molemmat, k
 
 #: src/features/check_sidecars.rs
 #, fuzzy
+msgid "Comments left out, as they would hide the keywords in the image: {n}"
+msgstr "Pois jätetyt kommentit, koska ne piilottaisivat kuvan avainsanat: {n}"
+
+#: src/features/check_sidecars.rs
+#, fuzzy
 msgid "No sidecar lacks any of these."
 msgstr "Mistään sivutiedostosta ei puutu näitä."
 

@@ -4570,6 +4570,11 @@ msgstr "Een sidecar-bestand zonder trefwoorden en opmerking krijgt beide, omdat 
 
 #: src/features/check_sidecars.rs
 #, fuzzy
+msgid "Comments left out, as they would hide the keywords in the image: {n}"
+msgstr "Weggelaten opmerkingen, omdat ze de trefwoorden in de afbeelding zouden verbergen: {n}"
+
+#: src/features/check_sidecars.rs
+#, fuzzy
 msgid "No sidecar lacks any of these."
 msgstr "Geen enkel sidecar-bestand mist een van deze."
 

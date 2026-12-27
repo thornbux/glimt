@@ -3672,6 +3672,10 @@ msgid "A sidecar with neither keywords nor a comment gets both, as it would othe
 msgstr "En sidefil uten både nøkkelord og kommentar får begge deler, fordi den ellers ville skjule den andre i bildet."
 
 #: src/features/check_sidecars.rs
+msgid "Comments left out, as they would hide the keywords in the image: {n}"
+msgstr "Kommentarer utelatt, fordi de ville skjule nøkkelordene i bildet: {n}"
+
+#: src/features/check_sidecars.rs
 msgid "No sidecar lacks any of these."
 msgstr "Ingen sidefil mangler noe av dette."
 

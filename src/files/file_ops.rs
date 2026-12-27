@@ -1030,7 +1030,7 @@ impl crate::App {
     /// listing that broke checked nothing either, so the list waits for one that comes whole
     /// (F5). Every job asks it. A sidecar write waits for the checked list instead
     /// (`write_sidecars`), as the edit it writes is already shown as made.
-    fn is_list_checked(&mut self) -> bool {
+    pub(crate) fn is_list_checked(&mut self) -> bool {
         if !self.list.has_unchecked_entries() {
             return true;
         }

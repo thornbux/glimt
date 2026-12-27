@@ -4570,6 +4570,11 @@ msgstr "Un file sidecar senza parole chiave né commento riceve entrambi, altrim
 
 #: src/features/check_sidecars.rs
 #, fuzzy
+msgid "Comments left out, as they would hide the keywords in the image: {n}"
+msgstr "Commenti tralasciati, perché nasconderebbero le parole chiave nell'immagine: {n}"
+
+#: src/features/check_sidecars.rs
+#, fuzzy
 msgid "No sidecar lacks any of these."
 msgstr "A nessun file sidecar manca nulla di tutto ciò."
 

@@ -235,9 +235,14 @@ pub(crate) struct Lacking {
     pub(crate) has_sidecar: bool,
     /// The stars, 0 when none are lacking.
     pub(crate) stars: u8,
+    /// The stars inside the image, or `None` when the sidecar has a rating.
+    stars_in_image: Option<u8>,
     /// How many keywords.
     pub(crate) keywords: usize,
     pub(crate) comment: bool,
+    /// Whether the sidecar lacks the image's comment, but gets it from no write, as the comment
+    /// would hide the image's keywords (`lacking_in`).
+    pub(crate) comment_left_out: bool,
     /// The alt text or the extended description, which are read as one.
     pub(crate) alt_text: bool,
 }
@@ -258,6 +263,13 @@ impl Lacking {
             || (fields.keywords && self.keywords > 0)
             || (fields.comment && self.comment)
             || (fields.alt_text && self.alt_text)
+    }
+
+    /// Takes the stars that Glimt has for the file now, as `lacking` takes them.
+    pub(crate) fn take_own_stars(&mut self, own_stars: Option<u8>) {
+        if let Some(in_image) = self.stars_in_image {
+            self.stars = own_stars.unwrap_or(in_image);
+        }
     }
 }
 
@@ -1027,7 +1039,8 @@ pub(crate) fn lacking(path: &Path, own_stars: Option<u8>) -> Result<Lacking, Sho
 /// and a comment in the sidecar would hide the image's keywords.
 fn lacking_in(side: &Packet, inside: Option<&Packet>, own_stars: Option<u8>) -> Lacking {
     let read = inside.map_or_else(KeywordsAndComment::default, parse);
-    let in_image = || inside.and_then(rating).unwrap_or(0);
+    let stars_in_image =
+        (!side.has_property("xmp:Rating")).then(|| inside.and_then(rating).unwrap_or(0));
     // Another program may have written the keywords as a tree alone, which are keywords too.
     let has_tree = std::iter::once("lr:hierarchicalSubject")
         .chain(SLASHED_TREE_LISTS.iter().map(|(list, ..)| *list))
@@ -1039,19 +1052,17 @@ fn lacking_in(side: &Packet, inside: Option<&Packet>, own_stars: Option<u8>) -> 
         n => n,
     };
     let would_hide_keywords = has_tree && !has_subject && keywords > 0;
+    let lacks_comment = !side.has_property("dc:description") && !read.comment.is_empty();
     Lacking {
         has_sidecar: true,
-        stars: match side.has_property("xmp:Rating") {
-            true => 0,
-            false => own_stars.unwrap_or_else(in_image),
-        },
+        stars: stars_in_image.map_or(0, |in_image| own_stars.unwrap_or(in_image)),
+        stars_in_image,
         keywords: match has_tree || has_subject {
             true => 0,
             false => keywords,
         },
-        comment: !side.has_property("dc:description")
-            && !read.comment.is_empty()
-            && !would_hide_keywords,
+        comment: lacks_comment && !would_hide_keywords,
+        comment_left_out: lacks_comment && would_hide_keywords,
         alt_text: !has_alt_text(side)
             && inside.is_some_and(|x| parse_alt_text(x) != AltText::default()),
     }
@@ -4935,6 +4946,16 @@ mod tests {
                     </lr:hierarchicalSubject>";
         let only_tree = packet(format!(">{tree}"));
         assert_eq!(fill(&only_tree, None, all), ["3", "", ""]);
+        assert!(lacking_in(&only_tree, Some(&inside), None).comment_left_out);
+        // The stars Glimt has now go before those it had, and a rating in the sidecar before both.
+        let mut lacking = lacking_in(&half, Some(&inside), Some(5));
+        for (own, stars) in [(Some(2), 2), (Some(0), 0), (None, 3)] {
+            lacking.take_own_stars(own);
+            assert_eq!(lacking.stars, stars);
+        }
+        let mut rated = lacking_in(&own, Some(&inside), None);
+        rated.take_own_stars(Some(5));
+        assert_eq!(rated.stars, 0);
         // An image with a tree alone gives it along with the comment.
         let inside = packet(format!(">{tree}{comment}"));
         let filled = with_lacking(&new, Some(&inside), None, all).unwrap();

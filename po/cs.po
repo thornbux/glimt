@@ -4596,6 +4596,11 @@ msgstr "Doprovodný soubor bez klíčových slov i komentáře dostane obojí, j
 
 #: src/features/check_sidecars.rs
 #, fuzzy
+msgid "Comments left out, as they would hide the keywords in the image: {n}"
+msgstr "Komentáře vynechané, protože by skryly klíčová slova v obrázku: {n}"
+
+#: src/features/check_sidecars.rs
+#, fuzzy
 msgid "No sidecar lacks any of these."
 msgstr "Žádnému doprovodnému souboru nic z toho nechybí."
 
