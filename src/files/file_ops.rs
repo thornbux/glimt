@@ -701,9 +701,9 @@ impl FileOperations {
         &self.jobs
     }
 
-    /// Returns whether any job runs.
+    /// Returns whether any job runs that the user started.
     pub(crate) fn is_any_job_running(&self) -> bool {
-        !self.jobs.is_empty()
+        (self.jobs.iter()).any(|job| job.writes != JobWrites::NewSidecars)
     }
 
     /// Returns the job that the status bar tells: the first that still handles its files, or the
@@ -999,6 +999,7 @@ impl crate::App {
     /// its save puts it under its name again. A sidecar written file by file would miss the files
     /// that were moved before their turn, and an Undo would put files back over a move.
     /// `start_job` and `run_in_background` ask it themselves, so no operation can leave it out.
+    /// It first puts off the new sidecars that nobody asked for, which refuse no work.
     pub(crate) fn are_free_to_change(&mut self, paths: &[PathBuf]) -> bool {
         self.put_off_new_sidecars();
         let saving =
@@ -1181,13 +1182,14 @@ impl crate::App {
         writes: JobWrites,
         held_back_files: Vec<PathBuf>,
     ) -> Option<Arc<Job>> {
+        // New sidecars stop for any other job.
+        if writes != JobWrites::NewSidecars {
+            self.put_off_new_sidecars();
+        }
         // Keywords and stars are never refused, because an edit made in the panel would be lost.
         // They wait for a checked list in `write_sidecars` instead, and their job holds back
         // every other operation (`are_free_to_change`'s `writing`). A job that changes none of
         // the user's files, such as a backup, is not refused either.
-        if writes != JobWrites::NewSidecars {
-            self.put_off_new_sidecars();
-        }
         if !matches!(writes, JobWrites::TheirSidecars | JobWrites::NewSidecars)
             && !held_back_files.is_empty()
             && !self.are_free_to_change(&held_back_files)
@@ -3191,6 +3193,33 @@ mod tests {
         renaming.join().unwrap().unwrap();
         assert_eq!(std::fs::read_to_string(p("d.jpg")).unwrap(), "b.jpg");
         assert!(!p("b.jpg").exists());
+    }
+
+    /// A rename waits for the sidecar being written before it plans, so that the sidecar follows
+    /// its photo and does not stop the rename.
+    #[test]
+    fn a_rename_takes_the_sidecar_being_made() {
+        let dir = crate::support::test_support::temp_dir();
+        crate::metadata::xmp::jpeg_holding(&dir.join("a.jpg"), "/>");
+        let (mut app, ctx) = crate::support::test_support::app_on(&dir);
+        assert!(crate::support::test_support::run_background_until(
+            &mut app,
+            &ctx,
+            |a| !a.working()
+        ));
+        let lock = crate::metadata::xmp::lock_sidecar(&dir.join("a.jpg"));
+        let picked = app.picked_targets(&[0], None);
+        let file = app.listed_file(0);
+        app.rename_in_background(&ctx, vec![file], vec![dir.join("b.jpg")], picked);
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        std::fs::write(dir.join("a.jpg.xmp"), "new").unwrap();
+        drop(lock);
+        assert!(crate::support::test_support::run_background_until(
+            &mut app,
+            &ctx,
+            |a| { a.file_operations.jobs().is_empty() && !a.file_operations.is_renaming() }
+        ));
+        assert!(dir.join("b.jpg").exists() && dir.join("b.jpg.xmp").exists());
     }
 
     /// A sidecar written for a photo of Rename Many after the renames were planned, while the

@@ -227,6 +227,15 @@ impl crate::App {
             from.iter()
                 .for_each(|p| crate::support::threads::panic_in_a_test_at(p));
             let (_, picked) = picked.wait_for_fingerprints();
+            // A sidecar being written now (`put_off_new_sidecars`) is there before the renames are
+            // planned, as one that came after the plan would stop them.
+            let mut folders = crate::metadata::xmp::FolderIds::new();
+            for photo in &from {
+                drop(crate::metadata::xmp::lock_sidecar_among(
+                    photo,
+                    &mut folders,
+                ));
+            }
             let plans = crate::files::job_log::jobs_dir().map(|jobs| jobs.to_path_buf());
             let renamed = crate::files::rename_steps::rename_undoable(
                 plans,

@@ -4884,7 +4884,8 @@ pub(crate) fn is_on_a_removable_disk(dir: &Path) -> bool {
 
 /// Returns whether the disk or partition in the folder `disk` of /sys can be taken out: it is on
 /// USB, is a memory card (SD) in a reader of its own, or says so itself. An encrypted disk or a
-/// logical volume can when a disk under it can. Returns `None` when the folder is of no real disk.
+/// logical volume can when a disk under it can. Returns `None` when the folder is of no real disk,
+/// or when the disks under it cannot all be told.
 fn is_removable(disk: &Path) -> Option<bool> {
     use crate::images::decode::read_text;
     // A partition has its disk's folder above it.

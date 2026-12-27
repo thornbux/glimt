@@ -21,7 +21,7 @@ pub(crate) struct NewSidecars {
     /// The folder, once it is looked in, so that a refresh does not look again.
     looked_in: Option<PathBuf>,
     found_rx: Receiving<Vec<ListedFile>>,
-    /// The images found, until no other file operation runs.
+    /// The images found, or put off for other work, until no job runs.
     found: Vec<ListedFile>,
     /// The images whose sidecars are being made, and whether that job was put off for other work.
     in_work: (Vec<ListedFile>, Arc<AtomicBool>),
@@ -38,6 +38,17 @@ impl Default for NewSidecars {
     }
 }
 
+impl NewSidecars {
+    /// Nothing of the folder looked in, which is left. The job in it goes on, and says nothing
+    /// when it is put off.
+    fn left(&mut self) -> Self {
+        NewSidecars {
+            in_work: (Vec::new(), std::mem::take(&mut self.in_work.1)),
+            ..NewSidecars::default()
+        }
+    }
+}
+
 impl crate::App {
     /// Looks in a folder just opened for images that hold what no sidecar has, once the folder,
     /// the images and the thumbnails on screen are read, and makes a sidecar for each. The images
@@ -47,18 +58,19 @@ impl crate::App {
     /// setting is turned on is not looked in.
     pub(crate) fn make_new_sidecars(&mut self, ctx: &egui::Context) {
         let is_one_folder = self.folder.collection().is_none() && self.folder.folders().is_empty();
+        let is_working = self.working_besides_image();
         let new = self.dialogs.new_sidecars();
         if !self.config.new_sidecars || !is_one_folder {
             let open = is_one_folder.then(|| self.folder.dir());
             if new.looked_in.as_deref() != open || new.found_rx.is_some() || !new.found.is_empty() {
-                *new = NewSidecars::default();
+                *new = new.left();
                 new.looked_in = open.map(Path::to_path_buf);
             }
             return;
         }
         if new.looked_in.as_deref() != Some(self.folder.dir()) {
             // A look in the folder left ends, as nobody waits for its answer.
-            *new = NewSidecars::default();
+            *new = new.left();
             let is_read = !self.folder.is_listing() && !self.list.has_unchecked_entries();
             if is_read && !self.working() && !self.thumbs.is_making_any() {
                 self.look_for_new_sidecars(ctx);
@@ -69,13 +81,14 @@ impl crate::App {
         if let Took::Answer(found) = new.found_rx.take() {
             new.found = found;
         }
-        if !new.in_work.0.is_empty() && !self.file_operations.is_any_job_running() {
-            new.in_work = Default::default();
+        if !self.file_operations.jobs().is_empty() {
+            return;
         }
+        new.in_work.0.clear();
         if !new.found.is_empty()
-            && !self.file_operations.is_any_job_running()
             && !self.list.has_unchecked_entries()
             && !self.window.is_closing()
+            && !is_working
         {
             let found = std::mem::take(&mut new.found);
             self.write_new_sidecars(ctx, found);
@@ -125,17 +138,18 @@ impl crate::App {
     }
 
     /// Makes a sidecar for each of `files`, as a job in the status bar that can be stopped. The
-    /// stars given in Glimt go into it only when the setting writes them to sidecars.
+    /// stars given in Glimt go into it when the setting writes them to sidecars. When it does not,
+    /// an image with stars in Glimt gets no stars, as those inside it are not the user's.
     fn write_new_sidecars(&mut self, ctx: &egui::Context, files: Vec<ListedFile>) {
         let stars: Vec<Option<u8>> = (files.iter())
             .map(|file| {
-                self.own_stars(file.path())
-                    .filter(|_| self.config.xmp_stars)
+                let own = self.own_stars(file.path())?;
+                Some(if self.config.xmp_stars { own } else { 0 })
             })
             .collect();
         let is_put_off = Arc::new(AtomicBool::new(false));
         self.dialogs.new_sidecars().in_work = (files.clone(), is_put_off.clone());
-        let images = files.clone();
+        let (images, is_put_off_now) = (files.clone(), is_put_off.clone());
         let made = Arc::new(AtomicUsize::new(0));
         let made_now = made.clone();
         self.send_sidecar_write(
@@ -143,7 +157,7 @@ impl crate::App {
             (tr("Writing sidecars"), JobWrites::NewSidecars),
             files,
             move |k, _| {
-                let is_made = xmp::make_sidecar(&images[k], stars[k])?;
+                let is_made = xmp::make_sidecar(&images[k], stars[k], &is_put_off_now)?;
                 made_now.fetch_add(usize::from(is_made), Ordering::Relaxed);
                 Ok(())
             },
@@ -221,7 +235,7 @@ mod tests {
                 let new = a.dialogs.new_sidecars_seen();
                 let is_done = new.looked_in.is_some() && new.found_rx.is_none();
                 (!a.config.new_sidecars || (is_done && new.found.is_empty()))
-                    && !a.file_operations.is_any_job_running()
+                    && a.file_operations.jobs().is_empty()
             }));
         };
         looks(&mut app);
@@ -280,7 +294,8 @@ mod tests {
         // The first sidecar waits for its lock, so the job runs while other work asks to start.
         let lock = crate::metadata::xmp::lock_sidecar(&dir.join("a.jpg"));
         app.write_new_sidecars(&ctx, files);
-        assert!(app.file_operations.is_any_job_running());
+        assert_eq!(app.file_operations.jobs().len(), 1);
+        assert!(!app.file_operations.is_any_job_running());
         assert!(app.are_free_to_change(&[dir.join("b.jpg")]));
         assert!(app.file_operations.jobs()[0].was_stopped());
         assert_eq!(app.dialogs.new_sidecars_seen().found.len(), 3);
@@ -289,15 +304,25 @@ mod tests {
         let failed = app.window.failed_writes_told();
         assert!(run_background_until(&mut app, &ctx, |a| {
             let new = a.dialogs.new_sidecars_seen();
-            new.found.is_empty()
-                && new.in_work.0.is_empty()
-                && !a.file_operations.is_any_job_running()
+            new.found.is_empty() && new.in_work.0.is_empty() && a.file_operations.jobs().is_empty()
         }));
         let there = |name: &str| dir.join(name).exists();
         assert!(there("a.jpg.xmp") && !there("b.jpg.xmp") && there("c.jpg.xmp"));
         assert_eq!(app.window.failed_writes_told(), failed);
         let text = std::fs::read_to_string(dir.join("c.jpg.xmp")).unwrap();
         assert!(!text.contains("Rating"), "{text}");
+
+        // A job of a folder left since says nothing when it is put off.
+        let lock = crate::metadata::xmp::lock_sidecar(&dir.join("a.jpg"));
+        let files: Vec<_> = [0, 2].map(|i| app.listed_file(i)).into();
+        app.write_new_sidecars(&ctx, files);
+        let new = app.dialogs.new_sidecars();
+        *new = new.left();
+        let is_put_off = new.in_work.1.clone();
+        app.put_off_new_sidecars();
+        assert!(is_put_off.load(super::Ordering::Relaxed));
+        assert!(app.dialogs.new_sidecars_seen().found.is_empty());
+        drop(lock);
     }
 
     /// Nothing is made on a share or in a folder that cannot be written to, nor for an image that
@@ -316,9 +341,14 @@ mod tests {
         };
         assert_eq!((found(true), found(false)), (1, 0));
         std::fs::write(dir.join("a.jpg.xmp"), "another program's").unwrap();
-        assert!(!crate::metadata::xmp::make_sidecar(&app.listed_file(0), None).unwrap());
+        let is_made = |is_put_off: bool| {
+            let file = app.listed_file(0);
+            crate::metadata::xmp::make_sidecar(&file, None, &is_put_off.into()).unwrap()
+        };
+        assert!(!is_made(false));
         assert_eq!(found(true), 0);
         std::fs::remove_file(dir.join("a.jpg.xmp")).unwrap();
+        assert!(!is_made(true), "put off");
         let set_mode = |mode| {
             let mode = std::os::unix::fs::PermissionsExt::from_mode(mode);
             std::fs::set_permissions(&dir, mode).unwrap();

@@ -9,8 +9,10 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 - "Make missing XMP sidecars when a folder is opened" in Preferences, off by default, makes new
   sidecars from the stars, keywords, comments and alt texts inside the images, for the file types
-  chosen in Check Sidecars. It never changes a sidecar that is there, leaves subfolders alone, and
-  makes none on memory cards, USB disks or network folders.
+  chosen in Check Sidecars. Stars given in Glimt go before those in the image when "Also write stars
+  to XMP sidecars" is on. It never changes a sidecar that is there, leaves subfolders and the folder
+  open when you turn it on alone, and makes none on memory cards, USB disks or network folders. It
+  stops for a delete, a move or a rename, and goes on afterwards.
 
 ### Fixed
 
@@ -19,8 +21,8 @@ and versions follow [Semantic Versioning](https://semver.org/).
   modification time was put back after a change is read again, and the images of a subfolder that a
   network folder failed to answer for stay in the list.
 - Check Sidecars tells the stars that will be written when you change them after the check, tells how
-  many comments it leaves out and why, and waits for the files of a collection to be checked instead of
-  refusing to write to them (#436).
+  many comments it leaves out and why, and asks you to try again in a moment while the files of a
+  collection are still being checked, instead of refusing to write to them afterwards (#436).
 
 ## [0.133.0] - 2026-12-27
 

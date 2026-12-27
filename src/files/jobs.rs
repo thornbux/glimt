@@ -25,8 +25,9 @@ pub(crate) enum JobWrites {
     NewFiles,
     /// The files must not be moved, renamed or deleted while it runs.
     TheirSidecars,
-    /// Sidecars that nobody asked for (`new_sidecars`). The job stops for any other work, and no
-    /// work waits for it: it takes each sidecar under its lock, as other windows do.
+    /// Sidecars that nobody asked for (`new_sidecars`). The job stops after the file at hand when
+    /// an operation on files or another job starts, and refuses none. It takes each sidecar under
+    /// its lock, as other windows do.
     NewSidecars,
 }
 

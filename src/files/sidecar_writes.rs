@@ -117,7 +117,7 @@ impl crate::App {
     /// Sends the sidecar write of `write_sidecars` to the thread of the sidecar writes as a job,
     /// once it waits for no rename and no listing. `write` is given the place of each of `files`
     /// and its name. The new sidecars that nobody asked for (`JobWrites::NewSidecars`) come here
-    /// at once, as they are only made while nothing else runs.
+    /// at once, as they are only started while no job runs and the list is checked.
     pub(crate) fn send_sidecar_write(
         &mut self,
         ctx: &egui::Context,

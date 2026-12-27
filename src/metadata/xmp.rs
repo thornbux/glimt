@@ -1091,12 +1091,21 @@ pub(crate) fn fill_in_sidecar(
 
 /// Makes a sidecar for the image at `path` with all that `lacking` finds, and returns whether it
 /// did. One that is there, or that cannot be looked at, is left as it is, and none is made for an
-/// image that was moved, renamed or deleted, or is no longer the `image` listed.
-pub(crate) fn make_sidecar(image: &ListedFile, own_stars: Option<u8>) -> Result<bool, ShownText> {
+/// image that was moved, renamed or deleted, or is no longer the `image` listed, nor when the work
+/// `is_put_off`.
+pub(crate) fn make_sidecar(
+    image: &ListedFile,
+    own_stars: Option<u8>,
+    is_put_off: &std::sync::atomic::AtomicBool,
+) -> Result<bool, ShownText> {
     use crate::files::file_io::is_surely_gone;
     let path = image.path();
-    let is_left_out =
-        || !is_surely_gone(&sidecar(path)) || is_surely_gone(path) || image.check().is_err();
+    let is_left_out = || {
+        is_put_off.load(std::sync::atomic::Ordering::Relaxed)
+            || !is_surely_gone(&sidecar(path))
+            || is_surely_gone(path)
+            || image.check().is_err()
+    };
     if is_left_out() {
         return Ok(false);
     }
