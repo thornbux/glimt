@@ -18,6 +18,9 @@ use crate::support::format::escaped_name;
 use crate::support::threads::{OneJob, lock_even_if_poisoned};
 use std::path::{Path, PathBuf};
 
+/// Why a sidecar without an rdf:Description is not written.
+const UNREADABLE: &str = "unreadable XMP sidecar";
+
 const ALT: &str = "Iptc4xmpCore:AltTextAccessibility";
 
 const EXTENDED: &str = "Iptc4xmpCore:ExtDescrAccessibility";
@@ -221,6 +224,9 @@ pub(crate) struct SidecarFields {
     pub(crate) comment: bool,
     pub(crate) alt_text: bool,
 }
+
+/// What a sidecar still lacks after `fill_in_sidecar`, and whether anything was written to it.
+pub(crate) type FilledIn = (Lacking, bool);
 
 /// What an image has and its sidecar has no field for (`lacking`). A field that the sidecar has is
 /// not lacking, also when it is empty, as one cleared in Glimt is, or differs from the image's.
@@ -708,11 +714,11 @@ pub fn read(path: &Path) -> KeywordsAndComment {
 
 /// `read`, and the stars that the file holds (`stars_from`), 0 when they could not be read, for
 /// the search. Its sidecar and the XMP inside it are each read once.
-pub(crate) fn read_with_stars(path: &Path) -> (KeywordsAndComment, u8) {
+pub(crate) fn read_with_stars(path: &Path) -> (KeywordsAndComment, Option<u8>) {
     let side = own_sidecar(path).map(|side| side.map(Packet::from_bytes));
     let inside = std::cell::OnceCell::new();
     let inside = || inside.get_or_init(|| read_embedded(path).ok()).clone();
-    let stars = stars_from(&side, inside).unwrap_or(0);
+    let stars = stars_from(&side, inside);
     let side = side.ok().flatten().filter(Packet::is_text);
     let source = (side.filter(has_keywords_or_comment)).or_else(|| inside().flatten());
     let read = source.map_or_else(KeywordsAndComment::default, |x| parse(&x));
@@ -998,32 +1004,54 @@ pub(crate) fn lacking(path: &Path, own_stars: Option<u8>) -> Result<Lacking, Sho
         },
     };
     let inside = read_embedded(path)?;
-    Ok(Lacking {
-        has_sidecar: packet.is_some(),
-        ..lacking_in(&packet.unwrap_or_default(), inside.as_ref(), own_stars)
-    })
+    let Some(side) = packet else {
+        return Ok(Lacking {
+            has_sidecar: false,
+            ..lacking_in(&Packet::default(), inside.as_ref(), own_stars)
+        });
+    };
+    let lacking = lacking_in(&side, inside.as_ref(), own_stars);
+    // One without an rdf:Description takes no field, so its write would fail.
+    if lacking.has_any_of(SidecarFields::ALL)
+        && with_lacking(&side, inside.as_ref(), own_stars, SidecarFields::ALL).is_none()
+    {
+        return Err(unread(ShownText::untranslated(UNREADABLE)));
+    }
+    Ok(lacking)
 }
 
 /// `lacking` of the packets of a sidecar, `side`, and of the image, `inside`.
+///
+/// The comment is not lacking in a sidecar with a keyword tree and no dc:subject, when the image
+/// has keywords. Glimt reads keywords and comment from the image then (`has_keywords_or_comment`),
+/// and a comment in the sidecar would hide the image's keywords.
 fn lacking_in(side: &Packet, inside: Option<&Packet>, own_stars: Option<u8>) -> Lacking {
     let read = inside.map_or_else(KeywordsAndComment::default, parse);
     let in_image = || inside.and_then(rating).unwrap_or(0);
     // Another program may have written the keywords as a tree alone, which are keywords too.
-    let has_keywords = ["dc:subject", "lr:hierarchicalSubject"]
-        .into_iter()
+    let has_tree = std::iter::once("lr:hierarchicalSubject")
         .chain(SLASHED_TREE_LISTS.iter().map(|(list, ..)| *list))
         .any(|list| side.has_property(list));
+    let has_subject = side.has_property("dc:subject");
+    // The image may have its keywords as a tree alone too.
+    let keywords = match read.keywords.len() {
+        0 => inside.map_or(0, |x| tree_paths_in(x).len()),
+        n => n,
+    };
+    let would_hide_keywords = has_tree && !has_subject && keywords > 0;
     Lacking {
         has_sidecar: true,
         stars: match side.has_property("xmp:Rating") {
             true => 0,
             false => own_stars.unwrap_or_else(in_image),
         },
-        keywords: match has_keywords {
+        keywords: match has_tree || has_subject {
             true => 0,
-            false => read.keywords.len(),
+            false => keywords,
         },
-        comment: !side.has_property("dc:description") && !read.comment.is_empty(),
+        comment: !side.has_property("dc:description")
+            && !read.comment.is_empty()
+            && !would_hide_keywords,
         alt_text: !has_alt_text(side)
             && inside.is_some_and(|x| parse_alt_text(x) != AltText::default()),
     }
@@ -1031,22 +1059,23 @@ fn lacking_in(side: &Packet, inside: Option<&Packet>, own_stars: Option<u8>) -> 
 
 /// Writes those of `fields` that the sidecar of `path` lacks (`lacking`) to it, or to a new one.
 /// What it lacks is judged again under its lock, so a field that another program wrote meanwhile
-/// stays as it is. Returns what the sidecar lacks after it.
+/// stays as it is.
 pub(crate) fn fill_in_sidecar(
     path: &Path,
     own_stars: Option<u8>,
     fields: SidecarFields,
-) -> Result<Lacking, ShownText> {
+) -> Result<FilledIn, ShownText> {
     // The image's own XMP is read before the lock, as `write_alt_text` reads it.
     let inside = read_embedded(path)?;
     let _lock = lock_sidecar(path);
-    let mut left = Lacking::default();
+    let (mut left, mut is_written) = (Lacking::default(), false);
     update(path, IfMissing::Create, |x| {
         let filled = with_lacking(x, inside.as_ref(), own_stars, fields)?;
         left = lacking_in(&filled, inside.as_ref(), own_stars);
+        is_written = filled != *x;
         Some(filled)
     })?;
-    Ok(left)
+    Ok((left, is_written))
 }
 
 /// `side` with those of `fields` that it lacks, from `inside` and `own_stars`. The keywords and
@@ -1078,7 +1107,10 @@ fn with_lacking(
             .filter(|list| from.has_property(list))
             .collect();
         filled = with_paths(filled, &tree_paths_in(from))?;
-        filled = with_keywords(&filled, &read.keywords, |_| String::new(), false)?;
+        // Without keywords of its own, the image's tree is all there is to write.
+        if !read.keywords.is_empty() {
+            filled = with_keywords(&filled, &read.keywords, |_| String::new(), false)?;
+        }
         filled = with_slashed_tree_lists(filled, &lists_in_image)?;
     }
     if comment || (both && lacking.comment) {
@@ -1501,7 +1533,7 @@ fn update(
         Ok(None) if if_missing == IfMissing::LeaveMissing => return Ok(()),
         Ok(None) => Packet::new_sidecar(),
     };
-    let text = change(&old).ok_or(ShownText::untranslated("unreadable XMP sidecar"))?;
+    let text = change(&old).ok_or(ShownText::untranslated(UNREADABLE))?;
     // A change that changes nothing is not written, and makes no sidecar where there is none.
     if text == old {
         return Ok(());
@@ -2967,7 +2999,11 @@ mod tests {
                 std::fs::write(super::sidecar(&photo), packet(side)).unwrap();
             }
             let stars = super::stars(&photo).unwrap();
-            assert_eq!(super::read_with_stars(&photo).1, stars, "{inside} {side:?}");
+            assert_eq!(
+                super::read_with_stars(&photo).1,
+                Some(stars),
+                "{inside} {side:?}"
+            );
             stars
         };
         // One byte that is not UTF-8 hides no rating, for a row or for the search.
@@ -2976,7 +3012,7 @@ mod tests {
         *side.iter_mut().rfind(|b| **b == b'?').unwrap() = 0xe9;
         std::fs::write(super::sidecar(&photo), side).unwrap();
         let read = (super::stars(&photo), super::read_with_stars(&photo).1);
-        assert_eq!(read, (Some(1), 1));
+        assert_eq!(read, (Some(1), Some(1)));
         for (written, expected) in [
             (" xmp:Rating=\"4\">", 4),
             ("><xmp:Rating> 3 </xmp:Rating>", 3),
@@ -2995,7 +3031,7 @@ mod tests {
         std::fs::create_dir(super::sidecar(&photo)).unwrap();
         jpeg_with_xmp(&photo, &packet(" xmp:Rating=\"4\">"));
         assert_eq!(super::stars(&photo), None);
-        assert_eq!(super::read_with_stars(&photo).1, 0, "not the image's");
+        assert_eq!(super::read_with_stars(&photo).1, None, "not the image's");
     }
 
     /// A keyword hierarchy that only the image holds, as Lightroom exports it, goes into the
@@ -4894,5 +4930,15 @@ mod tests {
         assert!(!lacking_in(&own, Some(&inside), Some(5)).has_any_of(all));
         let half = packet(format!(">{bergen}"));
         assert_eq!(fill(&half, None, all), ["3", "Bergen", "Harbour"]);
+        // Beside a tree alone a comment would hide the image's keywords, so it is left out.
+        let tree = "<lr:hierarchicalSubject><rdf:Bag><rdf:li>Places|Norway</rdf:li></rdf:Bag>\
+                    </lr:hierarchicalSubject>";
+        let only_tree = packet(format!(">{tree}"));
+        assert_eq!(fill(&only_tree, None, all), ["3", "", ""]);
+        // An image with a tree alone gives it along with the comment.
+        let inside = packet(format!(">{tree}{comment}"));
+        let filled = with_lacking(&new, Some(&inside), None, all).unwrap();
+        assert_eq!(super::tree_paths_in(&filled), ["Places|Norway"]);
+        assert_eq!(super::parse(&filled).comment, "Harbour");
     }
 }

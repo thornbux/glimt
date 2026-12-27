@@ -2,7 +2,7 @@
 //! keywords, a comment or an alt text that the image or Glimt has, and the writing of those.
 
 use crate::files::file_io::ListedFile;
-use crate::metadata::xmp::{self, Lacking, SidecarFields};
+use crate::metadata::xmp::{self, FilledIn, Lacking, SidecarFields};
 use crate::support::format::{ShownText, count, escaped_name, thousands};
 use crate::support::lang::tr;
 use crate::support::threads::{self, Receiving, Took, Working, answer_channel};
@@ -26,6 +26,7 @@ const IMAGES_READ: &[(&str, &str)] = &[
     ("tif", "TIFF"),
     ("tiff", "TIFF"),
     ("webp", "WEBP"),
+    ("gif", "GIF"),
 ];
 
 /// The Check Sidecars window: what to look in, the check and what it found.
@@ -33,16 +34,16 @@ pub(crate) struct CheckSidecars {
     in_selection: bool,
     types: Vec<TypeInList>,
     /// What `types` was counted of: the files, the search's version, the selected files, and
-    /// whether only those.
-    counted_of: Option<(usize, usize, usize, bool)>,
+    /// when only those are looked in.
+    counted_of: Option<(usize, usize, Option<usize>)>,
     /// The fields to show and write.
     fields: SidecarFields,
     check: Option<SidecarCheck>,
     /// Whether the window asks before it writes.
     asks: bool,
     /// How the write of each file went, by its place in `SidecarCheck::found`.
-    written_rx: Receiving<(usize, Result<Lacking, ShownText>)>,
-    /// How many files the last write wrote.
+    written_rx: Receiving<(usize, Result<FilledIn, ShownText>)>,
+    /// How many sidecars the last write changed or made.
     written: Option<usize>,
 }
 
@@ -62,23 +63,18 @@ struct SidecarCheck {
     total: usize,
     found_rx: Receiving<(Vec<Checked>, Working)>,
     /// The files whose sidecars lack something, in the list's order.
-    found: Vec<(Found, Lacking)>,
+    found: Vec<(ListedFile, Lacking)>,
     /// The files that could not be read or written, each with why.
     failed: Vec<(PathBuf, ShownText)>,
+    /// How many of `failed`, the first ones, the check could not read.
+    unread: usize,
     /// The places in `found` that lack one of the fields chosen, and how many of them have no
     /// sidecar.
     chosen: (Vec<usize>, usize),
 }
 
 /// A file whose sidecar lacks something, or that could not be read.
-type Checked = (Found, Result<Lacking, ShownText>);
-
-/// A file checked, with the stars Glimt has for it (`xmp::lacking`).
-#[derive(Clone)]
-struct Found {
-    file: ListedFile,
-    own_stars: Option<u8>,
-}
+type Checked = (ListedFile, Result<Lacking, ShownText>);
 
 impl Default for CheckSidecars {
     fn default() -> Self {
@@ -120,15 +116,14 @@ impl CheckSidecars {
                 Took::Answer(answer) => answer,
             };
             is_changed = true;
-            let (found, lacking) = &mut check.found[k];
+            let (file, lacking) = &mut check.found[k];
             match result {
-                Ok(left) => {
-                    *self.written.get_or_insert(0) += 1;
+                Ok((left, is_written)) => {
+                    *self.written.get_or_insert(0) += usize::from(is_written);
                     *lacking = left;
                 }
                 Err(e) => {
-                    let path = found.file.path().to_path_buf();
-                    check.failed.push((path, e));
+                    check.failed.push((file.path().to_path_buf(), e));
                 }
             }
         }
@@ -225,12 +220,18 @@ impl CheckSidecars {
         });
         let (rows, new) = (check.chosen.0.len(), check.chosen.1);
         match rows {
-            0 => ui.show_label(tr("No sidecar lacks any of these.")),
-            n => ui.show_label(tf!(
-                "Sidecars that lack some of these: {n}",
-                n = thousands(n)
-            )),
-        };
+            // Said only of files that were all looked at.
+            0 if done == check.total && check.failed.is_empty() => {
+                ui.show_label(tr("No sidecar lacks any of these."));
+            }
+            0 => {}
+            n => {
+                ui.show_label(tf!(
+                    "Sidecars that lack some of these: {n}",
+                    n = thousands(n)
+                ));
+            }
+        }
         if writing {
             ui.show_weak(tr("Waits for the file operations in the status bar."));
         } else if self.asks && rows > 0 {
@@ -251,18 +252,22 @@ impl CheckSidecars {
 }
 
 impl SidecarCheck {
-    /// Takes what the check found, once it has ended.
-    fn take_found(&mut self, fields: SidecarFields) {
-        let Took::Answer((checked, _pointer)) = self.found_rx.take() else {
-            return;
+    /// Takes what the check found, once it has ended. Returns false when its thread died.
+    fn take_found(&mut self, fields: SidecarFields) -> bool {
+        let checked = match self.found_rx.take() {
+            Took::Nothing => return true,
+            Took::Gone => return false,
+            Took::Answer((checked, _pointer)) => checked,
         };
-        for (found, lacking) in checked {
+        for (file, lacking) in checked {
             match lacking {
-                Ok(lacking) => self.found.push((found, lacking)),
-                Err(e) => (self.failed).push((found.file.path().to_path_buf(), e)),
+                Ok(lacking) => self.found.push((file, lacking)),
+                Err(e) => self.failed.push((file.path().to_path_buf(), e)),
             }
         }
+        self.unread = self.failed.len();
         self.choose(fields);
+        true
     }
 
     /// Finds the files that lack one of `fields`, once for each change, and not in each frame.
@@ -288,10 +293,17 @@ impl SidecarCheck {
             |ui, rows| {
                 for row in rows {
                     let (path, text) = match self.failed.get(row) {
-                        Some((path, why)) => (path.as_path(), why.clone()),
+                        Some((path, why)) => {
+                            let name = escaped_name(path.file_name().unwrap_or_default());
+                            let text = match why.as_str().contains(name.as_str()) {
+                                true => why.clone(),
+                                false => crate::untranslated!("{name}: {why}", name, why),
+                            };
+                            (path.as_path(), text)
+                        }
                         None => {
-                            let (found, lacking) = &self.found[chosen[row - failed]];
-                            let path = found.file.path();
+                            let (file, lacking) = &self.found[chosen[row - failed]];
+                            let path = file.path();
                             (path, row_text(path, lacking, fields))
                         }
                     };
@@ -317,8 +329,10 @@ impl crate::App {
         };
         if let Some(check) = &mut window.check
             && check.found_rx.is_some()
+            && !check.take_found(window.fields)
         {
-            check.take_found(window.fields);
+            window.check = None;
+            self.tell_background_stopped(tr("Check Sidecars"));
         }
         if window.written_rx.is_some() {
             window.take_written();
@@ -333,6 +347,7 @@ impl crate::App {
             self.list.selected().len(),
         ];
         let busy = self.file_operations.is_any_job_running();
+        let types_before = self.config.check_sidecars_types.clone();
         let (mut open, mut start, mut write, mut show) = (true, false, false, None);
         crate::ui::menus::window(tr("Check Sidecars"))
             .open(&mut open)
@@ -350,6 +365,9 @@ impl crate::App {
                 });
                 show = window.results(ui, busy, &mut write);
             });
+        if self.config.check_sidecars_types != types_before {
+            self.config.save();
+        }
         if start {
             self.start_check_sidecars(ctx, &mut window);
         }
@@ -385,8 +403,7 @@ impl crate::App {
         let of = (
             self.list.files().len(),
             self.list.matches_version(),
-            self.list.selected().len(),
-            window.in_selection,
+            (window.in_selection).then(|| self.list.selected().len()),
         );
         if window.counted_of == Some(of) {
             return;
@@ -423,7 +440,8 @@ impl crate::App {
 
     /// Check: reads the files of the chosen types and their sidecars in background threads.
     fn start_check_sidecars(&mut self, ctx: &egui::Context, window: &mut CheckSidecars) {
-        // An edit in the info panel is written first, so that the check finds it.
+        // An edit in the info panel is sent to be written first. The check may still read its
+        // file before that write, and Write then leaves what the sidecar got meanwhile.
         self.save_metadata_edit(ctx);
         let changed = self.config.check_sidecars_types.clone();
         let mut files = Vec::new();
@@ -431,9 +449,9 @@ impl crate::App {
             let extension = Path::new(&self.list.files()[i]).extension();
             let kind = type_of(extension.unwrap_or_default());
             if kind.is_read && is_on(&kind, &changed) {
-                let own_stars = self.own_stars(i);
                 let file = self.listed_file(i);
-                files.push(Found { file, own_stars });
+                let own_stars = self.own_stars(file.path());
+                files.push((file, own_stars));
             }
         }
         let (tx, found) = answer_channel(&self.busy);
@@ -444,20 +462,24 @@ impl crate::App {
             found_rx: Receiving::of(found),
             found: Vec::new(),
             failed: Vec::new(),
+            unread: 0,
             chosen: Default::default(),
         };
         let (done, stop) = (check.done.clone(), check.stop.clone());
         threads::spawn_answering(tx, ctx, move || {
             threads::in_parts(&files, threads::small_alloc_threads(), |part, _| {
                 let mut checked = Vec::new();
-                for found in part {
+                for (file, own_stars) in part {
                     if stop.load(Ordering::Relaxed) {
                         break;
                     }
-                    let lacking = xmp::lacking(found.file.path(), found.own_stars);
+                    // One file that breaks its reader takes no other's answer with it.
+                    let lacking = crate::images::decode::catch_panic_as_error(|| {
+                        xmp::lacking(file.path(), *own_stars)
+                    });
                     let is_whole = |l: &Lacking| !l.has_any_of(SidecarFields::ALL);
                     if !lacking.as_ref().is_ok_and(is_whole) {
-                        checked.push((found.clone(), lacking));
+                        checked.push((file.clone(), lacking));
                     }
                     done.fetch_add(1, Ordering::Relaxed);
                 }
@@ -469,29 +491,30 @@ impl crate::App {
         window.written = None;
     }
 
-    /// The stars Glimt has for file `i`, or `None` when those inside the image count.
+    /// The stars Glimt has for the file at `path`, or `None` when those inside the image count.
     #[cfg(feature = "marks")]
-    fn own_stars(&mut self, i: usize) -> Option<u8> {
-        let own = self.marks.get(&self.path(i));
+    fn own_stars(&mut self, path: &Path) -> Option<u8> {
+        let own = self.marks.get(path);
         crate::metadata::marks::decides_the_stars(own).then_some(own.1)
     }
 
     #[cfg(not(feature = "marks"))]
-    fn own_stars(&mut self, _: usize) -> Option<u8> {
+    fn own_stars(&mut self, _: &Path) -> Option<u8> {
         None
     }
 
     /// Write: the fields chosen go into the sidecars that lack them, through the one thread that
-    /// writes sidecars. Each file's result comes back to the window.
+    /// writes sidecars. Each file's result comes back to the window. Glimt's own stars are taken
+    /// anew, as the user may have changed them since the check.
     fn write_what_sidecars_lack(&mut self, ctx: &egui::Context, window: &mut CheckSidecars) {
         let Some(check) = &mut window.check else {
             return;
         };
-        check.failed.clear();
+        check.failed.truncate(check.unread);
         let files: Vec<(ListedFile, (usize, Option<u8>))> = (check.chosen.0.iter())
             .map(|&k| {
-                let found = &check.found[k].0;
-                (found.file.clone(), (k, found.own_stars))
+                let file = &check.found[k].0;
+                (file.clone(), (k, self.own_stars(file.path())))
             })
             .collect();
         let fields = window.fields;
@@ -640,13 +663,22 @@ mod tests {
             rdf:about=\"\" xmlns:dc=\"http://purl.org/dc/elements/1.1/\"><dc:subject><rdf:Bag>\
             <rdf:li>Bergen</rdf:li></rdf:Bag></dc:subject></rdf:Description></rdf:RDF></x:xmpmeta>";
         std::fs::write(dir.join("b.jpg.xmp"), other).unwrap();
+        // The stars given since the check are the ones written.
+        #[cfg(feature = "marks")]
+        app.marks.rate(&[app.listed_file(0)], 2);
         app.write_what_sidecars_lack(&ctx, &mut window);
         let window = ends(&mut app, window);
-        assert_eq!(window.written, Some(2));
-        assert!(window.check.unwrap().chosen.0.is_empty());
+        assert_eq!(window.written, Some(1), "b.jpg.xmp was not written");
+        let check = window.check.unwrap();
+        assert!(check.chosen.0.is_empty());
+        assert_eq!(
+            check.failed.len(),
+            1,
+            "what the check could not read is still told"
+        );
         let a = std::fs::read_to_string(dir.join("a.jpg.xmp")).unwrap();
         assert!(a.contains("Oslo"), "{a}");
-        assert_eq!(a.contains("Rating=\"4\""), cfg!(feature = "marks"), "{a}");
+        assert_eq!(a.contains("Rating=\"2\""), cfg!(feature = "marks"), "{a}");
         assert_eq!(
             std::fs::read_to_string(dir.join("b.jpg.xmp")).unwrap(),
             other

@@ -120,7 +120,7 @@ pub(crate) struct IndexEntry {
     day: Option<Day>,
     /// The stars the file holds itself, 0 unless they are read (`read_xmp_stars`).
     stars: u8,
-    /// The file and its sidecar as they were when the stars were last read again, or `None` when
+    /// The file and its sidecar as they were when the stars were last read, or `None` when
     /// they were not, or could not be read (`stars_of_files`).
     #[cfg(feature = "marks")]
     stars_read_from: Option<StarsReadFrom>,
@@ -1302,9 +1302,12 @@ pub fn exif_index(
             let entry = crate::support::threads::catch_panic(|| {
                 let (rows, date) = exif::read_with_date(&path);
                 let mut text: Vec<&str> = rows.iter().map(|r| r.1.as_str()).collect();
+                // Looked at before they are read, as `stars_of_files` does.
+                #[cfg(feature = "marks")]
+                let read_from = with_stars.then(|| stars_read_from(&path)).flatten();
                 let (meta, stars) = match with_stars {
                     true => xmp::read_with_stars(&path),
-                    false => (xmp::read(&path), 0),
+                    false => (xmp::read(&path), None),
                 };
                 let meta = meta.text();
                 text.push(&meta);
@@ -1312,9 +1315,9 @@ pub fn exif_index(
                 IndexEntry {
                     text: text.join(" ").to_lowercase(),
                     day,
-                    stars,
+                    stars: stars.unwrap_or(0),
                     #[cfg(feature = "marks")]
-                    stars_read_from: None,
+                    stars_read_from: read_from.filter(|_| stars.is_some()),
                 }
             });
             out.push((name.clone(), entry.unwrap_or_default()));
@@ -1580,9 +1583,9 @@ mod tests {
         let read = |files: &[(std::ffi::OsString, _)]| {
             super::stars_of_files(&dir, files, (&|| true, &Default::default()))
         };
-        let first: Vec<_> = names.iter().map(|name| (name.clone(), None)).collect();
-        let known: Vec<_> = (read(&first).into_iter())
-            .map(|(name, _, from)| (name, from))
+        let index = super::exif_index(&dir, &names, true, (&|| true, &Default::default()));
+        let known: Vec<_> = (index.into_iter())
+            .map(|(name, entry)| (name, entry.stars_read_from))
             .collect();
         assert_eq!(known.len(), names.len());
         assert!(read(&known).is_empty(), "read again though nothing changed");
