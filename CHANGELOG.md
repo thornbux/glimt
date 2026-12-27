@@ -5,6 +5,8 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.132.0] - 2026-12-27
+
 ### Added
 
 - Stars that other programs have set can be shown: "Also read stars from XMP sidecars and image
@@ -5772,7 +5774,8 @@ The first release. Glimt is not 1.0 yet: it is in daily use, but expect rough ed
 - Remote control from the command line: `glimt --remote` and `--remote-all`.
 - Remembers the folder, window size and position.
 
-[Unreleased]: https://github.com/thornbux/glimt/compare/v0.131.0...HEAD
+[Unreleased]: https://github.com/thornbux/glimt/compare/v0.132.0...HEAD
+[0.132.0]: https://github.com/thornbux/glimt/compare/v0.131.0...v0.132.0
 [0.131.0]: https://github.com/thornbux/glimt/compare/v0.130.0...v0.131.0
 [0.130.0]: https://github.com/thornbux/glimt/compare/v0.129.0...v0.130.0
 [0.129.0]: https://github.com/thornbux/glimt/compare/v0.128.0...v0.129.0
