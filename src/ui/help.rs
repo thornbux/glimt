@@ -779,6 +779,9 @@ pub(crate) const MANUAL: &[(&str, &str)] = &[
          - Low decodes one image at a time and preloads one on each side\n\
          - Medium (the default) four and two\n\
          - High eight and five.\n\n\
+         A slideshow does not preload on each side. It reads ahead the images it shows next, in \
+         random order too: the next slide and as many after it as the setting says, and the one \
+         `←` goes back to. So with five, that is the next six and one back.\n\n\
          Details shows them, and other values are Custom. One malloc arena among them is \
          glibc's limit on its memory pools (M_ARENA_MAX); with another C library or allocator it \
          does nothing, and the setting one_malloc_arena is ignored. On slow storage such as SMB or NFS \
