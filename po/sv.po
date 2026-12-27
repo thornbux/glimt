@@ -1780,6 +1780,14 @@ msgstr "Skriv även stjärnor till XMP-sidofiler (photo.jpg.xmp), för darktable
 msgid "Also read stars from XMP sidecars and image files"
 msgstr "Läs även stjärnor från XMP-sidofiler och bildfiler"
 
+#, fuzzy
+msgid "Make missing XMP sidecars when a folder is opened"
+msgstr "Skapa saknade XMP-sidofiler när en mapp öppnas"
+
+#, fuzzy
+msgid "From the stars, keywords, comments and alt texts inside the images, for the file types chosen in Edit → Check Sidecars. Not on memory cards, USB disks or network folders."
+msgstr "Från stjärnor, nyckelord, kommentarer och alternativtexter i bilderna, för de filtyper som valts i Redigera → Kontrollera sidofiler. Inte på minneskort, USB-diskar eller i nätverksmappar."
+
 #: src/ui/preferences.rs
 #, fuzzy
 msgid "Auto rotate images using EXIF (Alt+X)"

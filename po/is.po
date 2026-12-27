@@ -1780,6 +1780,14 @@ msgstr "Skrifa stjörnur líka í XMP-hliðarskrár (photo.jpg.xmp), fyrir darkt
 msgid "Also read stars from XMP sidecars and image files"
 msgstr "Lesa stjörnur líka úr XMP-hliðarskrám og myndaskrám"
 
+#, fuzzy
+msgid "Make missing XMP sidecars when a folder is opened"
+msgstr "Búa til XMP-hliðarskrár sem vantar þegar mappa er opnuð"
+
+#, fuzzy
+msgid "From the stars, keywords, comments and alt texts inside the images, for the file types chosen in Edit → Check Sidecars. Not on memory cards, USB disks or network folders."
+msgstr "Úr stjörnum, efnisorðum, athugasemdum og alt-textum í myndunum, fyrir þær skráargerðir sem valdar eru í Breyta → Athuga hliðarskrár. Ekki á minniskortum, USB-diskum eða í netmöppum."
+
 #: src/ui/preferences.rs
 #, fuzzy
 msgid "Auto rotate images using EXIF (Alt+X)"

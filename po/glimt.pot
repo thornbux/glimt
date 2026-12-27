@@ -1579,6 +1579,12 @@ msgstr ""
 msgid "Also read stars from XMP sidecars and image files"
 msgstr ""
 
+msgid "Make missing XMP sidecars when a folder is opened"
+msgstr ""
+
+msgid "From the stars, keywords, comments and alt texts inside the images, for the file types chosen in Edit → Check Sidecars. Not on memory cards, USB disks or network folders."
+msgstr ""
+
 #: src/ui/preferences.rs
 msgid "Auto rotate images using EXIF (Alt+X)"
 msgstr ""

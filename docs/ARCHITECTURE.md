@@ -52,6 +52,7 @@ holds only its `mod` lines, and a new module goes into the folder of what it doe
 | `src/features/check_sidecars.rs` | Edit → Check Sidecars: what sidecars lack of the images' and Glimt's stars, keywords, comments and alt texts, and the writing of it |
 | `src/features/copy_for_sharing.rs` | File → Copy for Sharing: its dialog and its job |
 | `src/features/duplicates.rs` | Find Duplicates |
+| `src/features/new_sidecars.rs` | New sidecars made by themselves when a folder is opened (`NewSidecars`) |
 | `src/features/tools.rs` | Tools (Geeqie's plugins): desktop files whose command runs on the selected files |
 | `src/features/print.rs` | Printing: a PDF of the images, sent to `lp` or saved |
 | `src/features/remote.rs` | `--remote`, `--remote-all` and `--name`: the socket, `COMMANDS`, the sender and the listener |

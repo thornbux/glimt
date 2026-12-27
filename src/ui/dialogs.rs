@@ -231,6 +231,8 @@ pub(crate) struct Dialogs {
     confirm_collection: Option<PickedFiles>,
     /// The Check Sidecars window, while open.
     check_sidecars: Option<crate::features::check_sidecars::CheckSidecars>,
+    /// The new sidecars of the folder opened last, which no dialog shows.
+    new_sidecars: crate::features::new_sidecars::NewSidecars,
     /// Answer from an open file dialog (zenity or kdialog).
     file_dialog: Option<Pick>,
     /// The path picked, and the fingerprints of the files a Move To or Copy To picked. The busy
@@ -264,6 +266,17 @@ impl Dialogs {
         &mut self,
     ) -> &mut Option<crate::features::check_sidecars::CheckSidecars> {
         &mut self.check_sidecars
+    }
+
+    /// The new sidecars of the folder opened last, for their own module.
+    pub(crate) fn new_sidecars(&mut self) -> &mut crate::features::new_sidecars::NewSidecars {
+        &mut self.new_sidecars
+    }
+
+    /// `new_sidecars`, for a test that only looks.
+    #[cfg(test)]
+    pub(crate) fn new_sidecars_seen(&self) -> &crate::features::new_sidecars::NewSidecars {
+        &self.new_sidecars
     }
 
     /// Takes the type of the file system that Rename Many renames on, once its look-up in the

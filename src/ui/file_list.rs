@@ -157,7 +157,6 @@ impl Thumbs {
     }
 
     /// Returns whether a thumbnail is being made.
-    #[cfg(test)]
     pub(crate) fn is_making_any(&self) -> bool {
         !self.pending.is_empty()
     }

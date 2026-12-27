@@ -1960,6 +1960,14 @@ msgstr "Zapisovat hvězdičky i do doprovodných souborů XMP (foto.jpg.xmp) pro
 msgid "Also read stars from XMP sidecars and image files"
 msgstr "Načítat hvězdičky i z doprovodných souborů XMP a ze souborů obrázků"
 
+#, fuzzy
+msgid "Make missing XMP sidecars when a folder is opened"
+msgstr "Vytvářet chybějící doprovodné soubory XMP při otevření složky"
+
+#, fuzzy
+msgid "From the stars, keywords, comments and alt texts inside the images, for the file types chosen in Edit → Check Sidecars. Not on memory cards, USB disks or network folders."
+msgstr "Z hvězdiček, klíčových slov, komentářů a alternativních textů uvnitř obrázků, pro typy souborů vybrané v Upravit → Zkontrolovat doprovodné soubory. Ne na paměťových kartách, USB discích ani v síťových složkách."
+
 #: src/ui/preferences.rs
 #, fuzzy
 msgid "Auto rotate images using EXIF (Alt+X)"

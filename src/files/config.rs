@@ -396,6 +396,9 @@ config! {
     /// Stars in `<file>.xmp` sidecars and inside the images are shown for the files that have
     /// none in Glimt.
     read_xmp_stars: bool = false,
+    /// Make XMP sidecars for the images of a folder when it is opened, from what is inside them
+    /// (the file types chosen in Check Sidecars, on local disks that stay in the computer).
+    new_sidecars: bool = false,
     /// The file list holds the images of all subfolders too, with their folders in the name.
     /// It is kept across starts like the other View toggles, and the top folders show while
     /// the tree is read.

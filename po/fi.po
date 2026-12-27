@@ -1780,6 +1780,14 @@ msgstr "Kirjoita tähdet myös XMP-sivutiedostoihin (photo.jpg.xmp) darktablea j
 msgid "Also read stars from XMP sidecars and image files"
 msgstr "Lue tähdet myös XMP-sivutiedostoista ja kuvatiedostoista"
 
+#, fuzzy
+msgid "Make missing XMP sidecars when a folder is opened"
+msgstr "Luo puuttuvat XMP-sivutiedostot, kun kansio avataan"
+
+#, fuzzy
+msgid "From the stars, keywords, comments and alt texts inside the images, for the file types chosen in Edit → Check Sidecars. Not on memory cards, USB disks or network folders."
+msgstr "Kuvien sisällä olevista tähdistä, avainsanoista, kommenteista ja vaihtoehtoisista teksteistä, kohdassa Muokkaa → Tarkista sivutiedostot valituille tiedostotyypeille. Ei muistikorteilla, USB-levyillä eikä verkkokansioissa."
+
 #: src/ui/preferences.rs
 #, fuzzy
 msgid "Auto rotate images using EXIF (Alt+X)"

@@ -125,6 +125,7 @@ impl crate::App {
         self.receive_update_check();
         // After the listing and the renames, which may have checked the list or failed.
         self.settle_sidecar_writes_waiting_for_the_list(ctx);
+        self.make_new_sidecars(ctx);
     }
 
     /// Takes the marks file read again, and runs a search by marks or stars again when the

@@ -4854,6 +4854,43 @@ pub(crate) fn device_of_volume_now(volume: &std::ffi::OsStr) -> Option<u64> {
     meta.file_type().is_block_device().then(|| meta.rdev())
 }
 
+/// Returns whether `dir` is on a memory card or a USB disk, as the kernel tells of its disk. Where
+/// that cannot be asked (btrfs, an encrypted disk), it is one mounted where the desktop mounts what
+/// is plugged in. A folder that cannot be looked at counts as on one.
+pub(crate) fn is_on_a_removable_disk(dir: &Path) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    let device = match look_through(dir) {
+        Look::There(meta, _) => meta.dev(),
+        Look::Gone(_) | Look::CannotTell(..) => return true,
+    };
+    let (major, minor) = (libc::major(device), libc::minor(device));
+    let disk = PathBuf::from(format!("/sys/dev/block/{major}:{minor}"));
+    is_removable(&crate::model::listing::real_dir(&disk)).unwrap_or_else(|| {
+        let at = mount_point_of(dir).unwrap_or_default();
+        at.starts_with("/media") || at.starts_with("/run/media")
+    })
+}
+
+/// Returns whether the disk or partition in the folder `disk` of /sys can be taken out: it is on
+/// USB, is a memory card (SD) in a reader of its own, or says so itself. Returns `None` when the
+/// folder is of no real disk.
+fn is_removable(disk: &Path) -> Option<bool> {
+    use crate::images::decode::read_text;
+    // A partition has its disk's folder above it.
+    let read = |name: &str| {
+        (read_text(disk.join(name)))
+            .or_else(|_| read_text(disk.join("..").join(name)))
+            .ok()
+    };
+    let says = read("removable")?;
+    if disk.components().any(|c| c.as_os_str() == "virtual") {
+        return None;
+    }
+    let is_on_usb = |c: std::path::Component| c.as_os_str().as_encoded_bytes().starts_with(b"usb");
+    let is_a_card = || read("device/type").is_some_and(|kind| kind.trim() == "SD");
+    Some(says.trim() == "1" || disk.components().any(is_on_usb) || is_a_card())
+}
+
 /// Returns the medium in the block device numbered `device` now, as "boot:sequence": the id of
 /// this boot and the disk sequence number that the kernel (Linux 5.15 and later) gave the disk
 /// when it came, or the card when it was put into its reader. The kernel never gives a number
@@ -5048,7 +5085,6 @@ pub(crate) fn same_fingerprint(a: FileFingerprint, b: FileFingerprint) -> bool {
 /// before the slow work of encoding the image. Returns whether the file has other names (hard
 /// links), which the replace will not change.
 pub(crate) fn check_writable(path: &Path) -> std::io::Result<bool> {
-    use std::os::unix::ffi::OsStrExt;
     use std::os::unix::fs::MetadataExt;
     // Only a name that is surely not there is a new file. A look that failed is no answer.
     let meta = match look(path, false) {
@@ -5056,17 +5092,22 @@ pub(crate) fn check_writable(path: &Path) -> std::io::Result<bool> {
         Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e),
         _ => return Ok(false),
     };
-    let name = std::ffi::CString::new(path.as_os_str().as_bytes())?;
-    #[allow(unsafe_code)]
-    // SAFETY: `name` is a C string that lives through the call, and access only reads it.
-    let allowed = unsafe { libc::access(name.as_ptr(), libc::W_OK) } == 0;
-    match allowed && !meta.permissions().readonly() {
+    match may_write(path)? && !meta.permissions().readonly() {
         true => Ok(meta.nlink() > 1),
         false => Err(std::io::Error::new(
             std::io::ErrorKind::PermissionDenied,
             crate::support::lang::tr("the file is read-only"),
         )),
     }
+}
+
+/// Returns whether the system lets Glimt write to the file or folder at `path`.
+pub(crate) fn may_write(path: &Path) -> std::io::Result<bool> {
+    use std::os::unix::ffi::OsStrExt;
+    let name = std::ffi::CString::new(path.as_os_str().as_bytes())?;
+    #[allow(unsafe_code)]
+    // SAFETY: `name` is a C string that lives through the call, and access only reads it.
+    Ok(unsafe { libc::access(name.as_ptr(), libc::W_OK) } == 0)
 }
 
 /// Counts a save that replaced the file at `path`, for the window's note, when the file had
@@ -7955,5 +7996,33 @@ mod tests {
             "{name}"
         );
         assert_eq!(a.parent(), path.parent());
+    }
+
+    /// A USB disk, a memory card and a disk that says so can be taken out, by the partition's
+    /// folder and the disk's, and an inner disk cannot. Of a disk with none behind it nothing is
+    /// known.
+    #[test]
+    fn a_disk_that_can_be_taken_out_is_told() {
+        let dir = crate::support::test_support::temp_dir();
+        for (disk, says, kind, expected) in [
+            ("pci/usb2/2-1/block/sdb", "0", "", Some(true)),
+            ("pci/ata1/block/sr0", "1", "", Some(true)),
+            ("mmc/block/mmcblk0", "0", "SD", Some(true)),
+            ("mmc/block/mmcblk1", "0", "MMC", Some(false)),
+            ("pci/nvme0/nvme0n1", "0", "", Some(false)),
+            ("virtual/block/dm-0", "0", "", None),
+            ("nothing", "", "", None),
+        ] {
+            let (disk, name) = (dir.join(disk), disk);
+            std::fs::create_dir_all(disk.join("part1")).unwrap();
+            std::fs::create_dir_all(disk.join("device")).unwrap();
+            for (file, text) in [("removable", says), ("device/type", kind)] {
+                if !text.is_empty() {
+                    std::fs::write(disk.join(file), format!("{text}\n")).unwrap();
+                }
+            }
+            assert_eq!(super::is_removable(&disk), expected, "{name}");
+            assert_eq!(super::is_removable(&disk.join("part1")), expected, "{name}");
+        }
     }
 }

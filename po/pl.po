@@ -1780,6 +1780,14 @@ msgstr "Zapisuj też gwiazdki w plikach pobocznych XMP (photo.jpg.xmp) dla darkt
 msgid "Also read stars from XMP sidecars and image files"
 msgstr "Odczytuj też gwiazdki z plików pobocznych XMP i z plików obrazów"
 
+#, fuzzy
+msgid "Make missing XMP sidecars when a folder is opened"
+msgstr "Twórz brakujące pliki poboczne XMP przy otwieraniu folderu"
+
+#, fuzzy
+msgid "From the stars, keywords, comments and alt texts inside the images, for the file types chosen in Edit → Check Sidecars. Not on memory cards, USB disks or network folders."
+msgstr "Z gwiazdek, słów kluczowych, komentarzy i tekstów alternatywnych w obrazach, dla typów plików wybranych w Edycja → Sprawdź pliki poboczne. Nie na kartach pamięci, dyskach USB ani w folderach sieciowych."
+
 #: src/ui/preferences.rs
 #, fuzzy
 msgid "Auto rotate images using EXIF (Alt+X)"

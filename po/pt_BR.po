@@ -1960,6 +1960,14 @@ msgstr "Gravar também as estrelas em arquivos XMP (foto.jpg.xmp), para o darkta
 msgid "Also read stars from XMP sidecars and image files"
 msgstr "Ler também as estrelas dos arquivos XMP e dos arquivos de imagem"
 
+#, fuzzy
+msgid "Make missing XMP sidecars when a folder is opened"
+msgstr "Criar os arquivos XMP que faltam ao abrir uma pasta"
+
+#, fuzzy
+msgid "From the stars, keywords, comments and alt texts inside the images, for the file types chosen in Edit → Check Sidecars. Not on memory cards, USB disks or network folders."
+msgstr "A partir das estrelas, palavras-chave, comentários e textos alternativos dentro das imagens, para os tipos de arquivo escolhidos em Editar → Verificar arquivos XMP. Não em cartões de memória, discos USB nem pastas de rede."
+
 #: src/ui/preferences.rs
 #, fuzzy
 msgid "Auto rotate images using EXIF (Alt+X)"

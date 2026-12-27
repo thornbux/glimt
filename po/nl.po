@@ -1780,6 +1780,14 @@ msgstr "Sterren ook naar XMP-sidecar-bestanden schrijven (photo.jpg.xmp), voor d
 msgid "Also read stars from XMP sidecars and image files"
 msgstr "Sterren ook uit XMP-sidecar-bestanden en afbeeldingsbestanden lezen"
 
+#, fuzzy
+msgid "Make missing XMP sidecars when a folder is opened"
+msgstr "Ontbrekende XMP-sidecar-bestanden maken wanneer een map wordt geopend"
+
+#, fuzzy
+msgid "From the stars, keywords, comments and alt texts inside the images, for the file types chosen in Edit → Check Sidecars. Not on memory cards, USB disks or network folders."
+msgstr "Uit de sterren, trefwoorden, opmerkingen en alternatieve teksten in de afbeeldingen, voor de bestandstypen die zijn gekozen in Bewerken → Sidecar-bestanden controleren. Niet op geheugenkaarten, USB-schijven of in netwerkmappen."
+
 #: src/ui/preferences.rs
 #, fuzzy
 msgid "Auto rotate images using EXIF (Alt+X)"

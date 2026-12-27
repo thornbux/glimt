@@ -94,11 +94,13 @@ const FILE_LIST: &[&str] = &[
     "Also write stars to XMP sidecars (photo.jpg.xmp), for darktable and digiKam",
     "Clear saved lists",
     "Copies of the pictures in your home folder: those of an encrypted volume or a stick stay readable there",
+    "From the stars, keywords, comments and alt texts inside the images, for the file types chosen in Edit → Check Sidecars. Not on memory cards, USB disks or network folders.",
     "Fuzzy, best matches first (like fzf)",
     "In ~/.cache/thumbnails; kept for disks that are not plugged in",
     "Include subfolders when Glimt starts",
     "Kept in ~/.cache/glimt/lists: a folder opened again shows its list from the last time at once while it is read again, and actions on its files wait until it is read",
     "Large",
+    "Make missing XMP sidecars when a folder is opened",
     "Medium",
     "Refresh the folder when files change",
     "Regular expression, in list order (like Geeqie's file filter)",
@@ -609,6 +611,17 @@ impl crate::App {
                 }
             }
         }
+        changed |= checkbox(
+            ui,
+            &mut self.config.new_sidecars,
+            tr("Make missing XMP sidecars when a folder is opened"),
+        )
+        .tip(tr(
+            "From the stars, keywords, comments and alt texts inside the images, for the file \
+             types chosen in Edit → Check Sidecars. Not on memory cards, USB disks or network \
+             folders.",
+        ))
+        .changed();
         changed
     }
 

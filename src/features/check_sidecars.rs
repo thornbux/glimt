@@ -48,11 +48,11 @@ pub(crate) struct CheckSidecars {
 }
 
 /// A file type among the files looked in.
-struct TypeInList {
+pub(super) struct TypeInList {
     name: String,
     files: usize,
     /// Whether Glimt reads the metadata in such a file.
-    is_read: bool,
+    pub(super) is_read: bool,
     is_raw: bool,
 }
 
@@ -515,13 +515,13 @@ impl crate::App {
 
     /// The stars Glimt has for the file at `path`, or `None` when those inside the image count.
     #[cfg(feature = "marks")]
-    fn own_stars(&mut self, path: &Path) -> Option<u8> {
+    pub(super) fn own_stars(&mut self, path: &Path) -> Option<u8> {
         let own = self.marks.get(path);
         crate::metadata::marks::decides_the_stars(own).then_some(own.1)
     }
 
     #[cfg(not(feature = "marks"))]
-    fn own_stars(&mut self, _: &Path) -> Option<u8> {
+    pub(super) fn own_stars(&mut self, _: &Path) -> Option<u8> {
         None
     }
 
@@ -581,7 +581,7 @@ fn is_to_be_told(lacking: &Lacking) -> bool {
 }
 
 /// The type of the files with `extension`, with no files counted.
-fn type_of(extension: &std::ffi::OsStr) -> TypeInList {
+pub(super) fn type_of(extension: &std::ffi::OsStr) -> TypeInList {
     let extension = extension.to_string_lossy().to_ascii_lowercase();
     let image = IMAGES_READ.iter().find(|(e, _)| *e == extension);
     let is_raw = crate::images::raw::EXTS.contains(&extension.as_str());
@@ -595,7 +595,7 @@ fn type_of(extension: &std::ffi::OsStr) -> TypeInList {
 
 /// Whether files of `kind` are checked. RAW files are and others are not, but for the types named
 /// in `changed` (the setting `check_sidecars_types`), which are the other way.
-fn is_on(kind: &TypeInList, changed: &str) -> bool {
+pub(super) fn is_on(kind: &TypeInList, changed: &str) -> bool {
     kind.is_raw != changed.split(' ').any(|name| name == kind.name)
 }
 

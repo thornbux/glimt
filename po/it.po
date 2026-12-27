@@ -1780,6 +1780,14 @@ msgstr "Scrivi le stelle anche nei file sidecar XMP (photo.jpg.xmp), per darktab
 msgid "Also read stars from XMP sidecars and image files"
 msgstr "Leggi le stelle anche dai file sidecar XMP e dai file immagine"
 
+#, fuzzy
+msgid "Make missing XMP sidecars when a folder is opened"
+msgstr "Crea i file sidecar XMP mancanti all'apertura di una cartella"
+
+#, fuzzy
+msgid "From the stars, keywords, comments and alt texts inside the images, for the file types chosen in Edit → Check Sidecars. Not on memory cards, USB disks or network folders."
+msgstr "Dalle stelle, parole chiave, commenti e testi alternativi contenuti nelle immagini, per i tipi di file scelti in Modifica → Controlla file sidecar. Non su schede di memoria, dischi USB o cartelle di rete."
+
 #: src/ui/preferences.rs
 #, fuzzy
 msgid "Auto rotate images using EXIF (Alt+X)"

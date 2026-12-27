@@ -1780,6 +1780,14 @@ msgstr "Sterne auch in XMP-Begleitdateien schreiben (photo.jpg.xmp), für darkta
 msgid "Also read stars from XMP sidecars and image files"
 msgstr "Sterne auch aus XMP-Begleitdateien und Bilddateien lesen"
 
+#, fuzzy
+msgid "Make missing XMP sidecars when a folder is opened"
+msgstr "Fehlende XMP-Begleitdateien beim Öffnen eines Ordners anlegen"
+
+#, fuzzy
+msgid "From the stars, keywords, comments and alt texts inside the images, for the file types chosen in Edit → Check Sidecars. Not on memory cards, USB disks or network folders."
+msgstr "Aus den Sternen, Schlagwörtern, Kommentaren und Alternativtexten in den Bildern, für die unter Bearbeiten → Begleitdateien prüfen  gewählten Dateitypen. Nicht auf Speicherkarten, USB-Datenträgern oder in Netzwerkordnern."
+
 #: src/ui/preferences.rs
 #, fuzzy
 msgid "Auto rotate images using EXIF (Alt+X)"

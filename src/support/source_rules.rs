@@ -4728,6 +4728,10 @@ fn sidecars_are_written_through_write_sidecars() {
             "fill_in_sidecar(",
             &[("features/check_sidecars.rs", "write_what_sidecars_lack")],
         ),
+        (
+            "make_sidecar(",
+            &[("features/new_sidecars.rs", "write_new_sidecars")],
+        ),
         ("write_changed(", IN_WRITE_SIDECARS),
         ("write_alt_text(", IN_WRITE_SIDECARS),
         ("add_keywords(", IN_WRITE_SIDECARS),

@@ -611,6 +611,10 @@ pub(crate) const MANUAL: &[(&str, &str)] = &[
          Missing to leave it out; but a sidecar with neither keywords nor a comment gets both, as \
          it would otherwise hide the other in the image. For the same reason a comment is left \
          out for a sidecar with a keyword tree alone when the image has keywords.\n\n\
+         With \"Make missing XMP sidecars when a folder is opened\" in Preferences, off by default, \
+         Glimt makes them by itself, for the same file types. It looks in the folder opened and not \
+         in its subfolders, only makes new sidecars, and never on memory cards, USB disks or \
+         network folders. A sidecar you delete is made again the next time the folder is opened.\n\n\
          darktable and digiKam read these sidecars. Lightroom and other Adobe programs do not: for \
          a RAW file they read photo.xmp, which Glimt leaves alone.",
     ),

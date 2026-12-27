@@ -1780,6 +1780,14 @@ msgstr "Écrire aussi les étoiles dans des fichiers annexes XMP (photo.jpg.xmp)
 msgid "Also read stars from XMP sidecars and image files"
 msgstr "Lire aussi les étoiles dans les fichiers annexes XMP et les fichiers image"
 
+#, fuzzy
+msgid "Make missing XMP sidecars when a folder is opened"
+msgstr "Créer les fichiers annexes XMP manquants à l'ouverture d'un dossier"
+
+#, fuzzy
+msgid "From the stars, keywords, comments and alt texts inside the images, for the file types chosen in Edit → Check Sidecars. Not on memory cards, USB disks or network folders."
+msgstr "À partir des étoiles, mots-clés, commentaires et textes alternatifs contenus dans les images, pour les types de fichiers choisis dans Édition → Vérifier les fichiers annexes. Pas sur les cartes mémoire, les disques USB ni les dossiers réseau."
+
 #: src/ui/preferences.rs
 #, fuzzy
 msgid "Auto rotate images using EXIF (Alt+X)"

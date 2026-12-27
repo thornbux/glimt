@@ -5,6 +5,13 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- "Make missing XMP sidecars when a folder is opened" in Preferences, off by default, makes new
+  sidecars from the stars, keywords, comments and alt texts inside the images, for the file types
+  chosen in Check Sidecars. It never changes a sidecar that is there, leaves subfolders alone, and
+  makes none on memory cards, USB disks or network folders.
+
 ### Fixed
 
 - With subfolders shown, some changes were not seen until F5 (#432): a photo that was edited in
