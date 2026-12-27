@@ -2479,6 +2479,12 @@ msgstr ""
 msgid "Hide the pointer in full screen when the mouse is still"
 msgstr ""
 
+msgid "Show buttons over the image when the pointer moves"
+msgstr ""
+
+msgid "Previous and next at the sides, and the zoom in full screen."
+msgstr ""
+
 #: src/ui/preferences.rs
 msgid "Search the settings"
 msgstr ""

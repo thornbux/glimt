@@ -1150,12 +1150,17 @@ impl crate::App {
         }
     }
 
+    /// The height of the film strip.
+    pub(crate) fn filmstrip_height(&self) -> f32 {
+        self.thumb().y + 24.0
+    }
+
     /// The film strip along the bottom of `area` in full screen, shown while the pointer is
     /// near the bottom. It has thumbnails of the images before and after the shown one, which
     /// is outlined. Returns the image clicked.
     pub(crate) fn filmstrip(&mut self, ui: &egui::Ui, area: egui::Rect) -> Option<usize> {
         let cell = self.thumb() + egui::vec2(8.0, 8.0);
-        let height = cell.y + 16.0;
+        let height = self.filmstrip_height();
         let strip =
             egui::Rect::from_min_max(egui::pos2(area.left(), area.bottom() - height), area.max);
         if !ui.rect_contains_pointer(strip) {

@@ -3079,6 +3079,14 @@ msgstr "A rotação não foi salva: outro trabalho ainda está alterando o arqui
 msgid "Hide the pointer in full screen when the mouse is still"
 msgstr "Ocultar o ponteiro em tela cheia quando o mouse está parado"
 
+#, fuzzy
+msgid "Show buttons over the image when the pointer moves"
+msgstr "Mostrar botões sobre a imagem quando o ponteiro se move"
+
+#, fuzzy
+msgid "Previous and next at the sides, and the zoom in full screen."
+msgstr "Anterior e próxima nas laterais, e o zoom em tela cheia."
+
 #: src/ui/preferences.rs
 #, fuzzy
 msgid "Search the settings"

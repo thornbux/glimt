@@ -1570,6 +1570,14 @@ fn keys_colour(visuals: &egui::Visuals, on: bool) -> egui::Color32 {
     }
 }
 
+/// Returns the tooltip of an icon that does `action`: its name and shortcut.
+pub(crate) fn tip_of(ctx: &egui::Context, action: Action) -> ShownText {
+    match shortcut_text(ctx, action) {
+        Some(keys) => tf!("{label} ({keys})", label = action.label(), keys),
+        None => action.label(),
+    }
+}
+
 /// A toolbar button with the action's name and shortcut as tooltip.
 pub(crate) fn tool_button(
     ui: &mut egui::Ui,
@@ -1578,10 +1586,7 @@ pub(crate) fn tool_button(
     action: Action,
     on: bool,
 ) {
-    let tip = match shortcut_text(ui.ctx(), action) {
-        Some(keys) => tf!("{label} ({keys})", label = action.label(), keys),
-        None => action.label(),
-    };
+    let tip = tip_of(ui.ctx(), action);
     #[allow(clippy::disallowed_methods)] // An icon alone, noted below by the action's label.
     let button = egui::Button::selectable(on, icon);
     let response = ui.add(button).tip(tip);

@@ -2,6 +2,7 @@
 //! view by date, cropping, and Save As.
 
 pub(crate) mod crop;
+mod image_buttons;
 pub(crate) mod large_image;
 pub(crate) mod pan;
 pub(crate) mod save_as;

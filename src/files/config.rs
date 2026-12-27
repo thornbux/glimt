@@ -505,6 +505,9 @@ config! {
     checkerboard: bool = false,
     /// Window → Projector shows a ring on the projector where the pointer is over the image.
     projector_pointer: bool = true,
+    /// Previous and Next at the sides of the image, and the zoom in full screen, while the
+    /// pointer moves over the image.
+    image_buttons: bool = true,
     /// In full screen the pointer is hidden while the mouse is still, unless work goes on.
     hide_pointer: bool = true,
     /// The theme's name. It is a built-in theme, or a file in `$XDG_CONFIG_HOME/glimt/themes`.

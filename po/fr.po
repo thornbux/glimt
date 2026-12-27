@@ -3066,6 +3066,14 @@ msgstr "La rotation n'a pas été enregistrée : un autre travail modifie encore
 msgid "Hide the pointer in full screen when the mouse is still"
 msgstr "Masquer le pointeur en plein écran quand la souris est immobile"
 
+#, fuzzy
+msgid "Show buttons over the image when the pointer moves"
+msgstr "Afficher des boutons sur l'image quand le pointeur bouge"
+
+#, fuzzy
+msgid "Previous and next at the sides, and the zoom in full screen."
+msgstr "Précédente et suivante sur les côtés, et le zoom en plein écran."
+
 #: src/ui/preferences.rs
 #, fuzzy
 msgid "Search the settings"

@@ -3066,6 +3066,14 @@ msgstr "De draaiing is niet opgeslagen: ander werk wijzigt het bestand nog"
 msgid "Hide the pointer in full screen when the mouse is still"
 msgstr "Aanwijzer verbergen op volledig scherm als de muis stilstaat"
 
+#, fuzzy
+msgid "Show buttons over the image when the pointer moves"
+msgstr "Knoppen over de afbeelding tonen wanneer de aanwijzer beweegt"
+
+#, fuzzy
+msgid "Previous and next at the sides, and the zoom in full screen."
+msgstr "Vorige en volgende aan de zijkanten, en de zoom in volledig scherm."
+
 #: src/ui/preferences.rs
 #, fuzzy
 msgid "Search the settings"

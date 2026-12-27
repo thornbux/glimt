@@ -3066,6 +3066,14 @@ msgstr "Die Drehung wurde nicht gespeichert: andere Arbeit ändert die Datei noc
 msgid "Hide the pointer in full screen when the mouse is still"
 msgstr "Mauszeiger im Vollbild ausblenden, wenn die Maus stillsteht"
 
+#, fuzzy
+msgid "Show buttons over the image when the pointer moves"
+msgstr "Schaltflächen über dem Bild anzeigen, wenn sich der Zeiger bewegt"
+
+#, fuzzy
+msgid "Previous and next at the sides, and the zoom in full screen."
+msgstr "Vorheriges und nächstes Bild an den Seiten, und der Zoom im Vollbild."
+
 #: src/ui/preferences.rs
 #, fuzzy
 msgid "Search the settings"

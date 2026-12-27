@@ -3079,6 +3079,14 @@ msgstr "Obrót nie został zapisany: inna praca wciąż zmienia plik"
 msgid "Hide the pointer in full screen when the mouse is still"
 msgstr "Ukryj wskaźnik na pełnym ekranie, gdy mysz się nie porusza"
 
+#, fuzzy
+msgid "Show buttons over the image when the pointer moves"
+msgstr "Pokazuj przyciski nad obrazem, gdy wskaźnik się porusza"
+
+#, fuzzy
+msgid "Previous and next at the sides, and the zoom in full screen."
+msgstr "Poprzedni i następny po bokach, a na pełnym ekranie także powiększenie."
+
 #: src/ui/preferences.rs
 #, fuzzy
 msgid "Search the settings"

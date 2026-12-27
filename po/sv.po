@@ -3066,6 +3066,14 @@ msgstr "Rotationen sparades inte: annat arbete ändrar fortfarande filen"
 msgid "Hide the pointer in full screen when the mouse is still"
 msgstr "Dölj pekaren i helskärm när musen står still"
 
+#, fuzzy
+msgid "Show buttons over the image when the pointer moves"
+msgstr "Visa knappar över bilden när pekaren rör sig"
+
+#, fuzzy
+msgid "Previous and next at the sides, and the zoom in full screen."
+msgstr "Föregående och nästa vid sidorna, och zoom i helskärm."
+
 #: src/ui/preferences.rs
 #, fuzzy
 msgid "Search the settings"

@@ -70,8 +70,10 @@ const IMAGE: &[&str] = &[
     "Mouse wheel zooms (off: next/previous image, Ctrl+wheel zooms)",
     "Off",
     "Play animated GIF and WebP (A)",
+    "Previous and next at the sides, and the zoom in full screen.",
     "RGB",
     "Save rotation to the file when changing image (JPEG; PNG and WebP are saved again)",
+    "Show buttons over the image when the pointer moves",
     "Show image info in full screen (I)",
     "quality of a cropped JPEG (Edit → Crop)",
     "quality when a lossy WebP is saved again",
@@ -493,6 +495,15 @@ impl crate::App {
             &mut c.hide_pointer,
             tr("Hide the pointer in full screen when the mouse is still"),
         )
+        .changed();
+        changed |= checkbox(
+            ui,
+            &mut c.image_buttons,
+            tr("Show buttons over the image when the pointer moves"),
+        )
+        .tip(tr(
+            "Previous and next at the sides, and the zoom in full screen.",
+        ))
         .changed();
         changed
     }

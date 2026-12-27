@@ -3066,6 +3066,14 @@ msgstr "Snúningurinn var ekki vistaður: önnur vinna er enn að breyta skránn
 msgid "Hide the pointer in full screen when the mouse is still"
 msgstr "Fela bendilinn á öllum skjánum þegar músin er kyrr"
 
+#, fuzzy
+msgid "Show buttons over the image when the pointer moves"
+msgstr "Sýna hnappa yfir myndinni þegar bendillinn hreyfist"
+
+#, fuzzy
+msgid "Previous and next at the sides, and the zoom in full screen."
+msgstr "Fyrri og næsta til hliðanna, og aðdráttur á öllum skjánum."
+
 #: src/ui/preferences.rs
 #, fuzzy
 msgid "Search the settings"

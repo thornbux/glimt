@@ -3066,6 +3066,14 @@ msgstr "La rotación no se guardó: otra tarea sigue cambiando el archivo"
 msgid "Hide the pointer in full screen when the mouse is still"
 msgstr "Ocultar el puntero en pantalla completa cuando el ratón está quieto"
 
+#, fuzzy
+msgid "Show buttons over the image when the pointer moves"
+msgstr "Mostrar botones sobre la imagen al mover el puntero"
+
+#, fuzzy
+msgid "Previous and next at the sides, and the zoom in full screen."
+msgstr "Anterior y siguiente a los lados, y el zoom en pantalla completa."
+
 #: src/ui/preferences.rs
 #, fuzzy
 msgid "Search the settings"

@@ -572,3 +572,4 @@ job_record record via
 setting read_xmp_stars
 setting check_sidecars_types
 setting new_sidecars
+setting image_buttons

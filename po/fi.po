@@ -3066,6 +3066,14 @@ msgstr "Kiertoa ei tallennettu: muu työ muuttaa tiedostoa yhä"
 msgid "Hide the pointer in full screen when the mouse is still"
 msgstr "Piilota osoitin koko näytön tilassa, kun hiiri on paikallaan"
 
+#, fuzzy
+msgid "Show buttons over the image when the pointer moves"
+msgstr "Näytä painikkeet kuvan päällä, kun osoitin liikkuu"
+
+#, fuzzy
+msgid "Previous and next at the sides, and the zoom in full screen."
+msgstr "Edellinen ja seuraava reunoilla, ja zoomaus koko näytön tilassa."
+
 #: src/ui/preferences.rs
 #, fuzzy
 msgid "Search the settings"

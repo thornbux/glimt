@@ -3092,6 +3092,14 @@ msgstr "Otočení nebylo uloženo: soubor ještě mění jiná práce"
 msgid "Hide the pointer in full screen when the mouse is still"
 msgstr "Skrýt ukazatel na celé obrazovce, když se myš nehýbe"
 
+#, fuzzy
+msgid "Show buttons over the image when the pointer moves"
+msgstr "Zobrazit tlačítka nad obrázkem při pohybu ukazatele"
+
+#, fuzzy
+msgid "Previous and next at the sides, and the zoom in full screen."
+msgstr "Předchozí a další po stranách a na celé obrazovce přiblížení."
+
 #: src/ui/preferences.rs
 #, fuzzy
 msgid "Search the settings"

@@ -1759,6 +1759,8 @@ impl crate::App {
                 if fullscreen && !self.window.is_kiosk() && !self.list.files().is_empty() {
                     clicked_pane = self.filmstrip(ui, ui.max_rect()).or(clicked_pane);
                 }
+                let zoom_above_bottom = fullscreen.then(|| self.filmstrip_height());
+                later = (self.image_buttons(ui, ui.max_rect(), zoom_above_bottom)).or(later);
                 self.paint_notice(ui, area);
                 self.paint_window_id(ui, ui.max_rect());
             });

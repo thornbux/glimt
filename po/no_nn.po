@@ -3079,6 +3079,14 @@ msgstr "Roteringa vart ikkje lagra: anna arbeid endrar framleis fila"
 msgid "Hide the pointer in full screen when the mouse is still"
 msgstr "Gøym musepeikaren i fullskjerm når musa står i ro"
 
+#, fuzzy
+msgid "Show buttons over the image when the pointer moves"
+msgstr "Vis knappar over biletet når peikaren flyttar seg"
+
+#, fuzzy
+msgid "Previous and next at the sides, and the zoom in full screen."
+msgstr "Førre og neste på sidene, og zoom i fullskjerm."
+
 #: src/ui/preferences.rs
 #, fuzzy
 msgid "Search the settings"

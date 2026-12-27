@@ -3066,6 +3066,14 @@ msgstr "La rotazione non è stata salvata: un altro lavoro sta ancora modificand
 msgid "Hide the pointer in full screen when the mouse is still"
 msgstr "Nascondi il puntatore a schermo intero quando il mouse è fermo"
 
+#, fuzzy
+msgid "Show buttons over the image when the pointer moves"
+msgstr "Mostra i pulsanti sull'immagine quando il puntatore si muove"
+
+#, fuzzy
+msgid "Previous and next at the sides, and the zoom in full screen."
+msgstr "Precedente e successiva ai lati, e lo zoom a schermo intero."
+
 #: src/ui/preferences.rs
 #, fuzzy
 msgid "Search the settings"

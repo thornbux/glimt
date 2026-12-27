@@ -2469,6 +2469,12 @@ msgstr "Rotasjonen ble ikke lagret: annet arbeid endrer fortsatt fila"
 msgid "Hide the pointer in full screen when the mouse is still"
 msgstr "Skjul musepekeren i fullskjerm når musa står i ro"
 
+msgid "Show buttons over the image when the pointer moves"
+msgstr "Vis knapper over bildet når pekeren beveger seg"
+
+msgid "Previous and next at the sides, and the zoom in full screen."
+msgstr "Forrige og neste på sidene, og zoom i fullskjerm."
+
 #: src/ui/preferences.rs
 msgid "Search the settings"
 msgstr "Søk i innstillingene"
