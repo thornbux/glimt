@@ -13,6 +13,7 @@ use crate::model::selection::Targets;
 use crate::support::format::ShownText;
 #[cfg(feature = "marks")]
 use crate::support::format::count;
+use crate::support::format::thousands;
 use crate::support::lang::tr;
 use crate::support::threads::lock_even_if_poisoned;
 use crate::support::threads::{self, Busy, Unwaited};
@@ -1321,7 +1322,7 @@ impl crate::App {
             // As a list of files, which a file manager pastes as a copy.
             Action::CopyFilesToClipboard => {
                 if let Some(targets) = self.targets() {
-                    self.copy_files(targets);
+                    self.copy_files(ctx, targets);
                 }
             }
             Action::Preferences if config::locked() => {
@@ -1626,13 +1627,38 @@ impl crate::App {
         });
     }
 
-    /// To the clipboard, as a file manager copies them.
-    fn copy_files(&mut self, targets: Targets) {
+    /// To the clipboard, as a file manager copies them. arboard looks each path up on the disk, so
+    /// it runs in the background, with the clipboard lent to it. It leaves out the files that are
+    /// gone, which are told.
+    fn copy_files(&mut self, ctx: &egui::Context, targets: Targets) {
         let paths: Vec<PathBuf> = targets.iter().map(|&i| self.path(i)).collect();
-        let result = (self.file_operations.clipboard()).and_then(|c| c.set().file_list(&paths));
-        if let Err(e) = result {
-            self.notice
-                .give_error(tf!("Could not copy to the clipboard: {e}", e));
+        let lent = self.file_operations.lend_clipboard();
+        let (tx, rx) = crate::support::threads::answer_channel(&self.busy);
+        self.file_operations.wait_for_files_copied(rx);
+        threads::spawn_answering(tx, ctx, move || {
+            let gone = (paths.iter())
+                .filter(|p| crate::files::file_io::is_surely_gone(p))
+                .count();
+            let copied = lent
+                .map_or_else(arboard::Clipboard::new, Ok)
+                .and_then(|mut c| {
+                    c.set().file_list(&paths)?;
+                    Ok(c)
+                });
+            (copied, gone)
+        });
+    }
+
+    pub(crate) fn receive_files_copied(&mut self) {
+        match self.file_operations.take_files_copied() {
+            None | Some((Ok(()), 0)) => {}
+            Some((Ok(()), 1)) => self.notice.give_error(tr("1 is no longer there.")),
+            Some((Ok(()), n)) => self
+                .notice
+                .give_error(tf!("{n} are no longer there.", n = thousands(n))),
+            Some((Err(e), _)) => self
+                .notice
+                .give_error(tf!("Could not copy to the clipboard: {e}", e)),
         }
     }
 
