@@ -911,6 +911,10 @@ impl crate::App {
             self.folder.list_is_old().raise();
             ctx.request_repaint();
         }
+        if !is_another {
+            // A later file may get the inode of one found before.
+            (self.decoding.other_files_found).retain(|(path, _)| *path != d.path);
+        }
         !is_another
     }
 
