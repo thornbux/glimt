@@ -1,7 +1,6 @@
-//! Glimt's own files. These are the settings (the config! macro, with one line per setting and
-//! its default and range), the window state, the XDG paths they live in, and `--lock-settings`.
-//! How the files are written is in file_io.rs, and the backup of Glimt's folders is in
-//! backup.rs.
+//! Glimt's own files: the settings (the config! macro, with one line per setting and its default
+//! and range), the window state, the XDG paths they live in, and `--lock-settings`. How the files
+//! are written is in file_io.rs, and the backup of Glimt's folders is in backup.rs.
 
 use crate::features::print;
 use crate::files::file_io::{edit_shared, save_failed, write_later};
@@ -13,15 +12,15 @@ use crate::viewer::view::Failure;
 use eframe::egui;
 use std::path::{Path, PathBuf};
 
-/// Makes the config struct, its defaults, and the code that reads and writes it, from one list.
-/// The field name is the key in the file.
+/// Makes the config struct, its defaults, and the code that reads and writes it, from one list. The
+/// field name is the key in the file.
 macro_rules! config {
     ($($(#[$doc:meta])* $name:ident: $ty:ty = $default:expr,)*) => {
         /// Preferences, stored as `key=value` lines. Unknown or invalid lines are ignored.
         #[derive(Debug, PartialEq)]
         pub struct Config {
             $($(#[$doc])* pub $name: $ty,)*
-            /// The settings that a start option set for this window only, which no file holds.
+            /// For this window only, held by no file.
             pub start_only: StartOnly,
         }
 
@@ -32,8 +31,8 @@ macro_rules! config {
         }
 
         impl Config {
-            /// Sets `key` to `value`. Returns `None` for a key that is no setting, and false for
-            /// a value that cannot be read, which keeps the value from before.
+            /// `None` for a key that is no setting, and false for a value that cannot be read,
+            /// which keeps the value from before.
             #[allow(irrefutable_let_patterns)]
             // String's parse cannot fail, so its `if let` is irrefutable.
             pub fn set(&mut self, key: &str, value: &str) -> Option<bool> {
@@ -51,9 +50,9 @@ macro_rules! config {
                 }
             }
 
-            /// The settings as the lines of the settings file. A value with a line break is
-            /// written as its default, because its second line would be read as another
-            /// setting: a theme file named so could set delete_to_trash=false.
+            /// As the lines of the settings file. A value with a line break is written as its
+            /// default, because its second line would be read as another setting: a theme file
+            /// named so could set delete_to_trash=false.
             pub fn to_text(&self) -> String {
                 let (mut text, default) = (String::new(), Config::default());
                 $(let value = Some(self.$name.to_string())
@@ -70,32 +69,28 @@ macro_rules! config {
     };
 }
 
-// ---- Defaults and ranges of settings ----
-
-/// Default number of images kept decoded on each side of the shown one.
+/// Images kept decoded on each side of the shown one.
 pub(crate) const DEFAULT_PRELOAD: usize = 2;
 
-/// Default seconds between images in a slideshow.
+/// Seconds between images.
 pub(crate) const DEFAULT_SLIDESHOW_DELAY: u64 = 3;
 
 pub(crate) const MAX_SLIDESHOW_DELAY: u64 = 60;
 
-/// The full screen info, as Geeqie writes its overlay template. Fields are in percent signs,
-/// `|` stands between the parts of a line, and `\n` starts a new line. A part whose fields are
-/// all empty is left out. The default shows what Glimt always showed.
+/// As Geeqie writes its overlay template: fields are in percent signs, `|` stands between the parts
+/// of a line, and `\n` starts a new line. A part whose fields are all empty is left out.
 pub(crate) const FULL_SCREEN_INFO_TEMPLATE: &str = "%name%  %position%\\n%dimensions%|%file_size%|%taken%|%exposure%|%aperture%|ISO %iso%|\
      %focal_length%|%marks%";
 
-/// The default full screen info of Glimt 0.95 and older, whose EXIF fields were the info
-/// panel's English labels. Each save wrote the default into the settings file too, so a file
-/// that holds this text is read as the default of now (`old_default_template_mapped`).
+/// The default of Glimt 0.95 and older, whose EXIF fields were the info panel's English labels.
+/// Each save wrote the default into the settings file too, so a file that holds this text is read
+/// as the default of now (`old_default_template_mapped`).
 const OLD_FULL_SCREEN_INFO_TEMPLATE: &str = "%name%  %position%\\n%dimensions%|%File size%|%Taken%|%Exposure%|%Aperture%|ISO %ISO%|\
      %Focal length%|%marks%";
 
-/// Preferences → CPU use, as (name, hover text). Power saving makes thumbnails one at a time,
-/// and runs searches, the EXIF index, Find Duplicates and pan view on two cores. Balanced makes
-/// two thumbnails at once and runs the others on every core. Full makes thumbnails on every
-/// core.
+/// Preferences → CPU use, as (name, hover text). Power saving makes thumbnails one at a time, and
+/// runs searches, the EXIF index, Find Duplicates and pan view on two cores. Balanced makes two
+/// thumbnails at once and runs the others on every core. Full makes thumbnails on every core.
 pub(crate) const CPU_LEVELS: [(&str, &str); 3] = [
     (
         "Power saving",
@@ -148,17 +143,17 @@ pub(crate) const MEMORY_LEVELS: [MemoryLevel; 3] = [
     },
 ];
 
-/// How many Open Recent keeps.
+/// For Open Recent.
 pub const MAX_RECENT: usize = 10;
 
-/// The largest window size or position, either way, kept in the window state, in points. X11
-/// has 16-bit coordinates, and a larger, infinite or NaN value in a planted or hand-edited state
-/// file would be handed to the window as it is.
+/// Either way, for a size or position in the window state, in points. X11 has 16-bit coordinates,
+/// and a larger, infinite or NaN value in a planted or hand-edited state file would be handed to
+/// the window as it is.
 const MOST_WINDOW_COORDINATE: f32 = 32_767.0;
 
-/// The settings that take one of a few values. Since 1.0 they are written by name
-/// (fit_mode=width), and they are read by name or by the number used before (fit_mode=1). A
-/// list grows only at its end, so the numbers keep their meaning.
+/// The settings that take one of a few values, written by name (fit_mode=width), and read by name
+/// or by the number used before 1.0 (fit_mode=1). A list grows only at its end, so the numbers keep
+/// their meaning.
 const NAMED: [(&str, &[&str]); 7] = [
     ("slideshow_fade", &["off", "short", "long"]),
     ("fit_mode", &["whole", "width", "height", "fill"]),
@@ -172,54 +167,52 @@ const NAMED: [(&str, &[&str]); 7] = [
     ("cpu_use", &["saving", "balanced", "full"]),
 ];
 
-/// The key of the last folder in the window state file, beside `WindowState`'s keys.
+/// In the window state file, beside `WindowState`'s keys.
 pub const LAST_FOLDER: &str = "last_folder";
 
-/// The key that Glimt 0.106 and older wrote the last folder under. It is read while the state
-/// has no `LAST_FOLDER`, and the state written at the next exit holds only the new key.
+/// The key that Glimt 0.106 and older wrote the last folder under. It is read while the state has
+/// no `LAST_FOLDER`.
 const OLD_LAST_FOLDER: &str = "last_dir";
 
-/// The settings' keys that Glimt 0.106 and older wrote, each with the key it is read as now.
-/// They were renamed before 1.0, and each is read once: the next save writes the new key. When
-/// a file holds both, the new one counts (`old_names_mapped`).
+/// That Glimt 0.106 and older wrote, each with the key it is read as now. The next save writes the
+/// new key. When a file holds both, the new one counts (`old_names_mapped`).
 const OLD_SETTING_KEYS: [(&str, &str); 2] = [
     ("show_subfolders", "include_subfolders"),
     ("remember_dir", "remember_folder"),
 ];
 
-/// The values that Glimt 0.106 and older wrote, each as its key, the old value and the value
-/// it is read as now. They are read once, as `OLD_SETTING_KEYS` are.
+/// That Glimt 0.106 and older wrote, as (key, old value, the value it is read as now), read as
+/// `OLD_SETTING_KEYS` are.
 const OLD_SETTING_VALUES: [(&str, &str, &str); 1] = [("sort", "date", "modified")];
 
-/// The administrator's lock. While this file is there, every Glimt starts with --lock-settings.
+/// The administrator's: while it is there, every Glimt starts with --lock-settings.
 pub const LOCK_FILE: &str = "/etc/glimt/lock-settings";
 
-/// Whether --lock-settings is on. Then there are no Preferences, and nothing is written to the
-/// settings files.
+/// --lock-settings: there are no Preferences, and nothing is written to the settings files.
 static SETTINGS_LOCKED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// The settings as this window last read or wrote them.
 static LAST_SAVED_TEXT: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
 
-/// A memory use level in Preferences. The config holds the values, and the level shown is the
-/// one they match, or Custom.
+/// Memory use in Preferences. The config holds the values, and the level shown is the one they
+/// match, or Custom.
 #[derive(Clone, Copy)]
 pub(crate) struct MemoryLevel {
     pub(crate) name: &'static str,
-    /// Images preloaded on each side.
+    /// Images on each side.
     pub(crate) preload: usize,
     pub(crate) decode_threads: usize,
-    /// The most an animation's frames may take, in MB.
+    /// For an animation's frames, in MB.
     pub(crate) animation_mb: usize,
     /// One malloc arena for all threads.
     pub(crate) one_arena: bool,
     pub(crate) tooltip: &'static str,
 }
 
-/// The settings that a start option (--layout, --random, --fade) set for this window only. A
-/// save writes the values read from the file in their place, until the window changes them. It
-/// is filled only by `Config::change_for_this_start_only`, and the save takes out a setting the
-/// window changed, so it sits behind a mutex, as `save` takes the settings unchanged.
+/// The settings that a start option (--layout, --random, --fade) set for this window only. A save
+/// writes the values read from the file in their place, until the window changes them. The save
+/// takes out a setting the window changed, so it sits behind a mutex, as `save` takes the settings
+/// unchanged.
 #[derive(Debug, Default)]
 pub struct StartOnly(std::sync::Mutex<Vec<StartOnlyLine>>);
 
@@ -231,17 +224,15 @@ impl PartialEq for StartOnly {
     }
 }
 
-/// A setting that a start option set for this window only, as lines of the settings file: the
-/// line the option made, and the line read from the file before it.
+/// Of the settings file: the line that a start option made, and the line read from the file before
+/// it.
 #[derive(Debug, PartialEq)]
 struct StartOnlyLine {
     started: String,
     read: String,
 }
 
-/// The window geometry saved at exit, in points. It holds the size, the position and whether
-/// the window is maximized. The position is not kept on Wayland, where apps cannot see or set
-/// it.
+/// Saved at exit, in points. The position is not kept on Wayland, where apps cannot see or set it.
 #[derive(Debug, Default, PartialEq)]
 pub struct WindowState {
     pub size: Option<egui::Vec2>,
@@ -299,16 +290,13 @@ impl std::fmt::Display for Rgb {
     }
 }
 
-/// The path of a file or folder of Glimt's own, which `file_io::remove_own` takes. Its field is
-/// private, so only this module makes one, in the functions that name Glimt's own files and
-/// folders (`state_path`, `recent_path`, `saved_lists_dir`, `saved_list_file` and
-/// `old_marks_file`). So no other module can give a file of the user's, or a job log, to be
-/// removed as one of Glimt's own.
+/// Of a file or folder of Glimt's own, which `file_io::remove_own` takes. Only this module makes
+/// one, in the functions that name Glimt's own files and folders, so no other module can give a
+/// file of the user's, or a job log, to be removed as one of Glimt's own.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct OwnPath(PathBuf);
 
 impl OwnPath {
-    /// Returns `path` as a file of Glimt's own in a test.
     #[cfg(all(test, feature = "marks"))]
     pub(crate) fn in_a_test(path: &Path) -> OwnPath {
         OwnPath(path.to_path_buf())
@@ -331,14 +319,13 @@ impl AsRef<Path> for OwnPath {
 
 config! {
     preload: usize = DEFAULT_PRELOAD,
-    /// Seconds between images in a slideshow.
+    /// Seconds between images.
     slideshow_delay: u64 = DEFAULT_SLIDESHOW_DELAY,
-    /// Start in the last used folder when no folder is given on the command line.
+    /// Start in it when no folder is given on the command line.
     remember_folder: bool = false,
-    /// Keep File → Open Recent's list. When this is off, no list is written and the one kept
-    /// is deleted.
+    /// File → Open Recent's list. When this is off, no list is written and the one kept is deleted.
     keep_recent: bool = true,
-    /// Deleting moves files to the trash (the default). Otherwise a file is deleted for good.
+    /// When this is off, a file is deleted for good.
     delete_to_trash: bool = true,
     /// Ask before deleting permanently.
     confirm_delete: bool = true,
@@ -346,15 +333,12 @@ config! {
     confirm_trash: bool = true,
     /// The Delete key deletes (Ctrl+D always does).
     delete_key: bool = true,
-    /// Slideshow in random order.
     slideshow_random: bool = false,
     /// Zoom to fit also enlarges images smaller than the window (Geeqie: "Allow enlargement").
     enlarge: bool = true,
-    /// A slideshow starts again from the first image after the last. When this is off, it stops
-    /// there.
+    /// From the first image after the last. When this is off, it stops there.
     slideshow_repeat: bool = true,
-    /// The slideshow fades from one image to the next. It is off, short or long, as an index
-    /// into FADES.
+    /// Off, short or long, as an index into FADES.
     slideshow_fade: usize = 1,
     /// How many images are shown at once (View → Layout): "1", "2x1", "1x2" or "2x2" (columns ×
     /// rows).
@@ -362,210 +346,196 @@ config! {
     /// The layouts whose slideshow changes one image at a time, round the panes, separated by
     /// commas. The other layouts change all their images together.
     slideshow_one_image_at_a_time: String = String::new(),
-    /// Layouts with several panes show each image's file name in its pane.
+    /// In layouts with several panes, each image's file name in its pane.
     layout_names: bool = false,
     /// Animated GIF and WebP files play (A). When this is off, the first frame is shown.
     animate: bool = true,
     /// Embedded ICC profiles are converted to sRGB, or to the screen profile.
     color_management: bool = true,
-    /// The screen's ICC profile file, chosen in Preferences. When it is empty, the screen is
-    /// taken to be sRGB.
+    /// The ICC profile file chosen in Preferences. When it is empty, the screen is taken to be
+    /// sRGB.
     screen_profile: String = String::new(),
-    /// The desktop's screen profile, from colord, goes before `screen_profile` when there is one
-    /// (Geeqie's "Use system screen profile if available").
+    /// From colord, before `screen_profile` when there is one (Geeqie's "Use system screen profile
+    /// if available").
     desktop_profile: bool = true,
-    /// The profile of images that have none: srgb, adobe, p3 or an ICC file.
+    /// For images that have none: srgb, adobe, p3 or an ICC file.
     input_profile: String = "srgb".to_owned(),
-    /// An image's own ICC profile (or Adobe RGB from its EXIF) counts. When this is off, the
-    /// input profile is used for every image.
+    /// An image's own ICC profile (or Adobe RGB from its EXIF) counts. When this is off, the input
+    /// profile is used for every image.
     use_image_profile: bool = true,
-    /// How colours outside the target are brought in: perceptual, relative, saturation or
-    /// absolute. Only profiles with tables for it (LUT profiles) tell them apart.
+    /// How colours outside the target are brought in: perceptual, relative, saturation or absolute.
+    /// Only profiles with tables for it (LUT profiles) tell them apart.
     rendering_intent: String = "perceptual".to_owned(),
-    /// The interface's language, as a translation's code (nb, pt_BR), a language's code (pt),
-    /// or "en". When it is empty, the system's language is used.
+    /// A translation's code (nb, pt_BR), a language's code (pt), or "en". When it is empty, the
+    /// system's language is used.
     language: String = String::new(),
-    /// Marks and stars shown in the file list and overlay (marks feature).
+    /// Marks and stars in the file list and overlay (marks feature).
     show_marks: bool = true,
-    /// The user's own keys, replacing the defaults of those actions (Preferences).
+    /// The user's own, replacing the defaults of those actions (Preferences).
     keys: Keys = Keys::default(),
     /// Listen for `glimt --remote` commands.
     remote_control: bool = true,
     /// Stars are also written as xmp:Rating to `<file>.xmp` sidecars, for darktable and digiKam.
     xmp_stars: bool = false,
-    /// Stars in `<file>.xmp` sidecars and inside the images are shown for the files that have
-    /// none in Glimt.
+    /// Stars in `<file>.xmp` sidecars and inside the images are shown for the files that have none
+    /// in Glimt.
     read_xmp_stars: bool = false,
     /// Make XMP sidecars for the images of a folder when it is opened, from what is inside them
     /// (the file types chosen in Check Sidecars, on local disks that stay in the computer).
     new_sidecars: bool = false,
-    /// The file list holds the images of all subfolders too, with their folders in the name.
-    /// It is kept across starts like the other View toggles, and the top folders show while
-    /// the tree is read.
+    /// The file list holds the images of all subfolders too, with their folders in the name. The
+    /// top folders show while the tree is read.
     include_subfolders: bool = false,
-    /// A slideshow also shows the images in the subfolders.
     slideshow_subfolders: bool = false,
     /// Write the view's rotation into the JPEG when going to another image.
     save_orientation: bool = false,
-    /// Quality (0–100) when a lossy WebP is saved again after turning it.
+    /// 0–100, when a lossy WebP is saved again after turning it.
     webp_quality: u8 = 90,
-    /// Quality (0–100) of a cropped JPEG.
+    /// 0–100, of a cropped JPEG.
     jpeg_quality: u8 = 92,
-    /// Keep zoom and position when going to another image, instead of fitting it.
+    /// Zoom and position stay when going to another image, instead of fitting it.
     keep_zoom: bool = false,
-    /// How an image that is not zoomed fills the view: whole, width, height or fill. Fill
-    /// covers the whole view and cuts the image at the sides. It is an index into FITS.
+    /// How an image that is not zoomed fills the view: whole, width, height or fill, which covers
+    /// the whole view and cuts the image at the sides. An index into FITS.
     fit_mode: u8 = 0,
-    /// The mouse wheel zooms. When this is off, it goes to the next or previous image, as in
-    /// Geeqie.
+    /// When this is off, the wheel goes to the next or previous image, as in Geeqie.
     wheel_zoom: bool = true,
-    /// Thumbnails in the file list (T).
+    /// In the file list (T).
     thumbnails: bool = true,
     /// Write new thumbnails to the shared cache (~/.cache/thumbnails), as file managers do.
     save_thumbnails: bool = true,
-    /// The info panel on the right (Ctrl+K). It is off by default, because reading EXIF costs a
-    /// little for each image.
+    /// On the right (Ctrl+K). It is off by default, because reading EXIF costs a little for each
+    /// image.
     info_panel: bool = false,
-    /// The sort manager on the right (Shift+S), with folders to copy or move the selected files
-    /// to.
+    /// On the right (Shift+S), with folders to copy or move the selected files to.
     sort_manager: bool = false,
     /// The sort manager moves the files. When this is off, it copies them.
     sort_move: bool = false,
     /// Folders as a tree from / (Ctrl+T) instead of the subfolders of the current one.
     folder_tree: bool = false,
-    /// Toolbar under the menu, as in Geeqie.
     toolbar: bool = true,
-    /// One malloc arena for all threads. It uses much less memory, and decoding is up to about
-    /// 8 % slower. It is read only at startup, because glibc must be set before threads start.
-    /// It is glibc's M_ARENA_MAX, so with another C library or allocator it is ignored, as a
-    /// setting that goes out of use is, and the help says so.
+    /// For all threads: much less memory, and decoding is up to about 8 % slower. It is read only
+    /// at startup, because glibc must be set before threads start. It is glibc's M_ARENA_MAX, so
+    /// with another C library or allocator it is ignored.
     one_malloc_arena: bool = true,
-    /// How many images are decoded at once, at most the number of cores. It is read at startup.
+    /// Images decoded at once, at most the number of cores. It is read at startup.
     decode_threads: usize = 4,
-    /// CPU use: saving, balanced or full, as an index into CPU_LEVELS.
+    /// Saving, balanced or full, as an index into CPU_LEVELS.
     cpu_use: usize = 1,
-    /// Frames of an animation kept, in MB.
+    /// For the frames of an animation.
     animation_mb: usize = 128,
-    /// The most memory an added format's program may take, in MB. Java for microscope files
-    /// may need more than the default.
+    /// For an added format's program. Java for microscope files may need more than the default.
     added_format_memory_mb: usize = crate::images::added_formats::DEFAULT_MEMORY_MB,
-    /// Folder path above the folder list.
+    /// Above the folder list.
     path_bar: bool = true,
     /// Restore the window's size, position and maximized state at startup.
     remember_window: bool = true,
     // The High Contrast theme while the desktop asks for high contrast (GNOME, KDE).
     follow_contrast: bool = true,
-    // The size of the menus, lists and text, in percent, times the desktop's text size if
-    // followed (GNOME's Large Text and text scaling).
+    // The size of the menus, lists and text, in percent, times the desktop's text size if followed
+    // (GNOME's Large Text and text scaling).
     ui_scale: u32 = 100,
     follow_text_scale: bool = true,
     // Import Lightroom Catalog writes each image's keywords into its XMP sidecar.
     lightroom_keywords: bool = true,
-    /// Keep the screen saver off while in full screen.
+    /// While in full screen.
     inhibit_screensaver: bool = true,
-    /// The window title, from a template of %name%, %path%, %folder%, %app% and %id%. When it is
-    /// empty, the title is "image name - Glimt".
+    /// A template of %name%, %path%, %folder%, %app% and %id%. When it is empty, the title is
+    /// "image name - Glimt".
     window_title: String = String::new(),
-    /// File list with size and date columns, as in Geeqie.
+    /// Size and date columns in the file list, as in Geeqie.
     file_details: bool = false,
     /// A thin pulsing line at the bottom of the file list while a folder is read.
     activity_line: bool = true,
-    /// Keep the list of each folder or tree read whole in ~/.cache/glimt/lists, so that it shows
-    /// at once when the place is opened again, while it is read again (`saved_list`).
+    /// Keep the list of each folder or tree read whole in ~/.cache/glimt/lists, so that it shows at
+    /// once when the place is opened again, while it is read again (`saved_list`).
     remember_file_lists: bool = false,
     sort: Sort = Sort::Name,
     sort_ascending: bool = true,
     sort_case_sensitive: bool = true,
-    /// The toolbar's icon size, small, medium or large, as an index.
+    /// Small, medium or large, as an index.
     toolbar_icons: usize = 0,
     /// View → Filter: none, greyscale, inverted or contrast, as an index into colour::FILTERS.
     view_filter: usize = 0,
-    /// File name search above the file list.
     search_bar: bool = true,
-    /// Name, position and a few EXIF fields over the image in full screen (I), as Geeqie's
-    /// image overlay.
+    /// Name, position and a few EXIF fields over the image in full screen (I), as Geeqie's image
+    /// overlay.
     full_screen_info: bool = true,
-    /// What the full screen info shows (FULL_SCREEN_INFO_TEMPLATE).
     full_screen_info_template: String = FULL_SCREEN_INFO_TEMPLATE.to_owned(),
-    /// The histogram in the corner of the image (K): off, rgb or brightness, as an index.
+    /// In the corner of the image (K): off, rgb or brightness, as an index.
     histogram: u8 = 0,
-    /// Logarithmic histogram (J), which shows the small counts better.
+    /// Logarithmic (J), which shows the small counts better.
     histogram_log: bool = false,
-    /// The thumbnail size: small (96×72), medium (128×96) or large (192×144, from the
-    /// freedesktop "large" cache), as an index.
+    /// Small (96×72), medium (128×96) or large (192×144, from the freedesktop "large" cache), as an
+    /// index.
     thumbnail_size: u8 = 0,
-    /// The file name under each thumbnail of a grid: the icon grid, the grid in the image area
-    /// and pan view. Without it the cells are shorter, so more rows fit.
+    /// Under each thumbnail of a grid: the icon grid, the grid in the image area and pan view.
+    /// Without it the cells are shorter, so more rows fit.
     grid_names: bool = true,
     /// The file list as a grid of thumbnails (Ctrl+I) instead of rows.
     icon_grid: bool = false,
     /// Colour behind the image (sRGB).
     background: Rgb = Rgb([0, 0, 0]),
-    /// A checkerboard behind transparent images, where the background shows otherwise.
+    /// Behind transparent images, where the background shows otherwise.
     checkerboard: bool = false,
     /// A blurred, dark copy of the image behind it, in place of the background colour.
     blurred_background: bool = false,
     /// Window → Projector shows a ring on the projector where the pointer is over the image.
     projector_pointer: bool = true,
-    /// Previous and Next at the sides of the image, and the zoom in full screen, while the
-    /// pointer moves over the image.
+    /// Previous and Next at the sides of the image, and the zoom in full screen, while the pointer
+    /// moves over the image.
     image_buttons: bool = true,
-    /// In full screen the pointer is hidden while the mouse is still, unless work goes on.
+    /// In full screen while the mouse is still, unless work goes on.
     hide_pointer: bool = true,
-    /// The theme's name. It is a built-in theme, or a file in `$XDG_CONFIG_HOME/glimt/themes`.
-    /// "Dark" is the default for an image viewer, and "Desktop" follows the desktop's light or
-    /// dark style.
+    /// A built-in theme, or a file in `$XDG_CONFIG_HOME/glimt/themes`. "Desktop" follows the
+    /// desktop's light or dark style.
     theme: String = String::from("Dark"),
-    /// The search field finds names fuzzily, like fzf. When this is off, it finds them by
-    /// regular expression, as Geeqie's file filter does.
+    /// Like fzf. When this is off, the search field finds names by regular expression, as Geeqie's
+    /// file filter does.
     fuzzy_search: bool = true,
-    /// Without fuzzy search, the regular expression tells upper and lower case apart.
+    /// For the regular expression.
     search_case_sensitive: bool = false,
     /// Re-read the folder when files are added, removed or renamed.
     auto_refresh: bool = true,
-    /// Rotate images by their EXIF orientation (Geeqie: "Auto rotate image using Exif
-    /// information").
+    /// By their EXIF orientation (Geeqie: "Auto rotate image using Exif information").
     auto_rotate: bool = true,
-    /// List images (Types menu in the status bar).
+    /// In the Types menu in the status bar, as the two below.
     list_images: bool = true,
-    /// List camera RAW files.
     list_raw: bool = true,
-    /// List files and folders whose names start with a dot.
+    /// Files and folders whose names start with a dot.
     show_hidden: bool = false,
-    /// The video feature lists video files.
+    /// With the video feature.
     list_videos: bool = true,
-    /// The video feature's command line that plays a video. When it is empty, the default
-    /// application plays it.
+    /// The video feature's command line. When it is empty, the default application plays the video.
     video_player: String = String::new(),
-    /// The print dialog's choices: the printer chosen last (print::PDF_FILE for a PDF file,
-    /// empty while none was chosen) and the paper (a value of print::PAPERS).
+    /// The print dialog's choices: the printer chosen last (print::PDF_FILE for a PDF file, empty
+    /// while none was chosen) and the paper (a value of print::PAPERS).
     print_printer: String = String::new(),
     print_paper: String = String::from("A4"),
-    /// Which way the paper is turned: "auto", "portrait" or "landscape". With "auto", a wide
-    /// image alone on its page goes landscape.
+    /// "auto", "portrait" or "landscape". With "auto", a wide image alone on its page goes
+    /// landscape.
     print_orientation: String = String::from("auto"),
     print_caption: bool = true,
-    /// The text under each printed image, as the full screen info's template (%name%, EXIF
-    /// fields, %keywords% …).
+    /// Under each printed image, as the full screen info's template (%name%, EXIF fields,
+    /// %keywords% …).
     print_caption_template: String = String::from("%name%"),
-    /// The images on each page. It is 1, or a contact sheet of 2 to 20 (print::PER_PAGE).
+    /// 1, or a contact sheet of 2 to 20 (print::PER_PAGE).
     print_per_page: usize = 1,
-    /// Around the printed page, in millimetres (0 to 50).
+    /// In millimetres.
     print_margin: u32 = 10,
-    /// With one image on a page, its size in per cent of the room it has (10 to 100).
+    /// With one image on a page, its size in per cent of the room it has.
     print_scale: u32 = 100,
     /// Each image fills its box, cut to it, instead of fitting in it.
     print_fill: bool = false,
-    /// The text at the top and the bottom of every printed page. %page% and %pages% number the
-    /// pages.
+    /// At the top and the bottom of every printed page. %page% and %pages% number the pages.
     print_header: String = String::new(),
     print_footer: String = String::new(),
-    /// On both sides of the paper, turned on the long edge, where the printer can.
+    /// Turned on the long edge, where the printer can.
     print_two_sided: bool = false,
-    /// Check once a day whether glimt.pario.no names a newer version (Help → Check for
-    /// Updates… works also with this off).
+    /// Once a day, whether glimt.pario.no names a newer version (Help → Check for Updates… works
+    /// also with this off).
     check_for_updates: bool = false,
-    /// The day of the last daily update check, as YYYY-MM-DD in UTC.
+    /// The day of the last daily check, as YYYY-MM-DD in UTC.
     last_update_check: String = String::new(),
     /// The newer version whose offer the user dismissed in the status bar, as X.Y.Z.
     dismissed_update_version: String = String::new(),
@@ -607,10 +577,10 @@ impl Config {
         c
     }
 
-    /// The settings in `text`, and what is wrong in it, line by line. A problem is a line that
-    /// is not key=value, a setting that does not exist or is set twice, a value that cannot be
-    /// read, is out of range or is not one of its choices, or an own key that no build can use.
-    /// Empty lines and lines starting with # are left alone.
+    /// With what is wrong in `text`, line by line: a line that is not key=value, a setting that
+    /// does not exist or is set twice, a value that cannot be read, is out of range or is not one
+    /// of its choices, or an own key that no build can use. Empty lines and lines starting with #
+    /// are left alone.
     pub fn parse_checked(text: &str) -> (Self, Vec<String>) {
         let config = Config::parse(text);
         let used = config.to_text();
@@ -699,8 +669,7 @@ impl Config {
         (config, problems)
     }
 
-    /// The settings, and what is wrong in their file. That is its lines, or that it cannot be
-    /// read.
+    /// With what is wrong in the file: its lines, or that it cannot be read.
     pub fn load_checked() -> (Self, Vec<String>) {
         let read = config_path().map(|p| read_lossy(&p));
         let (config, problems) = match read {
@@ -716,9 +685,9 @@ impl Config {
         (config, problems)
     }
 
-    /// Sets the layout, random order and fade that the start options ask for, for this window
-    /// only. The saves go on writing what these settings were before, until the window changes
-    /// them, so a script's start does not change the starts after it.
+    /// The layout, random order and fade that the start options ask for. The saves go on writing
+    /// what these settings were before, until the window changes them, so a script's start does not
+    /// change the starts after it.
     pub fn change_for_this_start_only(
         &mut self,
         layout: Option<&str>,
@@ -737,8 +706,8 @@ impl Config {
         lock_even_if_poisoned(&self.start_only.0).extend(changed);
     }
 
-    /// Returns the settings as a save writes them: as `to_text` does, with each setting that a
-    /// start option set and that the window has not changed since as it was read.
+    /// As `to_text`, with each setting that a start option set and that the window has not changed
+    /// since as it was read.
     fn text_to_save(&self) -> String {
         without_start_only(
             &self.to_text(),
@@ -746,17 +715,16 @@ impl Config {
         )
     }
 
-    /// Saves the settings. Only the settings this window changed go over the file, and the
-    /// others keep what other windows wrote meanwhile. A setting that a start option set is
-    /// saved as it was read (`change_for_this_start_only`). Locked settings are never written.
+    /// Only the settings this window changed go over the file, and the others keep what other
+    /// windows wrote meanwhile. Locked settings are never written.
     pub fn save(&self) {
         if locked() {
             return;
         }
         if let Some(p) = config_path() {
             let ours = self.text_to_save();
-            // The file is read, merged and written in the background, because each toggle in a
-            // menu saves, and the file's sync must not hold the window.
+            // In the background, because each toggle in a menu saves, and the file's sync must not
+            // hold the window.
             write_later(move || {
                 if let Err(e) = write_settings(&p, &ours, &LAST_SAVED_TEXT) {
                     save_failed(crate::tf!(
@@ -770,11 +738,10 @@ impl Config {
     }
 }
 
-/// Writes the settings `ours` to the file at `path`, merged with what other windows wrote there,
-/// and records them in `last_saved` once they are written. A write that fails leaves
-/// `last_saved` as it was, so the next save writes this window's changes again. Before, they
-/// counted as saved, and the next save kept the file's old values in their place. The saves run
-/// one after another in one thread, so `last_saved` is what the file last got from this window.
+/// `ours`, merged with what other windows wrote in the file, and recorded in `last_saved` once they
+/// are written. A write that fails leaves `last_saved` as it was, so the next save writes this
+/// window's changes again. The saves run one after another in one thread, so `last_saved` is what
+/// the file last got from this window.
 fn write_settings(
     path: &Path,
     ours: &str,
@@ -796,8 +763,7 @@ pub fn config_path() -> Option<PathBuf> {
     xdg_file("XDG_CONFIG_HOME", ".config", "config")
 }
 
-/// `$XDG_CONFIG_HOME/glimt/keywords`, the keyword tree, with a path such as "Places|Norway|Oslo"
-/// on each line.
+/// `$XDG_CONFIG_HOME/glimt/keywords`, with a path such as "Places|Norway|Oslo" on each line.
 pub fn keyword_tree_path() -> Option<PathBuf> {
     xdg_file("XDG_CONFIG_HOME", ".config", "keywords")
 }
@@ -807,8 +773,7 @@ pub fn sort_folders_path() -> Option<PathBuf> {
     xdg_file("XDG_CONFIG_HOME", ".config", "sort-folders")
 }
 
-/// The folders of the sort-folders file, read as bytes, so a folder name that is not UTF-8 is
-/// kept.
+/// Read as bytes, so a folder name that is not UTF-8 is kept.
 pub fn sort_folders_from(text: &[u8]) -> Vec<PathBuf> {
     use std::os::unix::ffi::OsStrExt;
     (text.split(|&b| b == b'\n'))
@@ -817,7 +782,7 @@ pub fn sort_folders_from(text: &[u8]) -> Vec<PathBuf> {
         .collect()
 }
 
-/// The sort-folders file's text for `dirs`. A name with a line break cannot be kept in it.
+/// A name with a line break cannot be kept in it.
 pub fn sort_folders_text(dirs: &[PathBuf]) -> Vec<u8> {
     let mut text = Vec::new();
     for d in dirs {
@@ -844,44 +809,41 @@ pub fn sort_folders_changed(
 }
 
 /// `$XDG_STATE_HOME/glimt/state`, otherwise `~/.local/state/glimt/state`.
-/// State (such as the last folder) is not configuration, and belongs here according to XDG.
 pub fn state_path() -> Option<OwnPath> {
     xdg_file("XDG_STATE_HOME", ".local/state", "state").map(OwnPath)
 }
 
-/// `$XDG_STATE_HOME/glimt/recent`, File → Open Recent's folders and collections, newest first,
-/// one on each line. The windows share it.
+/// `$XDG_STATE_HOME/glimt/recent`, File → Open Recent's folders and collections, newest first, one
+/// on each line. The windows share it.
 pub fn recent_path() -> Option<OwnPath> {
     xdg_file("XDG_STATE_HOME", ".local/state", "recent").map(OwnPath)
 }
 
-/// Returns `$XDG_CACHE_HOME/glimt/lists`, the folder of the saved lists, or `None` when there
-/// is no cache folder.
+/// `$XDG_CACHE_HOME/glimt/lists`.
 pub(crate) fn saved_lists_dir() -> Option<OwnPath> {
     xdg_file("XDG_CACHE_HOME", ".cache", "lists").map(OwnPath)
 }
 
-/// Returns the file of the saved list whose key has the hash `hash`, named by the hash in hex in
-/// the folder of the saved lists (`saved_lists_dir`), or `None` when there is no cache folder.
+/// Named by the hash of its key, in hex, in `saved_lists_dir`.
 pub(crate) fn saved_list_file(hash: &[u8; 16]) -> Option<OwnPath> {
     let name: String = hash.iter().map(|b| format!("{b:02x}")).collect();
     Some(OwnPath(saved_lists_dir()?.0.join(name)))
 }
 
-/// Returns where Glimt 0.95 and older kept the marks file, `$XDG_STATE_HOME/glimt/marks`, the
-/// folder for state that can be made again, which marks cannot.
+/// Where Glimt 0.95 and older kept the marks: `$XDG_STATE_HOME/glimt/marks`, the folder for state
+/// that can be made again, which marks cannot.
 #[cfg(feature = "marks")]
 pub(crate) fn old_marks_file() -> Option<OwnPath> {
     xdg_file("XDG_STATE_HOME", ".local/state", "marks").map(OwnPath)
 }
 
-/// Returns `$XDG_STATE_HOME/glimt/sharing`, which holds what File → Copy for Sharing left out
-/// last time (`shared_copy::LeftOut`), one word on each line. The windows share it.
+/// `$XDG_STATE_HOME/glimt/sharing`, which holds what File → Copy for Sharing left out last time
+/// (`shared_copy::LeftOut`), one word on each line. The windows share it.
 pub fn sharing_path() -> Option<PathBuf> {
     xdg_file("XDG_STATE_HOME", ".local/state", "sharing")
 }
 
-/// The paths of a recent file's text, read as bytes, because a name need not be UTF-8.
+/// Read as bytes, because a name need not be UTF-8.
 pub fn parse_recent(text: &[u8]) -> Vec<PathBuf> {
     use std::os::unix::ffi::OsStrExt;
     (text.split(|&b| b == b'\n'))
@@ -892,7 +854,7 @@ pub fn parse_recent(text: &[u8]) -> Vec<PathBuf> {
 }
 
 /// `recent` with `path` first, once, and no more than MAX_RECENT paths. A name with a line break in
-/// it cannot be kept on a line, so it is left out.
+/// it is left out.
 pub fn add_recent(recent: &[PathBuf], path: &Path) -> Vec<PathBuf> {
     (fits_on_a_line(path).then(|| path.to_path_buf()).into_iter())
         .chain(recent.iter().filter(|p| *p != path).cloned())
@@ -900,8 +862,7 @@ pub fn add_recent(recent: &[PathBuf], path: &Path) -> Vec<PathBuf> {
         .collect()
 }
 
-/// The text of a recent file. A name with a line break cannot be kept on a line, so it is left
-/// out.
+/// A name with a line break cannot be kept on a line, so it is left out.
 pub fn recent_text(recent: &[PathBuf]) -> Vec<u8> {
     use std::os::unix::ffi::OsStrExt;
     (recent.iter())
@@ -914,15 +875,15 @@ pub fn xdg_file(var: &str, home_fallback: &str, name: &str) -> Option<PathBuf> {
     Some(xdg_dir(var, home_fallback, "glimt")?.join(name))
 }
 
-/// Returns the host's folder `app` under the XDG folder `var` (such as XDG_DATA_HOME), or under
-/// `home_fallback` in the home. In a Flatpak the XDG folders point into the sandbox, so the
-/// host's own come from HOST_XDG_*. The shared thumbnail cache and the trash are the host's.
+/// The folder `app` under the XDG folder `var` (such as XDG_DATA_HOME), or under `home_fallback` in
+/// the home. In a Flatpak the XDG folders point into the sandbox, so the host's own come from
+/// HOST_XDG_*. The shared thumbnail cache and the trash are the host's.
 pub fn host_xdg_dir(var: &str, home_fallback: &str, app: &str) -> Option<PathBuf> {
     let flatpak = crate::files::external::in_flatpak();
     xdg_dir(&host_var(var, flatpak), home_fallback, app)
 }
 
-/// Returns the variable that names the host's XDG folder `var`: HOST_ before it in a Flatpak.
+/// The variable that names the host's XDG folder: HOST_ before it in a Flatpak.
 fn host_var(var: &str, flatpak: bool) -> String {
     match flatpak {
         true => format!("HOST_{var}"),
@@ -931,8 +892,7 @@ fn host_var(var: &str, flatpak: bool) -> String {
 }
 
 pub fn xdg_dir(var: &str, home_fallback: &str, app: &str) -> Option<PathBuf> {
-    // Tests have a home of their own, because an App made in a test removed the user's recent
-    // list.
+    // Tests have a home of their own, or an App made in a test would remove the user's recent list.
     #[cfg(test)]
     return {
         let _ = var;
@@ -947,10 +907,9 @@ pub fn xdg_dir(var: &str, home_fallback: &str, app: &str) -> Option<PathBuf> {
     .map(|base| base.join(app));
 }
 
-/// The base folder from an XDG variable's value `set`, or else `home` joined with
-/// `home_fallback`. A relative folder is ignored, as the XDG spec says. An empty
-/// $XDG_DATA_HOME would otherwise be the current folder, where a downloaded folder could hold
-/// tools and added formats. Returns `None` when neither gives an absolute folder.
+/// From an XDG variable's value `set`, or else `home` joined with `home_fallback`. A relative
+/// folder is ignored, as the XDG spec says. An empty $XDG_DATA_HOME would otherwise be the current
+/// folder, where a downloaded folder could hold tools and added formats.
 fn xdg_base(
     set: Option<std::ffi::OsString>,
     home: Option<std::ffi::OsString>,
@@ -962,33 +921,30 @@ fn xdg_base(
         .filter(|p| p.is_absolute())
 }
 
-/// The home folder of the tests, under the temporary folder, for every XDG folder. There is one
-/// for every run, so what a test leaves there (Rename Many's empty plans folder) is never more
-/// than one tree. The files in it have names of their own (plans by instance and time).
+/// Under the temporary folder, for every XDG folder. There is one for every run, so what a test
+/// leaves there is never more than one tree. The files in it have names of their own.
 #[cfg(test)]
 pub fn test_home() -> PathBuf {
     std::env::temp_dir().join("glimt-test-home")
 }
 
-/// Whether `text`, a path or a value, can be kept on a line of Glimt's own files. Text with a
-/// line break would be read back as two lines, the second of them perhaps taken for a key of
-/// its own. Every writer of a file of lines leaves such text out through this one check, and
+/// For a path or a value in one of Glimt's own files. Text with a line break would be read back as
+/// two lines, the second of them perhaps taken for a key of its own. Every writer of a file of
+/// lines leaves such text out through this one check, and
 /// `every_file_of_lines_keeps_line_breaks_out` names the test of each file.
 pub fn fits_on_a_line(text: &(impl AsRef<std::ffi::OsStr> + ?Sized)) -> bool {
     !text.as_ref().as_encoded_bytes().contains(&b'\n')
 }
 
-/// Takes out of `paths` those that do not fit on a line of Glimt's own files, so that a mark or
-/// a collection entry is refused at once rather than left out of the file at its next save.
-/// Returns the notice that says how many were left out, or `None` when every one fits.
+/// Takes the others out of `paths`, so that a mark or a collection entry is refused at once rather
+/// than left out of the file at its next save. Returns the notice that says how many, or `None`.
 pub fn keep_those_that_fit_on_a_line(paths: &mut Vec<PathBuf>) -> Option<Failure> {
     let before = paths.len();
     paths.retain(fits_on_a_line);
     left_out_for_line_breaks(before - paths.len())
 }
 
-/// Returns the notice that `left_out` files were left out of Glimt's own files because their
-/// names have a line break, or `None` when none was.
+/// The notice for so many files, or `None` for none.
 pub fn left_out_for_line_breaks(left_out: usize) -> Option<Failure> {
     let files = crate::support::format::count(left_out, "file");
     (left_out > 0).then(|| {
@@ -999,8 +955,7 @@ pub fn left_out_for_line_breaks(left_out: usize) -> Option<Failure> {
     })
 }
 
-/// The window state's line that keeps `dir` as the last folder. It is empty when `dir` does
-/// not fit on a line.
+/// For the window state. Empty when `dir` does not fit on a line.
 pub fn last_folder_line(dir: &Path) -> String {
     match fits_on_a_line(dir) {
         true => format!("{LAST_FOLDER}={}\n", dir.to_string_lossy()),
@@ -1008,26 +963,23 @@ pub fn last_folder_line(dir: &Path) -> String {
     }
 }
 
-/// Returns the last folder that the window state `state` keeps, also under the key that Glimt
-/// 0.106 and older wrote, or `None` when it keeps none.
+/// Also under the key that Glimt 0.106 and older wrote.
 pub fn parse_last_folder(state: &str) -> Option<PathBuf> {
     (state_value(state, LAST_FOLDER).or_else(|| state_value(state, OLD_LAST_FOLDER)))
         .map(PathBuf::from)
 }
 
-/// Returns the key that the settings' `key` is read as now: the new key of an old one
-/// (`OLD_SETTING_KEYS`), and any other key as it is.
+/// The new key of an old one (`OLD_SETTING_KEYS`), and any other key as it is.
 fn key_now(key: &str) -> &str {
     (OLD_SETTING_KEYS.iter())
         .find(|(old, _)| *old == key)
         .map_or(key, |(_, new)| new)
 }
 
-/// Returns the settings' line `key`=`value` of the settings file `text` under the names that
-/// this Glimt reads: an old key or value of Glimt 0.106 and older under its new name, and an old
-/// action's name in `keys` under its new one. Returns `None` for an old key when `text` also
-/// holds its new key, which counts then. This is the one place an old name is read, and
-/// `Config::parse`, `parse_checked` and the save's `merged` all read the file through it.
+/// A line `key`=`value` of the settings file `text` under the names that this Glimt reads: an old
+/// key or value of Glimt 0.106 and older, and an old action's name in `keys`. `None` for an old key
+/// when `text` also holds its new key, which counts then. This is the one place an old name is
+/// read, and `Config::parse`, `parse_checked` and the save's `merged` all read the file through it.
 fn old_names_mapped<'a>(key: &'a str, value: &str, text: &str) -> Option<(&'a str, String)> {
     let now = key_now(key);
     let has_new_key = |l: &str| l.split_once('=').is_some_and(|(k, _)| k.trim() == now);
@@ -1044,9 +996,8 @@ fn old_names_mapped<'a>(key: &'a str, value: &str, text: &str) -> Option<(&'a st
     Some((now, value))
 }
 
-/// Returns the settings file `text` with each line under the names that this Glimt reads
-/// (`old_names_mapped`), and without the line of an old key whose new key it holds too. Other
-/// lines, such as comments, and the lines that hold no old name stay as they are.
+/// Each line of the settings file through `old_names_mapped`, without the line of an old key whose
+/// new key it holds too. Other lines, such as comments, stay as they are.
 fn with_old_names_mapped(text: &str) -> String {
     let line = |l: &str| match l.split_once('=') {
         Some((key, value)) => match old_names_mapped(key.trim(), value.trim(), text)? {
@@ -1058,8 +1009,7 @@ fn with_old_names_mapped(text: &str) -> String {
     text.lines().filter_map(line).collect()
 }
 
-/// Returns the value of the first line of `key` in the window state's text, or `None` when no
-/// line has that key with a value.
+/// Of the first line of `key` in the window state's text.
 pub fn state_value<'a>(state: &'a str, key: &str) -> Option<&'a str> {
     state.lines().find_map(|l| {
         l.strip_prefix(key)?
@@ -1068,10 +1018,9 @@ pub fn state_value<'a>(state: &'a str, key: &str) -> Option<&'a str> {
     })
 }
 
-/// Returns the settings that take one of a few values named outside `NAMED`, each with the
-/// values of the table it is read by. They are written by name, so their order does not count.
-/// `Config::parse` puts a value they do not take back to its default, and the frozen names are
-/// taken from here, so the values are held in one place.
+/// The settings that take one of a few values named outside `NAMED`, each with the values of the
+/// table it is read by. They are written by name, so their order does not count. `Config::parse`
+/// puts a value they do not take back to its default, and the frozen names are taken from here.
 fn choices() -> [(&'static str, Vec<&'static str>); 9] {
     use crate::features::print::{ORIENTATIONS, PAPERS};
     use crate::support::lang::{ENGLISH, LANGUAGES};
@@ -1099,19 +1048,18 @@ fn choices() -> [(&'static str, Vec<&'static str>); 9] {
     ]
 }
 
-/// Puts the full screen info's template back to the default when it is the default of Glimt
-/// 0.95 and older (`OLD_FULL_SCREEN_INFO_TEMPLATE`), as that settings file holds the default
-/// that the user never changed. A template of the user's own keeps its old fields, which no
-/// longer fill.
+/// The full screen info's template is the default of now when the file holds that of Glimt 0.95 and
+/// older (`OLD_FULL_SCREEN_INFO_TEMPLATE`), which the user never changed. A template of the user's
+/// own keeps its old fields, which no longer fill.
 fn old_default_template_mapped(c: &mut Config) {
     if c.full_screen_info_template == OLD_FULL_SCREEN_INFO_TEMPLATE {
         c.full_screen_info_template = FULL_SCREEN_INFO_TEMPLATE.to_owned();
     }
 }
 
-/// Puts each setting of `choices()` whose value it does not take back to its default, as
-/// `Config::parse` clamps a number into its range. `parse_checked` then tells the line, and
-/// the window never falls back to another value without a word.
+/// For the settings of `choices()`, as `Config::parse` clamps a number into its range.
+/// `parse_checked` then tells the line, and the window never falls back to another value without a
+/// word.
 fn unknown_choices_reset(c: &mut Config) {
     let text = c.to_text();
     let defaults = Config::default().to_text();
@@ -1122,12 +1070,12 @@ fn unknown_choices_reset(c: &mut Config) {
     }
 }
 
-/// Whether the setting `key` of `choices()` takes `value`, one of its `values`.
+/// For a setting of `choices()` and its `values`.
 fn takes(key: &str, value: &str, values: &[&str]) -> bool {
     match key {
-        // Sort is read into its own type, which takes only its values. A theme may also be a
-        // file of the user's own. A language that this Glimt does not have, such as one a later
-        // Glimt has, shows English, as it did in 0.79 (`lang::ENGLISH`), and the value is kept.
+        // Sort is read into its own type, which takes only its values. A theme may also be a file
+        // of the user's own. A language that this Glimt does not have, such as one a later Glimt
+        // has, shows English (`lang::ENGLISH`), and the value is kept.
         "sort" | "theme" | "language" => true,
         // A list of layouts keeps the ones a later Glimt has, so that a save keeps them in the
         // file. `parse_checked` tells them, and the slideshow does not use them.
@@ -1140,21 +1088,20 @@ fn takes(key: &str, value: &str, values: &[&str]) -> bool {
     }
 }
 
-/// Returns the entries of the list of layouts `value` that are not layouts of `LAYOUTS`.
+/// The entries of the list `value` that are not in `LAYOUTS`.
 fn unknown_layouts(value: &str) -> impl Iterator<Item = &str> {
     let layouts = crate::viewer::view::LAYOUTS;
     (value.split(',')).filter(move |l| !l.is_empty() && !layouts.iter().any(|known| known.0 == *l))
 }
 
-/// The `value` of `key` as the code holds it. A name becomes its place in its list, and other
-/// values stay as given.
+/// As the code holds it: a name becomes its place in its list, and other values stay as given.
 fn by_number(key: &str, value: &str) -> String {
     let names = NAMED.iter().find(|n| n.0 == key).map(|n| n.1);
     let place = names.and_then(|names| names.iter().position(|n| n.eq_ignore_ascii_case(value)));
     place.map_or_else(|| value.to_owned(), |k| k.to_string())
 }
 
-/// The `value` of `key` as the file holds it, which is the name of a numbered choice.
+/// As the file holds it: the name of a numbered choice.
 fn by_name(key: &str, value: String) -> String {
     let names = NAMED.iter().find(|n| n.0 == key).map(|n| n.1);
     match names.zip(value.parse::<usize>().ok()) {
@@ -1163,14 +1110,13 @@ fn by_name(key: &str, value: String) -> String {
     }
 }
 
-/// A settings file's text. A byte that is not UTF-8 (a path in another encoding) becomes the
-/// replacement character. The file is read this way when loaded, and when saved again, because
-/// the save merges into it.
+/// A byte that is not UTF-8 (a path in another encoding) becomes the replacement character. A save
+/// reads the settings file this way too, because it merges into it.
 fn read_lossy(path: &Path) -> std::io::Result<String> {
     Ok(String::from_utf8_lossy(&crate::images::decode::read_limited(path)?).into_owned())
 }
 
-/// The value of `key` in key=value lines, as `to_text` writes them.
+/// In key=value lines, as `to_text` writes them.
 fn value_in(text: &str, key: &str) -> String {
     let line = text
         .lines()
@@ -1188,16 +1134,15 @@ pub fn locked() -> bool {
     SETTINGS_LOCKED.load(std::sync::atomic::Ordering::Relaxed)
 }
 
-/// Unlocks the settings again, as `test_support::SharedSettingsChanged` puts them back after a
-/// test that locked them.
+/// For `test_support::SharedSettingsChanged`, after a test that locked the settings.
 #[cfg(test)]
 pub(crate) fn unlock() {
     crate::support::test_support::shared_setting_set(locked());
     SETTINGS_LOCKED.store(false, std::sync::atomic::Ordering::Relaxed);
 }
 
-/// Returns the lines of the settings file that differ between `read` and `changed`, both written
-/// by `to_text`, so that their lines come in the same order.
+/// The lines that differ between `read` and `changed`, both written by `to_text`, so that their
+/// lines come in the same order.
 fn start_only_lines(read: &str, changed: &str) -> Vec<StartOnlyLine> {
     (read.lines().zip(changed.lines()))
         .filter(|(read, started)| read != started)
@@ -1208,9 +1153,9 @@ fn start_only_lines(read: &str, changed: &str) -> Vec<StartOnlyLine> {
         .collect()
 }
 
-/// Returns `ours` (written by `to_text`) with the line read in place of each line that a start
-/// option made and that is still as it made it. A setting that the window changed since is taken
-/// out of `start_only`, so that it is saved from then on, also when it is changed back.
+/// `ours` (written by `to_text`) with the line read in place of each line that a start option made
+/// and that is still as it made it. A setting that the window changed since is taken out of
+/// `start_only`, so that it is saved from then on, also when it is changed back.
 fn without_start_only(ours: &str, start_only: &mut Vec<StartOnlyLine>) -> String {
     start_only.retain(|kept| ours.lines().any(|l| l == kept.started));
     let line = |l: &str| match start_only.iter().find(|kept| kept.started == l) {
@@ -1221,11 +1166,11 @@ fn without_start_only(ours: &str, start_only: &mut Vec<StartOnlyLine>) -> String
 }
 
 /// `ours` (key=value lines), except that where a value is as this window `saved` it, the one
-/// `on_disk` is kept, because another window may have changed that setting since. The result
-/// keeps the file's own order, its comments and blank lines, with the settings it lacks after
-/// them. Settings this Glimt does not know, from a newer one (a Flatpak beside a .deb), stay.
+/// `on_disk` is kept, because another window may have changed that setting since. The result keeps
+/// the file's own order, its comments and blank lines, with the settings it lacks after them.
+/// Settings this Glimt does not know, from a newer one (a Flatpak beside a .deb), stay.
 fn merged(ours: &str, saved: &str, on_disk: &str) -> String {
-    // The file's old names become the new ones in place, so the save writes only the new ones.
+    // The save so writes only the new names.
     let on_disk = &with_old_names_mapped(on_disk);
     let pairs = |text: &str| -> std::collections::HashMap<String, String> {
         (text.lines().filter_map(|l| l.split_once('=')))
@@ -1271,16 +1216,15 @@ fn merged(ours: &str, saved: &str, on_disk: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    /// In a Flatpak the host's XDG folder is named by HOST_ before the variable, because the
-    /// variable itself points into the sandbox; outside one it is the variable itself.
+    /// In a Flatpak the variable itself points into the sandbox.
     #[test]
     fn names_the_hosts_xdg_folder() {
         assert_eq!(super::host_var("XDG_DATA_HOME", true), "HOST_XDG_DATA_HOME");
         assert_eq!(super::host_var("XDG_DATA_HOME", false), "XDG_DATA_HOME");
     }
 
-    /// An XDG variable that holds a relative folder, or is empty, is passed over for the home
-    /// folder's default, as the XDG spec says. With no absolute folder at all there is none.
+    /// One that is relative or empty is passed over for the home folder's default. With no absolute
+    /// folder at all there is none.
     #[test]
     fn xdg_folders_are_absolute() {
         let base = |set: Option<&str>, home: Option<&str>| {
@@ -1318,9 +1262,7 @@ mod tests {
         );
     }
 
-    /// A value that a setting of a few values does not take is put back to its default, and
-    /// the check tells it. Before, the window fell back without a word, and --check-config
-    /// said that the file was fine.
+    /// Risk: the window falls back without a word, and --check-config says that the file is fine.
     #[test]
     fn an_unknown_choice_is_told_and_its_default_used() {
         let text = "layout=3x3\nrendering_intent=perceptive\nprint_paper=letter\n\
@@ -1342,12 +1284,10 @@ mod tests {
                 format!("line 7: input_profile=srbg {not} srgb is used"),
             ]
         );
-        // A list of layouts keeps the one it does not know, so that a save keeps it in the
-        // file. Before, the whole list was emptied, and the user's next change of it saved
-        // only the layouts this Glimt knows.
+        // A list of layouts keeps the one it does not know. Risk: the user's next change of it
+        // saves only the layouts this Glimt knows.
         assert_eq!(config.slideshow_one_image_at_a_time, "1,3x3");
-        // A language this Glimt does not have shows English, as `lang::ENGLISH` says and as
-        // 0.79 did, and is kept. Before, it was emptied, which shows the system's language.
+        // A language this Glimt does not have shows English (`lang::ENGLISH`), and is kept.
         assert_eq!(config.language, "xx");
         let rest = super::Config {
             slideshow_one_image_at_a_time: String::new(),
@@ -1355,8 +1295,8 @@ mod tests {
             ..config
         };
         assert_eq!(rest, super::Config::default());
-        // Every value of the table is taken, and so are a language's own code, a list of
-        // layouts, an ICC file and a theme of the user's own.
+        // Every value of the table is taken, and so are a language's own code, a list of layouts,
+        // an ICC file and a theme of the user's own.
         for (key, values) in super::choices() {
             for value in values {
                 let line = format!("{key}={value}");
@@ -1370,8 +1310,8 @@ mod tests {
         assert_eq!(config.language, "nb");
     }
 
-    /// A change whose save failed is written by the next save that works. Before, the failed
-    /// save counted as written, and the next one kept the file's old value of that setting.
+    /// Risk: a failed save counts as written, and the next one keeps the file's old value of that
+    /// setting.
     #[test]
     fn a_failed_save_is_written_by_the_next() {
         let dir = crate::support::test_support::temp_dir();
@@ -1394,9 +1334,8 @@ mod tests {
         assert_eq!(saved.show_marks, changed.show_marks);
     }
 
-    /// A start with --random, --layout or --fade leaves the settings file as it was, also when
-    /// another setting is saved, and a setting the window changes later is saved, also back to
-    /// the start option's value. Before, a script's `glimt --random` made every later start
+    /// Also when another setting is saved. A setting the window changes later is saved, also back
+    /// to the start option's value. Risk: a script's `glimt --random` makes every later start
     /// random, with no option to turn it off.
     #[test]
     fn start_options_are_not_saved() {
@@ -1427,11 +1366,9 @@ mod tests {
         assert_eq!(save(&config).layout, "1");
     }
 
-    /// The names that 0.107 renamed before 1.0 are read once under their new names: a settings
-    /// file of 0.106 keeps every choice, --check-config finds nothing wrong in it, and the next
-    /// save writes only the new names. Where a file holds both, the new one counts.
-    /// Risk: a user loses Include Subfolders, the last folder, the sort order or an own key in
-    /// the upgrade.
+    /// A settings file of 0.106 keeps every choice, --check-config finds nothing wrong in it, and
+    /// the next save writes only the new names. Risk: a user loses Include Subfolders, the last
+    /// folder, the sort order or an own key in the upgrade.
     #[test]
     fn names_renamed_before_1_0_are_read_once() {
         let old = "# mine\nshow_subfolders=true\nremember_dir = true\nsort=date\n\
@@ -1482,7 +1419,7 @@ mod tests {
         );
     }
 
-    /// An own key that no build of Glimt can use is told, as a value out of range is.
+    /// One that no build of Glimt can use, as a value out of range is.
     #[test]
     fn an_unusable_key_is_told() {
         let (_, problems) = super::Config::parse_checked("keys=Toolbar=Ctrl+B;Next=ctrl+N\n");
@@ -1510,8 +1447,7 @@ mod tests {
         assert_eq!(super::sort_folders_from(&text), [p("/x")]);
     }
 
-    /// When this window changed the sort order and another turned thumbnails off, both changes
-    /// stay.
+    /// This window changed the sort order and another turned thumbnails off.
     #[test]
     fn keeps_what_other_windows_changed() {
         let saved = "thumbnails=true\nsort=name\n";
@@ -1528,7 +1464,7 @@ mod tests {
         );
     }
 
-    /// The sort manager's folders come back as they were, also a name that is not UTF-8.
+    /// Also a name that is not UTF-8.
     #[test]
     fn reads_sort_folders_as_bytes() {
         use std::os::unix::ffi::OsStrExt;
@@ -1539,7 +1475,7 @@ mod tests {
         );
     }
 
-    /// File names in the grids are on by default, and off stays off through a save and a read.
+    /// Through a save and a read.
     #[test]
     fn keeps_grid_names_off() {
         use super::Config;
@@ -1668,8 +1604,8 @@ mod tests {
             Some("/tmp/a b".into())
         );
         assert_eq!(super::parse_last_folder("last_dir=\n"), None);
-        // A folder name with a line break is not kept, as its second line would be read as a
-        // key of the window state.
+        // A folder name with a line break is not kept, as its second line would be read as a key of
+        // the window state.
         let line = super::last_folder_line(std::path::Path::new("/tmp/a b"));
         assert_eq!(super::parse_last_folder(&line), Some("/tmp/a b".into()));
         assert_eq!(
@@ -1690,8 +1626,8 @@ mod tests {
                 .into_iter()
                 .any(|e| e.file_name().to_string_lossy().starts_with(".glimt-tmp-"))
         );
-        // A name near the limit of 255 bytes is written again, and its sidecar too, because the
-        // temporary name made from it was too long.
+        // A name near the limit of 255 bytes is written again, and its sidecar too, as the
+        // temporary name made from it is shortened.
         let long = dir.join(format!("{}.jpg", "a".repeat(240)));
         crate::files::file_io::create_file(&long, "x").unwrap();
         crate::files::file_io::replace_file(&long, "y").unwrap();
@@ -1737,8 +1673,7 @@ mod tests {
         }
     }
 
-    /// Open Recent has the newest first, each once and at most MAX_RECENT, and it comes back from
-    /// its file as it was written, also a name that is not UTF-8.
+    /// The newest first, each once and at most MAX_RECENT, also a name that is not UTF-8.
     #[test]
     fn keeps_recent_folders() {
         use std::os::unix::ffi::OsStrExt;
@@ -1763,10 +1698,9 @@ mod tests {
         assert_eq!(super::parse_recent(&text), [p("/b")]);
     }
 
-    /// A setting whose value has a line break, such as a downloaded theme file's name or an ICC
-    /// profile's, is written as its default, and its second line sets nothing. Before, the
-    /// second line was read as a setting of its own, and the last line of a key wins, so it
-    /// turned delete_to_trash and confirm_delete off.
+    /// A downloaded theme file's name or an ICC profile's, say, is written as its default. Risk:
+    /// the second line is read as a setting of its own, and turns delete_to_trash and
+    /// confirm_delete off.
     #[test]
     fn a_line_break_in_a_setting_writes_no_other_setting() {
         use super::Config;
@@ -1789,7 +1723,6 @@ mod tests {
         assert_eq!(Config::parse(&merged), Config::default());
     }
 
-    /// Config and window state files broken in thousands of ways are read without a panic.
     #[test]
     fn survives_broken_files() {
         let seed = super::Config::default().to_text();
@@ -1815,11 +1748,9 @@ mod tests {
         }
     }
 
-    /// The names that users' settings files and scripts hold are frozen in 1.x: the settings'
-    /// keys and the values that name something, the window state's keys, the --remote commands
-    /// with their words and exit codes, and the command-line options. src/frozen-1.0.txt pins
-    /// them. Before, a rename passed every test, because the man page they were checked
-    /// against was changed with it.
+    /// In 1.x: the settings' keys and the values that name something, the window state's keys, the
+    /// --remote commands with their words and exit codes, and the command-line options, as
+    /// src/frozen-1.0.txt pins them. Risk: a rename breaks the users' settings files and scripts.
     #[test]
     fn frozen_names_are_kept() {
         let now = names_now();
@@ -1842,8 +1773,8 @@ mod tests {
             new.is_empty(),
             "add these at the end of src/frozen-1.0.txt: {new:?}"
         );
-        // A named value's place is the number it was written as before 1.0, so a list grows
-        // only at its end. The pinned values must therefore come in the list's own order.
+        // A named value's place is the number it was written as before 1.0, so a list grows only at
+        // its end, and the pinned values must come in the list's own order.
         for (key, values) in super::NAMED {
             let prefix = format!("value {key} ");
             let pinned: Vec<&str> = (frozen.iter())
@@ -1853,10 +1784,8 @@ mod tests {
         }
     }
 
-    /// A settings file that holds the full screen info's default of Glimt 0.95 and older, which
-    /// each save wrote, gives the default of now, whose EXIF fields are named as the templates
-    /// name them now, and --check-config finds nothing wrong in it. A template of the user's own
-    /// is kept as it is.
+    /// That of Glimt 0.95 and older, which each save wrote, and --check-config finds nothing wrong
+    /// in it. A template of the user's own is kept as it is.
     #[test]
     fn the_old_default_full_screen_info_is_read_as_the_default() {
         let line = format!(
@@ -1870,10 +1799,8 @@ mod tests {
         assert_eq!(own.full_screen_info_template, "%name% %Taken%");
     }
 
-    /// The man page's FILES names each file and folder that Glimt owns, as src/frozen-1.0.txt
-    /// pins them, so a new one cannot ship without its line. The page lacked `recent` and
-    /// `sharing` before. Each is named by its path in Glimt's folder, because the last part
-    /// alone passed `renames/files` while the page named only `moves/files`.
+    /// In FILES, as src/frozen-1.0.txt pins them, so a new one cannot ship without its line. Each
+    /// is named by its path in Glimt's folder, because the last part alone may name another file.
     #[test]
     fn man_page_names_every_file_glimt_owns() {
         let page = include_str!("../../docs/glimt.1").replace("\\-", "-");
@@ -1886,17 +1813,15 @@ mod tests {
         assert!(missing.is_empty(), "docs/glimt.1's FILES lacks {missing:?}");
     }
 
-    /// Each file and folder that Glimt owns, as src/frozen-1.0.txt pins them, keeps a value
-    /// with a line break from becoming a line of its own. A file of lines names the test that
-    /// shows its writer leaves such a value out (`fits_on_a_line`), and any other file says
-    /// why no value of it can break a line. A new file fails here until it says which, so it
-    /// is not written without the check. The settings had none, and a theme file's name with
-    /// a line break in it set delete_to_trash=false.
+    /// A file of lines names the test that shows its writer leaves out a value with a line break
+    /// (`fits_on_a_line`), and any other file says why no value of it can break a line. A new file
+    /// fails here until it says which. Risk: a theme file's name with a line break in it sets
+    /// delete_to_trash=false.
     #[test]
     fn every_file_of_lines_keeps_line_breaks_out() {
         enum Lines {
-            /// The file holds lines of values, and the test of this name shows a line break
-            /// kept out.
+            /// The file holds lines of values, and the test of this name shows a line break kept
+            /// out.
             CheckedBy(&'static str),
             /// The file holds no line that a value could break, for this reason.
             NoneToBreak(&'static str),
@@ -2008,8 +1933,7 @@ mod tests {
         }
     }
 
-    /// Returns every frozen name as the code holds it now, one line each as in
-    /// src/frozen-1.0.txt.
+    /// As the code holds them, one line each as in src/frozen-1.0.txt.
     fn names_now() -> Vec<String> {
         let text = super::Config::default().to_text();
         let mut now: Vec<String> = (text.lines())
@@ -2053,8 +1977,8 @@ mod tests {
         // The single tags and parts that the same file names, each left out on its own.
         let tags = crate::images::shared_copy::names_of_single_tags().into_iter();
         now.extend(tags.map(|tag| format!("sharing_tag {tag}")));
-        // The actions a script may run with --remote run. One taken out of the list would
-        // break every script that runs it.
+        // The actions a script may run with --remote run. One taken out of the list would break
+        // every script that runs it.
         let script = crate::ui::actions::SCRIPT_ACTIONS.iter();
         now.extend(script.map(|action| format!("script {action:?}")));
         // The marks feature's actions are pinned also in a build without it.
@@ -2072,11 +1996,11 @@ mod tests {
         now
     }
 
-    /// Returns a "field" line for each `%field%` that src/frozen-1.0.txt pins and that fills in
-    /// the templates it belongs to: the full screen info and the print caption, the window
-    /// title, or the page header and footer. They are filled for a PNG with every EXIF row of
-    /// the info panel, and with keywords and a comment in its sidecar. A field renamed where it
-    /// is read so stops filling, and the default full screen info would lose it unseen.
+    /// A "field" line for each `%field%` that src/frozen-1.0.txt pins and that fills in the
+    /// templates it belongs to: the full screen info and the print caption, the window title, or
+    /// the page header and footer. They are filled for a PNG with every EXIF row of the info panel,
+    /// and with keywords and a comment in its sidecar, so a field renamed where it is read stops
+    /// filling.
     fn template_fields() -> Vec<String> {
         let pinned: Vec<&str> = (include_str!("../frozen-1.0.txt").lines())
             .filter_map(|l| l.strip_prefix("field "))
@@ -2144,9 +2068,9 @@ mod tests {
         filled
     }
 
-    /// Returns a "file" line for each file and folder that Glimt owns, from the functions and
-    /// tables that name them, with its XDG folder as a variable. The tests' XDG folders are
-    /// in `test_home`, under the folder of each variable's default in the home folder.
+    /// A "file" line for each file and folder that Glimt owns, from the functions and tables that
+    /// name them, with its XDG folder as a variable. The tests' XDG folders are in `test_home`,
+    /// under the folder of each variable's default in the home folder.
     fn owned_files() -> Vec<String> {
         let shown = |path: Option<std::path::PathBuf>| {
             let path = path.unwrap();
@@ -2194,10 +2118,10 @@ mod tests {
         files
     }
 
-    /// Returns a "file" line for each lock file that Glimt owns, and the lines that say which of
-    /// the lock files of sidecars a sidecar takes. Windows of two versions that run at once
-    /// must take the same lock for the same file, or both read it and the last write drops
-    /// the other's change. `shown` gives a path's line as `owned_files` does.
+    /// A "file" line for each lock file that Glimt owns, and the lines that say which of the lock
+    /// files of sidecars a sidecar takes. Windows of two versions that run at once must take the
+    /// same lock for the same file, or both read it and the last write drops the other's change.
+    /// `shown` gives a path's line as `owned_files` does.
     fn owned_locks(shown: impl Fn(Option<std::path::PathBuf>) -> String) -> Vec<String> {
         use crate::files::file_io::lock_beside;
         let mut files = Vec::new();
@@ -2226,9 +2150,9 @@ mod tests {
         use crate::metadata::xmp::{LOCK_FILES, LOCK_FOLDER, lock_file_number, sidecar_hash};
         files.push(format!("file {}", runtime.join(LOCK_FOLDER).display()));
         files.push(format!("sidecar_lock files {LOCK_FILES}"));
-        // A sidecar's lock file by its folder's device and inode and its name, by its folder's
-        // real path where the file system numbers every file 0, and by its path as written
-        // where its folder could not be looked at.
+        // A sidecar's lock file by its folder's device and inode and its name, by its folder's real
+        // path where the file system numbers every file 0, and by its path as written where its
+        // folder could not be looked at.
         let side = std::path::Path::new("/x/a.xmp");
         let forms = [
             ("its folder's device 1 and inode 2", Some(Ok((1, 2)))),
@@ -2248,33 +2172,32 @@ mod tests {
         files
     }
 
-    /// Returns Glimt's runtime folder as the code names it in `$XDG_RUNTIME_DIR`.
+    /// In `$XDG_RUNTIME_DIR`, as the code names it.
     fn runtime_folder() -> std::path::PathBuf {
         crate::features::remote::glimt_folder_in("$XDG_RUNTIME_DIR".as_ref())
     }
 
-    /// Returns a "lock_kind" line for each way Glimt takes a lock. Two versions that took locks
-    /// of different kinds (flock and fcntl) would keep every name and exclude nothing. A lock's
-    /// kind is read from /proc/locks while the code's lock is held.
+    /// A "lock_kind" line for each way Glimt takes a lock. Two versions that took locks of
+    /// different kinds (flock and fcntl) would keep every name and exclude nothing. The kind is
+    /// read from /proc/locks while the code's lock is held.
     fn kinds_of_locks() -> Vec<String> {
         let mut lines = Vec::new();
         let dir = crate::support::test_support::temp_dir();
-        // The kind of the lock held on the file, from its line in /proc/locks, which the
-        // kernel writes as "N: KIND ADVISORY WRITE PID MAJOR:MINOR:INODE START END" with the
-        // device numbers in hex. FLOCK is told as "flock", and POSIX (fcntl) or OFDLCK by
-        // their own names, so the pin does not follow the kind std happens to take.
+        // From the file's line in /proc/locks, which the kernel writes as "N: KIND ADVISORY WRITE
+        // PID MAJOR:MINOR:INODE START END" with the device numbers in hex. FLOCK is told as
+        // "flock", and POSIX (fcntl) or OFDLCK by their own names, so the pin does not follow the
+        // kind std happens to take.
         let kind = |held: &std::path::Path| {
             use std::os::unix::fs::MetadataExt;
             let meta = std::fs::metadata(held).unwrap();
             let dev = meta.dev();
-            // The device's major and minor numbers, as glibc's `major` and `minor` split them.
+            // As glibc's `major` and `minor` split them.
             let major = ((dev >> 8) & 0xfff) | ((dev >> 32) & !0xfff);
             let minor = (dev & 0xff) | ((dev >> 12) & !0xff);
             let file = format!("{major:02x}:{minor:02x}:{}", meta.ino());
-            // The kernel writes /proc/locks in pieces, and a lock that another test takes or
-            // drops between two pieces can make a line be skipped. So the file is read again
-            // until the lock's line is there. Before, under the load of the whole test run,
-            // the line was now and then missed and the lock read as "not locked".
+            // The kernel writes /proc/locks in pieces, and a lock that another test takes or drops
+            // between two pieces can make a line be skipped. So the file is read again until the
+            // lock's line is there.
             let kind_once = || {
                 let locks = std::fs::read_to_string("/proc/locks").unwrap();
                 let line = locks
@@ -2295,8 +2218,8 @@ mod tests {
         let held = crate::files::file_io::open_and_lock(&lock).unwrap();
         lines.push(format!("lock_kind lock file {}", kind(&lock)));
         drop(held);
-        // A plan of Rename Many and a delete's log are each a job log, which
-        // `JobLog::start` makes and locks.
+        // A plan of Rename Many and a delete's log are each a job log, which `JobLog::start` makes
+        // and locks.
         let log =
             crate::files::job_log::JobLog::start_new(&dir.join("jobs"), "delete", &[]).unwrap();
         let path = std::fs::read_dir(dir.join("jobs")).unwrap().flatten();
@@ -2307,8 +2230,8 @@ mod tests {
         lines
     }
 
-    /// Returns a "job_record" line for each word of a job log that a later Glimt must read the
-    /// same: the header's word, the version, each kind of job and each kind of record.
+    /// A "job_record" line for each word of a job log that a later Glimt must read the same: the
+    /// header's word, the version, each kind of job and each kind of record.
     fn job_records() -> Vec<String> {
         use crate::files::job_log::{HEADER, JOB_KINDS, RECORD_KINDS, VERSION};
         let mut lines = vec![
@@ -2320,9 +2243,9 @@ mod tests {
         lines
     }
 
-    /// Returns a "theme_key" line for each key of a theme file, as Save as Theme writes one,
-    /// and checks that `Theme::parse` reads each of them. A key renamed in either would leave
-    /// the users' own theme files without it.
+    /// A "theme_key" line for each key of a theme file, as Save as Theme writes one, checked to be
+    /// read by `Theme::parse`. A key renamed in either would leave the users' own theme files
+    /// without it.
     fn theme_keys() -> Vec<String> {
         use crate::ui::theme::Theme;
         let file = Theme::file_from(
@@ -2341,17 +2264,17 @@ mod tests {
         keys.collect()
     }
 
-    /// Returns the values of the settings that name something outside `NAMED`. They are
-    /// written by name, so their order does not count.
+    /// Of the settings that name something outside `NAMED`. They are written by name, so their
+    /// order does not count.
     fn named_values() -> Vec<String> {
         (super::choices().iter())
             .flat_map(|(key, values)| values.iter().map(move |v| format!("value {key} {v}")))
             .collect()
     }
 
-    /// Returns the --remote commands, the words that each takes from a choice ("on|off"), and
-    /// the exit codes, also those of --check-config and --back-up. The release tests' "where"
-    /// is left out, because only their build has it.
+    /// The --remote commands, the words that each takes from a choice ("on|off"), and the exit
+    /// codes, also those of --check-config and --back-up. The release tests' "where" is left out,
+    /// because only their build has it.
     fn remote_names() -> Vec<String> {
         use crate::features::remote::{COMMANDS, NOT_DONE, NOT_SENT, NOT_TAKEN};
         let mut now = Vec::new();
@@ -2381,12 +2304,9 @@ mod tests {
         now
     }
 
-    /// The parser takes every start option that --help lists, and --remote and --remote-all.
-    /// An option that the parser leaves in place must be one that is acted on after it: a
-    /// --remote command, or a command that `answered` answers. Before, an option renamed in
-    /// the parser alone passed, because only the help was pinned. Later, `answered` read the
-    /// commands by names of its own, so renaming --check-config there passed too, and -h and
-    /// -V could never fail.
+    /// That --help lists, and --remote and --remote-all. One that the parser leaves in place must
+    /// be acted on after it: a --remote command, or a command that `answered` answers. Risk: an
+    /// option renamed in the parser alone passes, because only the help is pinned.
     #[test]
     fn the_parser_takes_every_frozen_option() {
         let remote = [

@@ -1,11 +1,10 @@
-//! What Rename Many and its Undo decide, as pure functions without I/O. The part that carries
-//! them out (rename_steps.rs) looks at the disk, gives what it found here as values, and does
-//! the steps that come back, each through the plan on disk (`journal::Journal`). So each
-//! decision is tested on values, without a disk.
+//! What Rename Many and its Undo decide, as pure functions without I/O. rename_steps.rs looks at
+//! the disk, gives what it found here as values, and does the steps that come back, each through
+//! the plan on disk (`journal::Journal`).
 //!
 //! The order of the steps is that of every plan since Glimt 0.34, which a start reads back
-//! (`middle_of_swap`, `journal::done_by_names`): each photo followed by its sidecars, and in a
-//! swap first all of them to hidden names, then all of them from there, in the same order.
+//! (`middle_of_swap`, `journal::done_by_names`): each photo followed by its sidecars, and in a swap
+//! first all of them to hidden names, then all of them from there, in the same order.
 
 use crate::files::journal::MarksAtNewNames;
 use crate::files::transfer_plan::StepFailed;
@@ -14,37 +13,35 @@ use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 
-/// The steps of a plan's two halves, as (old name, new name): those that give files their hidden
-/// names, and those that take them on to their new names.
+/// As (old name, new name): the steps that give files their hidden names, and those that take them
+/// on to their new names.
 pub(crate) type Halves = (Vec<(PathBuf, PathBuf)>, Vec<(PathBuf, PathBuf)>);
 
-/// A photo that a Rename Many renames, with its new name and the sidecars that move with it, as
-/// `xmp::sidecars_moving_with` found them beside it when the renames were planned.
+/// With its new name and the sidecars that move with it, as `xmp::sidecars_moving_with` found them
+/// beside it when the renames were planned.
 pub(crate) struct PhotoToRename {
     pub(crate) from: PathBuf,
     pub(crate) to: PathBuf,
     pub(crate) sidecars: Vec<(xmp::FoundSidecar, PathBuf)>,
 }
 
-/// The steps of a Rename Many and what each of them renames. Each photo comes with its
-/// sidecars right after it, and when names swap, every file goes first to a hidden name of its
-/// own and then on to its new name.
+/// The steps of a Rename Many and what each of them renames. Each photo comes with its sidecars
+/// right after it, and when names swap, every file goes first to a hidden name of its own and then
+/// on to its new name.
 pub(crate) struct RenamePlan {
-    /// The steps in their order, as (old name, new name).
+    /// In their order, as (old name, new name).
     moves: Vec<(PathBuf, PathBuf)>,
     /// The photo whose name or sidecar each step renames.
     photos: PhotosOfSteps,
-    /// The sidecar that each entry renames, as xmp found it beside its photo, and `None` for the
-    /// photo itself.
+    /// That each entry renames, as xmp found it beside its photo, and `None` for the photo itself.
     sidecars: Vec<Option<xmp::FoundSidecar>>,
 }
 
 impl RenamePlan {
-    /// Plans the renames of `photos`. `is_swap` looks at the disk: given every old name, every
-    /// new name and the names of the sidecars that keep theirs (Adobe's, when only the case of
-    /// a RAW photo's extension changes), it answers whether the steps must go through hidden
-    /// names, or the failure when a new name is another file's. `hidden_name` gives the hidden
-    /// name beside a file for its entry's number. Returns the plan, or that failure.
+    /// `is_swap` looks at the disk: given every old name, every new name and the names of the
+    /// sidecars that keep theirs (Adobe's, when only the case of a RAW photo's extension changes),
+    /// it answers whether the steps must go through hidden names, or the failure when a new name is
+    /// another file's. `hidden_name` gives the hidden name beside a file for its entry's number.
     pub(crate) fn new<E>(
         photos: Vec<PhotoToRename>,
         is_swap: impl FnOnce(&[PathBuf], &[PathBuf], &[PathBuf]) -> Result<bool, E>,
@@ -93,20 +90,19 @@ impl RenamePlan {
         })
     }
 
-    /// Returns the steps in their order, as (old name, new name).
+    /// In their order, as (old name, new name).
     pub(crate) fn moves(&self) -> &[(PathBuf, PathBuf)] {
         &self.moves
     }
 
-    /// Returns the photo whose name or sidecar each step renames.
     pub(crate) fn photos(&self) -> &PhotosOfSteps {
         &self.photos
     }
 
-    /// Returns what step `k` is given as the proof that it may change the file at its old name
-    /// (`journal::StepProof`). A photo is looked at right before its step, to be still the one
-    /// picked, a sidecar is the one that xmp found beside its photo, and a step of a swap's second
-    /// half takes its file from the hidden name that the plan's own step gave it.
+    /// The proof that step `k` may change the file at its old name (`journal::StepProof`). A photo
+    /// is looked at right before its step, to be still the one picked, a sidecar is the one that
+    /// xmp found beside its photo, and a step of a swap's second half takes its file from the
+    /// hidden name that the plan's own step gave it.
     pub(crate) fn step_needs(&self, k: usize) -> StepNeeds<'_> {
         if self.photos.swap && k >= self.photos.entries.len() {
             return StepNeeds::HiddenName;
@@ -118,28 +114,26 @@ impl RenamePlan {
     }
 }
 
-/// The photo whose name or sidecar each step of a Rename Many renames, by which its steps are
-/// done and undone photo by photo. It holds no proof that a step may change a file, so a start
-/// reads it back from a plan's renames alone (`of_a_read_plan`).
+/// The photo whose name or sidecar each step of a Rename Many renames, by which its steps are done
+/// and undone photo by photo. It holds no proof that a step may change a file, so a start reads it
+/// back from a plan's renames alone (`of_a_read_plan`).
 #[derive(Debug, PartialEq)]
 pub(crate) struct PhotosOfSteps {
-    /// How many steps the plan has.
     steps: usize,
-    /// The old and new name of each file the steps rename, photos and sidecars, which a swap's
-    /// two halves each go through. A failure is told by these names, not by a hidden one.
+    /// The old and new name of each file the steps rename, photos and sidecars, which a swap's two
+    /// halves each go through. A failure is told by these names, not by a hidden one.
     entries: Vec<(PathBuf, PathBuf)>,
-    /// The photo of each entry, by its number in the photos given.
+    /// Of each entry, by its number in the photos given.
     photo: Vec<usize>,
-    /// The photos that had a sidecar of Glimt's when the renames were planned.
+    /// Of Glimt's, when the renames were planned.
     had_sidecar: HashSet<usize>,
-    /// Whether the steps go through hidden names, as a new name is an old one.
+    /// The steps go through hidden names, as a new name is an old one.
     swap: bool,
 }
 
 impl PhotosOfSteps {
-    /// Returns the photos of the steps `moves` of a plan read back at a start, as `RenamePlan::new`
-    /// planned them: each photo followed by its sidecars, which are told by their extension, and
-    /// in a swap (`middle_of_swap`) both halves in the same order.
+    /// At a start, as `RenamePlan::new` planned them: each photo followed by its sidecars, which
+    /// are told by their extension, and in a swap (`middle_of_swap`) both halves in the same order.
     pub(crate) fn of_a_read_plan(moves: &[(PathBuf, PathBuf)]) -> PhotosOfSteps {
         let swap = middle_of_swap(moves).is_some();
         let entries: Vec<(PathBuf, PathBuf)> = match swap {
@@ -176,43 +170,41 @@ impl PhotosOfSteps {
         }
     }
 
-    /// Returns the old and new name of the file that step `k` renames, a photo or a sidecar, by
-    /// which a failure of the step is told.
+    /// The old and new name of the file that step `k` renames, a photo or a sidecar, by which a
+    /// failure of the step is told.
     pub(crate) fn names_of_step(&self, k: usize) -> &(PathBuf, PathBuf) {
         &self.entries[k % self.entries.len()]
     }
 
-    /// Returns the first and the last name of photo `p`, whose sidecars' locks its steps are done
-    /// and undone under.
+    /// The first and the last name of photo `p`, whose sidecars' locks its steps are done and
+    /// undone under.
     pub(crate) fn names_of_photo(&self, p: usize) -> &(PathBuf, PathBuf) {
         &self.entries[self.photo.partition_point(|&q| q < p)]
     }
 
-    /// Returns the number of the photo whose name or sidecar step `k` renames.
     pub(crate) fn photo_of_step(&self, k: usize) -> usize {
         self.photo[k % self.entries.len()]
     }
 
-    /// Returns whether step `k` is the first of its photo's steps in a row, before which its
-    /// locks are taken.
+    /// In a row, before which the photo's locks are taken.
     pub(crate) fn is_first_step_of_photo(&self, k: usize) -> bool {
         k == 0 || self.photo_of_step(k - 1) != self.photo_of_step(k)
     }
 
-    /// Returns whether photo `p` had a sidecar of Glimt's when the renames were planned.
+    /// Of Glimt's, when the renames were planned.
     pub(crate) fn had_sidecar(&self, p: usize) -> bool {
         self.had_sidecar.contains(&p)
     }
 
-    /// Returns whether step `k` renames a photo itself, not a sidecar, and one that had no
-    /// sidecar of Glimt's when the renames were planned.
+    /// Step `k` renames a photo itself, one that had no sidecar of Glimt's when the renames were
+    /// planned.
     pub(crate) fn is_bare_photo_step(&self, k: usize) -> bool {
         let j = k % self.entries.len();
         (j == 0 || self.photo[j - 1] != self.photo[j]) && !self.had_sidecar(self.photo[j])
     }
 
-    /// Returns whether step `k` puts a photo under its new name, which the job counts: the
-    /// photo's own step, in the later half of a swap. The sidecars do not count.
+    /// Under its new name, which the job counts: the photo's own step, in the later half of a swap.
+    /// The sidecars do not count.
     pub(crate) fn lands_a_photo(&self, k: usize) -> bool {
         let landed = match self.swap {
             true => k.checked_sub(self.steps / 2),
@@ -221,8 +213,8 @@ impl PhotosOfSteps {
         landed.is_some_and(|e| e == 0 || self.photo[e - 1] != self.photo[e])
     }
 
-    /// Returns the first `done` steps by photo, as the undo puts them back, last first: each
-    /// photo's number with the steps of it that come one after the other.
+    /// The first `done` steps, last first: each photo's number with the steps of it that come one
+    /// after the other.
     pub(crate) fn photos_to_put_back(&self, done: usize) -> Vec<(usize, Range<usize>)> {
         let (mut end, mut photos) = (done.min(self.steps), Vec::new());
         while end > 0 {
@@ -238,43 +230,40 @@ impl PhotosOfSteps {
     }
 }
 
-/// What a step of a Rename Many is given as the proof that it may change the file at its old
-/// name (`RenamePlan::step_needs`).
+/// The proof that a step may change the file at its old name (`RenamePlan::step_needs`).
 #[derive(Debug, PartialEq)]
 pub(crate) enum StepNeeds<'a> {
-    /// The look at the photo right before its step, which is the first of the photo's steps.
+    /// Right before the first of the photo's steps.
     PhotosLook,
-    /// The sidecar as xmp found it beside its photo when the renames were planned.
+    /// As xmp found it beside its photo when the renames were planned.
     Sidecar(&'a xmp::FoundSidecar),
-    /// The hidden name that the plan's own step half a plan before gave the file.
+    /// That the plan's own step half a plan before gave the file.
     HiddenName,
 }
 
-/// How a step of a Rename Many ended that stops the renames.
+/// A step that stops the renames.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum StepEnded {
     /// The user's Stop came before the step.
     Stopped,
     /// The look at the photo right before its first step found it changed.
     Refused,
-    /// The step failed, as its error was judged.
+    /// As its error was judged.
     Failed(StepFailed),
     /// The step was done, and its count did not reach the disk (the middle of a swap).
     NotCounted,
 }
 
-/// What the renames do after a step that stopped them.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum AfterAFailure {
-    /// Nothing is undone, as an undo counts on knowing which steps were done, and the step may
-    /// have been. The plan stays as it is, and the next start finds the step by the names.
+    /// An undo counts on knowing which steps were done, and the step may have been. The plan stays
+    /// as it is, and the next start finds the step by the names.
     KeepForTheNextStart,
-    /// The steps done, this many, are undone at once, so that no file is left under a hidden
-    /// name.
+    /// The steps done, this many, at once, so that no file is left under a hidden name.
     PutBack(usize),
 }
 
-/// Returns what the renames do after step `k` ended as `ended`.
+/// Of step `k`, which ended as `ended`.
 pub(crate) fn after_a_failure(k: usize, ended: StepEnded) -> AfterAFailure {
     match ended {
         StepEnded::Failed(StepFailed::MayHaveBeenDone) => AfterAFailure::KeepForTheNextStart,
@@ -285,11 +274,10 @@ pub(crate) fn after_a_failure(k: usize, ended: StepEnded) -> AfterAFailure {
     }
 }
 
-/// Returns the number of the step of `moves` that puts the last file of a swap under its hidden
-/// name: the last of the first half, when each step of the second half takes its file from the
-/// name that the step half a plan before gave it (`RenamePlan::new`). Returns
-/// `None` for renames that are no swap, where no new name is an old name of the renames, so no
-/// step takes a file from another's new name.
+/// The step of `moves` that puts the last file of a swap under its hidden name: the last of the
+/// first half, when each step of the second half takes its file from the name that the step half a
+/// plan before gave it (`RenamePlan::new`). `None` for renames that are no swap, where no step
+/// takes a file from another's new name.
 pub(crate) fn middle_of_swap(moves: &[(PathBuf, PathBuf)]) -> Option<usize> {
     let half = moves.len() / 2;
     let (first, second) = moves.split_at(half);
@@ -299,12 +287,11 @@ pub(crate) fn middle_of_swap(moves: &[(PathBuf, PathBuf)]) -> Option<usize> {
     is_swap.then(|| half - 1)
 }
 
-/// Returns the steps by which the collections' entries of a plan that swaps or shifts names
-/// follow its files through their hidden names, in its two halves: of the first `left` steps
-/// done, those of the files `followed`, by their first names. Returns `None` for a plan that
-/// renames in one go, and for one whose first half was not all done, whose entries then follow
-/// in one go too. A file that its plan's count moved but that is not at its name now keeps its
-/// entry, as its marks stay.
+/// The steps by which the collections' entries of a plan that swaps or shifts names follow its
+/// files through their hidden names, in its two halves: of the first `left` steps done, those of
+/// the files `followed`, by their first names. `None` for a plan that renames in one go, and for
+/// one whose first half was not all done, whose entries then follow in one go too. A file that its
+/// plan's count moved but that is not at its name now keeps its entry, as its marks stay.
 pub(crate) fn halves(
     moves: &[(PathBuf, PathBuf)],
     left: usize,
@@ -326,8 +313,8 @@ pub(crate) fn halves(
     Some((first, second))
 }
 
-/// Returns the pairs by which the marks of photos whose renames were undone go back, as (new
-/// name, old name): only those whose new name the window knew the marks of when the job began
+/// The pairs by which the marks of photos whose renames were undone go back, as (new name, old
+/// name): only those whose new name the window knew the marks of when the job began
 /// (`MarksAtNewNames`), as only there a mark set during the job can be told from an old one.
 /// `renamed` are the photos as (old name, new name).
 pub(crate) fn marks_put_back(
@@ -349,12 +336,12 @@ pub(crate) fn pairs(moves: &[(PathBuf, PathBuf)]) -> Vec<(PathBuf, PathBuf)> {
         .collect()
 }
 
-/// Each file of a plan's `moves`, as the names that the steps give it in turn, from its first to
-/// its last, a swap's hidden name among them.
+/// The names that the steps `moves` give each file in turn, from its first to its last, a swap's
+/// hidden name among them.
 pub(crate) fn names_of_each_file(moves: &[(PathBuf, PathBuf)]) -> Vec<Vec<&Path>> {
-    // A file's own name is never the hidden name an earlier step gave another file. Its chain
-    // runs forward through the later steps only, because a swap's steps lead round in a ring.
-    // Both are looked up in maps, so a swap of 100,000 files is followed in one pass.
+    // A file's own name is never the hidden name an earlier step gave another file. Its chain runs
+    // forward through the later steps only, because a swap's steps lead round in a ring. Both are
+    // looked up in maps, so a swap of 100,000 files is followed in one pass.
     let mut first_to: HashMap<&Path, usize> = HashMap::new();
     let mut steps_from: HashMap<&Path, Vec<usize>> = HashMap::new();
     for (k, (a, b)) in moves.iter().enumerate() {
@@ -384,11 +371,10 @@ pub(crate) fn names_of_each_file(moves: &[(PathBuf, PathBuf)]) -> Vec<Vec<&Path>
 mod tests {
     use super::*;
 
-    /// Photos as (old name, new name, sidecars as (old name, new name)).
+    /// (old name, new name, sidecars as (old name, new name)).
     type Photos<'a> = &'a [(&'a str, &'a str, &'a [(&'a str, &'a str)])];
 
-    /// Makes a plan of the photos `photos`, (old name, new name, sidecars as (old, new)), with
-    /// the swap `swap`, whose hidden names are `.tK`.
+    /// With the swap `swap`, whose hidden names are `.tK`.
     fn planned(photos: Photos<'_>, swap: bool) -> RenamePlan {
         let p = |n: &str| PathBuf::from(n);
         let photos = (photos.iter())
@@ -406,7 +392,7 @@ mod tests {
     }
 
     /// Risk: the steps come in another order than every plan since 0.34 has, which a start reads
-    /// back, so a 0.116 plan or a swap's middle is read wrong.
+    /// back, so an older plan or a swap's middle is read wrong.
     #[test]
     fn the_steps_keep_their_order() {
         let p = |n: &str| PathBuf::from(n);
@@ -533,8 +519,8 @@ mod tests {
         }
     }
 
-    /// The plan finds the middle of a swap from its renames alone, so that it is counted with the
-    /// disk synced, and finds none in renames that are no swap.
+    /// From the renames alone, so that it is counted with the disk synced, and none in renames that
+    /// are no swap.
     #[test]
     fn the_plan_finds_the_middle_of_a_swap_by_its_renames() {
         let p = |s: &str| std::path::PathBuf::from(s);
@@ -574,8 +560,7 @@ mod tests {
         assert_eq!(super::halves(&plain, 1, &plain), None);
     }
 
-    /// A swap's steps are followed to their ends. a goes to b and b to a, and a plain rename is
-    /// itself.
+    /// To their ends: a goes to b and b to a, and a plain rename is itself.
     #[test]
     fn pairs_follow_the_steps() {
         let p = |n: &str| std::path::PathBuf::from(n);
@@ -590,7 +575,6 @@ mod tests {
             vec![(p("a"), p("b")), (p("b"), p("a"))]
         );
         assert_eq!(super::pairs(&[(p("c"), p("d"))]), vec![(p("c"), p("d"))]);
-        // A swap of 40,000 files is followed in a moment, not in minutes.
         let n = 20_000;
         let mut moves = Vec::new();
         for k in 0..n {

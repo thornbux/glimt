@@ -1,8 +1,7 @@
 //! What a delete to the trash or for good, Trash Folder and the Undo out of the trash decide, as
-//! pure functions without I/O. The part that carries them out (delete_steps.rs, and the threads
-//! of `App::delete_now`, `trash_folder` and `undo_trash`) gives what the trash and the disk
-//! answered here as values, and does the steps that come back through file_io. So each decision
-//! is tested on values, without a disk.
+//! pure functions without I/O. delete_steps.rs, and the threads of `App::delete_now`,
+//! `trash_folder` and `undo_trash`, give what the trash and the disk answered here as values, and
+//! do the steps that come back through file_io.
 //!
 //! Which RAW files of a name stem leave with a delete, and so who takes Adobe's sidecar of the
 //! stem, is the rule of a Move (`transfer_plan::Leaving`), counted over the whole job with the
@@ -21,19 +20,18 @@ use crate::viewer::view::Failure;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
-/// What became of a folder that Trash Folder moved to the trash, by the trash's answer.
+/// By the trash's answer.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum FolderTrashed {
-    /// The trash answered that it went.
     Gone,
-    /// The trash's step failed, also one that may have been done, or the job never reached the
-    /// trash: the folder is listed again, which shows where it is.
+    /// Also when the step may have been done, or the job never reached the trash: the folder is
+    /// listed again, which shows where it is.
     Failed,
 }
 
 impl FolderTrashed {
-    /// Returns the folders that count as gone: `dir` when it went, and none after a failure, so
-    /// that the folder is listed again, as after a failed delete of files.
+    /// `dir` when it went, and none after a failure, so that the folder is listed again, as after a
+    /// failed delete of files.
     pub(crate) fn gone(self, dir: &Path) -> Vec<PathBuf> {
         match self {
             FolderTrashed::Gone => vec![dir.to_path_buf()],
@@ -42,27 +40,25 @@ impl FolderTrashed {
     }
 }
 
-/// What a delete knows of a file that it was asked to delete and that did not surely go. Each
-/// is judged where its step or its look was made, so that nothing after the delete looks at the
-/// file again. On a share that would be one more look over the network for each file (#421).
+/// What a delete knows of a file that did not surely go. Each is judged where its step or its look
+/// was made, so that nothing after the delete looks at the file again. On a share that would be one
+/// more look over the network for each file (#421).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum NotDeleted {
-    /// The delete did nothing to it, as it is no longer the file picked, or no look could tell
-    /// that it is.
+    /// It is no longer the file picked, or no look could tell that it is.
     LeftAlone,
     /// Its step surely did nothing, it was put back, or the delete stopped before it.
     StillThere,
     /// Its step may have been done, as when a share lost the answer.
     MayBeThere,
-    /// A look found nothing at its name. Another program took the file away, or on a share the
-    /// trash's program did before it failed.
+    /// Another program took the file away, or on a share the trash's program did before it failed.
     NothingAtItsName,
 }
 
 impl NotDeleted {
-    /// Returns what the look right before a delete tells of a file that it refused with
-    /// `error` (`PickedFingerprints::still_the_one_picked`, whose NotFound is only ever that of
-    /// a look that found nothing).
+    /// For a file that the look right before a delete refused with `error`
+    /// (`PickedFingerprints::still_the_one_picked`, whose NotFound is only ever that of a look that
+    /// found nothing).
     pub(crate) fn by_the_look_before(error: &std::io::Error) -> NotDeleted {
         match error.kind() {
             std::io::ErrorKind::NotFound => NotDeleted::NothingAtItsName,
@@ -70,7 +66,7 @@ impl NotDeleted {
         }
     }
 
-    /// Returns what the failed step of a file tells, by its error and how it failed.
+    /// By the step's error and how it failed.
     pub(crate) fn by_its_step((error, failed): (&StepError, StepFailed)) -> NotDeleted {
         match failed {
             _ if error.has_nothing_at_its_name() => NotDeleted::NothingAtItsName,
@@ -79,8 +75,8 @@ impl NotDeleted {
         }
     }
 
-    /// Returns whether the file is or may be at its name still, so that the list, which let go of
-    /// it when the delete started, is read again.
+    /// The file is or may be at its name still, so the list, which let go of it when the delete
+    /// started, is read again.
     pub(crate) fn may_be_listed(self) -> bool {
         match self {
             NotDeleted::LeftAlone | NotDeleted::StillThere | NotDeleted::MayBeThere => true,
@@ -88,7 +84,7 @@ impl NotDeleted {
         }
     }
 
-    /// Returns whether the file may be deleted for good instead, when the trash did not take it.
+    /// To delete the file for good instead, when the trash did not take it.
     fn is_worth_asking_about(self) -> bool {
         match self {
             NotDeleted::StillThere | NotDeleted::MayBeThere => true,
@@ -97,38 +93,34 @@ impl NotDeleted {
     }
 }
 
-/// Whether a delete came to every file it was given.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub(crate) enum RanTo {
-    /// It handled each file, also when Stop was pressed while the last ones were handled.
+    /// Also when Stop was pressed while the last files were handled.
     #[default]
     TheEnd,
-    /// Stop kept it from files that it had not come to.
+    /// It kept the delete from files that it had not come to.
     AStop,
 }
 
-/// How a delete of files ended, beside the files it was asked for and those that went
-/// (`OperationReport`), for Find Duplicates to tell.
+/// Beside the files it was asked for and those that went (`OperationReport`), for Find Duplicates
+/// to tell.
 pub(crate) struct DeleteEnded {
     pub(crate) removal: Removal,
     pub(crate) ran_to: RanTo,
-    /// The files that did not surely go.
     pub(crate) not_deleted: Vec<(PathBuf, NotDeleted)>,
 }
 
-/// Where a sidecar of a photo moved to the trash is, by the answer of its own step.
+/// By the answer of the sidecar's own step, for a photo moved to the trash.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum SidecarWent {
-    /// The trash answered that it went.
     Gone,
     /// Its step surely did nothing, so it is still at its name.
     Left,
-    /// Its step may have been done, or it has no answer, so it may be at its name or in the
-    /// trash.
+    /// Its step may have been done, or it has no answer, so it may be at its name or in the trash.
     MayHaveGone,
 }
 
-/// A sidecar of a photo that went to the trash, and where its step's answer left it.
+/// Of a photo that went to the trash, and where its step's answer left it.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct TrashedSidecar {
     photo: PathBuf,
@@ -137,8 +129,7 @@ pub(crate) struct TrashedSidecar {
 }
 
 impl TrashedSidecar {
-    /// Makes the sidecar `sidecar` of `photo`, which a move to the trash or a delete for good
-    /// took, placed by its step's answer `failed`: `None` when no failure was told of it
+    /// Placed by its step's answer `failed`: `None` when no failure was told of it
     /// (`sidecar_went`).
     pub(crate) fn new(photo: PathBuf, sidecar: PathBuf, failed: Option<StepFailed>) -> Self {
         TrashedSidecar {
@@ -148,14 +139,14 @@ impl TrashedSidecar {
         }
     }
 
-    /// Returns the sidecar's name before the move.
+    /// Before the move.
     #[cfg(test)]
     pub(crate) fn sidecar(&self) -> &Path {
         &self.sidecar
     }
 }
 
-/// A photo that the trash answered went, with its sidecars by the trash's answer for each.
+/// With its sidecars by the trash's answer for each.
 #[derive(Debug, PartialEq)]
 pub(crate) struct WentToTheTrash {
     photo: PathBuf,
@@ -163,81 +154,75 @@ pub(crate) struct WentToTheTrash {
 }
 
 impl WentToTheTrash {
-    /// Returns the photo that went.
     pub(crate) fn photo(&self) -> &Path {
         &self.photo
     }
 
-    /// Returns its sidecars, each by its step's answer.
+    /// Each by its step's answer.
     pub(crate) fn sidecars(&self) -> &[TrashedSidecar] {
         &self.sidecars
     }
 
-    /// Returns the photo and its sidecars.
     pub(crate) fn into_parts(self) -> (PathBuf, Vec<TrashedSidecar>) {
         (self.photo, self.sidecars)
     }
 }
 
-/// What a chunk moved to the trash does after the trash's answers (`after_the_trash`).
+/// For a chunk moved to the trash (`after_the_trash`).
 #[derive(Debug, PartialEq)]
 pub(crate) struct AfterTheTrash {
-    /// The photos that went, in the order they were given.
+    /// In the order they were given.
     went: Vec<WentToTheTrash>,
-    /// The sidecars that went or may have gone of photos whose step surely did nothing, which
-    /// come back out of the trash to them when they are there. Adobe's sidecar of a stem that
-    /// went with another RAW file of the stem is among them for a RAW file of the stem that
-    /// stayed. Each is given after its photo.
+    /// The sidecars that went or may have gone of photos whose step surely did nothing, which come
+    /// back out of the trash to them when they are there. Adobe's sidecar of a stem that went with
+    /// another RAW file of the stem is among them for a RAW file of the stem that stayed. Each is
+    /// given after its photo.
     sidecars_back: Vec<(PathBuf, PathBuf)>,
-    /// The photos that did not surely go: those whose step surely did nothing, and those that
-    /// may have gone.
+    /// The photos that did not surely go: those whose step surely did nothing, and those that may
+    /// have gone.
     stayed: Vec<PathBuf>,
 }
 
 impl AfterTheTrash {
-    /// Returns the photos that went, the sidecars that come back out of the trash to photos
-    /// that stayed, and the photos that did not surely go, as the fields say.
+    /// The photos that went, the sidecars that come back, and the photos that did not surely go.
     pub(crate) fn into_parts(self) -> (Vec<WentToTheTrash>, Vec<(PathBuf, PathBuf)>, Vec<PathBuf>) {
         (self.went, self.sidecars_back, self.stayed)
     }
 }
 
-/// What a delete for good keeps of its log for a later start, after a step that failed.
+/// By a delete for good, for a later start, after a step that failed.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum KeepLog {
     /// The log goes as usual.
     No,
-    /// The log stays, with the photo written down as kept (`DeleteLog::keep_for_a_later_start`):
-    /// it stays, and a sidecar of it may still be under its hidden name.
+    /// The photo is written down as kept (`DeleteLog::keep_for_a_later_start`): it stays, and a
+    /// sidecar of it may still be under its hidden name.
     ForThePhoto,
-    /// The log stays without the photo written down as kept, as the photo may have been deleted
-    /// (`DeleteLog::keep_log_for_a_later_start`).
+    /// The photo may have been deleted (`DeleteLog::keep_log_for_a_later_start`).
     WithoutThePhoto,
 }
 
 /// What the delete for good of a photo answered.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum Removed {
-    /// It was not deleted: a sidecar could not be put aside, or the delete failed and was not
-    /// done after all.
+    /// A sidecar could not be put aside, or the delete failed and was not done after all.
     No,
-    /// The delete answered done.
+    /// Done.
     Answered,
     /// The delete failed and was judged done after all (`done_after_all`).
     AfterAnError,
 }
 
-/// What the look at a photo's name after its delete found.
+/// At a photo's name, after its delete.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum LookAfter {
-    /// The name is surely gone.
+    /// Surely.
     Gone,
     /// The name is there, or the look failed.
     NotSurelyGone,
 }
 
-/// What a delete for good does with a photo and its sidecars put aside, after the photo's delete
-/// was tried (`after_the_delete`).
+/// Of a photo, tried for good: what happens to it and its sidecars put aside (`after_the_delete`).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum AfterTheDelete {
     /// The photo stays, and its sidecars get their names back.
@@ -248,10 +233,10 @@ pub(crate) enum AfterTheDelete {
     RemoveHidden,
 }
 
-/// Judges a chunk of photos, each with its sidecars as `photos` gives them, by the trash's
-/// answers: `failed` holds each file whose step did not surely go. A photo whose step surely did
-/// nothing takes back from the trash the sidecars that went of it, and Adobe's sidecar of its
-/// stem from a RAW file of the stem that went, which took it as the last of them.
+/// A chunk of photos, each with its sidecars as `photos` gives them, judged by the trash's answers:
+/// `failed` holds each file whose step did not surely go. A photo whose step surely did nothing
+/// takes back from the trash the sidecars that went of it, and Adobe's sidecar of its stem from a
+/// RAW file of the stem that went, which took it as the last of them.
 pub(crate) fn after_the_trash(
     photos: Vec<(PathBuf, Vec<PathBuf>)>,
     failed: &HashMap<PathBuf, StepFailed>,
@@ -271,8 +256,8 @@ pub(crate) fn after_the_trash(
             sides.extend(theirs);
         }
     }
-    // A sidecar whose move may have been done is looked for in the trash too, as for an Undo;
-    // one that the trash surely left stays at its name, and is never looked for there.
+    // A sidecar whose move may have been done is looked for in the trash too, as for an Undo; one
+    // that the trash surely left stays at its name, and is never looked for there.
     let sidecars_back = (stayed.iter())
         .filter(|(p, _)| did_surely_nothing(p))
         .flat_map(|(p, sides)| sides.iter().map(move |side| (p, side)))
@@ -297,8 +282,8 @@ pub(crate) fn after_the_trash(
     }
 }
 
-/// Returns where a sidecar is after a move to the trash whose answer for it was `failed`: `None`
-/// when the trash told no failure of it.
+/// After a move to the trash whose answer for it was `failed`: `None` when the trash told no
+/// failure of it.
 fn sidecar_went(failed: Option<StepFailed>) -> SidecarWent {
     match failed {
         None => SidecarWent::Gone,
@@ -307,12 +292,12 @@ fn sidecar_went(failed: Option<StepFailed>) -> SidecarWent {
     }
 }
 
-/// Returns, of the sidecars `sides` of the photos that a move to the trash took, those that its
-/// Undo looks for in the trash and those it leaves beside their photos' names, each by its
-/// step's answer and never by a look afterwards, which a share's cache may answer wrongly. A
-/// sidecar that may have gone is in both: the Undo takes it back when it is in the trash, and
-/// does not count it as a file in the way when it is at its name. Each sidecar in the trash is
-/// given with the photo it went with, which its Undo puts it back with.
+/// Of the sidecars `sides` of the photos that a move to the trash took, those that its Undo looks
+/// for in the trash and those it leaves beside their photos' names, each by its step's answer and
+/// never by a look afterwards, which a share's cache may answer wrongly. A sidecar that may have
+/// gone is in both: the Undo takes it back when it is in the trash, and does not count it as a file
+/// in the way when it is at its name. Each sidecar in the trash is given with the photo it went
+/// with, which its Undo puts it back with.
 pub(crate) fn sidecars_for_the_undo(
     sides: &[TrashedSidecar],
 ) -> (Vec<(PathBuf, PathBuf)>, Vec<PathBuf>) {
@@ -327,8 +312,8 @@ pub(crate) fn sidecars_for_the_undo(
     (in_the_trash, beside)
 }
 
-/// Returns what a delete for good keeps of its log after a sidecar's rename to its hidden name
-/// failed as `failed` says. One that may have been done may have hidden the sidecar.
+/// After a sidecar's rename to its hidden name failed. One that may have been done may have hidden
+/// the sidecar.
 pub(crate) fn kept_after_a_failed_put_aside(failed: StepFailed) -> KeepLog {
     match failed {
         StepFailed::MayHaveBeenDone => KeepLog::ForThePhoto,
@@ -336,10 +321,10 @@ pub(crate) fn kept_after_a_failed_put_aside(failed: StepFailed) -> KeepLog {
     }
 }
 
-/// Returns what a delete for good keeps of its log after a sidecar put aside could not get its
-/// name back, by what its photo's delete answered (`removed`). A photo deleted all the same is
-/// not written down as kept, so that the next start, which finds it gone without its `done`,
-/// gives the sidecar back beside its name, as a kept photo moved away keeps it hidden.
+/// After a sidecar put aside could not get its name back, by what its photo's delete answered. A
+/// photo deleted all the same is not written down as kept, so that the next start, which finds it
+/// gone without its `done`, gives the sidecar back beside its name, as a kept photo moved away
+/// keeps it hidden.
 pub(crate) fn kept_after_a_failed_give_back(removed: Removed) -> KeepLog {
     match removed {
         Removed::Answered | Removed::AfterAnError => KeepLog::WithoutThePhoto,
@@ -347,11 +332,10 @@ pub(crate) fn kept_after_a_failed_give_back(removed: Removed) -> KeepLog {
     }
 }
 
-/// Returns what a delete for good does with a photo by what its delete answered (`removed`) and
-/// what the look after it found (`look`). A delete that was done, followed by a look that failed,
-/// may have deleted the photo, so the log stays for the next start. A photo gone without an
-/// answer keeps its sidecars hidden, as another program may have moved it away at that moment
-/// (#176).
+/// By what a photo's delete for good answered and what the look after it found. A delete that was
+/// done, followed by a look that failed, may have deleted the photo, so the log stays for the next
+/// start. A photo gone without an answer keeps its sidecars hidden, as another program may have
+/// moved it away at that moment (#176).
 pub(crate) fn after_the_delete(removed: Removed, look: LookAfter) -> AfterTheDelete {
     match (removed, look) {
         (Removed::No, _) => AfterTheDelete::GiveBack(KeepLog::No),
@@ -361,9 +345,8 @@ pub(crate) fn after_the_delete(removed: Removed, look: LookAfter) -> AfterTheDel
     }
 }
 
-/// Returns what a delete (`removal`) that surely took `gone` files tells when it ends: its first
-/// error and how many there were, with how far it got when it was stopped too, or else what `job`
-/// reports.
+/// When a delete (`removal`) that surely took `gone` files ends: its first error and how many there
+/// were, with how far it got when it was stopped too, or else what `job` reports.
 pub(crate) fn told(removal: Removal, gone: usize, errors: &[ShownText], job: &Job) -> Tellings {
     if let Some(first) = errors.first() {
         return job.failed(tf!(
@@ -383,17 +366,15 @@ pub(crate) fn told(removal: Removal, gone: usize, errors: &[ShownText], job: &Jo
     told
 }
 
-/// Returns the files that the trash refused, for the question whether to delete them for good:
-/// after a move to the trash (`removal`) that told an error and was not stopped, those of
-/// `not_deleted` that are or may be there as they were picked. A file left alone is another file
-/// now, and a file with nothing at its name went or was taken away. Those not reached after a
-/// Stop are still there, as after a failure, and no question is asked. Returns `None` when no
-/// question is asked.
+/// For the question whether to delete them for good: after a move to the trash (`removal`) that
+/// told an error and was not stopped, those of `not_deleted` that are or may be there as they were
+/// picked. A file left alone is another file now, and a file with nothing at its name went or was
+/// taken away. `None` when no question is asked, as after a Stop.
 ///
-/// shortcut: a file whose rename into or out of the trash lost its answer on a share is asked
-/// about though it may have gone, as no look follows the job. The list, read again, then lacks
-/// it, and the notice about files no longer shown counts it as refused; look at those few alone
-/// if users meet it.
+/// shortcut: a file whose rename into or out of the trash lost its answer on a share is asked about
+/// though it may have gone, as no look follows the job. The list, read again, then lacks it, and
+/// the notice about files no longer shown counts it as refused; look at those few alone if users
+/// meet it.
 pub(crate) fn refused_by_the_trash(
     removal: Removal,
     (any_failed, is_stopped): (bool, bool),
@@ -408,16 +389,15 @@ pub(crate) fn refused_by_the_trash(
     })
 }
 
-/// Returns whether `path` came back with an Undo out of the trash that put back the files and
-/// folders `back`, by itself or inside a folder that came back.
+/// By itself or inside one of the files and folders `back` that an Undo out of the trash put back.
 pub(crate) fn came_back(back: &HashSet<&Path>, path: &Path) -> bool {
     path.ancestors().any(|a| back.contains(a))
 }
 
-/// Returns what stays of `trash_move` to be undone again after an Undo that put back `back`:
-/// the files not put back (a name taken, a rename that failed), with their sidecars, the marks
-/// `kept` of them, their places in the collection, and those of them whose rename out may have
-/// been done (`out_without_answer`). Returns `None` when every file came back.
+/// What stays of `trash_move` to be undone again after an Undo that put back `back`: the files not
+/// put back (a name taken, a rename that failed), with their sidecars, the marks `kept` of them,
+/// their places in the collection, and those of them whose rename out may have been done
+/// (`out_without_answer`). `None` when every file came back.
 pub(crate) fn left_after_undo(
     trash_move: TrashMove,
     back: &HashSet<&Path>,
@@ -447,9 +427,8 @@ pub(crate) fn left_after_undo(
     })
 }
 
-/// Returns what became of a folder that Trash Folder moved, from the trash's answers `failed`,
-/// one for each step that failed. `reached_the_trash` is false when the job stopped before it,
-/// as the folder was no longer the one picked.
+/// From the trash's answers `failed`, one for each step that failed. `reached_the_trash` is false
+/// when the job stopped before it, as the folder was no longer the one picked.
 pub(crate) fn folder_trashed(reached_the_trash: bool, failed: &[StepFailed]) -> FolderTrashed {
     match (reached_the_trash, failed) {
         (true, []) => FolderTrashed::Gone,
@@ -457,9 +436,8 @@ pub(crate) fn folder_trashed(reached_the_trash: bool, failed: &[StepFailed]) -> 
     }
 }
 
-/// Returns the Undo of a Trash Folder that moved the folders `gone` to the trash, beginning at
-/// `since`, with the `collection` shown and the places of its entries it took out. Returns
-/// `None` when nothing went.
+/// Of a Trash Folder that moved the folders `gone` to the trash, beginning at `since`, with the
+/// `collection` shown and the places of its entries it took out. `None` when nothing went.
 pub(crate) fn undo_of_the_folder(
     gone: Vec<PathBuf>,
     since: std::time::SystemTime,
@@ -476,9 +454,8 @@ pub(crate) fn undo_of_the_folder(
     })
 }
 
-/// Returns what a Trash Folder tells: the failure of its move to the trash, `error`, or else
-/// that the collection shown could not forget the folder's entries, `forgotten`. Returns `None`
-/// when both went well.
+/// The failure of the folder's move to the trash, `error`, or else that the collection shown could
+/// not forget the folder's entries, `forgotten`.
 pub(crate) fn told_after_the_folder(
     error: Option<Failure>,
     forgotten: Option<Failure>,

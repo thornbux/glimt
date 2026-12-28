@@ -1,7 +1,7 @@
-//! The carrying-out of a Move, a Copy and the Undo of a Move: the looks at the disk and
-//! file_io's steps for each photo and its sidecars, done as `transfer_plan` decides on values.
-//! `put_files` and `move_back` are the ways in from the jobs of file_ops.rs, and `put_photos` is
-//! the one loop over the photos that both of them run.
+//! The carrying-out of a Move, a Copy and the Undo of a Move: the looks at the disk and file_io's
+//! steps for each photo and its sidecars, done as `transfer_plan` decides on values. `put_files`
+//! and `move_back` are the ways in from the jobs of file_ops.rs, and `put_photos` is the one loop
+//! over the photos that both of them run.
 
 use crate::files::file_io::{
     Checked, CopyMade, CopyTakenBack, FileFingerprint, PendingSync, PickedFingerprints,
@@ -21,28 +21,27 @@ use crate::tf;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
-/// What an Undo of a move did: the pairs moved back as `(now, before)`, the files left to be
-/// undone again, and the errors to tell.
+/// By an Undo of a move: the pairs moved back as `(now, before)`, the files left to be undone
+/// again, and the errors to tell.
 type MovedBack = (Vec<(PathBuf, PathBuf)>, Vec<Moved>, Vec<ShownText>);
 
-/// What became of the copy of a photo that did not take its name (`copy_named_last`): the
-/// sidecars that could not follow it and those that followed, how its way back went, with its
-/// hidden part to remove once the copies of its sidecars are taken back, and why it stopped when
-/// every sidecar followed.
+/// By `copy_named_last`: the sidecars that could not follow the photo and those that followed, how
+/// its way back went, with its hidden part to remove once the copies of its sidecars are taken
+/// back, and why it stopped when every sidecar followed.
 type CopyNotNamed = (xmp::NotFollowed, PhotoBack, Option<CopyStopped>);
 
-/// How a photo whose sidecars did not all follow went back: by a step of its way back, judged
-/// where it was made (a move put back, or a copy taken back, with its hidden part to remove), or
-/// as a copy that never took its name, whose hidden part is left to remove. So the copy that
-/// never took its name is told as a way back that went, with no step's outcome made up (#397).
+/// How a photo whose sidecars did not all follow went back: by a step, judged where it was made (a
+/// move put back, or a copy taken back, with its hidden part to remove), or as a copy that never
+/// took its name, whose hidden part is left to remove. The last is a way back that went, with no
+/// step's outcome made up (#397).
 enum PhotoBack {
     Stepped(Stepped<Option<CopyTakenBack>, std::io::Error>),
     NeverNamed(CopyTakenBack),
 }
 
-/// The fingerprints by which a photo is told apart from another file at its name right before
-/// its step (`put_photos`): those taken when the user picked the photos, for a Move or a Copy,
-/// or the one each photo had at the move that the Undo of a Move takes back, in their order.
+/// By which a photo is told apart from another file at its name right before its step
+/// (`put_photos`): those taken when the user picked the photos, for a Move or a Copy, or the one
+/// each photo had at the move that the Undo takes back, in their order.
 #[derive(Clone, Copy)]
 enum Fingerprints<'a> {
     Picked(&'a PickedFingerprints),
@@ -50,11 +49,10 @@ enum Fingerprints<'a> {
 }
 
 impl Fingerprints<'_> {
-    /// Looks whether the photo at `path`, the `i`th of the job, is still the one its
-    /// fingerprint names, as another window or program may have given the name to another photo
-    /// meanwhile. Returns the proof that its step may change it, with the fingerprint it was
-    /// picked or moved with, which a copy holds the file it opens to. Returns why it stays when
-    /// it is not, or when its fingerprint was not taken in time.
+    /// Whether the photo at `path`, the `i`th of the job, is still the one its fingerprint names,
+    /// as another window or program may have given the name to another photo meanwhile. Returns the
+    /// proof that its step may change it, with its fingerprint, which a copy holds the file it
+    /// opens to, or why it stays: it is another file, or its fingerprint was not taken in time.
     fn still_the_one<'p>(
         &self,
         i: usize,
@@ -75,8 +73,7 @@ impl Fingerprints<'_> {
         }
     }
 
-    /// Returns the fingerprint of the photo at `path` after it went back to its old name, for
-    /// the Undo of a Move, which keeps the photo with it. A Move or a Copy makes no look at its
+    /// For the Undo of a Move, which keeps the photo with it. A Move or a Copy makes no look at its
     /// old name, right after a step failed, as it does not read it.
     fn of_a_photo_back(&self, path: &Path) -> Option<FileFingerprint> {
         match self {
@@ -86,10 +83,10 @@ impl Fingerprints<'_> {
     }
 }
 
-/// How a photo was put at its new name: moved, or copied whole under a hidden name of its own,
-/// which it gives up for the photo's name only once the copies of its sidecars have theirs and
-/// the photo's name still holds the file that the copy opened (#347, `copy_named_last`). The
-/// copy is boxed, as it holds what its writer found of it, which a move needs none of.
+/// Moved, or copied whole under a hidden name of its own, which it gives up for the photo's name
+/// only once the copies of its sidecars have theirs and the photo's name still holds the file that
+/// the copy opened (#347, `copy_named_last`). The copy is boxed, as it holds what its writer found
+/// of it.
 #[derive(Debug)]
 enum PhotoPut {
     Moved,
@@ -97,7 +94,6 @@ enum PhotoPut {
 }
 
 impl PhotoPut {
-    /// Returns whether the photo was copied or moved.
     fn transfer(&self) -> Transfer {
         match self {
             PhotoPut::Moved => Transfer::Move,
@@ -106,20 +102,18 @@ impl PhotoPut {
     }
 }
 
-/// Why the copy of a photo whose sidecars all followed did not take its name
-/// (`copy_named_last`).
+/// Why the copy of a photo whose sidecars all followed did not take its name (`copy_named_last`).
 #[derive(Debug)]
 enum CopyStopped {
-    /// The photo's name holds another file than the one the copy opened, as this error says, so
-    /// the sidecars copied by their names may be that file's (#347).
+    /// The photo's name holds another file than the one the copy opened, so the sidecars copied by
+    /// their names may be that file's (#347).
     NotTheFileCopied(std::io::Error),
-    /// The copy could not take its name, or its name did not hold all of it, as this error says.
+    /// It could not take its name, or its name did not hold all of it.
     NotNamed(std::io::Error),
 }
 
 impl CopyStopped {
-    /// Returns the text that tells why the copy of the photo `from`, which was to be at `to`,
-    /// did not take its name, once its way back went as `way_back` says.
+    /// For the copy of `from`, which was to be at `to`, once its way back went as `way_back` says.
     fn told(
         self,
         (from, to): (&Path, &Path),
@@ -135,9 +129,9 @@ impl CopyStopped {
     }
 }
 
-/// Copies or moves `paths` into the folder `dest` for `transfer`, each with its sidecars, until
-/// `job` is stopped (`put_photos`). A file that is no longer the one `picked` is left where it
-/// is. Returns the errors to tell and the files put there, `(from, to)`.
+/// Into the folder `dest`, each with its sidecars, until `job` is stopped (`put_photos`). A file
+/// that is no longer the one `picked` is left where it is. Returns the errors to tell and the files
+/// put there, `(from, to)`.
 pub(crate) fn put_files(
     paths: &[PathBuf],
     (picked, dest): (&PickedFingerprints, &Path),
@@ -159,12 +153,9 @@ pub(crate) fn put_files(
     (errors, put)
 }
 
-/// Moves the files of an Undo of a move back to where they came from, each with its sidecar
-/// (`put_photos`). A file whose place another file has taken since the move is left where it
-/// is, and so is one that cannot go back. Returns the pairs moved back, `(now, before)`, the
-/// files left to be undone again (a name taken, a share that did not answer), and the errors to
-/// tell. A file that another file has replaced is not among those left, as no later Undo can
-/// take it back.
+/// For the Undo of a move, each with its sidecar (`put_photos`). A file whose place another file
+/// has taken since the move is left where it is, and so is one that cannot go back. The first is
+/// not among the files left to be undone again, as no later Undo can take it back.
 pub(crate) fn move_back(pairs: Vec<Moved>) -> MovedBack {
     let pairs = pairs
         .into_iter()
@@ -186,14 +177,12 @@ pub(crate) fn move_back(pairs: Vec<Moved>) -> MovedBack {
     (back, left, errors)
 }
 
-/// Copies or moves (`transfer`) each photo of `from` to the name at its place in `to`, with its
-/// sidecars. It is the one carrying-out of a Move, a Copy and the Undo of a Move, which `put_files`
-/// and `move_back` call, and what is done and told is decided on values (`transfer_plan`). Right
-/// before its step, each photo is looked at whether it is still the one its `fingerprints` name,
-/// under its sidecar lock when it is moved. `job` is the Move's or the Copy's: its Stop
-/// ends the work between photos and inside a large copy, and it counts each photo. The Undo of a
-/// Move has none, as it cannot be stopped. A photo whose work breaks (a panic) costs only that
-/// photo, also in the Undo. Returns what became of each photo, with its new name, in their
+/// Each photo of `from` to the name at its place in `to`, with its sidecars: the one carrying-out
+/// of a Move, a Copy and the Undo of a Move, decided on values (`transfer_plan`). Right before its
+/// step, each photo is looked at whether it is still the one its `fingerprints` name, under its
+/// sidecar lock when it is moved. The Stop of `job` ends the work between photos and inside a large
+/// copy. The Undo of a Move has no job, as it cannot be stopped. A photo whose work breaks (a
+/// panic) costs only that photo. Returns what became of each photo, with its new name, in their
 /// order, and the errors of the folders' syncs.
 fn put_photos(
     (from, to): (&[PathBuf], Vec<PathBuf>),
@@ -201,11 +190,10 @@ fn put_photos(
     transfer: Transfer,
     job: Option<(&Job, StopReader)>,
 ) -> (Vec<(PathBuf, PhotoOutcome)>, Vec<ShownText>) {
-    // Each folder is read once for the whole job (`xmp::AdobeNames`).
+    // Each folder is read once for the whole job.
     let mut names = xmp::AdobeNames::arriving(to.iter().cloned());
     let mut sidecar_names = xmp::AdobeNames::leaving(from);
-    // The RAW files that leave with this move: those that went and those yet to come. One
-    // that could not go stays, so that its stem's sidecar stays beside it.
+    // One that could not go stays, so that its stem's sidecar stays beside it.
     let mut leaving = Leaving::new(from, transfer);
     let (mut folders, mut pending) = (xmp::FolderIds::new(), PendingSync::new());
     let is_stopped = || job.as_ref().is_some_and(|(_, stop)| stop.is_stopped());
@@ -213,15 +201,13 @@ fn put_photos(
     let photos = from.iter().zip(&to).enumerate();
     for (i, (path, target)) in photos.take_while(|_| !is_stopped()) {
         let mut put_one = || {
-            // A RAW file with another of its name stem still to come takes only its own
-            // sidecar, at once, so that a kill never leaves the two apart. Adobe's sidecar
-            // of the stem goes with the last of them, as only then is it known which went.
+            // A RAW file with another of its name stem still to come takes only its own sidecar, at
+            // once, so that a kill never leaves the two apart. Adobe's sidecar of the stem goes
+            // with the last of them, as only then is it known which went.
             let leaving_now = leaving.reached(path);
-            // The file is moved first and then its sidecar, and a sidecar that cannot follow
-            // takes the file back (`xmp::follow`, `put_file_back`). A move holds the
-            // sidecar as a write does, so a write that waited lands on no old name. A copy
-            // does not hold it, because the photo stays. A move to another disk holds it
-            // while the photo is copied, which only makes writes under the same lock wait.
+            // A move holds the sidecar as a write does, so a write that waited lands on no old
+            // name. A copy does not, because the photo stays. A move to another disk holds it while
+            // the photo is copied, which only makes writes under the same lock wait.
             let _lock =
                 (transfer == Transfer::Move).then(|| xmp::lock_sidecar_among(path, &mut folders));
             let (checked, picked) = match fingerprints.still_the_one(i, path) {
@@ -232,7 +218,7 @@ fn put_photos(
                 return PhotoOutcome::Stayed(Stayed::NameInTheWay(at));
             }
             // A copy leaves its source, so it needs no proof, and renames nothing to sync. It
-            // copies only the file picked, and refuses another that it opened.
+            // refuses another file than the one picked when it opens it.
             let put = match transfer {
                 Transfer::Move => (move_never_over_until_stopped(checked, target, &is_stopped))
                     .map(|renamed| {
@@ -258,10 +244,9 @@ fn put_photos(
                     });
                 }
             };
-            // The file and its sidecars go together or not at all, so a later file of the
-            // old name never picks up a sidecar left behind. A copy takes its name last, so a
-            // copy of a photo never has its name without the copies of its sidecars. A kill
-            // just before leaves those beside the name it was to take, with the copy whole
+            // The file and its sidecars go together or not at all, so a later file of the old name
+            // never picks up a sidecar left behind. A copy takes its name last. A kill just before
+            // leaves the copies of its sidecars beside the name it was to take, with the copy whole
             // under a hidden name (`copy_named_last`).
             #[cfg(test)]
             crate::support::threads::panic_in_a_test_at(target);
@@ -274,9 +259,8 @@ fn put_photos(
                 }
             }
         };
-        // A file that breaks the work costs only that file. One that went before the panic is
-        // still reported, so that its marks follow it and Undo brings it back, and in an Undo
-        // one not back stays in it.
+        // A file that breaks the work after it went is still reported, so that its marks follow it
+        // and Undo brings it back, and in an Undo one not back stays in it.
         let finished = catch_panic(|| {
             #[cfg(test)]
             crate::support::threads::panic_in_a_test_at(path);
@@ -297,13 +281,11 @@ fn put_photos(
     (outcomes, errors)
 }
 
-/// Syncs the folders of the photos of a Move or its Undo, `from` and what became of each
-/// (`outcomes`), once each, through `syncs`, after every step of their batch. A move on one disk is
-/// a rename, which is on disk only with its folder. The marks and collections follow the new names
-/// once the report arrives, so after a stick pulled out the file and its marks must not be under
-/// different names. A photo that went back may have had a sidecar's step finished after its own way
-/// back, in either folder, so both of its folders are synced (#337). A copy renames nothing that a
-/// later step counts on. Returns the errors to tell.
+/// Once each, through `syncs`, after every step of the batch: the marks and collections follow the
+/// new names once the report arrives, so after a stick is pulled out the file and its marks must
+/// not be under different names. A photo that went back may have had a sidecar's step finished
+/// after its own way back, in either folder, so both of its folders are synced (#337). A copy
+/// renames nothing that a later step counts on. Returns the errors to tell.
 fn sync_the_folders_of(
     from: &[PathBuf],
     outcomes: &[(PathBuf, PhotoOutcome)],
@@ -327,25 +309,22 @@ fn sync_the_folders_of(
     errors
 }
 
-/// Lets the sidecars of the file just put from `from` at `to` follow it (`xmp::follow`). When
-/// one cannot, the file goes back first, and what is done then is decided on values
-/// (`transfer_plan::after_failure`): the sidecars that followed are taken back only once it is
-/// there, each of them also after one that failed, and when it cannot go back, those sidecars
-/// stay with it at `to`. So the file always ends with every sidecar that could reach it. A
-/// sidecar whose move may have been done (a share that lost its answer) may be at both names or
-/// at the new one, so it is put where the file ends (`finish_sidecar_step`). A sidecar that was
-/// copied, as it could not be moved, is still at its old name, where the next file of that name
-/// would take it. It is told too, with the file at `to`, unless the file went back. Returns, when
-/// a sidecar could not follow, whether the file is back at `from`, with the errors to tell, each
-/// saying where the file and that sidecar are. A file whose way back may have been done (a share
-/// that lost its answer) counts as back, so that its marks stay at `from`. Its sidecars, those
-/// that could not follow and those that did, stay where their steps left them, and are told at
-/// both of its names. A sidecar that followed a file that went back, and whose own way back may
-/// have been done, is finished beside the file, or told at both of its own names. A copy
-/// (`put`) takes its name only once its sidecars were copied (`copy_named_last`). One whose file
-/// at `from` is not the one it opened any more then, or that cannot take its name, goes back
-/// with them as when one could not follow, and is told why. A copy that goes back is removed
-/// from its hidden name after the copies of its sidecars.
+/// For the file just put from `from` at `to` (`xmp::follow`). When a sidecar cannot follow, the
+/// file goes back first, and `transfer_plan::after_failure` decides the rest: the sidecars that
+/// followed are taken back only once the file is there, each of them also after one that failed,
+/// and otherwise stay with it at `to`. So the file always ends with every sidecar that could reach
+/// it, and a sidecar whose step may have been done is put where the file ends
+/// (`finish_sidecar_step`). A sidecar that was copied, as it could not be moved, is told too, as
+/// the next file of its old name would take it.
+///
+/// Returns, when a sidecar could not follow, whether the file is back at `from`, with the errors to
+/// tell, each saying where the file and that sidecar are. A file whose way back may have been done
+/// counts as back, so that its marks stay at `from`, and its sidecars stay where their steps left
+/// them, told at both of its names.
+///
+/// A copy (`put`) takes its name only once its sidecars were copied (`copy_named_last`). One that
+/// cannot, or whose file at `from` is not the one it opened any more, goes back with them, and is
+/// removed from its hidden name after them.
 fn follow_or_go_back(
     (from, to): (&Path, &Path),
     put: PhotoPut,
@@ -364,9 +343,9 @@ fn follow_or_go_back(
     };
     let (not, put_back, copy_stopped) = match put {
         PhotoPut::Moved => {
-            // The file is looked at before its sidecars follow, which may take a while, so that
-            // only this file goes back, not one that another program put at `to` meanwhile. A
-            // look that failed tells nothing, and the file stays.
+            // Looked at before its sidecars follow, which may take a while, so that only this file
+            // goes back, not one that another program put at `to` meanwhile. After a look that
+            // failed, the file stays.
             let at_put = fingerprint_or_error(to);
             let not = match xmp::follow(from, to, transfer, moving, names) {
                 Ok(done) => return all_followed(done.left_behind),
@@ -404,8 +383,8 @@ fn follow_or_go_back(
         FollowedAfter::GoBack => followed_go_back(&not.followed, pending),
         FollowedAfter::StayWithThePhoto | FollowedAfter::StayAndAreTold => Vec::new(),
     };
-    // A copy's hidden part goes after the copies of its sidecars, so that a kill between them
-    // never leaves the copy of a sidecar without a whole copy of its photo.
+    // After the copies of its sidecars, so that a kill between them never leaves the copy of a
+    // sidecar without a whole copy of its photo.
     if let Some(taken_back) = taken_back {
         taken_back.remove_hidden_part();
     }
@@ -454,10 +433,9 @@ fn follow_or_go_back(
     Err((recovery.file_is, told))
 }
 
-/// Puts the photo moved from `from` to `to` back, when `to` still holds the file whose
-/// fingerprint the look before its sidecars followed took (`at_put`). A look that fails is
-/// judged as the way back's own error, by `to`: on a share a NotFound there may mean that the
-/// photo went back all the same.
+/// When `to` still holds the file that `at_put` names. A look that fails is judged as the way
+/// back's own error, by `to`: on a share a NotFound there may mean that the photo went back all the
+/// same.
 fn put_moved_photo_back(
     (from, to): (&Path, &Path),
     at_put: std::io::Result<FileFingerprint>,
@@ -471,15 +449,14 @@ fn put_moved_photo_back(
     checked.map(|()| None).map_err(std::io::Error::from)
 }
 
-/// Gives the copy `made` of a photo its name once the photo's sidecars were copied by their
-/// names, as `followed` says, and the photo's name still holds the file that the copy opened, so
-/// that a copy of a photo never has its name without the copies of its sidecars. Returns the
-/// sidecars left behind when it took its name. Returns otherwise what became of the copy
-/// (`CopyNotNamed`). When a sidecar could not follow, or the photo's name holds another file now,
-/// whose own the sidecars copied may be (#347), the copy goes back (`CopyMade::take_back`). When
-/// it could not take its name, its hidden part waits to be removed until the copies of its
-/// sidecars are taken back. A share that gave it its name and lost the answer leaves it there
-/// without them, as before the copy took its name last, and the error is told at that name.
+/// Once the photo's sidecars were copied by their names, as `followed` says, and the photo's name
+/// still holds the file that the copy opened, so that a copy of a photo never has its name without
+/// the copies of its sidecars. Returns the sidecars left behind when it took its name. When a
+/// sidecar could not follow, or the photo's name holds another file now, whose own the sidecars
+/// copied may be (#347), the copy goes back (`CopyMade::take_back`). When it could not take its
+/// name, its hidden part waits to be removed until the copies of its sidecars are taken back. A
+/// share that gave it its name and lost the answer leaves it there without them, and the error is
+/// told at that name.
 fn copy_named_last(
     made: CopyMade,
     followed: Result<xmp::Followed, xmp::NotFollowed>,
@@ -510,11 +487,10 @@ fn copy_named_last(
     }
 }
 
-/// Takes the sidecars of `followed`, which followed a file that went back, back with it, last
-/// first. A sidecar whose way back may have been done is finished beside the file, as one that
-/// could not follow is (`transfer_plan::after_way_back_failed`), its step taken into the batch
-/// `pending`. Returns each that could not go back, by its old and new name, with the error of
-/// its way back, how that failed, and whether it is beside the file all the same.
+/// The sidecars of `followed` with their file, which went back, last first. One whose way back may
+/// have been done is finished beside the file (`transfer_plan::after_way_back_failed`). Returns
+/// each that could not go back, by its old and new name, with the error of its way back, how that
+/// failed, and whether it is beside the file all the same.
 fn followed_go_back<'a>(
     followed: &'a [(PathBuf, FoundSidecar, Transfer)],
     pending: &mut PendingSync,
@@ -540,11 +516,10 @@ fn followed_go_back<'a>(
     not_back
 }
 
-/// Finishes the move of a sidecar from `side` to `at` whose step may have been done, so that it
-/// is under one name alone: `side` when its file went back (`toward` is `FileIs::Back`), and
-/// otherwise `at`. It may be under both names, one file under two, or only under the new one,
-/// which `journal::finish_step` puts right. Its step is taken into the batch `pending`, whose
-/// folders `put_photos` syncs. Returns whether the sidecar is surely there alone now.
+/// The move of a sidecar from `side` to `at` may have been done, so it may be under both names, one
+/// file under two, or only under the new one. `journal::finish_step` puts it under one name alone:
+/// `side` when its file went back (`toward` is `FileIs::Back`), and otherwise `at`. Returns whether
+/// the sidecar is surely there alone now.
 fn finish_sidecar_step(
     (side, at): (&FoundSidecar, &FoundSidecar),
     toward: FileIs,
@@ -554,8 +529,8 @@ fn finish_sidecar_step(
         FileIs::Back => (at, side),
         FileIs::AtNewName => (side, at),
     };
-    // The sidecar was found beside its file when the move started, and its new name is the
-    // one the move gave it (`xmp::follow`).
+    // It was found beside its file when the move started, and its new name is the one the move gave
+    // it (`xmp::follow`).
     let sidecar = Checked::sidecar_found(away);
     let left = journal::finish_step(sidecar, beside.path(), pending);
     left == crate::files::file_io::StepLeft::AtNewName
@@ -567,9 +542,8 @@ mod tests {
     use crate::support::test_support::contract_folder;
     use std::path::PathBuf;
 
-    /// A Move or Copy whose sidecar cannot follow puts the file back, with the sidecars that
-    /// had followed, and says so. Before, the photo was left at the target without its keywords
-    /// and the sidecar at the source, where a later file of that name would pick it up.
+    /// Risk: the photo is left at the target without its keywords and the sidecar at the source,
+    /// where a later file of that name would pick it up.
     #[test]
     fn a_file_goes_only_with_its_sidecars() {
         let dir = crate::support::test_support::temp_dir();
@@ -580,8 +554,8 @@ mod tests {
             std::fs::create_dir_all(&to).unwrap();
             std::fs::write(from.join("a.cr2"), "raw").unwrap();
             std::fs::write(from.join("a.cr2.xmp"), "own").unwrap();
-            // Adobe's sidecar, which follows second, is a socket, which cannot be read to
-            // copy it. A move cannot take it either: its old name cannot be unlinked.
+            // Adobe's sidecar, which follows second, is a socket, which cannot be read to copy it.
+            // A move cannot take it either: its old name cannot be unlinked.
             let _socket = std::os::unix::net::UnixListener::bind(from.join("a.xmp")).unwrap();
             let share = crate::support::test_support::SimulatedShare::over(&dir);
             share.cannot_rename_in_one_step();
@@ -611,8 +585,7 @@ mod tests {
             );
             assert_eq!(std::fs::read_dir(&to).unwrap().count(), 0, "{transfer:?}");
         }
-        // The Undo of a Move: the file stays with its sidecars, and the Undo is left to try
-        // again.
+        // The Undo of a Move: the file stays with its sidecars, and the Undo is left to try again.
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&from).unwrap();
         std::fs::create_dir_all(&to).unwrap();
@@ -635,12 +608,10 @@ mod tests {
         assert_eq!(std::fs::read_dir(&from).unwrap().count(), 0);
     }
 
-    /// Two RAW files of one name stem move together. The first one's own sidecar follows it at
-    /// once, and when it cannot, that file goes back to it before the second file is moved, as
-    /// any other file does, also in the Undo of a Move. Adobe's sidecar of the stem then stays
-    /// beside the file that went back. Before, the first file's own sidecar waited until the
-    /// job's end, so a kill in between left it apart from its photo, and when it then could not
-    /// follow, the photo went back without the stem's sidecar, which had gone with the second.
+    /// Two RAW files of one name stem move together. When the first one's own sidecar cannot
+    /// follow, that file goes back to it before the second is moved, also in the Undo of a Move,
+    /// and Adobe's sidecar of the stem stays beside it. Risk: a kill leaves a photo apart from its
+    /// own sidecar, or a photo goes back without the stem's sidecar, which went with the second.
     #[test]
     fn a_raw_file_goes_only_with_its_own_sidecar() {
         let dir = crate::support::test_support::temp_dir();
@@ -698,9 +669,8 @@ mod tests {
         assert_eq!(std::fs::read_to_string(to.join("a.xmp")).unwrap(), "stem");
     }
 
-    /// An Undo of a Move in which one photo's work breaks (a panic) puts the other photos back,
-    /// and keeps the broken one, still at its new name, in the Undo.
-    /// Risk: the panic ends the whole Undo, and the photos after it stay where the Move put them.
+    /// The broken one (a panic), still at its new name, stays in the Undo. Risk: the panic ends the
+    /// whole Undo, and the photos after it stay where the Move put them.
     #[test]
     fn an_undo_of_a_move_puts_the_others_back_after_one_photo_broke() {
         use crate::support::threads::{BREAKING_FILES, catch_panic, lock_even_if_poisoned};
@@ -725,9 +695,8 @@ mod tests {
         assert_eq!(std::fs::read_to_string(to.join("b.jpg")).unwrap(), "b.jpg");
     }
 
-    /// A Move of many files of one folder, and its Undo, read the mount table for the sidecars'
-    /// locks once each, not once for each file. Before, each file's lock read and parsed
-    /// /proc/self/mountinfo again, which for 500,000 files took tens of seconds more.
+    /// For the sidecars' locks. Risk: a read of /proc/self/mountinfo for each file, which for
+    /// 500,000 files takes tens of seconds more.
     #[test]
     fn a_move_and_its_undo_read_the_mount_table_once() {
         use crate::files::file_io::MOUNT_TABLES_PARSED;
@@ -780,11 +749,9 @@ mod tests {
         );
     }
 
-    /// A file whose sidecar cannot follow goes back first, and the sidecars that followed go
-    /// back only once it is there, every one of them. When it cannot go back, it keeps every
-    /// sidecar that reached it, and the error says where it and the sidecar left behind are.
-    /// Before, the sidecars were taken back first, stopping at the first that could not go,
-    /// and a file that then could not go back stayed at the target without them.
+    /// A file goes back before its sidecars, every one of them. When it cannot, it keeps every
+    /// sidecar that reached it, and the error says where it and the sidecar left behind are. Risk:
+    /// a file that cannot go back stays at the target without its sidecars.
     #[test]
     fn a_file_ends_with_every_sidecar_that_could_reach_it() {
         let dir = crate::support::test_support::temp_dir();
@@ -794,8 +761,8 @@ mod tests {
             let _ = std::fs::remove_dir_all(&dir);
             std::fs::create_dir_all(&from).unwrap();
             std::fs::create_dir_all(&to).unwrap();
-            // The file is at the target already. Its own sidecar cannot follow, as a sidecar
-            // of that name is there, and Adobe's, which comes second, can.
+            // At the target already. Its own sidecar cannot follow, as a sidecar of that name is
+            // there, and Adobe's, which comes second, can.
             std::fs::write(to.join("a.cr2"), "raw").unwrap();
             std::fs::write(from.join("a.cr2.xmp"), "own").unwrap();
             std::fs::write(to.join("a.cr2.xmp"), "there").unwrap();
@@ -806,8 +773,8 @@ mod tests {
             }
             let photo = from.join("a.cr2");
             let moving = std::collections::HashSet::from([&photo]);
-            // Adobe's sidecar, once it followed, cannot be taken back, which only a file that
-            // goes back tries.
+            // Adobe's sidecar, once it followed, cannot be taken back, which only a file that goes
+            // back tries.
             let share = crate::support::test_support::SimulatedShare::over(&dir);
             share.cannot_rename_in_one_step();
             if can_go_back {
@@ -842,9 +809,6 @@ mod tests {
         }
     }
 
-    /// A sidecar that followed a photo which went back, and whose own way back lost its answer,
-    /// is told at both names when its finish cannot tell where it is, and not told apart from
-    /// the photo when the finish put it back beside it.
     /// Risk: a sidecar left apart from its photo without a word, or one beside it told apart.
     #[test]
     fn a_sidecar_whose_way_back_lost_its_answer_is_told_only_when_apart() {
@@ -854,17 +818,17 @@ mod tests {
             let _ = std::fs::remove_dir_all(&dir);
             std::fs::create_dir_all(&from).unwrap();
             std::fs::create_dir_all(&to).unwrap();
-            // The photo is at the target already. Its own sidecar cannot follow, as a sidecar
-            // of that name is there, so the photo goes back, and Adobe's, which followed, too.
+            // At the target already. Its own sidecar cannot follow, as a sidecar of that name is
+            // there, so the photo goes back, and Adobe's, which followed, too.
             std::fs::write(to.join("a.cr2"), "raw").unwrap();
             std::fs::write(from.join("a.cr2.xmp"), "own").unwrap();
             std::fs::write(to.join("a.cr2.xmp"), "there").unwrap();
             std::fs::write(from.join("a.xmp"), "adobe").unwrap();
             let photo = from.join("a.cr2");
             let moving = std::collections::HashSet::from([&photo]);
-            // Adobe's sidecar is linked at its old name on the way back, and the unlink of its
-            // new one loses its answer. The finish then opens both names to tell them one file,
-            // which it cannot when the open of the new name fails.
+            // Adobe's sidecar is linked at its old name on the way back, and the unlink of its new
+            // one loses its answer. The finish then opens both names to tell them one file, which
+            // it cannot when the open of the new name fails.
             let share = crate::support::test_support::SimulatedShare::over(&dir);
             share.cannot_rename_in_one_step();
             share.unlink_fails(&to.join("a.xmp"), libc::EIO);
@@ -888,12 +852,9 @@ mod tests {
         }
     }
 
-    /// A Move whose photo went back after its sidecar's move may have been done finishes the
-    /// sidecar's step beside the photo, and syncs the folders of both of the photo's names after
-    /// that step, before the Move reports. Before, only the photo's own way back synced its
-    /// folder, before the sidecar's step, so a power cut after the report could leave the
-    /// sidecar apart from the photo (#337).
-    /// Risk: a sidecar's step after a lost answer undone by a power cut once the Move reported.
+    /// The folders of both of the photo's names are synced after the sidecar's step, before the
+    /// Move reports. Risk: a sidecar's step after a lost answer undone by a power cut once the Move
+    /// reported (#337).
     #[test]
     fn a_sidecar_finished_beside_a_photo_that_went_back_is_synced() {
         use crate::files::file_io::STEPS_AND_SYNCS;
@@ -937,14 +898,9 @@ mod tests {
         }
     }
 
-    /// Copy To copies only the photo picked, with its own sidecar. Another program that swaps
-    /// two photos, each with its sidecar, between the look before the copy and the copy's open
-    /// gets no copy of the other photo made: the file opened is not the one picked. One that swaps
-    /// them after the open, before the sidecars are copied by their names, gets the copy taken
-    /// back with the sidecar copied for it, as the name holds another file once the sidecars
-    /// went. Each is told at the photo's name. Before, the copy got the other photo's pixels, or
-    /// the photo's pixels with the other photo's keywords (#347).
-    /// Risk: a copy of one photo with another photo's pixels or keywords.
+    /// Another program swaps two photos, each with its sidecar, between the look and the copy's
+    /// open, and then after the open, before the sidecars are copied by their names. Risk: a copy
+    /// of one photo with another photo's pixels or keywords (#347).
     #[test]
     fn copy_to_copies_only_the_photo_picked_with_its_own_sidecar() {
         let dir = crate::support::test_support::temp_dir();
@@ -953,7 +909,7 @@ mod tests {
             let _ = std::fs::remove_dir_all(&dir);
             std::fs::create_dir_all(&from).unwrap();
             std::fs::create_dir_all(&to).unwrap();
-            // Two photos of different sizes, so that their fingerprints differ.
+            // Of different sizes, so that their fingerprints differ.
             for (name, text) in [("a.jpg", "a"), ("a.jpg.xmp", "a's"), ("b.jpg", "bb")] {
                 std::fs::write(from.join(name), text).unwrap();
             }
@@ -996,9 +952,8 @@ mod tests {
         }
     }
 
-    /// A photo picked through a link is copied as the file the link leads to, which is held to
-    /// the link picked: its fingerprint is the link's own, which no file opened through it has.
-    /// Risk: every Copy To of a photo listed through a link refused as not the file picked.
+    /// The link's own fingerprint is no opened file's. Risk: every Copy To of a photo listed
+    /// through a link refused as not the file picked.
     #[test]
     fn copy_to_copies_a_photo_picked_through_a_link() {
         let dir = crate::support::test_support::temp_dir();
@@ -1019,10 +974,8 @@ mod tests {
         assert_eq!(std::fs::read_to_string(to.join("a.jpg")).unwrap(), "photo");
     }
 
-    /// A sidecar whose move may have been done, and that no look can then find beside its file,
-    /// which could not go back, is told as being at either name or at neither. Before, it was
-    /// told as being at its old name, where it was not: here the share moved it and lost the
-    /// answer, and the look at its new name failed.
+    /// Here the share moved it and lost the answer, and the look at its new name fails. Risk: it is
+    /// told as being at its old name, where it is not.
     #[test]
     fn a_sidecar_in_doubt_is_told_at_either_name() {
         let dir = crate::support::test_support::temp_dir();
@@ -1057,9 +1010,8 @@ mod tests {
         assert!(told[0].contains(&at.display().to_string()), "{told:?}");
     }
 
-    /// An Undo of a Move whose file went back to its sidecars keeps the Undo when the look at
-    /// the file then fails, and does not count the file as moved back. Before, the file was
-    /// counted at its old name, where its marks would have followed it, or its Undo was lost.
+    /// Its file went back to its sidecars, and then the look at it fails. Risk: the file is counted
+    /// at its old name, where its marks would follow it, or its Undo is lost.
     #[test]
     fn a_failed_look_keeps_the_undo_of_a_move() {
         let dir = crate::support::test_support::temp_dir();
@@ -1081,8 +1033,8 @@ mod tests {
             let share = crate::support::test_support::SimulatedShare::over(&dir);
             share.cannot_rename_in_one_step();
             share.unlink_fails(&to.join("a.cr2.xmp"), libc::EPERM);
-            // The look before the move back answers, and the one after the file went back to
-            // its sidecars does not.
+            // The look before the move back answers, and the one after the file went back to its
+            // sidecars does not.
             share.fails_after_step(&from.join("a.cr2"), &[&to.join("a.cr2")], libc::EIO);
             let at_move = pairs[0].2;
             let (back, left, errors) = super::move_back(pairs);
@@ -1101,8 +1053,8 @@ mod tests {
         }
     }
 
-    /// What the folder `dir` holds, sorted: each name with the text of its file (`a.jpg=photo`),
-    /// a link as `a.jpg.xmp@` and anything else, such as a socket, as `a.jpg.xmp#`.
+    /// Sorted: each name with the text of its file (`a.jpg=photo`), a link as `a.jpg.xmp@` and
+    /// anything else, such as a socket, as `a.jpg.xmp#`.
     fn contents_of(dir: &std::path::Path) -> Vec<String> {
         let mut held: Vec<String> = (std::fs::read_dir(dir).unwrap())
             .map(|entry| {
@@ -1123,15 +1075,15 @@ mod tests {
         held
     }
 
-    /// The names `names` as owned texts, to compare with what `contents_of` returns.
+    /// To compare with what `contents_of` returns.
     fn owned(names: &[&str]) -> Vec<String> {
         names.iter().map(|name| name.to_string()).collect()
     }
 
     /// Each row: the files of a folder, the photos picked in it, and the names in the folder they
-    /// go to after a Move and after a Copy. The Undo of the Move brings every name back.
-    /// Risk: a sidecar left behind for the next photo of its old name, or taken along by a photo
-    /// that does not own it, once the transfer plan decides which sidecars go.
+    /// go to after a Move and after a Copy. The Undo of the Move brings every name back. Risk: a
+    /// sidecar left behind for the next photo of its old name, or taken along by a photo that does
+    /// not own it.
     #[test]
     fn each_photo_takes_its_own_sidecars_through_a_move_a_copy_and_its_undo() {
         // The files, those picked, the names moved, and the names copied.
@@ -1243,12 +1195,11 @@ mod tests {
         }
     }
 
-    /// Each row: a failure at one step of moving `a.jpg` with its sidecar `a.jpg.xmp`, and what a
-    /// Move and a Copy from `from` to `to`, and the Undo of a Move from `to` back to `from`, each
-    /// end with: what the folder the photo leaves and the folder it goes to hold, how the job
-    /// counts the photo, and words of the first error told, `""` when none is told.
-    /// Risk: after a failed step, the photo, its sidecar or its Undo end elsewhere than before,
-    /// or another failure is told, once the transfer plan and its carrying-out take over.
+    /// Each row: a failure at one step of moving `a.jpg` with its sidecar, and what a Move, a Copy
+    /// and the Undo of a Move each end with: what the folder the photo leaves and the folder it
+    /// goes to hold, how the job counts the photo, and words of the first error told, `""` when
+    /// none is told. Risk: after a failed step, the photo, its sidecar or its Undo end elsewhere,
+    /// or another failure is told.
     #[test]
     fn each_failed_step_ends_the_photo_and_its_sidecar_as_before() {
         use crate::support::test_support::SimulatedShare;
@@ -1259,21 +1210,21 @@ mod tests {
             Copy,
             Undo,
         }
-        // A fault made after the pick, in the folder `source` the photo leaves, the folder
-        // `target` it goes to, or through the rules of the share over both and the test hooks,
-        // which may stop the job.
+        // Made after the pick, in the folder `source` the photo leaves, the folder `target` it goes
+        // to, or through the rules of the share over both and the test hooks, which may stop the
+        // job.
         type Fault = fn(&Path, &Path, &std::sync::Arc<super::Job>, &Share);
-        // What the source and the target hold after it, how the photo is counted (`put` or
-        // `stays` by a Move or Copy; `back`, `left` to be undone again or `dropped` by an Undo),
-        // and words of the first error told.
+        // What the source and the target hold after it, how the photo is counted (`put` or `stays`
+        // by a Move or Copy; `back`, `left` to be undone again or `dropped` by an Undo), and words
+        // of the first error told.
         type Ended = (
             &'static [&'static str],
             &'static [&'static str],
             &'static str,
             &'static str,
         );
-        // The share over the test's folder, for the way the photo goes. A Copy unlinks no old
-        // name and moves nothing, so it gets no rule for either.
+        // For the way the photo goes. A Copy unlinks no old name and moves nothing, so it gets no
+        // rule for either.
         struct Share(SimulatedShare, Way);
         impl Share {
             fn unlink_fails(&self, name: PathBuf, errno: i32) {
@@ -1380,8 +1331,8 @@ mod tests {
                     let side = source.join("a.jpg.xmp");
                     std::fs::remove_file(&side).unwrap();
                     drop(std::os::unix::net::UnixListener::bind(&side).unwrap());
-                    // A Copy's photo takes its name only after its sidecar, so it renames
-                    // nothing here.
+                    // A Copy's photo takes its name only after its sidecar, so it renames nothing
+                    // here.
                     if share.1 != Way::Copy {
                         share.unlink_fails(side, libc::EPERM);
                     }
@@ -1515,18 +1466,17 @@ mod tests {
     }
 
     /// Each row: how the sidecar of a photo already at its new name failed to follow it, how the
-    /// photo's way back went, and then where the photo counts as being, what its old folder and
-    /// its new one hold, and words of each error told. Rows for a Move and for a Copy.
-    /// Risk: after a failure, the photo and its sidecar end apart, or the user is not told where
-    /// they may be.
+    /// photo's way back went, and then where the photo counts as being, what its old folder and its
+    /// new one hold, and words of each error told. Risk: after a failure, the photo and its sidecar
+    /// end apart, or the user is not told where they may be.
     #[test]
     fn where_the_photo_and_its_sidecar_end_after_the_sidecar_failed() {
         use super::FileIs::{AtNewName, Back};
         use super::Transfer::{Copy, Move};
         use crate::support::test_support::SimulatedShare;
         use std::path::Path;
-        // A fault made in the photo's old folder `from` or its new one `to`, by the files or by
-        // the rules of the share over both.
+        // Made in the photo's old folder `from` or its new one `to`, by the files or by the rules
+        // of the share over both.
         type Fault = fn(&Path, &Path, &SimulatedShare);
         // The sidecar's new name is taken, or its move is done and the answer lost.
         let sidecar_name_taken: Fault =
@@ -1611,7 +1561,6 @@ mod tests {
                 &["a.jpg.xmp=other"],
                 &[not_known],
             ),
-            // Before, the link was left at its old name without a word.
             (
                 Move,
                 linked_name_taken,
@@ -1622,8 +1571,7 @@ mod tests {
                 &["is a link"],
             ),
             // The sidecar is under both names, so it is not tried again as a copy, and ends at one
-            // name, beside its photo. Before, the copy found the new name taken, and the sidecar
-            // stayed there too, for the next file of that name.
+            // name, beside its photo. Risk: it stays there too, for the next file of that name.
             (Move, lost, goes, Back, &both, &[], &[with_sidecar]),
             (
                 Move,
@@ -1634,9 +1582,8 @@ mod tests {
                 &both,
                 &[],
             ),
-            // The photo counts as back at its old name, and may be at either name, so its
-            // sidecar stays at both names, where its failed step left it, and both are told.
-            // Before, the sidecar was finished at the new name, and nothing was told.
+            // The photo counts as back at its old name, and may be at either name, so its sidecar
+            // stays at both names, where its failed step left it, and both are told.
             (
                 Move,
                 lost,
@@ -1664,12 +1611,11 @@ mod tests {
                 &["a.jpg.xmp=other", "a.jpg=photo"],
                 &[at_side],
             ),
-            // A copy's way back is no longer in doubt on the share of `in_doubt`: the copy has
-            // no name until the copies of its sidecars have theirs, and goes back by the removal
-            // of its own hidden part, which no look at the photo's name decides, and no rule of
-            // that share answers. Before, the look at its name answered ENOENT, and the copy
-            // stayed there, its way back not known. What it cannot tell now is whether its
-            // original is there, and then it takes its name, as it may be the only one left.
+            // A copy's way back is not in doubt on the share of `in_doubt`: the copy has no name
+            // until the copies of its sidecars have theirs, and goes back by the removal of its own
+            // hidden part, which no look at the photo's name decides. What it cannot tell is
+            // whether its original is there, and then it takes its name, as it may be the only one
+            // left.
             (
                 Copy,
                 sidecar_name_taken,
@@ -1691,8 +1637,8 @@ mod tests {
             std::fs::create_dir_all(&to).unwrap();
             std::fs::write(from.join("a.jpg.xmp"), "own").unwrap();
             let photo = from.join("a.jpg");
-            // A Move put the photo at its new name. A Copy made its copy under a hidden name,
-            // which takes the photo's name only once the copies of its sidecars have theirs.
+            // A Move put the photo at its new name. A Copy made its copy under a hidden name, which
+            // takes the photo's name only once the copies of its sidecars have theirs.
             let put = match transfer {
                 Move => {
                     std::fs::write(to.join("a.jpg"), "photo").unwrap();
@@ -1737,9 +1683,8 @@ mod tests {
         assert!(wrong.is_empty(), "{}", wrong.join("\n"));
     }
 
-    /// A Move whose rename was done on a share that lost its answer, and whose new name could
-    /// then not be looked at, counts the file as not moved and tells it, so that its marks stay
-    /// at its old name.
+    /// The rename was done on a share that lost its answer, and the new name cannot be looked at.
+    /// The file is told, and its marks stay at its old name.
     #[test]
     fn a_move_that_cannot_tell_counts_the_file_as_not_moved() {
         let dir = contract_folder();
@@ -1765,11 +1710,10 @@ mod tests {
         assert!(put.is_empty() && errors.len() == 1, "{errors:?}");
     }
 
-    /// The case of a Move, a Copy or the Undo of a Move (`job`) of photos with their sidecars
-    /// between the folders `from` and `to` in `dir`, on `disk`: a JPEG with its sidecar, a RAW
-    /// file with its own sidecar and Adobe's beside a JPEG of its name stem that stays, and a
-    /// photo whose name another file has taken where it goes. The Undo of a Move starts where
-    /// the Move put the photos.
+    /// Photos with their sidecars between the folders `from` and `to` in `dir`, on `disk`: a JPEG
+    /// with its sidecar, a RAW file with its own sidecar and Adobe's beside a JPEG of its name stem
+    /// that stays, and a photo whose name another file has taken where it goes. The Undo of a Move
+    /// starts where the Move put the photos.
     fn photos_moved(
         dir: &std::path::Path,
         job: crate::support::test_support::CaseJob,
@@ -1821,7 +1765,7 @@ mod tests {
         }
     }
 
-    /// Does the job of `case`, a Move, a Copy or the Undo of a Move, as the window's job does.
+    /// As the window's job does.
     fn transfer_job(case: &crate::support::test_support::Case) {
         use crate::support::test_support::{CaseJob, CaseTo};
         match (&case.to, case.job) {
@@ -1852,8 +1796,7 @@ mod tests {
         }
     }
 
-    /// Does what the next start does after a Move, a Copy or the Undo of a Move that `case`
-    /// killed: none of them keeps a log, so there is nothing to put right, and the marks stay
+    /// None of the three jobs keeps a log, so there is nothing to put right, and the marks stay
     /// where the window had them (docs/adr/0011).
     fn start_after_a_transfer(
         case: &crate::support::test_support::Case,
@@ -1863,17 +1806,15 @@ mod tests {
         crate::support::test_support::Started::default()
     }
 
-    /// Returns which job the case of `seed` of a property test does: a Move, a Copy or the Undo
-    /// of a Move.
+    /// For the case of `seed` of a property test.
     fn transfer_of(seed: u64) -> crate::support::test_support::CaseJob {
         use crate::support::test_support::CaseJob;
         [CaseJob::Move, CaseJob::Copy, CaseJob::UndoOfAMove][(seed % 3) as usize]
     }
 
-    /// Returns the moment that a property test picks for the case of `seed`, whose job passes
-    /// through `moments` moments, and how the job is stopped there: a kill, or a power cut that
-    /// leaves the bytes of the job's log that were synced and those after them up to a length it
-    /// picks, with the changes of names synced in each folder, up to the last sync, or up to a
+    /// For the case of `seed`, whose job passes through `moments` moments: a kill, or a power cut
+    /// that leaves the bytes of the job's log that were synced and those after them up to a length
+    /// it picks, with the changes of names synced in each folder, up to the last sync, or up to a
     /// moment it picks.
     fn random_stop_of_a_transfer(
         seed: u64,
@@ -1893,11 +1834,10 @@ mod tests {
         Some((at, stops[random.below(stops.len())]))
     }
 
-    /// A Move of photos with their sidecars, killed, and cut off by a power cut, at each moment
-    /// of its job and after its end, on a disk that renames in one step and on one that renames
-    /// by a link and an unlink, and the next start.
-    /// Risk: a kill between two steps of a Move loses a photo or a sidecar, parts them, or
-    /// leaves a photo's marks at another name than its own once the next start has followed it.
+    /// And cut off by a power cut, on a disk that renames in one step and on one that renames by a
+    /// link and an unlink. Risk: a kill between two steps of a Move loses a photo or a sidecar,
+    /// parts them, or leaves a photo's marks at another name than its own once the next start has
+    /// followed it.
     #[test]
     fn a_move_killed_at_any_moment_is_put_right_at_the_next_start() {
         use crate::support::test_support::{CaseDisk, CaseJob, KilledJob};
@@ -1915,11 +1855,7 @@ mod tests {
         killed.at_every_moment(&[0, 1], &every_stop);
     }
 
-    /// The Undo of a Move of photos with their sidecars, killed, and cut off by a power cut, at
-    /// each moment of its job and after its end, on a disk that renames in one step and on one
-    /// that renames by a link and an unlink, and the next start.
-    /// Risk: a kill between two steps of the Undo of a Move loses a photo or a sidecar, parts
-    /// them, or leaves a photo's marks at another name than its own after the next start.
+    /// As `a_move_killed_at_any_moment_is_put_right_at_the_next_start`, for the Undo.
     #[test]
     fn an_undo_of_a_move_killed_at_any_moment_is_put_right_at_the_next_start() {
         use crate::support::test_support::{CaseDisk, CaseJob, KilledJob};
@@ -1937,14 +1873,9 @@ mod tests {
         killed.at_every_moment(&[0, 1], &every_stop);
     }
 
-    /// A Copy of photos with their sidecars, killed, and cut off by a power cut, at each moment
-    /// of its job and after its end.
-    /// It keeps no log, so the next start has nothing to do. The copy of a photo takes its name
-    /// only after the copies of its sidecars, so a kill never leaves it without them. One just
-    /// before leaves those beside the name it was to take, with the copy whole under a hidden
-    /// name. Before, a kill between the photo and its sidecar left the copy without it.
-    /// Risk: a kill during a Copy changes or takes away a photo, a sidecar or its marks, or
-    /// leaves a part of a copy under a name of its own, a copy of a sidecar without its photo,
+    /// And cut off by a power cut. The copy of a photo takes its name only after the copies of its
+    /// sidecars. Risk: a kill during a Copy changes or takes away a photo, a sidecar or its marks,
+    /// or leaves a part of a copy under a name of its own, a copy of a sidecar without its photo,
     /// or a copy of a photo without the copies of its sidecars.
     #[test]
     fn a_copy_killed_at_any_moment_leaves_the_photos_as_they_were() {
@@ -1960,16 +1891,13 @@ mod tests {
         killed.at_every_moment(&[0], &every_stop);
     }
 
-    /// Property: folders of photos made from a seed (`Case::generated`), with and without their
-    /// own sidecars, RAW files of one name stem or two with JPEGs beside them and Adobe's
-    /// sidecars, and other files at names they would take, Moved, Copied, or Moved back by an
-    /// Undo, on a disk that renames in one step, by a link and an unlink, or onto another disk.
-    /// Each job is killed, or cut off by a power cut, at a moment its seed picks, and then the
-    /// next start puts it right. A failure names its seed, which GLIMT_FUZZ=1 GLIMT_FUZZ_SEED=S
-    /// runs again alone.
-    /// Risk: a kill or a power cut between two steps of a Move, a Copy or an Undo of a Move, in a
-    /// folder and on a disk that no fixed test has, loses a photo or a sidecar, parts them, or
-    /// leaves a photo's marks at another name than its own once the next start has followed it.
+    /// Property: folders of photos made from a seed (`Case::generated`), with RAW files of one name
+    /// stem, Adobe's sidecars and other files at names they would take, Moved, Copied, or Moved
+    /// back, on a disk that renames in one step, by a link and an unlink, or onto another disk, and
+    /// stopped at a moment the seed picks. A failure names its seed, which GLIMT_FUZZ=1
+    /// GLIMT_FUZZ_SEED=S runs again alone. Risk: a kill or a power cut in a folder and on a disk
+    /// that no fixed test has loses a photo or a sidecar, parts them, or leaves a photo's marks at
+    /// another name than its own once the next start has followed it.
     #[test]
     fn transfers_of_random_folders_stopped_at_random_moments_are_put_right() {
         use crate::support::test_support::{Case, KilledJob};

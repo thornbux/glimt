@@ -1,8 +1,7 @@
-//! External programs: ffmpeg for HEIC, AVIF and video frames, gio for mounting and for the
-//! programs that open a file, and xdg-open. Inside a Flatpak they run on the host (`command`).
-//! `output_of` reads a program's output with a limit of time and size, also for added
-//! formats, and `stoppable_command` starts a program that can be stopped with everything it
-//! started.
+//! External programs: ffmpeg for HEIC, AVIF and video frames, gio for mounting and for the programs
+//! that open a file, and xdg-open. Inside a Flatpak they run on the host (`command`). `output_of`
+//! reads a program's output with a limit of time and size, also for added formats, and
+//! `stoppable_command` starts a program that can be stopped with everything it started.
 
 #[cfg(any(feature = "video", feature = "heic", feature = "avif"))]
 use crate::images::decode::{DecodeError, DecodeFailure};
@@ -13,10 +12,10 @@ use crate::support::threads::lock_even_if_poisoned;
 use crate::support::threads::{self, Busy, Unwaited};
 use std::path::{Path, PathBuf};
 
-/// ffmpeg's input options for files that come from anywhere. They allow only local files (no
-/// network), and only the formats of photos and videos that Glimt lists. ffmpeg tells the
-/// format by the content, so a "video.mp4" that is a playlist (HLS, concat) would otherwise
-/// open the files or URLs it names, for a preview made without the file even being opened.
+/// ffmpeg's input options for files that come from anywhere: only local files (no network), and
+/// only the formats of photos and videos that Glimt lists. ffmpeg tells the format by the content,
+/// so a "video.mp4" that is a playlist (HLS, concat) would otherwise open the files or URLs it
+/// names, for a preview made without the file even being opened.
 #[cfg(any(feature = "video", feature = "heic", feature = "avif"))]
 const FILES_ONLY: [&str; 4] = [
     "-protocol_whitelist",
@@ -26,26 +25,24 @@ const FILES_ONLY: [&str; 4] = [
     "mov,matroska,avi,mpeg,mpegts,asf,flv",
 ];
 
-/// How long a program may take over one file. A crafted file, or a share that stops answering,
-/// can keep it busy for good, and the decoder thread with it.
+/// Over one file. A crafted file, or a share that stops answering, can keep a program busy for
+/// good, and the decoder thread with it.
 pub const PROGRAM_TIME_LIMIT: std::time::Duration = std::time::Duration::from_secs(30);
 
-/// The line `output_of` adds to a program's errors when the time limit ended it, and the cause
-/// of a decode whose program did not end in time.
+/// The line `output_of` adds to a program's errors when the time limit ended it, and the cause of a
+/// decode whose program did not end in time.
 pub(crate) const TIMED_OUT: &str = "did not end in time";
 
-/// Ends the process group of `pid` once it has gone `limit` without progress, unless it is
-/// dropped first because the program ended. It is for a program fed on its input or read line
-/// by line (gio mount, lp), which `output_of` cannot run. `feed` tells it of progress (a page
-/// taken), so a long print is not ended while the printer takes it. After the wait, `gave_up`
-/// tells whether it was the watchdog that ended the program.
+/// Ends a process group once it has gone `limit` without progress, unless it is dropped first
+/// because the program ended. It is for a program fed on its input or read line by line (gio mount,
+/// lp), which `output_of` cannot run. `feed` tells it of progress (a page taken), so a long print
+/// is not ended while the printer takes it.
 pub struct Watchdog {
     state: std::sync::Arc<WatchdogState>,
 }
 
-/// Whether the work a program does is still wanted, asked by its `Watchdog` every 100 ms, which
-/// stops the program as soon as it is not, also before it writes anything (a part of a JPEG the
-/// view left, #388).
+/// Asked by a `Watchdog` every 100 ms, which stops the program as soon as its work is no longer
+/// wanted, also before it writes anything (a part of a JPEG the view left, #388).
 pub type StillWanted = std::sync::Arc<dyn Fn() -> bool + Send + Sync>;
 
 impl Watchdog {
@@ -53,8 +50,8 @@ impl Watchdog {
         Watchdog::stopping_when_unwanted(pid, limit, None)
     }
 
-    /// The watchdog of `new`, which also ends the process group of `pid` as soon as `wanted`
-    /// says its work is no longer wanted. That is no giving up (`gave_up`): the program failed.
+    /// As `new`, which also ends the process group as soon as `wanted` says no. That is no giving
+    /// up (`gave_up`): the program failed.
     pub fn stopping_when_unwanted(
         pid: u32,
         limit: std::time::Duration,
@@ -79,8 +76,8 @@ impl Watchdog {
                     stop_group(-(pid as i32), || watchdog_state.ended.load(Relaxed));
                     return;
                 }
-                // The pause is read under the lock that `paused_while` sets it under, so the
-                // watchdog never gives up just as a pause begins.
+                // Read under the lock that `paused_while` sets the pause under, so the watchdog
+                // never gives up just as a pause begins.
                 let fed = lock_even_if_poisoned(&watchdog_state.fed);
                 let is_due = !watchdog_state.is_paused.load(Relaxed) && fed.elapsed() >= limit;
                 drop(fed);
@@ -94,14 +91,13 @@ impl Watchdog {
         Watchdog { state }
     }
 
-    /// Tells the watchdog that the program made progress, so its `limit` starts again.
+    /// The program made progress, so its `limit` starts again.
     pub fn feed(&self) {
         *lock_even_if_poisoned(&self.state.fed) = std::time::Instant::now();
     }
 
-    /// Runs `work` with the watchdog held, and gives the program the time `work` took on top
-    /// of its `limit`, because the program waits for Glimt meanwhile, not Glimt for it: its
-    /// output waits to be read while a decode waits for room in the budget.
+    /// The program gets the time `work` took on top of its `limit`, because it waits for Glimt
+    /// meanwhile: its output waits to be read while a decode waits for room in the budget.
     pub fn paused_while<T>(&self, work: impl FnOnce() -> T) -> T {
         use std::sync::atomic::Ordering::Relaxed;
         let fed = lock_even_if_poisoned(&self.state.fed);
@@ -132,29 +128,26 @@ impl Drop for Watchdog {
 struct WatchdogState {
     ended: std::sync::atomic::AtomicBool,
     gave_up: std::sync::atomic::AtomicBool,
-    /// Whether the program waits for Glimt (`Watchdog::paused_while`), when its time is not
-    /// counted.
+    /// The program waits for Glimt (`Watchdog::paused_while`), and its time is not counted.
     is_paused: std::sync::atomic::AtomicBool,
     fed: std::sync::Mutex<std::time::Instant>,
 }
 
-/// How a program that `counted_output_of` ran ended.
+/// For a program that `counted_output_of` ran.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Ended {
-    /// It ended well.
     Well,
-    /// It failed, or it was stopped for its output (too much, or refused by the count).
+    /// Or it was stopped for its output (too much, or refused by the count).
     Failed,
-    /// Its time limit ended it (`Watchdog::gave_up`). A busy computer or a share that woke
-    /// slowly can cause that too, not only the file it read.
+    /// A busy computer or a share that woke slowly can cause that too, not only the file it read.
     TimedOut,
 }
 
-/// A mounted share's local path. `Err(None)` means a login is needed, and `Err(Some)` says why
-/// the mount failed.
+/// A mounted share's local path. `Err(None)` means a login is needed, and `Err(Some)` says why the
+/// mount failed.
 pub type Mounted = Result<PathBuf, Option<ShownText>>;
 
-/// User name, domain and password for a network share.
+/// For a network share.
 #[derive(Clone, Default)]
 pub struct Login {
     pub uri: String,
@@ -163,13 +156,12 @@ pub struct Login {
     pub password: String,
 }
 
-/// Whether `path` is HEIC or AVIF. Both are HEIF files and are decoded the same way.
+/// HEIC or AVIF. Both are HEIF files and are decoded the same way.
 pub fn is_heif(path: &Path) -> bool {
     has_ext(path, HEIC_EXTS) || has_ext(path, AVIF_EXTS)
 }
 
-/// A frame `at` seconds in, decoded by the `ffmpeg` program, no larger than `max` if it is
-/// given.
+/// At `at` seconds, no larger than `max`.
 #[cfg(any(feature = "video", feature = "heic", feature = "avif"))]
 pub fn ffmpeg_frame(
     path: &Path,
@@ -182,15 +174,11 @@ pub fn ffmpeg_frame(
     }
 }
 
-/// Returns an ffmpeg filter that shrinks to fit `max`, keeping the shape, and never enlarges. A
-/// thumbnail of a 48 MP phone photo or an 8K video frame needs no 150 MB picture first. Both
-/// sides are worked out here, each cut down to whole pixels and never below 1, so that no frame
-/// asks swscale for a side of 0, which it refuses. A side of 0 in the box, such as that of an
-/// image area with no width yet, is taken as 1. ffmpeg's own `force_original_aspect_ratio`
-/// rounded the short side of a frame more than twice as wide as a box of 1 to 0, and the decode
-/// failed and stayed failed in the list. It did so too for a 10000×10 strip in any box below
-/// 500, where ffmpeg 7.1 then went on with the frame's own height, so the strip's thumbnail was
-/// 128×10 and not 128×1.
+/// Shrinks to fit `max`, keeping the shape, and never enlarges, so a thumbnail of a 48 MP phone
+/// photo or an 8K video frame needs no 150 MB picture first. Both sides are worked out here and
+/// never below 1, as swscale refuses a side of 0, which ffmpeg's own `force_original_aspect_ratio`
+/// gives the short side of a very wide frame. A side of 0 in the box, such as that of an image area
+/// with no width yet, is taken as 1.
 #[cfg(any(feature = "video", feature = "heic", feature = "avif", test))]
 fn ffmpeg_scale_filter(max: Option<[u32; 2]>) -> Option<String> {
     let [w, h] = max?.map(|side| side.max(1));
@@ -200,10 +188,9 @@ fn ffmpeg_scale_filter(max: Option<[u32; 2]>) -> Option<String> {
     ))
 }
 
-/// A HEIC or AVIF photo, no larger than `max` if it is given, and then its real size, upright,
-/// from the probe. Phones store it as a grid of tiles, which ffmpeg reads as separate streams
-/// with their places in a "Tile Grid" group. The tiles are put together with xstack, cut to the
-/// image size and turned by the stored rotation.
+/// No larger than `max`, and its real size, upright, from the probe. Phones store a photo as a grid
+/// of tiles, which ffmpeg reads as separate streams with their places in a "Tile Grid" group. The
+/// tiles are put together with xstack, cut to the image size and turned by the stored rotation.
 #[cfg(any(feature = "heic", feature = "avif"))]
 pub fn decode_heif(
     path: &Path,
@@ -238,7 +225,7 @@ pub fn decode_heif(
     }
 }
 
-/// The size of a tiled HEIF, upright, from its "Tile Grid" line's width, height and rotation.
+/// Of a tiled HEIF, upright, from its "Tile Grid" line's width, height and rotation.
 #[cfg(any(feature = "heic", feature = "avif", test))]
 fn heif_size(probe: &str) -> Option<[usize; 2]> {
     let grid = probe.lines().find(|l| l.contains("type=Tile Grid"))?;
@@ -254,8 +241,8 @@ fn heif_size(probe: &str) -> Option<[usize; 2]> {
     )
 }
 
-/// The size of the picture in `path`, upright, asked of ffprobe. It is for a frame decoded no
-/// larger than the view, which still shows and zooms it at its real size.
+/// Upright, asked of ffprobe, for a frame decoded no larger than the view, which still shows and
+/// zooms it at its real size.
 #[cfg(any(feature = "video", feature = "heic", feature = "avif"))]
 pub fn probe_size(path: &Path) -> Option<[usize; 2]> {
     let mut child = stoppable_command("ffprobe")
@@ -270,7 +257,7 @@ pub fn probe_size(path: &Path) -> Option<[usize; 2]> {
     size_in(&String::from_utf8_lossy(&out?))
 }
 
-/// The size, upright, from the width=, height= and rotation= lines of ffprobe's default output.
+/// Upright, from the width=, height= and rotation= lines of ffprobe's default output.
 #[cfg(any(feature = "video", feature = "heic", feature = "avif", test))]
 fn size_in(text: &str) -> Option<[usize; 2]> {
     let value = |key: &str| {
@@ -282,8 +269,7 @@ fn size_in(text: &str) -> Option<[usize; 2]> {
     upright_size(value("width")?, value("height")?, value("rotation"))
 }
 
-/// `w` × `h` as shown. They are swapped for a quarter turn, and there is none for a size that
-/// is no size.
+/// Swapped for a quarter turn. `None` for a size that is no size.
 #[cfg(any(feature = "video", feature = "heic", feature = "avif", test))]
 fn upright_size(w: i64, h: i64, rotation: Option<i64>) -> Option<[usize; 2]> {
     if w <= 0 || h <= 0 {
@@ -296,18 +282,18 @@ fn upright_size(w: i64, h: i64, rotation: Option<i64>) -> Option<[usize; 2]> {
     }
 }
 
-/// Whether ffmpeg decodes `path` (HEIC, AVIF, a video), to the box and with its size probed.
+/// HEIC, AVIF or a video, to the box and with its size probed.
 pub fn ffmpeg_decodes(path: &Path) -> bool {
     is_video(path) || is_heif(path)
 }
 
-/// The ffmpeg filter that puts together the tiles of the "Tile Grid" in ffprobe's compact
-/// output. Returns `None` for an image that is not split into tiles.
+/// Puts together the tiles of the "Tile Grid" in ffprobe's compact output. `None` for an image that
+/// is not split into tiles.
 #[cfg(any(feature = "heic", feature = "avif", test))]
 pub fn heif_filter(probe: &str) -> Option<String> {
     let grid = probe.lines().find(|l| l.contains("type=Tile Grid"))?;
-    // Only numbers are taken, because the values go into ffmpeg's filter text, where other
-    // text could add filters.
+    // Only numbers are taken, because the values go into ffmpeg's filter text, where other text
+    // could add filters.
     let fields: Vec<(&str, &str)> = (grid.split('|'))
         .filter_map(|f| f.split_once('='))
         .filter(|f| f.1.parse::<i64>().is_ok())
@@ -350,9 +336,9 @@ pub fn heif_filter(probe: &str) -> Option<String> {
     ))
 }
 
-/// Returns `program`'s output on `args`, at most `max` bytes, within `PROGRAM_TIME_LIMIT`. Returns
-/// `None` when it could not run, failed, gave too much or did not end in time. It is for a question
-/// whose answer is all there is (gio info, lpstat, gdbus).
+/// At most `max` bytes, within `PROGRAM_TIME_LIMIT`. `None` when it could not run, failed, gave too
+/// much or did not end in time. It is for a question whose answer is all there is (gio info,
+/// lpstat, gdbus).
 pub fn short_output_of<S: AsRef<std::ffi::OsStr>>(
     program: &str,
     args: &[S],
@@ -364,10 +350,9 @@ pub fn short_output_of<S: AsRef<std::ffi::OsStr>>(
     Some(String::from_utf8_lossy(&out).into_owned())
 }
 
-/// Runs `command` (from `stoppable_command`) to its end within `limit`, with at most `max`
-/// bytes of output. Returns its output, or why not (its last error line, or what stopped it).
-/// This is the one way Glimt runs a program for what it says or does and waits for it. Clippy
-/// refuses `.output()` and `.status()`, because they wait for good.
+/// To its end within `limit`, with at most `max` bytes of output. An error is its last error line,
+/// or what stopped it. This is the one way Glimt runs a program and waits for it. Clippy refuses
+/// `.output()` and `.status()`, because they wait for good.
 pub fn run_limited(
     mut command: std::process::Command,
     max: u64,
@@ -388,11 +373,10 @@ pub fn run_limited(
     }
 }
 
-/// Ends the process group `group` (a negative process ID). It sends TERM first, because in a
-/// Flatpak flatpak-spawn passes it on to the program on the host, which a KILL of the group
-/// cannot reach. Then, unless `ended` says within a second that the group is over, it sends
-/// KILL to what is left. This is the one way Glimt stops a program, used by the `Watchdog`
-/// (which `output_of` runs too) and for a program that gave too much.
+/// The one way Glimt stops a program: `group` is a negative process ID. TERM goes first, because in
+/// a Flatpak flatpak-spawn passes it on to the program on the host, which a KILL of the group
+/// cannot reach. Then, unless `ended` says within a second that the group is over, KILL goes to
+/// what is left.
 fn stop_group(group: i32, mut ended: impl FnMut() -> bool) {
     #[allow(unsafe_code)]
     // SAFETY: kill has no preconditions, and the group is ours and not yet waited for.
@@ -412,26 +396,26 @@ fn stop_group(group: i32, mut ended: impl FnMut() -> bool) {
     }
 }
 
-/// Returns whether Glimt runs in a Flatpak. There, programs run on the host through
-/// flatpak-spawn, portals stand in for some of them, and the XDG folders point into the
-/// sandbox. This is the one way it is asked, also in a build without the portals.
+/// Programs run on the host there through flatpak-spawn, portals stand in for some of them, and the
+/// XDG folders point into the sandbox. This is the one way it is asked, also in a build without the
+/// portals.
 pub(crate) fn in_flatpak() -> bool {
     std::env::var_os("FLATPAK_ID").is_some()
 }
 
-/// Ends the program `pid`, started in a process group of its own and not yet waited for, with
-/// what it started. It is Stop for a tool. Once its group is gone (waited for by its own
-/// thread), no KILL follows, because it could reach a group that took the number since. In a
-/// Flatpak the group is flatpak-spawn's, which passes INT on to the program's group on the
-/// host, but not a KILL.
-/// shortcut: there a child the tool started in the background (`cmd &` in a script) ignores
-/// INT and goes on; if that matters, send TERM to the tool's group on the host through
-/// `flatpak-spawn --host kill`. Starting tools with --watch-bus is no way out, because it would
-/// end an editor with unsaved work when Glimt closes (see `tools::run`).
+/// Stop for a tool, `pid`, started in a process group of its own and not yet waited for, with what
+/// it started. Once its group is gone (waited for by its own thread), no KILL follows, because it
+/// could reach a group that took the number since. In a Flatpak the group is flatpak-spawn's, which
+/// passes INT on to the program's group on the host, but not a KILL.
+///
+/// shortcut: there a child the tool started in the background (`cmd &` in a script) ignores INT and
+/// goes on; if that matters, send TERM to the tool's group on the host through `flatpak-spawn
+/// --host kill`. Starting tools with --watch-bus is no way out, because it would end an editor with
+/// unsaved work when Glimt closes (see `tools::run`).
 pub fn stop_process_group(pid: u32) {
     let group = -(pid as i32);
-    // In a Flatpak, flatpak-spawn passes INT on to the program's whole group on the host, but
-    // TERM only to the program, so what it started (an ffmpeg, a speech) would go on.
+    // flatpak-spawn passes INT on to the program's whole group on the host, but TERM only to the
+    // program, so what it started (an ffmpeg, a speech) would go on.
     if in_flatpak() {
         #[allow(unsafe_code)]
         // SAFETY: This is a signal to a group of ours, as in stop_group.
@@ -442,7 +426,7 @@ pub fn stop_process_group(pid: u32) {
     stop_group(group, || group_is_gone(group));
 }
 
-/// Returns whether no process of the group `group` (a negative process ID) is left.
+/// No process of `group` (a negative process ID) is left.
 fn group_is_gone(group: i32) -> bool {
     #[allow(unsafe_code)]
     // SAFETY: The same holds as in stop_group, and signal 0 only asks whether the group is
@@ -451,11 +435,10 @@ fn group_is_gone(group: i32) -> bool {
     answer != 0
 }
 
-/// What `child` writes, at most `max` bytes, its errors, and whether it ended well. When it
-/// writes more, it is stopped and the output is `None`. Its errors are read beside its output,
-/// so neither pipe can fill and stop both. `child` was started with `stoppable_command`, and a
-/// `Watchdog` stops its group after `limit`. Then its errors end with the line `TIMED_OUT`,
-/// which is told as its last line.
+/// At most `max` bytes, its errors, and whether it ended well. When it writes more, it is stopped
+/// and the output is `None`. Its errors are read beside its output, so neither pipe can fill and
+/// stop both. `child` was started with `stoppable_command`, and a `Watchdog` stops its group after
+/// `limit`, when its errors end with the line `TIMED_OUT`.
 pub fn output_of(
     child: &mut std::process::Child,
     max: u64,
@@ -468,11 +451,9 @@ pub fn output_of(
     (out, err, ended == Ended::Well)
 }
 
-/// What `child` writes, as `output_of` gives it, with `count` told the length of the output
-/// each time it grows, and how it ended. When `count` refuses it, the program is stopped and
-/// the output is `None`, as when it writes too much. A decode counts the output in its budget
-/// this way while the program still writes. A decode with nothing to count passes a `count`
-/// that takes every length, for the time limit told apart from a failure. The program is also
+/// As `output_of`, with `count` told the length of the output each time it grows. When `count`
+/// refuses it, the program is stopped and the output is `None`, as when it writes too much, so a
+/// decode counts the output in its budget while the program still writes. The program is also
 /// stopped as soon as `wanted` says its work is no longer wanted
 /// (`Watchdog::stopping_when_unwanted`).
 pub fn counted_output_of(
@@ -509,9 +490,8 @@ pub fn counted_output_of(
         }
     }
     let large = refused;
-    // Once the program is waited for and nothing of its group is left, the KILL is not sent
-    // and nothing waits the second for it. Before, every stop for its output took that second.
-    // A helper that outlives TERM (a plugin's child) still gets the KILL.
+    // Once the program is waited for and nothing of its group is left, no KILL is sent and nothing
+    // waits the second for it. A helper that outlives TERM (a plugin's child) still gets the KILL.
     if large {
         stop_group(group, || {
             matches!(child.try_wait(), Ok(Some(_))) && group_is_gone(group)
@@ -519,12 +499,12 @@ pub fn counted_output_of(
     }
     #[allow(clippy::disallowed_methods)] // under the Watchdog above
     let ok = child.wait().is_ok_and(|s| s.success());
-    // The watchdog ends as soon as the program is waited for. Its process group may then go,
-    // and its number be taken by another, which a signal from the watchdog would reach.
+    // The watchdog ends as soon as the program is waited for. Its process group may then go, and
+    // its number be taken by another, which a signal from the watchdog would reach.
     let gave_up = watchdog.gave_up();
     drop(watchdog);
-    // A helper the program left behind may hold its errors open, so they are waited for only
-    // a moment, as `wait_telling` does.
+    // A helper the program left behind may hold its errors open, so they are waited for only a
+    // moment, as `wait_telling` does.
     let wait = std::time::Duration::from_millis(500);
     let err = (errors.and_then(|rx| rx.recv_timeout(wait).ok())).unwrap_or_default();
     let ended = match (ok, gave_up) {
@@ -535,10 +515,9 @@ pub fn counted_output_of(
     ((!large).then_some(out), err, ended)
 }
 
-/// The last `keep` bytes or so that `from` writes, as text even where it is not UTF-8 (a file
-/// name in another encoding). It is read to its end so the program never waits on a full pipe.
-/// A damaged video can make ffmpeg write an error for every packet, and the last line is what
-/// is told.
+/// The last `keep` bytes or so, as text even where it is not UTF-8 (a file name in another
+/// encoding). `from` is read to its end so the program never waits on a full pipe. A damaged video
+/// can make ffmpeg write an error for every packet.
 pub(crate) fn last_text(mut from: impl std::io::Read, keep: usize) -> String {
     let (mut text, mut chunk) = (Vec::new(), [0u8; 8192]);
     while let Ok(n @ 1..) = from.read(&mut chunk) {
@@ -550,9 +529,7 @@ pub(crate) fn last_text(mut from: impl std::io::Read, keep: usize) -> String {
     String::from_utf8_lossy(&text).into_owned()
 }
 
-/// Returns the last line of a program's errors that is not empty, trimmed, or `fallback` when
-/// there is none. A damaged video makes ffmpeg write an error for every packet, and only the
-/// last one is told.
+/// That is not empty, or `fallback` when there is none.
 pub(crate) fn last_line(err: &str, fallback: ShownText) -> ShownText {
     match (err.lines().map(str::trim)).rfind(|l| !l.is_empty()) {
         Some(line) => ShownText::of_message(line),
@@ -560,8 +537,8 @@ pub(crate) fn last_line(err: &str, fallback: ShownText) -> ShownText {
     }
 }
 
-/// One frame of `path` as decoded by ffmpeg, with options before and after the input. `max` is
-/// the box that the options scale the frame to fit, if they do.
+/// One frame of `path`, with options before and after the input. `max` is the box that the options
+/// scale the frame to fit, if they do.
 #[cfg(any(feature = "video", feature = "heic", feature = "avif"))]
 pub fn ffmpeg_ppm(
     path: &Path,
@@ -570,12 +547,10 @@ pub fn ffmpeg_ppm(
     max: Option<[u32; 2]>,
 ) -> Result<image::DynamicImage, DecodeError> {
     use crate::images::decode::{DecodeInput, MAX_DECODE_BYTES};
-    // The frame is no larger than Glimt decodes and comes within `PROGRAM_TIME_LIMIT`, because a
-    // crafted file could otherwise keep ffmpeg busy for good, or hand over gigabytes. A frame
-    // scaled to a box is a PPM of at most 6 bytes a pixel of the box (16 bits a channel), and
-    // its header. That much is taken from the decodes' budget before ffmpeg starts, because the
-    // frame stays in memory while its pixels are decoded.
-    // The 1 added to each side also covers a side of 0, which the filter takes as 1.
+    // A crafted file could otherwise hand over gigabytes. A frame scaled to a box is a PPM of at
+    // most 6 bytes a pixel of the box (16 bits a channel), and its header. That much is taken from
+    // the decodes' budget before ffmpeg starts, because the frame stays in memory while its pixels
+    // are decoded. The 1 added to each side also covers a side of 0, which the filter takes as 1.
     let in_box = |[w, h]: [u32; 2]| (u64::from(w) + 1) * (u64::from(h) + 1) * 6;
     let limit = max.map_or(MAX_DECODE_BYTES, in_box).min(MAX_DECODE_BYTES) + 64;
     let input = DecodeInput::reserve(limit)?;
@@ -613,11 +588,9 @@ pub fn ffmpeg_ppm(
 }
 
 /// A part of the JPEG `path` decoded by djpeg with the options `args` (`-scale`, `-crop`), from a
-/// PPM or PGM of at most `max` bytes, which the decodes' budget holds before djpeg starts. The
-/// file is opened here and given on djpeg's input, so no name is read as an option. A djpeg
-/// that is not there, fails, gives more or takes longer than `PROGRAM_TIME_LIMIT` is an error,
-/// and the view then decodes the JPEG whole at a fraction of its size. djpeg is stopped as soon
-/// as `is_wanted` says the part is no longer wanted, asked each time it writes (#388).
+/// PPM or PGM of at most `max` bytes, which the decodes' budget holds before djpeg starts. The file
+/// is given on djpeg's input, so no name is read as an option. After an error, the view decodes the
+/// JPEG whole at a fraction of its size. djpeg is stopped as soon as `is_wanted` says no (#388).
 pub fn djpeg_part(
     path: &Path,
     args: &[String],
@@ -627,11 +600,10 @@ pub fn djpeg_part(
     use crate::images::decode::{DecodeError, DecodeInput, told_by_program};
     let input = DecodeInput::reserve(max)?;
     let file = crate::images::decode::open_regular(path)?;
-    // djpeg holds a JPEG's whole image in memory only for a JPEG it cannot decode row by row,
-    // such as a baseline JPEG stored in separate scans for each colour, where #369's scan would
-    // take 1.75 GB and a crafted header 25 GB. It may hold no more than the part it gives,
-    // which the budget holds, and refuses such a JPEG with "Backing store not supported". A
-    // JPEG decoded row by row holds no whole image, and the bound does not reach it.
+    // djpeg holds a whole image in memory only for a JPEG it cannot decode row by row, such as a
+    // baseline JPEG stored in separate scans for each colour, where #369's scan would take 1.75 GB
+    // and a crafted header 25 GB. It may hold no more than the part it gives, and refuses such a
+    // JPEG with "Backing store not supported".
     let mut child = stoppable_command("djpeg")
         .arg("-maxmemory")
         .arg(max.div_ceil(1024).to_string())
@@ -680,23 +652,22 @@ pub fn is_video(_: &Path) -> bool {
     false
 }
 
-/// The local path of a URI (smb://, sftp:// …), mounting it with gio first if needed. GVfs
-/// puts mounted shares under /run/user/<uid>/gvfs. gio asks for what the share needs (user,
-/// domain, password) one prompt at a time, and the answers come from `login`. Without a login,
-/// `Err(None)` says that one is needed. A password saved in the keyring (from Files) is used
-/// without asking.
+/// The local path of a URI (smb://, sftp:// …), mounted with gio first if needed. GVfs puts mounted
+/// shares under /run/user/<uid>/gvfs. gio asks for what the share needs (user, domain, password)
+/// one prompt at a time, and the answers come from `login`. A password saved in the keyring (from
+/// Files) is used without asking.
 pub fn gio_mount(uri: &str, login: Option<&Login>) -> Mounted {
     use std::io::{Read, Write};
-    // An option is not a place, and -u or -e would unmount or eject. It is not given to gio at
-    // all, because `gio mount` takes no -- before its places. `gio info` does, and gets one.
+    // An option is not a place, and -u or -e would unmount or eject. It is not given to gio at all,
+    // because `gio mount` takes no -- before its places. `gio info` does, and gets one.
     if uri.starts_with('-') {
         return Err(Some(crate::tf!(
             "Could not mount {uri}: not an address",
             uri = escaped_name(uri)
         )));
     }
-    // This has the usual limit, because asked before the mount, it would otherwise wait on a
-    // server that never answers, with no watchdog yet.
+    // With the usual limit, as asked before the mount it would otherwise wait on a server that
+    // never answers.
     let local = || {
         let mut info = stoppable_host_command("gio");
         info.args(["info", "-a", "standard::name", "--", uri]);
@@ -713,15 +684,14 @@ pub fn gio_mount(uri: &str, login: Option<&Login>) -> Mounted {
         .stdin(std::process::Stdio::piped())
         .spawn()
         .map_err(|e| Some(crate::tf!("Could not run gio: {e}", e)))?;
-    // When a server never answers (a NAS asleep, a VPN down), gio is ended after a minute and
-    // the mount is told as failed, instead of "Connecting…" and the busy pointer for ever.
+    // When a server never answers (a NAS asleep, a VPN down), gio is ended after a minute, instead
+    // of "Connecting…" and the busy pointer for ever.
     let watchdog = Watchdog::new(child.id(), PROGRAM_TIME_LIMIT * 2);
     #[allow(clippy::unwrap_used)] // stoppable pipes stdout and the spawn above pipes stdin
     let (mut out, mut input) = (child.stdout.take().unwrap(), child.stdin.take().unwrap());
     // Prompts end in ": " without a newline, and the next one is printed after the answer.
     let (mut text, mut answered, mut buf) = (String::new(), 0, [0; 512]);
-    // gio asks again after a wrong password, and answering again and again could lock the
-    // account.
+    // gio asks again after a wrong password, and answering again and again could lock the account.
     let mut passwords = 0;
     while let Ok(n @ 1..) = out.read(&mut buf) {
         text.push_str(&String::from_utf8_lossy(&buf[..n]));
@@ -785,9 +755,9 @@ pub fn gio_mount(uri: &str, login: Option<&Login>) -> Mounted {
     })
 }
 
-/// A hint for when the system's name lookup does not find the server's name in `uri`. A NAS is
-/// often known only as name.local (mDNS) or by its address, and Samba then fails with "Invalid
-/// argument" after the login rather than saying so.
+/// A hint for when the system's name lookup does not find the server's name. A NAS is often known
+/// only as name.local (mDNS) or by its address, and Samba then fails with "Invalid argument" after
+/// the login rather than saying so.
 fn unknown_host(uri: &str) -> crate::support::format::ShownText {
     use std::net::ToSocketAddrs;
     let host = uri_host(uri);
@@ -808,16 +778,15 @@ fn unknown_host(uri: &str) -> crate::support::format::ShownText {
     }
 }
 
-/// Returns `text` when it is a network location to mount, such as smb://nas/photos, and not a
-/// path. Glimt's command line, `--remote open` and the path field all go by this one rule.
+/// A location to mount, such as smb://nas/photos, and not a path. Glimt's command line, `--remote
+/// open` and the path field all go by this one rule.
 pub fn network_location(text: &str) -> Option<&str> {
     text.contains("://").then_some(text)
 }
 
 /// `uri` without a password written into it (smb://user:secret@nas/share), and that password,
-/// percent-decoded. Given to gio as a URI, the password would be on gio's command line, which
-/// every user of the computer can read in the process list, and on the screen in "Connecting
-/// to …".
+/// percent-decoded. Otherwise it would be on gio's command line, which every user of the computer
+/// can read in the process list, and on the screen in "Connecting to …".
 pub fn without_password(uri: &str) -> (String, Option<String>) {
     let Some((scheme, rest)) = uri.split_once("://") else {
         return (uri.to_owned(), None);
@@ -836,14 +805,13 @@ pub fn without_password(uri: &str) -> (String, Option<String>) {
         true => String::new(),
         false => format!("{user}@"),
     };
-    // An empty password (smb://me:@nas) counts as none, so the login dialog asks for it, as
-    // without it.
+    // An empty password (smb://me:@nas) counts as none, so the login dialog asks for it.
     let password = (!password.is_empty()).then_some(password);
     (format!("{scheme}://{user}{host}{path}"), password)
 }
 
-/// The server's name in `uri`, after the user and password (which may hold a colon) and before
-/// the port. It is empty for an IPv6 address in brackets, which is no name to look up.
+/// The server's name, after the user and password (which may hold a colon) and before the port.
+/// Empty for an IPv6 address in brackets, which is no name to look up.
 fn uri_host(uri: &str) -> &str {
     let rest = uri.split_once("://").map_or("", |r| r.1);
     let authority = rest.split('/').next().unwrap_or_default();
@@ -854,11 +822,10 @@ fn uri_host(uri: &str) -> &str {
     }
 }
 
-/// Applications registered for the type of `path` (gio mime), as (name, desktop file), Glimt
-/// itself left out.
+/// Registered for the type of `path` (gio mime), as (name, desktop file), Glimt itself left out.
 pub fn apps_for(path: &Path) -> Vec<(String, PathBuf)> {
-    // This has the usual limit, because a file on a share that went away would otherwise hold
-    // the menu at "…". It runs on the host, which has the applications.
+    // With the usual limit, because a file on a share that went away would otherwise hold the menu
+    // at "…". It runs on the host, which has the applications.
     let gio = |args: &[&std::ffi::OsStr]| {
         let mut gio = stoppable_host_command("gio");
         gio.args(args);
@@ -889,13 +856,12 @@ pub fn apps_for(path: &Path) -> Vec<(String, PathBuf)> {
     desktop_apps_named(stoppable_host_command("sh"), &ids.collect::<Vec<_>>())
 }
 
-/// Returns the names and desktop files of the applications `ids`, found by `sh`. In a Flatpak, `sh`
-/// runs on the host, where the desktop files are and where `gio launch` runs, not in the
-/// sandbox.
+/// As (name, desktop file), found by `sh`. In a Flatpak, `sh` runs on the host, where the desktop
+/// files are and where `gio launch` runs, not in the sandbox.
 fn desktop_apps_named(mut sh: std::process::Command, ids: &[&str]) -> Vec<(String, PathBuf)> {
-    // This looks in the "applications" folder of each XDG data folder, and takes the first one
-    // with the file. The value is split at the colons as a variable's value, because dash does
-    // not split at a colon written between two.
+    // The first "applications" folder of the XDG data folders that has the file counts. The value
+    // is split at the colons as a variable's value, because dash does not split at a colon written
+    // between two.
     const FIND: &str = r#"dirs="${XDG_DATA_HOME:-$HOME/.local/share}:${XDG_DATA_DIRS:-/usr/local/share:/usr/share}"
     for id in "$@"; do
         IFS=:
@@ -918,9 +884,8 @@ fn desktop_apps_named(mut sh: std::process::Command, ids: &[&str]) -> Vec<(Strin
         .collect()
 }
 
-/// Returns how the program `name` that failed with `errors` and `status` is told: by the last
-/// line it printed on its errors, or by its exit status when it printed nothing, so the notice
-/// is never empty.
+/// Told by the last line it printed on its errors, or by its exit status when it printed nothing,
+/// so the notice is never empty.
 fn failure_text(name: &str, errors: &str, status: std::process::ExitStatus) -> ShownText {
     let name = escaped_name(name);
     let status = ShownText::of_message(&status.to_string());
@@ -930,11 +895,9 @@ fn failure_text(name: &str, errors: &str, status: std::process::ExitStatus) -> S
     )
 }
 
-/// Waits for `child`, the user's program `name`, started with its errors piped, to end. Its
-/// errors are read in a thread of their own, and only their last part is kept. A program it
-/// started in the background (an editor, the application `gio launch` opened) may hold them
-/// open for hours, so `child` is waited for, not the end of its errors. Returns how it failed,
-/// when it did (`failure_text`).
+/// The user's program `name`, started with its errors piped. They are read in a thread of their
+/// own. A program it started in the background (an editor, the application `gio launch` opened) may
+/// hold them open for hours, so `child` is waited for, not the end of its errors.
 pub(crate) fn wait_telling(mut child: std::process::Child, name: &str) -> Result<(), ShownText> {
     let errors = child.stderr.take().map(|e| {
         let (tx, rx) = std::sync::mpsc::channel();
@@ -954,9 +917,8 @@ pub(crate) fn wait_telling(mut child: std::process::Child, name: &str) -> Result
     Err(failure_text(name, &err.unwrap_or_default(), status))
 }
 
-/// Runs `cmd`, the user's program `name`, and waits for it in this thread, which the caller
-/// starts for it, as it may stay open for hours. Its output is not read, so a program that
-/// prints for hours is not kept. Returns how it failed, when it did.
+/// The user's program `name`, waited for in this thread, which the caller starts for it, as it may
+/// stay open for hours. Its output is not read, so a program that prints for hours is not kept.
 pub(crate) fn run_telling(name: &str, mut cmd: std::process::Command) -> Result<(), ShownText> {
     let child = start_users_program(
         (cmd.stdout(std::process::Stdio::null())).stderr(std::process::Stdio::piped()),
@@ -965,9 +927,9 @@ pub(crate) fn run_telling(name: &str, mut cmd: std::process::Command) -> Result<
     wait_telling(child, name)
 }
 
-/// Starts `cmd`, a program of the user's on the user's files: an application of Open With, the
-/// video player or a tool. It notes the start (`listing::program_started`), so that Glimt's own
-/// reading of a share gives way while the program reads the start of its file.
+/// A program of the user's on the user's files: an application of Open With, the video player or a
+/// tool. The start is noted (`listing::program_started`), so that Glimt's own reading of a share
+/// gives way while the program reads the start of its file.
 pub(crate) fn start_users_program(
     cmd: &mut std::process::Command,
 ) -> std::io::Result<std::process::Child> {
@@ -975,10 +937,9 @@ pub(crate) fn start_users_program(
     cmd.spawn()
 }
 
-/// Opens Glimt's own folder `dir` in the file manager, and makes it first when it is not there
-/// yet. It waits for the disk, so it is called in a thread of its own: a home on a share that
-/// stopped answering then holds only that thread, not the window. A folder that cannot be
-/// made is told through `notices`, and nothing is opened.
+/// In the file manager, made first when it is not there yet. It waits for the disk, so it is called
+/// in a thread of its own: a home on a share that stopped answering then holds only that thread,
+/// not the window. A folder that cannot be made is told through `notices`, and nothing is opened.
 pub fn open_own_folder(dir: &Path, notices: &crate::support::threads::NoticeSender) {
     if let Err(e) = std::fs::create_dir_all(dir) {
         let folder = crate::untranslated!("{name}: {e}", name = escaped_name(dir), e);
@@ -989,7 +950,7 @@ pub fn open_own_folder(dir: &Path, notices: &crate::support::threads::NoticeSend
     open_url(&dir.to_string_lossy());
 }
 
-/// Open `url` in the default browser, in the background.
+/// In the default browser, in the background.
 pub fn open_url(url: &str) {
     let url = url.to_owned();
     threads::spawn(Busy::NoPointer(Unwaited::ProgramLeftOpen), move || {
@@ -1002,9 +963,9 @@ pub fn open_url(url: &str) {
     });
 }
 
-/// File → Set as Wallpaper. It sets `path` as the desktop's background, through the desktop
-/// portal, which GNOME and KDE have, also for a Flatpak. GNOME shows it and asks first. Both
-/// keep a copy of their own, so the photo may be moved or deleted later. gdbus comes with gio.
+/// File → Set as Wallpaper, through the desktop portal, which GNOME and KDE have, also for a
+/// Flatpak. GNOME shows it and asks first. Both keep a copy of their own, so the photo may be moved
+/// or deleted later. gdbus comes with gio.
 pub fn set_wallpaper(path: &Path) -> Result<(), ShownText> {
     // This is a GVariant string, and uri_path leaves no " or \ in it.
     let uri = format!("\"file://{}\"", crate::images::thumbs::uri_path(path));
@@ -1030,28 +991,26 @@ pub fn set_wallpaper(path: &Path) -> Result<(), ShownText> {
     run_limited(gdbus, 1 << 16, PROGRAM_TIME_LIMIT).map(drop)
 }
 
-/// A program for Glimt's own work, such as ffmpeg, gio, zenity, gdbus or sqlite3. In a Flatpak it
-/// runs in the sandbox, whose runtime has them, and GTK and gio go through the desktop portals
-/// there.
+/// For Glimt's own work, such as ffmpeg, gio, zenity, gdbus or sqlite3. In a Flatpak it runs in the
+/// sandbox, whose runtime has them, and GTK and gio go through the desktop portals there.
 pub fn command(program: impl AsRef<std::ffi::OsStr>) -> std::process::Command {
     #[allow(clippy::disallowed_methods)] // one of the two places a program is named to run
     std::process::Command::new(program)
 }
 
 /// The user's own program, or one only the host has: a tool, an added format, a player, an
-/// application of Open With, gio mount, an idle inhibitor. In a Flatpak it runs on the host
-/// through `flatpak-spawn --host`, which needs a permission the Flatpak does not ask for (Flathub
-/// allows none). Without the permission, it is a command that fails saying how to give it, so
-/// each caller's error tells the user.
+/// application of Open With, gio mount, an idle inhibitor. In a Flatpak it runs on the host through
+/// `flatpak-spawn --host`, which needs a permission the Flatpak does not ask for (Flathub allows
+/// none). Without it, it is a command that fails saying how to give it, so each caller's error
+/// tells the user.
 pub fn host_command(program: impl AsRef<std::ffi::OsStr>) -> std::process::Command {
     host(program.as_ref(), &[])
 }
 
-/// As `command`, for a program Glimt may have to stop, with what every such program needs. It
-/// gets a process group of its own, so its children are stopped with it. It gets no terminal
-/// for its input, because a program started from a shell would stop itself (SIGTTOU) when it
-/// touched the terminal from the background. Its output and errors are piped, for `output_of`.
-/// A program fed on its input sets `.stdin(Stdio::piped())` after.
+/// As `command`, in a process group of its own, so its children are stopped with it. It gets no
+/// terminal for its input, because a program started from a shell would stop itself (SIGTTOU) when
+/// it touched the terminal from the background. Its output and errors are piped, for `output_of`. A
+/// program fed on its input sets `.stdin(Stdio::piped())` after.
 pub fn stoppable_command(program: &str) -> std::process::Command {
     stoppable(command(program))
 }
@@ -1074,17 +1033,15 @@ fn stoppable(mut command: std::process::Command) -> std::process::Command {
     command
 }
 
-/// Returns whether `program` is there for `command`. The shell is asked, and the answer is
-/// remembered once the program is there. A program that is not there is asked for again, so a
-/// program installed while Glimt runs is found without a restart. This is the one way every
-/// fallback decides: zenity or kdialog, gio or xdg-open, sqlite3.
+/// For `command`. This is the one way every fallback decides: zenity or kdialog, gio or xdg-open,
+/// sqlite3. The answer is remembered once the program is there. One that is not is asked for again,
+/// so a program installed while Glimt runs is found without a restart.
 pub fn has_program(program: &str) -> bool {
     is_program_found(false, program)
 }
 
-/// Returns whether `program` is there for `host_command`. In a Flatpak that means on the host,
-/// where flatpak-spawn starts even for a program the host lacks and fails only afterwards. It
-/// decides which idle inhibitor is used.
+/// For `host_command`: in a Flatpak on the host, where flatpak-spawn starts even for a program the
+/// host lacks and fails only afterwards.
 pub fn host_has_program(program: &str) -> bool {
     is_program_found(true, program)
 }
@@ -1109,9 +1066,9 @@ fn is_program_found(on_host: bool, program: &str) -> bool {
     has
 }
 
-/// Whether the Flatpak may run programs on the host. The permission is given with `flatpak
-/// override --user --talk-name=org.freedesktop.Flatpak io.github.thornbux.Glimt`, and it counts
-/// from the next start. It is asked once.
+/// Whether the Flatpak may run programs on the host. The permission is given with `flatpak override
+/// --user --talk-name=org.freedesktop.Flatpak io.github.thornbux.Glimt`, and it counts from the
+/// next start.
 fn host_allowed() -> bool {
     static ALLOWED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ALLOWED.get_or_init(|| {
@@ -1125,7 +1082,7 @@ fn host(program: &std::ffi::OsStr, flags: &[&str]) -> std::process::Command {
     host_for(std::env::var_os("FLATPAK_ID"), host_allowed, program, flags)
 }
 
-/// `host` for the Flatpak `id` (none when not in one), with `allowed` asked only in a Flatpak.
+/// For the Flatpak `id` (none when not in one), with `allowed` asked only in a Flatpak.
 fn host_for(
     id: Option<std::ffi::OsString>,
     allowed: impl FnOnce() -> bool,
@@ -1156,9 +1113,9 @@ fn host_for(
     cmd
 }
 
-/// The host's own data folders, with those that Flatpak exports installed programs to, so that
-/// gio lists them for Open With and `desktop_apps_named` finds their desktop files. flatpak-spawn
-/// would pass the sandbox's variables on to the host instead, with its data folder, /app/share.
+/// With those that Flatpak exports installed programs to, so that gio lists them for Open With and
+/// `desktop_apps_named` finds their desktop files. flatpak-spawn would pass the sandbox's own data
+/// folder, /app/share, on to the host instead.
 fn host_data_dirs(home: &str) -> [String; 2] {
     [
         format!("--env=XDG_DATA_HOME={home}/.local/share"),
@@ -1170,9 +1127,9 @@ fn host_data_dirs(home: &str) -> [String; 2] {
 
 #[cfg(test)]
 mod tests {
-    /// A program that failed is told by its last error line, or by its exit status when it
-    /// printed nothing, and as soon as it ends, also when a program it left behind (an
-    /// application `gio launch` started) holds its errors open.
+    /// By its last error line, or by its exit status when it printed nothing. Risk: a program it
+    /// left behind (an application `gio launch` started) that holds its errors open keeps the
+    /// failure back.
     #[test]
     fn tells_a_failure_without_waiting_for_what_it_started() {
         let run = |script: &str| {
@@ -1188,8 +1145,8 @@ mod tests {
         assert!(start.elapsed() < std::time::Duration::from_secs(5));
     }
 
-    /// In a Flatpak, a host program goes through flatpak-spawn, and without the permission it
-    /// fails saying how to give it. Outside a Flatpak it is just the program, by its own path.
+    /// Without it, the program fails saying how to give it. Outside a Flatpak it is just the
+    /// program, by its own path.
     #[test]
     fn host_programs_need_the_permission_in_a_flatpak() {
         let args = |c: &std::process::Command| {
@@ -1224,8 +1181,7 @@ mod tests {
         );
     }
 
-    /// A program that is there is remembered. One that is not is asked for again, so it is
-    /// found once it is installed.
+    /// A program that is not there is asked for again, so it is found once it is installed.
     #[test]
     fn host_has_remembers_only_what_is_there() {
         assert!(super::host_has_program("sh") && super::host_has_program("sh"));
@@ -1233,7 +1189,6 @@ mod tests {
         assert!(!super::host_has_program("glimt-no-such-program-xyz"));
     }
 
-    /// The watchdog ends a program that does not end, so sleep 30 is over in a tenth of a second.
     #[test]
     fn the_watchdog_ends_a_program_in_time() {
         use std::os::unix::process::CommandExt;
@@ -1255,9 +1210,8 @@ mod tests {
         assert!(quick.wait().unwrap().success() && !watchdog.gave_up());
     }
 
-    /// A program that keeps making progress is not ended at the limit. A print to lp longer
-    /// than two minutes, with the PDF made while lp takes it, was ended halfway. Unfed, the
-    /// program is ended.
+    /// Risk: a print to lp longer than two minutes, with the PDF made while lp takes it, is ended
+    /// halfway.
     #[test]
     fn the_watchdog_waits_while_fed() {
         use std::os::unix::process::CommandExt;
@@ -1278,8 +1232,8 @@ mod tests {
         assert!(watchdog.gave_up() && start.elapsed() < std::time::Duration::from_secs(5));
     }
 
-    /// Risk: a program whose work is no longer wanted runs on until it writes, or to its end
-    /// (#388: a djpeg part skips the rows above it before it writes anything).
+    /// Risk: a program whose work is no longer wanted runs on until it writes, or to its end (#388:
+    /// a djpeg part skips the rows above it before it writes anything).
     #[test]
     fn a_program_no_longer_wanted_is_stopped_before_it_writes() {
         let mut child = super::stoppable_command("sleep").arg("10").spawn().unwrap();
@@ -1300,8 +1254,8 @@ mod tests {
         );
     }
 
-    /// Risk: a helper of a program stopped for its output that outlives TERM (a plugin's
-    /// child) is left running, once the program itself is waited for.
+    /// Risk: a plugin's child that outlives TERM is left running, once the program itself is waited
+    /// for.
     #[test]
     fn a_helper_that_outlives_term_is_killed() {
         let dir = crate::support::test_support::temp_dir();
@@ -1336,8 +1290,7 @@ mod tests {
         assert!(gone, "the helper that ignores TERM was left running");
     }
 
-    /// Risk: a program stopped for its output keeps its caller a whole second, waiting for a
-    /// KILL it does not need, and a decoder with it.
+    /// Risk: a decoder waits a whole second for a KILL that its program does not need.
     #[test]
     fn a_program_stopped_for_its_output_is_not_waited_for_a_second() {
         let mut child = super::stoppable_command("yes").spawn().unwrap();
@@ -1354,9 +1307,8 @@ mod tests {
         assert!(took < std::time::Duration::from_millis(800), "{took:?}");
     }
 
-    /// Every program Glimt may stop has a process group of its own and no terminal for its
-    /// input. Handed the terminal Glimt was started from, ffmpeg stopped itself (SIGTTOU), and
-    /// every HEIC, AVIF and video frame waited 30 seconds for nothing.
+    /// Risk: ffmpeg, handed the terminal Glimt was started from, stops itself (SIGTTOU), and every
+    /// HEIC, AVIF and video frame waits 30 seconds for nothing.
     #[test]
     fn a_stoppable_program_has_its_own_group_and_no_terminal() {
         let script = "readlink /proc/self/fd/0; set -- $(cat /proc/$$/stat); [ \"$1\" = \"$5\" ] && echo own";
@@ -1369,9 +1321,8 @@ mod tests {
         assert_eq!(String::from_utf8_lossy(&out.unwrap()), "/dev/null\nown\n");
     }
 
-    /// A program whose output waits to be read while Glimt waits, as a decode does for room in
-    /// the budget, is not stopped by its watchdog meanwhile. Before, the time Glimt waited
-    /// counted as the program's, and a good image of an added format was told as failed.
+    /// Risk: the time a decode waits for room in the budget counts as the program's, and a good
+    /// image of an added format is told as failed.
     #[test]
     fn a_program_is_not_stopped_while_its_output_waits_for_glimt() {
         let mut child = super::stoppable_command("head")
@@ -1397,9 +1348,8 @@ mod tests {
         assert_eq!(out.map(|out| out.len()), Some(200_000));
     }
 
-    /// A helper that a program left behind holding its errors open is not signalled once the
-    /// program has been waited for, because its process group number may be taken by then. The
-    /// answer comes without waiting for the helper.
+    /// A helper left behind may hold its errors open, and its process group number may be taken by
+    /// another by then. The answer comes without waiting for it.
     #[test]
     fn output_of_signals_nothing_after_the_wait() {
         let dir = crate::support::test_support::temp_dir();
@@ -1419,8 +1369,8 @@ mod tests {
             .trim()
             .parse()
             .unwrap();
-        // A helper that was ended may stay a zombie where nothing reaps it (a container), so
-        // its state is read rather than asked with signal 0.
+        // A helper that was ended may stay a zombie where nothing reaps it (a container), so its
+        // state is read rather than asked with signal 0.
         let stat = std::fs::read_to_string(format!("/proc/{helper}/stat")).unwrap_or_default();
         let alive = (stat.rsplit(')').next()).is_some_and(|s| s.trim_start().starts_with('S'));
         #[allow(unsafe_code)]
@@ -1432,9 +1382,8 @@ mod tests {
         assert!(alive, "the watchdog signalled the group after the wait");
     }
 
-    /// A program run for its answer is ended at its limit and says why. `gio trash` on a share
-    /// that stopped answering held a delete for good, and gdbus and the shell's lookups did as
-    /// well.
+    /// Risk: `gio trash` on a share that stopped answering holds a delete for good, and gdbus and
+    /// the shell's lookups do as well.
     #[test]
     fn run_limited_ends_at_its_limit() {
         let mut sleep = super::stoppable_command("sleep");
@@ -1454,14 +1403,13 @@ mod tests {
             super::run_limited(fails, 1024, super::PROGRAM_TIME_LIMIT).unwrap_err(),
             "the reason"
         );
-        // A program that cannot start is named escaped, so a line break in its name adds no
-        // line of its own to the failure told.
+        // A program that cannot start is named escaped, so a line break in its name adds no line of
+        // its own.
         let missing = super::stoppable_command("no-such\nprogram-glimt");
         let why = super::run_limited(missing, 1024, super::PROGRAM_TIME_LIMIT).unwrap_err();
         assert!(why.starts_with("no-such") && !why.contains('\n'), "{why}");
     }
 
-    /// A program is there or not, and the shell is asked once.
     #[test]
     fn knows_what_the_host_has() {
         assert!(super::host_has_program("sh"));
@@ -1469,7 +1417,7 @@ mod tests {
         assert!(!super::host_has_program("no-such-program-glimt"));
     }
 
-    /// Desktop files found in the first data folder that has them, with their names.
+    /// In the first data folder that has them.
     #[test]
     fn names_applications() {
         let dir = crate::support::test_support::temp_dir();
@@ -1495,7 +1443,7 @@ mod tests {
         );
     }
 
-    /// In a Flatpak the host's programs get the host's data folders, not the sandbox's.
+    /// Not the sandbox's, in a Flatpak.
     #[test]
     fn host_gets_its_own_data_dirs() {
         let [home, dirs] = super::host_data_dirs("/home/me");
@@ -1504,8 +1452,7 @@ mod tests {
         assert!(dirs.ends_with(":/home/me/.local/share/flatpak/exports/share"));
     }
 
-    /// A program's errors are kept to their last part, however much it writes, and told even in
-    /// another encoding.
+    /// However much it writes, and also in another encoding.
     #[test]
     fn keeps_the_last_errors() {
         let mut out = vec![b'x'; 1 << 20];
@@ -1518,8 +1465,8 @@ mod tests {
         assert_eq!(super::last_line(" \n", "failed".into()), "failed");
     }
 
-    /// A server name the system finds needs no hint, and one it does not gets name.local or the
-    /// IP. The name is the one after a user and password and before a port.
+    /// A name the system finds needs no hint. The name is the one after a user and password and
+    /// before a port.
     #[test]
     fn hints_at_an_unknown_host() {
         assert_eq!(super::unknown_host("smb://localhost/share"), "");
@@ -1531,22 +1478,20 @@ mod tests {
         assert!(hint.contains("no-such-glimt-host.local"), "{hint}");
     }
 
-    /// An address that begins with - is no address. It is refused before gio sees it, also where
-    /// no gio is installed (issue #7).
+    /// It is refused before gio sees it, also where no gio is installed (issue #7).
     #[test]
     fn refuses_an_address_that_is_an_option() {
         let refused = super::gio_mount("-u", None).unwrap_err().unwrap();
         assert!(refused.ends_with("not an address"), "{refused}");
     }
 
-    /// A password in a URI is taken out of it and decoded, and the user name is kept. A URI
-    /// without one stays as it was.
+    /// And decoded, with the user name kept.
     #[test]
     fn takes_the_password_out_of_a_uri() {
         let (uri, password) = super::without_password("smb://me:p%40ss:w@nas:445/share/a@b");
         assert_eq!(uri, "smb://me@nas:445/share/a@b");
         assert_eq!(password.as_deref(), Some("p@ss:w"));
-        // An empty password counts as none, so the login dialog asks for it, as without it.
+        // An empty password counts as none, so the login dialog asks for it.
         assert_eq!(super::without_password("smb://me:@nas/share").1, None);
         let (uri, password) = super::without_password("sftp://:secret@host/home");
         assert_eq!(
@@ -1563,10 +1508,8 @@ mod tests {
         }
     }
 
-    /// A thumbnail's size as ffmpeg's filter is shrunk to fit and never enlarged. The view gets
-    /// none. Each side is at least 1, as swscale refuses a side of 0, which ffmpeg's own
-    /// `force_original_aspect_ratio` gave the short side of a strip 8,000 wide in a box of 256.
-    /// The release tests show such a strip's thumbnail 1 high, made by a real ffmpeg.
+    /// Shrunk to fit and never enlarged, with each side at least 1, as swscale refuses a side of 0.
+    /// The release tests show a strip's thumbnail 1 high, made by a real ffmpeg.
     #[test]
     fn fits_ffmpeg_frames() {
         let fit = "min(1,min(256/iw,256/ih))";
@@ -1587,8 +1530,8 @@ mod tests {
         );
     }
 
-    /// Two tiles side by side, cut to 1000×500 and turned a quarter, with the keys as the parser
-    /// reads them from ffprobe's compact output.
+    /// Two tiles side by side, cut to 1000×500 and turned a quarter, as in ffprobe's compact
+    /// output.
     #[test]
     fn heif_grid_filter() {
         let probe = "stream_group|index=0|type=Tile Grid|c:tile_grid:width=1000|\
@@ -1609,8 +1552,8 @@ mod tests {
         assert!(!super::heif_filter(&hostile).unwrap().contains("movie"));
     }
 
-    /// The real size of a frame decoded to the box comes from a tiled HEIF's grid line or from a
-    /// video's stream, and both are turned upright by the stored rotation.
+    /// From a tiled HEIF's grid line or a video's stream, both turned upright by the stored
+    /// rotation.
     #[test]
     fn sizes_from_the_probe() {
         let grid = "stream_group|index=0|type=Tile Grid|c:tile_grid:width=1000|\
@@ -1629,8 +1572,7 @@ mod tests {
         assert_eq!(super::size_in("height=1080\n"), None);
     }
 
-    /// ffprobe output broken in thousands of ways gives no panic, and only numbers go into the
-    /// filter.
+    /// Only numbers go into the filter.
     #[test]
     fn survives_broken_probes() {
         let probe = "stream_group|index=0|type=Tile Grid|c:tile_grid:width=1000|\

@@ -11,15 +11,15 @@ const PORTAL_BUS_NAME: &str = "org.freedesktop.portal.Desktop";
 
 const PORTAL_OBJECT_PATH: &str = "/org/freedesktop/portal/desktop";
 
-/// How long a request waits for the portal's answer. The user may sit in a dialog for long,
-/// but a portal backend that died after the call never answers, and the work waiting on it holds
-/// the busy pointer and keeps the window from closing.
+/// For the portal's answer. The user may sit in a dialog for long, but a portal backend that died
+/// after the call never answers, and the work waiting on it holds the busy pointer and keeps the
+/// window from closing.
 const ANSWER_LIMIT: std::time::Duration = std::time::Duration::from_secs(30 * 60);
 
-/// How long a call of a portal's method waits for its reply. A portal replies at once, also
-/// when it shows a dialog, whose answer comes later (`ANSWER_LIMIT`), and the bus gives a
-/// portal that it starts 25 seconds. Before, a portal that stopped answering held Print and
-/// Open With for good, with the busy pointer, and kept the window from closing.
+/// For the reply to a call. A portal replies at once, also when it shows a dialog, whose answer
+/// comes later (`ANSWER_LIMIT`), and the bus gives a portal that it starts 25 seconds. Risk: a
+/// portal that stopped answering holds Print and Open With for good, and keeps the window from
+/// closing.
 const CALL_LIMIT: std::time::Duration = std::time::Duration::from_secs(30);
 
 type Results = HashMap<String, OwnedValue>;
@@ -43,8 +43,8 @@ where
         .ok_or(ShownText::untranslated("no D-Bus name"))?;
     let sender = sender.trim_start_matches(':').replace('.', "_");
     let handle = format!("{PORTAL_OBJECT_PATH}/request/{sender}/{token}");
-    // The portal's changes of owner are listened for before the Ping, so that a restart right
-    // after it is not missed.
+    // The portal's changes of owner are listened for before the Ping, so that a restart right after
+    // it is not missed.
     let owners = MessageIterator::for_match_rule(owner_rule().map_err(e)?, conn, Some(4));
     let mut owners = owners.map_err(e)?.into_inner();
     // The portal's unique name is the sender of its answer to a Ping, which also starts it.
@@ -81,8 +81,8 @@ where
         // A closed request sends no Response. Closing the connection ends the wait for one.
         let _ = conn.clone().close();
     };
-    // The Response, or an end to the wait when the portal that was asked has left the bus. A
-    // portal that restarted has lost the request, and its new name is never trusted to answer.
+    // The Response, or an end to the wait when the portal that was asked has left the bus. A portal
+    // that restarted has lost the request, and its new name is never trusted to answer.
     let wait = move || {
         let lost = |change: &zbus::Result<zbus::message::Message>| match change {
             Ok(change) => portal_lost(change, &owner),
@@ -111,9 +111,9 @@ where
     }
 }
 
-/// Returns the match rule for the Response to the request at `path`, sent by `owner`, the
-/// portal's unique name on the bus. The path is easy to guess, so another program on the bus
-/// could send a Response first. zbus checks the sender of a signal only by a unique name.
+/// To the request at `path`, sent by `owner`, the portal's unique name on the bus. The path is easy
+/// to guess, so another program on the bus could send a Response first. zbus checks the sender of a
+/// signal only by a unique name.
 fn response_rule<'a>(owner: &'a str, path: &'a str) -> zbus::Result<zbus::MatchRule<'a>> {
     let rule = zbus::MatchRule::builder()
         .msg_type(zbus::message::Type::Signal)
@@ -124,7 +124,7 @@ fn response_rule<'a>(owner: &'a str, path: &'a str) -> zbus::Result<zbus::MatchR
     Ok(rule.build())
 }
 
-/// Returns the match rule for the bus's NameOwnerChanged signals about the portal's name.
+/// For the bus's NameOwnerChanged signals about the portal's name.
 fn owner_rule() -> zbus::Result<zbus::MatchRule<'static>> {
     let rule = zbus::MatchRule::builder()
         .msg_type(zbus::message::Type::Signal)
@@ -135,10 +135,10 @@ fn owner_rule() -> zbus::Result<zbus::MatchRule<'static>> {
     Ok(rule.build())
 }
 
-/// Returns whether `change`, a NameOwnerChanged signal, says that the portal's name no longer
-/// belongs to `owner`, the portal that was asked. The portal's own start by the Ping gives the
-/// name to `owner`, so it does not count. A signal that another program sent straight to Glimt
-/// does not count either, as the bus itself is the sender of the real ones.
+/// `change`, a NameOwnerChanged signal, says that the portal's name no longer belongs to `owner`,
+/// the portal that was asked. The portal's own start by the Ping gives the name to `owner`, so it
+/// does not count. A signal that another program sent straight to Glimt does not count either, as
+/// the bus itself is the sender of the real ones.
 fn portal_lost(change: &zbus::message::Message, owner: &str) -> bool {
     let header = change.header();
     let from_bus = header
@@ -151,10 +151,10 @@ fn portal_lost(change: &zbus::message::Message, owner: &str) -> bool {
     from_bus && name == PORTAL_BUS_NAME && new != owner
 }
 
-/// Waits on both `responses` and `owners` at once, without a thread for each, as a blocking
-/// iterator waits on one stream only. Returns the first response, `None` when that stream ends,
-/// or `Err` when an owner change is `lost` or the owner stream ends. A response that is ready
-/// in the same wake-up as a loss wins, so that the user's choice in the dialog is kept.
+/// Waits on both streams at once, as a blocking iterator waits on one only. Returns the first
+/// response, `None` when that stream ends, or `Err` when an owner change is `lost` or the owner
+/// stream ends. A response that is ready in the same wake-up as a loss wins, so that the user's
+/// choice in the dialog is kept.
 fn answer_or_loss<R, O>(
     responses: &mut R,
     owners: &mut O,
@@ -169,7 +169,7 @@ where
         if let Poll::Ready(answer) = std::pin::Pin::new(&mut *responses).poll_next(cx) {
             return Poll::Ready(Ok(answer));
         }
-        // The owner stream is read until it is pending, so that both streams wake this wait.
+        // Read until it is pending, so that both streams wake this wait.
         while let Poll::Ready(change) = std::pin::Pin::new(&mut *owners).poll_next(cx) {
             match change {
                 Some(change) if !lost(&change) => continue,
@@ -180,9 +180,9 @@ where
     }))
 }
 
-/// Runs `wait` in a thread of its own. Returns what it gives, or `None` when it takes longer
-/// than `limit`. Then `stop` is called to end the wait, and the thread is given a second to
-/// end, so that it is not left blocked for good.
+/// Runs `wait` in a thread of its own. `None` when it takes longer than `limit`: then `stop` is
+/// called to end the wait, and the thread is given a second to end, so that it is not left blocked
+/// for good.
 fn with_time_limit<T: Send + 'static>(
     limit: std::time::Duration,
     wait: impl FnOnce() -> T + Send + 'static,
@@ -201,16 +201,14 @@ fn with_time_limit<T: Send + 'static>(
     answer
 }
 
-/// Returns a connection to the session bus, on which every call of a method waits at most
-/// `CALL_LIMIT` for its reply.
+/// On which every call of a method waits at most `CALL_LIMIT` for its reply.
 fn session_bus() -> Result<Connection, ShownText> {
     let e = |e: zbus::Error| ShownText::of_error(&e);
     let builder = zbus::blocking::connection::Builder::session().map_err(e)?;
     calls_limited(builder, CALL_LIMIT).build().map_err(e)
 }
 
-/// Returns `builder` with every call of a method on its connection limited to `limit`. The
-/// Hello that the connection sends to the bus first is not such a call, as zbus waits for its
+/// The Hello that the connection sends to the bus first is not such a call, as zbus waits for its
 /// reply while it connects.
 fn calls_limited(
     builder: zbus::blocking::connection::Builder<'_>,
@@ -219,7 +217,7 @@ fn calls_limited(
     builder.method_timeout(limit)
 }
 
-/// Returns a token for a request, new for each.
+/// New for each.
 fn request_token() -> String {
     use std::sync::atomic::{AtomicU32, Ordering};
     static TOKENS_MADE: AtomicU32 = AtomicU32::new(0);
@@ -230,9 +228,9 @@ fn request_token() -> String {
     )
 }
 
-/// Creates a file of no name for the PDF, so nothing is left behind: it is made at `at`,
-/// removed once open, and read by the portal through its descriptor. Only this user may open
-/// it, because the temporary folder is shared with the other users of the computer.
+/// For the PDF, so nothing is left behind: it is made at `at`, removed once open, and read by the
+/// portal through its descriptor. Only this user may open it, because the temporary folder is
+/// shared with the other users of the computer.
 fn create_unnamed(at: &std::path::Path) -> std::io::Result<std::fs::File> {
     use std::os::unix::fs::OpenOptionsExt;
     #[allow(clippy::disallowed_methods)] // a file of no name, which only the portal reads
@@ -249,9 +247,9 @@ fn create_unnamed(at: &std::path::Path) -> std::io::Result<std::fs::File> {
     Ok(file)
 }
 
-/// The PDF that `write` makes, printed through the print portal: its dialog first, with
-/// `copies` and `sides` (CUPS's two-sided-long-edge or -short-edge) filled in. The printer
-/// chosen, or `None` when the dialog was cancelled.
+/// The PDF that `write` makes, through the print portal: its dialog first, with `copies` and
+/// `sides` (CUPS's two-sided-long-edge or -short-edge) filled in. Returns the printer chosen, or
+/// `None` when the dialog was cancelled.
 pub fn print(
     copies: u32,
     sides: Option<&str>,
@@ -281,7 +279,7 @@ pub fn print(
     let printer = (chosen.get("settings"))
         .and_then(|s| HashMap::<String, OwnedValue>::try_from(s.try_clone().ok()?).ok())
         .and_then(|s| String::try_from(s.get("printer")?.try_clone().ok()?).ok())
-        // A backend that does not name it: the dialog, for the message.
+        // A backend may not name it.
         .filter(|p| !p.is_empty())
         .unwrap_or_else(|| {
             crate::support::lang::tr(crate::features::print::SYSTEM_DIALOG).to_string()
@@ -312,8 +310,8 @@ pub fn print(
     }
 }
 
-/// The screen kept from going idle (no screen saver, no blanking) through the inhibit portal,
-/// until the sender returned is dropped: the request is closed then.
+/// No screen saver and no blanking, through the inhibit portal, until the sender returned is
+/// dropped: the request is closed then.
 pub fn inhibit_idle(reason: &str) -> Result<std::sync::mpsc::Sender<()>, ShownText> {
     let e = |e: zbus::Error| ShownText::of_error(&e);
     let conn = session_bus()?;
@@ -349,13 +347,13 @@ pub fn inhibit_idle(reason: &str) -> Result<std::sync::mpsc::Sender<()>, ShownTe
     Ok(tx)
 }
 
-/// `path` opened in an application the user picks in the desktop's chooser (the open URI
-/// portal, asked to ask): Open With in the Flatpak, which cannot list the host's applications.
-/// Waits for the choice: false when the user cancelled.
+/// In an application the user picks in the desktop's chooser (the open URI portal, asked to ask):
+/// Open With in the Flatpak, which cannot list the host's applications. Waits for the choice: false
+/// when the user cancelled.
 pub fn open_with(path: &std::path::Path) -> Result<bool, ShownText> {
     let conn = session_bus()?;
-    // Only for its descriptor, which says which file: the portal opens it itself. It is
-    // opened as every file is, so a pipe named in a collection is refused rather than waited on.
+    // Only for its descriptor, which says which file: the portal opens it itself. It is opened as
+    // every file is, so a pipe named in a collection is refused rather than waited on.
     let file = crate::images::decode::open_regular(path).map_err(|e| ShownText::of_error(&e))?;
     let token = request_token();
     let options = HashMap::from([
@@ -382,8 +380,7 @@ pub fn open_with(path: &std::path::Path) -> Result<bool, ShownText> {
 
 #[cfg(test)]
 mod tests {
-    /// The PDF sent to the print portal is made for this user alone, and leaves no name.
-    /// Before, it was made readable by every user, in the temporary folder that all share.
+    /// And leaves no name. Risk: every user can read it in the temporary folder that all share.
     #[test]
     fn the_pdf_to_print_is_this_users_alone() {
         use std::os::unix::fs::PermissionsExt;
@@ -395,7 +392,7 @@ mod tests {
         assert_eq!(gone.kind(), std::io::ErrorKind::NotFound);
     }
 
-    /// A Response counts only when the portal itself sent it, not another program on the bus.
+    /// Not another program on the bus.
     #[test]
     fn only_the_portal_answers() {
         let path = "/org/freedesktop/portal/desktop/request/1_2/glimt1_0";
@@ -409,8 +406,7 @@ mod tests {
         assert!(!rule.matches(&from(":1.6")).unwrap());
     }
 
-    /// A portal that restarted or left the bus ends the wait for its answer, while its own start
-    /// and a signal that another program forged do not.
+    /// Its own start and a signal that another program forged do not.
     #[test]
     fn a_portal_that_restarts_ends_the_wait() {
         let change = |sender: &str, name: &str, new: &str| {
@@ -437,9 +433,9 @@ mod tests {
         assert!(!rule.matches(&change(bus, "org.example.Other", "")).unwrap());
     }
 
-    /// The wait for a Response ends with the Response, or with an error when the portal is
-    /// lost first or its owner changes can no longer be followed. A change that is no loss is
-    /// passed over, and a Response that is ready together with a loss is kept.
+    /// With an error when the portal is lost first or its owner changes can no longer be followed.
+    /// A change that is no loss is passed over, and a Response that is ready together with a loss
+    /// is kept.
     #[test]
     fn a_response_or_a_lost_portal_ends_the_wait() {
         use futures_lite::Stream;
@@ -457,7 +453,7 @@ mod tests {
                 std::task::Poll::Pending
             })
         };
-        // The owner changes are `owners`, and then the stream ends or stays pending for good.
+        // `owners`, and then the stream ends or stays pending for good.
         let wait = |responses: &mut (dyn Stream<Item = i32> + Unpin), owners, end| {
             if end {
                 super::answer_or_loss(responses, &mut stream::iter(owners), lost)
@@ -474,9 +470,8 @@ mod tests {
         assert_eq!(wait(&mut stream::empty(), vec![], false), Ok(None));
     }
 
-    /// A call of a method ends at its limit when it is never answered. The bus here lets the
-    /// connection in and gives it a name, and then answers nothing more, as a portal that
-    /// stopped answering would not.
+    /// The bus here lets the connection in and gives it a name, and then answers nothing more, as a
+    /// portal that stopped answering would not.
     #[test]
     fn a_call_that_is_never_answered_ends() {
         use std::io::{Read, Write};
@@ -523,8 +518,7 @@ mod tests {
         assert_eq!(ended, Ok(true), "the call waited past its limit");
     }
 
-    /// A wait for a portal's answer ends at its limit, also when the answer never comes, and
-    /// the thread that waited ends too.
+    /// Also when the answer never comes, and the thread that waited ends too.
     #[test]
     fn a_wait_for_an_answer_ends() {
         use std::sync::atomic::{AtomicBool, Ordering};

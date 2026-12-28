@@ -1,6 +1,6 @@
-//! The trash: files moved to it (with gio, or by hand as freedesktop.org's trash spec says when
-//! gio is not there or the Flatpak's trash portal refuses one), and put back from it for Undo by
-//! reading the trash folders' own files.
+//! Files moved to the trash (with gio, or by hand as freedesktop.org's trash spec says when gio is
+//! not there or the Flatpak's trash portal refuses one), and put back from it for Undo by reading
+//! the trash folders' own files.
 
 use crate::files::file_io::{
     Checked, FileFingerprint, PendingSync, StandsAlone, StepError, StepOutcome, Stepped,
@@ -14,75 +14,72 @@ use std::convert::Infallible;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
-/// The largest .trashinfo that is read. It holds a path, percent-encoded, and a date: at most
-/// about 12 KB for the longest path Linux allows. A trash on a stick from someone else may hold
-/// larger ones, which Undo would else read whole into memory, up to the 512 MB of an image.
+/// A .trashinfo holds a path, percent-encoded, and a date: at most about 12 KB for the longest path
+/// Linux allows. A trash on a stick from someone else may hold larger ones, which Undo would else
+/// read whole into memory.
 const MAX_TRASHINFO_BYTES: u64 = 64 << 10;
 
 #[cfg(test)]
 thread_local! {
-    /// What a test does between the check of a trash folder and its first use by
-    /// `trash_by_hand`, as another user who swaps the folder's name meanwhile would.
+    /// What a test does between the check of a trash folder and its first use by `trash_by_hand`,
+    /// as another user who swaps the folder's name meanwhile would.
     static MEANWHILE: std::cell::RefCell<Option<Box<dyn FnOnce()>>> =
         const { std::cell::RefCell::new(None) };
-    /// The files that the next `trash` of a test that is given one of them refuses as gio
-    /// would, which goes on with the others and fails at the end. A job in chunks reaches them
-    /// in any of its calls. `None` trashes by hand, as tests do without gio.
+    /// The files that the next `trash` of a test that is given one of them refuses as gio would,
+    /// which goes on with the others and fails at the end. `None` trashes by hand, as tests do
+    /// without gio.
     pub(crate) static GIO_REFUSES_IN_A_TEST: std::cell::RefCell<Option<Vec<PathBuf>>> =
         const { std::cell::RefCell::new(None) };
 }
 
-/// The marks and stars that a delete took away, for its Undo. The marks writer thread adds them
-/// as it takes them out of the marks file, after the window's earlier edits are in the file.
+/// The marks and stars that a delete took away, for its Undo. The marks writer thread adds them as
+/// it takes them out of the marks file, after the window's earlier edits are in the file.
 pub(crate) type ForgottenMarks = std::sync::Arc<std::sync::Mutex<Vec<(PathBuf, (u8, u8))>>>;
 
-/// What a put back from the trash did (`restore`).
+/// By a put back from the trash (`restore`).
 #[derive(Debug)]
 pub(crate) struct Restored {
-    /// The files and folders put back, without their sidecars.
+    /// Without their sidecars.
     pub(crate) back: Vec<PathBuf>,
-    /// The files and folders whose rename out of the trash, or back into it, failed in a way
-    /// that may have been done, on a share that lost its answer. Each may be at its own name or
-    /// in the trash, so it is neither back nor surely still in the trash. Each comes with the
-    /// fingerprint it had in the trash, or `None` where that look failed. An Undo again tells
-    /// such a file as out by it (`TrashMove::out_without_answer`).
+    /// Their rename out of the trash, or back into it, failed in a way that may have been done, on
+    /// a share that lost its answer, so each may be at its own name or in the trash. Each comes
+    /// with the fingerprint it had in the trash, or `None` where that look failed. An Undo again
+    /// tells such a file as out by it (`TrashMove::out_without_answer`).
     pub(crate) may_be_back: Vec<(PathBuf, Option<FileFingerprint>)>,
     /// The first failure, to tell.
     pub(crate) error: Option<ShownText>,
 }
 
 impl Restored {
-    /// Returns the files of `may_be_back` whose fingerprint in the trash is known, each with it,
-    /// for an Undo again to tell them out by (`TrashMove::out_without_answer`). A file whose look
-    /// at its fingerprint failed is left out, so an Undo again finds its name taken.
+    /// The files of `may_be_back` whose fingerprint in the trash is known, for
+    /// `TrashMove::out_without_answer`. One whose look failed is left out, so an Undo again finds
+    /// its name taken.
     pub(crate) fn out_without_answer(&self) -> impl Iterator<Item = (PathBuf, FileFingerprint)> {
         (self.may_be_back.iter())
             .filter_map(|(path, fingerprint)| Some((path.clone(), (*fingerprint)?)))
     }
 }
 
-/// What a move to the trash did, as it did it, for Undo to put back: the files or folder it
-/// moved, the sidecars that went with them, when it began (the trash may hold older files of the
-/// same names, which are not these), and what went with them elsewhere: their marks and stars,
-/// and their places in the collection shown. Recorded as it happens, never found out later: by
-/// the move's thread, and the marks by the marks writer when `receive_operation_report` forgets
-/// them, which is the one way an `Undo::Trash` reaches `App::undo`. `since` has no default: one
-/// left out would take an older file of the same name from the trash.
+/// What a move to the trash did, for Undo to put back. It is recorded as it happens, never found
+/// out later: by the move's thread, and the marks by the marks writer when
+/// `receive_operation_report` forgets them, which is the one way an `Undo::Trash` reaches
+/// `App::undo`. `since` has no default: one left out would take an older file of the same name from
+/// the trash.
 pub(crate) struct TrashMove {
     pub(crate) files: Vec<PathBuf>,
-    /// The sidecars that went to the trash, each after the file it went with, as the delete
-    /// counted it: Adobe's sidecar of two RAW files of one name stem with the one that took it.
+    /// That went to the trash, each after the file it went with, as the delete counted it: Adobe's
+    /// sidecar of two RAW files of one name stem with the one that took it.
     pub(crate) sidecars: Vec<(PathBuf, PathBuf)>,
-    /// The files' sidecars that the move could not take to the trash. They stay beside the
-    /// files' names, and Undo puts each file back beside its own.
+    /// That the move could not take to the trash. They stay beside the files' names, and Undo puts
+    /// each file back beside its own.
     pub(crate) sidecars_left: Vec<PathBuf>,
     pub(crate) since: std::time::SystemTime,
     pub(crate) marks: ForgottenMarks,
     pub(crate) collection: Option<(PathBuf, Vec<(usize, PathBuf)>)>,
-    /// The files whose rename back out of the trash failed in a way that may have been done, a
-    /// share that lost its answer, each with the fingerprint it had in the trash. Undo again
-    /// counts such a file as back when its own name holds a file with that fingerprint and the
-    /// trash's name is gone. Before, it failed for good, as the name was taken by the file.
+    /// The files whose rename back out of the trash may have been done on a share that lost its
+    /// answer, each with the fingerprint it had in the trash. Undo again counts such a file as back
+    /// when its own name holds a file with that fingerprint and the trash's name is gone. Otherwise
+    /// it would fail for good, as the name is taken by the file itself.
     pub(crate) out_without_answer: HashMap<PathBuf, FileFingerprint>,
 }
 
@@ -96,45 +93,41 @@ struct TrashEntry {
     info: PathBuf,
 }
 
-/// The trash that the files of one folder go to by hand, and how their .trashinfo names them.
+/// That the files of one folder go to by hand, and how their .trashinfo names them.
 struct TrashPlace {
-    /// The top of the file system in whose trash the files go. It is `None` for the home trash.
+    /// Of the file system in whose trash the files go. `None` for the home trash.
     top: Option<PathBuf>,
-    /// The folder's real path from the top of its file system, which a trash there names its
-    /// files from. It is `None` for the home trash, which names them by their absolute path.
+    /// The folder's real path from the top of its file system, which a trash there names its files
+    /// from. `None` for the home trash, which names them by their absolute path.
     folder_from_top: Option<PathBuf>,
 }
 
-/// The proof that the name it holds may be changed because the trash is where the name is: a
-/// file or .trashinfo in a trash folder, which Undo takes back or removes, a file it puts back
-/// there, or a file that `trash` takes there by hand, which its caller gave it as a `Checked`.
-/// Only this module makes one, so no other module can give a user's file as one in the trash
-/// (`Checked::in_the_trash`).
+/// The proof that a name may be changed because the trash is where it is: a file or .trashinfo in a
+/// trash folder, which Undo takes back or removes, a file it puts back there, or a file that
+/// `trash` takes there by hand, which its caller gave it as a `Checked`. Only this module makes
+/// one, so no other module can give a user's file as one in the trash (`Checked::in_the_trash`).
 pub(crate) struct InTheTrash<'a>(&'a Path);
 
 impl<'a> InTheTrash<'a> {
-    /// Returns the name in the trash.
     pub(crate) fn path(&self) -> &'a Path {
         self.0
     }
 }
 
-/// What `put_back` notes of a file or folder it puts back, by which it tells those that may be
-/// back (`note_may_be_back`).
+/// What `put_back` notes, to tell the files that may be back (`note_may_be_back`).
 enum Restoring<'a> {
-    /// The file or folder at this path is about to come back, and has this fingerprint in the
-    /// trash, which the rename keeps. `None` when the look failed.
+    /// The file or folder at this path is about to come back, with its fingerprint in the trash,
+    /// which the rename keeps. `None` when the look failed.
     Coming(&'a Path, Option<FileFingerprint>),
-    /// The rename of the file or folder at the first path, out of the trash to the second or
-    /// back into it, failed in this way.
+    /// The rename of the file or folder at the first path, out of the trash to the second or back
+    /// into it, failed in this way.
     Failed(&'a Path, &'a Path, StepFailed),
 }
 
-/// Takes the marks that a delete took away out of `marks`, for its Undo. The marks writer adds
-/// them as it takes them out of the marks file, so this first waits for the writes queued
-/// before it, as long as they take. A writer held by another window's lock or a share that
-/// stalls must not let Undo bring the files back without their marks. Returns `None`, with
-/// `marks` left as they are, when `is_stopped` says that the user stopped the wait.
+/// For the Undo of a delete. The marks writer adds them as it takes them out of the marks file, so
+/// this first waits for the writes queued before it, as long as they take: a writer held by another
+/// window's lock or a share that stalls must not let Undo bring the files back without their marks.
+/// `None`, with `marks` left as they are, when the user stopped the wait.
 pub(crate) fn take_forgotten_marks(
     marks: &ForgottenMarks,
     is_stopped: impl Fn() -> bool,
@@ -155,47 +148,43 @@ pub(crate) fn take_forgotten_marks(
     ))
 }
 
-/// What `trash_move` moved to the trash put back where it was, with the sidecars that went with it:
-/// of each, the first of its name put in the trash folders `dirs_of` gives (the home trash, and
-/// those at the top of its file system) since the move began, as an older one of the same name is
-/// another file's, and a later one too (a new file of that name trashed since); one from the two
-/// seconds before only when there is none. Each trash folder is read once, into a map by name. Read
-/// from the trash's own folders (files/ and info/*.trashinfo, as freedesktop.org has it): `gio
+/// With the sidecars that went with each: the first of its name put in the trash folders `dirs_of`
+/// gives (the home trash, and those at the top of its file system) since the move began, as an
+/// older one of the same name is another file's, and so is a later one (a new file of that name
+/// trashed since); one from the two seconds before only when there is none. Each trash folder is
+/// read once, from its own files (files/ and info/*.trashinfo, as freedesktop.org has it): `gio
 /// trash --restore` needs gvfs, which KDE and containers often lack. Never over a file that has
 /// taken the name since. A file that cannot come back stays in the trash with its sidecar, and
 /// holds none of the others back.
-/// Returns the files put back, those that may be back, and the first error.
 pub(crate) fn restore(
     trash_move: &TrashMove,
     dirs_of: impl Fn(&Path) -> Vec<(PathBuf, PathBuf, Option<std::fs::File>)>,
 ) -> Restored {
-    // Each trash folder is read, and its files put back, through the folder that `dirs_of`
-    // opened and checked, which stays open until the end.
+    // Read, and its files put back, through the folder that `dirs_of` opened and checked, which
+    // stays open until the end.
     type Read = (Option<std::fs::File>, HashMap<PathBuf, TrashEntry>);
     let mut trashes: HashMap<PathBuf, Read> = HashMap::new();
-    // As the trash writes DeletionDate: local time, from this computer's clock, as `since` is;
-    // not the .trashinfo's own time, which a share stamps with its server's clock. Two seconds
-    // early, for a move that began in the second before.
+    // As the trash writes DeletionDate: local time, from this computer's clock, as `since` is; not
+    // the .trashinfo's own time, which a share stamps with its server's clock. Two seconds early,
+    // for a move that began in the second before.
     let secs = (trash_move.since.duration_since(std::time::UNIX_EPOCH)).map_or(0, |d| d.as_secs());
     let since = crate::support::format::local_time(secs as i64 - 2).replacen(' ', "T", 1);
-    // Those from the move's own second on before those two seconds: one of the same name
-    // trashed just before the move is another file's.
+    // Those from the move's own second on before those two seconds: one of the same name trashed
+    // just before the move is another file's.
     let at = crate::support::format::local_time(secs as i64).replacen(' ', "T", 1);
     let rank = |t: &TrashEntry| (t.date < at, t.date.clone());
-    // Nor one dated later than now. A trash folder on a stick
-    // from someone else (FAT and exFAT give every file to whoever mounts it) may hold an entry
-    // of the same name dated in the future, which would else come back where the user's own is
-    // gone. An hour and a minute ahead: local time, which goes back an hour in autumn. The first
-    // since the move, so one dated within that hour comes after the user's own.
+    // Nor one dated later than now. A trash folder on a stick from someone else (FAT and exFAT give
+    // every file to whoever mounts it) may hold an entry of the same name dated in the future,
+    // which would else come back where the user's own is gone. An hour and a minute ahead: local
+    // time, which goes back an hour in autumn.
     let latest = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
     let until = latest.map_or(0, |d| d.as_secs()) as i64 + 3660;
     let until = crate::support::format::local_time(until).replacen(' ', "T", 1);
-    // A file is looked up as the list named it, and by its real path. The home trash keeps the
-    // path as it was given, but gio records one in a trash at the top of a file system by its
-    // real path, from the real top: an entry of a collection spelled through a link to another
-    // disk is there only by its real path. Found either way, it comes back as the list named it.
-    // Both spellings and their trash folders depend only on the file's folder, and take a dozen
-    // system calls or more, so they are looked up once for each folder, not for each file.
+    // Looked up as the list named the file, and by its real path. The home trash keeps the path as
+    // it was given, but gio records one in a trash at the top of a file system by its real path,
+    // from the real top. Found either way, it comes back as the list named it. Both spellings and
+    // their trash folders depend only on the file's folder, and take a dozen system calls or more,
+    // so they are looked up once for each folder.
     let mut real_of_folder: HashMap<PathBuf, PathBuf> = HashMap::new();
     let mut dirs_of_folder: HashMap<PathBuf, Vec<PathBuf>> = HashMap::new();
     let mut find = |path: &Path| {
@@ -246,8 +235,8 @@ pub(crate) fn restore(
     let mut names = crate::metadata::xmp::AdobeNames::arriving(trash_move.files.iter().cloned());
     for path in &trash_move.files {
         // The rule of Copy, Move and Rename: a sidecar alone at the name (written by another
-        // program, or synced in) takes it too, as the file would come back with its keywords.
-        // The file's own sidecar, which the move could not take along, is no other file's.
+        // program, or synced in) takes it too, as the file would come back with its keywords. The
+        // file's own sidecar, which the move could not take along, is no other file's.
         let is_out = (trash_move.out_without_answer.get(path)).is_some_and(|before| {
             crate::files::file_io::fingerprint(path)
                 .is_some_and(|now| crate::files::file_io::same_fingerprint(*before, now))
@@ -265,12 +254,11 @@ pub(crate) fn restore(
             }
         }
     }
-    // Each file is put back with its sidecar right after it, so a failure at a later file
-    // never leaves a restored file's sidecar in the trash. A sidecar that is no longer there
-    // (the trash was emptied of it) does not hold its file back. The sidecars put back are not
-    // among the files told and counted.
+    // Each file is put back with its sidecar right after it, so a failure at a later file never
+    // leaves a restored file's sidecar in the trash. A sidecar that is no longer there (the trash
+    // was emptied of it) does not hold its file back.
     let (mut sidecars_of_file, alone) = sidecars_by_file(&trash_move.files, &trash_move.sidecars);
-    // Each step is a file with its own sidecars, or a sidecar alone.
+    // A file with its own sidecars, or a sidecar alone.
     let mut steps: Vec<(TrashEntry, bool, Vec<TrashEntry>)> = Vec::new();
     for t in found {
         let side = (sidecars_of_file.remove(&t.from).into_iter().flatten())
@@ -283,11 +271,10 @@ pub(crate) fn restore(
     put_back(steps, &came_out, error)
 }
 
-/// Returns the `sidecars` that a move to the trash took along, each given to the one of `files`
-/// it went with, and those whose file is not among `files`. So Adobe's sidecar of two RAW files
-/// of one name stem goes back with the file the delete counted it with, and with no other. A
-/// set is used rather than searches, so a delete of 50,000 photos with sidecars is undone in one
-/// pass.
+/// The `sidecars` that a move to the trash took along, each given to the one of `files` it went
+/// with, and those whose file is not among `files`. So Adobe's sidecar of two RAW files of one name
+/// stem goes back with the file the delete counted it with. In one pass, for a delete of 50,000
+/// photos.
 fn sidecars_by_file<'a>(
     files: &'a [PathBuf],
     sidecars: &'a [(PathBuf, PathBuf)],
@@ -304,21 +291,19 @@ fn sidecars_by_file<'a>(
     (by_file, alone)
 }
 
-/// Puts the files of `steps` back from the trash, each with its sidecars right after it. A file
-/// that cannot come back stays in the trash with its sidecars, and the next files still come
-/// back. So does a file one of whose sidecars cannot come back: it goes back into the trash with
-/// the sidecars that came, to be undone again, because the next file of its name would else pick
-/// up the sidecar left in the trash. A sidecar whose rename failed but may have been done is
-/// settled by its two names (`sidecar_back_after_all`). Returns the files put back, without the
-/// sidecars, the files whose rename out of the trash or back into it failed and may have been
-/// done, and the first error, which is `error` when that came before.
+/// Each file with its sidecars right after it. A file that cannot come back stays in the trash with
+/// its sidecars, and the next files still come back. A file one of whose sidecars cannot come back
+/// goes back into the trash with the sidecars that came, to be undone again, because the next file
+/// of its name would else pick up the sidecar left there. A sidecar whose rename failed but may
+/// have been done is settled by its two names (`sidecar_back_after_all`). `error` is one that came
+/// before.
 fn put_back(
     steps: Vec<(TrashEntry, bool, Vec<TrashEntry>)>,
     came_out: &HashSet<PathBuf>,
     mut error: Option<ShownText>,
 ) -> Restored {
     let error = &mut error;
-    // Each failed step is judged here, by one rule for every caller, before the caller is told.
+    // Each failed step is judged here, by one rule for every caller.
     let (mut coming, mut may_be_back) = (None, Vec::new());
     let on_back = &mut |step: Restoring| note_may_be_back(&step, &mut coming, &mut may_be_back);
     let rename = |t: &TrashEntry, on_back: &mut dyn FnMut(Restoring)| {
@@ -337,8 +322,7 @@ fn put_back(
     for (t, is_file, sides) in steps {
         let is_out = is_out_already(&t, came_out);
         if is_file {
-            // Its fingerprint in the trash, which the rename keeps, by which an Undo again
-            // tells it out after a rename that lost its answer.
+            // By which an Undo again tells it out after a rename that lost its answer.
             let fingerprint = crate::files::file_io::fingerprint(&t.file);
             on_back(Restoring::Coming(&t.from, fingerprint));
         }
@@ -365,9 +349,9 @@ fn put_back(
                         out.push(side);
                         continue;
                     }
-                    // A sidecar that may be at either name is taken to be at its own, so that
-                    // its file stays out with it. Its .trashinfo is kept, as it may be in the
-                    // trash too, and the error says to check both names.
+                    // A sidecar that may be at either name is taken to be at its own, so that its
+                    // file stays out with it. Its .trashinfo is kept, as it may be in the trash
+                    // too, and the error says to check both names.
                     None => {
                         error.get_or_insert(told);
                         continue;
@@ -378,8 +362,8 @@ fn put_back(
                 let mut may_be_back_in = false;
                 while let Some(last) = out.last() {
                     let back_in = Checked::in_the_trash(InTheTrash(&last.from));
-                    // A way back into the trash that may have been done leaves the name unknown,
-                    // so the log stays for the next start, and every .trashinfo stays too.
+                    // A way back into the trash that may have been done leaves the name unknown, so
+                    // the log stays for the next start, and every .trashinfo stays too.
                     let failed = match rename_never_over(back_in, &last.file).outcome() {
                         StepOutcome::Done(renamed) => {
                             renamed.stands_alone(StandsAlone::IntoTheTrash);
@@ -430,12 +414,10 @@ fn put_back(
     }
 }
 
-/// Removes the .trashinfo of each of the names `renamed` put back once its folder is synced, and
-/// tells the first failure in `error`. The names put back are on disk before their .trashinfo
-/// files go, with one sync for each folder of `syncs`. Otherwise a power cut could leave a file
-/// in the trash's files folder with no .trashinfo, where no trash view lists it and Undo cannot
-/// find it. A folder the disk did not take keeps its files' .trashinfo, which is harmless beside
-/// a file that came back.
+/// For each of the names `renamed` put back, with one sync for each folder of `syncs`. Otherwise a
+/// power cut could leave a file in the trash's files folder with no .trashinfo, where no trash view
+/// lists it and Undo cannot find it. A folder the disk did not take keeps its files' .trashinfo,
+/// which is harmless beside a file that came back. The first failure goes to `error`.
 fn remove_trashinfo_once_synced(
     renamed: &[TrashEntry],
     syncs: &crate::files::file_io::FolderSyncs,
@@ -453,28 +435,26 @@ fn remove_trashinfo_once_synced(
         });
         if is_on_disk {
             let trashinfo = Checked::in_the_trash(InTheTrash(&t.info));
-            // Not told: the file is back, and a .trashinfo left lists nothing, as its file is
-            // no longer in the trash.
+            // Not told: the file is back, and a .trashinfo left lists nothing, as its file is no
+            // longer in the trash.
             let _ = crate::files::file_io::remove_checked(trashinfo);
         }
     }
 }
 
-/// Returns whether the file of `step` is out of the trash already: an earlier Undo renamed it
-/// out without an answer (`came_out`), and its name in the trash is surely gone. It is a look
-/// of its own, before any step of this Undo, as no failed step is judged by one name.
+/// An earlier Undo renamed the file of `step` out without an answer (`came_out`), and its name in
+/// the trash is surely gone. It is a look of its own, before any step of this Undo, as no failed
+/// step is judged by one name.
 fn is_out_already(step: &TrashEntry, came_out: &HashSet<PathBuf>) -> bool {
     came_out.contains(&step.from) && crate::files::file_io::is_surely_gone(&step.file)
 }
 
-/// Settles where the sidecar `side` is after its rename out of the trash failed as `failed`. Its
-/// step, when done, is taken into the batch `pending`, whose folders the put back syncs.
-/// Returns `Some(true)` when it is out at its own name alone, `Some(false)` when it is surely
-/// still in the trash, and `None` when it may be at either name or is at neither, lost on the
-/// way. A rename that may have been done may have left it at both names, one file under two,
-/// which `journal::finish_step` puts right. Only sure looks at both names tell the rest
-/// (`StepError::where_the_file_is`): a failed look tells nothing, also not that the sidecar is
-/// out.
+/// After its rename out of the trash failed as `failed`. `Some(true)` when the sidecar is out at
+/// its own name alone, `Some(false)` when it is surely still in the trash, and `None` when it may
+/// be at either name or is at neither, lost on the way. A rename that may have been done may have
+/// left it at both names, one file under two, which `journal::finish_step` puts right. Only sure
+/// looks at both names tell the rest (`StepError::where_the_file_is`): a failed look does not tell
+/// that the sidecar is out.
 fn sidecar_back_after_all(
     side: &TrashEntry,
     failed: StepFailed,
@@ -485,7 +465,7 @@ fn sidecar_back_after_all(
         StepFailed::SurelyNot => return Some(false),
         StepFailed::MayHaveBeenDone => {}
     }
-    // The sidecar is in the trash, as for the rename out of it that failed (`put_back`).
+    // As for the rename out of it that failed (`put_back`).
     let in_the_trash = Checked::in_the_trash(InTheTrash(&side.file));
     match crate::files::journal::finish_step(in_the_trash, &side.from, pending) {
         StepLeft::AtNewName => Some(true),
@@ -494,11 +474,10 @@ fn sidecar_back_after_all(
     }
 }
 
-/// Notes in `may_be_back` the file of `step` whose rename out of the trash, or back into it,
-/// failed in a way that may have been done, with the fingerprint it had in the trash, which
-/// `coming` holds from the file's `Restoring::Coming`. Undo again then counts the file as out
-/// when its own name holds that file and the trash's name is gone. Before, only a rename out was
-/// noted, and a file whose rename back in lost its answer failed every later Undo (#281).
+/// The file of `step`, whose rename out of the trash, or back into it, failed in a way that may
+/// have been done, with the fingerprint it had in the trash, which `coming` holds from the file's
+/// `Restoring::Coming`. Undo again then counts the file as out when its own name holds that file
+/// and the trash's name is gone (#281).
 fn note_may_be_back(
     step: &Restoring,
     coming: &mut Option<(PathBuf, Option<FileFingerprint>)>,
@@ -507,8 +486,8 @@ fn note_may_be_back(
     match step {
         Restoring::Coming(from, fingerprint) => *coming = Some((from.to_path_buf(), *fingerprint)),
         Restoring::Failed(step_from, step_to, StepFailed::MayHaveBeenDone) => {
-            // The file's own name is the new name of a rename out, and the old name of a
-            // rename back in.
+            // The file's own name is the new name of a rename out, and the old name of a rename
+            // back in.
             let is_the_file = |at: &PathBuf| at == step_to || at == step_from;
             if let Some(file) = coming.take().filter(|(at, _)| is_the_file(at)) {
                 may_be_back.push(file);
@@ -533,25 +512,22 @@ fn first_of_each<K: Ord>(
     by_name
 }
 
-/// Moves `paths` to the trash with gio. Without gio (a .deb installed without its recommended
-/// packages, or a tar.gz or AppImage on a small system), every file goes by hand, as gio would
-/// move it. In a Flatpak, a file that the trash portal refused goes by hand too. The portal
-/// refuses a file that is not writable, because GLib hands it a descriptor open for writing,
-/// though a move needs only the folder.
+/// With gio. Without it (a .deb installed without its recommended packages, or a tar.gz or AppImage
+/// on a small system), every file goes by hand, as gio would move it. In a Flatpak, a file that the
+/// trash portal refused goes by hand too: the portal refuses a file that is not writable, because
+/// GLib hands it a descriptor open for writing, though a move needs only the folder.
 ///
-/// Returns each file that did not surely go, with the outcome of its step, which tells whether
-/// it may have gone all the same (`Stepped::failure`). When gio fails, each file
-/// is judged by a look at its own name, as gio goes on with the others after one fails
-/// (`left_by_a_program`). A file that nothing was at when it
-/// was to go by hand, as gio took it before it failed, went. Before, the callers judged a
-/// failed trash by a look at each file's old name, which a share's cache may still show (#308).
-/// Each name comes as the proof that it may be changed (`Checked`).
+/// Returns each file that did not surely go, with the outcome of its step, which tells whether it
+/// may have gone all the same (`Stepped::failure`). When gio fails, each file is judged by a look
+/// at its own name, as gio goes on with the others after one fails (`left_by_a_program`), so no
+/// caller judges by such a look, which a share's cache may answer wrongly (#308). A file that
+/// nothing was at when it was to go by hand, as gio took it before it failed, went.
 pub(crate) fn trash(checked: &[Checked<'_>]) -> Vec<(PathBuf, Stepped<Infallible>)> {
     use crate::files::external::{has_program, in_flatpak};
     let paths: Vec<PathBuf> = checked.iter().map(|c| c.path().to_path_buf()).collect();
     let paths = &paths[..];
-    // Tests trash by hand into their own home's trash, where Undo looks. gio would put the
-    // files into the user's own trash.
+    // Tests trash by hand into their own home's trash, where Undo looks. gio would put the files
+    // into the user's own trash.
     let has_gio = !cfg!(test) && has_program("gio");
     #[cfg(test)]
     if let Some(refused) = refused_in_a_test(paths) {
@@ -563,9 +539,9 @@ pub(crate) fn trash(checked: &[Checked<'_>]) -> Vec<(PathBuf, Stepped<Infallible
     let refused = match has_gio {
         false => Err(ShownText::untranslated("gio is not there")),
         true => {
-            // Within two minutes, because a share that stopped answering once left the delete
-            // running for good, with no Stop. One gio for every file, so thousands do not
-            // become thousands of processes.
+            // Within two minutes, because a share that stopped answering would leave the delete
+            // running for good, with no Stop. One gio for every file, so thousands do not become
+            // thousands of processes.
             let mut gio = crate::files::external::stoppable_command("gio");
             gio.args(["trash", "--"]).args(paths);
             let limit = crate::files::external::PROGRAM_TIME_LIMIT * 4;
@@ -580,7 +556,7 @@ pub(crate) fn trash(checked: &[Checked<'_>]) -> Vec<(PathBuf, Stepped<Infallible
     let (true, Some(home)) = (!has_gio || in_flatpak(), home) else {
         return left_by_a_program(paths, &e);
     };
-    // Each is tried by hand. One that gio took before it failed is not there to move.
+    // One that gio took before it failed is not there to move.
     let all: Vec<&Path> = paths.iter().map(PathBuf::as_path).collect();
     (trash_by_hand_anywhere(&all, &home).into_iter())
         .map(|(path, e)| {
@@ -591,8 +567,8 @@ pub(crate) fn trash(checked: &[Checked<'_>]) -> Vec<(PathBuf, Stepped<Infallible
         .collect()
 }
 
-/// Returns the files that a test's trash refuses (`GIO_REFUSES_IN_A_TEST`), taken by the first
-/// call that is given one of them, and `None` for any other call.
+/// By `GIO_REFUSES_IN_A_TEST`, taken by the first call that is given one of the files. `None` for
+/// any other call.
 #[cfg(test)]
 fn refused_in_a_test(paths: &[PathBuf]) -> Option<Vec<PathBuf>> {
     let is_given = |r: &Option<Vec<PathBuf>>| {
@@ -603,8 +579,8 @@ fn refused_in_a_test(paths: &[PathBuf]) -> Option<Vec<PathBuf>> {
         .then(|| GIO_REFUSES_IN_A_TEST.take())?
 }
 
-/// Trashes `paths` by hand as gio does, all but those of `refused`, and fails at the end when
-/// it refused any, as gio goes on with the other files after one fails.
+/// By hand, all but those of `refused`, and it fails at the end when it refused any, as gio goes on
+/// with the other files after one fails.
 #[cfg(test)]
 fn gio_in_a_test(paths: &[PathBuf], refused: &[PathBuf]) -> Result<(), ShownText> {
     let home = config::host_xdg_dir("XDG_DATA_HOME", ".local/share", "Trash");
@@ -621,10 +597,10 @@ fn gio_in_a_test(paths: &[PathBuf], refused: &[PathBuf]) -> Result<(), ShownText
     }
 }
 
-/// Returns each of `paths` that did not surely go when the program that was to trash them all
-/// failed saying `said`, with the error of its step, judged by the file's own name
-/// (`StepError::of_a_program`). The files that surely stayed come first, so that the failure
-/// told names one of them, the file the program's text is most likely about.
+/// When the program that was to trash them all failed saying `said`: those that did not surely go,
+/// each with the error of its step, judged by the file's own name (`StepError::of_a_program`). The
+/// files that surely stayed come first, so that the failure told names one of them, the file the
+/// program's text is most likely about.
 fn left_by_a_program(paths: &[PathBuf], said: &str) -> Vec<(PathBuf, Stepped<Infallible>)> {
     let mut left: Vec<(PathBuf, Stepped<Infallible>)> = (paths.iter())
         .map(|p| {
@@ -642,8 +618,7 @@ fn left_by_a_program(paths: &[PathBuf], said: &str) -> Vec<(PathBuf, Stepped<Inf
     left
 }
 
-/// Returns the failures of `trash`, each with the name of its file, as one text to tell, or
-/// `None` when every file went.
+/// Of `trash`, each with the name of its file, or `None` when every file went.
 pub(crate) fn told_failure(failed: &[(PathBuf, Stepped<Infallible>)]) -> Option<ShownText> {
     let (path, step) = failed.first()?;
     Some(crate::tf!(
@@ -653,18 +628,16 @@ pub(crate) fn told_failure(failed: &[(PathBuf, Stepped<Infallible>)]) -> Option<
     ))
 }
 
-/// Moves `paths` into a trash by hand, the one that gio would choose for each. A file on the file
-/// system of the home trash `home` goes there, named by its path as given. A file on another (a
-/// USB stick, a second disk) goes into the trash at the top of its own file system, as the trash
-/// spec says, named by its real path from that top. The top is found from the real path of the
-/// file's folder, so a file reached through a link to another disk goes to that disk's trash,
-/// where file managers look. A file on a network share is refused, as gio refuses it, so the
-/// window asks whether to delete it for good instead. Returns the files that did not go, each
-/// with its error.
+/// Into the trash that gio would choose for each. A file on the file system of the home trash
+/// `home` goes there, named by its path as given. A file on another (a USB stick, a second disk)
+/// goes into the trash at the top of its own file system, named by its real path from that top. The
+/// top is found from the real path of the file's folder, so a file reached through a link to
+/// another disk goes to that disk's trash, where file managers look. A file on a network share is
+/// refused, as gio refuses it, so the window asks whether to delete it for good instead.
 fn trash_by_hand_anywhere(paths: &[&Path], home: &Path) -> Vec<(PathBuf, std::io::Error)> {
     use crate::images::thumbs::uri_path;
-    // Each folder's trash is looked up once, because its real path, its disk's top and the
-    // file system's type take several system calls and a read of the mount table.
+    // Looked up once for each folder, because its real path, its disk's top and the file system's
+    // type take several system calls and a read of the mount table.
     let mut trash_of_folder: HashMap<&Path, std::io::Result<TrashPlace>> = HashMap::new();
     let mut by_trash: Vec<(Option<PathBuf>, Vec<_>)> = Vec::new();
     let mut failed = Vec::new();
@@ -681,8 +654,8 @@ fn trash_by_hand_anywhere(paths: &[&Path], home: &Path) -> Vec<(PathBuf, std::io
                 continue;
             }
         };
-        // The spec asks for a path relative to the top in a trash there, so that a stick
-        // mounted elsewhere next time still restores to its own folders.
+        // The spec asks for a path relative to the top in a trash there, so that a stick mounted
+        // elsewhere next time still restores to its own folders.
         let path_in_trashinfo = match &place.folder_from_top {
             None => uri_path(path),
             Some(folder) => uri_path(&folder.join(path.file_name().unwrap_or_default())),
@@ -693,7 +666,7 @@ fn trash_by_hand_anywhere(paths: &[&Path], home: &Path) -> Vec<(PathBuf, std::io
         }
     }
     for (top, files) in by_trash {
-        // A trash at a disk's top is opened and checked once, and used through what was opened.
+        // Opened and checked once, and used through what was opened.
         match top.as_deref().map(top_trash).transpose() {
             Ok(None) => failed.extend(trash_by_hand(home, &files)),
             Ok(Some(opened)) => {
@@ -709,10 +682,9 @@ fn trash_by_hand_anywhere(paths: &[&Path], home: &Path) -> Vec<(PathBuf, std::io
     failed
 }
 
-/// Returns the trash that the files of `folder` go to by hand (`trash_by_hand_anywhere`): the
-/// home trash `home` for a folder on its file system, and otherwise the user's trash at the top
-/// of the folder's own. Returns an error for a folder on a network share, and in a Flatpak for
-/// one on a mount of a folder alone.
+/// For the files of `folder` (`trash_by_hand_anywhere`): the home trash `home` for a folder on its
+/// file system, and otherwise the user's trash at the top of the folder's own. An error for a
+/// folder on a network share, and in a Flatpak for one on a mount of a folder alone.
 fn trash_place(folder: &Path, home: &Path) -> std::io::Result<TrashPlace> {
     use std::io::ErrorKind::{CrossesDevices, Unsupported};
     use std::os::unix::fs::MetadataExt;
@@ -737,11 +709,10 @@ fn trash_place(folder: &Path, home: &Path) -> std::io::Result<TrashPlace> {
     if kind.is_some_and(|kind| crate::files::file_io::is_remote(&kind)) {
         return Err(Unsupported.into());
     }
-    // A Flatpak with --filesystem=host may show a folder of the host's file system (/srv) by a
-    // bind mount of that folder alone. The walk up then stops at /srv, while the host's gio and
-    // file managers look at the file system's own top, so a file put in /srv/.Trash-UID would be
-    // listed by none of them. Such a file is refused, and the window asks to delete it for good.
-    // On the host, the walk up finds the top that gio finds.
+    // A Flatpak with --filesystem=host may show a folder of the host's file system (/srv) by a bind
+    // mount of that folder alone. The walk up then stops at /srv, while the host's gio and file
+    // managers look at the file system's own top, so a file put in /srv/.Trash-UID would be listed
+    // by none of them. Such a file is refused, and the window asks to delete it for good.
     if crate::files::external::in_flatpak() && !crate::files::file_io::is_mounted_whole(&top) {
         return Err(Unsupported.into());
     }
@@ -752,11 +723,10 @@ fn trash_place(folder: &Path, home: &Path) -> std::io::Result<TrashPlace> {
     })
 }
 
-/// Opens the user's trash folder at `top`, the top of a file system, as the trash spec says:
-/// `.Trash/UID` when the administrator made `.Trash` there with the sticky bit, and otherwise
-/// `.Trash-UID`. Either is made when it is not there yet. A folder that another user made first,
-/// or made a link, is not used. Returns the folder opened (`open_top_trash`), through which the
-/// files go in.
+/// The user's trash at `top`, the top of a file system, as the trash spec says: `.Trash/UID` when
+/// the administrator made `.Trash` there with the sticky bit, and otherwise `.Trash-UID`. Either is
+/// made when it is not there yet. A folder that another user made first, or made a link, is not
+/// used. The files go in through the folder opened (`open_top_trash`).
 fn top_trash(top: &Path) -> std::io::Result<std::fs::File> {
     use std::io::ErrorKind::{AlreadyExists, PermissionDenied};
     use std::os::unix::fs::DirBuilderExt;
@@ -767,8 +737,8 @@ fn top_trash(top: &Path) -> std::io::Result<std::fs::File> {
     };
     if let Some(shared) = open_top_trash(&top.join(".Trash"), None, true) {
         let own = crate::files::file_io::path_through(&shared).join(uid.to_string());
-        // The spec's fallback: a folder that cannot be made there, or that is not the user's
-        // own, sends the file to .Trash-UID.
+        // The spec's fallback: a folder that cannot be made there, or that is not the user's own,
+        // sends the file to .Trash-UID.
         if make(&own).is_ok()
             && let Some(own) = open_top_trash(&own, Some(uid), false)
         {
@@ -781,18 +751,8 @@ fn top_trash(top: &Path) -> std::io::Result<std::fs::File> {
     open_top_trash(&trash, Some(uid), false).ok_or(PermissionDenied.into())
 }
 
-/// Moves `files` into the trash folder `trash` by hand, as freedesktop.org's trash spec says, each
-/// with the text for its .trashinfo's `Path`. The .trashinfo files are made first, each under a
-/// name not taken (name.1.ext …), and are put on disk, with their names, by one sync of the
-/// trash's file system. Where that sync does not reach the disk (eCryptfs, FUSE, a share, a type
-/// not known), each .trashinfo is synced on its own and then its folder. Then each file is renamed
-/// into files/. So a power cut never leaves a file in the trash that no trash view lists and
-/// Undo cannot find, and on a local disk a hundred files cost one sync rather than a hundred. A
-/// move works only within one file system, and a file on another keeps its error. Returns the
-/// files that did not go, each with its error.
-/// Gives the .trashinfo written at `tmp` its name `trashinfo`. One whose name may have been
-/// given is told as one that was not, and its file stays out of the trash, as its own
-/// .trashinfo lists nothing.
+/// To the .trashinfo written at `tmp`. One whose name may have been given is told as one that was
+/// not, and its file stays out of the trash, as its own .trashinfo lists nothing.
 fn name_the_trashinfo(tmp: Checked<'_>, trashinfo: &Path) -> std::io::Result<()> {
     match rename_never_over(tmp, trashinfo).outcome() {
         StepOutcome::Done(renamed) => {
@@ -803,6 +763,13 @@ fn name_the_trashinfo(tmp: Checked<'_>, trashinfo: &Path) -> std::io::Result<()>
     }
 }
 
+/// Into the trash folder `trash`, as freedesktop.org's trash spec says, each of `files` with the
+/// text for its .trashinfo's `Path`. The .trashinfo files are made first, each under a name not
+/// taken (name.1.ext …), and are put on disk, with their names, by one sync of the trash's file
+/// system. Where that sync does not reach the disk (eCryptfs, FUSE, a share, a type not known),
+/// each is synced on its own and then its folder. Then each file is renamed into files/. So a power
+/// cut never leaves a file in the trash that no trash view lists and Undo cannot find. A file on
+/// another file system keeps its error. Returns the files that did not go, each with its error.
 fn trash_by_hand(trash: &Path, files: &[(&Path, String)]) -> Vec<(PathBuf, std::io::Error)> {
     use std::io::ErrorKind::AlreadyExists;
     use std::os::unix::fs::DirBuilderExt;
@@ -844,8 +811,8 @@ fn trash_by_hand(trash: &Path, files: &[(&Path, String)]) -> Vec<(PathBuf, std::
             let mut trashinfo = taken.clone();
             trashinfo.push(".trashinfo");
             let trashinfo = info.join(trashinfo);
-            // Made new, never over another's. It is put on disk below, with its name, by one
-            // sync for the whole batch, or synced here where that sync does not reach the disk.
+            // Made new, never over another's. It is put on disk below, with its name, by one sync
+            // for the whole batch, or synced here where that sync does not reach the disk.
             let tmp = crate::files::file_io::tmp_path(&trashinfo);
             let write = |f: &mut std::fs::File| std::io::Write::write_all(f, text.as_bytes());
             let give_name = |tmp: Checked<'_>| name_the_trashinfo(tmp, &trashinfo);
@@ -869,7 +836,7 @@ fn trash_by_hand(trash: &Path, files: &[(&Path, String)]) -> Vec<(PathBuf, std::
         }
     }
     let remove = |trashinfo: &Path| {
-        // A .trashinfo made just now, of a file not moved.
+        // Made just now, of a file not moved.
         let trashinfo = Checked::in_the_trash(InTheTrash(trashinfo));
         // Not told: the file's own failure is told, and a .trashinfo left lists no file.
         let _ = crate::files::file_io::remove_checked(trashinfo);
@@ -894,8 +861,8 @@ fn trash_by_hand(trash: &Path, files: &[(&Path, String)]) -> Vec<(PathBuf, std::
         #[cfg(test)]
         crate::support::threads::panic_in_a_test_at(path);
         let going = Checked::in_the_trash(InTheTrash(path));
-        // A move that may have been done keeps its .trashinfo, without which no trash view
-        // lists the file and Undo cannot find it.
+        // A move that may have been done keeps its .trashinfo, without which no trash view lists
+        // the file and Undo cannot find it.
         let e = match rename_never_over(going, &files_folder.join(&taken)).outcome() {
             StepOutcome::Done(renamed) => {
                 renamed.stands_alone(StandsAlone::IntoTheTrash);
@@ -914,26 +881,24 @@ fn trash_by_hand(trash: &Path, files: &[(&Path, String)]) -> Vec<(PathBuf, std::
             }
         }
     }
-    // A name that another program took in files/ after the look above is tried again, under a
-    // name that is free now.
+    // A name that another program took in files/ after the look above is tried again, under a name
+    // that is free now.
     if !taken_meanwhile.is_empty() {
         failed.extend(trash_by_hand(trash, &taken_meanwhile));
     }
     failed
 }
 
-/// Returns whether the name `taken` in the trash's `files_folder` may hold a file: a name whose
-/// look failed counts as taken. It is a look of its own, before the move into the trash, as no
-/// failed step is judged by one name.
+/// A name whose look failed counts as taken. It is a look of its own, before the move into the
+/// trash, as no failed step is judged by one name.
 fn is_taken_in(files_folder: &Path, taken: &std::ffi::OsStr) -> bool {
     !crate::files::file_io::is_surely_gone(&files_folder.join(taken))
 }
 
-/// Returns the name that a file called `name` takes in the trash's files/ folder at try `n`: the
-/// name itself, then name.1.ext, name.2.ext and so on. Its .trashinfo adds ten bytes to it, and
-/// a name may have no more than 255 bytes. So a long name loses the end of its stem, and also its
-/// extension when that is too long to leave any of the stem. The trash spec allows any name here,
-/// because the .trashinfo keeps the file's own path.
+/// At try `n`: the name itself, then name.1.ext, name.2.ext and so on. Its .trashinfo adds ten
+/// bytes to it, and a name may have no more than 255 bytes, so a long name loses the end of its
+/// stem, and also its extension when that is too long to leave any of the stem. The trash spec
+/// allows any name here, because the .trashinfo keeps the file's own path.
 fn name_in_trash(name: &std::ffi::OsStr, n: u32) -> OsString {
     use std::os::unix::ffi::{OsStrExt, OsStringExt};
     const MAX: usize = 255 - ".trashinfo".len();
@@ -952,17 +917,17 @@ fn name_in_trash(name: &std::ffi::OsStr, n: u32) -> OsString {
         tail.extend(ext.as_bytes());
     }
     let mut cut = stem.len().min(MAX - tail.len());
-    // The cut moves back to the start of a character, so that a UTF-8 name stays UTF-8.
+    // Back to the start of a character, so that a UTF-8 name stays UTF-8.
     while cut > 0 && cut < stem.len() && stem[cut] & 0xC0 == 0x80 {
         cut -= 1;
     }
     OsString::from_vec([&stem[..cut], &tail[..]].concat())
 }
 
-/// The trash folders a file at `path` may have gone to, each with the folder its relative paths
-/// start from: the home trash, and the two at the top of the file system `path` is on. That top
-/// is found from the real path of the file's folder, as the trash by hand finds it. Each folder
-/// at the top comes opened and checked (`open_top_trash`), to be read through what was opened.
+/// That a file at `path` may have gone to, each with the folder its relative paths start from: the
+/// home trash, and the two at the top of the file system `path` is on, found from the real path of
+/// the file's folder, as the trash by hand finds it. Each folder at the top comes opened and
+/// checked (`open_top_trash`), to be read through what was opened.
 pub(crate) fn trash_dirs(path: &Path) -> Vec<(PathBuf, PathBuf, Option<std::fs::File>)> {
     use crate::files::file_io::path_through;
     // In a Flatpak, gio trash goes through the trash portal, into the host's trash.
@@ -988,9 +953,8 @@ pub(crate) fn trash_dirs(path: &Path) -> Vec<(PathBuf, PathBuf, Option<std::fs::
     dirs
 }
 
-/// Returns the top of the file system that the folder `real_folder` is on: the last folder up
-/// from it on the same device. The folder is given by its real path, because a walk up from a
-/// link's name would stop at the link. Returns `None` when the folder cannot be read.
+/// The last folder up from `real_folder` on the same device. It is given by its real path, because
+/// a walk up from a link's name would stop at the link. `None` when the folder cannot be read.
 fn top_of_file_system(real_folder: &Path) -> Option<PathBuf> {
     use std::os::unix::fs::MetadataExt;
     let dev = |p: &Path| {
@@ -1007,7 +971,7 @@ fn top_of_file_system(real_folder: &Path) -> Option<PathBuf> {
     Some(top.to_path_buf())
 }
 
-/// Returns the user ID that Glimt runs as, or `None` when it cannot be read.
+/// That Glimt runs as, or `None` when it cannot be read.
 fn own_uid() -> Option<u32> {
     use std::os::unix::fs::MetadataExt;
     crate::files::file_io::look_through(Path::new("/proc/self"))
@@ -1016,15 +980,14 @@ fn own_uid() -> Option<u32> {
         .ok()
 }
 
-/// Opens `dir` as a trash folder at the top of a file system, when it may be used as one, as
-/// freedesktop.org asks: a folder, not a link, of user `uid` (any user's for `None`), and `sticky`
-/// where every user shares it (.Trash), so none can put a folder of another's name in it. Another
-/// user who can write at the top (a shared disk, a stick) could else make .Trash-1000 first, with a
-/// .trashinfo of a later date for a file just thrown away, and Undo would put their file in its
-/// place. The checks are made on the folder opened, and the caller works in it through
-/// `file_io::path_through`. So a name that another user swaps for a link or another folder after
-/// the check sends no file there, and no .trashinfo is read from there. Returns `None` when the
-/// folder may not be used.
+/// `dir`, when it may be used as a trash folder at the top of a file system, as freedesktop.org
+/// asks: a folder, not a link, of user `uid` (any user's for `None`), and `sticky` where every user
+/// shares it (.Trash), so none can put a folder of another's name in it. Another user who can write
+/// at the top (a shared disk, a stick) could else make .Trash-1000 first, with a .trashinfo of a
+/// later date for a file just thrown away, and Undo would put their file in its place. The checks
+/// are made on the folder opened, and the caller works in it through `file_io::path_through`, so a
+/// name that another user swaps after the check sends no file there, and no .trashinfo is read from
+/// there.
 fn open_top_trash(dir: &Path, uid: Option<u32>, sticky: bool) -> Option<std::fs::File> {
     use std::os::unix::fs::MetadataExt;
     let opened = crate::files::file_io::open_folder_not_through_link(dir).ok()?;
@@ -1037,7 +1000,7 @@ fn open_top_trash(dir: &Path, uid: Option<u32>, sticky: bool) -> Option<std::fs:
     is_usable.then_some(opened)
 }
 
-/// What the trash folder `dir` holds, its relative paths read from `top`.
+/// Its relative paths are read from `top`.
 fn read_trash(dir: &Path, top: &Path) -> Vec<TrashEntry> {
     use std::os::unix::ffi::OsStrExt;
     let entries = std::fs::read_dir(dir.join("info"))
@@ -1047,8 +1010,8 @@ fn read_trash(dir: &Path, top: &Path) -> Vec<TrashEntry> {
     (entries)
         .filter_map(|e| {
             let info = e.path();
-            // The name as bytes, since gio names the entry with the file's own name, which need
-            // not be UTF-8.
+            // As bytes, since gio names the entry with the file's own name, which need not be
+            // UTF-8.
             let name = info.file_name()?.as_bytes().strip_suffix(b".trashinfo")?;
             let name = std::ffi::OsStr::from_bytes(name);
             let text = crate::images::decode::read_head(&info, MAX_TRASHINFO_BYTES + 1).ok()?;
@@ -1067,9 +1030,8 @@ fn read_trash(dir: &Path, top: &Path) -> Vec<TrashEntry> {
         .collect()
 }
 
-/// Reads a `.trashinfo` file's `text`, its path read from `top`. Returns where the file was
-/// and when it was trashed, or `None` without a path. A trash on a stick or a shared disk is
-/// outside data, so the text may hold anything.
+/// Where the file was, read from `top`, and when it was trashed, or `None` without a path. A trash
+/// on a stick or a shared disk is outside data, so the text may hold anything.
 fn read_trash_info(text: &str, top: &Path) -> Option<(PathBuf, String)> {
     use std::os::unix::ffi::OsStringExt;
     let value = |key: &str| text.lines().find_map(|l| l.strip_prefix(key));
@@ -1082,12 +1044,8 @@ fn read_trash_info(text: &str, top: &Path) -> Option<(PathBuf, String)> {
 mod tests {
     use crate::files::transfer_plan::StepFailed;
 
-    /// A file whose move into the trash lost its answer, where no look can tell where it is,
-    /// is told as one that may have gone, by the outcome its step was judged to have
-    /// (`Stepped::failure`). A file that nothing was at went. Before, the trash told only a text,
-    /// and its callers judged each file by a look at its old name alone, which a share's cache
-    /// may still show (#308).
-    /// Risk: a share's cached name makes a file that went to the trash count as one that stayed.
+    /// No look can tell where the file is. A file that nothing was at went. Risk: a share's cached
+    /// name makes a file that went to the trash count as one that stayed (#308).
     #[test]
     fn a_trash_that_lost_its_answer_is_told_as_one_that_may_have_gone() {
         let dir = crate::support::test_support::temp_dir();
@@ -1108,9 +1066,8 @@ mod tests {
         );
     }
 
-    /// A sidecar whose rename out of the trash may have been done, and which is at neither of
-    /// its names, counts as neither out nor in the trash, so its loss is told. Before, the gone
-    /// name in the trash counted it as out at its own name.
+    /// Its rename out of the trash may have been done, and it counts as neither out nor in the
+    /// trash. Risk: its loss is not told.
     #[test]
     fn a_sidecar_at_neither_name_is_not_taken_for_one_put_back() {
         let dir = crate::support::test_support::temp_dir();
@@ -1130,8 +1087,7 @@ mod tests {
         );
     }
 
-    /// A `.trashinfo` file damaged in any way is read without a panic, and a whole one gives
-    /// its path, percent-decoded, and its date.
+    /// A whole one gives its path, percent-decoded, and its date.
     #[test]
     fn survives_broken_trash_info() {
         let top = std::path::Path::new("/media/stick");
@@ -1144,13 +1100,12 @@ mod tests {
         }
     }
 
-    /// Held by the tests that trash into /dev/shm's top trash, as each removes that trash's
-    /// folders when it is done, which would take them away under another such test.
+    /// Held by the tests that trash into /dev/shm's top trash, as each removes that trash's folders
+    /// when it is done, which would take them away under another such test.
     static SHM_TRASH: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
-    /// Each sidecar trashed with its files goes back with the file the delete counted it with:
-    /// Adobe's sidecar of two RAW files of one stem with the one that took it, here the second.
-    /// A sidecar of no file there comes back alone.
+    /// As the delete counted it: Adobe's sidecar of two RAW files of one stem with the one that
+    /// took it, here the second. A sidecar of no file there comes back alone.
     #[test]
     fn each_sidecar_goes_back_with_one_file() {
         let p = |name: &str| std::path::PathBuf::from(format!("/pics/{name}"));
@@ -1172,7 +1127,7 @@ mod tests {
         assert_eq!(alone, [&p("c.xmp")]);
     }
 
-    /// Gives each of Glimt's own `sidecars` the file it is named for, as the delete records it.
+    /// As the delete records them.
     fn owned_by_their_names(
         sidecars: Vec<std::path::PathBuf>,
     ) -> Vec<(std::path::PathBuf, std::path::PathBuf)> {
@@ -1181,9 +1136,8 @@ mod tests {
             .collect()
     }
 
-    /// A file that is not writable goes into the trash by hand as the trash spec says, a second
-    /// of the same name beside it, and the trash reader of Undo finds both where they were. Each
-    /// .trashinfo is on disk with its folder before its file moves.
+    /// As the trash spec says, for a file that is not writable, a second of the same name beside
+    /// it. Each .trashinfo is on disk with its folder before its file moves, and Undo finds both.
     #[test]
     fn trashes_by_hand() {
         use std::os::unix::fs::PermissionsExt;
@@ -1217,8 +1171,8 @@ mod tests {
         assert_eq!(back, want);
     }
 
-    /// A move into the trash whose result the disk did not give (EIO after the file was linked
-    /// into files/) keeps its .trashinfo, so that the trash lists the file and Undo finds it.
+    /// EIO after the file was linked into files/. Risk: no trash view lists the file, and Undo
+    /// cannot find it.
     #[test]
     fn a_move_into_the_trash_that_may_have_been_done_keeps_its_trashinfo() {
         let dir = crate::support::test_support::temp_dir();
@@ -1238,10 +1192,10 @@ mod tests {
         assert_eq!(listed.iter().map(|t| &t.from).collect::<Vec<_>>(), [&a]);
     }
 
-    /// Without gio, a file on another file system than the home trash (a USB stick) goes by
-    /// hand into `.Trash-UID` at the top of its own file system, and Undo puts it back from
-    /// there. The test needs /dev/shm on another file system than the temporary folder, as in
-    /// Docker and on GitHub's runners, and passes over the rest where it is not.
+    /// Without gio, a file on another file system than the home trash (a USB stick) goes into
+    /// `.Trash-UID` at the top of its own, and Undo puts it back from there. The test needs
+    /// /dev/shm on another file system than the temporary folder, as in Docker and on GitHub's
+    /// runners, and passes over the rest where it is not.
     #[test]
     fn trashes_a_file_on_another_disk_by_hand() {
         let _shm = crate::support::threads::lock_even_if_poisoned(&SHM_TRASH);
@@ -1282,12 +1236,9 @@ mod tests {
         }
     }
 
-    /// A file reached through a link to another disk goes by hand into the trash at the top of
-    /// that disk, where gio and KIO look, not into a `.Trash-UID` in the folder the link points
-    /// to. Its .trashinfo names it by its real path relative to that top, as the trash spec
-    /// asks of a trash under a disk's top, and Undo puts it back under the name it was given.
-    /// The test needs /dev/shm on another file system than the temporary folder, as in Docker
-    /// and on GitHub's runners, and passes over the rest where it is not.
+    /// Where gio and KIO look, not into a `.Trash-UID` in the folder the link points to. Its
+    /// .trashinfo names it by its real path relative to that top, and Undo puts it back under the
+    /// name it was given. The test needs /dev/shm as `trashes_a_file_on_another_disk_by_hand` does.
     #[test]
     fn trashes_a_file_reached_through_a_link_into_its_disks_top_trash() {
         let _shm = crate::support::threads::lock_even_if_poisoned(&SHM_TRASH);
@@ -1339,11 +1290,9 @@ mod tests {
         }
     }
 
-    /// A trash folder at a disk's top that another user swaps for a link to a folder of theirs,
-    /// after Glimt checked it and before the file goes in, gets the file all the same: the file
-    /// goes into the folder that was checked, never through the link. Both of the spec's folders
-    /// are tried, `.Trash-UID` (#107) and `.Trash/UID` (#114). The test needs /dev/shm on another
-    /// file system than the temporary folder, as in Docker and on GitHub's runners.
+    /// Another user swaps it for a link to a folder of theirs. The file goes into the folder that
+    /// was checked, never through the link, for `.Trash-UID` (#107) and `.Trash/UID` (#114). The
+    /// test needs /dev/shm as `trashes_a_file_on_another_disk_by_hand` does.
     #[test]
     fn a_trash_folder_swapped_after_its_check_still_gets_the_file() {
         use std::os::unix::fs::PermissionsExt;
@@ -1403,10 +1352,9 @@ mod tests {
         }
     }
 
-    /// Undo reads a trash folder at a disk's top through the folder it checked. One whose name
-    /// another user swaps for a link to a folder of theirs after the check, with a .trashinfo for
-    /// the same file in it, gives back the user's own file, not theirs. The test needs /dev/shm
-    /// on another file system than the temporary folder, as in Docker and on GitHub's runners.
+    /// Another user swaps its name after the check for a link to a folder of theirs, with a
+    /// .trashinfo for the same file in it. Risk: Undo gives back their file. The test needs
+    /// /dev/shm as `trashes_a_file_on_another_disk_by_hand` does.
     #[test]
     fn undo_reads_the_trash_folder_it_checked() {
         let _shm = crate::support::threads::lock_even_if_poisoned(&SHM_TRASH);
@@ -1471,9 +1419,8 @@ mod tests {
         }
     }
 
-    /// Returns the top of /dev/shm's file system when it is another file system than the
-    /// temporary folder's, as in Docker and on GitHub's runners. Returns `None` elsewhere, and
-    /// the test that asked is passed over.
+    /// Of /dev/shm's file system, when it is another than the temporary folder's, as in Docker and
+    /// on GitHub's runners. `None` elsewhere, and the test that asked is passed over.
     fn other_disk_top() -> Option<std::path::PathBuf> {
         use std::os::unix::fs::MetadataExt;
         let shm = std::path::Path::new("/dev/shm");
@@ -1485,8 +1432,7 @@ mod tests {
         super::top_of_file_system(shm)
     }
 
-    /// A file on the disk of the home trash is named in its .trashinfo by its absolute path,
-    /// with the bytes that a URL may not hold escaped, as the trash spec asks.
+    /// With the bytes that a URL may not hold escaped, as the trash spec asks.
     #[test]
     fn names_a_file_in_the_home_trash_by_its_absolute_path() {
         let dir = crate::support::test_support::temp_dir();
@@ -1516,10 +1462,8 @@ mod tests {
         std::fs::remove_file(&entry.info).unwrap();
     }
 
-    /// When gio fails, each file is judged by its own name, as gio goes on with the others. One
-    /// that went is no failure and keeps its Undo, one still there on a local disk surely stayed
-    /// and is told first, and one on a share, or one whose look fails, may have gone. Before, all
-    /// of them counted as files that may have gone.
+    /// gio goes on with the others. One that went is no failure, one still there on a local disk
+    /// surely stayed and is told first, and one on a share, or one whose look fails, may have gone.
     /// Risk: after gio fails, the files that went lose their Undo.
     #[test]
     fn a_failed_program_leaves_each_file_judged_by_its_own_name() {
@@ -1545,10 +1489,8 @@ mod tests {
         assert_eq!(left[2].1.failure().1, StepFailed::MayHaveBeenDone);
     }
 
-    /// Files trashed by hand together have their .trashinfo files put on disk with one sync of
-    /// the trash's file system, not one for each file or its name, before any of them moves. A
-    /// sync takes tens of milliseconds on a USB stick, so one for each file made a large delete
-    /// take hours. Before 0.84, each .trashinfo was still synced on its own.
+    /// And before any of them moves. A sync takes tens of milliseconds on a USB stick, so one for
+    /// each file makes a large delete take hours.
     #[test]
     fn syncs_the_trash_once_for_files_trashed_together() {
         let dir = crate::support::test_support::temp_dir();
@@ -1567,8 +1509,8 @@ mod tests {
             std::fs::remove_dir_all(&dir).unwrap();
             return;
         }
-        // On a disk of its own, as the home folder in a container may be on overlayfs, where
-        // each .trashinfo is synced on its own.
+        // On a disk of its own, as the home folder in a container may be on overlayfs, where each
+        // .trashinfo is synced on its own.
         crate::files::new_names::test_mount(&home.join("info"), Some("ext4"));
         crate::files::file_io::FOLDERS_SYNCED.take();
         crate::files::file_io::FILES_SYNCED.take();
@@ -1591,10 +1533,8 @@ mod tests {
         }
     }
 
-    /// Files trashed by hand into a trash on FUSE or a share have each .trashinfo synced on its
-    /// own, and then its folder, before any file moves. A sync of the whole file system does not
-    /// reach the disk there, so a power cut could leave a file in the trash that no trash view
-    /// lists. In 0.84 before this, they were left to that sync alone.
+    /// On FUSE or a share, and then its folder, before any file moves. Risk: a power cut leaves a
+    /// file in the trash that no trash view lists.
     #[test]
     fn syncs_each_trashinfo_where_a_file_system_sync_does_not_reach_the_disk() {
         let dir = crate::support::test_support::temp_dir();
@@ -1621,8 +1561,8 @@ mod tests {
         assert!(files.iter().all(|f| !f.exists()));
     }
 
-    /// A file whose name leaves no room for ".trashinfo" goes into the trash by hand under a
-    /// shorter name, a second of the same name beside it, and Undo finds both where they were.
+    /// No room is left for ".trashinfo", so it takes a shorter name, and so does a second of the
+    /// same name. Undo finds both.
     #[test]
     fn trashes_a_long_name_by_hand() {
         let dir = crate::support::test_support::temp_dir();
@@ -1654,8 +1594,7 @@ mod tests {
         assert_eq!(super::name_in_trash(ext.as_ref(), 1), "a.1");
     }
 
-    /// A moved file, a file in a moved folder, and one not moved; no trailing slash. A
-    /// .trashinfo larger than `MAX_TRASHINFO_BYTES` is passed over.
+    /// A moved file, a file in a moved folder, and one not moved; no trailing slash.
     #[test]
     fn reads_the_trash() {
         let dir = crate::support::test_support::temp_dir();
@@ -1695,8 +1634,7 @@ mod tests {
         );
     }
 
-    /// A trash folder at the top of a file system is read only when it is the user's own folder
-    /// (not a link, not another user's), and one in .Trash only when .Trash has the sticky bit.
+    /// Not a link, not another user's, and one in .Trash only when .Trash has the sticky bit.
     #[test]
     fn reads_only_the_users_own_trash_folders() {
         use std::os::unix::fs::{MetadataExt, PermissionsExt};
@@ -1720,8 +1658,8 @@ mod tests {
         assert!(super::open_top_trash(&shared, None, true).is_some());
     }
 
-    /// At a disk's top, the user's trash is `.Trash/UID` when the administrator's `.Trash` has
-    /// the sticky bit, and `.Trash-UID` otherwise, as the trash spec says.
+    /// `.Trash/UID` when the administrator's `.Trash` has the sticky bit, and `.Trash-UID`
+    /// otherwise.
     #[test]
     fn chooses_the_top_trash_as_the_spec_says() {
         use std::os::unix::fs::{MetadataExt, PermissionsExt};
@@ -1740,8 +1678,7 @@ mod tests {
         assert!(super::open_top_trash(&shared, Some(uid), false).is_some());
     }
 
-    /// A trash entry whose name is not UTF-8, as gio makes for such a file, is read with the
-    /// name's own bytes.
+    /// As gio makes for such a file.
     #[test]
     fn reads_a_name_that_is_not_utf8() {
         use std::os::unix::ffi::OsStrExt;
@@ -1758,9 +1695,8 @@ mod tests {
         assert_eq!(read[0].from, std::path::Path::new("/photos").join(name));
     }
 
-    /// Undo of a move to the trash puts back what that move put there and nothing else: not an
-    /// older sidecar of the same name, which belonged to another file (January's IMG_0001.jpg.xmp
-    /// came back on today's IMG_0001.jpg), and not over a file there; with the sidecar it moved.
+    /// Risk: an older sidecar of the same name, which belonged to another file, comes back
+    /// (January's IMG_0001.jpg.xmp on today's IMG_0001.jpg), or a file there is written over.
     #[test]
     fn restores_only_what_the_move_trashed() {
         use std::time::{Duration, SystemTime};
@@ -1818,8 +1754,8 @@ mod tests {
         crate::files::file_io::FOLDERS_SYNCED.take();
         let super::Restored { back, error, .. } =
             super::restore(&trash_move(&["IMG_0002.jpg"], &["IMG_0002.jpg.xmp"]), dirs);
-        // The names put back are on disk before their .trashinfo files go, with one sync for
-        // the folder of both.
+        // The names put back are on disk before their .trashinfo files go, with one sync for the
+        // folder of both.
         assert_eq!(
             crate::files::file_io::FOLDERS_SYNCED.take(),
             std::slice::from_ref(&photos)
@@ -1906,8 +1842,8 @@ mod tests {
         assert_eq!((back, error), (vec![photos.join("IMG_0006.jpg")], None));
         let got = std::fs::read_to_string(photos.join("IMG_0006.jpg")).unwrap();
         assert_eq!(got, "other");
-        // A sidecar alone at the name holds its file back, unless it is the file's own, which
-        // the move could not take to the trash. Then the file comes back beside it.
+        // A sidecar alone at the name holds its file back, unless it is the file's own, which the
+        // move could not take to the trash. Then the file comes back beside it.
         trashed("IMG_0008.jpg", "IMG_0008.jpg", now);
         std::fs::write(photos.join("IMG_0008.jpg.xmp"), "own").unwrap();
         let alone = super::restore(&trash_move(&["IMG_0008.jpg"], &[]), dirs);
@@ -1921,8 +1857,8 @@ mod tests {
         assert_eq!((back, error), (vec![photos.join("IMG_0008.jpg")], None));
     }
 
-    /// Undo from the trash puts each file back with its sidecar, so a file that cannot come back
-    /// never leaves a restored file's sidecar in the trash.
+    /// Each file is put back with its sidecar, so one that cannot come back never leaves a restored
+    /// file's sidecar in the trash.
     #[test]
     fn a_failed_restore_never_splits_a_file_from_its_sidecar() {
         let dir = crate::support::test_support::temp_dir();
@@ -1963,8 +1899,8 @@ mod tests {
         assert!(x.join("a.jpg.xmp").exists());
     }
 
-    /// Risk: a Move to Trash's take-back, or a start's, leaves a photo in the trash, apart from
-    /// the sidecar the trash refused, when the look at it there fails, though its own log knows it.
+    /// Risk: a Move to Trash's take-back leaves a photo in the trash, apart from the sidecar the
+    /// trash refused, when the look at it there fails, though its own log knows it.
     #[test]
     fn a_take_back_puts_back_a_file_whose_look_in_the_trash_fails() {
         let dir = crate::support::test_support::temp_dir();
@@ -1999,9 +1935,8 @@ mod tests {
         assert_eq!(std::fs::read_to_string(&a).unwrap(), "a");
     }
 
-    /// Undo of a move to the trash looks up the trash folders once for each folder of the files,
-    /// not once for each file and sidecar. Each look-up takes a dozen system calls or more, so a
-    /// delete of 500,000 files took millions of them to undo.
+    /// Each look-up takes a dozen system calls or more, so one for each file and sidecar would be
+    /// millions of them for 500,000 files.
     #[test]
     fn undo_looks_up_the_trash_folders_once_for_each_folder() {
         let dir = crate::support::test_support::temp_dir();
@@ -2055,8 +1990,7 @@ mod tests {
         assert_eq!(looked_up.get(), spellings);
     }
 
-    /// Undo from the trash leaves a file in the trash when its sidecar cannot come back, and says
-    /// so. Before, the file came back without its sidecar, which waited in the trash.
+    /// Risk: the file comes back, and its sidecar waits in the trash.
     #[test]
     fn a_file_comes_back_from_the_trash_only_with_its_sidecar() {
         let dir = crate::support::test_support::temp_dir();
@@ -2098,10 +2032,8 @@ mod tests {
         assert!(trash.join("files/a.jpg").exists() && trash.join("info/a.jpg.trashinfo").exists());
     }
 
-    /// Undo from the trash whose file goes back into the trash, as its sidecar cannot come out,
-    /// and whose way back may have been done, keeps the file's .trashinfo and does not count the
-    /// file as back. Before, the file counted as back and its .trashinfo went, so a file back in
-    /// the trash was listed by no trash view.
+    /// The file goes back into the trash, as its sidecar cannot come out. Risk: the file counts as
+    /// back and its .trashinfo goes, so a file back in the trash is listed by no trash view.
     #[test]
     fn a_way_back_into_the_trash_that_may_have_been_done_keeps_the_trashinfo() {
         let dir = crate::support::test_support::temp_dir();
@@ -2141,9 +2073,8 @@ mod tests {
         assert!(restored.back.is_empty(), "{:?}", restored.error);
         assert!(restored.error.is_some());
         assert!(trash.join("info/a.jpg.trashinfo").exists());
-        // The file is remembered as out without an answer, so that a later Undo, once the
-        // share shows it out alone, counts it as back (#281). Before, it was not, and every
-        // later Undo failed, as its own name was taken by the file.
+        // A later Undo, once the share shows the file out alone, counts it as back. Risk: every
+        // later Undo fails, as its own name is taken by the file (#281).
         let out_without_answer: std::collections::HashMap<_, _> =
             restored.out_without_answer().collect();
         assert_eq!(
@@ -2160,11 +2091,10 @@ mod tests {
         assert_eq!(back, [x.join("a.jpg")], "{error:?}");
     }
 
-    /// A sidecar whose way back from the trash failed with an error that may hide a rename done
-    /// (an unlink whose answer was lost) is put at its own name alone, and its photo stays out
-    /// with it. Before 0.81, the photo went back into the trash while the sidecar was also at its
-    /// name, and after it, the sidecar stayed under both names, its name in the trash beside a
-    /// .trashinfo that the next file of its name would take back.
+    /// A sidecar whose way back failed with an error that may hide a rename done (an unlink whose
+    /// answer was lost) is put at its own name alone. Risk: the photo goes back into the trash
+    /// while the sidecar is also at its name, or the sidecar stays under both names, where the next
+    /// file of its name would take it back.
     #[test]
     fn a_file_stays_out_of_the_trash_when_its_sidecar_may_be_back() {
         let dir = crate::support::test_support::temp_dir();
@@ -2194,8 +2124,8 @@ mod tests {
             collection: None,
         };
         let dirs = |_: &std::path::Path| vec![(trash.clone(), "/".into(), None)];
-        // The sidecar is linked at its name, and the unlink of its name in the trash fails
-        // with an error that says nothing of what was done.
+        // The sidecar is linked at its name, and the unlink of its name in the trash fails with an
+        // error that says nothing of what was done.
         let share = crate::support::test_support::SimulatedShare::over(&dir);
         share.cannot_rename_in_one_step();
         share.unlink_fails(&trash.join("files/a.jpg.xmp"), libc::EIO);
@@ -2212,8 +2142,7 @@ mod tests {
         assert!(!trash.join("info/a.jpg.xmp.trashinfo").exists());
     }
 
-    /// A file that cannot come back from the trash stays there with its sidecar, and the files
-    /// after it still come back. Undo stopped at the first one.
+    /// It stays in the trash with its sidecar.
     #[test]
     fn a_file_that_cannot_come_back_holds_none_back() {
         let dir = crate::support::test_support::temp_dir();
@@ -2253,8 +2182,8 @@ mod tests {
         assert!(trash.join("files/b.jpg.xmp").exists());
     }
 
-    /// Undo from the trash leaves a file in the trash when a sidecar of its name has appeared
-    /// since, so the photo neither gets that sidecar's keywords nor loses its own.
+    /// The file stays in the trash, so the photo neither gets that sidecar's keywords nor loses its
+    /// own.
     #[test]
     fn a_restore_is_refused_by_a_sidecar_that_took_the_name() {
         let dir = crate::support::test_support::temp_dir();
@@ -2293,10 +2222,9 @@ mod tests {
         assert_eq!(stranger, "stranger");
     }
 
-    /// A file named through a link to another disk (a collection's entry `~/link/a.jpg` with
-    /// `~/link` → `/media/disk/photos`) goes to that disk's trash, where gio records it by its
-    /// real path from the disk's top. Undo finds it there, with its sidecar, and puts it back
-    /// under the name the list gave it.
+    /// A collection's entry `~/link/a.jpg` with `~/link` → `/media/disk/photos` goes to that disk's
+    /// trash, where gio records it by its real path from the disk's top. Undo puts it back, with
+    /// its sidecar, under the name the list gave it.
     #[test]
     fn restores_a_file_named_through_a_link_to_another_disk() {
         let dir = crate::support::test_support::temp_dir();

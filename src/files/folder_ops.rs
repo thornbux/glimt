@@ -15,19 +15,18 @@ use crate::viewer::view::Failure;
 use eframe::egui;
 use std::path::{Path, PathBuf};
 
-/// What became of a Rename Folder (`rename_folder_logged`).
 pub(super) enum FolderRenameEnded {
-    /// The folder has its new name, and a failed sync of the new name is told.
+    /// A failed sync of the new name is told.
     HasItsNewName(Option<Told>),
     /// Another folder is at its path now, which keeps its name.
     NotThePicked(Told),
-    /// The folder kept its name, as its log or its rename failed.
+    /// Its log or its rename failed.
     KeptItsName(Told),
 }
 
 impl crate::App {
-    /// Renames `folder_target` within its parent, never over another folder. The open folder,
-    /// or one inside it, is followed to the new name.
+    /// `folder_target`, within its parent, never over another folder. The open folder, or one
+    /// inside it, is followed to the new name.
     pub(crate) fn rename_folder(&mut self, ctx: &egui::Context, name: &str) {
         let Some(picked) = self.dialogs.take_picked_folder() else {
             return;
@@ -39,16 +38,16 @@ impl crate::App {
         if new == old {
             return;
         }
-        // This runs in the background, because a folder on a share that stopped answering
-        // would hold the window until the rename returns. What follows it comes back through
-        // `report_tx`. The new name is held too, as the marks of the folder's files follow
-        // there and would replace those that a job log cut short keeps under it.
+        // In the background, because a folder on a share that stopped answering would hold the
+        // window until the rename returns. What follows it comes back through `report_tx`. The new
+        // name is held too, as the marks of the folder's files follow there and would replace those
+        // that a job log cut short keeps under it.
         let report_tx = self.file_operations.report_sender();
         let renamed = vec![old.clone(), new.clone()];
         self.run_in_background(ctx, renamed, Names::Moved, move || {
             // A camera card refuses some characters, and its own error would not say which. The
-            // look at its file system reads only the mount table, but that is a file, which the
-            // window's thread never reads, so the look is made here.
+            // look at its file system reads the mount table, which the window's thread never does,
+            // so it is made here.
             let new_name = std::slice::from_ref(&new);
             if let Some(refused) = refused_on_fat(new_name, file_system_type_or_test) {
                 return Some(Told::Error(not_renamed(refused)));
@@ -75,12 +74,12 @@ impl crate::App {
         });
     }
 
-    /// Makes the window follow the folder `old`, which was renamed to `new`.
+    /// The window follows the folder.
     pub(super) fn folder_renamed(&mut self, ctx: &egui::Context, old: PathBuf, new: PathBuf) {
         self.tree.forget(&old);
-        // When several folders are shown together, the renamed one is read under its new
-        // name. In a collection, its own file follows the folder it is in, and its images in
-        // the folder follow it to the new name, in its file too.
+        // When several folders are shown together, the renamed one is read under its new name. In a
+        // collection, its own file follows the folder it is in, and its images in the folder follow
+        // it to the new name, in its file too.
         self.folder.follow_rename(&old, &new);
         self.follow_moved_paths(vec![(old.clone(), new.clone())], Transfer::Move);
         #[cfg(feature = "marks")]
@@ -97,8 +96,8 @@ impl crate::App {
         }
     }
 
-    /// Moves `folder_target` and everything in it to the trash, in the background. When the
-    /// open folder is it or inside it, the window first goes to the folder above.
+    /// `folder_target` and everything in it, in the background. When the open folder is it or
+    /// inside it, the window first goes to the folder above.
     pub(crate) fn trash_folder(&mut self, ctx: &egui::Context) {
         let Some(picked) = self.dialogs.take_picked_folder() else {
             return;
@@ -142,11 +141,10 @@ impl crate::App {
     }
 }
 
-/// Makes the log of a Rename Folder of `folder` to `to` through the hidden name `via`, as only the
-/// case changes (`journal::start_folder_log`). Returns `None` where no log is kept (in the
-/// tests), and the words of the failure when the log cannot be made, as the job then does not
-/// start: a kill between its two renames would leave the folder at the hidden name, where the
-/// user sees its photos as gone, with no log to bring it back.
+/// For a Rename Folder of `folder` to `to` through the hidden name `via`, as only the case changes
+/// (`journal::start_folder_log`). `None` where no log is kept (in the tests). When the log cannot
+/// be made, the job does not start: a kill between its two renames would leave the folder at the
+/// hidden name, where the user sees its photos as gone, with no log to bring it back.
 fn folder_log(
     folder: &Path,
     to: &Path,
@@ -161,9 +159,8 @@ fn folder_log(
     }
 }
 
-/// Renames the folder `old`, picked as `picked`, to `new`, never over another folder, as
-/// `App::rename_folder`'s thread does, with a log of the hidden name that a rename to another
-/// case of the name goes through.
+/// The folder `old`, picked as `picked`, never over another folder, for `App::rename_folder`'s
+/// thread, with a log of the hidden name that a rename to another case of the name goes through.
 pub(super) fn rename_folder_logged(
     old: &Path,
     new: &Path,
@@ -177,12 +174,11 @@ pub(super) fn rename_folder_logged(
             return FolderRenameEnded::NotThePicked(Told::FailedWrite(told.into()));
         }
     };
-    // A new name that differs only in case is the folder itself on a disk that ignores case,
-    // which keeps the old spelling after a rename onto it (FAT, rclone), so the folder goes
-    // through a hidden name, in two renames each to a free name, with a log of the hidden name.
-    // Any other rename is one step and keeps no log: after a sudden end, the marks of the files
-    // in the folder may stay at the old path (docs/adr/0011). Never over an empty folder of that
-    // name, also one made since the look.
+    // A new name that differs only in case is the folder itself on a disk that ignores case, which
+    // keeps the old spelling after a rename onto it (FAT, rclone), so the folder goes through a
+    // hidden name, in two renames each to a free name, with a log of the hidden name. Any other
+    // rename is one step and keeps no log: after a sudden end, the marks of the files in the folder
+    // may stay at the old path (docs/adr/0011).
     let via = crate::images::save::names_fold_together(old, new).then(|| {
         let tag = crate::files::file_io::instance_tag();
         old.with_file_name(format!("{}{tag}-folder", journal::HIDDEN_NAME))
@@ -218,10 +214,10 @@ pub(super) fn rename_folder_logged(
             return failed_folder_rename(e, StepFailed::MayHaveBeenDone, log, new);
         }
     };
-    // The marks and collections follow the new name, so it is on disk first. A failed sync is
-    // told, but the window still follows the folder, which has its new name. The log goes once
-    // the name is on disk, and stays for the next start when the sync failed, as a power cut
-    // could still leave the folder at the hidden name.
+    // The marks and collections follow the new name, so it is on disk first. A failed sync is told,
+    // but the window still follows the folder. The log goes once the name is on disk, and stays for
+    // the next start when the sync failed, as a power cut could still leave the folder at the
+    // hidden name.
     let synced = renamed.sync_folder_of(new);
     if let (Some(log), Ok(())) = (log, &synced) {
         log.remove_log();
@@ -232,10 +228,9 @@ pub(super) fn rename_folder_logged(
     FolderRenameEnded::HasItsNewName(error)
 }
 
-/// Ends a Rename Folder to `new` whose rename failed with `e`, as `failed`, and tells it. Its
-/// `log`, kept for one to another case of its name, goes, unless its first rename may have been
-/// done all the same: then it stays, so that the next start finishes or undoes it when the folder
-/// is at the hidden name.
+/// With the error `e`. Its `log`, kept for one to another case of its name, goes, unless its first
+/// rename may have been done all the same: then it stays, so that the next start finishes or undoes
+/// it when the folder is at the hidden name.
 fn failed_folder_rename(
     e: crate::files::file_io::StepError,
     failed: StepFailed,

@@ -1,11 +1,11 @@
-//! What a start decides about a job log that a kill cut short, as pure functions without I/O:
-//! from the log's records and what the start saw on the disk (`Observations`) to what is done
-//! with the log's files. A start first gathers every look it needs into one value
-//! (`journal::observe`), then decides here, and then carries the decision out in journal.rs. So
-//! each decision is tested on values, without a disk, and no look is made halfway through one.
+//! What a start decides about a job log that a kill cut short, as pure functions without I/O: from
+//! the log's records and what the start saw on the disk (`Observations`) to what is done with the
+//! log's files. A start first gathers every look it needs into one value (`journal::observe`), then
+//! decides here, and then carries the decision out in journal.rs, so no look is made halfway
+//! through a decision.
 //!
-//! Every answer that cannot be sure is a `Why`, by which the log stays for a later start, never
-//! a guess that would forget or move the marks of a file.
+//! Every answer that cannot be sure is a `Why`, by which the log stays for a later start, never a
+//! guess that would forget or move the marks of a file.
 
 use crate::files::file_io::{FileFingerprint, Spelt};
 use crate::files::job_log::Record;
@@ -13,10 +13,10 @@ use std::collections::{HashMap, HashSet};
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
-/// What a look at a name, not followed through a link, saw.
+/// By a look at a name, not followed through a link.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum Seen {
-    /// Something is at the name, with this fingerprint.
+    /// With this fingerprint.
     There(FileFingerprint),
     /// The system said that nothing is at the name (NotFound).
     Gone,
@@ -24,8 +24,8 @@ pub(crate) enum Seen {
     CannotTell,
 }
 
-/// What the looks at a folder saw, through a link: whether its name is surely gone, whether it is
-/// surely a folder, and its device and inode with what was seen of the disk on that device.
+/// Through a link: whether its name is surely gone, whether it is surely a folder, and its device
+/// and inode with what was seen of the disk on that device.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct FolderSeen {
     pub(crate) is_gone: bool,
@@ -36,7 +36,7 @@ pub(crate) struct FolderSeen {
 /// The device and inode that a look at a folder found.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) enum KeySeen {
-    /// The folder's device and inode now, and what was seen of the disk on that device.
+    /// Now, with what was seen of the disk on that device.
     Key {
         device: u64,
         inode: u64,
@@ -44,34 +44,33 @@ pub(crate) enum KeySeen {
     },
     /// The look answered, but its file system gave no device and inode.
     NoKey,
-    /// The look failed, or nothing is there.
+    /// Also when nothing is there.
     #[default]
     Failed,
 }
 
-/// What a start saw of the disk that holds a folder, on the folder's device now.
+/// The disk that holds a folder, on the folder's device now.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct DiskNow {
     /// Where the folder is in its file system (`file_io::path_in_file_system`), where known.
     pub(crate) place: Option<PathBuf>,
-    /// The medium in the folder's block device (`file_io::medium_of_device`), where known.
+    /// In the folder's block device (`file_io::medium_of_device`), where known.
     pub(crate) medium: Option<String>,
-    /// The volume that the volumes read once for the log name for the folder's device.
+    /// That the volumes read once for the log name for the folder's device.
     pub(crate) volume: Option<OsString>,
-    /// Whether that volume, looked up afresh after the volumes were read, is on the folder's
-    /// device still. A card swapped in the meantime under the same device number is not (#284).
+    /// Looked up afresh after the volumes were read. A card swapped in the meantime under the same
+    /// device number is not (#284).
     pub(crate) is_volume_still_on_device: bool,
-    /// Whether the volumes could be read at all, which they cannot in a Flatpak's sandbox.
+    /// They cannot be read at all in a Flatpak's sandbox.
     pub(crate) are_volumes_readable: bool,
-    /// Whether the device is a block device, a disk, card or stick, whose number the next one in
-    /// the same reader or port gets.
+    /// A disk, card or stick, whose number the next one in the same reader or port gets.
     pub(crate) is_on_a_block_device: bool,
 }
 
 /// What the `folder`, `volume`, `medium` and `in-file-system` records of a log noted of a folder:
-/// its device, its inode (0 where its file system keeps none), the volume it is on where its
-/// device has a name in /dev/disk/by-uuid, the medium in its block device, and where it is in its
-/// file system. Only `disk_of` and `folder_of` compare them with a folder now
+/// its device, its inode (0 where its file system keeps none), the volume it is on where its device
+/// has a name in /dev/disk/by-uuid, the medium in its block device, and where it is in its file
+/// system. Only `disk_of` and `folder_of` compare them with a folder now
 /// (`source_rules::one_rule_tells_the_folder_a_log_noted`).
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct FolderNoted {
@@ -79,7 +78,7 @@ pub(crate) struct FolderNoted {
     pub(crate) noted_inode: u64,
     pub(crate) noted_volume: Option<OsString>,
     pub(crate) noted_medium: Option<String>,
-    /// The folder noted, whose path the place below compares with a folder above it.
+    /// Its path is what the place below compares with a folder above it.
     pub(crate) noted_folder: PathBuf,
     pub(crate) noted_in_file_system: Option<PathBuf>,
 }
@@ -89,29 +88,27 @@ pub(crate) struct FolderNoted {
 /// were looked at.
 #[derive(Debug, Default)]
 pub(crate) struct Observations {
-    /// The folders that the log's records noted.
+    /// By the log's records.
     noted: HashMap<PathBuf, FolderNoted>,
-    /// The folders looked at: those of the log's names, and above a folder that is gone, each
-    /// folder up to the first that is not.
+    /// Those of the log's names, and above a folder that is gone, each folder up to the first that
+    /// is not.
     folders: HashMap<PathBuf, FolderSeen>,
-    /// The names looked at.
     names: HashMap<PathBuf, Seen>,
-    /// The names whose spelling their folder's listing was asked for (`with_spellings`): names
-    /// of the log that fold together with another of its names, which a look cannot tell apart
-    /// on a file system that ignores case.
+    /// The names whose spelling their folder's listing was asked for (`with_spellings`): names of
+    /// the log that fold together with another of its names, which a look cannot tell apart on a
+    /// file system that ignores case.
     spelt: HashMap<PathBuf, Spelt>,
-    /// The id of this boot, where it is known.
+    /// The id of this one, where it is known.
     boot: Option<String>,
 }
 
 impl Observations {
-    /// Looks at everything a start needs to decide about a log that noted the folders `noted`,
-    /// with `look_at_folder` and `look_at_name`. It looks first at the `folders` and at the
-    /// folders of the `names`, and above a folder that is gone at each folder up to the first
-    /// that is not (`is_gone`). Then it looks at the `names`, and then at each of those folders
-    /// again. A folder whose two looks differ counts as one whose look failed. So a stick
-    /// mounted during the looks does not count as there yet. A stick pulled out or a share
-    /// ejected during them does not count as the folder that its names, which then answer
+    /// Everything a start needs to decide about a log that noted the folders `noted`. It looks
+    /// first at the `folders` and at the folders of the `names`, and above a folder that is gone at
+    /// each folder up to the first that is not (`is_gone`), then at the `names`, and then at each
+    /// of those folders again. A folder whose two looks differ counts as one whose look failed. So
+    /// a stick mounted during the looks does not count as there yet, and a stick pulled out or a
+    /// share ejected during them does not count as the folder that its names, which then answer
     /// NotFound, were deleted from.
     pub(crate) fn look<'a>(
         noted: HashMap<PathBuf, FolderNoted>,
@@ -147,8 +144,8 @@ impl Observations {
         }
     }
 
-    /// Adds how the listings of their folders hold each of `names` (`spelt`), with the
-    /// listing of each folder read once by `listed`.
+    /// How the listings of their folders hold each of `names`, with the listing of each folder read
+    /// once by `listed`.
     pub(crate) fn with_spellings<'a>(
         mut self,
         names: impl Iterator<Item = &'a Path>,
@@ -164,38 +161,35 @@ impl Observations {
         self
     }
 
-    /// Returns how the listing of its folder holds the name `path`. A name whose spelling was not
-    /// asked for counts as one whose folder could not be read.
+    /// A name whose spelling was not asked for counts as one whose folder could not be read.
     fn spelt(&self, path: &Path) -> Spelt {
         self.spelt.get(path).copied().unwrap_or(Spelt::CannotTell)
     }
 
-    /// Returns what the look at the name `path` saw. A name that was not looked at counts as one
-    /// whose look failed, which keeps the log rather than decide on nothing.
+    /// A name that was not looked at counts as one whose look failed, which keeps the log rather
+    /// than decide on nothing.
     pub(crate) fn name(&self, path: &Path) -> Seen {
         self.names.get(path).copied().unwrap_or(Seen::CannotTell)
     }
 
-    /// Returns what the looks at the folder `path` saw. A folder that was not looked at counts as
-    /// one whose looks failed.
+    /// A folder that was not looked at counts as one whose looks failed.
     fn folder(&self, path: &Path) -> FolderSeen {
         self.folders.get(path).cloned().unwrap_or_default()
     }
 }
 
-/// Why a start cannot be sure, so that the log and its files' marks stay for a later start.
+/// A start cannot be sure, so the log and its files' marks stay for a later start.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum Why {
-    /// A look failed.
     LookFailed,
-    /// A name or its folder is not there, as on a stick or share not mounted at this start.
+    /// A name or its folder, as on a stick or share not mounted at this start.
     NotThere,
     /// The log noted no folder of the name, though it noted others.
     NotNoted,
-    /// The folder is somewhere else in its file system than the log noted, as an empty mount
-    /// point of a bind mount not mounted yet is, on the same disk (#270).
+    /// The folder is somewhere else in its file system than the log noted, as an empty mount point
+    /// of a bind mount not mounted yet is, on the same disk (#270).
     NotInItsPlace,
-    /// The folder is on another disk than the log noted, as another card at the same path is.
+    /// Than the log noted, as another card at the same path is.
     AnotherDisk,
     /// shortcut: in the same boot, a card or stick that cannot be told from the one the job
     /// worked on (a card cloned with dd, a second ext4 stick in the Flatpak) is not taken for
@@ -206,22 +200,22 @@ pub(crate) enum Why {
     NotToldApart,
 }
 
-/// A decision, or why it cannot be made yet.
+/// Or why it cannot be decided yet.
 pub(crate) type Decided<T> = Result<T, Why>;
 
 /// What a start can tell of the folder of a name that a log noted (`folder_told`).
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum FolderTold {
-    /// It is the folder noted, on the disk noted, or the log noted no folder at all.
+    /// The folder noted, on the disk noted, or the log noted no folder at all.
     OnItsDisk,
-    /// It was removed from the disk noted, and every name in it with it.
+    /// From the disk noted, and every name in it with it.
     Removed,
 }
 
 /// Whether a folder now is on the disk, or is the folder, that a log noted.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum Disk {
-    /// Surely the one noted.
+    /// Surely.
     Same,
     /// shortcut: after a restart, a card whose volume cannot be read (in the Flatpak, or when its
     /// entry in /dev/disk/by-uuid cannot be read) and whose folder has no lasting inode is told
@@ -229,15 +223,15 @@ pub(crate) enum Disk {
     /// the maintainer's (docs/adr/0002). Without it such a log
     /// would stay for good.
     SameByDeviceAfterRestart,
-    /// Surely another one.
+    /// Surely.
     Another,
     /// Cannot be told now.
     Wait(Why),
 }
 
 impl Disk {
-    /// Returns `Ok(true)` for the one noted, `Ok(false)` for surely another, and why not when it
-    /// cannot be told.
+    /// `Ok(true)` for the one noted, `Ok(false)` for surely another, and why not when it cannot be
+    /// told.
     fn answer(self) -> Decided<bool> {
         match self {
             Disk::Same | Disk::SameByDeviceAfterRestart => Ok(true),
@@ -247,40 +241,39 @@ impl Disk {
     }
 }
 
-/// What the records of a delete's job log say, read at the start.
+/// As read at the start.
 #[derive(Debug, Default)]
 pub(crate) struct DeleteRecords {
-    /// The files the log names, in its order.
+    /// In the log's order.
     pub(crate) names: Vec<PathBuf>,
-    /// The fingerprint of each of `names`, taken before it went.
+    /// Of each of `names`, taken before it went.
     pub(crate) known: Vec<Option<FileFingerprint>>,
-    /// The sidecars put aside, as (photo, sidecar, hidden name).
+    /// As (photo, sidecar, hidden name).
     pub(crate) aside: Vec<[PathBuf; 3]>,
     /// The photos kept while their sidecar may still be hidden.
     pub(crate) kept: HashSet<PathBuf>,
     /// The files written down as gone (`done`).
     pub(crate) done: HashSet<PathBuf>,
-    /// The folders of the files, each as the log noted it.
+    /// Of the files, each as the log noted it.
     pub(crate) folders: HashMap<PathBuf, FolderNoted>,
 }
 
-/// How a start sorts the files of a delete's log (`sort_deleted`).
+/// The files of a delete's log (`sort_deleted`).
 #[derive(Debug, Default, PartialEq)]
 pub(crate) struct DeleteSorted {
-    /// The files that went with their `done`: their sidecars put aside are deleted.
+    /// With their `done`: their sidecars put aside are deleted.
     pub(crate) gone: Vec<PathBuf>,
-    /// The files still there as the log knew them, and those gone whose step has no `done`:
-    /// they take back their sidecars, beside the photo's name.
+    /// The files still there as the log knew them, and those gone whose step has no `done`: they
+    /// take back their sidecars, beside the photo's name.
     pub(crate) stayed: Vec<PathBuf>,
-    /// The files not there as the delete left them: a kept photo moved away, or another file.
+    /// A kept photo moved away, or another file.
     pub(crate) not_as_left: Vec<PathBuf>,
     /// The files that this start cannot tell about, whose steps stay in the log.
     pub(crate) untold: HashSet<PathBuf>,
 }
 
-/// Returns the folders that the `folder` records among `records` noted, each with the volume, the
-/// medium and the place in its file system that the `volume`, `medium` and `in-file-system`
-/// records of the same folder noted.
+/// By the `folder` records, each with the volume, the medium and the place in its file system that
+/// the `volume`, `medium` and `in-file-system` records of the same folder noted.
 pub(crate) fn folders_noted(records: &[Record]) -> HashMap<PathBuf, FolderNoted> {
     let mut folders: HashMap<PathBuf, FolderNoted> = (records.iter())
         .filter_map(|record| match record {
@@ -328,36 +321,33 @@ pub(crate) fn folders_noted(records: &[Record]) -> HashMap<PathBuf, FolderNoted>
     folders
 }
 
-/// Returns whether `folder`, on the device `device` now and with the inode `inode`, is on the
-/// disk or card that its records `noted` saw, as `now` shows the disk and in the boot `boot`:
-/// the one rule by which a start tells a volume. `inode` is `None` for a folder above the one
-/// noted, whose own inode was never noted. Returns `Another` only for surely another disk, and
-/// `Wait` where it cannot be told, so that the log and the marks stay for a later start, never
-/// forgotten on a guess.
+/// Whether `folder`, on the device `device` now and with the inode `inode`, is on the disk or card
+/// that its records `noted` saw, as `now` shows the disk and in the boot `boot`: the one rule by
+/// which a start tells a volume. `inode` is `None` for a folder above the one noted, whose own
+/// inode was never noted. `Another` only for surely another disk, and `Wait` where it cannot be
+/// told, so that the log and the marks stay for a later start, never forgotten on a guess.
 ///
 /// A noted volume decides, not the device, as a stick plugged in again may get another device
-/// number and another card in the same reader gets the same one. It is surely the same only
-/// when its block device, looked up afresh, is the folder's now. A volume not found now, or
-/// volumes that cannot be read now, leave it to the medium noted. In a later boot, where no
-/// volume can be read at all, the folder's lasting inode or its device tells it, as without a
-/// volume (#278).
+/// number and another card in the same reader gets the same one. It is surely the same only when
+/// its block device, looked up afresh, is the folder's now. A volume not found now, or volumes that
+/// cannot be read now, leave it to the medium noted. In a later boot, where no volume can be read
+/// at all, the folder's lasting inode or its device tells it, as without a volume (#278).
 ///
-/// Within the boot that noted it, a medium that is known now and is another one decides before
-/// the volume and the inode: it is surely another card, or the one noted plugged in again, which
-/// cannot be told apart. A card cloned with dd has the volume of the one noted (#272), and every
-/// ext4 stick's top folder has the inode 2 (#314), so either alone took another card at the same
-/// path for the one noted.
+/// Within the boot that noted it, a medium that is known now and is another one decides before the
+/// volume and the inode: it is surely another card, or the one noted plugged in again, which cannot
+/// be told apart. A card cloned with dd has the volume of the one noted (#272), and every ext4
+/// stick's top folder has the inode 2 (#314).
 ///
-/// A folder whose place in its file system is not the one noted, or above it, is not told
-/// either: a bind mount of another folder of the same disk, not mounted yet, leaves an empty
-/// mount point there with the volume, the medium and the device noted (#270).
+/// A folder whose place in its file system is not the one noted, or above it, is not told either: a
+/// bind mount of another folder of the same disk, not mounted yet, leaves an empty mount point
+/// there with the volume, the medium and the device noted (#270).
 ///
 /// Without a volume, another device cannot tell. On the noted device, the folder's own lasting
-/// inode, when it is the one noted, tells the disk. Without it, the device number tells it only
-/// off a block device, as a block device's number is given to the next card in the same reader
-/// (#179, #266, #270). There the medium noted tells it within one boot (#305, #306). A medium
-/// noted in an earlier boot, or none noted, cannot tell, and where then no volume can be read
-/// either and no lasting inode tells the folder, the device tells it, as in Glimt 0.97.
+/// inode, when it is the one noted, tells the disk. Without it, the device number tells it only off
+/// a block device, as a block device's number is given to the next card in the same reader (#179,
+/// #266, #270). There the medium noted tells it within one boot (#305, #306). A medium noted in an
+/// earlier boot, or none noted, cannot tell, and where then no volume can be read either and no
+/// lasting inode tells the folder, the device tells it.
 pub(crate) fn disk_of(
     folder: &Path,
     noted: &FolderNoted,
@@ -395,8 +385,8 @@ pub(crate) fn disk_of(
     let is_after_a_restart_without_volumes = is_of_another_boot && !now.are_volumes_readable;
     let told = match noted.noted_volume {
         // A disk whose volume was noted is told by its medium within the boot, as its folders'
-        // inodes may be another stick's at the same port, and in a later boot as one without
-        // a volume is, where no volume can be read now.
+        // inodes may be another stick's at the same port, and in a later boot as one without a
+        // volume is, where no volume can be read now.
         Some(_) if is_the_medium_noted => Some(Disk::Same),
         Some(_) if is_after_a_restart_without_volumes && is_the_inode_noted => Some(Disk::Same),
         Some(_) if is_after_a_restart_without_volumes && has_no_inode_to_tell => {
@@ -420,11 +410,11 @@ pub(crate) fn disk_of(
     }
 }
 
-/// Returns whether `folder`, on the device and with the inode of `key` now, is the folder that
-/// its records `noted` saw: the one rule by which a start tells it. It must be on the disk noted
-/// (`disk_of`), and have the inode noted where one was (not 0), so that a folder made again at
-/// the name is not taken for it. Returns `Another` for another disk and for another folder: one
-/// with another lasting inode on the noted volume or device, made at the name after the job.
+/// Whether `folder`, on the device and with the inode of `key` now, is the folder that its records
+/// `noted` saw: the one rule by which a start tells it. It must be on the disk noted (`disk_of`),
+/// and have the inode noted where one was (not 0), so that a folder made again at the name is not
+/// taken for it. `Another` for another disk and for a folder with another lasting inode on the
+/// noted volume or device, made at the name after the job.
 pub(crate) fn folder_of(
     folder: &Path,
     noted: &FolderNoted,
@@ -443,11 +433,10 @@ pub(crate) fn folder_of(
     }
 }
 
-/// Returns whether the folder of `path` is another folder than the one that the log noted there,
-/// made at its name after the job, or on another disk at the same path (`folder_of`). A folder
-/// the log has no record of, one that is surely gone, and one whose file system gives no inode,
-/// are not counted as another. Returns why not when the look at the folder failed, or the disk
-/// cannot be told.
+/// Than the one that the log noted for `path`: made at its name after the job, or on another disk
+/// at the same path (`folder_of`). A folder the log has no record of, one that is surely gone, and
+/// one whose file system gives no inode, are not counted as another. Returns why not when the look
+/// at the folder failed, or the disk cannot be told.
 pub(crate) fn is_another_folder(obs: &Observations, path: &Path) -> Decided<bool> {
     let Some((folder, noted)) = path.parent().and_then(|f| Some((f, obs.noted.get(f)?))) else {
         return Ok(false);
@@ -468,14 +457,13 @@ pub(crate) fn is_another_folder(obs: &Observations, path: &Path) -> Decided<bool
     }
 }
 
-/// Returns whether nothing is at `path` now, the one rule by which a start reads a path that a
-/// job log names. Returns `Ok(true)` when its name is surely not there while its folder surely
-/// is, on the disk the log noted, and `Ok(false)` when something is at its name. A folder that is
-/// gone counts as deleted, and its files as gone, when the nearest folder above it is on the
-/// disk the log noted (`removed_from_its_device`). Returns why not when the looks cannot tell:
-/// the folder is not there, as on a stick or a share not back yet at this start, or it is not
-/// surely on the disk the log noted, or the log noted none of it, or a look failed. A log that
-/// noted no folder at all is of Glimt 0.92, and only the folder's being there is asked of it.
+/// Nothing is at `path` now: the one rule by which a start reads a path that a job log names.
+/// `Ok(true)` when its name is surely not there while its folder surely is, on the disk the log
+/// noted, and `Ok(false)` when something is at its name. A folder that is gone counts as deleted,
+/// and its files as gone, when the nearest folder above it is on the disk the log noted
+/// (`removed_from_its_device`). Returns why not when the looks cannot tell (`folder_told`), or a
+/// look failed. A log that noted no folder at all is of Glimt 0.92, and only the folder's being
+/// there is asked of it.
 ///
 /// The folder is looked at before the name and again after it (`Observations::look`), so that a
 /// stick mounted or pulled out between the looks counts as not there.
@@ -495,11 +483,10 @@ pub(crate) fn is_gone(obs: &Observations, path: &Path) -> Decided<bool> {
     }
 }
 
-/// Returns whether a start can tell the folder of `path`, as `is_gone` reads it before the name:
-/// on the disk the log noted (`OnItsDisk`), or removed from that disk with every name in it
-/// (`Removed`). Returns why not when the folder is not there, as on a stick or a share not
-/// mounted at this start, or is not surely on the disk the log noted, or the log noted none of
-/// it, or a look failed. A log that noted no folder at all asks nothing of it.
+/// The folder of `path`, as `is_gone` reads it before the name. Returns why not when the folder is
+/// not there, as on a stick or a share not mounted at this start, or is not surely on the disk the
+/// log noted, or the log noted none of it, or a look failed. A log that noted no folder at all asks
+/// nothing of it.
 fn folder_told(obs: &Observations, path: &Path) -> Decided<FolderTold> {
     if obs.noted.is_empty() {
         return Ok(FolderTold::OnItsDisk);
@@ -526,11 +513,10 @@ fn folder_told(obs: &Observations, path: &Path) -> Decided<FolderTold> {
     Ok(FolderTold::OnItsDisk)
 }
 
-/// Tells whether `folder`, which is surely gone, was removed from the disk it was noted on, as
-/// `noted` says. Returns `Ok(true)` when the nearest folder above it that surely is there is
-/// surely on that disk (`disk_of`), as then the folder was deleted, not taken away with a stick
-/// or share. Returns why not when that folder is on another disk, as an empty mount point is, or
-/// when it cannot be told or a look failed.
+/// Of `folder`, which is surely gone, by the disk that `noted` says it was on. `Ok(true)` when the
+/// nearest folder above it that surely is there is surely on that disk (`disk_of`), as then the
+/// folder was deleted, not taken away with a stick or share. Returns why not when that folder is on
+/// another disk, as an empty mount point is, or when it cannot be told or a look failed.
 fn removed_from_its_device(
     obs: &Observations,
     folder: &Path,
@@ -554,9 +540,9 @@ fn removed_from_its_device(
     Err(Why::NotThere)
 }
 
-/// Returns whether the file at `path` has the size and time of the fingerprint `known`, which a
-/// delete's log took before the file was to go. The device is left out, as after a reboot.
-/// Returns false when there is no fingerprint or the look failed.
+/// By its size and time in the fingerprint `known`, which a delete's log took before the file was
+/// to go. The device is left out, as after a reboot. False when there is no fingerprint or the look
+/// failed.
 pub(crate) fn is_as_known(obs: &Observations, path: &Path, known: Option<FileFingerprint>) -> bool {
     match (obs.name(path), known) {
         (Seen::There((_, size, time)), Some((_, was, at))) => (size, time) == (was, at),
@@ -564,8 +550,8 @@ pub(crate) fn is_as_known(obs: &Observations, path: &Path, known: Option<FileFin
     }
 }
 
-/// Returns what the records of a delete's job log say. The parser leaves out a record about a
-/// step that the log does not have before it, so each number is a step's.
+/// The parser leaves out a record about a step that the log does not have before it, so each number
+/// is a step's.
 pub(crate) fn delete_records(records: &[Record]) -> DeleteRecords {
     let mut read = DeleteRecords::default();
     for record in records {
@@ -594,19 +580,15 @@ pub(crate) fn delete_records(records: &[Record]) -> DeleteRecords {
     read
 }
 
-/// Sorts the files of the delete whose log says `r`: those that went, whose name is surely not
-/// there any more in a folder that surely is (`is_gone`), those that stayed as the log knew them,
-/// those not there as the delete left them, and those this start cannot tell about. Another card
-/// at the same mount path holds none of the log's files, and a folder that cannot be told may be
-/// such a card. A photo that the delete kept never counts as one that went, because the user may
-/// have moved it away after the delete.
+/// The files of the delete whose log says `r`, by `is_gone` and by what the log knew of each.
+/// Another card at the same mount path holds none of the log's files, and a folder that cannot be
+/// told may be such a card. A photo that the delete kept never counts as one that went, because the
+/// user may have moved it away after the delete.
 ///
 /// A step that has no `done` may have been cut by the kill before its photo went or after, and
-/// nothing on disk tells which. Its photo, when surely gone, takes its sidecar back beside its
-/// name all the same, untold: a sidecar at the name of a photo that went is allowed after a
-/// sudden end (docs/adr/0011), and one deleted for a photo that another program moved away would
-/// be lost. Before, the start that first found it kept it and told so, and a later start deleted
-/// the sidecar.
+/// nothing on disk tells which. Its photo, when surely gone, takes its sidecar back beside its name
+/// all the same, untold: a sidecar at the name of a photo that went is allowed after a sudden end
+/// (docs/adr/0011), and one deleted for a photo that another program moved away would be lost.
 pub(crate) fn sort_deleted(r: &DeleteRecords, obs: &Observations) -> DeleteSorted {
     let mut sorted = DeleteSorted::default();
     for (name, known) in r.names.iter().zip(&r.known) {
@@ -628,10 +610,10 @@ pub(crate) fn sort_deleted(r: &DeleteRecords, obs: &Observations) -> DeleteSorte
     sorted
 }
 
-/// Returns whether a start can put right the Rename Many whose plan renames `moves`: every name
-/// can be told about (`is_gone`). A name in a folder not mounted, or at an empty mount point,
-/// keeps the plan, and the user is asked again later. A plan of Glimt 0.92, which noted no
-/// folders, is read by the names alone.
+/// By a start, for the Rename Many whose plan renames `moves`: every name can be told about
+/// (`is_gone`). A name in a folder not mounted, or at an empty mount point, keeps the plan, and the
+/// user is asked again later. A plan of Glimt 0.92, which noted no folders, is read by the names
+/// alone.
 pub(crate) fn plan_can_be_put_right(
     moves: &[(PathBuf, PathBuf)],
     obs: &Observations,
@@ -645,11 +627,11 @@ pub(crate) fn plan_can_be_put_right(
     Ok(())
 }
 
-/// Returns whether a start can tell the folder of every name of the renames `moves` of a plan of
-/// Rename Many whose names were left as they are (`folder_told`), so that the files followed are
-/// judged by looks at their names. A folder not mounted, or at an empty mount point, where every
-/// name looks gone, keeps the plan for a later start. A name whose own look fails is no reason
-/// here: its file is judged on its own (`journal::followed_when_left`).
+/// Of every name of the renames `moves` of a plan of Rename Many whose names were left as they are
+/// (`folder_told`), so that the files followed are judged by looks at their names. A folder not
+/// mounted, or at an empty mount point, where every name looks gone, keeps the plan for a later
+/// start. A name whose own look fails is no reason here: its file is judged on its own
+/// (`journal::followed_when_left`).
 pub(crate) fn folders_can_be_told(moves: &[(PathBuf, PathBuf)], obs: &Observations) -> Decided<()> {
     for name in moves.iter().flat_map(|(a, b)| [a, b]) {
         folder_told(obs, name)?;
@@ -657,21 +639,20 @@ pub(crate) fn folders_can_be_told(moves: &[(PathBuf, PathBuf)], obs: &Observatio
     Ok(())
 }
 
-/// Returns whether the marks and collection entries of the file first named `first` follow it to
-/// `now`, the name that a plan's count gives it, when its names are left as they are, by the
-/// looks in `obs`. They follow where a file is at `now`, and also where the look at `now` failed,
-/// as the file was there before, which is told (`journal::followed_when_left`). They do not
-/// follow where nothing is at `now`, or where the file is back at `first` with the size and time
-/// it had when the plan was made, `known`, as a repair that stopped half way may have put it
-/// back. Returns why not when the look at `first` failed, so that the plan stays for a later
-/// start.
+/// The marks and collection entries of the file first named `first` follow it to `now`, the name
+/// that a plan's count gives it, when its names are left as they are, by the looks in `obs`. They
+/// follow where a file is at `now`, and also where the look at `now` failed, as the file was there
+/// before, which is told (`journal::followed_when_left`). They do not follow where nothing is at
+/// `now`, or where the file is back at `first` with the size and time it had when the plan was
+/// made, `known`, as a repair that stopped half way may have put it back. Returns why not when the
+/// look at `first` failed, so that the plan stays for a later start.
 pub(crate) fn is_followed(
     obs: &Observations,
     (first, now): (&Path, &Path),
     known: Option<FileFingerprint>,
 ) -> Decided<bool> {
-    // On a file system that ignores case, a look at `now` finds a file still at `first` when
-    // the two fold together, so the listing tells which spelling the file has.
+    // On a file system that ignores case, a look at `now` finds a file still at `first` when the
+    // two fold together, so the listing tells which spelling the file has.
     if crate::images::save::names_fold_together(first, now) {
         return match obs.spelt(now) {
             Spelt::Exactly => Ok(true),
@@ -691,16 +672,13 @@ pub(crate) fn is_followed(
     Ok(!is_back_at_first && obs.name(now) != Seen::Gone)
 }
 
-/// Returns whether every rename of a plan of Rename Many, `moves`, of which its records count
-/// `done`, was done: every step is counted, and each name of the steps holds a file or is
-/// surely gone as the last step leaves it. Such a plan was ended by its job or by a start's
-/// Finish, and kept until the window had followed it with the marks and collections, so a start
-/// follows it again without a question. A plan whose names are not as its last step leaves them
-/// is no such plan, and is asked about as one cut short. A name whose spelling `obs` holds (the
-/// plan's names that fold together, `Observations::with_spellings`) is judged by its folder's
-/// listing instead of a look. Returns why not when a name cannot be
-/// told, and the plan is then asked about too. A swap ends under the names it started with,
-/// and its count, synced at its middle and at its end, tells the two apart.
+/// Every rename of a plan of Rename Many, `moves`, of which its records count `done`: every step is
+/// counted, and each name of the steps holds a file or is surely gone as the last step leaves it.
+/// Such a plan was ended by its job or by a start's Finish, and kept until the window had followed
+/// it with the marks and collections, so a start follows it again without a question. A plan whose
+/// names are not as its last step leaves them is asked about as one cut short. Returns why not when
+/// a name cannot be told, and the plan is then asked about too. A swap ends under the names it
+/// started with, and its count, synced at its middle and at its end, tells the two apart.
 pub(crate) fn renames_are_done(
     moves: &[(PathBuf, PathBuf)],
     done: usize,
@@ -715,8 +693,9 @@ pub(crate) fn renames_are_done(
         is_there.insert(to, true);
     }
     for (name, should_be_there) in is_there {
-        // A name of a pair that folds together, whose spelling was asked for, is told by the
-        // listing, as a look at a.jpg finds A.jpg on a file system that ignores case.
+        // A name of a pair that folds together, whose spelling was asked for
+        // (`Observations::with_spellings`), is told by the listing, as a look at a.jpg finds A.jpg
+        // on a file system that ignores case.
         let is_as_left = match (obs.spelt.get(name), should_be_there) {
             (Some(Spelt::CannotTell), _) => return Err(Why::LookFailed),
             (Some(&spelt), _) => (spelt == Spelt::Exactly) == should_be_there,
@@ -734,13 +713,13 @@ pub(crate) fn renames_are_done(
 mod tests {
     use super::*;
 
-    /// A fingerprint of size `size` and time `time` seconds.
+    /// With `time` in seconds.
     fn print(size: u64, time: i64) -> FileFingerprint {
         (Some((1, 9)), size, (time, 0))
     }
 
-    /// The observations of a log that noted the folder /c on device 5, inode `inode`, with
-    /// `noted_volume` and `noted_medium`, where /c is seen as `key` and the names as `names`.
+    /// Of a log that noted the folder /c on device 5, inode `inode`, with `noted_volume` and
+    /// `noted_medium`, where /c is seen as `key` and the names as `names`.
     fn on_card(
         noted: (u64, Option<&str>, Option<&str>),
         key: KeySeen,
@@ -781,7 +760,7 @@ mod tests {
         }
     }
 
-    /// The key of /c on `device` with `inode`, on a disk seen as `disk`.
+    /// Of /c.
     fn at(device: u64, inode: u64, disk: DiskNow) -> KeySeen {
         KeySeen::Key {
             device,
@@ -790,7 +769,7 @@ mod tests {
         }
     }
 
-    /// A block device's disk now, with `volume` found and still on its device, and `medium`.
+    /// Now, with `volume` found and still on its device, and `medium`.
     fn card(volume: Option<&str>, medium: Option<&str>, are_volumes_readable: bool) -> DiskNow {
         DiskNow {
             volume: volume.map(OsString::from),
@@ -1058,11 +1037,10 @@ mod tests {
         }
     }
 
-    /// Each row: a swap of /c/a.png and /c/b.png through /c/.h0 and /c/.h1, as counted and as
-    /// seen, and whether a start takes every rename as done and follows the plan without a
-    /// question.
-    /// Risk: a plan cut short is followed as if its renames were done, or a swap's names, the
-    /// same before and after, are taken for done when the count says it was not begun.
+    /// Each row: a swap of /c/a.png and /c/b.png through /c/.h0 and /c/.h1, as counted and as seen,
+    /// and whether a start takes every rename as done and follows the plan without a question.
+    /// Risk: a plan cut short is followed as if its renames were done, or a swap's names, the same
+    /// before and after, are taken for done when the count says it was not begun.
     #[test]
     fn a_start_decides_whether_every_rename_of_a_plan_was_done() {
         let p = PathBuf::from;

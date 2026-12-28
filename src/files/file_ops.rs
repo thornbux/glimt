@@ -42,10 +42,9 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 
-/// How long a look at a folder before its job is waited for (`wait_for_look_up_before_the_job`),
-/// from its start or from its last sign that it goes on. A share that stopped answering waits for
-/// ever, and one that wakes from sleep answers within this. A test waits less for the look-up
-/// that it holds back.
+/// For a look at a folder before its job (`wait_for_look_up_before_the_job`), from its start or
+/// from its last sign that it goes on. A share that stopped answering waits for ever, and one that
+/// wakes from sleep answers within this. A test waits less for the look-up that it holds back.
 #[cfg(not(test))]
 const LOOK_UP_GIVEN_UP_AFTER: std::time::Duration = std::time::Duration::from_secs(60);
 #[cfg(test)]
@@ -57,19 +56,14 @@ const LOOK_UP_GIVEN_UP_AFTER: std::time::Duration = std::time::Duration::from_se
 #[cfg(test)]
 static JOB_LOGS_KEPT_FOR: std::sync::Mutex<Vec<PathBuf>> = std::sync::Mutex::new(Vec::new());
 
-// How many real paths `written_anew` looked up on this thread, so that a test can see that it
-// looks up only those that may be the files written.
+// How many real paths `written_anew` looked up on this thread.
 #[cfg(test)]
 thread_local! {
     static REAL_PATHS_LOOKED_UP: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
-/// What a delete, move, copy or tool reports, in one message. It holds the files it was asked
-/// to delete or move, and those that are gone now. The thread finds out which are gone, so the
-/// window does not `stat` each one. It also says whether to read the folder again, and holds
-/// the files moved or copied `(from, to)`, whose marks follow before the gone ones are
-/// forgotten. Last come the Undo it makes possible, the marks an Undo puts back, and the files
-/// changed or written over.
+/// What a delete, move, copy or tool reports. Its thread finds out which files are gone, so the
+/// window does not `stat` each one.
 ///
 /// This is the one report of what happened to files on disk. `receive_operation_report` is the one
 /// place that brings along everything that follows a file: marks, the collection, a turn not saved,
@@ -80,76 +74,69 @@ pub(crate) struct OperationReport {
     pub(crate) requested: Vec<PathBuf>,
     pub(crate) gone: Vec<PathBuf>,
     pub(crate) any_failed: bool,
-    /// How a delete of `requested` ended, and `None` for any other operation.
+    /// Of `requested`, and `None` for any other operation.
     pub(crate) delete: Option<delete_plan::DeleteEnded>,
-    /// The files or folder that an Undo put back from the trash.
+    /// The files or folder that an Undo put back.
     pub(crate) back_from_the_trash: Vec<PathBuf>,
-    /// The files moved or copied, and how that is known (`FilesMoved`).
     pub(crate) moved: FilesMoved,
     /// What is to be read again of the places shown beside the folders of the files `requested`
     /// that did not go: the folders that files were put in or back to, or all of it after a tool
     /// edited files or a repair renamed them.
     pub(crate) read_again: ListingReads,
-    /// What Undo puts back, when this was a move to the trash or a move, or what an Undo could
-    /// not put back (`ReportedUndo`).
     pub(crate) undo: Option<ReportedUndo>,
-    /// The marks and stars to put back, for files that Undo brought back from the trash.
+    /// For files that Undo brought back from the trash.
     pub(crate) restored_marks: Vec<(PathBuf, (u8, u8))>,
-    /// The files a tool changed in place. What is shown of them is read again. (A turn that
-    /// was saved comes through `saved_rx` into the same `files_changed`, and that also ends its
-    /// guard.)
+    /// By a tool, in place. What is shown of them is read again. (A turn that was saved comes
+    /// through `saved_rx` into the same `files_changed`, and that also ends its guard.)
     pub(crate) changed: Vec<PathBuf>,
-    /// The files written over by another image (Save As, or Save This Frame onto a file there).
-    /// They are read again, and their marks and stars go, as their sidecar did.
+    /// By another image (Save As, or Save This Frame onto a file there). They are read again, and
+    /// their marks and stars go, as their sidecar did.
     pub(crate) overwritten: Vec<PathBuf>,
-    /// A folder renamed (old, new), which the window follows.
+    /// (old, new), which the window follows.
     pub(crate) folder_renamed: Option<(PathBuf, PathBuf)>,
-    /// A collection's file renamed (old, new), which the window follows when it shows it.
+    /// Its file (old, new), which the window follows when it shows it.
     pub(crate) collection_renamed: Option<(PathBuf, PathBuf)>,
-    /// A folder made by New Folder. The tree reads its parent again, and the list reads its
-    /// folder again.
+    /// By New Folder. The tree reads its parent again, and the list reads its folder again.
     pub(crate) folder_made: Option<PathBuf>,
-    /// The type of a network or cloud mount whose files the trash refused, and those files,
-    /// which are still there, each as it was picked. The window asks whether to delete them for
-    /// good instead.
+    /// The type of a network or cloud mount whose files the trash refused, and those files, which
+    /// are still there. The window asks whether to delete them for good instead.
     pub(crate) untrashable: Option<(ShownText, Vec<PickedAs>)>,
-    /// The plans of Rename Many cut short that a repair could not put right, with the list of
-    /// their files not under the names they were to get (`journal::names_left`). They are asked
-    /// about again at once, with the way out of leaving the names as they are.
+    /// The plans of Rename Many cut short that a repair could not put right, with the list of their
+    /// files not under the names they were to get (`journal::names_left`). They are asked about
+    /// again at once, with the way out of leaving the names as they are.
     pub(crate) cut_short_left: Option<(Vec<journal::CutShort>, String)>,
-    /// The marks known at the new names of the plans of Rename Many that `moved` or
-    /// `marks_put_back` come from, as the plans wrote them down
-    /// (`journal::read_marks_at_new_names`).
+    /// Of the plans of Rename Many that `moved` or `marks_put_back` come from, as the plans wrote
+    /// them down (`journal::read_marks_at_new_names`).
     pub(crate) marks_at_new_names: journal::MarksAtNewNames,
-    /// The photos whose renames a repair undid, as (new name, old name), by which a mark set at
-    /// a new name during the job goes back with its photo (`rename_plan::marks_put_back`).
+    /// The photos whose renames a repair undid, as (new name, old name), by which a mark set at a
+    /// new name during the job goes back with its photo (`rename_plan::marks_put_back`).
     pub(crate) marks_put_back: Vec<(PathBuf, PathBuf)>,
-    /// The plans of Rename Many whose renames are all done, found at the start or finished by a
-    /// start's Finish, which the window follows and then removes (`follow_renames_done`).
+    /// Found at the start or finished by a start's Finish, which the window follows and then
+    /// removes (`follow_renames_done`).
     pub(crate) renames_done: Vec<journal::RenamesDone>,
-    /// The start's last report: its hold on the names of the job logs it looked at, let go once
-    /// the window has followed the reports of the logs it decided, which came before, and the
-    /// names that the logs it left for a later start still hold (`HeldAtStart`).
+    /// In the start's last report: its hold on the names of the job logs it looked at, let go once
+    /// the window has followed the reports of the logs it decided, which came before, and the names
+    /// that the logs it left for a later start still hold (`HeldAtStart`).
     pub(crate) names_held_at_start: Option<(HeldBackFiles, Vec<PathBuf>)>,
 }
 
 /// The files a report says were moved or copied, `(from, to)`, and how that is known. One value
-/// says it, so that a copy cannot be reported as a move by a field left at its default, which
-/// took the marks off the originals. A report that moved nothing holds `Nothing`.
+/// says it, so that a copy cannot be reported as a move by a field left at its default, which would
+/// take the marks off the originals.
 #[derive(Default)]
 pub(crate) enum FilesMoved {
     #[default]
     Nothing,
-    /// Copied or moved by the report's own job, so each file is at its new name now.
+    /// By the report's own job, so each file is at its new name now.
     ByTheJob(Transfer, Vec<(PathBuf, PathBuf)>),
-    /// Moved, as read from a record (a plan of Rename Many) rather than made by the job. The
-    /// marks then follow only to a name where a file is now.
+    /// Moved, as read from a record (a plan of Rename Many). The marks then follow only to a name
+    /// where a file is now.
     FromARecord(Vec<(PathBuf, PathBuf)>),
 }
 
-/// A file moved or renamed, `(from, to, fingerprint)`, as Undo puts it back. The fingerprint is
-/// the file's at `to`. When Glimt itself writes the file anew there (a turn saved), it takes
-/// the new fingerprint.
+/// A file moved or renamed, `(from, to, fingerprint)`, as Undo puts it back. The fingerprint is the
+/// file's at `to`. When Glimt itself writes the file anew there (a turn saved), it takes the new
+/// fingerprint.
 pub(crate) type Moved = (PathBuf, PathBuf, FileFingerprint);
 
 /// What waits for a look at a folder before its job (its real path, its file system), which
@@ -157,45 +144,42 @@ pub(crate) type Moved = (PathBuf, PathBuf, FileFingerprint);
 /// thread once the look has answered or been given up.
 pub(crate) type WithRealFolder = Box<dyn FnOnce(&mut crate::App, &egui::Context) + Send>;
 
-/// A file saved in the background (a turned image, or a tool's file), and how it went. A
-/// failure is worded where the save failed, so the window can only tell it as a failure.
+/// In the background (a turned image, or a tool's file). A failure is worded where the save failed,
+/// so the window can only tell it as a failure.
 type SavedFile = (PathBuf, Result<(), Failure>);
 
-/// A file as it was picked, for a question about it after the act on it failed.
+/// For a question about the file after the act on it failed.
 pub(crate) struct PickedAs {
     pub(crate) path: PathBuf,
     pub(crate) fingerprint: FileFingerprint,
-    /// The files kept beside it, when a search found it (`file_io::AsSeen`).
+    /// When a search found the file (`file_io::AsSeen`).
     pub(crate) kept_beside: Option<Arc<crate::files::file_io::KeptBeside>>,
 }
 
-/// What Edit → Undo puts back. It is the last files or folder moved to the trash, the last
-/// files moved, or the last files renamed, each `(from, to, fingerprint)`. The fingerprint
-/// is the file's `FileFingerprint` at `to`, so an Undo leaves alone a file that another program put
-/// there since.
+/// What Edit → Undo puts back: the last files or folder moved to the trash, the last files moved,
+/// or the last files renamed, each `(from, to, fingerprint)`. The fingerprint is the file's at
+/// `to`, so an Undo leaves alone a file that another program put there since.
 pub(crate) enum Undo {
     Trash(TrashMove),
     Move(Vec<Moved>),
     Rename(Vec<Moved>),
 }
 
-/// An Undo that a report leaves, and whether it is a new one or what an Undo could not put back.
-/// One value says both, so that a report cannot hold a remainder taken for a new Undo, which
-/// would replace a newer one, nor the reverse.
+/// That a report leaves. One value says whether it is new or what an Undo could not put back, so
+/// that a report cannot hold a remainder taken for a new Undo, which would replace a newer one, nor
+/// the reverse.
 pub(crate) enum ReportedUndo {
-    /// The Undo of the operation that sends the report, which replaces any older one, with the
-    /// token the operation took when it started. The report holds the token until the window
-    /// has taken the Undo, so Ctrl+Z waits for it, and no report can leave a new Undo without
-    /// one.
+    /// Of the operation that sends the report, which replaces any older one, with the token the
+    /// operation took when it started. The report holds the token until the window has taken the
+    /// Undo, so Ctrl+Z waits for it.
     New(Undo, UndoOnTheWay),
-    /// What an Undo could not put back, with the token of the take in `App::undo` that it is
-    /// the rest of. It is kept only when no operation that finished meanwhile left an Undo of
-    /// its own, which is newer.
+    /// What an Undo could not put back, with the token of the take in `App::undo` that it is the
+    /// rest of. It is kept only when no operation that finished meanwhile left an Undo of its own,
+    /// which is newer.
     Remainder(Undo, UndoTaken),
 }
 
 impl ReportedUndo {
-    /// Returns the Undo, new or a remainder.
     fn undo(&self) -> &Undo {
         match self {
             ReportedUndo::New(undo, _) | ReportedUndo::Remainder(undo, _) => undo,
@@ -206,22 +190,22 @@ impl ReportedUndo {
 /// The mark of an operation that will leave an Undo, taken when it starts. Only
 /// `FileOperations::undo_on_the_way` makes one, and Ctrl+Z waits while one lives. An operation
 /// hands it on with its Undo, in its report's `ReportedUndo::New` or in Rename Many's
-/// `RenameOutcome`, and `FileOperations::set_new_undo` takes it with the Undo. So it lives until
-/// the window has put the Undo in place.
+/// `RenameOutcome`, and `FileOperations::set_new_undo` takes it, so it lives until the window has
+/// put the Undo in place.
 pub(crate) struct UndoOnTheWay {
     _held: Arc<()>,
 }
 
 /// The mark that Ctrl+Z took the Undo out of `FileOperations::undo`. Only
-/// `FileOperations::take_undo` makes one. What that Undo could not put back goes back with it, as
-/// a `ReportedUndo::Remainder` or to `FileOperations::keep_remainder`. So a new Undo, which
-/// needs an `UndoOnTheWay`, cannot be given as a remainder without the token (#328).
+/// `FileOperations::take_undo` makes one. What that Undo could not put back goes back with it, as a
+/// `ReportedUndo::Remainder` or to `FileOperations::keep_remainder`, so a new Undo, which needs an
+/// `UndoOnTheWay`, cannot be given as a remainder (#328).
 pub(crate) struct UndoTaken {
     _taken: (),
 }
 
-/// The job that a look at a folder comes before (`App::wait_for_look_up_before_the_job`).
-/// Whether Ctrl+Z waits for the look follows from it, so that no caller can choose wrong (#169).
+/// The job that a look at a folder comes before (`App::wait_for_look_up_before_the_job`). Whether
+/// Ctrl+Z waits for the look follows from it, so that no caller can choose wrong (#169).
 #[derive(Clone, Copy)]
 pub(crate) enum JobAfterLookUp {
     Move,
@@ -231,8 +215,7 @@ pub(crate) enum JobAfterLookUp {
 }
 
 impl JobAfterLookUp {
-    /// Returns whether the job leaves an Undo, which Ctrl+Z must wait for while the look runs.
-    /// Before it did, Ctrl+Z during the look undid the operation before it (#156).
+    /// Ctrl+Z must wait for the look then, or it would undo the operation before it (#156).
     fn leaves_undo(self) -> bool {
         match self {
             Self::Move | Self::Rename => true,
@@ -241,18 +224,17 @@ impl JobAfterLookUp {
     }
 }
 
-/// An Undo taken out of `FileOperations::undo` for a job that has not started yet. When it is
-/// dropped before `started` is called, because the job was refused or the look before it was
-/// given up, it goes back as a remainder. So Ctrl+Z can try it again, and does not say that
-/// there is nothing to undo.
+/// Taken out of `FileOperations::undo` for a job that has not started yet. When it is dropped
+/// before `started` is called, because the job was refused or the look before it was given up, it
+/// goes back as a remainder, so Ctrl+Z can try it again.
 pub(super) struct UndoUntilStarted {
     undo: Option<(Undo, UndoTaken)>,
     report_tx: KeptAnswerSender<OperationReport>,
 }
 
 impl UndoUntilStarted {
-    /// Lets the Undo go, because the job that does it has started. Returns the token of its
-    /// take, which the job's remainder goes back with.
+    /// The job that does the Undo has started. Returns the token of its take, which the job's
+    /// remainder goes back with.
     pub(super) fn started(mut self) -> Option<UndoTaken> {
         self.undo.take().map(|(_, undo_taken)| undo_taken)
     }
@@ -274,41 +256,40 @@ impl Drop for UndoUntilStarted {
 /// (`App::hold_back_while_writing`).
 #[derive(Clone, Copy, PartialEq)]
 pub(crate) enum Waits {
-    /// Every other work on the files, and everything else that `are_free_to_change` refuses.
-    /// Work that changes the files waits so.
+    /// Every other work on the files, and everything else that `are_free_to_change` refuses. Work
+    /// that changes the files waits so.
     ForAnyWork,
-    /// Only for what can take their names away or give them to other files: a job log or a
-    /// plan of Rename Many that holds them (`are_free_of_jobs_cut_short`), a running job of
-    /// `JobWrites::TheFiles` or `JobWrites::NewFiles` that holds them (a Move, a delete, a rename
-    /// by F2 or Rename Many, the Undo of a rename, Export Frames), or running work that is not a
-    /// job and moves their names (`Names::Moved`). An add to a collection waits so, as it names
+    /// Only for what can take their names away or give them to other files: a job log or a plan of
+    /// Rename Many that holds them (`are_free_of_jobs_cut_short`), a running job of
+    /// `JobWrites::TheFiles` or `JobWrites::NewFiles` that holds them, or running work that is not
+    /// a job and moves their names (`Names::Moved`). An add to a collection waits so, as it names
     /// the files and changes none of them.
     ForTheirNames,
 }
 
-/// What work that is not a job does to the names of the files it holds back, so that an add to
-/// a collection (`Waits::ForTheirNames`) waits for the work that moves them.
+/// What work that is not a job does to the names of the files it holds back, so that an add to a
+/// collection (`Waits::ForTheirNames`) waits for the work that moves them.
 #[derive(Clone, Copy, PartialEq)]
 pub(crate) enum Names {
-    /// The work writes the files or beside them, and their names stay.
+    /// The work writes the files or beside them.
     Kept,
-    /// The work moves, renames or puts back the files: the Undo of a Move or of a Move to
-    /// Trash, Rename Folder, Move Folder to Trash, and the finish or put-back of a Rename Many
-    /// that a kill cut short, which can swap two photos' names.
+    /// The work moves, renames or puts back the files: the Undo of a Move or of a Move to Trash,
+    /// Rename Folder, Move Folder to Trash, and the finish or put-back of a Rename Many that a kill
+    /// cut short, which can swap two photos' names.
     Moved,
 }
 
-/// Files held back for work that is not a job (`App::hold_back_while_writing`). Other
-/// operations on them wait while it lives. The work moves it into its thread, so the files are
-/// let go when the work ends, also when the thread panics.
+/// For work that is not a job (`App::hold_back_while_writing`). Other operations on them wait while
+/// it lives. The work moves it into its thread, so the files are let go when the work ends, also
+/// when the thread panics.
 pub(crate) struct HeldBackFiles {
-    /// The files, counted by `is_changed_by_running_work` while this lives.
+    /// Counted by `is_changed_by_running_work` while this lives.
     paths: Arc<Mutex<FilesHeld>>,
 }
 
 impl HeldBackFiles {
-    /// Lets go of every held file but `files`, once the work knows that it changes only those.
-    /// A tool that takes only RAW files then leaves the JPEGs beside them free to change.
+    /// Lets go of the others, once the work knows which files it changes. A tool that takes only
+    /// RAW files then leaves the JPEGs beside them free to change.
     pub(crate) fn hold_only(&self, files: &[PathBuf]) {
         *lock_even_if_poisoned(&self.paths) = files.to_vec().into();
     }
@@ -323,14 +304,14 @@ struct HeldAtStart {
     /// count while the start's thread, or its last report, holds them as `HeldBackFiles`, so a
     /// thread that panics lets them go.
     looked_at: Arc<Mutex<FilesHeld>>,
-    /// The names that the logs the start left for a later start still hold, held for the rest of
-    /// the session, so that a later start finds each photo where the log says.
+    /// The names of the logs the start left for a later start, held for the rest of the session, so
+    /// that a later start finds each photo where the log says.
     kept: Vec<PathBuf>,
 }
 
 impl HeldAtStart {
-    /// Returns why a change of a file of `paths`, a folder above one or a file inside one waits
-    /// for a job log that a kill left, or `None` when no such log holds it back.
+    /// For a file of `paths`, a folder above one or a file inside one. `None` when no log that a
+    /// kill left holds it back.
     fn refusal_for(&self, paths: &[PathBuf]) -> Option<Failure> {
         if is_any_held(self.kept.iter().map(PathBuf::as_path), paths) {
             let kept = tr(
@@ -344,9 +325,9 @@ impl HeldAtStart {
             .then(|| tr("Still working on these files: try again in a moment").into())
     }
 
-    /// Returns the names it holds now: those of the logs the start still looks at, and those that
-    /// the logs it left for a later start still hold. Until the start has read the logs, it holds
-    /// "/", for which `are_free_to_change` refuses every act before it starts.
+    /// Those of the logs the start still looks at, and those of the logs it left for a later start.
+    /// Until the start has read the logs, it holds "/", for which `are_free_to_change` refuses
+    /// every act before it starts.
     fn names(&self) -> HashSet<PathBuf> {
         let looked_at = lock_even_if_poisoned(&self.looked_at);
         let is_looking = Arc::strong_count(&self.looked_at) > 1;
@@ -355,16 +336,16 @@ impl HeldAtStart {
     }
 }
 
-/// Where a delete takes the files: to the trash, from which Undo brings them back, or away for
-/// good. The `delete_to_trash` setting stays a `bool` in the settings file and is turned into
-/// this where it is read, so that no `false` passed along deletes a file for good.
+/// To the trash, from which Undo brings the files back, or away for good. The `delete_to_trash`
+/// setting stays a `bool` in the settings file and is turned into this where it is read, so that no
+/// `false` passed along deletes a file for good.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum Removal {
     Trash,
     ForGood,
 }
 
-/// When a delete asks before it starts.
+/// Before a delete.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum AsksFirst {
     /// As Preferences says for its removal ("Confirm permanent file delete", "Confirm move file to
@@ -375,8 +356,6 @@ pub(crate) enum AsksFirst {
 }
 
 impl Removal {
-    /// Returns the removal that the `delete_to_trash` setting asks for, `delete_to_trash`
-    /// being its value.
     pub(crate) fn by_setting(delete_to_trash: bool) -> Removal {
         match delete_to_trash {
             true => Removal::Trash,
@@ -385,80 +364,71 @@ impl Removal {
     }
 }
 
-/// File operations in the background. It holds the jobs, the files they touch, what they
-/// report, and Undo.
+/// In the background: the jobs, the files they touch, what they report, and Undo.
 pub(crate) struct FileOperations {
-    /// The file operations running, for the status bar. A job is over when its thread has let
-    /// go of it.
+    /// For the status bar. A job is over when its thread has let go of it.
     jobs: Vec<Arc<Job>>,
-    /// The files that `run_in_background` work changes, held back (`HeldBackFiles`) by its thread
-    /// as long as it runs, each with what the work does to their names.
+    /// By `run_in_background` work, as long as its thread runs, each with what the work does to
+    /// their names.
     held_back_files: Vec<(Arc<Mutex<FilesHeld>>, Names)>,
-    /// A Rename Many running in the background.
     renaming: Option<RenameJob>,
     renaming_rx: Receiving<(RenameOutcome, Working)>,
-    /// The sidecar writes asked for while `renaming` runs, in the order they were asked for.
+    /// While `renaming` runs, in the order they were asked for.
     sidecar_writes_waiting: Vec<WaitingSidecarWrite>,
-    /// The names being deleted in the background. They are kept out of refreshed listings
-    /// until the delete is done.
+    /// The names being deleted in the background, kept out of refreshed listings until the delete
+    /// is done.
     deleting: HashSet<OsString>,
-    /// What deletes, moves and copies report (`OperationReport`). A tool and Move Folder to Trash
-    /// send it too, only for the list to be read again.
+    /// For deletes, moves and copies. A tool and Move Folder to Trash send it too, only for the
+    /// list to be read again.
     report_tx: KeptAnswerSender<OperationReport>,
     report_rx: mpsc::Receiver<(OperationReport, Working)>,
-    /// Those still being saved.
     saving: HashSet<PathBuf>,
-    /// The PNG and WebP files saved turned in the background. A tool sends its files here
-    /// too, because it may have changed them, so they are decoded again.
+    /// For the PNG and WebP files saved turned in the background, and a tool's files, which it may
+    /// have changed, so they are decoded again.
     saved_tx: KeptAnswerSender<SavedFile>,
     saved_rx: mpsc::Receiver<(SavedFile, Working)>,
-    /// What Edit → Undo puts back. It is the last move to the trash, move or rename.
+    /// The last move to the trash, move or rename.
     undo: Option<Undo>,
-    /// Held by each running operation that will leave an Undo of its own, until the window has
-    /// set that Undo (`set_new_undo`). While one runs, `undo` is older than the operation the user
-    /// did last.
+    /// Held by each running operation that will leave an Undo of its own, until the window has set
+    /// that Undo (`set_new_undo`). While one runs, `undo` is older than the operation the user did
+    /// last.
     undo_on_the_way: Arc<()>,
     cut_short: Vec<journal::CutShort>,
-    /// The list of the files of `cut_short` not under the names they were to get, after a
-    /// repair of them was refused (`journal::names_left`), and whether the user has saved or
-    /// copied it. Only then are the names left as they are.
+    /// The list of the files of `cut_short` not under the names they were to get, after a repair of
+    /// them was refused (`journal::names_left`), and whether the user has saved or copied it. Only
+    /// then are the names left as they are.
     names_left: Option<(String, Arc<AtomicBool>)>,
-    /// The renames found cut short at the start, by a crash or a power cut during Rename Many,
-    /// so they can be put right. They are read in the background, and their answer holds the
-    /// search's busy pointer until it is taken.
+    /// The renames found cut short at the start. They are read in the background, and their answer
+    /// holds the search's busy pointer until it is taken.
     cut_short_rx: Receiving<(Vec<journal::CutShort>, Working)>,
-    /// The type of the mount and the files the trash refused there, with their fingerprints
-    /// when picked, and the number of the listing after which they are asked about, `None` for at
-    /// once (`Folder::read_again`). The files left the list when the delete started, and only a
-    /// listing that reads their folders brings them back.
+    /// The type of the mount and the files the trash refused there, and the number of the listing
+    /// after which they are asked about, `None` for at once (`Folder::read_again`). The files left
+    /// the list when the delete started, and only a listing that reads their folders brings them
+    /// back.
     untrashable: Option<(ShownText, Vec<PickedAs>, Option<ListingNumber>)>,
-    /// Our own clipboard for file lists, kept so it can serve them (X11).
+    /// Our own, for file lists, kept so it can serve them (X11).
     clipboard: Option<arboard::Clipboard>,
-    /// An image decoded for the clipboard. egui takes it only during a frame.
+    /// For the clipboard. egui takes an image only during a frame.
     clip_rx: Receiving<(Option<egui::ColorImage>, Working)>,
-    /// What waits for a look at a folder, sent once the look has answered or been given up
+    /// For what waits for a look at a folder, once the look has answered or been given up
     /// (`wait_for_look_up_before_the_job`). The sender is kept, so the receiver lasts as long as
     /// the window.
     real_folder_tx: KeptAnswerSender<WithRealFolder>,
     real_folder_found: Receiving<(WithRealFolder, Working)>,
-    /// How many of those wait. Each starts a file operation (a Copy, say), so a close waits for
-    /// them as for the files being written.
+    /// Each starts a file operation (a Copy, say), so a close waits for them as for the files being
+    /// written.
     real_folders_awaited: Arc<AtomicUsize>,
-    /// The names of the job logs a kill left, held back until a start has decided them.
     held_at_start: HeldAtStart,
-    /// The names of the plans of Rename Many that the window follows, held back until each
-    /// goes (`journal::NamesOfAPlan`). One that went holds nothing and is let go of with the
-    /// jobs that ended (`drop_ended_jobs`).
+    /// Held back until each plan goes (`journal::NamesOfAPlan`). One that went holds nothing and is
+    /// let go of with the jobs that ended (`drop_ended_jobs`).
     plans_followed: Vec<journal::NamesOfAPlan>,
 }
 
 impl FileOperations {
-    /// A `FileOperations` with nothing running, whose answers keep the busy pointer `busy` on
-    /// until the window has handled them. It looks in the background for the jobs that a kill
-    /// cut short, which counts as work from the start until the window has taken what it found:
-    /// their repair moves marks and collections and asks about Rename Many's plans, so a
-    /// `--remote … --wait` sent after a restart answers only once those are in. The window
-    /// `ctx` is then asked for a frame, so that it takes them at once.
+    /// With nothing running. Its answers keep the busy pointer `busy` on until the window has
+    /// handled them. It looks in the background for the jobs that a kill cut short, which counts as
+    /// work from the start until the window has taken what it found, so a `--remote … --wait` sent
+    /// after a restart answers only once their marks and collections have followed.
     ///
     /// Every name is held back until the look has read the logs, and then the names they hold,
     /// until the window has followed the logs decided (`HeldAtStart`). A start that finds no log
@@ -482,12 +452,12 @@ impl FileOperations {
         };
         // The search's busy pointer is handed on with the plans' answer.
         threads::spawn_answering(plans_tx, ctx, move || {
-            // The logs of the jobs cut short come first, as the look at them holds each one
-            // locked for a moment, and a plan of Rename Many held so while the user answers
-            // about it would be taken for one that another window put right.
+            // First, as the look at the logs holds each one locked for a moment, and a plan of
+            // Rename Many held so while the user answers about it would be taken for one that
+            // another window put right.
             send_jobs_cut_short(&moves_tx, held);
-            // The tests share one test home, so a test's window would otherwise find the plans
-            // that another test left there, and act on them.
+            // The tests share one test home, so a test's window would otherwise find the plans that
+            // another test left there, and act on them.
             match crate::files::job_log::jobs_dir() {
                 _ if cfg!(test) => Vec::new(),
                 Some(jobs) => journal::cut_short_plans_in(&jobs),
@@ -525,9 +495,9 @@ impl FileOperations {
         }
     }
 
-    /// Takes the start's last report, `held`. The names that the logs it left for a later start
-    /// still hold stay held back for the rest of the session, and only then does its hold on the
-    /// names it looked at go.
+    /// From the start's last report. The names that the logs it left for a later start still hold
+    /// stay held back for the rest of the session, and only then does its hold on the names it
+    /// looked at go.
     fn take_names_held_at_start(&mut self, held: Option<(HeldBackFiles, Vec<PathBuf>)>) {
         if let Some((looked_at, kept)) = held {
             self.held_at_start.kept.extend(kept);
@@ -535,10 +505,10 @@ impl FileOperations {
         }
     }
 
-    /// Returns the names that the job logs a kill left hold back now (`HeldAtStart`). Work that
-    /// picks its new names as it goes, a crop, Export Frames or Copy for Sharing, takes none of
-    /// them, as each keeps marks for a later start that the new file would be taken for. Work
-    /// whose new names are known before it starts holds them back instead (`start_job`).
+    /// By the job logs a kill left (`HeldAtStart`). Work that picks its new names as it goes, a
+    /// crop, Export Frames or Copy for Sharing, takes none of them, as each keeps marks for a later
+    /// start that the new file would be taken for. Work whose new names are known before it starts
+    /// holds them back instead (`start_job`).
     pub(crate) fn names_held_at_start(&self) -> HashSet<PathBuf> {
         let mut names = self.held_at_start.names();
         for plan in &self.plans_followed {
@@ -551,19 +521,18 @@ impl FileOperations {
         names
     }
 
-    /// Holds the names of the plan of Rename Many `plan`, which the window follows now, back
-    /// from every change, mark and star until it goes, and for the rest of the session when it
-    /// stays for a later start (`journal::PlanHold`). A start after a kill in the meantime
-    /// follows the plan again from the marks that it holds, which would undo a change made
-    /// since, and a second Rename Many of its files would leave two plans of them.
-    /// The busy pointer shows meanwhile, `pointer`, as a change asked for then waits.
+    /// Back from every change, mark and star until the plan, which the window follows now, goes,
+    /// and for the rest of the session when it stays for a later start (`journal::PlanHold`). A
+    /// start after a kill in the meantime follows the plan again from the marks that it holds,
+    /// which would undo a change made since, and a second Rename Many of its files would leave two
+    /// plans of them. The busy `pointer` shows meanwhile.
     fn hold_names_of(&mut self, plan: &mut journal::RenamesDone, pointer: Working) {
         self.plans_followed.push(plan.hold_names(pointer));
     }
 
-    /// Returns why a change of a file of `paths`, a folder above one or a file inside one waits
-    /// for a job log: one that a kill left (`HeldAtStart`), or a plan of Rename Many that the
-    /// window follows (`hold_names_of`). Returns `None` when none holds it back.
+    /// For a file of `paths`, a folder above one or a file inside one that a job log holds: one
+    /// that a kill left (`HeldAtStart`), or a plan of Rename Many that the window follows
+    /// (`hold_names_of`).
     fn refusal_for(&self, paths: &[PathBuf]) -> Option<Failure> {
         if let Some(refusal) = self.held_at_start.refusal_for(paths) {
             return Some(refusal);
@@ -587,17 +556,17 @@ impl FileOperations {
         })
     }
 
-    /// Where deletes, moves and copies report what they did.
+    /// For deletes, moves and copies.
     pub(crate) fn report_sender(&self) -> KeptAnswerSender<OperationReport> {
         self.report_tx.clone()
     }
 
-    /// Returns whether a Rename Many runs, or its end is not yet taken in.
+    /// Or its end is not yet taken in.
     pub(super) fn is_renaming(&self) -> bool {
         self.renaming.is_some()
     }
 
-    /// Notes that `job` was started, whose thread answers through `rx`.
+    /// Its thread answers through `rx`.
     pub(super) fn rename_started(
         &mut self,
         job: RenameJob,
@@ -607,7 +576,7 @@ impl FileOperations {
         self.renaming_rx = Receiving::of(rx);
     }
 
-    /// Has sidecar `writes` wait, after those that wait already.
+    /// After those that wait already.
     pub(super) fn hold_sidecar_writes(
         &mut self,
         writes: impl IntoIterator<Item = WaitingSidecarWrite>,
@@ -615,44 +584,40 @@ impl FileOperations {
         self.sidecar_writes_waiting.extend(writes);
     }
 
-    /// Takes the sidecar writes that wait, in the order they were asked for. Those that have to
-    /// wait on are given back (`hold_sidecar_writes`).
+    /// In the order they were asked for. Those that have to wait on are given back
+    /// (`hold_sidecar_writes`).
     pub(super) fn take_waiting_sidecar_writes(&mut self) -> Vec<WaitingSidecarWrite> {
         std::mem::take(&mut self.sidecar_writes_waiting)
     }
 
-    /// Returns whether a sidecar write waits.
     pub(super) fn has_waiting_sidecar_writes(&self) -> bool {
         !self.sidecar_writes_waiting.is_empty()
     }
 
-    /// Marks an operation that will leave an Undo as running. Its thread holds what this
-    /// returns and hands it on with its Undo (`ReportedUndo::New`, `RenameOutcome`), and Undo
-    /// waits for it meanwhile.
+    /// For an operation that will leave an Undo. Its thread holds the token and hands it on with
+    /// its Undo (`ReportedUndo::New`, `RenameOutcome`), and Undo waits for it meanwhile.
     pub(super) fn undo_on_the_way(&self) -> UndoOnTheWay {
         UndoOnTheWay {
             _held: self.undo_on_the_way.clone(),
         }
     }
 
-    /// Sets the Undo of an operation that ended, which replaces any older one. It takes the
-    /// token the operation took when it started (`undo_on_the_way`), which goes only after the
-    /// Undo is in place. So no Undo of background work is set without one, and Ctrl+Z waits
-    /// until the Undo is there.
+    /// Replaces any older one. The token the operation took when it started goes only after the
+    /// Undo is in place, so Ctrl+Z waits until the Undo is there.
     fn set_new_undo(&mut self, undo: Undo, _token: UndoOnTheWay) {
         self.undo = Some(undo);
     }
 
-    /// Keeps what an Undo could not put back, unless an operation that ended meanwhile left a
-    /// newer Undo. It takes the token of Ctrl+Z's take (`take_undo`), not an `UndoOnTheWay`,
-    /// because it is no new Undo: it is the rest of the one that Ctrl+Z took.
+    /// Unless an operation that ended meanwhile left a newer Undo. It takes the token of Ctrl+Z's
+    /// take (`take_undo`), not an `UndoOnTheWay`, because it is no new Undo: it is the rest of the
+    /// one that Ctrl+Z took.
     fn keep_remainder(&mut self, undo: Undo, _taken: UndoTaken) {
         if self.undo.is_none() {
             self.undo = Some(undo);
         }
     }
 
-    /// Sets the Undo a report or a rename's outcome left: a new one, or a remainder.
+    /// From a report or a rename's outcome.
     pub(super) fn keep_reported(&mut self, undo: ReportedUndo) {
         match undo {
             ReportedUndo::New(undo, token) => self.set_new_undo(undo, token),
@@ -660,15 +625,13 @@ impl FileOperations {
         }
     }
 
-    /// Takes the Undo for Ctrl+Z, with the token that what it cannot put back goes back with.
-    /// Returns `None` when there is nothing to undo.
+    /// For Ctrl+Z, with the token that what it cannot put back goes back with.
     fn take_undo(&mut self) -> Option<(Undo, UndoTaken)> {
         let undo = self.undo.take()?;
         Some((undo, UndoTaken { _taken: () }))
     }
 
-    /// Lets go of the jobs and the `run_in_background` work that ended. Returns true when the last
-    /// job writing sidecars ended now.
+    /// The `run_in_background` work too. Returns true when the last job writing sidecars ended now.
     pub(crate) fn drop_ended_jobs(&mut self) -> bool {
         let any_writing = |jobs: &[Arc<Job>]| jobs.iter().any(|j| j.writes_sidecars());
         let were_writing = any_writing(&self.jobs);
@@ -679,15 +642,13 @@ impl FileOperations {
         were_writing && !any_writing(&self.jobs)
     }
 
-    /// Returns whether a job writing sidecars runs.
     pub(crate) fn is_writing_sidecars(&self) -> bool {
         (self.jobs.iter()).any(|j| j.writes_sidecars() && Arc::strong_count(j) > 1)
     }
 
-    /// Returns the running jobs that write the sidecar of `file`, or of a folder it is in. Each
-    /// is over once `Weak::strong_count` is 1 or less, as only `jobs` holds it then. The jobs
-    /// are looked through once here, so a wait for them does not go through a Lightroom
-    /// import's 100,000 files in every frame.
+    /// Or of a folder `file` is in. Each is over once `Weak::strong_count` is 1 or less, as only
+    /// `jobs` holds it then. The jobs are looked through once here, so a wait for them does not go
+    /// through a Lightroom import's 100,000 files in every frame.
     pub(crate) fn jobs_writing_sidecar_of(&self, file: &Path) -> Vec<std::sync::Weak<Job>> {
         (self.jobs.iter())
             .filter(|j| j.writes_sidecars() && Arc::strong_count(j) > 1)
@@ -696,18 +657,17 @@ impl FileOperations {
             .collect()
     }
 
-    /// The jobs that run.
     pub(crate) fn jobs(&self) -> &[Arc<Job>] {
         &self.jobs
     }
 
-    /// Returns whether any job runs that the user started.
+    /// That the user started.
     pub(crate) fn is_any_job_running(&self) -> bool {
         (self.jobs.iter()).any(|job| job.writes != JobWrites::NewSidecars)
     }
 
-    /// Returns the job that the status bar tells: the first that still handles its files, or the
-    /// first of those that finish.
+    /// In the status bar: the first that still handles its files, or the first of those that
+    /// finish.
     pub(crate) fn job_told(&self) -> Option<&Job> {
         let handles_files = |job: &&Arc<Job>| job.state() != JobState::Finishing;
         (self.jobs.iter().find(handles_files))
@@ -715,38 +675,38 @@ impl FileOperations {
             .map(Arc::as_ref)
     }
 
-    /// Whether a job that makes sidecars nobody asked for was stopped.
+    /// Those that nobody asked for.
     pub(crate) fn is_making_of_new_sidecars_stopped(&self) -> bool {
         (self.jobs.iter()).any(|job| job.writes == JobWrites::NewSidecars && job.was_stopped())
     }
 
-    /// Stops the jobs that make sidecars nobody asked for, after the file at hand.
+    /// Those that nobody asked for, after the file at hand.
     pub(crate) fn stop_making_new_sidecars(&self) {
         (self.jobs.iter())
             .filter(|job| job.writes == JobWrites::NewSidecars)
             .for_each(|job| job.ask_to_stop());
     }
 
-    /// Every job that a Stop still reaches stops after the file at hand.
+    /// Those that a Stop still reaches, after the file at hand.
     pub(crate) fn stop_jobs(&self) {
         self.jobs.iter().for_each(|job| job.ask_to_stop());
     }
 
-    /// A turned image saved in the background, or a tool's file, with how it went, and the busy
-    /// pointer that the window drops once it has handled it.
+    /// A turned image, or a tool's file, with how it went, and the busy pointer that the window
+    /// drops once it has handled it.
     pub(crate) fn take_saved(&mut self) -> Option<(PathBuf, Result<(), Failure>, Working)> {
         let ((path, result), pointer) = self.saved_rx.try_recv().ok()?;
         self.saving.remove(&path);
         Some((path, result, pointer))
     }
 
-    /// Whether the turn of `path` is still being saved.
+    /// The turn of `path`.
     pub(crate) fn is_saving(&self, path: &Path) -> bool {
         self.saving.contains(path)
     }
 
-    /// Takes Rename Many's answer, when it has come: the job it was, how it went, and the busy
-    /// pointer that the window drops once it has handled it.
+    /// The job it was, how it went, and the busy pointer that the window drops once it has handled
+    /// it.
     pub(crate) fn take_rename_outcome(
         &mut self,
     ) -> Took<(Option<RenameJob>, RenameOutcome, Working)> {
@@ -754,8 +714,8 @@ impl FileOperations {
             Took::Answer((result, pointer)) => {
                 Took::Answer((self.renaming.take(), result, pointer))
             }
-            // The thread ended without an answer. Closing does not wait for it, and Rename
-            // Many is not refused for ever.
+            // The thread ended without an answer. Closing does not wait for it, and Rename Many is
+            // not refused for ever.
             Took::Gone => {
                 self.renaming = None;
                 Took::Gone
@@ -764,12 +724,12 @@ impl FileOperations {
         }
     }
 
-    /// Takes the renames found cut short at the start, added to those already asked about.
-    /// Returns false when the search for them stopped without an answer.
+    /// Those found at the start, added to those already asked about. False when the search for them
+    /// stopped without an answer.
     pub(crate) fn receive_cut_short(&mut self) -> bool {
         match self.cut_short_rx.take() {
-            // Added to, not replaced: the answer may come after a refused repair has asked
-            // about its plans again, and those plans would be lost from the list.
+            // Added to, not replaced: the answer may come after a refused repair has asked about
+            // its plans again, and those plans would be lost from the list.
             Took::Answer((found, _pointer)) => self.cut_short.extend(found),
             Took::Gone => return false,
             Took::Nothing => {}
@@ -777,8 +737,8 @@ impl FileOperations {
         true
     }
 
-    /// In a test, waits for the start's search for jobs cut short and takes its answer, as the
-    /// window's first frame does, so that the busy count holds only the test's own work.
+    /// In a test, as the window's first frame does, so that the busy count holds only the test's
+    /// own work.
     #[cfg(test)]
     pub(crate) fn take_cut_short_found_at_start(&mut self) {
         let answer = self.cut_short_rx.wait(std::time::Duration::from_secs(5));
@@ -787,19 +747,19 @@ impl FileOperations {
         }
     }
 
-    /// The renames cut short, to put right.
+    /// To put right.
     pub(crate) fn cut_short(&self) -> &[journal::CutShort] {
         &self.cut_short
     }
 
-    /// The renames cut short, taken to be put right, or (Later) left for the next start.
+    /// To be put right, or (Later) left for the next start.
     pub(crate) fn take_cut_short(&mut self) -> Vec<journal::CutShort> {
         self.names_left = None;
         std::mem::take(&mut self.cut_short)
     }
 
-    /// Asks again about the renames cut short `plans`, whose repair was refused, with `list`,
-    /// the files not under the names they were to get (`journal::names_left`).
+    /// Their repair was refused. `list` is the files not under the names they were to get
+    /// (`journal::names_left`).
     pub(crate) fn ask_again_about_cut_short(
         &mut self,
         plans: Vec<journal::CutShort>,
@@ -809,24 +769,21 @@ impl FileOperations {
         self.names_left = Some((list, Arc::default()));
     }
 
-    /// Returns the list of the files that a refused repair left not under the names they were to
-    /// get, and whether the user has kept it (saved or copied it), or `None` when no repair was
-    /// refused.
+    /// After a refused repair, and whether the user has kept the list (saved or copied it).
     pub(crate) fn names_left(&self) -> Option<(&str, bool)> {
         let (list, kept) = self.names_left.as_ref()?;
         Some((list, kept.load(Ordering::Relaxed)))
     }
 
-    /// Returns the flag that tells that the user has kept the list of `names_left`, which a
-    /// save raises once the file is written.
+    /// A save of the list raises it once the file is written.
     pub(crate) fn names_left_kept(&self) -> Option<Arc<AtomicBool>> {
         Some(self.names_left.as_ref()?.1.clone())
     }
 
-    /// Keeps the files `files` that the trash refused on a mount of type `kind`, to ask about
-    /// once the listing `after` is taken, or at once with `None`. The question names the mount of
-    /// the first refusal, and a file refused twice is asked about once, as it was first picked,
-    /// with the files kept beside it when only the later pick came from a search.
+    /// The files that the trash refused on a mount of type `kind`, to ask about once the listing
+    /// `after` is taken, or at once with `None`. The question names the mount of the first refusal,
+    /// and a file refused twice is asked about once, as it was first picked, with the files kept
+    /// beside it when only the later pick came from a search.
     fn keep_untrashable(
         &mut self,
         kind: ShownText,
@@ -850,8 +807,7 @@ impl FileOperations {
         }
     }
 
-    /// Leaves the files still being deleted out of `rows`, a listing, each with its key, so a
-    /// refresh does not bring them back.
+    /// Out of `rows`, a listing, each with its key, so a refresh does not bring them back.
     pub(crate) fn leave_out_deleting(&self, rows: &mut crate::model::listing::Rows) {
         if self.deleting.is_empty() {
             return;
@@ -859,31 +815,31 @@ impl FileOperations {
         rows.retain(|name| !self.deleting.contains(name));
     }
 
-    /// Whether the running Rename Many may rename files that a list of `dir` shows: the
-    /// folder shown, with its subfolders, or `/` for several folders or a collection. It may
-    /// when `dir` holds the folder of the renamed files, or that folder holds `dir`. The test
-    /// does no work per file, as it runs every frame.
+    /// The running Rename Many may rename files that a list of `dir` shows: the folder shown, with
+    /// its subfolders, or `/` for several folders or a collection. It may when `dir` holds the
+    /// folder of the renamed files, or that folder holds `dir`. The test does no work per file, as
+    /// it runs every frame.
     pub(crate) fn renames_files_in(&self, dir: &Path) -> bool {
         (self.renaming.as_ref())
             .is_some_and(|job| job.folder.starts_with(dir) || dir.starts_with(&job.folder))
     }
 
-    /// The names being deleted, taken to keep across another list of the same collection.
+    /// To keep across another list of the same collection.
     pub(crate) fn take_deleting(&mut self) -> HashSet<OsString> {
         std::mem::take(&mut self.deleting)
     }
 
-    /// The names being deleted, kept again.
+    /// From `take_deleting`.
     pub(crate) fn keep_deleting(&mut self, names: HashSet<OsString>) {
         self.deleting = names;
     }
 
-    /// Forgets the names being deleted, because another folder opens.
+    /// Another folder opens.
     pub(crate) fn forget_deleting(&mut self) {
         self.deleting.clear();
     }
 
-    /// The image for the clipboard, decoded in the background from `rx`.
+    /// For the clipboard, decoded in the background from `rx`.
     pub(crate) fn copy_image_from(
         &mut self,
         rx: mpsc::Receiver<(Option<egui::ColorImage>, Working)>,
@@ -891,9 +847,8 @@ impl FileOperations {
         self.clip_rx = Receiving::of(rx);
     }
 
-    /// The image decoded for the clipboard, once it came, with the busy pointer that the window
-    /// drops once the image is on the clipboard. Returns `None` also when the decode failed,
-    /// which its thread told.
+    /// For the clipboard, with the busy pointer that the window drops once the image is on it.
+    /// `None` also when the decode failed, which its thread told.
     pub(crate) fn take_image(&mut self) -> Option<(egui::ColorImage, Working)> {
         match self.clip_rx.take() {
             Took::Answer((Some(image), pointer)) => Some((image, pointer)),
@@ -901,8 +856,7 @@ impl FileOperations {
         }
     }
 
-    /// Our own clipboard, made the first time. On X11 the clipboard is served from it, so it is
-    /// kept.
+    /// Made the first time. On X11 the clipboard is served from it, so it is kept.
     pub(crate) fn clipboard(&mut self) -> Result<&mut arboard::Clipboard, arboard::Error> {
         let clipboard = match self.clipboard.take() {
             Some(clipboard) => clipboard,
@@ -920,10 +874,9 @@ impl crate::App {
         }
     }
 
-    /// `request_delete` of `targets`, of files whose fingerprints `seen` a search took when it
-    /// found them (Find Duplicates), when it is given. The delete then leaves out a file that is
-    /// no longer as the search saw it, not only one changed while the question was open. `asks`
-    /// says when the question comes.
+    /// As `request_delete`, for files whose fingerprints `seen` a search took when it found them
+    /// (Find Duplicates). The delete then leaves out a file that is no longer as the search saw it,
+    /// not only one changed while the question was open.
     pub(crate) fn request_delete_as_seen(
         &mut self,
         ctx: &egui::Context,
@@ -946,8 +899,8 @@ impl crate::App {
         }
     }
 
-    /// The files at `targets`, picked now, with the fingerprints `seen` when they are given
-    /// (`request_delete_as_seen`), and otherwise with fingerprints taken now.
+    /// With the fingerprints `seen` when they are given (`request_delete_as_seen`), and otherwise
+    /// with fingerprints taken now.
     fn picked_targets(
         &self,
         targets: &[usize],
@@ -960,8 +913,8 @@ impl crate::App {
         }
     }
 
-    /// A hash of what the list shows: the folder, the folders or the collection opened. Another
-    /// folder or collection that is opened may hold files with the same names.
+    /// Of the folder, the folders or the collection shown. Another one that is opened may hold
+    /// files with the same names.
     pub(crate) fn opened_folder_hash(&self) -> u64 {
         use std::hash::{Hash, Hasher};
         let mut hasher = std::collections::hash_map::DefaultHasher::new();
@@ -974,19 +927,17 @@ impl crate::App {
         hasher.finish()
     }
 
-    /// Takes the targets' names for a dialog about them, which needs them to open. A folder
-    /// that another program writes to is read again every second, and that can give them other
-    /// places in the list. Returns `None`, with a notice, when there are no targets, and the
-    /// dialog must not open.
+    /// The targets' names, for a dialog about them. A folder that another program writes to is read
+    /// again every second, and that can give them other places in the list. `None`, with a notice,
+    /// when there are no targets, and the dialog must not open.
     pub(crate) fn ask_about_targets(&mut self) -> Option<Asked> {
         let targets = self.targets()?;
         Some(self.ask_about_files(&targets, None))
     }
 
-    /// The files at `targets` for a dialog about them, with the fingerprints `seen` that a
-    /// search took, when given (`request_delete_as_seen`). A dialog about one file of the
-    /// selection (Rename) asks about that one file alone, so that its answer can act on no
-    /// other.
+    /// With the fingerprints `seen` that a search took, when given (`request_delete_as_seen`). A
+    /// dialog about one file of the selection (Rename) asks about that one file alone, so that its
+    /// answer can act on no other.
     fn ask_about_files(
         &mut self,
         targets: &[usize],
@@ -998,22 +949,21 @@ impl crate::App {
         Asked::new(self.opened_folder_hash(), files.collect(), left_out, picked)
     }
 
-    /// Returns whether no file of `paths`, or in a folder of them, is being saved turned or changed
-    /// by another job or by background work, and no keywords are being written. Otherwise it shows
-    /// a notice. A PNG or WebP that was deleted, moved or renamed meanwhile would come back when
-    /// its save puts it under its name again. A sidecar written file by file would miss the files
-    /// that were moved before their turn, and an Undo would put files back over a move.
-    /// `start_job` and `run_in_background` ask it themselves, so no operation can leave it out.
-    /// It first puts off the new sidecars that nobody asked for, which refuse no work.
+    /// No file of `paths`, or in a folder of them, is being saved turned or changed by another job
+    /// or by background work, and no keywords are being written. Otherwise it shows a notice. A PNG
+    /// or WebP that was deleted, moved or renamed meanwhile would come back when its save puts it
+    /// under its name again, a sidecar written file by file would miss the files that were moved
+    /// before their turn, and an Undo would put files back over a move. `start_job` and
+    /// `run_in_background` ask it themselves, so no operation can leave it out. It first puts off
+    /// the new sidecars that nobody asked for, which refuse no work.
     pub(crate) fn are_free_to_change(&mut self, paths: &[PathBuf]) -> bool {
         self.put_off_new_sidecars();
         let saving =
             (self.file_operations.saving.iter()).any(|s| paths.iter().any(|p| s.starts_with(p)));
         let writing = (self.file_operations.jobs.iter())
             .any(|j| j.writes_sidecars() && Arc::strong_count(j) > 1);
-        // Only one Rename Many runs at a time, and nothing else works on files while it runs.
-        // Otherwise a step would find its file gone, and its undo could not put the others
-        // back.
+        // Nothing else works on files while one runs. Otherwise a step would find its file gone,
+        // and its undo could not put the others back.
         let renaming = self.file_operations.renaming.is_some();
         let refused = if saving {
             self.notice
@@ -1038,12 +988,12 @@ impl crate::App {
         !refused
     }
 
-    /// Returns whether the list's entries are checked to be files. Otherwise it shows a notice.
-    /// A list just opened shows the names in its file until they are checked to be files. A
-    /// folder named there was moved to the trash as one of its entries, and got a sidecar. A
-    /// listing that broke checked nothing either, so the list waits for one that comes whole
-    /// (F5). Every job asks it. A sidecar write waits for the checked list instead
-    /// (`write_sidecars`), as the edit it writes is already shown as made.
+    /// The list's entries are checked to be files. Otherwise it shows a notice. A list just opened
+    /// shows the names in its file until then, and a folder named there must not be moved to the
+    /// trash as one of its entries, or get a sidecar. A listing that broke checked nothing either,
+    /// so the list waits for one that comes whole (F5). Every job asks it. A sidecar write waits
+    /// for the checked list instead (`write_sidecars`), as the edit it writes is already shown as
+    /// made.
     pub(crate) fn is_list_checked(&mut self) -> bool {
         if !self.list.has_unchecked_entries() {
             return true;
@@ -1058,11 +1008,10 @@ impl crate::App {
         false
     }
 
-    /// Returns whether a job or background work that still runs changes a file of `paths`, a folder
-    /// above one, or a file inside one of them. Work that is over does not count, whether or
-    /// not the frame has let go of it yet. The lookup is by name and by the folders above, not
-    /// path against path, because a delete of 1,000 files beside a keywords job on 100,000 was
-    /// 10^8 comparisons.
+    /// A file of `paths`, a folder above one, or a file inside one of them. Work that is over does
+    /// not count, whether or not the frame has let go of it yet. The lookup is by name and by the
+    /// folders above, not path against path, because a delete of 1,000 files beside a keywords job
+    /// on 100,000 would be 10^8 comparisons.
     fn is_changed_by_running_work(&self, paths: &[PathBuf]) -> bool {
         let for_logs = &self.file_operations.held_at_start;
         let held_back: Vec<_> = (self.file_operations.held_back_files.iter())
@@ -1079,11 +1028,10 @@ impl crate::App {
         is_any_held(running.map(PathBuf::as_path), paths)
     }
 
-    /// Returns whether no job log holds a file of `paths` back (`are_free_of_jobs_cut_short`),
-    /// and no running job of `JobWrites::TheFiles` or `JobWrites::NewFiles` (a Move, a delete, a
-    /// rename by F2 or Rename Many, the Undo of a rename, Export Frames) or other running work
-    /// that moves names (`Names::Moved`) holds one of them, a folder above one or a file inside
-    /// one. Otherwise it shows a notice. This is what `Waits::ForTheirNames` waits for.
+    /// What `Waits::ForTheirNames` waits for: no job log holds a file of `paths` back
+    /// (`are_free_of_jobs_cut_short`), and no running job of `JobWrites::TheFiles` or
+    /// `JobWrites::NewFiles` or other running work that moves names (`Names::Moved`) holds one of
+    /// them, a folder above one or a file inside one. Otherwise it shows a notice.
     fn are_their_names_free(&mut self, paths: &[PathBuf]) -> bool {
         if !self.are_free_of_jobs_cut_short(paths) {
             return false;
@@ -1105,10 +1053,10 @@ impl crate::App {
         !is_moved
     }
 
-    /// Returns whether no file of `paths`, no folder above one and no file inside one is named by
-    /// a job log that a kill left, and that no start has decided yet (`HeldAtStart`). Otherwise
-    /// it shows a notice. Marks and stars ask it too, as those set at a photo's new name would be
-    /// written over when its marks follow from its old name.
+    /// No file of `paths`, no folder above one and no file inside one is named by a job log that a
+    /// kill left, and that no start has decided yet (`HeldAtStart`). Otherwise it shows a notice.
+    /// Marks and stars ask it too, as those set at a photo's new name would be written over when
+    /// its marks follow from its old name.
     pub(crate) fn are_free_of_jobs_cut_short(&mut self, paths: &[PathBuf]) -> bool {
         let refusal = self.file_operations.refusal_for(paths);
         let is_free = refusal.is_none();
@@ -1119,15 +1067,14 @@ impl crate::App {
     }
 
     /// Takes every answer that can tell of a failed write (`take_saves`). Returns whether files
-    /// were still being written just before (`file_io::WRITING`), by file jobs, a turned image,
-    /// a print, keywords or the settings, or whether a file operation waited for its folder's
-    /// real path. Closing and `--wait` wait for them.
+    /// were still being written just before (`file_io::WRITING`), by file jobs, a turned image, a
+    /// print, keywords or the settings, or whether a file operation waited for its folder's real
+    /// path. Closing and `--wait` wait for them.
     ///
     /// The writing is looked at before the answers are taken, because a write tells its failure
     /// before it stops counting as writing. So a write that has ended has had its failure taken
-    /// here, and a close decided by the answer never misses it. This is the one way the window
-    /// asks whether files are written. Before, a close looked again after it had taken the
-    /// answers, and a turn that failed in between let the window close without telling it.
+    /// here, and a close decided by the answer never misses it. This is the one way the window asks
+    /// whether files are written.
     pub(crate) fn take_saves_and_check_writing(&mut self, ctx: &egui::Context) -> bool {
         let is_writing = crate::files::file_io::WRITING.load(Ordering::Acquire) > 0
             || (self.file_operations.real_folders_awaited).load(Ordering::Acquire) > 0;
@@ -1135,18 +1082,18 @@ impl crate::App {
         is_writing
     }
 
-    /// Returns whether a job or other work that runs takes files out of the folders shown, gives
-    /// them other names or puts them there: a delete, a move, a rename or their Undo. The new
-    /// files of a copy or of Export Frames are none of these, and show as they come. Every frame
-    /// asks it while a change waits for such work, so it goes by the folders of the files
-    /// (`FilesHeld`) and not by the files.
+    /// A job or other work that runs takes files out of the folders shown, gives them other names
+    /// or puts them there: a delete, a move, a rename or their Undo. The new files of a copy or of
+    /// Export Frames are none of these, and show as they come. Every frame asks it while a change
+    /// waits for such work, so it goes by the folders of the files (`FilesHeld`) and not by the
+    /// files.
     pub(crate) fn a_job_works_in_the_places_shown(&self) -> bool {
         self.a_job_works_where(|held| self.folder.takes_files_put_in_any(&held.folders))
     }
 
-    /// Returns whether a job or other work that runs may change the size of the files shown, as
-    /// `a_job_works_in_the_places_shown` does. The files of a collection lie anywhere, so any
-    /// such work may. Every frame asks it while the size is summed or a sum is owed.
+    /// Of the files shown, as `a_job_works_in_the_places_shown`. The files of a collection lie
+    /// anywhere, so any such work may. Every frame asks it while the size is summed or a sum is
+    /// owed.
     pub(crate) fn a_job_may_change_the_size(&self) -> bool {
         match self.folder.collection() {
             Some(_) => self.a_job_works_where(|_| true),
@@ -1154,8 +1101,7 @@ impl crate::App {
         }
     }
 
-    /// Returns whether work that runs takes away, renames or puts back files that `is_shown`
-    /// answers for.
+    /// For work that takes away, renames or puts back files that `is_shown` answers for.
     fn a_job_works_where(&self, is_shown: impl Fn(&FilesHeld) -> bool) -> bool {
         let operations = &self.file_operations;
         (operations.jobs.iter())
@@ -1166,10 +1112,10 @@ impl crate::App {
                 .any(|(t, _)| is_shown(&lock_even_if_poisoned(t)))
     }
 
-    /// A file operation on `total` files that changes `held_back_files`, shown in the status bar
-    /// until its thread drops it. Returns `None`, with a notice, while something else works on
-    /// them. They are the names it changes and the names it creates (a Copy's), as a name that a
-    /// job log cut short holds keeps marks for a later start, which a new file there would take.
+    /// On `total` files, shown in the status bar until its thread drops it. `None`, with a notice,
+    /// while something else works on `held_back_files`: the names it changes and the names it
+    /// creates (a Copy's), as a name that a job log cut short holds keeps marks for a later start,
+    /// which a new file there would take.
     pub(crate) fn start_job(
         &mut self,
         activity: impl Into<ShownText>,
@@ -1179,7 +1125,7 @@ impl crate::App {
         self.start_job_of(activity, total, JobWrites::TheFiles, held_back_files)
     }
 
-    /// `start_job`, of the files themselves or of their sidecars, as `writes` says.
+    /// As `start_job`, for what `writes` says.
     pub(crate) fn start_job_of(
         &mut self,
         activity: impl Into<ShownText>,
@@ -1192,9 +1138,9 @@ impl crate::App {
             self.put_off_new_sidecars();
         }
         // Keywords and stars are never refused, because an edit made in the panel would be lost.
-        // They wait for a checked list in `write_sidecars` instead, and their job holds back
-        // every other operation (`are_free_to_change`'s `writing`). A job that changes none of
-        // the user's files, such as a backup, is not refused either.
+        // They wait for a checked list in `write_sidecars` instead, and their job holds back every
+        // other operation (`are_free_to_change`'s `writing`). A job that changes none of the user's
+        // files, such as a backup, is not refused either.
         if !matches!(writes, JobWrites::TheirSidecars | JobWrites::NewSidecars)
             && !held_back_files.is_empty()
             && !self.are_free_to_change(&held_back_files)
@@ -1206,9 +1152,8 @@ impl crate::App {
         Some(job)
     }
 
-    /// Deletes the files at `targets` at once, with no question between the pick and the
-    /// delete, as `delete_now` does. `seen` are the fingerprints a search took of them, when
-    /// given (`request_delete_as_seen`).
+    /// At once, with no question between the pick and the delete, as `delete_now` does. `seen` are
+    /// the fingerprints a search took of them (`request_delete_as_seen`).
     pub(crate) fn delete_targets(
         &mut self,
         ctx: &egui::Context,
@@ -1220,10 +1165,10 @@ impl crate::App {
         self.delete_now(ctx, removal, targets, picked);
     }
 
-    /// Deletes the files at `targets` in the background, to the trash or for good, as a job
-    /// with progress and Stop. A file that is no longer the one `picked` is left alone and told,
-    /// because another program or window may have given its name to another photo while the
-    /// question was open. The list follows when `receive_operation_report` hears back.
+    /// In the background, as a job with progress and Stop. A file that is no longer the one
+    /// `picked` is left alone and told, because another program or window may have given its name
+    /// to another photo while the question was open. The list follows when
+    /// `receive_operation_report` hears back.
     pub(crate) fn delete_now(
         &mut self,
         ctx: &egui::Context,
@@ -1258,7 +1203,7 @@ impl crate::App {
             let mut delete_log = (delete_log_dir.as_deref())
                 .filter(|_| removal == Removal::ForGood)
                 .map(journal::delete_log_in);
-            // Read the size before deleting, so the status bar can subtract it.
+            // Read before deleting, so the status bar can subtract it.
             send_bytes_to_free(&freed_tx, (&places, walked), &paths);
             repaint.request_repaint();
             let mut errors = Vec::new();
@@ -1273,8 +1218,8 @@ impl crate::App {
                 .and_then(journal::DeleteLog::take_failure);
             let warning = delete_log_dir.zip(log_failure).map(log_not_saved);
             told.add(warning.map(Told::FailedWrite));
-            // The log goes as the job ends: the marks of the files gone are forgotten from the
-            // report, and after a sudden end they may stay (docs/adr/0011).
+            // The marks of the files gone are forgotten from the report, and after a sudden end
+            // they may stay (docs/adr/0011).
             delete_log
                 .into_iter()
                 .for_each(journal::DeleteLog::remove_unless_kept);
@@ -1289,8 +1234,8 @@ impl crate::App {
                 Undo::Trash(TrashMove {
                     out_without_answer: Default::default(),
                     files: gone.clone(),
-                    // A sidecar the trash could not take is still there, kept apart as the
-                    // file's, each by its step's answer (`sidecars_for_the_undo`).
+                    // A sidecar the trash could not take is still there, kept apart as the file's,
+                    // each by its step's answer (`sidecars_for_the_undo`).
                     sidecars: sides_gone,
                     sidecars_left,
                     since,
@@ -1323,9 +1268,8 @@ impl crate::App {
         });
     }
 
-    /// Receives what deletes and moves report. Files that moved take their marks along. Files
-    /// that are gone leave the list, the marks and Find Duplicates. After a failure, the folder
-    /// is read again instead.
+    /// From deletes and moves. Files that moved take their marks along. Files that are gone leave
+    /// the list, the marks and Find Duplicates. After a failure, the folder is read again instead.
     pub(crate) fn receive_operation_report(&mut self, ctx: &egui::Context) {
         // The busy pointer of each report goes once the report has been handled.
         for (
@@ -1372,8 +1316,8 @@ impl crate::App {
                 self.tree.forget(&made);
                 read_again.add_folders_of([&made]);
             }
-            // A file written over holds another image, so its marks are not this one's, just as
-            // its sidecar was not. They go before a copy's marks are put on it.
+            // A file written over holds another image, so its marks are not this one's, just as its
+            // sidecar was not. They go before a copy's marks are put on it.
             #[cfg(feature = "marks")]
             self.marks.forget(&overwritten, None);
             // The moves come before the deleted files, so the marks go along first.
@@ -1396,15 +1340,13 @@ impl crate::App {
                 let ended = delete.as_ref();
                 find_duplicates.follow_report(&requested, &gone, ended, &back_from_the_trash);
             }
-            // The files are found by the name the list has, which includes their folders in
-            // the list with subfolders and in a collection.
-            // A file of the folder shown that the listing did not hold back means the folder
-            // was left and opened again meanwhile, so its listing may still have files that are
-            // gone now.
-            // The files that are still there come back into the list, from their folders or from
-            // the collection's file. A listing that started before the files went still has
-            // them, so their folders are read again after it. Before, the whole tree was read
-            // again for each of these, which on a share takes minutes (#418).
+            // By the name the list has, which includes their folders in the list with subfolders
+            // and in a collection. A file of the folder shown that the listing did not hold back
+            // means the folder was left and opened again meanwhile, so its listing may still have
+            // files that are gone now. The files that are still there come back into the list, from
+            // their folders or from the collection's file. A listing that started before the files
+            // went still has them, so their folders are read again after it, not the whole tree,
+            // which on a share takes minutes (#418).
             let is_listing = self.folder.is_listing();
             let went: HashSet<&PathBuf> = gone.iter().filter(|_| any_failed).collect();
             read_again.add_folders_of(requested.iter().filter(|&p| {
@@ -1419,10 +1361,10 @@ impl crate::App {
             }
         }
         // The question waits for a listing started after the refusal came, which brings the files
-        // back, when the places shown hold them (`Folder::read_again`). It waits too for any
-        // other dialog to close, which keeps the keys meant for it. It does not wait for the
-        // folder to be still, because a folder that changes all the time, such as a sync folder
-        // taking in uploads with auto refresh on, never is.
+        // back, when the places shown hold them (`Folder::read_again`). It waits too for any other
+        // dialog to close, which keeps the keys meant for it. It does not wait for the folder to be
+        // still, because a folder that changes all the time, such as a sync folder taking in
+        // uploads with auto refresh on, never is.
         if !self.dialog_open()
             && (self.file_operations.untrashable.as_ref())
                 .is_some_and(|(_, _, after)| after.is_none_or(|n| self.folder.last_listed() >= n))
@@ -1432,10 +1374,9 @@ impl crate::App {
         }
     }
 
-    /// Takes the marks and stars away from the files `gone`, and gives back those that an Undo
-    /// from the trash put back, `restored_marks`. Deleted files lose their marks, so that a new
-    /// file with the same name does not get them. The marks are kept with the `undo` of a move to
-    /// the trash, and it puts them back.
+    /// Away from the files `gone`, so that a new file with the same name does not get them, and
+    /// back to those that an Undo from the trash put back, `restored_marks`. The marks are kept
+    /// with the `undo` of a move to the trash, and it puts them back.
     fn marks_of_files_gone_or_back(
         &mut self,
         gone: &[PathBuf],
@@ -1456,19 +1397,18 @@ impl crate::App {
         drop((gone, undo, restored_marks));
     }
 
-    /// Asks whether to delete `files` for good, which the trash refused on a network or cloud
-    /// mount of type `kind`. gio has no trash there, and a trash in the home folder would mean
-    /// a download of each file. It asks only about files the list shows, by their names there.
-    /// A notice tells of the others, which are left as they are. The list may no longer show
-    /// such a file for several reasons: another folder was opened before the question,
-    /// Include Subfolders was turned off, or another program removed the file. So the notice
-    /// names none of them. The delete acts only on a file that still has the fingerprint it had
-    /// when it was first picked, and the identity the list knows it by now, as another program
-    /// may have given its name to another file since. Nor does it act on a file of Find
-    /// Duplicates whose kept copy changed since the search.
+    /// For good, for `files`, which the trash refused on a network or cloud mount of type `kind`.
+    /// gio has no trash there, and a trash in the home folder would mean a download of each file.
+    /// It asks only about files the list shows. A notice tells of the others, which are left as
+    /// they are, and names no reason, as there may be several: another folder was opened before the
+    /// question, Include Subfolders was turned off, or another program removed the file. The delete
+    /// acts only on a file that still has the fingerprint it had when it was first picked, and the
+    /// identity the list knows it by now, as another program may have given its name to another
+    /// file since. Nor does it act on a file of Find Duplicates whose kept copy changed since the
+    /// search.
     fn ask_delete_instead(&mut self, kind: ShownText, files: &[PickedAs]) {
-        // Only files the list shows are asked about: a subfolder's file strips the folder's
-        // prefix too, but is not in the list with Include Subfolders off.
+        // A subfolder's file strips the folder's prefix too, but is not in the list with Include
+        // Subfolders off.
         let dir = self.folder.dir().to_path_buf();
         let as_picked: HashMap<&OsStr, &PickedAs> = (files.iter())
             .filter_map(|file| Some((file.path.strip_prefix(&dir).ok()?.as_os_str(), file)))
@@ -1509,8 +1449,7 @@ impl crate::App {
         self.dialogs.confirm_delete_instead(asked, kind);
     }
 
-    /// Brings along what Glimt keeps about the files a report says were `moved` or copied, as
-    /// `follow_moved_paths` does. Moves read from a record and not made by the job
+    /// As `follow_moved_paths`. Moves read from a record and not made by the job
     /// (`FilesMoved::FromARecord`) take the marks only to a name where a file is now, by
     /// `marks_at_new_names`, the marks noted there when the job began.
     fn follow_moves_reported(
@@ -1531,9 +1470,9 @@ impl crate::App {
         }
     }
 
-    /// Takes back to each photo of `put_back`, (new name, old name), whose Rename Many a repair
-    /// undid, a mark set at its new name while the job ran, by the marks known there when the
-    /// job began, `marks_when_begun` (`marks::Marks::follow_renames`).
+    /// For each photo of `put_back`, (new name, old name), whose Rename Many a repair undid: a mark
+    /// set at its new name while the job ran, by the marks known there when the job began,
+    /// `marks_when_begun` (`marks::Marks::follow_renames`).
     fn marks_put_back(
         &mut self,
         put_back: Vec<(PathBuf, PathBuf)>,
@@ -1548,18 +1487,17 @@ impl crate::App {
         let _ = (self, put_back, marks_when_begun);
     }
 
-    /// Brings along what Glimt keeps about files or folders that were moved or renamed
-    /// `(from, to)`, or copied (`transfer`). It is the one place every operation reports to. The
-    /// marks go along, to a copy too. When the files moved, a collection's entries of them, and
-    /// of everything in a moved folder, take the new place, in the list and in its file, and so
-    /// do the entries of every saved collection.
+    /// Brings along what Glimt keeps about files or folders that were moved or renamed `(from,
+    /// to)`, or copied. It is the one place every operation reports to. The marks go along, to a
+    /// copy too. When the files moved, a collection's entries of them, and of everything in a moved
+    /// folder, take the new place, in the list and in its file, and so do the entries of every
+    /// saved collection.
     pub(crate) fn follow_moved_paths(
         &mut self,
         pairs: Vec<(PathBuf, PathBuf)>,
         transfer: Transfer,
     ) {
-        // No message of a delete has pairs, so each one skips the look at every name in the
-        // list.
+        // No message of a delete has pairs, so each one skips the look at every name in the list.
         if pairs.is_empty() {
             return;
         }
@@ -1569,7 +1507,7 @@ impl crate::App {
         (self.marks).follow_files(pairs, transfer, MovesKnownFrom::TheJob);
     }
 
-    /// Brings along all that `follow_moved_paths` does but the marks.
+    /// All that `follow_moved_paths` does but the marks.
     fn follow_names_moved(&mut self, pairs: &[(PathBuf, PathBuf)], transfer: Transfer) {
         if pairs.is_empty() {
             return;
@@ -1580,16 +1518,15 @@ impl crate::App {
         }
     }
 
-    /// Brings along what the window keeps about the files or folders moved or copied, `pairs`,
-    /// as `follow_names_moved` does, except the entries in the collections' files, which its
-    /// callers make follow.
+    /// As `follow_names_moved`, except the entries in the collections' files, which its callers
+    /// make follow.
     fn follow_names_in_the_window(&mut self, pairs: &[(PathBuf, PathBuf)], transfer: Transfer) {
         let is_move = transfer == Transfer::Move;
         if pairs.is_empty() {
             return;
         }
-        // Both names hold another file now, or none, so a moved file's caches would show under
-        // the new name what an old file of that name had.
+        // Both names hold another file now, or none, so a moved file's caches would show under the
+        // new name what an old file of that name had.
         let names: Vec<PathBuf> = (pairs.iter())
             .flat_map(|(from, to)| [is_move.then(|| from.clone()), Some(to.clone())])
             .flatten()
@@ -1615,19 +1552,18 @@ impl crate::App {
                 .collect();
             let ctx = self.ctx.clone();
             self.rename_in_list(&ctx, renamed);
-            // The list is read again from the file, because a refresh that started before they
-            // moved brings the old names. Some of them may be missing from the list for that
-            // reason, and the file follows all the same (`collections::follow_in_collections`).
+            // Read again from the file, because a refresh that started before they moved brings the
+            // old names. Some of them may be missing from the list for that reason, and the file
+            // follows all the same (`collections::follow_in_collections`).
             self.folder.relist_later();
         }
         self.index_new_names();
     }
 
-    /// Brings along what Glimt keeps about the files that this window's Rename Many renamed,
-    /// `pairs`, (old name, new name): the names in the window, the marks, with a mark set at a
-    /// new name while the job ran staying with its photo (`marks_at_new_names`), and the
-    /// collections' entries. The job's `plan` goes once they are written
-    /// (`follow_entries_of_a_plan`).
+    /// For the files that this window's Rename Many renamed, `pairs`, (old name, new name): the
+    /// names in the window, the marks, with a mark set at a new name while the job ran staying with
+    /// its photo (`marks_at_new_names`), and the collections' entries. The job's `plan` goes once
+    /// they are written (`follow_entries_of_a_plan`).
     pub(super) fn follow_renames_of_the_job(
         &mut self,
         pairs: &[(PathBuf, PathBuf)],
@@ -1642,21 +1578,19 @@ impl crate::App {
         self.follow_entries_of_a_plan(pairs, plan);
     }
 
-    /// Brings along what Glimt keeps about the files of the plans of Rename Many whose renames
-    /// are all done, `plans`, found at the start after a kill or finished by a start's Finish:
-    /// what the job's end does (`follow_renames_of_the_job`), but each photo is first given
-    /// again the marks that its plan holds of its old name when the job began. A follow that the
-    /// window made before the kill is then made again from the same marks, and gives the same,
-    /// where a second move from the old names to the new would swap a swap's marks back. Each
-    /// plan goes once they are written.
+    /// For `plans` found at the start after a kill or finished by a start's Finish: what the job's
+    /// end does (`follow_renames_of_the_job`), but each photo is first given again the marks that
+    /// its plan holds of its old name when the job began. A follow that the window made before the
+    /// kill is then made again from the same marks, and gives the same, where a second move from
+    /// the old names to the new would swap a swap's marks back. Each plan goes once they are
+    /// written.
     fn follow_renames_done(&mut self, plans: Vec<journal::RenamesDone>) {
         plans
             .into_iter()
             .for_each(|plan| self.follow_a_plan_done(plan));
     }
 
-    /// Brings along what Glimt keeps about the files of the plan `plan`, as
-    /// `follow_renames_done` says.
+    /// As `follow_renames_done` says.
     fn follow_a_plan_done(&mut self, plan: journal::RenamesDone) {
         let pairs = plan.pairs();
         self.follow_names_in_the_window(&pairs, Transfer::Move);
@@ -1668,10 +1602,10 @@ impl crate::App {
         {
             let marks = plan.marks_when_begun();
             // shortcut: a mark changed at a photo's old name while its Rename Many, or a start's
-            // Finish of it, ran is lost when Glimt is killed between the end of the renames and
-            // the plan's removal, as the photo gets the marks the plan holds of when the job or
-            // the Finish began; the limit is the maintainer's (docs/adr/0006). Note the window's
-            // own marks in the plan just before their write, if users meet it.
+            // Finish of it, ran is lost when Glimt is killed between the end of the renames and the
+            // plan's removal, as the photo gets the marks the plan holds of when the job or the
+            // Finish began; the limit is the maintainer's (docs/adr/0006). Note the window's own
+            // marks in the plan just before their write, if users meet it.
             let at_old_names =
                 (marks.at_old_names.iter()).map(|(name, marks)| (name.clone(), *marks));
             self.marks.restore(at_old_names.collect());
@@ -1682,14 +1616,13 @@ impl crate::App {
         self.follow_entries_of_a_plan(&pairs, Some(plan));
     }
 
-    /// Makes the entries of the open collection and of every saved collection follow the files
-    /// renamed, `pairs`, and removes the `plan` of their renames once those and the marks sent
-    /// before are written. The entries of a plan that swaps or shifts names go through its
-    /// hidden names (`collections::follow_through_hidden_names`), so that a start after a kill
-    /// can follow them again without moving an entry back to the other file. Those of any other
-    /// plan follow in one go, which done twice moves nothing more, as no new name of it is an
-    /// old one. The plan's names are held back until it goes (`hold_names_of`), so that no change
-    /// made meanwhile is undone by a start that follows it again.
+    /// Of the open collection and of every saved one, for the files renamed, `pairs`. The `plan` of
+    /// their renames goes once those and the marks sent before are written. The entries of a plan
+    /// that swaps or shifts names go through its hidden names
+    /// (`collections::follow_through_hidden_names`), so that a start after a kill can follow them
+    /// again without moving an entry back to the other file. Those of any other plan follow in one
+    /// go, which done twice moves nothing more, as no new name of it is an old one. The plan's
+    /// names are held back until it goes (`hold_names_of`).
     fn follow_entries_of_a_plan(
         &mut self,
         pairs: &[(PathBuf, PathBuf)],
@@ -1713,9 +1646,9 @@ impl crate::App {
         }
     }
 
-    /// Looks up the real path of `folder` and the type of its file system in the background, as
-    /// the real path waits for the disk, and then runs `then` with them in the window's thread,
-    /// as `wait_for_look_up_before_the_job` says, for the job `job` that `then` starts.
+    /// Runs `then` in the window's thread with the real path of `folder` and the type of its file
+    /// system, looked up in the background, as the real path waits for the disk
+    /// (`wait_for_look_up_before_the_job`).
     pub(crate) fn with_real_folder(
         &mut self,
         folder: PathBuf,
@@ -1738,17 +1671,15 @@ impl crate::App {
         );
     }
 
-    /// Waits in the background for `found`, the answer of a look at the folder `folder` that
-    /// waits for the disk, and then runs `then` with it in the window's thread. The busy pointer
-    /// shows meanwhile. A close waits for it too, as for a file operation, because `then` starts
-    /// one (a Copy, say). The files `held_back_files` that its job will change are held back
-    /// from now on, and let go just before `then` starts the job that holds them in turn.
-    /// Nothing is waited for, and a notice says so, while other work changes them. A look-up
-    /// that sends no answer for `LOOK_UP_GIVEN_UP_AFTER` (a share that stopped answering) is
-    /// given up: the files are let go, `then` never runs, and a notice says so. Before, the
-    /// files stayed held until Glimt ended, and a delete or rename of them was refused. When the
-    /// job `job` leaves an Undo, Ctrl+Z waits from now on, as it does while the job runs, so it
-    /// does not undo the operation before it. Before, it waited only from the job's start.
+    /// Waits in the background for `found`, the answer of a look at `folder` that waits for the
+    /// disk, and then runs `then` with it in the window's thread. The busy pointer shows meanwhile.
+    /// A close waits for it too, as for a file operation, because `then` starts one (a Copy, say).
+    /// The files `held_back_files` that its job will change are held back from now on, and let go
+    /// just before `then` starts the job that holds them in turn. Nothing is waited for, and a
+    /// notice says so, while other work changes them. A look-up that sends no answer for
+    /// `LOOK_UP_GIVEN_UP_AFTER` (a share that stopped answering) is given up: the files are let go,
+    /// `then` never runs, and a notice says so. When the `job` leaves an Undo, Ctrl+Z waits from
+    /// now on, as it does while the job runs, so it does not undo the operation before it.
     pub(crate) fn wait_for_look_up_before_the_job<T: Send + 'static>(
         &mut self,
         folder: PathBuf,
@@ -1756,8 +1687,8 @@ impl crate::App {
         found: mpsc::Receiver<T>,
         then: impl FnOnce(&mut crate::App, &egui::Context, T) + Send + 'static,
     ) {
-        // Before, the files were held only from the job's start, so a delete and a rename in
-        // the moment before could hand a Move another file of the same name.
+        // Held only from the job's start, a delete and a rename in the moment before could hand a
+        // Move another file of the same name.
         let Some(held_back) = self.hold_back_while_writing(held_back_files, Waits::ForAnyWork)
         else {
             return;
@@ -1768,8 +1699,8 @@ impl crate::App {
         let undo_on_the_way = (job.leaves_undo()).then(|| self.file_operations.undo_on_the_way());
         let wait = move || {
             let found = found.recv_timeout(LOOK_UP_GIVEN_UP_AFTER);
-            // The close waits until `then` has run, and the job it starts holds the close
-            // from then on.
+            // The close waits until `then` has run, and the job it starts holds the close from then
+            // on.
             let _ = tx.send(Box::new(
                 move |app: &mut crate::App, ctx: &egui::Context| {
                     // The window's thread runs both, so no other work comes between them.
@@ -1798,17 +1729,15 @@ impl crate::App {
         }
     }
 
-    /// Copies or moves the files `picked` into `dest` in the background. Existing files are
-    /// never overwritten. A move across file systems falls back to a copy and a delete. A file
-    /// that is no longer the one picked (Move To and Copy To, while the folder chooser was open)
-    /// stays.
+    /// Into `dest` in the background. Existing files are never overwritten. A move across file
+    /// systems falls back to a copy and a delete. A file that is no longer the one picked (Move To
+    /// and Copy To, while the folder chooser was open) stays.
     pub(crate) fn transfer(&mut self, picked: PickedFiles, dest: PathBuf, transfer: Transfer) {
         let paths = picked.paths().to_vec();
-        // The folder by its real path (`~/card` → `/media/u/CARD`, `CARD/..` → `/media/u`), so
-        // that its file system is the one the files go to, and a move into the folder shown
-        // through a link is seen as one. It is looked up in the background, because it waits
-        // for the disk, and checked before the files leave the list, so a refused move keeps
-        // the view.
+        // The folder by its real path (`~/card` → `/media/u/CARD`, `CARD/..` → `/media/u`), so that
+        // its file system is the one the files go to, and a move into the folder shown through a
+        // link is seen as one. It is looked up in the background, because it waits for the disk,
+        // and checked before the files leave the list, so a refused move keeps the view.
         let job = match transfer {
             Transfer::Copy => JobAfterLookUp::Copy,
             Transfer::Move => JobAfterLookUp::Move,
@@ -1818,8 +1747,8 @@ impl crate::App {
         });
     }
 
-    /// Copies or moves the files `picked` into `dest`, a folder by its real path, as `transfer`
-    /// says. Its file system's type, `dest_file_system`, was looked up with it in the background.
+    /// As `transfer`, with `dest` by its real path and its file system's type looked up in the
+    /// background.
     fn transfer_into_real_folder(
         &mut self,
         ctx: &egui::Context,
@@ -1835,9 +1764,9 @@ impl crate::App {
         }
         // A copy changes none of the files it reads, but it holds them: a Rename Many that ran
         // meanwhile could hand it one photo with another photo's sidecar, and a move or delete
-        // could take a file away halfway. It holds the names it creates too. One that a job log
-        // cut short holds keeps the marks of a photo moved or deleted, and the copy's would
-        // replace them.
+        // could take a file away halfway. It holds the names it creates too. One that a job log cut
+        // short holds keeps the marks of a photo moved or deleted, and the copy's would replace
+        // them.
         let created = paths.iter().map(|p| name_put_in(&dest, p));
         let held_back_files = paths.iter().cloned().chain(created).collect();
         let activity = tr(if transfer == Transfer::Copy {
@@ -1858,8 +1787,8 @@ impl crate::App {
             self.moving_out(ctx, &paths, &dest);
         }
         let report_tx = self.file_operations.report_tx.clone();
-        // A file that leaves the places shown takes its bytes off the folder's size. The size
-        // of a collection keeps them, as its entries follow the files.
+        // A file that leaves the places shown takes its bytes off the folder's size. The size of a
+        // collection keeps them, as its entries follow the files.
         let leaves_the_folder = transfer == Transfer::Move
             && self.folder.collection().is_none()
             && !self.folder.takes_files_put_in(&dest)
@@ -1909,10 +1838,10 @@ impl crate::App {
                     told.add(moved.map(Told::Notice));
                 }
             }
-            // A move takes the files out of `deleting`. The folder that files joined is read
-            // again when it is shown, and by the report the folders of those that failed to go,
-            // were refused or were not reached after Stop. A copy to another folder does not
-            // change the list.
+            // A move takes the files out of `deleting`. The folder that files joined is read again
+            // when it is shown, and by the report the folders of those that failed to go, were
+            // refused or were not reached after Stop. A copy to another folder does not change the
+            // list.
             let undo = ((transfer == Transfer::Move) && !put.is_empty())
                 .then(|| Undo::Move(put.iter().filter_map(with_fingerprint).collect()));
             let _ = report_tx.send(OperationReport {
@@ -1934,11 +1863,9 @@ impl crate::App {
         });
     }
 
-    /// Takes the files of `paths` that a move takes out of the open folder off the list at once,
-    /// as a delete does, and keeps them out of a listing that is running.
+    /// Off the list at once, as a delete does, and out of a listing that is running.
     fn moving_out(&mut self, ctx: &egui::Context, paths: &[PathBuf], dest: &Path) {
-        // A file moved out of its folder leaves the list at once, as when deleting. The
-        // names in the list are relative to the folder, also those in subfolders.
+        // The names in the list are relative to the folder, also those in subfolders.
         let names: HashSet<&std::ffi::OsStr> = paths
             .iter()
             .filter(|p| p.parent() != Some(dest))
@@ -1955,28 +1882,25 @@ impl crate::App {
         self.remove_indices(ctx, &gone);
     }
 
-    /// Writes the view's rotation into the shown file in the background, and then shows the
-    /// file as it is. A JPEG keeps its pixels and gets an orientation field. PNG and WebP are
-    /// turned, which takes seconds for a large one. Both read and write the whole file, which
-    /// is slow on a share. Returns whether a save of the file is under way, started now or
-    /// before, and `false` when there is no turn to save or the save was refused.
+    /// The view's rotation, into the shown file in the background, which then shows as it is. A
+    /// JPEG keeps its pixels and gets an orientation field. PNG and WebP are turned, which takes
+    /// seconds for a large one. Both read and write the whole file, which is slow on a share.
+    /// Returns whether a save of the file is under way, started now or before, and `false` when
+    /// there is no turn to save or the save was refused.
     pub(crate) fn save_orientation(&mut self, ctx: &egui::Context) -> bool {
         let (turns, mirrored) = self.viewing.turn();
         if self.list.files().is_empty() || (turns, mirrored) == (0, false) {
             return false;
         }
         let path = self.viewing.turned_file().to_path_buf();
-        // When the file is already being saved with this rotation, the rotate keys wait for
-        // the save.
+        // The rotate keys wait for the save that runs.
         if self.file_operations.saving.contains(&path) {
             return true;
         }
-        // The turn is not saved while other work changes the file. Rename Many may give its
-        // name to another photo, and the turn would then be saved over that photo. A move may
-        // take the file away.
-        // It is told as not saved, so the turn goes with the image when the image is left. The
-        // notice is kept until a frame draws it, because a close gives its own notice in the
-        // same frame, and that one would hide it.
+        // Rename Many may give the file's name to another photo, and the turn would then be saved
+        // over that photo. A move may take the file away. It is told as not saved, so the turn goes
+        // with the image when the image is left. The notice is kept until a frame draws it, because
+        // a close gives its own notice in the same frame, and that one would hide it.
         if self.file_operations.renaming.is_some()
             || self.is_changed_by_running_work(std::slice::from_ref(&path))
         {
@@ -1994,9 +1918,9 @@ impl crate::App {
         let saved = self.file_operations.saved_tx.clone();
         self.file_operations.saving.insert(path.clone());
         self.run_in_background(ctx, Vec::new(), Names::Kept, move || {
-            // When another program removed or renamed the file meanwhile, there is nothing to
-            // save the turn into, and the user is told that it was not saved. It is looked at
-            // here, not in the window's thread, because it waits for the disk.
+            // Another program may have removed or renamed the file meanwhile, and the user is told
+            // that the turn was not saved. It is looked at here, not in the window's thread,
+            // because it waits for the disk.
             let is_decoded = |now| decoded.is_none_or(|read| same_fingerprint(read, now));
             let result = catch_panic_as_error(|| match jpeg {
                 // A look that failed is no answer, and the fingerprint below then tells it.
@@ -2018,9 +1942,8 @@ impl crate::App {
         true
     }
 
-    /// Reads again what is shown of `paths`, because they have other contents now (saved
-    /// turned, edited by a tool, written over). That covers the decoded images, thumbnails,
-    /// size and date, EXIF and the `exif:` index.
+    /// Reads again what is shown of `paths` (saved turned, edited by a tool, written over): the
+    /// decoded images, thumbnails, size and date, EXIF and the `exif:` index.
     pub(crate) fn files_changed(&mut self, ctx: &egui::Context, paths: &[PathBuf]) {
         if paths.is_empty() {
             return;
@@ -2033,8 +1956,8 @@ impl crate::App {
             }
         }
         self.forget_names(paths);
-        // Glimt wrote them, so a new inode is no other file. Until they are listed again, they
-        // are not told apart by identity.
+        // Glimt wrote them, so a new inode is no other file. Until they are listed again, they are
+        // not told apart by identity.
         let names: HashSet<&std::ffi::OsStr> = (paths.iter())
             .filter_map(|p| Some(p.strip_prefix(self.folder.dir()).ok()?.as_os_str()))
             .collect();
@@ -2046,10 +1969,10 @@ impl crate::App {
         self.refill_preload();
     }
 
-    /// Keeps `paths` as the files an Undo of a move or rename puts back, although Glimt wrote
-    /// them anew in place (a turn saved, a tool's change) and so gave them new fingerprints. A
-    /// file written over by another image (Save As, Save This Frame) is not one of them, so it does
-    /// not come here.
+    /// `paths` stay the files an Undo of a move or rename puts back, although Glimt wrote them anew
+    /// in place (a turn saved, a tool's change) and so gave them new fingerprints. A file written
+    /// over by another image (Save As, Save This Frame) is not one of them, so it does not come
+    /// here.
     pub(crate) fn written_anew(&mut self, paths: &[PathBuf]) {
         if let Some(Undo::Move(pairs) | Undo::Rename(pairs)) = &mut self.file_operations.undo {
             let written: HashSet<&PathBuf> = paths.iter().collect();
@@ -2058,19 +1981,18 @@ impl crate::App {
                 REAL_PATHS_LOOKED_UP.set(REAL_PATHS_LOOKED_UP.get() + 1);
                 p.canonicalize().ok()
             };
-            // A folder opened through a link spells the same file otherwise, so a pair of the
-            // same file name is compared by its real path too. Only the paths whose name both a
-            // moved file and a file just written have are looked up. A tool's report of 200,000
-            // files after a move of one, or one file written after a move of 500,000, so costs
-            // no look at the disk for the others.
+            // A folder opened through a link spells the same file otherwise, so a pair of the same
+            // file name is compared by its real path too. Only the paths whose name both a moved
+            // file and a file just written have are looked up, so a tool's report of 200,000 files
+            // after a move of one costs no look at the disk for the others.
             let moved: HashSet<&std::ffi::OsStr> = (pairs.iter())
                 .filter(|(_, to, _)| !written.contains(to))
                 .filter_map(|(_, to, _)| to.file_name())
                 .collect();
-            // shortcut: the real paths and new fingerprints are looked up in the window's
-            // thread, but only of the files just written and the moved files that share a name
-            // with one, which the write reached a moment ago; look them up with the write if a
-            // share is seen to hold the window here.
+            // shortcut: the real paths and new fingerprints are looked up in the window's thread,
+            // but only of the files just written and the moved files that share a name with one,
+            // which the write reached a moment ago; look them up with the write if a share is seen
+            // to hold the window here.
             let (names, real): (HashSet<&std::ffi::OsStr>, HashSet<PathBuf>) = (paths.iter())
                 .filter_map(|p| Some((p.file_name().filter(|n| moved.contains(n))?, p)))
                 .filter_map(|(name, p)| Some((name, real_path(p)?)))
@@ -2080,19 +2002,18 @@ impl crate::App {
                     || (to.file_name().is_some_and(|n| names.contains(n))
                         && real_path(to).is_some_and(|t| real.contains(&t)))
             };
-            // The file takes its new fingerprint, so a file put there later is still told apart.
-            // One that is gone has nothing left to put back.
+            // A file put there later is still told apart by it. One that is gone has nothing left
+            // to put back.
             pairs.retain_mut(|(_, to, old)| {
                 !same(to) || fingerprint(to).map(|now| *old = now).is_some()
             });
         }
     }
 
-    /// Forgets what Glimt keeps of `paths` by their names: their decoded images, thumbnails, size
-    /// and date, Check Images' mark, their part of the `exif:` index and their date in the Pan
-    /// view. A file of the same name later, renamed or moved there, or written anew, is then
-    /// read for itself. Every operation that changes what a name holds calls this: a change in
-    /// place, a move, a rename, a delete.
+    /// What Glimt keeps of `paths` by their names: their decoded images, thumbnails, size and date,
+    /// Check Images' mark, their part of the `exif:` index and their date in the Pan view. A file
+    /// of the same name later is then read for itself. Every operation that changes what a name
+    /// holds calls this: a change in place, a move, a rename, a delete.
     pub(crate) fn forget_names(&mut self, paths: &[PathBuf]) {
         #[cfg(feature = "marks")]
         self.marks.held_by_files().forget(paths);
@@ -2113,13 +2034,13 @@ impl crate::App {
     }
 
     /// Edit → Undo (Ctrl+Z). The last files or folder moved to the trash come back from it, the
-    /// last files moved go back, and the last files renamed get their old names. It works once,
-    /// so what it put back is not undone again. Nothing is put over a file that has taken the
-    /// name meanwhile.
+    /// last files moved go back, and the last files renamed get their old names. It works once, so
+    /// what it put back is not undone again. Nothing is put over a file that has taken the name
+    /// meanwhile.
     pub(crate) fn undo(&mut self, ctx: &egui::Context) {
-        // A delete or move that is still running leaves a newer Undo when it ends. Taking the
-        // older one now would undo an operation the user did not mean. A report sent but not yet
-        // taken is taken first, so its Undo is the one done.
+        // A delete or move that is still running leaves a newer Undo when it ends. Taking the older
+        // one now would undo an operation the user did not mean. A report sent but not yet taken is
+        // taken first, so its Undo is the one done.
         self.receive_operation_report(ctx);
         self.receive_renames(ctx);
         if Arc::strong_count(&self.file_operations.undo_on_the_way) > 1 {
@@ -2127,9 +2048,8 @@ impl crate::App {
                 .give_error(tr("Still working on these files: try again in a moment"));
             return;
         }
-        // This asks before the undo is taken, so one that is refused stays to be done again.
-        // So do the files of a move to the trash that did not come back, which its thread
-        // sends back.
+        // Asked before the undo is taken, so one that is refused stays to be done again. So do the
+        // files of a move to the trash that did not come back, which its thread sends back.
         let undone: Vec<PathBuf> = match &self.file_operations.undo {
             Some(Undo::Move(pairs)) => (pairs.iter())
                 .flat_map(|(from, to, _)| [from.clone(), to.clone()])
@@ -2201,11 +2121,10 @@ impl crate::App {
         self.tree.read_again();
     }
 
-    /// Puts back what `trash_move` moved to the trash, as `undo` says. The marks writer must
-    /// first have taken the files' marks out of the marks file, which may take long, so the
-    /// status bar shows the Undo with Stop meanwhile, and without it once the files come back. A
-    /// stopped Undo puts nothing back and stays to be done again. `undone` are the files it holds
-    /// back.
+    /// The marks writer must first have taken the files' marks out of the marks file, which may
+    /// take long, so the status bar shows the Undo with Stop meanwhile, and without it once the
+    /// files come back. A stopped Undo puts nothing back and stays to be done again. `undone` are
+    /// the files it holds back.
     fn undo_trash(
         &mut self,
         ctx: &egui::Context,
@@ -2229,18 +2148,17 @@ impl crate::App {
                 });
                 return Some(Told::Notice(job.stopped_text()));
             };
-            // It keeps no log: a sudden end while the files come back loses the marks and
-            // places of those back, which only this thread holds (docs/adr/0011).
+            // It keeps no log: a sudden end while the files come back loses the marks and places of
+            // those back, which only this thread holds (docs/adr/0011).
             let restored = restore(&trash_move, trash_dirs);
             // The files whose rename out may have been done, by the fingerprint each had in the
             // trash, which an Undo again tells them by.
             let mut out_without_answer = trash_move.out_without_answer.clone();
             out_without_answer.extend(restored.out_without_answer());
             let crate::files::trash::Restored { back, error, .. } = restored;
-            // The collection's failure is told as a failed write of its own. Before, it was
-            // dropped when a file could not come back either.
-            // What went with the files comes back with them: their places in the
-            // collection, their marks and their stars.
+            // The collection's failure is told as a failed write of its own, also when a file could
+            // not come back either. What went with the files comes back with them: their places in
+            // the collection, their marks and their stars.
             let set: HashSet<&Path> = back.iter().map(PathBuf::as_path).collect();
             let returned = |p: &Path| delete_plan::came_back(&set, p);
             let collection_failure =
@@ -2251,8 +2169,8 @@ impl crate::App {
                         .collect();
                     collections::edit_open_collection(file, |all| put_back(all, &removed)).err()
                 });
-            // Those not put back (a name taken, a rename that failed) stay to be undone
-            // again, with their marks and places, which would be lost with this Undo.
+            // Those not put back (a name taken, a rename that failed) stay to be undone again, with
+            // their marks and places, which would be lost with this Undo.
             let (marks, kept) = all_marks.into_iter().partition(|(p, _)| returned(p));
             let undo = delete_plan::left_after_undo(trash_move, &set, out_without_answer, kept)
                 .map(Undo::Trash);
@@ -2280,13 +2198,10 @@ impl crate::App {
         });
     }
 
-    // ---- Work in the background: sidecars, frames, the backup and other jobs ----
-
-    /// Holds `paths` back for work that is not a job, once nothing that `waits` names works on
-    /// them. Other operations on them wait while the returned `HeldBackFiles` lives, so the work
-    /// moves it into its thread. Returns `None`, with a notice, while something else works on
-    /// them. Work on none of the user's files (an empty `paths`) is never held back and holds
-    /// nothing.
+    /// `paths`, for work that is not a job, once nothing that `waits` names works on them. Other
+    /// operations on them wait while the returned `HeldBackFiles` lives, so the work moves it into
+    /// its thread. `None`, with a notice, while something else works on them. Work on none of the
+    /// user's files (an empty `paths`) is never held back and holds nothing.
     pub(crate) fn hold_back_while_writing(
         &mut self,
         paths: Vec<PathBuf>,
@@ -2295,8 +2210,7 @@ impl crate::App {
         self.hold_back_for_work(paths, waits, Names::Kept)
     }
 
-    /// Holds `paths` back as `hold_back_while_writing` does, for work that does `names` to their
-    /// names.
+    /// As `hold_back_while_writing`, for work that does `names` to their names.
     fn hold_back_for_work(
         &mut self,
         paths: Vec<PathBuf>,
@@ -2321,11 +2235,9 @@ impl crate::App {
     /// Runs `work`, which writes files and changes `held_back_files`, in a thread of its own. The
     /// busy pointer shows meanwhile, closing waits for it, and what it returns is told in the
     /// window. The work says whether its answer is a notice or a failed write, because a failed
-    /// write keeps a close that waited for it open, so the user sees it. It is not started, and a
-    /// notice says so, while something else works on `held_back_files` (`are_free_to_change`).
-    /// Returns whether it started. Work within a job passes no `held_back_files`, because its
-    /// job holds them. `names` says whether the work moves the names of `held_back_files`, which an
-    /// add to a collection of them waits for.
+    /// write keeps a close that waited for it open. It is not started, and a notice says so, while
+    /// something else works on `held_back_files` (`are_free_to_change`). Returns whether it
+    /// started. Work within a job passes no `held_back_files`, because its job holds them.
     pub(crate) fn run_in_background(
         &mut self,
         ctx: &egui::Context,
@@ -2333,9 +2245,8 @@ impl crate::App {
         names: Names,
         work: impl FnOnce() -> Option<Told> + Send + 'static,
     ) -> bool {
-        // Work that changes none of the user's files (within a job that holds them, or on
-        // Glimt's own collections) waits for nothing. A Lightroom import's collections were
-        // refused while its own keywords were being written.
+        // Work that changes none of the user's files (within a job that holds them, or on Glimt's
+        // own collections, such as a Lightroom import's) waits for nothing.
         let Some(held_back) = self.hold_back_for_work(held_back_files, Waits::ForAnyWork, names)
         else {
             return false;
@@ -2343,17 +2254,17 @@ impl crate::App {
         let pointer = Working::new(&self.busy);
         let writing = Working::new(&crate::files::file_io::WRITING);
         // The busy pointer goes after the files held back. A window that sees no work running
-        // starts the next operation on these files, and the files still held back would refuse
-        // it. A panic in `work` is told as a failed write (`told_work`).
+        // starts the next operation on these files, and the files still held back would refuse it.
+        // A panic in `work` is told as a failed write (`told_work`).
         let held = (writing, held_back, pointer);
         threads::spawn_told(self.notice_sender.clone(), ctx, held, work);
         true
     }
 
-    /// Save frame `only` of `path` as the PNG `to`, or every frame as PNG files in a new folder
-    /// in `to` (never over a file), in the background, at full size. Each is turned as `how`,
-    /// the view's copy when the action started, says. One frame replaces only the file whose
-    /// fingerprint the chooser took at the name, `at_pick`, and none when nothing was there.
+    /// Frame `only` of `path` as the PNG `to`, or every frame as PNG files in a new folder in `to`
+    /// (never over a file), in the background, at full size. Each is turned as `how`, the view's
+    /// copy when the action started, says. One frame replaces only the file whose fingerprint the
+    /// chooser took at the name, `at_pick`, and none when nothing was there.
     pub(crate) fn export_frames(
         &mut self,
         ctx: &egui::Context,
@@ -2372,10 +2283,9 @@ impl crate::App {
         let stop = job.offer_stop();
         let report_tx = self.file_operations.report_tx.clone();
         self.run_in_background(ctx, Vec::new(), Names::Kept, move || {
-            // One frame saved over the animation itself would put a still in its place and take
-            // the animation's sidecar, marks and stars with it. It is refused, as Save As
-            // refuses it. The check is made here in the background, because a file on a share
-            // that stalls would hold the window.
+            // One frame saved over the animation itself would put a still in its place and take the
+            // animation's sidecar, marks and stars with it. The check is made here in the
+            // background, because a file on a share that stalls would hold the window.
             if only.is_some() {
                 let e = match crate::images::save::same_file(&path, &to) {
                     Ok(false) => None,
@@ -2388,8 +2298,8 @@ impl crate::App {
                     ));
                 }
             }
-            // The chooser waited, and another file may have taken the name meanwhile. Its
-            // frames are not saved as the ones shown.
+            // The chooser waited, and another file may have taken the name meanwhile. Its frames
+            // are not saved as the ones shown.
             if let Err(e) = how.is_still_the_file_shown(&path) {
                 let e = tf!("{name}: {e}", name = escaped_name(&path), e);
                 return Some(Told::FailedWrite(
@@ -2398,10 +2308,9 @@ impl crate::App {
             }
             // The name's own bytes, also when they are not UTF-8.
             let named = |more: &str| crate::images::save::stem_with_suffix(&path, more);
-            // The frames go into a folder made new for them. A name that is taken, also by a
-            // folder another export made a moment ago or by a link, is passed over, so two
-            // exports never write into the same folder. So is a name that a job log cut short
-            // holds, before it is made.
+            // A name that is taken, also by a folder another export made a moment ago or by a link,
+            // is passed over, so two exports never write into the same folder. So is a name that a
+            // job log cut short holds, before it is made.
             #[allow(clippy::expect_used)] // find on an endless range of names ends with a name
             let (made, folder) = match only {
                 Some(_) => (Ok(()), to.clone()),
@@ -2428,19 +2337,17 @@ impl crate::App {
                             stopped.store(true, Ordering::Relaxed);
                             return Err(job.stopped_text());
                         }
-                        // Each frame is looked at after it was read and before it is written, so no
-                        // frame of a file that took the name after the look above is saved as one
-                        // shown (#198).
+                        // After it was read and before it is written, so no frame of a file that
+                        // took the name after the look above is saved as one shown (#198).
                         how.is_still_the_file_shown(&path)
                             .map_err(|e| tf!("{name}: {e}", name = escaped_name(&path), e))?;
                         let file = match only {
                             Some(_) => to.clone(),
                             None => folder.join(named(&format!("-{:03}.png", k + 1))),
                         };
-                        // The frame is written whole or not at all, also over a file the dialog
-                        // let it replace. That file's sidecar is not the frame's, so a frame is
-                        // saved without one. Every frame goes into the new folder, where it never
-                        // replaces a file.
+                        // Whole or not at all, also over a file the dialog let it replace. That
+                        // file's sidecar is not the frame's, so a frame is saved without one. Every
+                        // frame goes into the new folder, where it never replaces a file.
                         crate::images::save::frame_png(img, &how)
                             .and_then(|png| {
                                 let replace = at_pick.filter(|_| only.is_some());
@@ -2475,9 +2382,9 @@ impl crate::App {
         });
     }
 
-    /// Copies Glimt's own folders (settings, marks and stars, collections, keyword tree,
-    /// tools, added formats) to a new folder glimt-backup-DATE in `dir`, in the background. To
-    /// restore them, copy them back while Glimt is closed. The README says where.
+    /// Glimt's own folders (settings, marks and stars, collections, keyword tree, tools, added
+    /// formats), to a new folder glimt-backup-DATE in `dir`, in the background. To restore them,
+    /// copy them back while Glimt is closed. The README says where.
     pub(crate) fn back_up(&mut self, ctx: &egui::Context, dir: PathBuf) {
         // A job, so closing waits for the copy to be whole.
         let Some(job) = self.start_job(tr("Backing up"), 1, Vec::new()) else {
@@ -2493,8 +2400,7 @@ impl crate::App {
         });
     }
 
-    /// Copy or Move. It copies or moves the targets to a folder that the file chooser asks
-    /// for.
+    /// Of the targets, to a folder that the file chooser asks for.
     pub(crate) fn pick_copy_or_move(
         &mut self,
         ctx: &egui::Context,
@@ -2509,8 +2415,7 @@ impl crate::App {
         self.pick(ctx, purpose);
     }
 
-    /// File → Set as Wallpaper. It sets the shown image through the desktop portal, in the
-    /// background.
+    /// File → Set as Wallpaper, through the desktop portal, in the background.
     pub(crate) fn set_wallpaper(&mut self) {
         let (path, tx) = (self.path(self.list.shown()), self.notice_sender.clone());
         // A failure is told.
@@ -2524,8 +2429,7 @@ impl crate::App {
         );
     }
 
-    /// Copy Path. It copies the targets' paths as text, quoted for Copy Path and not quoted for
-    /// Copy Path Unquoted.
+    /// As text, quoted for Copy Path and not quoted for Copy Path Unquoted.
     pub(crate) fn copy_paths(&mut self, ctx: &egui::Context, action: Action, targets: Targets) {
         let quote = action == Action::CopyPath;
         let paths: Vec<String> = (targets.iter())
@@ -2534,33 +2438,31 @@ impl crate::App {
         ctx.copy_text(paths.join(" "));
     }
 
-    /// Rename. It renames the one file selected, as Delete and Move take it (right-clicked in
-    /// the list, say), not the image shown beside it. Only its name is asked for, without the
-    /// folders that a list with subfolders gives it.
+    /// Only the name is asked for, without the folders that a list with subfolders gives it.
     pub(crate) fn start_rename(&mut self, ctx: &egui::Context, targets: Targets) {
-        // The first of the targets, as Delete and Move take them: the file selected
-        // (right-clicked in the list, say), not the image shown beside it, which is renamed
-        // only when nothing is selected. It is shown, so the user sees what is renamed.
+        // As Delete and Move take them: the file selected (right-clicked in the list, say), not the
+        // image shown beside it, which is renamed only when nothing is selected. It is shown, so
+        // the user sees what is renamed.
         let Some(&i) = targets.first() else {
             return;
         };
         self.show_file(ctx, i);
-        // Only the name, because in the list with subfolders the entry has its folders too.
+        // In the list with subfolders the entry has its folders too.
         if let Some(name) = (self.list.files().get(i))
             .and_then(|f| Path::new(f).file_name())
             .map(|n| n.to_string_lossy().into_owned())
         {
-            // The file named, alone. The answer renames it wherever the list has put it since,
-            // or nothing, never another selected file that came first meanwhile.
+            // The answer renames the file named, wherever the list has put it since, or nothing,
+            // never another selected file that came first meanwhile.
             let asked = self.ask_about_files(&[i], None);
             self.dialogs.ask_about(asked, Prompt::Rename, name);
         }
     }
 }
 
-/// Returns `path` as Copy Path puts it on the clipboard, quoted for a shell when `quote`.
-/// Unquoted, a name that is not UTF-8 has a replacement character, as the clipboard holds only
-/// text. Quoted, its bytes are written so that a shell gives the name back.
+/// For the clipboard, quoted for a shell when `quote`. Unquoted, a name that is not UTF-8 has a
+/// replacement character, as the clipboard holds only text. Quoted, its bytes are written so that a
+/// shell gives the name back.
 fn copied_path(path: &Path, quote: bool) -> String {
     match quote {
         true => quoted_for_shell(path.as_os_str().as_encoded_bytes()),
@@ -2568,13 +2470,13 @@ fn copied_path(path: &Path, quote: bool) -> String {
     }
 }
 
-/// Returns `path` in double quotes, as Geeqie's Copy Path gives it, with a backslash before each
-/// `$`, `` ` ``, `"` and `\`. A shell still reads those inside double quotes, so a file name
-/// such as `$(command).jpg` would run its command when the path is pasted into a terminal. A `!`
-/// is put in single quotes between the double-quoted parts, because an interactive bash or zsh
-/// expands it to an earlier command line inside double quotes, and a backslash there would stay
-/// in the name. A byte that is not UTF-8 is written as `$'\xNN'` between the double-quoted
-/// parts, which bash and zsh read as that byte, because the clipboard holds only text.
+/// In double quotes, as Geeqie's Copy Path gives it, with a backslash before each `$`, `` ` ``, `"`
+/// and `\`. A shell still reads those inside double quotes, so a file name such as `$(command).jpg`
+/// would run its command when the path is pasted into a terminal. A `!` is put in single quotes
+/// between the double-quoted parts, because an interactive bash or zsh expands it to an earlier
+/// command line inside double quotes, and a backslash there would stay in the name. A byte that is
+/// not UTF-8 is written as `$'\xNN'` between the double-quoted parts, which bash and zsh read as
+/// that byte.
 fn quoted_for_shell(path: &[u8]) -> String {
     let mut quoted = String::from('"');
     for chunk in path.utf8_chunks() {
@@ -2596,9 +2498,9 @@ fn quoted_for_shell(path: &[u8]) -> String {
     quoted
 }
 
-/// Puts the entries `removed` from a collection back into `all`, which is what is left, each at
-/// the place it had then. It does this in one pass, also for thousands. An entry that is there
-/// again is not added twice.
+/// The entries `removed` from a collection, into `all`, which is what is left, each at the place it
+/// had then. It does this in one pass, also for thousands. An entry that is there again is not
+/// added twice.
 pub(crate) fn put_back(all: &mut Vec<PathBuf>, removed: &[(usize, PathBuf)]) {
     let have: HashSet<PathBuf> = all.iter().cloned().collect();
     let mut left = std::mem::take(all).into_iter();
@@ -2613,17 +2515,16 @@ pub(crate) fn put_back(all: &mut Vec<PathBuf>, removed: &[(usize, PathBuf)]) {
     all.extend(left);
 }
 
-/// Returns the text that tells of a file that broke the work on it (a panic caught), whose
-/// change may be half done.
+/// For a file that broke the work on it (a panic caught), whose change may be half done.
 pub(crate) fn broke_here() -> ShownText {
     tr("A change could not be saved, because Glimt met an error while writing it")
 }
 
-/// Takes the files or folders `gone` for good out of the `collection` shown. This happens only
-/// once they are gone, in the thread that knows, so the file keeps its order and never lacks a
-/// file that is still there. It is the one place for Delete and Move Folder to Trash, and for a
-/// delete that Glimt was killed during, at the next start. A plain list is the user's own and
-/// is never written. Returns what it took out, each entry with its place, for Undo to put back.
+/// The files or folders `gone` for good, out of the `collection` shown. This happens only once they
+/// are gone, in the thread that knows, so the file keeps its order and never lacks a file that is
+/// still there. It is the one place for Delete and Move Folder to Trash. A plain list is the user's
+/// own and is never written. Returns what it took out, each entry with its place, for Undo to put
+/// back.
 pub(crate) fn forget_in_collection(
     collection: Option<&Path>,
     gone: &[PathBuf],
@@ -2632,11 +2533,11 @@ pub(crate) fn forget_in_collection(
         return Ok(Vec::new());
     };
     // A rename or move that follows its files into the collection may still wait in the writer
-    // thread. Otherwise a file renamed and then deleted at once would not be found under its
-    // new name here, and the writer would then write that name of a trashed file.
+    // thread. Otherwise a file renamed and then deleted at once would not be found under its new
+    // name here, and the writer would then write that name of a trashed file.
     crate::files::file_io::wait_for_queued_writes();
     // Each entry and the folders above it are looked up, rather than every gone file for each
-    // entry, because 10,000 deleted from a collection of 50,000 were half a billion
+    // entry, because 10,000 deleted from a collection of 50,000 would be half a billion
     // comparisons.
     let gone: HashSet<&Path> = gone.iter().map(PathBuf::as_path).collect();
     let mut removed = Vec::new();
@@ -2654,13 +2555,11 @@ pub(crate) fn forget_in_collection(
     edit.map(|()| removed)
 }
 
-/// Puts right the jobs that Glimt was killed during, found at the start, and sends to the window,
+/// The jobs that Glimt was killed during, found at the start and put right: the window gets,
 /// through `report_tx`, the plans of Rename Many whose renames were all done before the window had
-/// followed them. The marks and collections then follow the files renamed, as the job's report
-/// would have done. A delete's and a Rename Folder's log are put right at the start and send
-/// nothing.
-/// `held` holds back the names that the logs hold while they are looked at, and is sent last,
-/// so that they are let go only once the window has followed every log decided before it.
+/// followed them. A delete's and a Rename Folder's log are put right at the start and send nothing.
+/// `held` holds back the names that the logs hold while they are looked at, and is sent last, so
+/// that they are let go only once the window has followed every log decided before it.
 fn send_jobs_cut_short(report_tx: &KeptAnswerSender<OperationReport>, held: HeldBackFiles) {
     // The tests share one test home, so a test's window would otherwise find the job logs that
     // another test left there, and act on them.
@@ -2682,9 +2581,9 @@ fn send_jobs_cut_short(report_tx: &KeptAnswerSender<OperationReport>, held: Held
     });
 }
 
-/// Returns whether a file of `paths`, a folder above one, or a file inside one of them is among
-/// `held`. The lookup is by name and by the folders above, not path against path, because a
-/// delete of 1,000 files beside a keywords job on 100,000 was 10^8 comparisons.
+/// A file of `paths`, a folder above one, or a file inside one of them. The lookup is by name and
+/// by the folders above, not path against path, because a delete of 1,000 files beside a keywords
+/// job on 100,000 would be 10^8 comparisons.
 fn is_any_held<'a>(held: impl Iterator<Item = &'a Path>, paths: &[PathBuf]) -> bool {
     let held: HashSet<&Path> = held.collect();
     if held.is_empty() {
@@ -2694,11 +2593,9 @@ fn is_any_held<'a>(held: impl Iterator<Item = &'a Path>, paths: &[PathBuf]) -> b
     (paths.iter()).any(|p| above.contains(p.as_path()) || p.ancestors().any(|a| held.contains(a)))
 }
 
-/// Returns the folder of the log that a delete, an Undo from the trash, a
-/// Rename Folder and a Move Folder to Trash of `path` keep, which is that of the job logs. The
-/// tests share one state folder, and a test's job would leave its log there when the test does
-/// not take the report, so a test keeps the logs only of the folders it names
-/// (`keep_job_logs_in_a_test`), in their folder `jobs`.
+/// For the log of a delete or a Rename Folder. The tests share one state folder, and a test's job
+/// would leave its log there when the test does not take the report, so a test keeps the logs only
+/// of the folders it names (`keep_job_logs_in_a_test`), in their folder `jobs`.
 pub(super) fn job_log_dir(path: &Path) -> Option<PathBuf> {
     #[cfg(not(test))]
     {
@@ -2712,17 +2609,15 @@ pub(super) fn job_log_dir(path: &Path) -> Option<PathBuf> {
         .map(|folder| folder.join("jobs"))
 }
 
-/// Makes the window's jobs on the files in `folder` keep their logs in `folder/jobs`, as they
-/// do outside the tests in the state folder (`job_log_dir`).
+/// The window's jobs on the files in `folder` keep their logs in `folder/jobs`, as they do outside
+/// the tests in the state folder (`job_log_dir`).
 #[cfg(test)]
 pub(crate) fn keep_job_logs_in_a_test(folder: &Path) {
     lock_even_if_poisoned(&JOB_LOGS_KEPT_FOR).push(folder.to_path_buf());
 }
 
-/// Words the failure that the log of a job in `dir` could not be made or written, `failure`. A
-/// Move or a delete goes on without the log, as in Glimt 0.80.0: a Move or a delete is how a
-/// full disk is cleared, and a kill halfway then only leaves the marks of the files that went
-/// behind. The failure is told as a failed write of Glimt's own file (`Tellings`), so a
+/// For the log of a job in `dir`. A delete goes on without the log, as a delete is how a full disk
+/// is cleared. The failure is told as a failed write of Glimt's own file (`Tellings`), so a
 /// `--wait` answers that a write failed.
 pub(super) fn log_not_saved((dir, failure): (PathBuf, std::io::Error)) -> Failure {
     Failure::from(tf!(
@@ -2732,16 +2627,16 @@ pub(super) fn log_not_saved((dir, failure): (PathBuf, std::io::Error)) -> Failur
     ))
 }
 
-/// Returns the name that a Copy or Move into the folder `dest` puts the file `path` at.
+/// By a Copy or Move into the folder `dest`.
 pub(crate) fn name_put_in(dest: &Path, path: &Path) -> PathBuf {
     dest.join(path.file_name().unwrap_or_default())
 }
 
-/// Returns the names that Export Frames tries, in order, for the new folder of the frames of
-/// `path` in the folder `to`: "NAME-frames", "NAME-frames-2" and so on. It passes over a name
-/// that a job log cut short holds (`held_at_start`), and one that holds such a name inside it,
-/// as a later start would take a frame at that name for the photo the log names. Only a finite
-/// number of names is passed over, so the names never run out.
+/// For the new folder of the frames of `path` in the folder `to`, in the order they are tried:
+/// "NAME-frames", "NAME-frames-2" and so on. It passes over a name that a job log cut short holds
+/// (`held_at_start`), and one that holds such a name inside it, as a later start would take a frame
+/// at that name for the photo the log names. Only a finite number of names is passed over, so the
+/// names never run out.
 fn frames_folder_names<'a>(
     path: &'a Path,
     to: &'a Path,
@@ -2756,10 +2651,10 @@ fn frames_folder_names<'a>(
         .filter(move |folder| !held_at_start.iter().any(|held| held.starts_with(folder)))
 }
 
-/// Returns the names that saving the frames of `path` creates, which its job holds back: the
-/// file `to` for one frame (`only`), and for every frame the first name of their new folder in
-/// `to` (`frames_folder_names`). Before, an export held the whole folder `to`, and a name in it
-/// that a job log cut short holds refused every export there for the rest of the session.
+/// What the export's job holds back: the file `to` for one frame (`only`), and for every frame the
+/// first name of their new folder in `to` (`frames_folder_names`). The whole folder `to` is not
+/// held, as a name in it that a job log cut short holds would refuse every export there for the
+/// rest of the session.
 fn names_frames_are_saved_at(
     path: &Path,
     only: Option<usize>,
@@ -2768,22 +2663,21 @@ fn names_frames_are_saved_at(
 ) -> Vec<PathBuf> {
     match only {
         Some(_) => vec![to.to_path_buf()],
-        // shortcut: the folder is picked in the export's thread, so its job holds the first name
-        // it tries, and not a later one when the first is taken on the disk; hold the folder made
-        // once a job can change what it holds.
+        // shortcut: the folder is picked in the export's thread, so its job holds the first name it
+        // tries, and not a later one when the first is taken on the disk; hold the folder made once
+        // a job can change what it holds.
         None => frames_folder_names(path, to, held_at_start)
             .take(1)
             .collect(),
     }
 }
 
-/// Returns a file just moved or renamed from `from` to `to` with its fingerprint, for Undo. Returns
-/// `None` when nothing is at `to` any more.
+/// For Undo. `None` when nothing is at `to` any more.
 pub(super) fn with_fingerprint((from, to): &(PathBuf, PathBuf)) -> Option<Moved> {
     Some((from.clone(), to.clone(), fingerprint(to)?))
 }
 
-/// `(from, to)` pairs to look up by the old path.
+/// To look up `(from, to)` pairs by the old path.
 pub(crate) fn moves_by_source(pairs: &[(PathBuf, PathBuf)]) -> HashMap<&Path, &Path> {
     pairs
         .iter()
@@ -2791,8 +2685,7 @@ pub(crate) fn moves_by_source(pairs: &[(PathBuf, PathBuf)]) -> HashMap<&Path, &P
         .collect()
 }
 
-/// Where `path` is after the `moved` ones have moved. It has moved itself, or it is in a folder
-/// that has.
+/// After the `moved` ones have moved: `path` has moved itself, or it is in a folder that has.
 pub(crate) fn new_place(path: &Path, moved: &HashMap<&Path, &Path>) -> Option<PathBuf> {
     path.ancestors().find_map(|a| {
         let to = moved.get(a)?;
@@ -2811,11 +2704,9 @@ mod tests {
     use crate::support::threads::{Told, lock_even_if_poisoned};
     use std::path::PathBuf;
 
-    /// A sidecar write asked for while the list's entries are not yet checked to be files waits
-    /// for the listing that checks them, as an entry of a collection just opened may be a
-    /// folder. The folder then gets no sidecar, and the file gets its edit. Before #193, a
-    /// keyword ticked on such an entry wrote "Documents.xmp". After its first fix, the write
-    /// was refused, and a comment typed in the panel, already counted as saved, was lost.
+    /// An entry of a collection just opened may be a folder, which must get no sidecar, while the
+    /// file gets its edit. Risk: "Documents.xmp" is written for a folder, or a comment already
+    /// counted as saved is lost (#193).
     #[test]
     fn sidecar_writes_wait_for_a_checked_list() {
         let dir = contract_folder();
@@ -2844,25 +2735,23 @@ mod tests {
         assert!(std::fs::symlink_metadata(edited(&dir.join("sub"))).is_err());
     }
 
-    /// An edit read from a collection's entry before its listing is written only on the file its
-    /// read found. Risk (#332): another program put a file at the name between the panel's read
-    /// and the listing, the edit took the listing's identity of that file, and its keyword went
-    /// into that file's sidecar.
+    /// Risk: another program puts a file at the name between the panel's read and the listing, and
+    /// the edit's keyword goes into that file's sidecar (#332).
     #[test]
     fn a_waiting_edit_keeps_the_identity_its_read_found() {
         use crate::files::file_io::{IdentityRead, ListedFile, identity_of};
         let dir = contract_folder();
         let a = dir.join("a.png");
         let read_identity = identity_of(&a);
-        // The photo read keeps its inode under another name, so the file put at its name
-        // surely has another one.
+        // The photo read keeps its inode under another name, so the file put at its name surely has
+        // another one.
         std::fs::rename(&a, dir.join("kept.png")).unwrap();
         image::RgbImage::new(4, 4).save(&a).unwrap();
         std::fs::write(dir.join("show.m3u"), "a.png\n").unwrap();
         let (mut app, ctx) = app_on(&dir);
         crate::support::test_support::open_now(&mut app, &ctx, dir.join("show.m3u"));
         assert!(app.list.has_unchecked_entries());
-        // The entry as the collection names it, by its real path.
+        // As the collection names it, by its real path.
         let entry = app.path(0);
         assert_eq!(entry.file_name(), a.file_name());
         let read = IdentityRead::in_a_test(entry.clone(), read_identity);
@@ -2886,9 +2775,9 @@ mod tests {
         assert_eq!(app.window.failed_writes_told(), 1);
     }
 
-    /// Opens the collection "show.m3u" of `sub` and `a.png` in `dir`, and asks for a sidecar
-    /// write of every entry while the list is not yet checked. The write leaves a file
-    /// "<name>.edited" beside each file it writes.
+    /// Opens the collection "show.m3u" of `sub` and `a.png` in `dir`, and asks for a sidecar write
+    /// of every entry while the list is not yet checked. The write leaves a file "<name>.edited"
+    /// beside each file it writes.
     fn edit_an_unchecked_collection(dir: &std::path::Path) -> (crate::App, eframe::egui::Context) {
         std::fs::write(dir.join("show.m3u"), "sub\na.png\n").unwrap();
         let (mut app, ctx) = app_on(dir);
@@ -2911,9 +2800,8 @@ mod tests {
         (app, ctx)
     }
 
-    /// An edit that waits for a collection's listing is dropped and told when another folder
-    /// opens before the listing came. Before, the new folder's listing sent it by the new
-    /// list's names, after any edit made since, which it then wrote over.
+    /// When another folder opens before the listing came, they are told as dropped. Risk: the new
+    /// folder's listing sends them by the new list's names, over any edit made since.
     #[test]
     fn a_new_list_drops_the_edits_that_wait_for_the_old_one() {
         let dir = contract_folder();
@@ -2926,11 +2814,9 @@ mod tests {
         assert_eq!(app.window.failed_writes_told(), 1);
     }
 
-    /// An edit that waited for both a collection's listing and Rename Many keeps, at the
-    /// rename's end, which of its files were unchecked entries. A collection's listing waits
-    /// while any rename runs, so the list is still unchecked then. Before, the end of the rename
-    /// sent the write again by the new names, and the folder entry `sub`, renamed to `sub2`,
-    /// was no entry of the list any more, so it counted as checked and got a sidecar (#193).
+    /// A collection's listing waits while any rename runs, so the list is still unchecked at the
+    /// rename's end. Risk: the folder entry `sub`, renamed to `sub2`, is no entry of the list any
+    /// more, counts as checked and gets a sidecar (#193).
     #[test]
     fn the_end_of_a_rename_keeps_the_checks_of_an_unchecked_list() {
         let dir = contract_folder();
@@ -2961,10 +2847,8 @@ mod tests {
         assert!(std::fs::symlink_metadata(dir.join("a.png.edited")).is_ok());
     }
 
-    /// An edit asked for on a checked list while Rename Many runs is sent when the rename ends,
-    /// also when a collection opened meanwhile is not yet checked. Its files were checked by the
-    /// list it was asked on, so it needs no check of the collection's. Before, it waited for the
-    /// collection's listing, and was dropped and told when that listing failed (#263).
+    /// Its files were checked by the list it was asked on. Risk: it waits for the listing of a
+    /// collection opened meanwhile, and is dropped when that listing fails (#263).
     #[test]
     fn an_edit_that_waited_for_a_rename_does_not_wait_for_the_next_list() {
         let dir = contract_folder();
@@ -3007,10 +2891,9 @@ mod tests {
         assert_eq!(app.window.failed_writes_told(), 0);
     }
 
-    /// The start's search for jobs cut short counts as work from its start until the window has
-    /// taken what it found, with no moment between in which it is not counted. Risk: before, it
-    /// held no busy pointer and sent the plans without one, so `--remote … --wait` sent after a
-    /// restart could answer before the marks had followed a Move that a kill cut short (#333).
+    /// From its start until the window has taken what it found, with no moment between. Risk:
+    /// `--remote … --wait` sent after a restart answers before the marks have followed the renames
+    /// (#333).
     #[test]
     fn the_search_for_jobs_cut_short_keeps_the_busy_pointer() {
         use std::sync::atomic::Ordering;
@@ -3026,8 +2909,8 @@ mod tests {
             assert!(operations.receive_cut_short());
             std::thread::yield_now();
         }
-        // Its last report, sent before its answer, lets go of the names it held back, and keeps
-        // the pointer until the window has taken it.
+        // Its last report, sent before its answer, lets go of the names it held back, and keeps the
+        // pointer until the window has taken it.
         let last: Vec<_> = operations.report_rx.try_iter().collect();
         assert_eq!(last.len(), 1);
         let held = &operations.held_at_start.looked_at;
@@ -3042,9 +2925,8 @@ mod tests {
         );
     }
 
-    /// The renames found cut short at the start are added to the plans that a refused repair
-    /// asked about again before they came. Before, they replaced them, and a test that put
-    /// right such a plan found nothing left to ask about when the look-up answered late.
+    /// Risk: the start's answer, when it comes late, replaces the plans that a refused repair asked
+    /// about again.
     #[test]
     fn renames_found_at_start_keep_those_asked_about_again() {
         let dir = crate::support::test_support::temp_dir();
@@ -3061,7 +2943,7 @@ mod tests {
         assert_eq!(app.file_operations.cut_short().len(), 1);
     }
 
-    /// The file `path` as it was picked in the main list, with no file kept beside it.
+    /// In the main list, with no file kept beside it.
     fn picked_alone(
         path: PathBuf,
         fingerprint: crate::files::file_io::FileFingerprint,
@@ -3073,9 +2955,8 @@ mod tests {
         }
     }
 
-    /// A file refused twice, first from the main list and then from Find Duplicates, is asked
-    /// about once and keeps the files kept beside it.
-    /// Risk: the last copy of an original is deleted for good.
+    /// First from the main list and then from Find Duplicates. Risk: the last copy of an original
+    /// is deleted for good.
     #[test]
     fn a_file_refused_twice_keeps_what_was_kept_beside_it() {
         let dir = contract_folder();
@@ -3093,9 +2974,7 @@ mod tests {
         assert!(matches!(&held[..], [one] if one.kept_beside.is_some()));
     }
 
-    /// A file the trash refused that the list no longer shows is told of without a cause the
-    /// notice cannot know. Before, it said that another folder was open, also when the same
-    /// folder was open and only Include Subfolders had been turned off. The text holds no "it",
+    /// The same folder may be open with only Include Subfolders turned off. The text holds no "it",
     /// so it reads right for one file and for many.
     #[test]
     fn a_refused_file_the_list_no_longer_shows_names_no_false_cause() {
@@ -3139,11 +3018,10 @@ mod tests {
         failed
     }
 
-    /// Makes `a.jpg` and `b.jpg` in the test's own folder `dir`, with the sidecar `a.jpg.xmp`
-    /// when `with_sidecar`, and starts their rename to `c.jpg` and `d.jpg` in another thread
-    /// while the test holds the sidecar lock of `b.jpg`. Returns the lock and the thread, which
-    /// gives the rename's failure, once `c.jpg` and its sidecar are there. Before #153, the
-    /// rename held the locks of every photo for the whole job, and `c.jpg` never came.
+    /// Makes `a.jpg` and `b.jpg` in the test's own folder `dir`, with the sidecar `a.jpg.xmp` when
+    /// `with_sidecar`, and starts their rename to `c.jpg` and `d.jpg` in another thread while the
+    /// test holds the sidecar lock of `b.jpg`. Returns the lock and the thread, which gives the
+    /// rename's failure, once `c.jpg` and its sidecar are there.
     fn rename_while_b_is_locked(
         dir: &std::path::Path,
         with_sidecar: bool,
@@ -3166,8 +3044,7 @@ mod tests {
             let job = super::Job::new("Renaming", 2, super::JobWrites::TheFiles, Vec::new());
             rename_files(from, to, &job).map_err(|e| e.text.to_string())
         });
-        // The first photo's last step: its sidecar follows it after the photo itself. Waited for
-        // only to c.jpg, the test read c.jpg.xmp now and then before it was there.
+        // The first photo's last step: its sidecar follows it after the photo itself.
         let last_of_a = p(if with_sidecar { "c.jpg.xmp" } else { "c.jpg" });
         let start = std::time::Instant::now();
         while !last_of_a.exists() {
@@ -3180,11 +3057,8 @@ mod tests {
         (held, renaming)
     }
 
-    /// Rename Many holds the sidecar locks of one photo at a time, those of its old and its new
-    /// name, while it renames the photo and its sidecars. A sidecar on a share that stops
-    /// answering then holds up only the sidecar writes of its own locks. Before, it held the
-    /// locks of every photo for the whole job, nearly all 64 in a Rename Many of 100 photos, and
-    /// every sidecar write in every window waited for good (#153).
+    /// Risk: a sidecar on a share that stops answering holds up nearly every sidecar write in every
+    /// window, for the whole job (#153).
     #[test]
     fn rename_many_holds_the_locks_of_one_photo_at_a_time() {
         let dir = crate::support::test_support::temp_dir();
@@ -3200,8 +3074,8 @@ mod tests {
         assert!(!p("b.jpg").exists());
     }
 
-    /// A rename waits for the sidecar being written before it plans, so that the sidecar follows
-    /// its photo and does not stop the rename.
+    /// The rename waits for the sidecar being written before it plans. Risk: the sidecar stops the
+    /// rename, or stays behind.
     #[test]
     fn a_rename_takes_the_sidecar_being_made() {
         let dir = crate::support::test_support::temp_dir();
@@ -3227,11 +3101,9 @@ mod tests {
         assert!(dir.join("b.jpg").exists() && dir.join("b.jpg.xmp").exists());
     }
 
-    /// A sidecar written for a photo of Rename Many after the renames were planned, while the
-    /// rename waits for that photo's lock, stops the renames, and the names done go back.
-    /// Renamed without it, the photo would leave its new sidecar behind under its old name, for
-    /// the next file of that name. The locks of every photo, held for the whole job before
-    /// #153, kept such a write out.
+    /// After the renames were planned, while the rename waits for that photo's lock; the names done
+    /// go back. Risk: the photo leaves its new sidecar behind under its old name, for the next file
+    /// of that name.
     #[test]
     fn a_sidecar_written_during_rename_many_stops_it() {
         let dir = crate::support::test_support::temp_dir();
@@ -3248,17 +3120,15 @@ mod tests {
         assert!(!p("c.jpg").exists() && !p("d.jpg").exists());
     }
 
-    /// A sidecar that another window wrote at a photo's new name, after Rename Many let go of
-    /// that photo's locks, goes back with the photo when a later photo stops the renames. Left
-    /// at the new name, it lost the photo its keywords and gave them to the next file of that
-    /// name.
+    /// Another window wrote it after Rename Many let go of that photo's locks, and a later photo
+    /// stops the renames. Risk: the photo loses its keywords to the next file of the new name.
     #[test]
     fn a_sidecar_written_at_a_new_name_goes_back_with_its_photo() {
         let dir = crate::support::test_support::temp_dir();
         let (held, renaming) = rename_while_b_is_locked(&dir, false);
         let p = |n: &str| dir.join(n);
-        // Another window's keyword for c.jpg, whose lock is free, and one for b.jpg, which
-        // stops the renames.
+        // Another window's keyword for c.jpg, whose lock is free, and one for b.jpg, which stops
+        // the renames.
         std::fs::write(p("c.jpg.xmp"), "c's").unwrap();
         std::fs::write(p("b.jpg.xmp"), "b's").unwrap();
         drop(held);
@@ -3274,9 +3144,8 @@ mod tests {
         assert!(!p("c.jpg").exists() && !p("c.jpg.xmp").exists());
     }
 
-    /// The undo of Rename Many finds the sidecar written at each RAW photo's new name through
-    /// the folders that the renames read, and lists no folder again for each photo. Before, it
-    /// listed the whole folder once for each RAW photo, while that photo's locks were held.
+    /// Risk: the undo lists the whole folder once for each RAW photo, while that photo's locks are
+    /// held.
     #[test]
     fn the_undo_of_rename_many_lists_no_folder_for_each_photo() {
         use crate::metadata::xmp::FOLDERS_LISTED;
@@ -3313,9 +3182,8 @@ mod tests {
         assert!(p("a.cr2").exists() && !p("c.cr2").exists() && !p("c.cr2.xmp").exists());
     }
 
-    /// A copy looks up its folder's real path in the background and starts its job when the
-    /// answer comes. Before, the window's thread waited for the disk there, which a share that
-    /// stopped answering held for ever.
+    /// Its job starts when the answer comes. Risk: a share that stopped answering holds the
+    /// window's thread for ever.
     #[test]
     fn a_copy_looks_up_its_folder_in_the_background() {
         let dir = contract_folder();
@@ -3327,15 +3195,15 @@ mod tests {
             super::Transfer::Copy,
         );
         assert!(app.file_operations.jobs.is_empty());
-        // The job copies the sidecar after the photo, so the folder is removed only after the
-        // job has ended. Before, it was removed as the photo came, beside the sidecar's write.
+        // The job copies the sidecar after the photo, so the folder is removed only after the job
+        // has ended.
         let copied = dir.join("sub/a.png");
         let over = |app: &crate::App| copied.exists() && !app.working();
         assert!(run_background_until(&mut app, &ctx, over));
     }
 
-    /// Nothing is deleted while a list is read, as its entries are not yet checked to be files
-    /// then. A folder named in the list was moved to the trash as one of its entries.
+    /// Its entries are not yet checked to be files then. Risk: a folder named in the list is moved
+    /// to the trash.
     #[test]
     fn nothing_is_deleted_while_a_list_is_read() {
         let d = crate::support::test_support::temp_dir();
@@ -3359,10 +3227,8 @@ mod tests {
         assert_eq!(app.list.files().len(), 1);
     }
 
-    /// A list's entries count as unchecked only until a listing of them comes whole. A folder
-    /// opened while a list was read was refused file operations until its own listing came,
-    /// and a list whose listing broke allowed them unchecked. The refusal then said that the
-    /// files were still worked on, which no waiting would end.
+    /// Risk: a list whose listing broke allows file operations unchecked, or a folder opened while
+    /// a list was read refuses them until its own listing came.
     #[test]
     fn only_a_whole_listing_checks_a_list() {
         let d = crate::support::test_support::temp_dir();
@@ -3381,18 +3247,17 @@ mod tests {
         assert!(!app.folder.is_listing());
         app.notice.clear();
         assert!(!app.are_free_to_change(&[]));
-        // It says that the listing stopped, not that the files are still worked on.
+        // It says that the listing stopped, not that the files are still worked on, which no
+        // waiting would end.
         let what = crate::support::lang::tr("Reading the folder");
         let stopped = crate::tf!("{what} stopped unexpectedly", what);
         assert_eq!(app.notice.text(), Some(stopped.as_str()));
     }
 
-    /// A Copy To or Move To onto a FAT card, given by its folder or by a link to it (`~/card` →
-    /// `/media/u/CARD`), where one file's name has a character the card refuses, says so, copies
-    /// or moves nothing and leaves every file in the list. The mount is looked up by the folder
-    /// the link points to: 0.63.0 looked it up by the link's own path and copied the other files.
-    /// On another file system the same copy goes ahead, and so it does to a folder named with
-    /// `..` (`CARD/..`), which is the one above the card, not on it.
+    /// One file's name has a character the card refuses. The card is given by its folder or by a
+    /// link to it (`~/card` → `/media/u/CARD`), and its mount is looked up by the folder the link
+    /// points to. On another file system the same copy goes ahead, and so it does to `CARD/..`,
+    /// which is the folder above the card.
     #[test]
     fn a_copy_or_move_onto_fat_with_a_refused_name_starts_nothing() {
         let d = crate::support::test_support::temp_dir();
@@ -3452,11 +3317,9 @@ mod tests {
         crate::files::new_names::test_mount(&card, None);
     }
 
-    /// With subfolders and no auto refresh, a move into a link in the tree follows the rule the
-    /// list is read by. Into a link to a folder inside the tree, the file stays in the list,
-    /// named by its real path as the tree names it. Into
-    /// a link to a folder outside it, the file leaves the list and is not listed again, as the
-    /// tree does not follow that link.
+    /// With subfolders and no auto refresh. Into a link to a folder inside the tree, the file stays
+    /// in the list, named by its real path as the tree names it. Into a link to a folder outside
+    /// it, the file leaves the list and is not listed again, as the tree does not follow that link.
     #[test]
     fn a_move_into_a_link_in_the_tree_follows_the_listing() {
         let d = crate::support::test_support::temp_dir();
@@ -3503,8 +3366,7 @@ mod tests {
         assert_eq!(names(&app), ["inner/a.png"]);
     }
 
-    /// A folder on a FAT card renamed to a name with a character the card refuses stays as it
-    /// was, and the notice says why before anything is tried.
+    /// The folder stays as it was, and the notice says why before anything is tried.
     #[test]
     fn a_folder_rename_on_fat_with_a_refused_name_is_told_first() {
         let d = crate::support::test_support::temp_dir();
@@ -3525,9 +3387,8 @@ mod tests {
         assert!(d.join("sub").is_dir() && !d.join("12:30").exists());
     }
 
-    /// A rename on a FAT card to a name with a character the card refuses renames nothing, and
-    /// the notice says why before the job starts, also now that the file system is looked at
-    /// in the background. The same name on another file system is renamed.
+    /// Before the job starts, although the file system is looked at in the background. The same
+    /// name on another file system is renamed.
     #[test]
     fn a_rename_on_fat_with_a_refused_name_is_told_first() {
         let d = crate::support::test_support::temp_dir();
@@ -3559,11 +3420,8 @@ mod tests {
         assert!(!d.join("a.png").exists() && d.join("12:30.png").exists());
     }
 
-    /// An Undo of a rename whose job does not start stays to be done again. Its old name has a
-    /// character that FAT refuses, so its folder's file system is looked at first, and the job
-    /// is refused after that look: by the file system, or by a turn being saved meanwhile.
-    /// Before, the Undo was taken before the look and lost, and Ctrl+Z then said "Nothing to
-    /// undo".
+    /// The job is refused after the look at the folder's file system: by the file system, or by a
+    /// turn being saved meanwhile. Risk: the Undo is lost, and Ctrl+Z says "Nothing to undo".
     #[test]
     fn an_undo_of_a_rename_that_does_not_start_is_kept() {
         let d = crate::support::test_support::temp_dir();
@@ -3597,9 +3455,8 @@ mod tests {
         assert!(old.exists() && !new.exists());
     }
 
-    /// Rename asks about the one file it names, not every selected file. Before, its answer
-    /// renamed the first of them still in the list, so another selected file got the typed
-    /// name when the one named left the list while the dialog was open.
+    /// Risk: another selected file gets the typed name when the one named left the list while the
+    /// dialog was open.
     #[test]
     fn rename_acts_only_on_the_file_it_names() {
         let d = crate::support::test_support::temp_dir();
@@ -3657,7 +3514,7 @@ mod tests {
         assert_eq!(app.list.files().len(), 2, "{:?}", app.list.files());
     }
 
-    /// Entries taken out of a collection go back to their places, also when some are there again.
+    /// Also when some are there again.
     #[test]
     fn puts_collection_entries_back_in_place() {
         let p = std::path::PathBuf::from;
@@ -3684,11 +3541,10 @@ mod tests {
         assert_eq!(at("/a/z.jpg"), None);
     }
 
-    /// A swap whose middle does not reach the disk (a USB stick pulled out during the sync) is
-    /// undone and told, so that no plan says it was done while the names are those of the start.
-    /// Two windows on one folder. The first swaps two names, as its Rename Many does, and the
-    /// second still lists them as they were. Its keyword, rename and delete of the photo it
-    /// knew under a name are refused, so they do not land on the other photo. They did.
+    /// The first of two windows on one folder swaps two names, as its Rename Many does, and the
+    /// second still lists them as they were. Risk: its keyword, rename or delete lands on the other
+    /// photo. A swap whose middle does not reach the disk (a USB stick pulled out during the sync)
+    /// is undone and told.
     #[test]
     fn a_window_leaves_alone_a_name_that_another_window_gave_another_photo() {
         let dir = crate::support::test_support::temp_dir();
@@ -3696,8 +3552,8 @@ mod tests {
         image::RgbImage::new(4, 4).save(&a).unwrap();
         image::RgbImage::new(6, 6).save(&b).unwrap();
         let (mut first, first_ctx) = app_on(&dir);
-        // A window of its own for each act, because the refusal of one has its window read the
-        // folder again, and the next act would then be on the new list.
+        // One for each act, because the refusal of one has its window read the folder again, and
+        // the next act would then be on the new list.
         let stale = || {
             let (mut window, ctx) = app_on(&dir);
             // It would read the folder again on its own, a moment after the swap.
@@ -3773,10 +3629,9 @@ mod tests {
         assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 2);
     }
 
-    /// A swap whose step failed in a way that may have been done (a share that lost the answer
-    /// to an unlink) undoes nothing and keeps its plan, which the next start puts right. Before,
-    /// the steps before it were undone and the plan deleted, with "nothing renamed", which on a
-    /// share left a photo only under its hidden name.
+    /// On a share that lost the answer to an unlink. Nothing is undone, and the next start puts it
+    /// right. Risk: the plan is deleted with "nothing renamed", and a photo stays under its hidden
+    /// name.
     #[test]
     fn a_rename_step_that_may_have_been_done_keeps_the_plan() {
         let dir = crate::support::test_support::temp_dir();
@@ -3814,10 +3669,8 @@ mod tests {
         assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 2);
     }
 
-    /// A swap whose step the disk refused (a new name longer than 255 bytes) is undone at once:
-    /// "nothing renamed", no file left under a hidden name, and no plan kept for the next
-    /// start. In 0.80.0 only five refusals were known, and every other one kept the files under
-    /// hidden names until the next start.
+    /// A new name longer than 255 bytes: "nothing renamed", no file left under a hidden name, and
+    /// no plan kept for the next start.
     #[test]
     fn a_rename_step_the_disk_refused_is_undone_at_once() {
         let dir = crate::support::test_support::temp_dir();
@@ -3844,11 +3697,8 @@ mod tests {
         assert!(!kept, "a plan was kept");
     }
 
-    /// A Rename Many stopped or failed that put every old name back keeps its plan, with a
-    /// `left 0` record, until the window has followed the marks set at the new names back to
-    /// their photos, and a start after a kill before then follows the plan again and removes
-    /// it. Before, the plan went before the window's follow (#356).
-    /// Risk: a kill right after a Rename Many put its names back loses a photo's mark.
+    /// With a `left 0` record, so that a start after a kill follows it again and removes it. Risk:
+    /// a kill right after a Rename Many put its names back loses a photo's mark (#356).
     #[test]
     fn a_rename_many_put_back_keeps_its_plan_until_the_window_follows() {
         let dir = crate::support::test_support::temp_dir();
@@ -3872,8 +3722,8 @@ mod tests {
             crate::files::renames::NamesAfterAFailure::PutBackByAStop
         );
         let mut put_back = failed.put_back.take().unwrap();
-        // Risk: a second Rename Many of the photo while the window follows the plan put back
-        // leaves two plans of it.
+        // Risk: a second Rename Many of the photo while the window follows the plan put back leaves
+        // two plans of it.
         let busy = std::sync::Arc::default();
         let held = put_back.hold_names(crate::support::threads::Working::new(&busy));
         held.with_names(|_, names| assert!(names.contains(&p("a.jpg")), "{names:?}"));
@@ -3892,9 +3742,8 @@ mod tests {
         assert_eq!(std::fs::read_to_string(p("a.jpg")).unwrap(), "a");
     }
 
-    /// A Move to Trash whose sidecar cannot go to the trash takes the photo back out of it, and
-    /// says so. Before, the photo stayed in the trash and the sidecar at its old name, where the
-    /// next file of that name would pick up its keywords.
+    /// When the sidecar cannot go, the photo comes back, and the user is told. Risk: the next file
+    /// of the photo's name picks up its keywords.
     #[test]
     fn a_file_goes_to_the_trash_only_with_its_sidecars() {
         let dir = crate::support::test_support::temp_dir();
@@ -3921,10 +3770,8 @@ mod tests {
         assert_eq!(std::fs::read_to_string(&side).unwrap(), "own");
     }
 
-    /// Glimt killed during a Move to Trash never leaves a sidecar at the name of a photo that
-    /// went. Before, a chunk's photos went to the trash in one call and their sidecars in a
-    /// second, and a kill between the two left each sidecar for the next file of its photo's
-    /// name. The kill here is a panic when the sidecar's turn to go comes.
+    /// The kill is a panic when the sidecar's turn to go comes. Risk: the next file of the photo's
+    /// name gets its sidecar.
     #[test]
     fn a_kill_during_a_move_to_trash_leaves_no_sidecar_without_its_photo() {
         use crate::support::threads::{BREAKING_FILES, catch_panic};
@@ -3953,11 +3800,8 @@ mod tests {
         );
     }
 
-    /// A Move to Trash whose gio fails on one photo, after it trashed the others and that
-    /// photo's sidecar, counts the others as gone, so that Undo puts them back, and takes the
-    /// sidecar of the photo that stayed back beside it. Before, every file counted as one that
-    /// may have gone, so nothing could be undone and the sidecar stayed in the trash (#308).
-    /// Risk: after gio fails on one photo, the others lose their Undo and a sidecar stays trashed.
+    /// Risk: after gio fails on one photo, the others lose their Undo and a sidecar stays trashed
+    /// (#308).
     #[test]
     fn a_failed_gio_leaves_the_files_that_went_to_undo() {
         use crate::files::trash::GIO_REFUSES_IN_A_TEST;
@@ -3997,11 +3841,9 @@ mod tests {
         }
     }
 
-    /// A Move to Trash whose sidecar the trash could not take, of a photo that went and could not
-    /// come back, counts the sidecar as left by its step's answer, also when a share's cache
-    /// then answers that it is gone, so that the Undo puts the photo back beside it. Before, a
-    /// look after the job counted it as gone, and the Undo found it in the way.
-    /// Risk: a sidecar still at its name taken for one in the trash, so the photo stays there.
+    /// The photo went and cannot come back, and a share's cache answers that its sidecar is gone
+    /// too. Risk: a sidecar still at its name is taken for one in the trash, is in the Undo's way,
+    /// and the photo stays there.
     #[test]
     fn a_sidecar_left_by_the_trash_is_counted_by_its_answer_not_a_look() {
         let dir = contract_folder();
@@ -4047,11 +3889,8 @@ mod tests {
         empty_trash_of(&dir);
     }
 
-    /// The Undo of a Move to Trash of two RAW files of one name stem puts Adobe's sidecar back
-    /// with the file the delete counted it with, the second it reached (in the order of the
-    /// sidecar locks, which differs from run to run), also when the first cannot come back, as a
-    /// new file has its name. Before, it went back only with the first, and stayed in the trash
-    /// with it.
+    /// Of two RAW files of one name stem, with the second that the delete reached (in the order of
+    /// the sidecar locks, which differs from run to run), also when the first cannot come back.
     /// Risk: a RAW file back from the trash without the keywords it went with.
     #[test]
     fn adobes_sidecar_comes_back_with_the_file_it_went_with() {
@@ -4103,12 +3942,10 @@ mod tests {
         empty_trash_of(&dir);
     }
 
-    /// A Move to Trash whose sidecar's move a share did and lost the answer of, where no look can
-    /// tell where the sidecar is, takes the photo back out of the trash, and the sidecar with it.
-    /// The sidecar comes back too when gio took it, refused the photo, and the look at the
-    /// sidecar then fails. Before, the sidecar counted as still at its name, and stayed in the
-    /// trash, parted from its photo.
-    /// Risk: a photo without its keywords, which wait in the trash with no record of them.
+    /// No look can tell where the sidecar is after the share lost the answer, so the photo is taken
+    /// back out of the trash, and the sidecar with it. The same when gio took the sidecar, refused
+    /// the photo, and the look at the sidecar fails. Risk: a photo without its keywords, which wait
+    /// in the trash with no record of them.
     #[test]
     fn a_sidecar_whose_trash_lost_its_answer_comes_back_to_its_photo() {
         for photo_is_refused in [false, true] {
@@ -4138,8 +3975,7 @@ mod tests {
         }
     }
 
-    /// A Move to Trash that takes a photo's sidecar but not the photo takes the sidecar back
-    /// out of the trash, so that the photo keeps its keywords.
+    /// Risk: a photo that the trash refused loses its keywords.
     #[test]
     fn a_sidecar_comes_back_out_of_the_trash_when_its_photo_stays() {
         let dir = crate::support::test_support::temp_dir();
@@ -4166,11 +4002,8 @@ mod tests {
         assert_eq!(std::fs::read_to_string(&side).unwrap(), "own", "{errors:?}");
     }
 
-    /// A Move to Trash of two RAW files of one name stem, of which one cannot go, leaves
-    /// Adobe's sidecar of the stem beside the one that stays, whichever of the two it is. It
-    /// goes with the last of them, as a Move and a delete for good give it, and comes back out
-    /// of the trash to the one that stayed. In 0.84 before this, it went with the first, and a
-    /// second that stayed lost it to the trash.
+    /// Of two RAW files of one name stem, one cannot go. The sidecar goes with the last of them,
+    /// and comes back out of the trash to the one that stayed, whichever it is.
     #[test]
     fn adobe_sidecar_stays_with_the_raw_file_of_its_stem_that_stays_in_a_trash() {
         let dir = crate::support::test_support::temp_dir();
@@ -4217,9 +4050,8 @@ mod tests {
         }
     }
 
-    /// A rename whose plan cannot be written renames nothing and says so. Before, Rename Many
-    /// ran without its plan, and on a full state folder the marks file could not follow the
-    /// swapped names either, so most photos showed another photo's stars (issue #90).
+    /// Risk: on a full state folder the marks file cannot follow the swapped names either, so most
+    /// photos show another photo's stars (#90).
     #[test]
     fn a_rename_without_its_plan_renames_nothing() {
         let dir = crate::support::test_support::temp_dir();
@@ -4255,8 +4087,8 @@ mod tests {
     }
 
     /// Makes the folder `dir` with `files`, each holding its name, under a share like rclone with
-    /// --vfs-case-insensitive: it ignores case, and has neither RENAME_NOREPLACE nor links, so
-    /// each rename is a plain one after a look.
+    /// --vfs-case-insensitive: it ignores case, and has neither RENAME_NOREPLACE nor links, so each
+    /// rename is a plain one after a look.
     fn folder_on_rclone_that_ignores_case(
         dir: &std::path::Path,
         files: &[&str],
@@ -4273,11 +4105,9 @@ mod tests {
         share
     }
 
-    /// A Rename of a.jpg with its sidecar to A.jpg on rclone that ignores case, where a look at
-    /// A.jpg still finds an entry after a.jpg went to its hidden name, as the kernel keeps the
-    /// name it looked up, is done, and no name of ours is looked at under another spelling.
-    /// Risk: the rename is refused as "A.jpg exists already", or a look at A.jpg before the
-    /// rename leaves such a name.
+    /// A look at A.jpg still finds an entry after a.jpg went to its hidden name, as the kernel
+    /// keeps the name it looked up. Risk: the rename is refused as "A.jpg exists already", or a
+    /// look at A.jpg before the rename leaves such a name.
     #[test]
     fn a_case_only_rename_on_rclone_that_ignores_case_is_done() {
         let dir = crate::support::test_support::temp_dir();
@@ -4298,11 +4128,9 @@ mod tests {
         assert_eq!(std::fs::read_to_string(p("A.jpg")).unwrap(), "a.jpg");
     }
 
-    /// A Rename Many IMG_3 to img_1, IMG_2 to img_2 and IMG_1 to img_3 on rclone that ignores
-    /// case is done through hidden names, and no name of ours is looked at under another
-    /// spelling.
-    /// Risk: a look at img_1 finds IMG_1, which is refused or leaves a name that answers after
-    /// IMG_1 was renamed away.
+    /// IMG_3 to img_1, IMG_2 to img_2 and IMG_1 to img_3, through hidden names. Risk: a look at
+    /// img_1 finds IMG_1, which is refused or leaves a name that answers after IMG_1 was renamed
+    /// away.
     #[test]
     fn a_case_swap_on_rclone_that_ignores_case_is_done() {
         let dir = crate::support::test_support::temp_dir();
@@ -4327,8 +4155,8 @@ mod tests {
         assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 3);
     }
 
-    /// Rename Many swaps names with their sidecars, and refuses, renaming nothing, when a new
-    /// name's sidecar is another file's, also for a file without a sidecar of its own.
+    /// It swaps names with their sidecars, and renames nothing when a new name's sidecar is another
+    /// file's.
     #[test]
     fn renames_many_all_or_none() {
         let dir = crate::support::test_support::temp_dir();
@@ -4351,25 +4179,23 @@ mod tests {
         );
         std::fs::write(p("c.jpg.xmp"), "c's").unwrap();
         assert!(rename_files(vec![p("b.jpg")], vec![p("c.jpg")], &job).is_err());
-        // This also holds for a file without a sidecar of its own, because it would show c's
-        // keywords.
+        // Also for a file without a sidecar of its own, because it would show c's keywords.
         std::fs::write(p("d.jpg"), "d").unwrap();
         assert!(rename_files(vec![p("d.jpg")], vec![p("c.jpg")], &job).is_err());
-        // A sidecar that is a link pointing nowhere goes with its file too, not left behind for
-        // the next file of the old name.
+        // A sidecar that is a link pointing nowhere goes with its file too, not left behind for the
+        // next file of the old name.
         crate::files::file_io::create_file(&p("f.jpg"), "f").unwrap();
         std::os::unix::fs::symlink(p("nowhere"), p("f.jpg.xmp")).unwrap();
         rename_files(vec![p("f.jpg")], vec![p("g.jpg")], &job).unwrap();
         assert!(std::fs::symlink_metadata(p("f.jpg.xmp")).is_err());
         assert!(crate::files::file_io::is_link(&p("g.jpg.xmp")).unwrap());
-        // On a disk that keeps case, the folder lists both a hard link G.JPG and g.jpg, so G.JPG
-        // is a name of its own: the rename is refused, and both names stay.
+        // On a disk that keeps case, the folder lists both a hard link G.JPG and g.jpg, so G.JPG is
+        // a name of its own: the rename is refused, and both names stay.
         std::fs::hard_link(p("g.jpg"), p("G.JPG")).unwrap();
         assert!(rename_files(vec![p("g.jpg")], vec![p("G.JPG")], &job).is_err());
         assert!(read("g.jpg") == "f" && read("G.JPG") == "f");
         std::fs::remove_file(p("G.JPG")).unwrap();
-        // A hard link under another name is a name of its own: renaming onto it is refused,
-        // and both names stay.
+        // A hard link under another name is a name of its own too.
         std::fs::hard_link(p("g.jpg"), p("h.jpg")).unwrap();
         assert!(rename_files(vec![p("g.jpg")], vec![p("h.jpg")], &job).is_err());
         assert!(p("g.jpg").exists() && p("h.jpg").exists());
@@ -4379,8 +4205,8 @@ mod tests {
         let stopped = rename_files(vec![p("d.jpg")], vec![p("e.jpg")], &job);
         assert!(stopped.unwrap_err().text.contains("stopped") && p("d.jpg").exists());
         assert!(p("d.jpg").exists() && !p("c.jpg").exists());
-        // The one rule, by name. The file in the way comes first, then the other file's
-        // sidecar, and the operation's own names never count.
+        // The file in the way comes first, then the other file's sidecar, and the operation's own
+        // names never count.
         let ours: std::collections::HashSet<&std::path::PathBuf> = Default::default();
         assert_eq!(
             crate::files::new_names::name_in_the_way(&p("c.jpg"), &ours, &mut Default::default()),
@@ -4423,7 +4249,7 @@ mod tests {
         assert_eq!(left, 0);
     }
 
-    /// The stars of `path` in the window's marks. There are none without marks built in.
+    /// None without marks built in.
     fn stars(app: &crate::App, path: &std::path::Path) -> u8 {
         #[cfg(feature = "marks")]
         return app.marks.get(path).1;
@@ -4434,14 +4260,13 @@ mod tests {
         }
     }
 
-    /// The sidecar's text of `path`, or "" when it has none.
+    /// "" when `path` has none.
     fn side(path: &std::path::Path) -> String {
         std::fs::read_to_string(crate::metadata::xmp::sidecar(path)).unwrap_or_default()
     }
 
-    /// Work on a file holds back every other operation on it, also work started outside a job
-    /// (Undo, Save As, Crop). Otherwise Undo could run in the middle of a Rename Many, and a
-    /// delete in the middle of an Undo. A refused Undo stays to be done again.
+    /// Also work started outside a job (Undo, Save As, Crop). Risk: Undo runs in the middle of a
+    /// Rename Many, or a delete in the middle of an Undo. A refused Undo stays to be done again.
     #[test]
     fn work_on_a_file_holds_others_back() {
         let dir = crate::support::test_support::temp_dir();
@@ -4450,8 +4275,8 @@ mod tests {
         }
         let a = dir.join("a.png");
         let (mut app, ctx) = app_on(&dir);
-        // Work that touches none of the user's files is never held back, also while a
-        // keywords job holds back everything else (a Lightroom import's collections).
+        // Work that touches none of the user's files is never held back, also while a keywords job
+        // holds back everything else (a Lightroom import's collections).
         let held = app
             .start_job_of(
                 "Writing",
@@ -4501,8 +4326,8 @@ mod tests {
         app.file_operations.undo = None;
         app.delete_targets(&ctx, super::Removal::ForGood, Targets::at(vec![0]), None);
         assert!(wait_for(&|| !a.exists()));
-        // Thousands against thousands are answered at once, not path against path (10^8
-        // comparisons froze the window for seconds).
+        // Thousands against thousands, answered at once. Path against path is 10^8 comparisons,
+        // which freeze the window for seconds.
         let many = |top: &str| -> Vec<std::path::PathBuf> {
             (0..50_000)
                 .map(|k| dir.join(top).join(format!("{k}.jpg")))
@@ -4510,10 +4335,9 @@ mod tests {
         };
         let held = std::sync::Arc::new(std::sync::Mutex::new(many("busy").into()));
         (app.file_operations.held_back_files).push((held.clone(), super::Names::Kept));
-        // The time to make the 50,000 paths asked about is the unit, so a machine busy with
-        // other builds slows the unit and the check alike. Path against path is 50,000
-        // comparisons for each path made, so it takes thousands of units; the answer at once
-        // takes a few.
+        // The time to make the 50,000 paths asked about is the unit, so a machine busy with other
+        // builds slows the unit and the check alike. Path against path is 50,000 comparisons for
+        // each path made, so it takes thousands of units; the answer at once takes a few.
         let start = std::time::Instant::now();
         let asked = many("free");
         let unit = start.elapsed();
@@ -4529,15 +4353,14 @@ mod tests {
         drop(held);
     }
 
-    /// An operation of the contract, run on a.png (and b.png) of `contract_folder`.
+    /// Run on a.png (and b.png) of `contract_folder`.
     type Op = fn(&mut crate::App, &eframe::egui::Context, &std::path::Path);
     /// What must hold after an operation of the contract.
     type Check = fn(&crate::App, &std::path::Path) -> bool;
 
-    /// Returns the operations of the contract, by name, each with what must hold afterwards.
-    /// Each is held back while other work changes its files, except those that change none. A
-    /// copy only reads them, and keywords never wait, because an edit would be lost. Their job
-    /// holds back the rest instead.
+    /// By name, each with what must hold afterwards. Each is held back while other work changes its
+    /// files, except those that change none. A copy only reads them, and keywords never wait,
+    /// because an edit would be lost. Their job holds back the rest instead.
     fn contract_ops() -> [(&'static str, Op, Check); 17] {
         [
             (
@@ -4578,8 +4401,8 @@ mod tests {
                             || (stars(app, &to) == 3 && stars(app, &d.join("a.png")) == 3))
                 },
             ),
-            // A copy for sharing takes neither the sidecar nor the stars along: what it keeps
-            // of them is inside the copy. The original and its sidecar stay as they were.
+            // A copy for sharing takes neither the sidecar nor the stars along: what it keeps of
+            // them is inside the copy.
             (
                 "copy for sharing",
                 |app, _, d| {
@@ -4671,8 +4494,8 @@ mod tests {
             (
                 "save frame over b",
                 |app, ctx, d| {
-                    // The frames are of g.gif, which is not the image shown, so the copy carries
-                    // no fingerprint of a picture shown.
+                    // The frames are of g.gif, which is not the image shown, so the copy carries no
+                    // fingerprint of a picture shown.
                     let how = crate::images::save::CopyAs {
                         read: None,
                         ..app.shown_copy()
@@ -4694,8 +4517,7 @@ mod tests {
                         d.join("sub"),
                         super::Transfer::Move,
                     );
-                    // This waits only when the operation started. When it was held back, it
-                    // says so, and there is nothing to wait for.
+                    // An operation held back says so, and there is nothing to wait for.
                     if app.notice.text().is_none() {
                         run_background_until(app, ctx, |app| app.file_operations.undo.is_some());
                     }
@@ -4718,9 +4540,8 @@ mod tests {
                         vec![d.join("c.png")],
                         crate::files::file_io::PickedFiles::new(vec![d.join("a.png")]),
                     );
-                    // This waits only when the operation started. When it was held back, it
-                    // says so, and there is nothing to wait for. The plan holds the files until
-                    // it goes, which the busy pointer shows.
+                    // An operation held back says so, and there is nothing to wait for. The plan
+                    // holds the files until it goes, which the busy pointer shows.
                     if app.notice.text().is_none() {
                         run_background_until(app, ctx, |app| {
                             app.file_operations.undo.is_some() && !app.working()
@@ -4740,8 +4561,8 @@ mod tests {
             (
                 "keywords",
                 |app, ctx, d| {
-                    // The fixture's sidecar only says whose it is. It is not XMP that Glimt
-                    // could write over, so it is removed first.
+                    // The fixture's sidecar only says whose it is. It is not XMP that Glimt could
+                    // write over.
                     let _ = std::fs::remove_file(crate::metadata::xmp::sidecar(&d.join("a.png")));
                     app.write_sidecars(
                         ctx,
@@ -4769,8 +4590,7 @@ mod tests {
                 "undo a trash",
                 |app, ctx, _| {
                     app.delete_targets(ctx, super::Removal::Trash, Targets::at(vec![0]), None);
-                    // This waits only when the operation started. When it was held back, it
-                    // says so, and there is nothing to wait for.
+                    // An operation held back says so, and there is nothing to wait for.
                     if app.notice.text().is_none() {
                         run_background_until(app, ctx, |app| app.file_operations.undo.is_some());
                     }
@@ -4801,8 +4621,7 @@ mod tests {
                 |app, ctx, d| {
                     app.dialogs.act_on_folder(d.to_path_buf());
                     app.trash_folder(ctx);
-                    // This waits only when the operation started. When it was held back, it
-                    // says so, and there is nothing to wait for.
+                    // An operation held back says so, and there is nothing to wait for.
                     if app.notice.text().is_none() {
                         run_background_until(app, ctx, |app| app.file_operations.undo.is_some());
                     }
@@ -4862,15 +4681,10 @@ mod tests {
     }
 
     /// Every file operation brings along what follows a file (its sidecar and its stars), and it
-    /// waits while other work changes the file. These are the classes of bugs that came back
-    /// release after release, held for every operation at once. The contract's folder is no
-    /// collection, so the collection's entry is checked apart, for these operations only:
-    /// rename, move, rename folder and delete in `a_collection_follows_its_files`, and Rename
-    /// Many, trash, a folder moved to the trash and the Undo of each, and the Undo of a move, in
-    /// `a_collection_follows_undo_and_the_trash`. A saved collection that is not open follows a
-    /// rename in `saved_collections_follow_their_files`.
-    /// A new operation joins `contract_ops`, and `every_file_operation_is_in_the_contract` fails
-    /// until it does.
+    /// waits while other work changes the file. The contract's folder is no collection:
+    /// `a_collection_follows_its_files`, `a_collection_follows_undo_and_the_trash` and
+    /// `saved_collections_follow_their_files` check a collection's entry. A new operation joins
+    /// `contract_ops`, and `every_file_operation_is_in_the_contract` fails until it does.
     #[test]
     fn file_operations_keep_their_contract() {
         for (name, op, check) in contract_ops() {
@@ -4940,9 +4754,9 @@ mod tests {
         }
     }
 
-    /// Lightroom's `r.xmp` follows the RAW file `r.cr2` through every operation of the contract
-    /// that moves, copies or deletes a file, and never the `r.jpg` beside it. Before, it stayed
-    /// behind for the next `r.cr2` of that folder.
+    /// Lightroom's `r.xmp` follows `r.cr2` through every operation of the contract that moves,
+    /// copies or deletes a file, and never the `r.jpg` beside it. Risk: it stays behind for the
+    /// next `r.cr2` of that folder.
     #[test]
     fn adobe_sidecars_follow_their_raw_file() {
         use eframe::egui::Context;
@@ -5068,7 +4882,7 @@ mod tests {
                     let done = app.file_operations.renaming.is_none()
                         && (app.file_operations.held_back_files.iter())
                             .all(|(t, _)| std::sync::Arc::strong_count(t) == 1);
-                    // The names that hold a file of extension `ext`, in this order.
+                    // In this order.
                     let names_with = |ext: &str| {
                         (["sub/r", "s", "x1", "r"].into_iter())
                             .filter(|n| d.join(format!("{n}.{ext}")).exists())
@@ -5097,18 +4911,16 @@ mod tests {
         }
     }
 
-    /// Lightroom's sidecar is decided for in one place. A rename of a RAW file that changes only
-    /// the case of its extension keeps the sidecar. `r.XMP` is Lightroom's too. When two RAW files
-    /// share the stem `r`, `r.xmp` stays where it is through an operation on either, and the
-    /// Undo of a move, a trash or a rename is not refused because of it. Two RAW files trashed
-    /// together come back with it, two moved together take it along in either order, and no
-    /// error is told.
+    /// A rename of a RAW file that changes only the case of its extension keeps the sidecar, and
+    /// `r.XMP` is Lightroom's too. When two RAW files share the stem `r`, `r.xmp` stays through an
+    /// operation on either. Two trashed together come back with it, two moved together take it
+    /// along in either order, and no error is told.
     #[test]
     fn adobe_sidecars_of_one_stem_never_block_a_rename_or_undo() {
         use eframe::egui::Context;
         use std::path::Path;
-        // Each case: its name, the files in the folder, what is done, and the names in the
-        // folder and in its sub after it.
+        // Its name, the files in the folder, what is done, and the names in the folder and in its
+        // sub after it.
         type Case = (
             &'static str,
             &'static [&'static str],
@@ -5297,8 +5109,8 @@ mod tests {
         };
         let mut failed = Vec::new();
         for (name, files, steps, in_folder, in_sub) in cases {
-            // The folder's name has no dot. A move that took more than 2 s names the folder in
-            // its notice, and only an error that names a file of the stem may hold "r.".
+            // The folder's name has no dot. A move that took more than 2 s names the folder in its
+            // notice, and only an error that names a file of the stem may hold "r.".
             let d = crate::support::test_support::temp_dir();
             std::fs::create_dir_all(d.join("sub")).unwrap();
             for f in files {
@@ -5321,10 +5133,8 @@ mod tests {
         assert!(failed.is_empty(), "{failed:#?}");
     }
 
-    /// A RAW file that cannot go, because its name is taken in the folder it was moved to,
-    /// keeps Lightroom's sidecar of its stem, although another RAW file of that stem went before
-    /// or after it. Before, the sidecar went with the other one when that went first, as the one
-    /// still to come was counted as leaving.
+    /// Its name is taken in the folder it was moved to. Risk: the sidecar goes with another RAW
+    /// file of the stem that went first, as the one still to come is counted as leaving.
     #[test]
     fn an_adobe_sidecar_stays_with_a_raw_file_that_could_not_go() {
         let d = crate::support::test_support::temp_dir();
@@ -5350,9 +5160,8 @@ mod tests {
         }
     }
 
-    /// The Undo of a move of two RAW files of one stem, where one cannot go back because its
-    /// name is taken, leaves Lightroom's sidecar with the one that stays, whatever their order.
-    /// Before, the sidecar went back with the first when that one went first.
+    /// After a move of two RAW files of one stem, whatever their order. Risk: the sidecar goes back
+    /// with the first.
     #[test]
     fn an_adobe_sidecar_stays_with_a_raw_file_that_could_not_go_back() {
         let d = crate::support::test_support::temp_dir();
@@ -5381,12 +5190,10 @@ mod tests {
         }
     }
 
-    /// A delete to the trash or for good of two RAW files of one name stem in different chunks
-    /// decides about Adobe's sidecar of the stem as one rule for the whole job does
-    /// (`transfer_plan::Leaving`), with the folder read once: it leaves with the second of them,
-    /// and stays beside one of them that stays.
-    /// Risk: a delete that decides by its chunk sends the sidecar away from a RAW file that stays,
-    /// or leaves it behind when both went.
+    /// Two RAW files of one name stem in different chunks. The sidecar leaves with the second of
+    /// them, and stays beside one of them that stays (`transfer_plan::Leaving`). Risk: a delete
+    /// that decides by its chunk sends the sidecar away from a RAW file that stays, or leaves it
+    /// behind when both went.
     #[test]
     fn a_delete_decides_about_adobes_sidecar_for_the_whole_job() {
         let d = crate::support::test_support::temp_dir();
@@ -5461,16 +5268,16 @@ mod tests {
     }
 
     /// The case of `seed` of a delete for good or a Move to Trash (`job`) of photos in the folder
-    /// `photos` of `dir`. Seed 0 takes two JPEGs without sidecars, as a delete for good syncs its
-    /// log at the `aside` record of a sidecar, and the delete takes its files in the order of
-    /// their sidecar locks. Seed 1 takes a JPEG without a sidecar, one with its sidecar, and a
-    /// RAW file with its own sidecar and Adobe's beside a JPEG of its name stem, which stays.
-    /// Seed 2 takes a JPEG without a sidecar and one whose sidecar the trash refuses
-    /// (`delete_job`), so that a Move to Trash takes the photo back out of the trash. Seed 3
-    /// takes eight JPEGs, whose sidecar locks make two chunks or more, one with its sidecar, and
-    /// one whose sidecar the trash refuses and whose rename out of the trash loses its answer
-    /// (`lost_answer_out_of_the_trash`). That photo is named after the case's folder, so that
-    /// its name in the tests' trash is its own.
+    /// `photos` of `dir`:
+    /// - 0: two JPEGs without sidecars.
+    /// - 1: a JPEG without a sidecar, one with its sidecar, and a RAW file with its own sidecar and
+    ///   Adobe's beside a JPEG of its name stem, which stays.
+    /// - 2: a JPEG without a sidecar and one whose sidecar the trash refuses (`delete_job`), so
+    ///   that a Move to Trash takes the photo back out of the trash.
+    /// - 3: eight JPEGs, whose sidecar locks make two chunks or more, one with its sidecar, and one
+    ///   whose sidecar the trash refuses and whose rename out of the trash loses its answer
+    ///   (`lost_answer_out_of_the_trash`). That photo is named after the case's folder, so that its
+    ///   name in the tests' trash is its own.
     fn photos_deleted(
         dir: &std::path::Path,
         job: crate::support::test_support::CaseJob,
@@ -5548,8 +5355,7 @@ mod tests {
         }
     }
 
-    /// Returns the sidecars of `case` that the trash refuses: those of a photo whose name starts
-    /// with "refused", as gio refuses one it may not move.
+    /// Those of a photo whose name starts with "refused", as gio refuses one it may not move.
     fn sidecars_the_trash_refuses(case: &crate::support::test_support::Case) -> Vec<PathBuf> {
         (case.files.iter())
             .map(|file| file.path.clone())
@@ -5560,10 +5366,9 @@ mod tests {
             .collect()
     }
 
-    /// Puts a share over the name in the tests' trash of each photo of `case` named
-    /// "refused-…", on which a rename out of the trash is done and loses its answer, and after
-    /// which the looks there fail, so that it may have been done. Returns the shares, whose
-    /// rules hold while they live.
+    /// Puts a share over the name in the tests' trash of each photo of `case` named "refused-…", on
+    /// which a rename out of the trash is done and loses its answer, and after which the looks
+    /// there fail, so that it may have been done. The shares' rules hold while they live.
     fn lost_answer_out_of_the_trash(
         case: &crate::support::test_support::Case,
     ) -> Vec<crate::support::test_support::SimulatedShare> {
@@ -5588,10 +5393,10 @@ mod tests {
         .collect()
     }
 
-    /// Does the delete of `case`, for good or to the trash as its job says, as the window's job
-    /// does, with the log of a delete for good in the folder of the case's logs. The trash
-    /// refuses the sidecars of `sidecars_the_trash_refuses`, and the rename back out of the
-    /// trash of a photo of `lost_answer_out_of_the_trash` loses its answer.
+    /// For good or to the trash as the job of `case` says, as the window's job does, with the log
+    /// of a delete for good in the folder of the case's logs. The trash refuses the sidecars of
+    /// `sidecars_the_trash_refuses`, and the rename back out of the trash of a photo of
+    /// `lost_answer_out_of_the_trash` loses its answer.
     fn delete_job(case: &crate::support::test_support::Case) {
         let refused = sidecars_the_trash_refuses(case);
         if !refused.is_empty() {
@@ -5620,8 +5425,8 @@ mod tests {
         crate::files::trash::GIO_REFUSES_IN_A_TEST.set(None);
     }
 
-    /// Does what the next start does with the logs of deletes that `case` left: each hidden
-    /// sidecar is put right, and the log goes. No marks are forgotten (docs/adr/0011).
+    /// What the next start does with the logs that `case` left. No marks are forgotten
+    /// (docs/adr/0011).
     fn start_after_a_delete(
         case: &crate::support::test_support::Case,
     ) -> crate::support::test_support::Started {
@@ -5629,10 +5434,8 @@ mod tests {
         crate::support::test_support::Started::default()
     }
 
-    /// A delete for good of photos with their sidecars, killed, and cut off by a power cut, at
-    /// each moment of its job and after its end, and the next starts.
-    /// Risk: a kill or a power cut leaves a sidecar under its hidden name, or loses the sidecar of
-    /// a photo that stays.
+    /// Also cut off by a power cut, at each moment of its job and after its end. Risk: a sidecar
+    /// stays under its hidden name, or a photo that stays loses its sidecar.
     #[test]
     fn a_delete_for_good_killed_at_any_moment_is_put_right_at_the_next_start() {
         use crate::support::test_support::{CaseJob, EVERY_STOP, KilledJob};
@@ -5646,14 +5449,11 @@ mod tests {
         killed.at_every_moment(&[0, 1], &|_, _| EVERY_STOP.to_vec());
     }
 
-    /// A Move to Trash of photos with their sidecars, killed, and cut off by a power cut that
-    /// keeps every change of names, at each moment of its job and after its end, and the next
-    /// start. A power cut that undoes a move into the trash is not played: the test puts back
-    /// only the names in the case's folder, and the trash is the tests' own, outside it.
-    /// It keeps no log (docs/adr/0011), so the start finds none, and marks may stay at the old
-    /// names.
-    /// Risk: a kill loses a photo or a sidecar, also one that the Move to Trash takes back out of
-    /// the trash, as the trash refused its sidecar.
+    /// Also cut off by a power cut that keeps every change of names. One that undoes a move into
+    /// the trash is not played: the test puts back only the names in the case's folder, and the
+    /// trash is the tests' own, outside it. No log is kept, and marks may stay at the old names
+    /// (docs/adr/0011). Risk: a kill loses a photo or a sidecar, also one that the Move to Trash
+    /// takes back out of the trash, as the trash refused its sidecar.
     #[test]
     fn a_move_to_trash_killed_at_any_moment_is_put_right_at_the_next_start() {
         use crate::support::test_support::{CaseJob, KeptBytes, KeptNames, KilledJob, Stop};
@@ -5673,10 +5473,9 @@ mod tests {
         killed.at_every_moment(&[0, 1, 2, 3], &stops);
     }
 
-    /// Does the Undo from the trash of the photos of `case` that the case put in the tests'
-    /// trash, with their sidecars, as Ctrl+Z's thread does (`App::undo_trash`), which keeps no
-    /// log. The rename out of the trash of a photo of `lost_answer_out_of_the_trash` loses its
-    /// answer.
+    /// The Undo from the trash of the photos of `case`, with their sidecars, as Ctrl+Z's thread
+    /// does it (`App::undo_trash`), which keeps no log. The rename out of the trash of a photo of
+    /// `lost_answer_out_of_the_trash` loses its answer.
     fn undo_trash_job(case: &crate::support::test_support::Case) {
         use crate::support::test_support::CaseFileIs;
         let sidecars = (case.files.iter())
@@ -5702,8 +5501,7 @@ mod tests {
         let _ = crate::files::trash::restore(&trash_move, crate::files::trash::trash_dirs);
     }
 
-    /// What the next start does after a job that keeps no log: it finds none, and gives back or
-    /// forgets nothing.
+    /// What the next start does after a job that keeps no log: it finds none.
     fn no_log_left(
         case: &crate::support::test_support::Case,
     ) -> crate::support::test_support::Started {
@@ -5712,13 +5510,11 @@ mod tests {
         crate::support::test_support::Started::default()
     }
 
-    /// The Undo of a Move to Trash of photos with their sidecars, killed, and cut off by a power
-    /// cut that keeps every change of names, at each moment of its job and after its end, and
-    /// the next start. A power cut that undoes a move out of the trash is not played, as the
-    /// trash is the tests' own, outside the case's folder.
-    /// It keeps no log (docs/adr/0011), so the marks and stars of the photos back are lost.
-    /// Risk: a kill between a photo's move out of the trash and its sidecar's loses the photo or
-    /// its sidecar, which may stay in the trash.
+    /// Also cut off by a power cut that keeps every change of names. One that undoes a move out of
+    /// the trash is not played, as the trash is outside the case's folder. No log is kept, so the
+    /// marks and stars of the photos back are lost (docs/adr/0011). Risk: a kill between a photo's
+    /// move out of the trash and its sidecar's loses the photo or its sidecar, which may stay in
+    /// the trash.
     #[test]
     fn an_undo_from_the_trash_killed_at_any_moment_is_put_right_at_the_next_start() {
         use crate::support::test_support::{CaseJob, KeptBytes, KeptNames, KilledJob, Stop};
@@ -5739,16 +5535,11 @@ mod tests {
         killed.at_every_moment(&[0, 1, 3], &stops);
     }
 
-    /// Glimt killed during a Delete for good after it put a photo's sidecar aside under a hidden
-    /// name, and before it deleted the photo or the sidecar, left the sidecar under that name for
-    /// good: beside a photo still there without its keywords, comment and alt text, or beside
-    /// nothing. The next start puts it back beside a photo that stayed. The kill here is a panic
-    /// just before each photo is deleted, and b.png is then removed as if the kill came just
-    /// after it went, before its `done`. Nothing on disk tells that from a photo moved away by
-    /// another program, so the first start gives b.png's sidecar back beside its name too,
-    /// untold, keeps its marks, and removes the log, holding no name. Before, the first start
-    /// deleted the sidecar of a step it had no record of, and later a start that found the photo
-    /// gone kept the sidecar hidden until a second start deleted it.
+    /// The kill is a panic just before each photo is deleted, and b.png is then removed as if the
+    /// kill came just after it went, before its `done`. Nothing on disk tells that from a photo
+    /// moved away by another program, so the start gives b.png's sidecar back beside its name too,
+    /// untold, keeps its marks, and removes the log. Risk: a sidecar stays hidden for good, or that
+    /// of a photo moved away is deleted.
     #[test]
     fn a_killed_delete_for_good_puts_right_the_sidecars_it_put_aside() {
         use crate::support::threads::{BREAKING_FILES, catch_panic};
@@ -5785,12 +5576,9 @@ mod tests {
         assert_eq!(logs_in(&logs), 0, "the log is left");
     }
 
-    /// A photo deleted for good with Glimt killed before its hidden sidecar went, and another
-    /// photo copied to its name before the next start, as from a card whose numbering began
-    /// again. The next start put the sidecar of the photo deleted back beside the new one,
-    /// with its keywords, comment and alt text, as it took any file at the name for the photo.
-    /// It now asks what the trash take-back asks: the photo must be there as the log's list
-    /// knew it.
+    /// Another photo is copied to the deleted photo's name before the next start, as from a card
+    /// whose numbering began again. Risk: it gets the keywords, comment and alt text of the photo
+    /// deleted.
     #[test]
     fn a_killed_delete_for_good_gives_no_hidden_sidecar_to_a_new_photo_at_the_name() {
         use crate::support::threads::{BREAKING_FILES, catch_panic};
@@ -5830,7 +5618,6 @@ mod tests {
         assert_eq!(std::fs::read_to_string(&hidden[0]).unwrap(), "b");
     }
 
-    /// Returns how many job logs are in the folder `logs`.
     fn logs_in(logs: &std::path::Path) -> usize {
         let Ok(entries) = std::fs::read_dir(logs) else {
             return 0;
@@ -5838,7 +5625,7 @@ mod tests {
         entries.flatten().filter(|e| e.path().is_file()).count()
     }
 
-    /// Returns the names under `dir` that Glimt hides a file under (`file_io::tmp_path`).
+    /// The names that Glimt hides a file under (`file_io::tmp_path`).
     fn hidden_names_in(dir: &std::path::Path) -> Vec<PathBuf> {
         (std::fs::read_dir(dir).unwrap().flatten())
             .filter(|e| e.file_name().to_string_lossy().starts_with(".glimt-tmp-"))
@@ -5846,9 +5633,8 @@ mod tests {
             .collect()
     }
 
-    /// A Delete for good whose sidecar's steps a share did and lost the answers of deletes the
-    /// photo and its sidecar without an error: the sidecar set aside, and then removed. Before,
-    /// the last removal was told as failed, when the sidecar was gone.
+    /// A share did the sidecar's steps, set aside and then removed, and lost their answers. Risk:
+    /// the last removal is told as failed, when the sidecar is gone.
     #[test]
     fn a_delete_for_good_whose_sidecar_removal_lost_its_answer_is_done() {
         let dir = contract_folder();
@@ -5873,10 +5659,10 @@ mod tests {
         assert!(!side.exists() && hidden_names_in(&dir).is_empty());
     }
 
-    /// A Delete for good whose photo is gone after an error, as on a share that lost the answer,
-    /// or where another program moved the photo away at that moment, keeps the photo's sidecar
-    /// under its hidden name and tells it, and a start after a kill keeps it too. Before, the
-    /// sidecar was deleted for good as if the delete had surely been Glimt's (#176).
+    /// The photo is gone after an error, as on a share that lost the answer, or where another
+    /// program moved the photo away at that moment. The sidecar stays under its hidden name, told,
+    /// also after a kill. Risk: it is deleted for good as if the delete had surely been Glimt's
+    /// (#176).
     #[test]
     fn a_delete_for_good_whose_photo_went_without_an_answer_keeps_its_sidecar() {
         let dir = contract_folder();
@@ -5915,11 +5701,9 @@ mod tests {
         assert!(told.contains(&hidden[0].display().to_string()), "{told}");
     }
 
-    /// A Delete for good whose rename that hides a photo's sidecar was done on a share that lost
-    /// its answer, while the look at the sidecar's name fails too, leaves the photo, names the
-    /// hidden name, and keeps its log, so that the next start gives the sidecar back. Before, the
-    /// error named only the sidecar ("a.png.xmp: Input/output error"), the log went at the end of
-    /// the job, and the sidecar stayed hidden for good.
+    /// The look at the sidecar's name fails too. The photo stays, and the log, so that the next
+    /// start gives the sidecar back. Risk: the error names only the sidecar, the log goes, and the
+    /// sidecar stays hidden for good.
     #[test]
     fn a_delete_for_good_whose_set_aside_lost_its_answer_names_the_hidden_sidecar() {
         let dir = contract_folder();
@@ -5954,11 +5738,9 @@ mod tests {
         assert!(hidden_names_in(&dir).is_empty());
     }
 
-    /// A Delete for good whose photo stays, and whose sidecar then cannot be given back its own
-    /// name, names the hidden name it stays under and keeps its log, so that the next start gives
-    /// it back. Here the folder sync before the photo's delete fails, and the sidecar's name
-    /// cannot be looked at on a file system that renames only after a look. Before, the error
-    /// named only the sidecar, and the sidecar stayed hidden for good.
+    /// The folder sync before the photo's delete fails, and the sidecar's name cannot be looked at
+    /// on a file system that renames only after a look. The log stays, so that the next start gives
+    /// the sidecar back. Risk: it stays hidden for good.
     #[test]
     fn a_delete_for_good_whose_sidecar_cannot_come_back_names_the_hidden_sidecar() {
         let dir = contract_folder();
@@ -5996,11 +5778,9 @@ mod tests {
         std::fs::remove_dir_all(&logs).unwrap();
     }
 
-    /// A Delete for good whose photo went, while the look after the delete and the rename back
-    /// of its sidecar failed, keeps its log without writing the photo down as kept. Its step has
-    /// no `done`, so the next start gives the hidden sidecar back beside the photo's name, untold,
-    /// and removes the log. Before, the photo was written down as kept, so every start kept the
-    /// sidecar hidden and told it.
+    /// The look after the delete and the rename back of its sidecar failed. The step has no `done`,
+    /// so the next start gives the hidden sidecar back beside the photo's name, untold, and removes
+    /// the log. Risk: every start keeps the sidecar hidden and tells it.
     #[test]
     fn a_delete_for_good_does_not_keep_a_photo_it_deleted() {
         let dir = contract_folder();
@@ -6040,9 +5820,7 @@ mod tests {
         assert_eq!(logs_in(&logs), 0);
     }
 
-    /// A Delete for good whose delete answered done, while the look after it failed, keeps its
-    /// log, also when the sidecar came back to its name. Before, the log went with the job, and
-    /// the marks of the photo, which may be gone, stayed at its name for the next file there.
+    /// Also when the sidecar came back to its name. Risk: the log goes with the job.
     #[test]
     fn a_delete_for_good_whose_look_after_it_failed_keeps_its_log() {
         let dir = contract_folder();
@@ -6075,10 +5853,8 @@ mod tests {
         super::journal::start_on(&logs);
     }
 
-    /// A Delete for good whose photo is not surely gone after its delete gives its sidecar back
-    /// its own name, and makes that rename lasting before the job ends and its log goes. Before,
-    /// it was not synced, so with the log on another disk a power cut could leave the sidecar
-    /// hidden with no log that names it.
+    /// Risk: with the log on another disk, a power cut leaves the sidecar hidden with no log that
+    /// names it.
     #[test]
     fn a_delete_for_good_syncs_the_sidecar_it_gives_back() {
         use crate::files::file_io::FOLDERS_SYNCED;
@@ -6110,11 +5886,9 @@ mod tests {
         );
     }
 
-    /// A Delete for good syncs its job log once for each photo whose sidecar it puts aside, at the
-    /// photo's step and `aside` record, and never for their `done`, nor for a photo without a
-    /// sidecar, and it syncs the log's folder only when it makes the log. A sync of the log for
-    /// each file, or of its folder for each sidecar, cost a flush of the disk each time, and
-    /// before 0.125 the steps of each chunk cost a sync of their own.
+    /// Once for each, at the photo's step and `aside` record, never for their `done`, nor for a
+    /// photo without a sidecar, and its folder only when the log is made. Each sync costs a flush
+    /// of the disk.
     #[test]
     fn a_delete_for_good_syncs_its_log_for_each_sidecar_put_aside() {
         use super::journal::LOG_FILES_SYNCED;
@@ -6149,13 +5923,9 @@ mod tests {
         log.remove_unless_kept();
     }
 
-    /// A Delete for good makes the rename that puts a sidecar aside lasting before the photo
-    /// goes. Its note in the log's file of the sidecars put aside, and the log's names and list
-    /// of files that the next start reads with it, were not synced, so a power cut there could
-    /// leave the sidecar hidden for good with no note of it on disk. They are now on disk, with
-    /// their folders, by the time the sidecar is put aside. The test reads what was synced at
-    /// the rename itself, as its kill comes only after it. A photo without a sidecar makes no
-    /// log and costs no sync.
+    /// With its folder. The test reads what was synced at the rename itself, as its kill comes only
+    /// after it. A photo without a sidecar makes no log and costs no sync. Risk: a power cut leaves
+    /// the sidecar hidden for good with no note of it on disk.
     #[test]
     fn a_delete_for_good_has_its_note_of_a_sidecar_on_disk_before_it_puts_it_aside() {
         use super::journal::{LOG_FILES_SYNCED, SYNCED_AT_PUT_ASIDE};
@@ -6213,10 +5983,9 @@ mod tests {
         drop(log);
     }
 
-    /// A Rename Folder to another case of its name whose first rename, to the hidden name, a
-    /// share did and lost the answer of, with the look at the hidden name failing too, keeps its
-    /// log, and the next start gives the folder its new name. Before, the log went with the
-    /// error, and the folder stayed at the hidden name, where its photos are seen as lost.
+    /// To another case of its name: a share did the first rename, to the hidden name, and lost its
+    /// answer, and the look at the hidden name fails too. The next start gives the folder its new
+    /// name. Risk: the folder stays at the hidden name, where its photos are seen as lost.
     #[test]
     fn a_folder_rename_that_cannot_tell_keeps_its_log() {
         let dir = contract_folder();
@@ -6248,10 +6017,9 @@ mod tests {
         assert!(new.is_dir() && crate::files::file_io::is_surely_gone(&hidden));
     }
 
-    /// A Rename Folder to another case of its name whose folder sync after its second rename
-    /// fails tells the failure and still has its new name, and keeps its log for the next start,
-    /// as a power cut could still leave the folder at the hidden name. The next start, which
-    /// finds the hidden name free, removes it. Before, the log went all the same.
+    /// To another case of its name. The failure is told, the folder has its new name, and the next
+    /// start, which finds the hidden name free, removes the log. Risk: a power cut leaves the
+    /// folder at the hidden name with no log.
     #[test]
     fn a_folder_rename_whose_last_sync_fails_keeps_its_log() {
         let dir = contract_folder();
@@ -6279,11 +6047,8 @@ mod tests {
         );
     }
 
-    /// A delete whose log cannot be made tells that as a failed write of its own, so a `--wait`
-    /// answers that a write failed and a close that waited stays open. A delete of a photo
-    /// without a sidecar needs no log, and tells nothing: before 0.125 the log was made as the
-    /// job started, so a full disk failed every Delete for good. Before, the log's
-    /// failure was joined to the job's ordinary notice, and no write counted as failed.
+    /// Of its own, so a `--wait` answers that a write failed and a close that waited stays open. A
+    /// delete of a photo without a sidecar needs no log, and tells nothing.
     #[test]
     fn a_log_not_saved_is_told_as_a_failed_write() {
         let d = contract_folder();
@@ -6305,9 +6070,7 @@ mod tests {
         assert_eq!(app.window.failed_writes_told(), 1);
     }
 
-    /// A Move holds its files back from the request, while its folder's real path is looked
-    /// up, so a delete of them in that moment waits. Before, they were held only once the job
-    /// started, and a delete and a rename in between could hand the Move another file.
+    /// Risk: a delete and a rename in that moment hand the Move another file.
     #[test]
     fn a_move_holds_its_files_back_while_its_folder_is_looked_up() {
         let d = crate::support::test_support::temp_dir();
@@ -6325,13 +6088,13 @@ mod tests {
         assert!(app.are_free_to_change(&[d.join("sub/a.png")]));
     }
 
-    /// The name that the "rename folder" operation gives the contract's folder `d`.
+    /// By the "rename folder" operation, for the contract's folder `d`.
     fn renamed(d: &std::path::Path) -> std::path::PathBuf {
         let name = d.file_name().unwrap().to_string_lossy();
         d.with_file_name(format!("{name}-renamed"))
     }
 
-    /// Removes what a test moved from the folder `dir` into the tests' own trash.
+    /// Of what a test moved from the folder `dir` into the tests' own trash.
     fn empty_trash_of(dir: &std::path::Path) {
         let trash = crate::files::config::test_home().join(".local/share/Trash");
         let Ok(infos) = std::fs::read_dir(trash.join("info")) else {
@@ -6354,10 +6117,9 @@ mod tests {
         }
     }
 
-    /// Save Every Frame passes over a name that is taken, also by a link that points nowhere, or
-    /// that a job log the start kept holds a file in, and saves the frames into a new folder of
-    /// their own. Risk: since the start held the names of the logs it kept, a name elsewhere in
-    /// the folder refused every export there for the rest of the session.
+    /// A name is passed over that is taken, also by a link that points nowhere, or that a job log
+    /// the start kept holds a file in. Risk: a name held elsewhere in the folder refuses every
+    /// export there for the rest of the session.
     #[test]
     fn every_frame_goes_into_a_new_folder() {
         let d = contract_folder();
@@ -6393,8 +6155,7 @@ mod tests {
         assert!(!d.join("g-frames-2").exists(), "a held name was taken");
     }
 
-    /// Save This Frame turns the frame as the view shows it, as Save As turns its copy.
-    /// Before, a frame saved from a view turned a quarter came out lying down.
+    /// As Save As turns its copy.
     #[test]
     fn a_frame_is_saved_turned_as_shown() {
         let d = crate::support::test_support::temp_dir();
@@ -6416,9 +6177,7 @@ mod tests {
         assert_eq!(image::image_dimensions(&out).unwrap(), (2, 4));
     }
 
-    /// Export Frames saves no frame of a file that took the name right after the look at it.
-    /// Risk (#198): the look came before the frames were read, so the other file's frames were
-    /// saved as the ones shown.
+    /// Risk: the other file's frames are saved as the ones shown (#198).
     #[test]
     fn export_frames_saves_no_frame_of_a_file_put_at_the_name_after_its_look() {
         let d = contract_folder();
@@ -6447,9 +6206,8 @@ mod tests {
         assert_eq!(app.window.failed_writes_told(), 1);
     }
 
-    /// Save This Frame refuses to save over a name whose look failed, as on a share that drops
-    /// for a moment, and tells it. Before, the failure was taken for another file, and one still
-    /// frame replaced the animation.
+    /// As on a share that drops for a moment. Risk: the failure is taken for another file, and one
+    /// still frame replaces the animation.
     #[test]
     fn a_frame_is_not_saved_when_the_look_at_the_name_fails() {
         let d = contract_folder();
@@ -6477,8 +6235,8 @@ mod tests {
         assert_eq!(std::fs::read(&gif).unwrap(), before);
     }
 
-    /// Export Frames of a TIFF whose first page is 32-bit float RGB writes that page in 16 bits,
-    /// as Save As does, because PNG holds no floats. Before, the export stopped at that page.
+    /// A TIFF's 32-bit float RGB page, in 16 bits as Save As writes it, because PNG holds no
+    /// floats. Risk: the export stops at that page.
     #[test]
     fn a_float_page_is_exported() {
         use tiff::encoder::colortype::{Gray8, RGB32Float};
@@ -6499,11 +6257,10 @@ mod tests {
         assert!(run_background_until(&mut app, &ctx, saved));
     }
 
-    /// Delete for good never leaves a sidecar at the name of a photo that went. One that cannot
-    /// be deleted (here a folder) waits under a hidden name, told, and a photo whose sidecar
-    /// cannot even be put aside stays, with it. Before, the photo went first, and its sidecar
-    /// stayed at the old name for the next file of that name. Of two RAW files of one name
-    /// stem, Adobe's sidecar stays beside the one that stays.
+    /// A sidecar that cannot be deleted (here a folder) waits under a hidden name, told, and a
+    /// photo whose sidecar cannot even be put aside stays, with it. Of two RAW files of one name
+    /// stem, Adobe's sidecar stays beside the one that stays. Risk: the next file of the name takes
+    /// the sidecar.
     #[test]
     fn a_delete_for_good_leaves_no_sidecar_at_the_old_name() {
         let dir = crate::support::test_support::temp_dir();
@@ -6547,11 +6304,10 @@ mod tests {
         }
     }
 
-    /// A Move, the Undo of a Move and a Delete for good whose step a share did and then lost the
-    /// answer of count the file as moved or deleted, so its sidecar goes with it, or for the
-    /// Delete for good stays under its hidden name, told, as nothing tells the delete from
-    /// another program's move (#176). Before, the file counted as where it was: its sidecar and
-    /// marks stayed at the old name, where the next file of that name took them.
+    /// For a Move, the Undo of a Move and a Delete for good. The sidecar goes with the file, or for
+    /// the Delete for good stays under its hidden name, told, as nothing tells the delete from
+    /// another program's move (#176). Risk: the sidecar and marks stay at the old name, where the
+    /// next file of that name takes them.
     #[test]
     fn a_step_done_whose_answer_was_lost_counts_as_done() {
         let dir = crate::support::test_support::temp_dir();
@@ -6615,9 +6371,8 @@ mod tests {
         assert!(errors[0].contains(&left[0].path().display().to_string()));
     }
 
-    /// A Stop, also that of a second close, during Export Frames or Rename Many is told as a
-    /// stop. Before, each was told as a failed write, which kept the window open after the user
-    /// had asked it to close and stop, and cost one more Ctrl+Q.
+    /// During Export Frames or Rename Many, also by a second close. Risk: told as a failed write,
+    /// it keeps the window open after the user asked it to close and stop.
     #[test]
     fn a_stop_is_no_failed_write() {
         let d = contract_folder();
@@ -6648,11 +6403,9 @@ mod tests {
         assert!(d.join("a.png").exists() && !d.join("c.png").exists());
     }
 
-    /// The status bar tells a job that still handles its files before one that finishes, and
-    /// offers Stop only while the job reads it. A Stop then pressed for another job does not
-    /// count a job that has handled its files as stopped.
-    /// Risk: a finished delete shows a full count and a Stop that does nothing (#421), or a Stop
-    /// for a copy keeps a refused trash from asking about its files.
+    /// The status bar tells a job that still handles its files before one that finishes. Risk: a
+    /// finished delete shows a full count and a Stop that does nothing (#421), or a Stop for a copy
+    /// keeps a refused trash from asking about its files.
     #[test]
     fn a_job_that_handled_its_files_offers_no_stop() {
         use super::JobState::{Finishing, Running, Stopping};
@@ -6692,10 +6445,9 @@ mod tests {
         assert!(app.file_operations.job_told().is_none());
     }
 
-    /// The steps of each job drop the `StopReader` they were given after the last file, and after
-    /// a Stop.
-    /// Risk: a job line that never says that the job finishes, or a rename that takes no Stop
-    /// while the sidecars of its last photo still follow it.
+    /// Its steps drop the `StopReader` they were given after the last file, and after a Stop. Risk:
+    /// a job line that never says that the job finishes, or a rename that takes no Stop while the
+    /// sidecars of its last photo still follow it.
     #[test]
     fn each_job_says_when_no_stop_reaches_it() {
         let d = contract_folder();
@@ -6742,8 +6494,7 @@ mod tests {
         }
     }
 
-    /// Every operation that starts a job or background work is in the contract above, or says
-    /// here why it is not. So a new one cannot leave out what follows its files unseen.
+    /// Or says here why it is not. Risk: a new operation leaves out what follows its files unseen.
     #[test]
     fn every_file_operation_is_in_the_contract() {
         // Each function with the operation of `contract_ops` that runs it.
@@ -6754,8 +6505,8 @@ mod tests {
             ("trash_folder", "trash folder"),
             ("undo_trash", "undo a trash folder"),
             ("transfer_into_real_folder", "move"),
-            // It holds the files of a Move, a Copy, a Copy for Sharing and a rename to a name
-            // with : ? * and the others until their job starts.
+            // It holds the files of a Move, a Copy, a Copy for Sharing and a rename to a name with
+            // : ? * and the others until their job starts.
             ("wait_for_look_up_before_the_job", "move"),
             // Through rename_in_background and rename_files_of, and the Undo of a rename.
             ("start_renaming", "rename"),
@@ -6821,8 +6572,8 @@ mod tests {
         let mut found = std::collections::BTreeSet::new();
         for (file, text) in crate::support::source_rules::sources() {
             let code = text.split("\n#[cfg(test)]\nmod tests").next().unwrap();
-            // A bare `WRITING` is file_io's, unless the file has a counter of its own by
-            // that name, as marks.rs has for its own file.
+            // A bare `WRITING` is file_io's, unless the file has a counter of its own by that name,
+            // as marks.rs has for its own file.
             let own_counter = file != "files/file_io.rs" && code.contains("static WRITING:");
             let mut function = String::new();
             for line in crate::support::source_rules::code_lines(code) {
@@ -6839,8 +6590,8 @@ mod tests {
                 }
             }
         }
-        // A name in IN_CONTRACT is checked only through its operation, so one without an
-        // operation would pass unchecked.
+        // A name in IN_CONTRACT is checked only through its operation, so one without an operation
+        // would pass unchecked.
         let ops: Vec<&str> = contract_ops().iter().map(|o| o.0).collect();
         let no_op: Vec<&(&str, &str)> = (IN_CONTRACT.iter())
             .filter(|(_, op)| !ops.contains(op))
@@ -6859,8 +6610,7 @@ mod tests {
         );
         let gone: Vec<&&str> = known.iter().filter(|k| !found.contains(**k)).collect();
         assert!(gone.is_empty(), "named here but no longer there: {gone:?}");
-        // Work counts itself as writing however file_io's counter is named. Before, only the
-        // whole path was seen, so `Working::new(&WRITING)` after a `use` passed unseen.
+        // However file_io's counter is named, also as `Working::new(&WRITING)` after a `use`.
         for spelling in [
             "let w = Working::new(&crate::files::file_io::WRITING);",
             "let w = Working::new(&file_io::WRITING);",
@@ -6871,8 +6621,7 @@ mod tests {
         }
         assert!(!counts_as_writing("Working::new(&WRITING);", true));
         assert!(!counts_as_writing("Working::new(&self.busy);", false));
-        // An operation is started however its receiver is spelled. Before, only `self.` was
-        // seen, so one started as `app.` in a closure that is given the App passed unseen.
+        // However its receiver is spelled, also as `app.` in a closure that is given the App.
         for spelling in [
             "app.start_job(ctx, x);",
             "            .start_job_of(\"Moving\", 1, JobWrites::TheFiles, paths)",
@@ -6892,9 +6641,8 @@ mod tests {
         }
     }
 
-    /// Returns whether `line` starts a job or background work: a call of one of the functions
-    /// that do, with any receiver or path, or one of them given as a value. Its own definition
-    /// is not a start.
+    /// A call of one of the functions that start a job or background work, with any receiver or
+    /// path, or one of them given as a value. Its own definition is not a start.
     fn starts_an_operation(line: &str) -> bool {
         const STARTS: [&str; 4] = [
             "start_job",
@@ -6913,9 +6661,8 @@ mod tests {
         })
     }
 
-    /// Returns whether `line` counts work as writing the user's files through file_io's
-    /// `WRITING`. `own_counter` says that the file has a counter of its own named `WRITING`,
-    /// which the bare name then means.
+    /// Through file_io's `WRITING`. `own_counter` says that the file has a counter of its own named
+    /// `WRITING`, which the bare name then means.
     fn counts_as_writing(line: &str, own_counter: bool) -> bool {
         (line.match_indices("Working::new(")).any(|(at, s)| {
             let argument = line[at + s.len()..].split(')').next().unwrap_or_default();
@@ -6924,9 +6671,7 @@ mod tests {
         })
     }
 
-    /// Undo of a rename after an empty folder was opened does not crash. The shown file is looked
-    /// up by its name, and an empty list has none, where making its path took a place that is not
-    /// there.
+    /// Risk: a crash, as the shown file is looked up by its name, and an empty list has none.
     #[test]
     fn undo_of_a_rename_in_an_empty_folder() {
         let dir = crate::support::test_support::temp_dir();
@@ -6945,9 +6690,8 @@ mod tests {
         assert!(run_background_until(&mut app, &ctx, |a| !a.working()));
     }
 
-    /// Work in the background lets go of its files before the busy pointer goes. The window
-    /// starts the next operation on them once no work runs, and before, a thread slowed between
-    /// the two had that operation refused ("Still working on these files").
+    /// The window starts the next operation on them once no work runs. Risk: that operation is
+    /// refused ("Still working on these files").
     #[test]
     fn background_work_lets_go_of_its_files_before_the_pointer() {
         let dir = crate::support::test_support::temp_dir();
@@ -6956,8 +6700,8 @@ mod tests {
         for _ in 0..500 {
             let kept = super::Names::Kept;
             assert!(app.run_in_background(&ctx, file.clone(), kept, || None));
-            // A spin, not a sleep, so the check falls into the moment between the two. It
-            // gives up after five seconds, so work that never ends fails the test, not hangs it.
+            // A spin, not a sleep, so the check falls into the moment between the two. It gives up
+            // after five seconds, so work that never ends fails the test, not hangs it.
             let start = std::time::Instant::now();
             while app.working() {
                 assert!(start.elapsed().as_secs() < 5, "the work never ended");
@@ -6966,8 +6710,7 @@ mod tests {
         }
     }
 
-    /// A turn saved after another program removed the file is told as not saved. Before, it was
-    /// taken as saved, and a JPEG with Auto Rotate off was even told "Saved".
+    /// Risk: it is told as saved.
     #[test]
     fn a_turn_of_a_file_removed_meanwhile_is_not_saved() {
         let dir = crate::support::test_support::temp_dir();
@@ -6979,8 +6722,8 @@ mod tests {
         std::fs::remove_file(&a).unwrap();
         app.notice.clear();
         app.save_orientation(&ctx);
-        // Another test's failed save may be told in this window too, so the notice is watched
-        // as it comes rather than read at the end.
+        // Another test's failed save may be told in this window too, so the notice is watched as it
+        // comes rather than read at the end.
         let not_saved = |app: &crate::App| {
             (app.notice.text()).is_some_and(|t| t.starts_with("Could not save the orientation"))
         };
@@ -6988,9 +6731,8 @@ mod tests {
         assert!(!a.exists());
     }
 
-    /// A turn is saved into the picture that was decoded and shown. Another file put under its
-    /// name since (another window's Rename Many that swapped two names) is left as it is. The
-    /// turn meant for one photo was written into the other.
+    /// Put there after the picture was decoded and shown, as by another window's Rename Many that
+    /// swapped two names. Risk: the turn meant for one photo is written into the other.
     #[test]
     fn a_turn_is_not_saved_into_another_file_under_the_name() {
         let dir = crate::support::test_support::temp_dir();
@@ -7019,9 +6761,9 @@ mod tests {
         );
     }
 
-    /// A delete takes its file out of the collection also when the rename that gave the file its
-    /// name still waits in the writer thread. Before, the delete found no entry under the new
-    /// name, and the writer then wrote that name of a trashed file into the collection.
+    /// The rename that gave the file its name still waits in the writer thread. Risk: the delete
+    /// finds no entry under the new name, and the writer then writes that name of a trashed file
+    /// into the collection.
     #[test]
     fn a_delete_waits_for_a_rename_queued_for_the_collection() {
         let dir = contract_folder();
@@ -7040,11 +6782,9 @@ mod tests {
         assert_eq!(removed, [(0, renamed)]);
     }
 
-    /// A look at a folder before its job that does not answer (a share that stopped answering)
-    /// is given up: the files it held are let go, its job never starts, and a notice says so.
-    /// Before, they stayed held until Glimt ended, and a delete or rename of them was refused.
-    /// Ctrl+Z meanwhile waits, as the job would leave an Undo; before, it undid the operation
-    /// before it.
+    /// Its job never starts, and a notice says so. Ctrl+Z meanwhile waits, as the job would leave
+    /// an Undo. Risk: the files stay held until Glimt ends, or Ctrl+Z undoes the operation before
+    /// it.
     #[test]
     fn a_look_up_that_does_not_answer_lets_its_files_go() {
         use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
@@ -7079,18 +6819,16 @@ mod tests {
         );
     }
 
-    /// An answer that the window must handle keeps the busy pointer on until the window has
-    /// handled it. Before, the thread let the pointer go as it sent the answer, so a window that
-    /// saw no work running had not yet started the Copy that waited for its folder's real path,
-    /// and still held a turn as being saved. A close at that moment dropped the Copy.
+    /// Risk: a close at the moment between the two drops a Copy that waited for its folder's real
+    /// path, or a turn still held as being saved.
     #[test]
     fn answers_keep_the_busy_pointer_until_the_window_handled_them() {
         let dir = crate::support::test_support::temp_dir();
         std::fs::create_dir_all(dir.join("empty")).unwrap();
         use std::sync::atomic::Ordering::SeqCst;
         let (mut app, ctx) = app_on(&dir.join("empty"));
-        // A spin that takes the answers, so the check falls into the moment between the send
-        // and the window's handling. It returns whether `handled` holds once no work runs.
+        // A spin that takes the answers, so the check falls into the moment between the send and
+        // the window's handling. It returns whether `handled` holds once no work runs.
         let idle_and = |app: &mut crate::App, handled: &dyn Fn(&crate::App) -> bool| loop {
             if !app.working() {
                 return handled(app);
@@ -7120,9 +6858,8 @@ mod tests {
         }
     }
 
-    /// Every kind of Undo leaves alone a file that another program put in the place of the one
-    /// it changed, also after Glimt wrote that file anew (a turn saved). Before, an Undo of a
-    /// rename went by the names alone, and a turn saved after a move dropped the move's check.
+    /// By another program, in the place of the one it changed, also after Glimt wrote that file
+    /// anew (a turn saved).
     #[test]
     fn every_undo_leaves_a_file_put_in_its_place() {
         // A new kind of Undo fails to build here until it is checked below.
@@ -7197,8 +6934,8 @@ mod tests {
         }
     }
 
-    /// Copy Path quotes a path so that a shell gives back the name, and runs nothing in it. A `!`
-    /// is not expanded to an earlier command line either.
+    /// A shell gives back the name, runs nothing in it, and does not expand a `!` to an earlier
+    /// command line.
     #[test]
     fn copy_path_quotes_what_a_shell_reads() {
         assert_eq!(super::quoted_for_shell(b"/p/a b.jpg"), r#""/p/a b.jpg""#);
@@ -7225,8 +6962,7 @@ mod tests {
         );
     }
 
-    /// Ctrl+Z while a move to the trash or a rename still runs waits for it, rather than undoing
-    /// the move before it, and afterwards undoes the trash or the rename.
+    /// A move to the trash, or a rename. Risk: Ctrl+Z undoes the move before it.
     #[test]
     fn undo_waits_for_the_operation_still_running() {
         for is_rename in [false, true] {
@@ -7278,8 +7014,7 @@ mod tests {
         }
     }
 
-    /// An Undo of a rename that fails, here because a new file has taken the old name, stays to
-    /// be done again once the name is free.
+    /// A new file has taken the old name, and the Undo goes through once the name is free.
     #[test]
     fn a_failed_undo_of_a_rename_stays() {
         let dir = crate::support::test_support::temp_dir();
@@ -7311,8 +7046,7 @@ mod tests {
         assert!(!b.exists() && app.file_operations.undo.is_none());
     }
 
-    /// Undo of a move leaves alone a file that another program put in the moved file's place
-    /// meanwhile, and still moves back the others.
+    /// By another program. The others still move back.
     #[test]
     fn undo_of_a_move_leaves_a_file_put_in_its_place() {
         let dir = crate::support::test_support::temp_dir();
@@ -7355,9 +7089,8 @@ mod tests {
         assert!(run_background_until(&mut app, &ctx, |app| !app.working() && b.exists()));
     }
 
-    /// Move To and Copy To act only on the files picked. While the folder chooser was open,
-    /// another window swapped the names of two photos. The photo now at the picked name is
-    /// neither moved nor copied, and the user is told. Before, the other photo went.
+    /// By Move To and Copy To, and the user is told: another window swapped the names of two photos
+    /// while the folder chooser was open. Risk: the other photo goes.
     #[test]
     fn a_file_whose_name_another_took_after_the_pick_stays() {
         let dir = crate::support::test_support::temp_dir();
@@ -7367,7 +7100,7 @@ mod tests {
         image::RgbImage::new(3, 3).save(&b).unwrap();
         let (mut app, ctx) = app_on(&dir);
         for transfer in [super::Transfer::Copy, super::Transfer::Move] {
-            // The fingerprint is taken before the names swap, as while the chooser is open.
+            // Before the names swap, as while the chooser is open.
             let picked = (a.clone(), crate::files::file_io::fingerprint(&a).unwrap());
             let at_pick = crate::files::file_io::PickedFiles::recorded(vec![picked]);
             std::fs::rename(&a, dir.join("t")).unwrap();
@@ -7392,8 +7125,8 @@ mod tests {
         assert!(dir.join("sub/a.png").exists());
     }
 
-    /// Undo of a move keeps a file that could not go back, here because a new file has taken
-    /// its old name, as an Undo to be done again once the name is free. The others go back.
+    /// A new file has taken the old name of one, which stays as an Undo to be done again once the
+    /// name is free. The others go back.
     #[test]
     fn undo_of_a_move_keeps_the_files_that_did_not_go_back() {
         let dir = crate::support::test_support::temp_dir();
@@ -7425,8 +7158,7 @@ mod tests {
         assert!(!dir.join("sub/a.png").exists() && app.file_operations.undo.is_none());
     }
 
-    /// Undo of a move syncs the folder that the files went back to, before the marks and
-    /// collections follow them there.
+    /// Before the marks and collections follow the files there.
     #[test]
     fn undo_of_a_move_syncs_the_folder_it_moved_back_to() {
         let dir = crate::support::test_support::temp_dir();
@@ -7441,8 +7173,7 @@ mod tests {
         assert!(crate::files::file_io::FOLDERS_SYNCED.take().contains(&dir));
     }
 
-    /// Undo of a move still moves back the moved file when the file system gave it another
-    /// inode since, as FAT and exFAT do once the kernel let go of it.
+    /// FAT and exFAT give a file another inode once the kernel let go of it.
     #[test]
     fn undo_of_a_move_takes_a_new_inode_of_the_same_file() {
         let dir = crate::support::test_support::temp_dir();
@@ -7474,13 +7205,12 @@ mod tests {
         assert!(run_background_until(&mut app, &ctx, |app| !app.working() && a.exists()));
     }
 
-    /// Where the file system gives every file inode 0 (sshfs with `-o use_ino`), Undo of a move
-    /// tells the moved file from another put at its name by the size and time alone. Before, the
-    /// inodes 0 were equal, so any file there was taken for the moved one and moved back.
+    /// Some file systems give every file inode 0 (sshfs with `-o use_ino`). Risk: any file at the
+    /// name is taken for the moved one and moved back.
     #[test]
     fn undo_of_a_move_tells_files_without_inodes_apart() {
-        // `fingerprint` gives no device and inode where `save::disk_identity_from_metadata` gives
-        // a path for inode 0.
+        // `fingerprint` gives no device and inode where `save::disk_identity_from_metadata` gives a
+        // path for inode 0.
         assert!(
             crate::images::save::disk_identity_from_inode(std::path::Path::new("/a"), (1, 0))
                 .is_err()
@@ -7511,8 +7241,7 @@ mod tests {
         ));
     }
 
-    /// A turn saved through another spelling of the moved file's path, as in a folder opened
-    /// through a link, still keeps that file as the one Undo moves back.
+    /// As in a folder opened through a link: the file stays the one that Undo moves back.
     #[test]
     fn undo_of_a_move_follows_a_turn_saved_through_a_link() {
         let dir = crate::support::test_support::temp_dir();
@@ -7540,8 +7269,7 @@ mod tests {
         assert!(run_background_until(&mut app, &ctx, |app| !app.working() && a.exists()));
     }
 
-    /// Undo of a move leaves alone the moved file once Save As wrote another image over it,
-    /// because that image is not the file that was moved.
+    /// By Save As: that image is not the file that was moved.
     #[test]
     fn undo_of_a_move_leaves_another_image_saved_over_it() {
         let dir = crate::support::test_support::temp_dir();
@@ -7579,8 +7307,8 @@ mod tests {
         assert!(moved.exists());
     }
 
-    /// The question about what the trash refused opens after the first listing taken after the
-    /// refusal, also in a folder that changes all the time and is read again and again.
+    /// After the first listing taken after the refusal, also when the folder is read again and
+    /// again.
     #[test]
     fn asks_about_what_the_trash_refused_in_a_folder_that_keeps_changing() {
         let dir = crate::support::test_support::temp_dir();
@@ -7617,8 +7345,8 @@ mod tests {
     }
 
     /// A listing that runs when the refusal comes brings the file back only when it reads the
-    /// file's folder. The question waits for the one after it, which does. Before, a read of
-    /// another folder of the tree ended the wait, and the file was told as not in the list.
+    /// file's folder. Risk: a read of another folder of the tree ends the wait, and the file is
+    /// told as not in the list.
     #[test]
     fn asks_after_the_folder_of_what_the_trash_refused_is_read() {
         let dir = crate::support::test_support::temp_dir();
@@ -7652,9 +7380,8 @@ mod tests {
         assert_eq!(found, Some(vec![0]));
     }
 
-    /// After an operation in a tree, only the folders it needs read again are read: those that
-    /// files joined, came back to or stayed in after a failure. A new image that nothing told of
-    /// shows which were read. Before, each of these read the whole tree (#418).
+    /// Those that files joined, came back to or stayed in after a failure. A new image that nothing
+    /// told of shows which were read. Risk: each operation reads the whole tree (#418).
     #[test]
     fn an_operation_in_a_tree_reads_only_its_folders_again() {
         use super::{OperationReport, Transfer};
@@ -7765,10 +7492,10 @@ mod tests {
         );
     }
 
-    /// While a delete runs in the tree shown, the changes that the watcher tells wait, and so does
-    /// a list found old, and both are read when it ends. F5 reads at once, without the files that
-    /// are being deleted. A job in another folder, and Export Frames, hold nothing. Before, a long
-    /// delete on a share had the tree read again and again (#418).
+    /// The changes that the watcher tells wait, and so does a list found old, and both are read
+    /// when the delete ends. F5 reads at once, without the files that are being deleted. A job in
+    /// another folder, and Export Frames, hold nothing. Risk: a long delete on a share has the tree
+    /// read again and again (#418).
     #[test]
     fn a_change_waits_for_the_delete_that_runs_in_the_tree() {
         use super::{JobWrites, Names, Waits};
@@ -7844,10 +7571,9 @@ mod tests {
         assert_eq!(app.list.files(), ["s2/b.png"]);
     }
 
-    /// Whether work runs in the folders shown is told by the folders of its files, and not by a
-    /// look through the files, as every frame asks while a change waits. A move holds all the names
-    /// it takes files from before those it puts in the folder shown, which each frame went
-    /// through.
+    /// By the folders of its files, as every frame asks while a change waits. A move holds all the
+    /// names it takes files from before those it puts in the folder shown. Risk: each frame goes
+    /// through them all.
     #[test]
     fn a_long_move_into_the_folder_shown_is_told_without_its_files() {
         use super::{JobWrites, Names, Waits};
@@ -7877,10 +7603,8 @@ mod tests {
         drop(undo);
     }
 
-    /// Of the files the trash refused, only those on a network or cloud mount are left to ask
-    /// about, with that mount's type. A file of a local folder is not. Each folder's mount is
-    /// looked up once, and no file is looked at, as the delete has judged each: the files here are
-    /// not on the disk (#421).
+    /// With that mount's type. Each folder's mount is looked up once, and no file is looked at, as
+    /// the delete has judged each: the files here are not on the disk (#421).
     #[test]
     fn leaves_to_ask_about_only_files_on_a_network_mount() {
         use std::path::{Path, PathBuf};
@@ -7920,10 +7644,9 @@ mod tests {
         assert_eq!(left, Some(("fuse".into(), vec![cloud.join("a.png")])));
     }
 
-    /// A delete for good that the disk answers done, while the look after it cannot tell that the
-    /// file is gone, has the folder read again, so that the file comes back into the list, and
-    /// its notice counts only the files that surely went.
-    /// Risk: a file still there vanishes from the list, and is told as deleted (#421).
+    /// The disk answers a delete for good as done, and the look after it cannot tell. The notice
+    /// counts only the files that surely went. Risk: a file still there vanishes from the list, and
+    /// is told as deleted (#421).
     #[test]
     fn a_file_not_seen_gone_comes_back_into_the_list() {
         let dir = crate::support::test_support::temp_dir();
@@ -7954,11 +7677,10 @@ mod tests {
         assert_eq!(app.notice.text(), Some("1 file deleted"));
     }
 
-    /// A delete judges every file it was given, each once: it is gone, or the delete says what it
-    /// knows of it. On a share, a file that the failed gio took is told from one it refused by
-    /// the look that judged it, and one on a share that is no longer mounted (ENOTCONN) may still
-    /// be there. After the job, no refused file is looked at again.
-    /// Risk: the question asks about files that went, or the share is looked through twice.
+    /// It is gone, or the delete says what it knows of it. On a share, a file that the failed gio
+    /// took is told from one it refused by the look that judged it, and one on a share that is no
+    /// longer mounted (ENOTCONN) may still be there. Risk: the question asks about files that went,
+    /// or the share is looked through twice.
     #[test]
     fn a_delete_judges_every_file_once() {
         use crate::files::delete_plan::NotDeleted::{
@@ -8057,14 +7779,11 @@ mod tests {
         drop(share);
     }
 
-    /// The files the trash refused on a network or cloud mount are asked about, to delete them
-    /// for good instead, when the list shows them. Files of another folder, or of a subfolder
-    /// the list does not show, are not, because their names could be other files' in this
-    /// list, and a notice tells that nothing was deleted. The question waits until the folder
-    /// is read again, because the delete took the files out of the list. A file refused twice
-    /// is asked about once. The delete for good acts only on the file as it was first picked:
-    /// one that another program put at its name since is left alone. Before, its fingerprint
-    /// was taken at the second question, which took the other file for the one picked.
+    /// When the list shows them. Files of another folder, or of a subfolder the list does not show,
+    /// are told, as their names could be other files' in this list. The question waits until the
+    /// folder is read again, because the delete took the files out of the list. A file refused
+    /// twice is asked about once. Risk: the delete for good takes a file that another program put
+    /// at the name since.
     #[test]
     fn asks_to_delete_for_good_what_the_trash_refused_on_a_network_mount() {
         use std::path::PathBuf;
@@ -8131,8 +7850,8 @@ mod tests {
         assert_eq!(std::fs::read(dir.join("a.png")).unwrap(), b"another photo");
     }
 
-    /// The files an Undo from the trash could not put back do not replace the Undo of a delete
-    /// that finished while it ran, because that one is newer and holds its own files' marks.
+    /// That of a delete which finished while the Undo from the trash ran, and which holds its own
+    /// files' marks.
     #[test]
     fn an_undo_sent_back_keeps_a_newer_one() {
         let dir = crate::support::test_support::temp_dir();
@@ -8160,8 +7879,8 @@ mod tests {
         ));
     }
 
-    /// An Undo of a move to the trash that is refused, because a new file has taken the first
-    /// name, stays to be done again with the marks and collection places it holds.
+    /// A new file has taken the first name. The Undo stays to be done again with its marks and
+    /// collection places.
     #[test]
     fn a_refused_undo_from_the_trash_keeps_its_marks() {
         let dir = crate::support::test_support::temp_dir();
@@ -8195,11 +7914,9 @@ mod tests {
         assert_eq!(trash_move.collection, Some((gqv, vec![(0, a)])));
     }
 
-    /// The window's Move to Trash, its Undo and a Rename Folder in one step keep no job log
-    /// (docs/adr/0011), so a Rename Folder goes through also where no log can be written (a
-    /// file at the name of the folder of the logs). The marks of a file trashed come back with
-    /// its Undo, and those of a file in a folder renamed follow it. Before, the Rename Folder
-    /// kept a log until its marks were written, and kept its name where none could be made.
+    /// The window's Move to Trash, its Undo and a Rename Folder in one step (docs/adr/0011), so a
+    /// Rename Folder goes through also where no log can be written. The marks of a file trashed
+    /// come back with its Undo, and those of a file in a folder renamed follow it.
     #[test]
     fn the_window_jobs_on_a_folder_and_the_trash_keep_no_log_and_marks_follow() {
         let d = contract_folder();
@@ -8260,9 +7977,8 @@ mod tests {
         assert_eq!((stars(&app, &renamed), stars(&app, &inside)), (marked, 0));
     }
 
-    /// Undo from the trash waits for the marks writer as long as it is held, and puts no file
-    /// back without its marks. Stopped, it puts nothing back and stays to be done again with its
-    /// marks. Once the writer goes on, the file comes back.
+    /// For the marks writer, as long as it is held. Stopped, it puts nothing back and stays to be
+    /// done again with its marks. Risk: a file comes back without its marks.
     #[test]
     fn undo_from_the_trash_waits_for_the_marks_or_stops() {
         let dir = crate::support::test_support::temp_dir();
@@ -8320,12 +8036,9 @@ mod tests {
         assert!(app.file_operations.undo.is_none());
     }
 
-    /// A sidecar write asked for while Rename Many swaps two names waits until the rename is
-    /// over, and then lands on the photo it was asked for, under its new name, with what was
-    /// asked for that photo. Before, it was written to the old name, which by then held the
-    /// other photo. Then Lightroom's import found its keywords by the new name, and wrote the
-    /// other photo's. A writer held by another job makes the write come after the rename,
-    /// however fast the computer is.
+    /// Asked for while Rename Many swaps two names, it waits until the rename is over, and lands on
+    /// its photo under the new name. A writer held by another job makes the write come after the
+    /// rename, however fast the computer is. Risk: the keywords go on the other photo.
     #[test]
     fn a_sidecar_write_during_a_rename_follows_its_photo() {
         let d = contract_folder();
@@ -8351,7 +8064,7 @@ mod tests {
             move |_, _| released.recv().map_or(Ok(()), |()| Err(Default::default())),
             |_, _| None,
         );
-        // Each photo gets a keyword of its own, as Lightroom's import gives them.
+        // A keyword of its own for each, as Lightroom's import gives them.
         let keywords = vec![
             (a.clone(), "Oslo".to_string()),
             (b.clone(), "Bergen".into()),
@@ -8381,9 +8094,9 @@ mod tests {
         );
     }
 
-    /// Swaps the files `a` and `b` in another thread, as another window's Rename Many does:
-    /// it holds the locks of their sidecars from before the swap until after it. Returns the
-    /// thread once the locks are held, so that what the test starts next waits for them.
+    /// As another window's Rename Many does: it holds the locks of the sidecars of `a` and `b` from
+    /// before the swap until after it. Returns the thread once the locks are held, so that what the
+    /// test starts next waits for them.
     fn swap_in_another_window(
         a: &std::path::Path,
         b: &std::path::Path,
@@ -8405,9 +8118,8 @@ mod tests {
         other
     }
 
-    /// A keyword for a photo whose name another window's Rename Many gives to another photo
-    /// while the keyword waits for the sidecar's lock goes on neither photo. Before, the check
-    /// was made before the lock, passed, and the keyword went on the other photo.
+    /// The swap gives the photo's name to another photo while the keyword waits for the sidecar's
+    /// lock. Risk: the check is made before the lock, and the keyword goes on the other photo.
     #[test]
     fn a_keyword_waiting_for_another_windows_swap_is_checked_after_it() {
         let dir = crate::support::test_support::temp_dir();
@@ -8437,9 +8149,8 @@ mod tests {
         assert!(keywords(&b).is_empty());
     }
 
-    /// A rename of a photo whose name another window's Rename Many gives to another photo while
-    /// the rename waits for the sidecars' locks leaves the other photo alone. Before, the check
-    /// was made before the lock, passed, and the other photo was renamed.
+    /// The swap gives the photo's name to another photo while the rename waits for the sidecars'
+    /// locks. Risk: the check is made before the lock, and the other photo is renamed.
     #[test]
     fn a_rename_waiting_for_another_windows_swap_is_checked_after_it() {
         let dir = crate::support::test_support::temp_dir();
@@ -8464,12 +8175,9 @@ mod tests {
         assert_eq!(image::image_dimensions(&a).unwrap(), (3, 3));
     }
 
-    /// A listing read while Rename Many renames files of the folder waits for the rename's
-    /// report, and the list and the shown image stay as they are until then. After it, the
-    /// renamed image is shown under its new name. Before, a listing that had the new name and
-    /// not the old one moved the view to the next file, which the next key acted on. The
-    /// release tests saw it on an sftp:// folder, whose watcher saw the rename before the
-    /// rename's report came.
+    /// The list and the shown image stay as they are until then, and the renamed image is then
+    /// shown under its new name. Risk: a listing that has the new name and not the old one moves
+    /// the view to the next file, which the next key acts on.
     #[test]
     fn a_listing_during_a_rename_waits_for_its_report() {
         let d = contract_folder();
@@ -8504,11 +8212,9 @@ mod tests {
         assert!(app.is_file(app.list.shown(), &r), "{:?}", shown(&app));
     }
 
-    /// A listing waits while Rename Many renames files that it would show, whichever of them
-    /// comes first: in several folders shown together (`/`), in a folder that holds the
-    /// renamed ones, and in a subfolder of their folder. A folder apart from them is listed.
-    /// Before, only the folder of the first file renamed held a listing back, so another of
-    /// the folders moved its shown image to another file in the middle of the rename.
+    /// In several folders shown together (`/`), in a folder that holds the renamed ones, and in a
+    /// subfolder of their folder. A folder apart from them is listed. Risk: only the folder of the
+    /// first file renamed holds a listing back.
     #[test]
     fn a_rename_holds_back_the_listing_of_every_folder_it_renames_in() {
         let d = contract_folder();
@@ -8537,9 +8243,7 @@ mod tests {
         );
     }
 
-    /// The shown image renamed by Rename Many stays shown under its new name when the list
-    /// changed while the files were renamed. Before, a list changed meanwhile was only read
-    /// again, without the old name, and the view moved to the next file.
+    /// The list changed while the files were renamed. Risk: the view moves to the next file.
     #[test]
     fn a_list_changed_during_a_rename_keeps_the_renamed_image_shown() {
         let d = contract_folder();
@@ -8555,7 +8259,7 @@ mod tests {
             undoing: false,
             marks_at_new_names: Default::default(),
         };
-        // The list changes while the file is renamed, as a refresh would change it.
+        // As a refresh would change it.
         app.list.note_names_changed();
         std::fs::rename(&a, &r).unwrap();
         app.finish_rename_many(&ctx, job, renamed_whole());
@@ -8564,17 +8268,14 @@ mod tests {
         assert!(app.is_file(app.list.shown(), &r), "{shown:?}");
     }
 
-    /// A mark set in another window at a photo's new name while Rename Many ran stays with the
-    /// photo: at its new name when the rename went through, and back at its old name when it
-    /// failed and was undone. An old mark that a file gone from the new name left behind never
-    /// goes on the photo. Before, the photo's own marks were written over the mark set during
-    /// the job, and an undo left that mark at the new name (#311).
-    /// Risk: a mark set during Rename Many is lost, or an old one lands on the photo.
+    /// Set in another window: it is at the new name when the rename went through, and back at the
+    /// old name when it failed and was undone. Risk: a mark set during Rename Many is lost (#311),
+    /// or an old one that a file gone from the new name left lands on the photo.
     #[cfg(feature = "marks")]
     #[test]
     fn a_mark_set_at_a_new_name_during_rename_many_stays_with_its_photo() {
-        // Whether the rename went through, whether c.png was marked during the job, and the
-        // stars of a.png and c.png at the end.
+        // Whether the rename went through, whether c.png was marked during the job, and the stars
+        // of a.png and c.png at the end.
         for (went, marked_meanwhile, stars_a, stars_c) in [
             (true, true, 0, 5),
             (true, false, 0, 2),
@@ -8632,14 +8333,10 @@ mod tests {
         }
     }
 
-    /// A swap by Rename Many, with stars on both photos and a saved collection that holds one of
-    /// them, which the window followed and which was killed before its plan went: the next start
-    /// follows the plan again, and each photo keeps its stars and its entry. A mark set, or a job
-    /// started, on the photos while the plan waits for its writes is refused.
-    /// Risk: the plan kept until the window has followed it makes a start after a kill follow a
-    /// swap a second time, which moves the stars and the entry back to the other photo.
-    /// Risk: a mark set on a photo while its plan waits is undone by a start after a kill, which
-    /// gives the photo the marks of when the job began (A-2 of 0.115's audit).
+    /// The window followed the swap and was killed before its plan went, and the next start follows
+    /// the plan again. A mark set, or a job started, on the photos while the plan waits for its
+    /// writes is refused. Risk: the second follow moves the stars and the entry back to the other
+    /// photo, or undoes a mark set while the plan waited.
     #[cfg(feature = "marks")]
     #[test]
     fn a_swap_followed_again_after_a_kill_keeps_its_marks_and_entries() {
@@ -8737,13 +8434,10 @@ mod tests {
         );
     }
 
-    /// A swap by Rename Many whose plan cannot take the record that the collections' entries
-    /// reached the hidden names: the failure is told, the entries stay at the hidden names and
-    /// the plan stays, with its photos held for the rest of the session, and the next start puts
-    /// the entries and the stars right.
-    /// Risk: the entries went on to their new names without the record, so a start after a kill
-    /// took them through the first half again and back to the other photo (A-3 of 0.115's
-    /// audit).
+    /// The plan cannot take the record that the collections' entries reached the hidden names. The
+    /// failure is told, the entries and the plan stay, with its photos held for the rest of the
+    /// session, and the next start puts the entries and the stars right. Risk: a start after a kill
+    /// takes the entries through the first half again and back to the other photo.
     #[cfg(feature = "marks")]
     #[test]
     fn a_swap_whose_plan_cannot_note_the_hidden_names_waits_for_the_next_start() {
@@ -8808,8 +8502,8 @@ mod tests {
         );
         assert!(!app.are_free_to_change(std::slice::from_ref(&a)));
         assert!(app.notice.text().is_some_and(|t| t.contains("later start")));
-        // An add of a.png, now b's photo, is refused too, as the next start's follow would move
-        // its entry on to b.png (R2-1).
+        // An add of a.png, now b's photo, is refused too, as the next start's follow would move its
+        // entry on to b.png.
         let k = (0..app.list.files().len()).find(|&i| app.path(i) == a);
         app.list.select([k.unwrap()].into());
         let added_to = crate::model::collections::CollectionAddedTo::Saved(saved.clone());
@@ -8837,7 +8531,7 @@ mod tests {
         );
     }
 
-    /// The report of a Rename Many that renamed every file and left an Undo of nothing.
+    /// With an Undo of nothing.
     fn renamed_whole() -> super::RenameOutcome {
         super::RenameOutcome {
             result: Ok(()),
@@ -8847,9 +8541,8 @@ mod tests {
         }
     }
 
-    /// A sidecar write that waited for a Rename Many that failed, and could not put every old
-    /// name back, is dropped, and the user is told with the rename's error. Before, it was
-    /// written to the old name, which may hold the other photo of a swap by then.
+    /// The user is told with the rename's error. Risk: the write goes to the old name, which may
+    /// hold the other photo of a swap by then.
     #[test]
     fn a_sidecar_write_is_dropped_when_a_failed_rename_leaves_names_unknown() {
         let d = contract_folder();
@@ -8898,9 +8591,8 @@ mod tests {
         );
     }
 
-    /// Stop, or a second close, leaves a sidecar write of one file, such as the info panel's
-    /// save waiting behind a long job. Before, the save was dropped without a word, while the
-    /// panel showed the edit as saved.
+    /// Such as the info panel's save waiting behind a long job. Risk: the save is dropped without a
+    /// word, while the panel shows the edit as saved.
     #[test]
     fn stop_leaves_a_sidecar_write_of_one_file() {
         let d = contract_folder();
@@ -8933,9 +8625,8 @@ mod tests {
         assert_eq!(crate::metadata::xmp::read(&a).keywords, ["Oslo"]);
     }
 
-    /// A move, a rename and a delete wait for a sidecar write of their files that holds the
-    /// sidecar's lock, so they never take the photo away while the write is on its way. A write
-    /// asked for while a rename runs is `a_sidecar_write_during_a_rename_follows_its_photo`.
+    /// A move, a rename and a delete wait for the write that holds the sidecar's lock. Risk: they
+    /// take the photo away while the write is on its way.
     #[test]
     fn file_operations_wait_for_a_sidecar_write() {
         let d = contract_folder();
@@ -8983,11 +8674,10 @@ mod tests {
             app.delete_targets(&ctx, super::Removal::ForGood, Targets::at(vec![at]), None);
         });
         assert!(!d.join("c.png.xmp").exists());
-        // With many files, they are held a chunk at a time, so a file held up by a sidecar
-        // write holds up only its own chunk, and those before it go meanwhile. Here they are
-        // deleted for good. A chunk takes only a few of the sidecar locks, so a chunk that waits
-        // holds up few sidecar writes elsewhere. (There is not one gio call and one taking of
-        // the locks per file.)
+        // With many files, they are held a chunk at a time, so a file held up by a sidecar write
+        // holds up only its own chunk, and those before it go meanwhile. Here they are deleted for
+        // good. A chunk takes only a few of the sidecar locks, so a chunk that waits holds up few
+        // sidecar writes elsewhere.
         let lock_number = |p: &PathBuf| {
             crate::metadata::xmp::sidecar_lock_number(&crate::metadata::xmp::sidecar(p))
         };
@@ -9032,8 +8722,7 @@ mod tests {
         );
     }
 
-    /// The shown image renamed in place is decoded again under its new name, also when the list
-    /// keeps its order, because forget_names dropped its decoded copy.
+    /// Also when the list keeps its order, because forget_names dropped its decoded copy.
     #[test]
     fn a_renamed_shown_image_is_decoded_again() {
         let dir = contract_folder();
@@ -9047,9 +8736,7 @@ mod tests {
         assert!(run_background_until(&mut app, &ctx, |a| !a.working() && shown(a)));
     }
 
-    /// A file moved, renamed or deleted takes what Glimt keeps of it by name along, so a file of
-    /// that name later is read for itself, not shown with the old one's size or Check Images'
-    /// mark.
+    /// Risk: a file of that name later is shown with the old one's size or Check Images' mark.
     #[test]
     fn a_name_moved_or_gone_forgets_what_was_kept_of_it() {
         let dir = contract_folder();
@@ -9071,8 +8758,7 @@ mod tests {
         }
     }
 
-    /// A name in the way of a rename counts as taken also when it is a link that points nowhere,
-    /// because nothing may be made in its place.
+    /// Nothing may be made in its place.
     #[test]
     fn a_dangling_link_is_a_name_taken() {
         let dir = crate::support::test_support::temp_dir();
@@ -9088,8 +8774,7 @@ mod tests {
         );
     }
 
-    /// A sidecar that cannot be removed with its photo is told, not left without a word, because
-    /// the next file of that name would show its keywords.
+    /// The next file of that name would show its keywords.
     #[test]
     fn a_sidecar_left_by_a_delete_is_told() {
         let dir = crate::support::test_support::temp_dir();
@@ -9108,8 +8793,7 @@ mod tests {
         assert!(!a.exists());
     }
 
-    /// A permanent delete takes the photo's sidecar along also when the sidecar is a link that
-    /// points nowhere, so no stray link is left under the name for a later file.
+    /// Risk: a stray link is left under the name for a later file.
     #[test]
     fn a_delete_takes_a_dangling_sidecar_link_along() {
         let dir = crate::support::test_support::temp_dir();
@@ -9123,10 +8807,8 @@ mod tests {
         assert!(run_background_until(&mut app, &ctx, |_| gone(&a) && gone(&side)));
     }
 
-    /// A file written after a big move looks up the real paths only of the moved files that
-    /// share its name, in the window's thread. Before, one written file with a moved file's name
-    /// looked up the real path of every moved file, 500,000 of them after a move of a big folder.
-    /// The moved file it is, reached through a link, still takes its new fingerprint.
+    /// In the window's thread. The moved file it is, reached through a link, still takes its new
+    /// fingerprint. Risk: one written file looks up the real path of each of 500,000 moved files.
     #[test]
     fn a_file_written_after_a_big_move_looks_up_only_its_namesakes() {
         let dir = crate::support::test_support::temp_dir();
@@ -9154,9 +8836,8 @@ mod tests {
         assert!(pairs[1].2 != none && pairs[2].2 == none);
     }
 
-    /// A photo whose look fails after its delete (a share that dropped for a moment) is not taken
-    /// for gone, so its sidecar stays, as the photo may still be there. Before, every failed look
-    /// counted as gone, and the sidecar, with the photo's keywords and stars, was deleted for good.
+    /// A share dropped for a moment after the delete. Risk: the photo counts as gone, and the
+    /// sidecar with its keywords and stars is deleted for good.
     #[test]
     fn a_delete_keeps_the_sidecar_of_a_photo_it_could_not_look_at() {
         let dir = crate::support::test_support::temp_dir();
@@ -9177,8 +8858,7 @@ mod tests {
         assert_eq!(std::fs::read_to_string(&side).unwrap(), "a's");
     }
 
-    /// A turn is not saved while other work changes the file (Rename Many, a move), because it
-    /// could be saved over the photo that takes its name.
+    /// Risk: it is saved over the photo that takes the file's name.
     #[test]
     fn a_turn_waits_for_other_work_on_its_file() {
         let dir = crate::support::test_support::temp_dir();
@@ -9196,8 +8876,8 @@ mod tests {
             "saved while held"
         );
         drop(held);
-        // A Rename Many of other files holds the turn back too, as it may give the file's name
-        // to another photo.
+        // A Rename Many of other files holds the turn back too, as it may give the file's name to
+        // another photo.
         let (b, c) = (dir.join("b.png"), dir.join("c.png"));
         image::RgbImage::new(4, 4).save(&b).unwrap();
         app.rename_in_background(
@@ -9218,7 +8898,7 @@ mod tests {
             .is_none()));
     }
 
-    /// New Folder makes the folder in the background, and the list and the tree show it.
+    /// The list and the tree show it.
     #[test]
     fn makes_a_new_folder_in_the_background() {
         let d = contract_folder();
@@ -9227,8 +8907,8 @@ mod tests {
             .folder
             .is_listing()));
         app.run(&ctx, crate::ui::actions::Action::NewFolder);
-        // Another folder opened while the dialog is open, by a script, say, does not change
-        // where the new folder is made.
+        // Another folder opened while the dialog is open, by a script, say, does not change where
+        // the new folder is made.
         let other = d.join("other");
         std::fs::create_dir_all(&other).unwrap();
         crate::support::test_support::open_now(&mut app, &ctx, other.clone());
@@ -9247,9 +8927,8 @@ mod tests {
             .is_some()));
     }
 
-    /// What follows a file comes along through the one report of what happened on disk. An
-    /// `exif:` search was blind to a renamed file, because the index never read its new name.
-    /// A file written over by Save As kept its old marks and stars, though it lost its sidecar.
+    /// Through the one report of what happened on disk. Risk: an `exif:` search never reads a
+    /// renamed file's new name, or a file written over by Save As keeps its old marks and stars.
     #[test]
     fn what_follows_a_file_comes_along() {
         let dir = crate::support::test_support::temp_dir();
@@ -9268,9 +8947,8 @@ mod tests {
         assert!(app.search.reads_exif_again("a.png"));
         let names = ["a.png", "b.png"].map(|n| (std::ffi::OsString::from(n), String::new()));
         app.search.set_exif_index(names.into_iter().collect());
-        // A search while keywords are still being written keeps the marks for later, because
-        // the file would be read before its sidecar landed. Once it is written, it is read
-        // again.
+        // A search while keywords are still being written keeps the marks for later, because the
+        // file would be read before its sidecar landed.
         let writing = app
             .start_job_of(
                 "Saving keywords",
@@ -9298,8 +8976,8 @@ mod tests {
         assert!(app.search.has_nothing_to_read_again() && app.search.reads_index());
         app.search.drop_index_reading();
         app.search.clear_query();
-        // When another program renamed the file and the folder is read again, the new name is
-        // read too.
+        // When another program renamed the file and the folder is read again, the new name is read
+        // too.
         std::fs::rename(dir.join("a.png"), dir.join("c.png")).unwrap();
         app.take_listed_files(
             &ctx,
@@ -9325,17 +9003,16 @@ mod tests {
         assert_eq!(app.marks.get(&b), (0, 0));
     }
 
-    /// The same holds in a collection. Its file follows a rename, a move, a folder renamed and
-    /// a delete.
+    /// Through a rename, a move, a folder renamed and a delete.
     #[test]
     fn a_collection_follows_its_files() {
         let d = contract_folder();
         let gqv = d.join("col.gqv");
         let (mut app, ctx) = app_on(&gqv);
         let entries = |gqv: &std::path::Path| std::fs::read_to_string(gqv).unwrap();
-        // Each step's work has ended too, because the next step would be held back while it
-        // still runs. A rename's plan holds its names until it is removed, after its entries
-        // have followed, and the busy pointer shows until then.
+        // Each step's work has ended too, because the next step would be held back while it still
+        // runs. A rename's plan holds its names until it is removed, after its entries have
+        // followed, and the busy pointer shows until then.
         let idle = |app: &crate::App| {
             (app.file_operations.jobs.iter()).all(|j| std::sync::Arc::strong_count(j) == 1)
                 && !app.working()
@@ -9372,9 +9049,8 @@ mod tests {
         assert!(run_background_until(&mut app, &ctx, |_| !entries(&gqv).contains("b.png")));
     }
 
-    /// A saved collection that is not open follows a rename too, as in Geeqie, so its entry
-    /// stays on its image and not on the name. The open one is changed once, and not again
-    /// with the others, because a second pass would undo a swap.
+    /// Also one that is not open, as in Geeqie. The open one is changed once, and not again with
+    /// the others, because a second pass would undo a swap.
     #[test]
     fn saved_collections_follow_their_files() {
         let d = contract_folder();
@@ -9415,14 +9091,14 @@ mod tests {
         std::fs::remove_file(&saved).unwrap();
     }
 
-    /// A collection's entries also follow Rename Many, a move to the trash and the Undo of
-    /// each, and the Undo of a move. Each Undo puts the entry back in its place.
+    /// Rename Many, a move to the trash and the Undo of each, and the Undo of a move. Each Undo
+    /// puts the entry back in its place.
     #[test]
     fn a_collection_follows_undo_and_the_trash() {
         let d = contract_folder();
         let gqv = d.join("col.gqv");
         let (mut app, ctx) = app_on(&gqv);
-        // The entries as paths inside the folder, in the collection's order.
+        // As paths inside the folder, in the collection's order.
         let entries = |_: &crate::App| -> Vec<String> {
             let text = std::fs::read_to_string(&gqv).unwrap();
             (text.lines().filter(|l| !l.starts_with('#')))
@@ -9495,8 +9171,8 @@ mod tests {
             app,
             &["a.png", "b.png"]
         )));
-        // A folder moved to the trash takes the entries of its files along, and its Undo puts
-        // them back in their places.
+        // A folder moved to the trash takes the entries of its files along, and its Undo puts them
+        // back in their places.
         app.transfer(
             crate::files::file_io::PickedFiles::new(vec![d.join("a.png")]),
             d.join("sub"),
@@ -9523,8 +9199,7 @@ mod tests {
         empty_trash_of(&d);
     }
 
-    /// Files held back by `hold_back_while_writing`, as a tool running on them is, hold back
-    /// every other operation on them until they are let go.
+    /// Held by `hold_back_while_writing`, as by a tool running on them.
     #[test]
     fn held_back_files_hold_back_other_operations() {
         let dir = crate::support::test_support::temp_dir();
@@ -9540,11 +9215,10 @@ mod tests {
         assert!(app.are_free_to_change(std::slice::from_ref(&a)));
     }
 
-    /// The names that a job log found at the start holds wait while the start looks at it: a
-    /// rename of the photo at its new name, and a mark on it, are refused until the window has
+    /// A rename of the photo at its new name, and a mark on it, are refused until the window has
     /// followed the logs the start decided, and for the rest of the session when it kept the log.
-    /// Risk: a photo renamed while the look waited for a share that stopped answering left its
-    /// marks and stars at its old name, untold (R3-1).
+    /// Risk: a photo renamed while the look waited for a share that stopped answering leaves its
+    /// marks and stars at its old name, untold.
     #[test]
     fn names_of_job_logs_found_at_the_start_wait_for_its_look() {
         let d = crate::support::test_support::temp_dir();
@@ -9558,8 +9232,8 @@ mod tests {
             == 1));
         // A start freed every name once its search had found no log.
         assert!(app.are_free_to_change(std::slice::from_ref(&photo)));
-        // The start's thread holds the names of a job log it read, from a share to here, while
-        // it looks at them (`send_jobs_cut_short`).
+        // The start's thread holds the names of a job log it read, from a share to here, while it
+        // looks at them (`send_jobs_cut_short`).
         let paths = app.file_operations.held_at_start.looked_at.clone();
         let looked_at = super::HeldBackFiles { paths };
         looked_at.hold_only(&[PathBuf::from("/mnt/share/a.png"), photo.clone()]);
@@ -9604,17 +9278,13 @@ mod tests {
         assert!(app.notice.text().is_some_and(|t| t.contains("later start")));
     }
 
-    /// A Copy of a file to a free name that a job log the start kept holds is refused, and the
-    /// stars that wait there stay. So are a Rename Folder to such a name and a New Folder at it.
-    /// Risk: a Copy into the folder that a Move cut short had moved a photo from removed the
-    /// stars kept at the photo's old name for a later start (R4-1). Risk: a folder renamed or
-    /// made at the old name of a folder that a Rename Folder cut short renamed made the later
-    /// start take that folder for still there, and the marks kept under it did not follow (R5-2).
+    /// So are a Rename Folder to such a name and a New Folder at it. Risk: the marks kept at the
+    /// name for a later start are removed, or do not follow their photo.
     #[test]
     fn a_copy_to_a_name_that_a_kept_job_log_holds_is_refused() {
         let d = contract_folder();
         let (photo, old_name) = (d.join("a.png"), d.join("sub/a.png"));
-        // A Rename Folder cut short renamed a folder from `trip`, and `day` is another folder.
+        // `trip` is a name that the start's plan holds, and `day` is another folder.
         let (old_folder, day) = (d.join("trip"), d.join("day"));
         std::fs::create_dir(&day).unwrap();
         let (mut app, ctx) = app_on(&d);
@@ -9624,16 +9294,15 @@ mod tests {
             .len()
             == 2));
         assert!(app.are_free_to_change(std::slice::from_ref(&old_name)));
-        // A photo that a Move cut short moved from `sub` left its stars at its old name.
+        // The photo left its stars at its old name.
         #[cfg(feature = "marks")]
         app.marks.rate(
             &crate::support::test_support::unlisted(std::slice::from_ref(&old_name)),
             3,
         );
         let kept_stars = stars(&app, &old_name);
-        // The start kept a plan of Rename Many that names them, which stay held for the rest of
-        // the session. Since 0.125 only such a plan holds names (a Move and a Rename Folder of
-        // the Risks above hold none, as their marks are best effort after a sudden end).
+        // The start kept a plan of Rename Many that names them, which stay held for the rest of the
+        // session. Only such a plan holds names.
         let nothing_looked_at = super::HeldBackFiles {
             paths: std::sync::Arc::default(),
         };
@@ -9663,8 +9332,8 @@ mod tests {
         assert!(app.notice.text().is_some_and(|t| t.contains("later start")));
     }
 
-    /// A tool's thread holds only the files the tool takes, once it has sorted them, so a tool
-    /// for RAW files left open does not hold back the JPEGs selected beside them.
+    /// Once a tool's thread has sorted them. Risk: a tool for RAW files left open holds back the
+    /// JPEGs selected beside them.
     #[test]
     fn held_back_files_let_go_of_what_the_work_does_not_change() {
         let dir = crate::support::test_support::temp_dir();
@@ -9678,7 +9347,7 @@ mod tests {
         drop(held_back);
     }
 
-    /// Returns a folder of a test's own, with the 4×4 PNGs `files` in it.
+    /// Of a test's own, with the 4×4 PNGs `files` in it.
     fn folder_with(files: &[&str]) -> crate::support::test_support::TempDir {
         let dir = crate::support::test_support::temp_dir();
         std::fs::create_dir_all(dir.join("sub")).unwrap();
@@ -9688,15 +9357,14 @@ mod tests {
         dir
     }
 
-    /// Returns what the background work told the window within five seconds.
+    /// By the background work, within five seconds.
     fn told_to(app: &crate::App) -> Option<Told> {
         app.notices
             .recv_timeout(std::time::Duration::from_secs(5))
             .ok()
     }
 
-    /// Work in the background that panics is told as a failed write, so a close that waited
-    /// for it stays open. Before, the thread ended with nothing told.
+    /// So that a close that waited for it stays open.
     #[test]
     fn a_panic_in_background_work_is_told_as_a_failed_write() {
         let dir = folder_with(&[]);
@@ -9706,9 +9374,8 @@ mod tests {
         assert!(matches!(told_to(&app), Some(Told::FailedWrite(_))));
     }
 
-    /// When the thread of a Rename Many ends without an answer (a file broke it), the folder is
-    /// read again, as the rename's report would have had it read. Before, nothing read it, and
-    /// a listing held back while the rename ran, read in the middle of it, stood for the list.
+    /// A file broke its thread, which ended without an answer. Risk: a listing read in the middle
+    /// of the rename stands for the list.
     #[test]
     fn a_rename_that_breaks_reads_the_folder_again() {
         let dir = folder_with(&["a.png", "b.png"]);
@@ -9742,9 +9409,7 @@ mod tests {
         lock_even_if_poisoned(&crate::support::threads::BREAKING_FILES).retain(|p| *p != a);
     }
 
-    /// A file that breaks a delete is told as a failed write, and the report still comes, so
-    /// the list and the marks follow what was done. Before, the thread ended with nothing told
-    /// and no report.
+    /// As a failed write, with the report, so the list and the marks follow what was done.
     #[test]
     fn a_file_that_breaks_a_delete_is_told_and_reported() {
         let dir = folder_with(&["a.png", "b.png"]);
@@ -9761,10 +9426,8 @@ mod tests {
         lock_even_if_poisoned(&crate::support::threads::BREAKING_FILES).retain(|p| *p != a);
     }
 
-    /// A file that breaks a move costs only that file: the files after it are moved, told as a
-    /// failed write, and the report leaves the Undo of those moved. Before, the thread ended at
-    /// that file with nothing told, and the files moved before it had no Undo and their marks
-    /// stayed under their old names.
+    /// The files after it are moved, and the report leaves the Undo of those moved. Risk: the files
+    /// moved before it have no Undo, and their marks stay under their old names.
     #[test]
     fn a_file_that_breaks_a_move_costs_only_that_file() {
         let dir = folder_with(&["a.png", "b.png"]);
@@ -9787,8 +9450,7 @@ mod tests {
         lock_even_if_poisoned(&crate::support::threads::BREAKING_FILES).retain(|p| *p != a);
     }
 
-    /// A sidecar whose writing panics counts as one that failed, and the files after it are
-    /// still written. Before, the whole job stopped at that file.
+    /// It counts as one that failed, and the files after it are still written.
     #[test]
     fn a_sidecar_that_breaks_the_writer_costs_only_that_file() {
         let dir = folder_with(&["a.png", "b.png"]);
@@ -9820,9 +9482,7 @@ mod tests {
         assert_eq!(*lock_even_if_poisoned(&written), [b]);
     }
 
-    /// A sidecar write that fails, in a job whose report has no words for it (the info
-    /// panel's), is told as a failed write by its own text. Before, each such write told its
-    /// failure itself through a notice sender of its own, which nothing held it to.
+    /// In a job whose report has no words for it (the info panel's), as a failed write.
     #[test]
     fn a_sidecar_write_that_fails_is_told_by_its_own_text() {
         let dir = folder_with(&["a.png"]);
@@ -9842,8 +9502,8 @@ mod tests {
         );
     }
 
-    /// Risk: a sidecar write whose report counts the failures drops the first failure's own
-    /// words, so the user learns that a write failed but not why.
+    /// Risk: a sidecar write whose report counts the failures drops the first failure's own words,
+    /// so the user learns that a write failed but not why.
     #[test]
     fn a_sidecar_write_that_fails_is_told_by_its_words_beside_the_count() {
         let dir = folder_with(&["a.png"]);
@@ -9862,9 +9522,8 @@ mod tests {
         assert_eq!(told_to(&app), Some(Told::Several(failed)));
     }
 
-    /// A Rename Many whose thread breaks is told as a failed write, as the names may be half
-    /// done, and Rename Many is not refused afterwards. Before, it was a plain notice, which a
-    /// close that waited for the renames closed over.
+    /// As the names may be half done. Rename Many is not refused afterwards. Risk: a close that
+    /// waited for the renames closes over a plain notice.
     #[test]
     fn a_rename_many_that_breaks_is_told_as_a_failed_write() {
         let dir = folder_with(&["a.png"]);
@@ -9886,8 +9545,8 @@ mod tests {
         lock_even_if_poisoned(&crate::support::threads::BREAKING_FILES).retain(|p| *p != a);
     }
 
-    /// Makes `a.png` and a larger `b.png` in a new folder, and the files picked, `a.png` with the
-    /// fingerprint it has now. Then it swaps the two names, as another window or program may while
+    /// `a.png` and a larger `b.png` in a new folder, and the files picked, `a.png` with the
+    /// fingerprint it had before the two names were swapped, as another window or program may while
     /// a question about `a.png` is open.
     fn picked_then_swapped() -> (
         crate::support::test_support::TempDir,
@@ -9905,9 +9564,8 @@ mod tests {
         (dir, picked)
     }
 
-    /// A delete for good or a move to the trash, confirmed after another photo took the name of
-    /// the one asked about, leaves that photo alone and tells why. Before, the answer acted on
-    /// whatever had the name when the dialog closed.
+    /// For good or to the trash. Risk: the answer acts on whatever has the name when the dialog
+    /// closes.
     #[test]
     fn a_delete_confirmed_leaves_another_file_at_the_name_alone() {
         for removal in [super::Removal::ForGood, super::Removal::Trash] {
@@ -9926,8 +9584,7 @@ mod tests {
         }
     }
 
-    /// Rename and Rename Many, answered after another photo took the name of the one asked
-    /// about, leave that photo's name alone and tell why.
+    /// For Rename and Rename Many, and the user is told why.
     #[test]
     fn a_rename_answered_leaves_another_file_at_the_name_alone() {
         use crate::ui::dialogs::Prompt;
@@ -9949,8 +9606,7 @@ mod tests {
         }
     }
 
-    /// A folder trashed or renamed from the folder tree, after another folder took its path
-    /// while the question was open, is left alone, and so is the other folder.
+    /// Trashed or renamed from the folder tree. So is the other folder.
     #[test]
     fn a_folder_answered_about_is_left_alone_when_another_took_its_path() {
         for trash in [false, true] {
@@ -9964,8 +9620,8 @@ mod tests {
                 true => app.dialogs.ask_trash_folder(&sub),
                 false => app.dialogs.ask_rename_folder(&sub),
             }
-            // The question takes the folder's device and inode in the background, before the
-            // folder is replaced.
+            // The question takes the folder's device and inode in the background, before the folder
+            // is replaced.
             app.dialogs.wait_until_folder_taken();
             std::fs::rename(&sub, dir.join("old")).unwrap();
             std::fs::create_dir(&sub).unwrap();
@@ -9986,8 +9642,7 @@ mod tests {
         }
     }
 
-    /// What the user answers at the next start about renames that a kill cut short
-    /// (`dialogs::cut_short_dialog`).
+    /// At the next start, about renames that a kill cut short (`dialogs::cut_short_dialog`).
     #[derive(Clone, Copy, Debug)]
     enum CutShortAnswer {
         PutTheOldNamesBack,
@@ -9995,10 +9650,10 @@ mod tests {
         LeaveTheNamesAsTheyAre,
     }
 
-    /// The case of a Rename Many of photos with their sidecars in the folder `photos` of `dir`:
-    /// a JPEG with its sidecar, a second one, and a RAW file with its own sidecar and Adobe's
-    /// beside a JPEG of its name stem that keeps its name. They get new names, or the two
-    /// JPEGs swap their names (`swap`) while the RAW file gets a new one.
+    /// The case of a Rename Many of photos with their sidecars in the folder `photos` of `dir`: a
+    /// JPEG with its sidecar, a second one, and a RAW file with its own sidecar and Adobe's beside
+    /// a JPEG of its name stem that keeps its name. They get new names, or the two JPEGs swap their
+    /// names (`swap`) while the RAW file gets a new one.
     fn photos_renamed(
         dir: &std::path::Path,
         swap: bool,
@@ -10040,8 +9695,8 @@ mod tests {
         }
     }
 
-    /// Does the Rename Many of `case` as the window's job does, with its plan in the folder of
-    /// the case's logs.
+    /// As the window's job does the Rename Many of `case`, with its plan in the folder of the
+    /// case's logs.
     fn rename_job(case: &crate::support::test_support::Case) {
         use crate::support::test_support::CaseTo;
         let CaseTo::Names(to) = &case.to else {
@@ -10050,7 +9705,7 @@ mod tests {
         let job = super::Job::new("Renaming", to.len(), super::JobWrites::TheFiles, Vec::new());
         let picked = crate::files::file_io::PickedFiles::new(case.picked.clone());
         let (_, picked) = picked.wait_for_fingerprints();
-        // The marks at the old names, as the window writes them in the plan (`start_renaming`).
+        // As the window writes them in the plan (`start_renaming`).
         let at_old_names = (case.files.iter())
             .filter(|file| case.picked.contains(&file.path))
             .map(|file| (file.path.clone(), file.marks))
@@ -10071,13 +9726,12 @@ mod tests {
         );
     }
 
-    /// Does what the next start does with the plans of Rename Many that `case` left, as the user
-    /// answers `answer`: what `jobs_cut_short`, `dialogs::put_cut_short_right` and
-    /// `leave_names_as_they_are` do and hand the window, which removes a plan whose renames are
-    /// done once it has followed them. The marks follow every file of a plan whose renames were
-    /// all done before the kill, without a question. Of a plan cut short, they follow every
-    /// file when the renames were finished, none when the old names were put back, and those
-    /// that were renamed when the names are left as they are.
+    /// What the next start does with the plans of Rename Many that `case` left, as the user answers
+    /// `answer`: what `jobs_cut_short`, `dialogs::put_cut_short_right` and
+    /// `leave_names_as_they_are` do and hand the window. The marks follow every file of a plan
+    /// whose renames were all done before the kill, without a question. Of a plan cut short, they
+    /// follow every file when the renames were finished, none when the old names were put back, and
+    /// those that were renamed when the names are left as they are.
     fn start_after_rename_many(
         case: &crate::support::test_support::Case,
         answer: CutShortAnswer,
@@ -10115,12 +9769,10 @@ mod tests {
         Started { followed, names }
     }
 
-    /// A Rename Many of photos with their sidecars, to new names and as a swap, killed, and cut
-    /// off by a power cut, at each moment of its job, and the next start, with each answer the
-    /// user can give there.
-    /// Risk: a kill between two steps of Rename Many, or of its plan, loses a photo or a
-    /// sidecar, parts them, leaves one under a hidden name, or leaves a photo's marks at another
-    /// name than its own once the start has put the names right.
+    /// To new names and as a swap, also cut off by a power cut, with each answer the user can give
+    /// at the next start. Risk: a kill between two steps of Rename Many, or of its plan, loses a
+    /// photo or a sidecar, parts them, leaves one under a hidden name, or leaves a photo's marks at
+    /// another name than its own.
     #[test]
     fn rename_many_killed_at_any_moment_is_put_right_at_the_next_start() {
         use crate::support::test_support::{CaseDisk, KilledJob};
@@ -10145,9 +9797,8 @@ mod tests {
             return;
         }
         for swap in [0, 1] {
-            // Also after the end, before the window has followed the renames: the plan stays
-            // until then, and the next start follows it. Before, it went first, and the marks
-            // stayed at the old names, in a swap on the other photo (F1 of 0.115).
+            // Also after the end, before the window has followed the renames: the plan stays until
+            // then, and the next start follows it.
             for at in 1..=killed.moments_of(swap) + 1 {
                 // Each answer meets each moment, with another way to stop the job each time.
                 let stops = crate::support::test_support::EVERY_STOP
@@ -10161,9 +9812,8 @@ mod tests {
         }
     }
 
-    /// Risk: a case-only Rename of a.jpg to A.jpg on a disk that ignores case, killed after both
-    /// renames but before the window followed them, is asked about as cut short at the next
-    /// start, as a look at a.jpg finds A.jpg.
+    /// Risk: a case-only Rename of a.jpg to A.jpg, killed before the window followed it, is asked
+    /// about as cut short at the next start, as a look at a.jpg finds A.jpg.
     #[test]
     fn a_case_only_rename_killed_after_its_renames_on_a_folding_disk_follows_quietly() {
         use crate::support::test_support::{
@@ -10217,16 +9867,13 @@ mod tests {
         killed.killed_at(0, killed.moments_of(0) + 1, Stop::Kill);
     }
 
-    /// Property: folders of photos made from a seed (`Case::generated`), with and without their
-    /// own sidecars, RAW files of one name stem or two with JPEGs beside them and Adobe's
-    /// sidecars, renamed by Rename Many to names of their own, to each other's names in a ring,
-    /// or to the next one's, on a disk that renames in one step or by a link and an unlink.
-    /// Each job is killed, or cut off by a power cut, at a moment its seed picks, and then the
-    /// next start puts it right with the answer the seed picks. A failure names its seed, which
-    /// GLIMT_FUZZ=1 GLIMT_FUZZ_SEED=S runs again alone.
-    /// Risk: a kill or a power cut between two steps of Rename Many, in a folder that no fixed
-    /// test has, loses a photo or a sidecar, parts them, leaves one under a hidden name, or
-    /// leaves a photo's marks at another name than its own once the start has put it right.
+    /// Property: folders of photos made from a seed (`Case::generated`), renamed by Rename Many to
+    /// names of their own, to each other's names in a ring, or to the next one's, on a disk that
+    /// renames in one step or by a link and an unlink. Each job is killed, or cut off by a power
+    /// cut, at a moment its seed picks, and the next start puts it right with the answer the seed
+    /// picks. A failure names its seed, which GLIMT_FUZZ=1 GLIMT_FUZZ_SEED=S runs again alone.
+    /// Risk: that of `rename_many_killed_at_any_moment_is_put_right_at_the_next_start`, in a folder
+    /// that no fixed test has.
     #[test]
     fn renames_of_random_folders_stopped_at_random_moments_are_put_right() {
         use crate::support::test_support::{
@@ -10248,8 +9895,7 @@ mod tests {
             job: &rename_job,
             start: &start,
         };
-        // Also at the last moment and after the end, before the window has followed the renames
-        // (`rename_many_killed_at_any_moment_is_put_right_at_the_next_start`).
+        // Also at the last moment and after the end, before the window has followed the renames.
         let pick = |seed: u64, moments: usize| {
             let mut random = Seeded::new(seed.wrapping_mul(0x2545_f491_4f6c_dd1d));
             let at = 1 + random.below(moments + 1);
@@ -10265,8 +9911,8 @@ mod tests {
         killed.at_random_moments(128, &pick);
     }
 
-    /// The case of the Undo of the Rename Many of `photos_renamed`: its photos with their
-    /// sidecars at the names that Rename Many gave them, to be given their old names back.
+    /// The case of the Undo of the Rename Many of `photos_renamed`: its photos with their sidecars
+    /// at the names that Rename Many gave them, to be given their old names back.
     fn photos_renamed_back(
         dir: &std::path::Path,
         swap: bool,
@@ -10300,9 +9946,9 @@ mod tests {
         back
     }
 
-    /// Does the Undo of a Rename Many of `case`, from the names its photos have to their old
-    /// ones, as Ctrl+Z's thread does (`App::undo`), with its plan in the folder of the case's
-    /// logs: the files given by their paths alone, picked by the fingerprints recorded.
+    /// As Ctrl+Z's thread does the Undo of a Rename Many (`App::undo`), with its plan in the folder
+    /// of the case's logs: the files given by their paths alone, picked by the fingerprints
+    /// recorded.
     fn rename_undo_job(case: &crate::support::test_support::Case) {
         use crate::support::test_support::CaseTo;
         let CaseTo::Names(to) = &case.to else {
@@ -10340,12 +9986,10 @@ mod tests {
         );
     }
 
-    /// The Undo of a Rename Many of photos with their sidecars, of new names and of a swap,
-    /// killed, and cut off by a power cut, at each moment of its job, and the next start, with
-    /// each answer the user can give there.
-    /// Risk: a kill between two steps of the Undo, which takes the files by fingerprints
-    /// recorded rather than by a look, loses a photo or a sidecar, parts them, or leaves marks
-    /// at another photo's name once the start has put the names right.
+    /// Of new names and of a swap, also cut off by a power cut, with each answer the user can give
+    /// at the next start. Risk: a kill between two steps of the Undo, which takes the files by
+    /// fingerprints recorded rather than by a look, loses a photo or a sidecar, parts them, or
+    /// leaves marks at another photo's name.
     #[test]
     fn an_undo_of_rename_many_killed_at_any_moment_is_put_right_at_the_next_start() {
         use crate::support::test_support::KilledJob;
@@ -10382,8 +10026,8 @@ mod tests {
     }
 
     /// The case of a Rename Folder or a Move Folder to Trash (`job`) of the folder photos/sub of
-    /// `dir`: a JPEG with its sidecar and a second one in it, and a JPEG beside it that stays.
-    /// A Rename Folder moves the photos into the folder's new name, photos/new.
+    /// `dir`: a JPEG with its sidecar and a second one in it, and a JPEG beside it that stays. A
+    /// Rename Folder moves the photos into the folder's new name, photos/new.
     fn folder_of_photos(
         dir: &std::path::Path,
         job: crate::support::test_support::CaseJob,
@@ -10416,14 +10060,14 @@ mod tests {
         }
     }
 
-    /// Does the Rename Folder or the Move Folder to Trash of the folder of the photos picked in
-    /// `case`, as the window's thread does, with the Rename Folder's log in the folder of the
-    /// case's logs, on a file system that keeps a folder's inode, as the log notes it.
+    /// The Rename Folder or the Move Folder to Trash of `case`, as the window's thread does it,
+    /// with the Rename Folder's log in the folder of the case's logs, on a file system that keeps a
+    /// folder's inode, as the log notes it.
     fn folder_job(case: &crate::support::test_support::Case) {
         folder_job_on(case, "ext4");
     }
 
-    /// Does the job of `folder_job` on a file system of the type `kind`.
+    /// As `folder_job`, on a file system of the type `kind`.
     fn folder_job_on(case: &crate::support::test_support::Case, kind: &str) {
         use crate::support::test_support::CaseTo;
         super::keep_job_logs_in_a_test(&case.dir);
@@ -10440,16 +10084,16 @@ mod tests {
         }
     }
 
-    /// Does what the next start does with the logs of folder jobs that `case` left: a Rename
-    /// Folder to another case of its name left at its hidden name gets its new name, and its log
-    /// goes. No marks follow (docs/adr/0011), and a Move Folder to Trash keeps no log.
+    /// What the next start does with the logs that `case` left: a Rename Folder to another case of
+    /// its name left at its hidden name gets its new name, and its log goes. No marks follow, and a
+    /// Move Folder to Trash keeps no log (docs/adr/0011).
     fn start_after_a_folder_job(
         case: &crate::support::test_support::Case,
     ) -> crate::support::test_support::Started {
         start_after_a_folder_job_on(case, "ext4")
     }
 
-    /// Does what `start_after_a_folder_job` does, on a file system of the type `kind`.
+    /// As `start_after_a_folder_job`, on a file system of the type `kind`.
     fn start_after_a_folder_job_on(
         case: &crate::support::test_support::Case,
         kind: &str,
@@ -10459,11 +10103,9 @@ mod tests {
         crate::support::test_support::Started::default()
     }
 
-    /// A Rename Folder of a folder of photos with a sidecar, killed, and cut off by a power cut,
-    /// at each moment of its job and after its end, and the next start. It keeps no log
-    /// (docs/adr/0011), so the marks of its photos may stay at the old path.
-    /// Risk: a kill or a power cut around the folder's rename loses a photo or its sidecar, or
-    /// leaves a log behind.
+    /// Also cut off by a power cut. No log is kept, so the marks of its photos may stay at the old
+    /// path (docs/adr/0011). Risk: a kill around the folder's rename loses a photo or its sidecar,
+    /// or leaves a log behind.
     #[test]
     fn a_rename_folder_killed_at_any_moment_keeps_its_photos_and_leaves_no_log() {
         use crate::support::test_support::{CaseJob, EVERY_STOP, KilledJob};
@@ -10477,9 +10119,7 @@ mod tests {
         killed.at_every_moment(&[0], &|_, _| EVERY_STOP.to_vec());
     }
 
-    /// A Rename Folder to another case of its name, photos/sub to photos/Sub, goes through a
-    /// hidden name in two renames; killed, and cut off by a power cut, at each moment, the next
-    /// start renames a folder left at the hidden name on to its new name.
+    /// photos/sub to photos/Sub, through a hidden name in two renames, also cut off by a power cut.
     /// Risk: a kill between the two renames leaves the folder and its photos at a hidden name.
     #[test]
     fn a_rename_folder_to_another_case_killed_at_any_moment_is_put_right_at_the_next_start() {
@@ -10498,9 +10138,9 @@ mod tests {
         killed.at_every_moment(&[0], &|_, _| EVERY_STOP.to_vec());
     }
 
-    /// Kills a Rename Folder photos/sub to photos/Sub on a disk that ignores case, whose looks
-    /// find the folder at both spellings, of the type `kind`, as `name`, and cuts it off by a
-    /// power cut, at each moment, and plays the next start.
+    /// A Rename Folder photos/sub to photos/Sub, killed and cut off by a power cut at each moment,
+    /// on a disk of the type `kind` that ignores case, whose looks find the folder at both
+    /// spellings, and the next start.
     fn rename_folder_to_another_case_killed_on_a_folding_disk(name: &str, kind: &str) {
         use crate::support::test_support::{CaseDisk, CaseJob, CaseTo, EVERY_STOP, KilledJob};
         let case = |dir: &std::path::Path, _| {
@@ -10518,10 +10158,9 @@ mod tests {
         killed.at_every_moment(&[0], &|_, _| EVERY_STOP.to_vec());
     }
 
-    /// Risk: a kill or a power cut around either rename of photos/sub to photos/Sub on a disk
-    /// that ignores case and keeps its inodes (ext4 with casefold), where a look finds the folder
-    /// at both spellings, loses a photo or its sidecar, or leaves the folder at the hidden name
-    /// with its log for every later start.
+    /// On a disk that keeps its inodes (ext4 with casefold), where a look finds the folder at both
+    /// spellings. Risk: a kill or a power cut around either rename loses a photo or its sidecar, or
+    /// leaves the folder at the hidden name with its log for every later start.
     #[test]
     fn a_rename_folder_to_another_case_killed_on_a_folding_disk_keeps_its_photos() {
         rename_folder_to_another_case_killed_on_a_folding_disk("rename-folder-fold", "ext4");
@@ -10533,10 +10172,8 @@ mod tests {
         rename_folder_to_another_case_killed_on_a_folding_disk("rename-folder-fat", "vfat");
     }
 
-    /// A Rename Folder of sub to Sub on a disk that ignores case, whose second rename is done
-    /// and then answers an error that is not taken for a lost answer, ends with the folder at
-    /// its new name, which the window follows.
-    /// Risk: the folder at Sub is told to be at the hidden name, and its marks stay under sub.
+    /// On a disk that ignores case, with an error that is not taken for a lost answer. Risk: the
+    /// folder at Sub is told to be at the hidden name, and its marks stay under sub.
     #[test]
     fn a_rename_folder_to_another_case_whose_second_answer_is_lost_has_its_new_name() {
         let dir = crate::support::test_support::temp_dir();
@@ -10563,9 +10200,8 @@ mod tests {
         assert_eq!(names, ["Sub"]);
     }
 
-    /// A Rename Folder to another case of its name where a folder of that name is there, on a
-    /// disk that keeps case, puts the folder back at its old name, and leaves no hidden name.
-    /// Risk: the folder stays at the hidden name after the second rename is refused.
+    /// On a disk that keeps case. Risk: the folder stays at the hidden name after the second rename
+    /// is refused.
     #[test]
     fn a_rename_folder_to_another_case_that_is_taken_puts_the_folder_back() {
         let dir = crate::support::test_support::temp_dir();
@@ -10584,12 +10220,10 @@ mod tests {
         assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 2);
     }
 
-    /// A Move Folder to Trash of a folder of photos with a sidecar, killed, and cut off by a
-    /// power cut that keeps every change of names, at each moment of its job and after its end,
-    /// and the next start. A power cut that undoes the move into the trash is not played, as the
-    /// trash is the tests' own, outside the case's folder. It keeps no log (docs/adr/0011), so
-    /// the marks of its photos may stay at their old paths.
-    /// Risk: a kill around the folder's move into the trash loses a photo or its sidecar.
+    /// Also cut off by a power cut that keeps every change of names. One that undoes the move into
+    /// the trash is not played, as the trash is outside the case's folder. No log is kept, so the
+    /// marks of its photos may stay at their old paths (docs/adr/0011). Risk: a kill around the
+    /// folder's move into the trash loses a photo or its sidecar.
     #[test]
     fn a_move_folder_to_trash_killed_at_any_moment_is_put_right_at_the_next_start() {
         use crate::support::test_support::{CaseJob, KeptBytes, KeptNames, KilledJob, Stop};

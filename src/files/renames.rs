@@ -19,39 +19,36 @@ use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc;
 
-/// A Rename Many running in the background. It holds the files renamed with their new names,
-/// and which of them was shown.
+/// The files renamed with their new names, and which of them was shown.
 pub(crate) struct RenameJob {
-    /// The old names, for the marks and a collection's entries to follow.
+    /// For the marks and a collection's entries to follow.
     pub(super) from: Vec<PathBuf>,
     pub(super) to: Vec<PathBuf>,
-    /// The deepest folder that holds every file renamed, found once at the start, so that a
-    /// frame can tell whether the folder shown holds any of them.
+    /// The deepest that holds every file renamed, found once at the start, so that a frame can tell
+    /// whether the folder shown holds any of them.
     pub(super) folder: PathBuf,
     pub(super) shown: Option<usize>,
-    /// Whether this is an Undo giving the old names back. Such a rename is not undone itself.
+    /// An Undo giving the old names back, which is not undone itself.
     pub(super) undoing: bool,
-    /// The marks that the window knew at the new names when the job began, by which a mark set
-    /// there during the job is told from an old one (`journal::MarksAtNewNames`).
+    /// As the window knew them when the job began, by which a mark set there during the job is told
+    /// from an old one (`journal::MarksAtNewNames`).
     pub(super) marks_at_new_names: journal::MarksAtNewNames,
 }
 
-/// What a rename's thread answers: how it went, the places in the job of the files that an
-/// Undo left alone because other files have taken their names (in order), and the Undo it
-/// leaves. That is the Undo of a rename that went through, or the part that a failed Undo
-/// still has to do.
+/// What a rename's thread answers: how it went, the places in the job of the files that an Undo
+/// left alone because other files have taken their names (in order), and the Undo it leaves.
 pub(crate) struct RenameOutcome {
     pub(super) result: Result<(), RenameFailed>,
     pub(super) left_alone: Vec<usize>,
-    /// The Undo of a rename that went through, with the token the rename took when it
-    /// started, or the remainder of an Undo that failed, with the token of Ctrl+Z's take. The
-    /// outcome holds the token until the window has taken the Undo, so Ctrl+Z waits for it,
-    /// and no outcome can leave an Undo without one.
+    /// The Undo of a rename that went through, with the token the rename took when it started, or
+    /// the remainder of an Undo that failed, with the token of Ctrl+Z's take. The outcome holds the
+    /// token until the window has taken the Undo, so Ctrl+Z waits for it, and no outcome can leave
+    /// an Undo without one.
     pub(super) undo: Option<ReportedUndo>,
-    /// The plan of the renames done, kept on disk until the window has followed them with the
-    /// marks and collections, or of those put back after a failure, until the marks set at the
-    /// new names have gone back with their photos. `None` when its plan went already, or stays
-    /// for the next start.
+    /// The plan of the renames done, kept on disk until the window has followed them with the marks
+    /// and collections, or of those put back after a failure, until the marks set at the new names
+    /// have gone back with their photos. `None` when its plan went already, or stays for the next
+    /// start.
     pub(super) plan: Option<journal::RenamesDone>,
 }
 
@@ -60,13 +57,13 @@ pub(crate) struct RenameOutcome {
 pub(crate) struct RenameFailed {
     pub(super) text: ShownText,
     pub(super) names: NamesAfterAFailure,
-    /// The plan of the renames put back, kept until the window has followed the marks set at
-    /// the new names back to the old ones (`journal::Journal::into_put_back`).
+    /// The plan of the renames put back, kept until the window has followed the marks set at the
+    /// new names back to the old ones (`journal::Journal::into_put_back`).
     pub(super) put_back: Option<Box<journal::RenamesDone>>,
 }
 
 impl From<ShownText> for RenameFailed {
-    /// A failure before the first rename, which leaves every name as it was.
+    /// Before the first rename, which leaves every name as it was.
     fn from(text: ShownText) -> Self {
         RenameFailed {
             text,
@@ -76,23 +73,20 @@ impl From<ShownText> for RenameFailed {
     }
 }
 
-/// Where the names are after a Rename Many failed. One value says it, where two bools allowed
-/// a stop that left names unknown, which no rename ends with.
+/// After a Rename Many failed.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum NamesAfterAFailure {
-    /// Every file has its old name back.
+    /// Every file has its old name.
     PutBack,
-    /// A Stop, also that of a second close, ended the rename with every old name back. That is
-    /// told as a stop, not as a failed write that would keep the window open.
+    /// A Stop, also that of a second close, which is told as a stop, not as a failed write that
+    /// would keep the window open.
     PutBackByAStop,
-    /// Not every old name could be put back, so a file may be under a name the rename does not
-    /// know.
+    /// So a file may be under a name the rename does not know.
     NotAllPutBack,
 }
 
 impl NamesAfterAFailure {
-    /// Returns where the names are when every old name is back, `stopped` saying whether a
-    /// Stop ended the rename.
+    /// Every old name is back; `stopped` says whether a Stop ended the rename.
     pub(super) fn all_put_back(stopped: bool) -> NamesAfterAFailure {
         match stopped {
             true => NamesAfterAFailure::PutBackByAStop,
@@ -102,9 +96,9 @@ impl NamesAfterAFailure {
 }
 
 impl crate::App {
-    /// Renames the selected files by `pattern`, numbered in list order. Nothing is overwritten.
-    /// If a new name is taken by a file outside the selection, nothing is renamed. When new
-    /// names swap with old ones, the files go through temporary names.
+    /// The selected files by `pattern`, numbered in list order. Nothing is overwritten: when a new
+    /// name is taken by a file outside the selection, nothing is renamed. When new names swap with
+    /// old ones, the files go through temporary names.
     pub(crate) fn rename_many(
         &mut self,
         ctx: &egui::Context,
@@ -130,9 +124,9 @@ impl crate::App {
         self.rename_in_background(ctx, listed, to, picked);
     }
 
-    /// Renames `from` to `to`, one file or many, in the background, because thousands of files
-    /// or a network share that stalls would hold the window. `finish_rename_many` takes the result.
-    /// Each file of `from` that is no longer the one `picked` keeps its name, and is told.
+    /// One file or many, because thousands of files or a network share that stalls would hold the
+    /// window. `finish_rename_many` takes the result. Each file of `from` that is no longer the one
+    /// `picked` keeps its name, and is told.
     pub(crate) fn rename_in_background(
         &mut self,
         ctx: &egui::Context,
@@ -143,10 +137,8 @@ impl crate::App {
         self.rename_files_of(ctx, (from, to), picked, None);
     }
 
-    /// Renames `from` to `to` in the background, as `rename_in_background` says. Each file at
-    /// `from` that is no longer the one `picked` is left alone. An Undo (`undoing`) gives the
-    /// fingerprints the files had after the rename it undoes, and is put back when its job
-    /// does not start.
+    /// As `rename_in_background` says. An Undo (`undoing`) gives the fingerprints the files had
+    /// after the rename it undoes, and is put back when its job does not start.
     pub(super) fn rename_files_of(
         &mut self,
         ctx: &egui::Context,
@@ -154,12 +146,10 @@ impl crate::App {
         picked: PickedFiles,
         undoing: Option<UndoUntilStarted>,
     ) {
-        // A camera card refuses some characters. Saying so before the job starts names the
-        // reason, where a rename that fails halfway would only give the system's error. Only a
-        // new name with such a character needs the look at its folder's file system. That look
-        // reads only the mount table, which never waits for a share, but it reads a file, and
-        // the window's thread reads none (`the_window_thread_never_waits_for_the_disk`). So it
-        // is made in the background before the job starts.
+        // A camera card refuses some characters, and a rename that fails halfway would only give
+        // the system's error. Only a new name with such a character needs the look at its folder's
+        // file system, which reads the mount table, a file, so it is made in the background before
+        // the job starts (`the_window_thread_never_waits_for_the_disk`).
         let Some(folder) = (to.iter())
             .find(|t| (t.file_name()).is_some_and(|n| n.to_string_lossy().contains(NOT_ON_FAT)))
             .and_then(|t| t.parent())
@@ -187,8 +177,7 @@ impl crate::App {
         );
     }
 
-    /// Starts the job of `rename_files_of`, once no new name is one that its file system
-    /// refuses.
+    /// Once no new name is one that its file system refuses (`rename_files_of`).
     fn start_renaming(
         &mut self,
         ctx: &egui::Context,
@@ -197,8 +186,8 @@ impl crate::App {
         undoing: Option<UndoUntilStarted>,
     ) {
         let from: Vec<PathBuf> = listed.iter().map(|f| f.path().to_path_buf()).collect();
-        // It is a job like every other writer. Closing waits for it, the status bar counts it,
-        // and its Stop puts back the names done so far.
+        // A job like every other writer. Closing waits for it, the status bar counts it, and its
+        // Stop puts back the names done so far.
         let held_back_files = from.iter().chain(&to).cloned().collect();
         let Some(steps) = self.start_job(tr("Renaming"), from.len(), held_back_files) else {
             return;
@@ -251,8 +240,7 @@ impl crate::App {
         self.file_operations.rename_started(job, rx);
     }
 
-    /// Returns the marks that this window knows at each old name `from` of a Rename Many, (0, 0)
-    /// for none (`journal::MarksAtOldNames`).
+    /// As this window knows them, (0, 0) for none (`journal::MarksAtOldNames`).
     pub(crate) fn marks_at_old_names(&self, from: &[PathBuf]) -> journal::MarksAtOldNames {
         #[cfg(feature = "marks")]
         {
@@ -267,9 +255,8 @@ impl crate::App {
         }
     }
 
-    /// Returns the marks that this window knows at each new name `to` of a Rename Many of the
-    /// files `from`, but for a new name that is also an old one, whose marks are another photo's
-    /// (`journal::MarksAtNewNames`).
+    /// As this window knows them, but for a new name that is also an old one, whose marks are
+    /// another photo's (`journal::MarksAtNewNames`).
     pub(super) fn marks_at_new_names(
         &self,
         from: &[PathBuf],
@@ -290,8 +277,7 @@ impl crate::App {
         }
     }
 
-    /// Brings the list along after Rename Many has run, with the shown image under its new
-    /// name.
+    /// Brings the list along after Rename Many has run, with the shown image under its new name.
     pub(crate) fn finish_rename_many(
         &mut self,
         ctx: &egui::Context,
@@ -305,7 +291,7 @@ impl crate::App {
             plan,
         } = answer;
         let names = result.as_ref().err().map(|e| e.names);
-        // Each file is under a name the rename knows: its new one, or its old one again.
+        // Its new name, or its old one again.
         let names_known = names != Some(NamesAfterAFailure::NotAllPutBack);
         let stopped = names == Some(NamesAfterAFailure::PutBackByAStop);
         let result = result.map_err(|e| e.text);
@@ -341,14 +327,14 @@ impl crate::App {
             result.err()
         };
         self.set_selection(ctx, Default::default());
-        // A rename that was itself an undo is not undone again, so Ctrl+Z twice does not give
-        // the new names back. A failed Undo stays to be done again, unless an operation that
-        // finished meanwhile left a newer Undo. The token goes once the Undo is in place.
+        // A rename that was itself an undo is not undone again, so Ctrl+Z twice does not give the
+        // new names back. A failed Undo stays to be done again, unless an operation that finished
+        // meanwhile left a newer Undo. The token goes once the Undo is in place.
         if let Some(undo) = undo {
             self.file_operations.keep_reported(undo);
         }
-        // The files are found by their old names, because the list may have changed while they
-        // were renamed. When nothing was renamed, the names stay.
+        // By their old names, because the list may have changed while the files were renamed. When
+        // nothing was renamed, the names stay.
         let renamed: Vec<(PathBuf, PathBuf)> = (job.from.iter().zip(&job.to).enumerate())
             .filter(|(k, _)| left_alone.binary_search(k).is_err())
             .map(|(_, (f, t))| (f.clone(), t.clone()))
@@ -368,9 +354,9 @@ impl crate::App {
             true => Vec::new(),
             false => renamed,
         };
-        // The writes asked for during the rename go first, as they were asked for before
-        // anything that follows the files now. When a failed rename left names it does not
-        // know, a write could land on another photo, so the writes are dropped.
+        // The writes asked for during the rename go first, as they were asked for before anything
+        // that follows the files now. When a failed rename left names it does not know, a write
+        // could land on another photo, so the writes are dropped.
         let dropped = self.send_waiting_sidecar_writes(ctx, names_known.then_some(&pairs[..]));
         // Each failure told here is a failed write of its own, which a close must not hide.
         for failure in (told.map(Failure::from).into_iter()).chain(dropped) {
@@ -380,13 +366,11 @@ impl crate::App {
         if self.folder.collection().is_some() {
             return self.start_listing(ctx);
         }
-        // When the image shown at the start is still shown (the user may have moved on), it
-        // stays shown under its new name, with any turn not saved yet, while the list is read
-        // again. It is read again rather than opened, so the view stays in the folder,
-        // subfolders or folders it shows. The shown image is checked by its name, so this holds
-        // also when the list changed while the files were renamed. Before, a list changed
-        // meanwhile was only read again, and the shown image's old name, gone from it, moved
-        // the view to another file.
+        // When the image shown at the start is still shown (the user may have moved on), it stays
+        // shown under its new name, with any turn not saved yet, while the list is read again. It
+        // is read again rather than opened, so the view stays in the folder, subfolders or folders
+        // it shows. The shown image is checked by its name, so this holds also when the list
+        // changed while the files were renamed.
         if let Some(k) = job.shown
             && !failed
             && left_alone.binary_search(&k).is_err()
@@ -400,7 +384,7 @@ impl crate::App {
     }
 }
 
-/// Returns the deepest folder that holds every file of `paths`, or `/` when they share none.
+/// The deepest, or `/` when `paths` share none.
 pub(super) fn folder_of_all(paths: &[PathBuf]) -> PathBuf {
     let mut folder = (paths.first())
         .and_then(|p| p.parent())
