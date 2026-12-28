@@ -12,7 +12,8 @@ what it means. A list of choices grows at its end only (`config::NAMED`). A sett
 out of use is still read, and ignored.
 
 A setting's default is not frozen: a save writes every setting, so a new default reaches only those
-who have no settings file yet. Nor are the words of notices, of `--help` and of the reasons on
+whose settings file does not hold the setting, as when there is none yet or it was written by hand.
+Nor are the words of notices, of `--help` and of the reasons on
 standard error, which are for people to read.
 
 Before 1.0 the maintainer may still take a name or format away that should not go into 1.0. The
@@ -117,7 +118,8 @@ How the window itself reads each `--remote` command is pinned too: `remote_comma
 the words a second time, apart from `COMMANDS`, and `the_window_takes_every_listed_command`
 sends it every command and choice that `COMMANDS` lists, and fails on one it does not know.
 
-No test pins the following, so they are kept by hand:
+The frozen file does not pin the following, and tests hold only some of it, so they are kept by
+hand:
 
 - what the commands print: a path of `current`, `selection` and `select` ends with a NUL byte, and
   `--action-list` prints a name, a tab and the English label on each line;
