@@ -1,6 +1,5 @@
-//! The image area. It decodes the shown image and its neighbours, and holds what belongs to the
-//! image shown (`Viewing`). It also does zoom and fit, panes and Compare, the painting, and the
-//! wheel.
+//! The image area: decoding the shown image and its neighbours, zoom and fit, panes and Compare,
+//! painting, and the wheel.
 
 use crate::files::config::Config;
 use crate::files::external::is_video;
@@ -34,27 +33,20 @@ pub(crate) const LAYOUTS: [(&str, &str, [usize; 2]); 4] = [
     ("2x2", "Four (2 × 2)", [2, 2]),
 ];
 
-/// How long a warning that must reach the user stays under every later notice once a frame has
-/// drawn it, so that it can be read, and read out, before another notice takes its place.
+/// How long a warning stays under later notices once drawn, so that it can be read and read out.
 const READ_TIME: std::time::Duration = std::time::Duration::from_secs(5);
 
-/// The card a notice is drawn on: opaque and dark, so that its text reads over any image and
-/// in every theme.
+/// Opaque and dark, so that a notice's text reads over any image and in every theme.
 const NOTICE_CARD: egui::Color32 = egui::Color32::from_rgb(30, 30, 34);
-/// The colour of a notice's headings, near white on the card.
 const NOTICE_HEADING: egui::Color32 = egui::Color32::from_gray(242);
-/// The colour of the detail under a heading, a little lighter in weight than the heading.
 const NOTICE_DETAIL: egui::Color32 = egui::Color32::from_gray(200);
-/// The stripe and the warning sign of an error notice. It is egui's light red, the colour that
-/// notices were written in before, which the release tests look for.
+/// egui's light red, which the release tests look for.
 const NOTICE_ERROR: egui::Color32 = egui::Color32::from_rgb(255, 128, 128);
-/// The stripe of an ordinary notice.
 const NOTICE_INFO: egui::Color32 = egui::Color32::from_rgb(120, 170, 255);
-/// How wide the stripe at a notice card's left edge is, in points.
+/// In points, as the two below.
 const NOTICE_STRIPE: f32 = 5.0;
-/// The margin inside a notice card, around its text, in points.
 const NOTICE_PADDING: f32 = 16.0;
-/// How wide the warning sign of an error notice is, with the gap after it, in points.
+/// With the gap after it.
 const NOTICE_SIGN: f32 = 30.0;
 
 /// A texture shown and its image's size, which a fade goes from.
@@ -63,10 +55,8 @@ pub(crate) type ShownTexture = (egui::TextureHandle, [usize; 2]);
 /// The name in the list and the identity of the file an image was drawn from.
 type LastDrawnFile = (std::ffi::OsString, Identity);
 
-/// The image area of the last frame, which the projector follows. It holds where the area was
-/// (in points), the screen's pixels per point, the scale (screen pixels per image pixel), the
-/// offset of a zoomed image, whether it was zoomed, and the pointer over it, measured from the
-/// image's centre.
+/// The image area of the last frame, which the projector follows. `area` is in points, `scale` in
+/// screen pixels per image pixel, and `pointer` is measured from the image's centre.
 #[derive(Clone, Copy)]
 pub(crate) struct ImageArea {
     area: egui::Rect,
@@ -77,92 +67,70 @@ pub(crate) struct ImageArea {
     pointer: Option<egui::Vec2>,
 }
 
-/// How much of an image a decode job decodes.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum DecodeSize {
-    /// The whole image at the view's size.
     Shown,
-    /// The whole image at full resolution, for a view zoomed in.
     Full,
-    /// The part of a JPEG on screen at the zoom shown, for one too large to decode whole
-    /// (`large_image`), while the `ZoomedPart` that asked for it still wants it.
+    /// The part on screen of a JPEG too large to decode whole (`large_image`), while the
+    /// `ZoomedPart` that asked for it still wants it.
     Part(ImagePart, crate::viewer::large_image::PartWanted),
 }
 
-/// An image for the decode workers.
 pub(crate) struct DecodeJob {
     pub(crate) size: DecodeSize,
     pub(crate) path: PathBuf,
     pub(crate) page: crate::images::decode::PageNumber,
-    /// The request's number, as `pending` knows it.
+    /// As `pending` knows it.
     pub(crate) request_number: u64,
-    /// The box to shrink into, sent with the job, so a decode is at the size asked for when it
-    /// was asked, whatever the view did since.
+    /// The box to shrink into as it was when the decode was asked for, whatever the view did since.
     pub(crate) max_box: [u32; 2],
 }
 
-/// The decoding of the shown image and its neighbours. It holds the workers, the images they
-/// keep, and the size they decode to.
+/// The decoding of the shown image and its neighbours.
 pub(crate) struct Decoding {
-    /// The files of the images to keep decoded, the shown one first and then its neighbours in
-    /// list order. The workers share it, and they skip jobs outside it. It holds paths, not
-    /// places, because a list read again (the parts of a tree with Include Subfolders) moves
-    /// the shown image to another place while its job waits. A job judged by its old place was
-    /// skipped and asked for again at the new one, and with parts coming faster than a slow
-    /// share served the queue, the image was never decoded.
+    /// The files to keep decoded, the shown one first. The workers skip jobs outside it. It holds
+    /// paths, not places, because a list read again moves the shown image while its job waits.
     kept_images: Arc<Mutex<Vec<PathBuf>>>,
-    /// How many images at the start of `kept_images` may be decoded at full resolution. They
-    /// are the shown one and the compared one beside it.
+    /// How many of the first `kept_images` may be decoded at full resolution: the shown one and the
+    /// compared one.
     full_resolution_count: Arc<AtomicUsize>,
-    /// The images that the window waits for and that are not decoded yet, which the walk of a
-    /// tree on a share waits for (`App::publish_awaited_images`).
+    /// The images the window waits for, which the walk of a tree on a share lets go first
+    /// (`App::publish_awaited_images`).
     images_awaited: crate::model::listing::ImagesAwaited,
-    /// Number of images preloaded on each side (Preferences).
     preload: Arc<AtomicUsize>,
-    /// Workers apply EXIF orientation (Preferences, Alt+X).
+    /// Whether the workers apply the EXIF orientation.
     auto_rotate: Arc<AtomicBool>,
-    /// The view's box for the shown image, unturned, as `decode_size` works it out each frame,
-    /// and the view's size. The box depends on the fit mode, and in Fill on the image's own
-    /// shape. The decoders shrink into it, through `decode_box` for each job.
+    /// The box the shown image is shrunk into, unturned, and the view's size. The box depends on
+    /// the fit mode, and in Fill on the image's own shape.
     view_box: [u32; 2],
     view_area: [u32; 2],
-    /// The longest side a texture may have.
     max_side: u32,
-    /// The requests to the decode workers, what they decoded, and the number of the last
-    /// request sent.
     decode_requests: mpsc::Sender<DecodeJob>,
     decoded: mpsc::Receiver<Decoded>,
     last_request_number: u64,
-    /// The last image drawn, with the name and identity of its file. It stays on screen until
-    /// the next one is decoded, so browsing never shows a black screen.
+    /// The last image drawn, which stays on screen until the next one is decoded.
     last_drawn: Option<(egui::TextureHandle, [usize; 2], LastDrawnFile)>,
-    /// A slideshow's change of image while it fades in. It holds when the fade began, and what
-    /// each pane (the first, then the others) showed before, until that has faded out.
+    /// When a slideshow's fade began, and what each pane showed before.
     fade: Option<(Instant, Vec<Option<ShownTexture>>)>,
-    /// When the shown image was opened. It is the clock of an animation.
+    /// When the shown image was opened: the clock of an animation.
     opened: Instant,
-    /// Set at startup and taken when the first image is shown, for the "first image: N ms" line
-    /// on standard error that the release tests read.
+    /// Taken when the first image is shown, for the "first image:" line that the release tests
+    /// read.
     started: Option<Instant>,
-    /// How many frames after the first image took each number of milliseconds of the window
-    /// thread's processor time. The last entry counts that many or more. It is for the
-    /// "frames:" line at exit that the release tests read. Work that grows with the list makes
-    /// every frame slow, while the slowest frame alone varies with one-off work such as Select
-    /// All.
+    /// How many frames took each number of milliseconds of the window thread's time, the last entry
+    /// that many or more, for the "frames:" line that the release tests read. The slowest frame
+    /// alone varies with one-off work such as Select All.
     frame_ms: [u32; 256],
-    /// The colour profiles chosen, read and set in the background, as decoding goes by them.
     profile_changes: crate::images::colour::ProfileChanges,
-    /// The part on screen of a JPEG too large to decode whole, decoded at the zoom shown.
     zoomed_part: Option<ZoomedPart>,
-    /// The file whose part djpeg could not decode, and why. It is decoded whole at a fraction
-    /// of its size instead, and the user is told why.
+    /// The file whose part djpeg could not decode, and why. It is decoded whole at a fraction of
+    /// its size instead.
     part_failed: Option<(PathBuf, ShownText)>,
-    /// The blurred copies drawn behind the image (Preferences).
     backdrops: crate::viewer::blurred_background::Backdrops,
 }
 
 impl Decoding {
-    /// The decoder workers started, `workers` of them, with the settings they read.
+    /// Starts `workers` decoder workers.
     pub(crate) fn new(ctx: &egui::Context, config: &Config, workers: usize) -> Self {
         let kept_images = Arc::new(Mutex::new(Vec::new()));
         let full_resolution_count = Arc::new(AtomicUsize::new(1));
@@ -200,104 +168,87 @@ impl Decoding {
         }
     }
 
-    /// The number of images preloaded on each side (Preferences).
     pub(crate) fn preload_count(&self) -> usize {
         self.preload.load(Ordering::Relaxed)
     }
 
-    /// The images that the window waits for and that are not decoded yet.
     pub(crate) fn images_awaited(&self) -> &crate::model::listing::ImagesAwaited {
         &self.images_awaited
     }
 
-    /// The colour profiles chosen and being read in the background.
     pub(crate) fn profile_changes(&mut self) -> &mut crate::images::colour::ProfileChanges {
         &mut self.profile_changes
     }
 
-    /// Whether Auto Rotate is on, shared with the thumbnail workers, which turn by it as well.
+    /// Shared with the thumbnail workers.
     pub(crate) fn auto_rotate(&self) -> &Arc<AtomicBool> {
         &self.auto_rotate
     }
 
-    /// The workers apply the EXIF orientation, or not.
     pub(crate) fn set_auto_rotate(&self, on: bool) {
         self.auto_rotate.store(on, Ordering::Relaxed);
     }
 
-    /// Preload `n` images on each side.
     pub(crate) fn set_preload(&self, n: usize) {
         self.preload.store(n, Ordering::Relaxed);
     }
 
-    /// The longest side a texture may have, as the window's graphics allow.
     pub(crate) fn set_max_side(&mut self, side: u32) {
         self.max_side = side;
     }
 
-    /// The box the shown image is decoded into, unturned.
     pub(crate) fn view_box(&self) -> [u32; 2] {
         self.view_box
     }
 
-    /// Starts the clock of an animation again, because another image is shown.
+    /// Starts the clock of an animation again.
     pub(crate) fn image_opened(&mut self) {
         self.opened = Instant::now();
     }
 
-    /// Forgets the part of a large JPEG decoded for the image shown, which is left: a djpeg still
-    /// at work on it is stopped, also while the grid is shown and no image is drawn (#406), and a
-    /// djpeg that failed is tried again when the image is shown again. Before, a failure of a
-    /// moment, such as a share away, stayed with the file (#391).
+    /// Forgets the zoomed part of the image that is left. A djpeg still at work on it is stopped
+    /// (#406), and one that failed is tried again when the image is shown again (#391).
     pub(crate) fn forget_zoomed_part(&mut self) {
         self.zoomed_part = None;
         self.part_failed = None;
     }
 
-    /// The blurred copies drawn behind the image.
     pub(super) fn backdrops(&mut self) -> &mut crate::viewer::blurred_background::Backdrops {
         &mut self.backdrops
     }
 
-    /// The change of image shows at once, with no fade.
     pub(crate) fn stop_fade(&mut self) {
         self.fade = None;
     }
 
-    /// The change of image fades in from what the panes showed `before`, when they showed
-    /// anything.
+    /// Fades in from what the panes showed `before`.
     pub(crate) fn fade_from(&mut self, before: Option<Vec<Option<ShownTexture>>>) {
         self.fade = before.map(|b| (Instant::now(), b));
     }
 
-    /// Until the first image shows, frames are not counted for the "frames:" line.
+    /// Frames count from the first image on.
     pub(crate) fn counts_frames(&self) -> bool {
         self.started.is_none()
     }
 
-    /// A frame that took `ms` milliseconds of the window thread's processor time.
     pub(crate) fn count_frame(&mut self, ms: u64) {
         self.frame_ms[(ms as usize).min(255)] += 1;
     }
 
-    /// How many frames took each number of milliseconds.
     pub(crate) fn frame_times(&self) -> &[u32; 256] {
         &self.frame_ms
     }
 }
 
-/// The zoom, and where the zoomed image is in the view.
 pub(crate) struct Zoom {
-    /// Physical screen pixels per original pixel. `None` means fit to window.
+    /// Screen pixels per image pixel. `None` fits the window.
     level: Option<f32>,
     offset: egui::Vec2,
-    /// How far the shown image can be panned each way, in points. It is zero where the image
-    /// fits.
+    /// How far the image can be panned each way, in points.
     max_pan: egui::Vec2,
-    /// Scale from the previous frame (physical pixels per image pixel), for the zoom percentage in
-    /// the status bar.
+    /// The scale painted last, for the status bar.
     last_scale: f32,
-    /// Mouse wheel notches not yet turned into an image step (wheel_zoom off).
+    /// Notches not yet turned into an image step (wheel_zoom off).
     wheel_notches: f32,
 }
 
@@ -314,13 +265,11 @@ impl Default for Zoom {
 }
 
 impl Zoom {
-    /// The whole image fitted to the window, in the middle.
     pub(crate) fn fit(&mut self) {
         self.level = None;
         self.offset = egui::Vec2::ZERO;
     }
 
-    /// One image pixel to one screen pixel, where the image is.
     pub(crate) fn one_to_one(&mut self) {
         self.level = Some(1.0);
     }
@@ -329,8 +278,7 @@ impl Zoom {
         self.level.is_none()
     }
 
-    /// How far the image can be moved each way, in points. It is zero along a side where the
-    /// image fits.
+    /// How far the image can be moved each way, in points.
     pub(crate) fn pan_room(&self) -> egui::Vec2 {
         self.max_pan
     }
@@ -340,84 +288,73 @@ impl Zoom {
         self.offset = (self.offset + d).clamp(-self.max_pan, self.max_pan);
     }
 
-    /// The scale painted last, in screen pixels per image pixel.
     pub(crate) fn scale_shown(&self) -> f32 {
         self.last_scale
     }
 
-    /// Gives the image `room` to move each way, as painting an image larger than the view does.
     #[cfg(test)]
     pub(crate) fn set_pan_room(&mut self, room: egui::Vec2) {
         self.max_pan = room;
     }
 }
 
-/// What belongs to the image shown, beside its place in the list (`List.shown`). That is the page
-/// of a TIFF, the frame of an animation stepped to, the turn not saved yet and the file it
-/// belongs to, and the part being cropped. It is made anew as a whole when the image is left
-/// (`leave_image`), as `List` is when the list is read again, so nothing of one image stays for
-/// the next, also not a field added later. The zoom, which Keep Zoom carries over, is not here.
+/// What belongs to the image shown. It is made anew as a whole when the image is left
+/// (`leave_image`), so nothing of one image stays for the next, also not a field added later. The
+/// zoom is not here, because Keep Zoom carries it over.
 #[derive(Default)]
 pub(crate) struct Viewing {
-    /// The page of a multi-page TIFF shown (Ctrl+Page Down/Up), from 0.
+    /// From 0.
     page: usize,
-    /// The frame of an animation stepped to with Ctrl+Page Up/Down. It is `None` while the
-    /// animation plays.
+    /// The frame stepped to. `None` while the animation plays.
     frame: Option<usize>,
-    /// The turn of the shown image, for viewing only, as quarter turns clockwise. They apply
-    /// after mirroring when the flag is set. It is reset for each image, as in Geeqie.
+    /// Quarter turns clockwise, after mirroring when the flag is set. For viewing only, and reset
+    /// for each image.
     turn: (u8, bool),
-    /// The file `turn` belongs to, set when it is turned. The turn is saved into that file
-    /// even when the list changed meanwhile and another file is at `shown`.
+    /// The file `turn` is saved into, also when the list changed meanwhile and another file is at
+    /// `shown`.
     turned_file: PathBuf,
-    /// The part of the shown image being chosen with Edit → Crop.
     crop: Option<Crop>,
 }
 
 impl Viewing {
-    /// The turn of the shown image, as quarter turns clockwise, after mirroring when the flag is
-    /// set.
+    /// Quarter turns clockwise, after mirroring when the flag is set.
     pub(crate) fn turn(&self) -> (u8, bool) {
         self.turn
     }
 
-    /// Whether the shown image is turned or mirrored by hand.
     pub(crate) fn is_turned(&self) -> bool {
         self.turn != (0, false)
     }
 
-    /// Whether it is turned a quarter, so its width and height swap.
+    /// Whether its width and height swap.
     pub(crate) fn is_sideways(&self) -> bool {
         self.turn.0 % 2 == 1
     }
 
-    /// Drops the turn, because the file was written as it is shown, or changed elsewhere.
+    /// Drops the turn, because the file was written as shown, or changed elsewhere.
     pub(crate) fn drop_turn(&mut self) {
         self.turn = (0, false);
     }
 
-    /// The file the turn belongs to.
     pub(crate) fn turned_file(&self) -> &Path {
         &self.turned_file
     }
 
-    /// The file the turn belongs to was moved or renamed to `to`.
     pub(crate) fn turned_file_moved(&mut self, to: PathBuf) {
         self.turned_file = to;
     }
 
-    /// The page of a multi-page TIFF shown, from 0.
     pub(crate) fn page(&self) -> usize {
         self.page
     }
 
-    /// The frame of an animation stepped to. It is `None` while the animation plays.
+    /// `None` while the animation plays.
     pub(crate) fn frame(&self) -> Option<usize> {
         self.frame
     }
 
-    /// Lets an animation stepped to a frame play on from there. Returns false when it was
-    /// playing already.
+    /// Lets the animation play on from the frame stepped to. Returns false when it was playing
+    /// already.
     pub(crate) fn play_on(&mut self) -> bool {
         self.frame.take().is_some()
     }
@@ -426,17 +363,14 @@ impl Viewing {
         self.crop.is_some()
     }
 
-    /// Edit → Crop begins with `crop`.
     pub(crate) fn start_crop(&mut self, crop: Crop) {
         self.crop = Some(crop);
     }
 
-    /// The crop ends without saving.
     pub(crate) fn stop_crop(&mut self) {
         self.crop = None;
     }
 
-    /// The part being chosen, to change as the pointer drags.
     pub(crate) fn crop_mut(&mut self) -> Option<&mut Crop> {
         self.crop.as_mut()
     }
@@ -445,13 +379,11 @@ impl Viewing {
         self.crop.as_ref()
     }
 
-    /// The part chosen, taken to be saved.
     pub(crate) fn take_crop(&mut self) -> Option<Crop> {
         self.crop.take()
     }
 }
 
-/// For tests of other modules, which start from an image turned by hand.
 #[cfg(test)]
 impl Viewing {
     pub(crate) fn set_turn(&mut self, turn: (u8, bool), file: PathBuf) {
@@ -460,13 +392,9 @@ impl Viewing {
     }
 }
 
-/// The text of something that went wrong or was refused: a failed write, a refusal or another
-/// error. It is a type of its own, so that only the setters of errors take it (`give_error`,
-/// `keep_until_drawn`, `NoticeSender::send_error`, `Told::Error` and `Told::FailedWrite`,
-/// `save_failed` and `tell_failed_write`), and a function that words a failure returns one, so
-/// that its caller cannot give it as an ordinary notice. Before, each caller chose the kind by
-/// hand, and several failures were shown as ordinary notices. A text becomes a failure with
-/// `Failure::from`, and nothing outside this module turns a failure back into a text.
+/// The text of something that went wrong or was refused. A type of its own, so that only the
+/// setters of errors take it and it cannot be given as an ordinary notice. Nothing outside this
+/// module turns it back into a text.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Failure {
     heading: ShownText,
@@ -474,17 +402,16 @@ pub(crate) struct Failure {
 }
 
 impl Failure {
-    /// Returns the failure `heading`, with its `cause` drawn smaller under it.
+    /// `cause` is drawn smaller under `heading`.
     pub(crate) fn because(heading: ShownText, cause: ShownText) -> Self {
         Failure { heading, cause }
     }
 
-    /// Prints the failure on stderr, so that it is told also where no window shows it.
+    /// Prints it on stderr, for where no window shows it.
     pub(crate) fn print(&self) {
         eprintln!("{}", self.message().text());
     }
 
-    /// Returns the failure as a message of a notice.
     fn message(&self) -> NoticeMessage {
         NoticeMessage {
             heading: self.heading.clone(),
@@ -493,8 +420,7 @@ impl Failure {
         }
     }
 
-    /// Returns the failure with its heading put into other words by `reword`, such as a
-    /// failure that says why a folder could not be moved to the trash.
+    /// Returns the failure with its heading put into other words.
     pub(crate) fn reworded(self, reword: impl FnOnce(ShownText) -> ShownText) -> Self {
         Failure {
             heading: reword(self.heading),
@@ -502,21 +428,18 @@ impl Failure {
         }
     }
 
-    /// Returns the failure's text, its cause on a line of its own, for the answer to a
-    /// `--remote … --wait` that a write failed. It is a `String`, which no notice and no
-    /// placeholder of `tf!` takes, so the text cannot be given again as an ordinary notice.
+    /// The text, its cause on a line of its own, for the answer to a `--remote … --wait`. It is a
+    /// `String`, which no notice takes, so it cannot be given again as an ordinary one.
     pub(crate) fn answer_text(&self) -> String {
         self.message().text().to_string()
     }
 
-    /// Returns the failure's text, its cause on a line of its own, for a test to compare.
     #[cfg(test)]
     pub(crate) fn text(&self) -> String {
         self.message().text().to_string()
     }
 }
 
-/// A test gives a failure as a literal.
 #[cfg(test)]
 impl From<&'static str> for Failure {
     fn from(heading: &'static str) -> Self {
@@ -530,10 +453,8 @@ impl From<ShownText> for Failure {
     }
 }
 
-/// One message of a notice: its heading, the detail drawn smaller under it, and its kind. A
-/// notice with an error is drawn with a red stripe and a warning sign, and an ordinary one with
-/// a blue stripe. The caller gives the heading and the detail apart, because a heading cut out
-/// of one text, at its first ": ", was cut inside a file name such as "Trip: Paris.jpg".
+/// The heading and the detail are given apart, because one text cut at its first ": " could be cut
+/// inside a file name such as "Trip: Paris.jpg".
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct NoticeMessage {
     heading: ShownText,
@@ -542,7 +463,6 @@ pub(crate) struct NoticeMessage {
 }
 
 impl NoticeMessage {
-    /// Returns a message of `heading` alone, of the kind `kind`.
     fn new(heading: ShownText, kind: MessageKind) -> Self {
         NoticeMessage {
             heading,
@@ -551,14 +471,11 @@ impl NoticeMessage {
         }
     }
 
-    /// Whether the message tells of something that went wrong: a failed write, a refusal or
-    /// another error.
     fn is_error(&self) -> bool {
         self.kind == MessageKind::Error
     }
 
-    /// Returns the message's text as a screen reader reads it: the heading, and the detail on
-    /// a line of its own.
+    /// The text as a screen reader reads it.
     fn text(&self) -> ShownText {
         match self.detail.is_empty() {
             true => self.heading.clone(),
@@ -570,47 +487,37 @@ impl NoticeMessage {
     }
 }
 
-/// What a message of a notice tells.
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum MessageKind {
-    /// News, such as a file saved.
     Ordinary,
     /// That the window closes when the file operations are done. A failed write that keeps the
-    /// window open makes it untrue, and the message is known by this kind wherever it is shown,
-    /// also in a later notice that a warning kept until drawn made of it (`keep_until_drawn`).
-    /// Before, it was known by its notice's number, which that later notice did not keep.
+    /// window open makes it untrue, so it is known by this kind also in a later notice that
+    /// `keep_until_drawn` made of it.
     CloseWaiting,
-    /// Something that went wrong or was refused.
     Error,
 }
 
-/// The message shown over the image until the next image, with the number it was given. A
-/// screen reader reads a notice out again when it is given again with the same text, and the
-/// number tells it that the notice is new.
+/// The message shown over the image until the next image. Its number tells a screen reader that a
+/// notice with the same text is new.
 #[derive(Default)]
 pub(crate) struct Notice {
-    /// The messages shown, and their number.
+    /// The messages, and their number.
     shown: Option<(Vec<NoticeMessage>, u64)>,
-    /// The texts of the messages shown, one to a line, which `set_shown` keeps.
+    /// The messages' texts, one to a line.
     text: ShownText,
-    /// How many notices were given, so the next one gets a number of its own.
     given: u64,
-    /// The warnings that must reach the user, each with when a frame first drew it. Every
-    /// notice given meanwhile shows them under its own text, until they have been on the
-    /// screen for `READ_TIME`, so a notice that comes soon after cannot hide them.
+    /// The warnings that must reach the user, each with when a frame first drew it. Every notice
+    /// shows them under its own text until they have been on screen for `READ_TIME`.
     kept_until_drawn: Vec<(Failure, Option<Instant>)>,
-    /// How many notices were given when a frame last took the failed writes
-    /// (`show_failed_writes`). A notice with a higher number came since.
+    /// The value of `given` when a frame last took the failed writes: a notice with a higher number
+    /// came since.
     given_when_failures_taken: u64,
 }
 
 impl Notice {
-    /// Returns the notice the window starts with, each of its messages on its own: the
-    /// problems met while starting, `errors`, as errors, and under them that an old marks file
-    /// was left beside the new one, `old_marks_file_left`, and the first of the desktop files
-    /// no longer read, `old_files`, with where to see them all. Before, one message took the
-    /// place of the others. They are told at each start while they are there, because
-    /// remembering that they were told would need a new file or setting, which 1.x freezes.
+    /// The notice the window starts with: the problems met, then the old marks file left, then the
+    /// desktop files no longer read. They are told at each start, because remembering that they
+    /// were told would need a new file or setting.
     pub(crate) fn told_at_start(
         errors: [Option<Failure>; 3],
         old_marks_file_left: Option<ShownText>,
@@ -636,21 +543,18 @@ impl Notice {
         notice
     }
 
-    /// Shows `text`, as a new notice, also when the same text is shown already. The warnings
-    /// that no frame has drawn yet are shown under it.
+    /// Shows `text` as a new notice, also when the same text is shown already, with the warnings
+    /// not yet drawn under it.
     pub(crate) fn give(&mut self, text: ShownText) {
         self.show(vec![NoticeMessage::new(text, MessageKind::Ordinary)]);
     }
 
-    /// Shows `text`, that the window closes when the file operations are done, as `give` does.
-    /// `clear_if_it_tells_of_a_close` takes it away again.
+    /// As `give`, for the text that `clear_if_it_tells_of_a_close` takes away again.
     pub(crate) fn give_close_waiting(&mut self, text: ShownText) {
         self.show(vec![NoticeMessage::new(text, MessageKind::CloseWaiting)]);
     }
 
-    /// Shows `texts` and under them `failures`, each a message of its own, as one notice, such
-    /// as the files added to a collection and the names refused. Given one after the other,
-    /// each would take the place of the one before.
+    /// Shows them all as one notice, as each given alone would take the place of the one before.
     pub(crate) fn give_all(&mut self, texts: Vec<ShownText>, failures: Vec<Failure>) {
         let texts = texts
             .into_iter()
@@ -658,13 +562,11 @@ impl Notice {
         self.show(texts.chain(failures.iter().map(Failure::message)).collect());
     }
 
-    /// Shows `failure` as `give` does, as an error: something that went wrong or was refused.
     pub(crate) fn give_error(&mut self, failure: impl Into<Failure>) {
         self.show(vec![failure.into().message()]);
     }
 
-    /// Shows `firsts`, with the warnings that no frame has drawn yet under them, as a new
-    /// notice.
+    /// Shows `firsts`, with the warnings not yet drawn under them.
     fn show(&mut self, firsts: Vec<NoticeMessage>) {
         let kept = (self.kept_until_drawn.iter()).map(|(warning, _)| warning.message());
         let messages = firsts.into_iter().chain(kept);
@@ -673,7 +575,6 @@ impl Notice {
         self.set_shown(Some((messages, self.given)));
     }
 
-    /// Shows `shown`, or no notice for `None`, and joins its texts for `text`.
     fn set_shown(&mut self, shown: Option<(Vec<NoticeMessage>, u64)>) {
         let messages = shown.iter().flat_map(|(messages, _)| messages);
         let texts: Vec<ShownText> = messages.map(NoticeMessage::text).collect();
@@ -681,11 +582,8 @@ impl Notice {
         self.shown = shown;
     }
 
-    /// Shows `warning` under the notice shown, and under every notice given after it until it
-    /// has been drawn for `READ_TIME` (`frame_drawn`). A warning given as a plain notice was
-    /// hidden by the next notice of the same frame, and so never shown nor read out. One kept
-    /// for a single frame was hidden by a notice a few milliseconds later. It is shown as an
-    /// error.
+    /// Shows `warning` as an error under this notice and every later one, until it has been drawn
+    /// for `READ_TIME`. A single frame is not enough, as a notice milliseconds later would hide it.
     pub(crate) fn keep_until_drawn(&mut self, warning: Failure) {
         let mut messages = self.set_aside().map(|(m, _)| m).unwrap_or_default();
         messages.push(warning.message());
@@ -695,11 +593,9 @@ impl Notice {
         self.kept_until_drawn.push((warning, None));
     }
 
-    /// Shows `failures`, the failed writes that a frame takes, each kept until drawn
-    /// (`keep_until_drawn`), under the notice given since the frame before took them. A notice
-    /// given before that, which the frames since have shown, is taken away first, so a failure
-    /// is not read as part of an older notice. Before, the notice of the same frame was taken
-    /// away too, such as Add to Collection's "added" when the collection's write failed (#301).
+    /// Shows the failed writes that a frame takes, each kept until drawn. A notice older than the
+    /// last frame's is taken away first, so that a failure is not read as part of it. One of this
+    /// frame stays, such as Add to Collection's "added" (#301).
     pub(crate) fn show_failed_writes(&mut self, failures: Vec<Failure>) {
         let since = self.given_when_failures_taken;
         let is_new = (self.shown.as_ref()).is_some_and(|(_, number)| *number > since);
@@ -712,17 +608,16 @@ impl Notice {
         self.given_when_failures_taken = self.given;
     }
 
-    /// Notes that a frame drew the notice at `now`, and lets the warnings go that have been
-    /// drawn for `READ_TIME`. They stay shown until the next notice takes their place.
+    /// Lets the warnings go that have been drawn for `READ_TIME`. They stay shown until the next
+    /// notice.
     pub(crate) fn frame_drawn(&mut self, now: Instant) {
         self.kept_until_drawn.retain_mut(|(_, drawn)| {
             now.saturating_duration_since(*drawn.get_or_insert(now)) < READ_TIME
         });
     }
 
-    /// Takes the notice away, as `clear` does, when it still tells that the window closes when
-    /// the file operations are done (`give_close_waiting`). A notice given after that one does
-    /// not, and stays.
+    /// Takes the notice away when it still tells that the window closes (`give_close_waiting`). A
+    /// later notice stays.
     pub(crate) fn clear_if_it_tells_of_a_close(&mut self) {
         let kinds = self.messages().iter().map(|m| m.kind);
         if kinds
@@ -733,7 +628,7 @@ impl Notice {
         }
     }
 
-    /// Takes the notice away. The warnings that no frame has drawn yet stay shown.
+    /// Takes the notice away. The warnings not yet drawn stay.
     pub(crate) fn clear(&mut self) {
         self.set_shown(None);
         if !self.kept_until_drawn.is_empty() {
@@ -741,45 +636,40 @@ impl Notice {
         }
     }
 
-    /// Returns the text shown, its messages one to a line, or `None` when no notice is shown.
     pub(crate) fn text(&self) -> Option<&str> {
         self.shown.as_ref().map(|_| self.text.as_str())
     }
 
-    /// Returns the text shown, as `text` does, as the shown text a screen reader is given.
     #[cfg(feature = "accessibility")]
     pub(crate) fn shown_text(&self) -> Option<&ShownText> {
         self.shown.as_ref().map(|_| &self.text)
     }
 
-    /// Returns the texts of the errors shown, for a test to tell them from ordinary messages.
     #[cfg(test)]
     pub(crate) fn error_texts(&self) -> Vec<String> {
         let errors = self.messages().iter().filter(|m| m.is_error());
         errors.map(|m| m.text().to_string()).collect()
     }
 
-    /// Returns the messages shown, none when no notice is shown.
     pub(crate) fn messages(&self) -> &[NoticeMessage] {
         self.shown.as_ref().map_or(&[], |(messages, _)| messages)
     }
 
-    /// Returns the number of the notice shown, or `None` when no notice is shown.
     #[cfg(feature = "accessibility")]
     pub(crate) fn number(&self) -> Option<u64> {
         self.shown.as_ref().map(|&(_, number)| number)
     }
 
-    /// Takes the notice away and returns it, with its number, for `put_back`.
+    /// Takes the notice away and returns it, for `put_back`.
     pub(crate) fn set_aside(&mut self) -> Option<(Vec<NoticeMessage>, u64)> {
         let shown = self.shown.take();
         self.text = ShownText::default();
         shown
     }
 
-    /// Shows again the notice that `set_aside` returned, as the same notice, so a screen
-    /// reader that read it does not read it again. `None` takes the notice away. A pair with
-    /// a number that this notice never gave was not set aside, so it is shown as a new notice.
+    /// Shows again what `set_aside` returned, as the same notice, so that a screen reader does not
+    /// read it again. A number that this notice never gave was not set aside, and is shown as a new
+    /// notice.
     pub(crate) fn put_back(&mut self, kept: Option<(Vec<NoticeMessage>, u64)>) {
         match kept {
             Some((messages, number)) if number == 0 || number > self.given => {
@@ -795,9 +685,9 @@ impl Notice {
 impl crate::App {
     // ---- Decoding and painting the image ----
 
-    /// Ask the decoders for file `idx` at the size shown, or at full resolution, unless it is
-    /// there, failed or asked for already. A failure at full resolution does not stop the size
-    /// shown, which is decoded another way (scaled JPEG decoding) and smaller.
+    /// Asks for file `idx`, unless it is there, failed or asked for already. A failure at full
+    /// resolution does not stop the size shown, which is decoded another way (scaled JPEG decoding)
+    /// and smaller.
     pub(crate) fn request_decode(&mut self, idx: usize, full: bool) {
         let have = self
             .list
@@ -812,8 +702,7 @@ impl crate::App {
             self.decoding.last_request_number += 1;
             let path = self.path(idx);
             let max = match full {
-                // The largest texture, also for an SVG, so that a zoom past 100 % draws it
-                // sharp.
+                // Also for an SVG, so that a zoom past 100 % draws it sharp.
                 true => [self.decoding.max_side; 2],
                 false => self.decode_box(idx),
             };
@@ -821,7 +710,6 @@ impl crate::App {
                 (idx, full),
                 (self.decoding.last_request_number, path.clone(), max),
             );
-            // The neighbours are preloaded at their first page.
             let page = if idx == self.list.shown() {
                 self.viewing.page
             } else {
@@ -840,11 +728,9 @@ impl crate::App {
         }
     }
 
-    /// Tells the user that the shown image is not shown at full resolution, and `cause`: the
-    /// size it is shown at, or why its full resolution could not be decoded. It is told once
-    /// for each decode at full resolution, which is asked for once while the image is shown.
+    /// Tells that the shown image is not at full resolution, and `cause`: the size it is shown at,
+    /// or why the decode failed.
     fn tell_not_full_resolution(&mut self, cause: ShownText) {
-        // Why djpeg could not decode its part says more than the size.
         let path = self.path(self.list.shown());
         let cause = match &self.decoding.part_failed {
             Some((failed, why)) if *failed == path => why.clone(),
@@ -854,8 +740,8 @@ impl crate::App {
             .give(crate::tf!("Not shown at full resolution: {cause}", cause));
     }
 
-    /// Takes the decoded part of a large JPEG (`ZoomedPart`) when `d` is the one asked for.
-    /// Returns `d` when it is not, for the other results.
+    /// Takes the decoded part of a large JPEG (`ZoomedPart`) when `d` is the one asked for. Returns
+    /// any other result.
     fn receive_part(&mut self, d: Decoded, ctx: &egui::Context) -> Option<Decoded> {
         let Some(part) = (self.decoding.zoomed_part.as_mut())
             .filter(|p| p.asked.is_some_and(|(n, _)| n == d.request_number))
@@ -869,22 +755,20 @@ impl crate::App {
                 let texture = ctx.load_texture("zoomed part", image, egui::TextureOptions::LINEAR);
                 part.decoded = Some((texture, covers, asked));
             }
-            // The image is decoded whole at a fraction of its size instead (`follow_part`).
             (Some(Err(why)), _) => {
                 self.decoding.part_failed = Some((part.path.clone(), why));
                 self.decoding.zoomed_part = None;
             }
-            // Skipped, as the image was left. When it is shown again, it is asked for again.
+            // Skipped, as the image was left. It is asked for again when it is shown again.
             _ => {}
         }
         None
     }
 
-    /// Keeps the part on screen of a large JPEG decoded (`ZoomedPart`), while the shown image
-    /// is zoomed in past the texture at the window's size. Only one part is asked for at a time,
-    /// and never one inside the part decoded (`next_part`). Returns false
-    /// when the image is not such a JPEG, or djpeg failed on it, so that its full resolution is
-    /// decoded instead.
+    /// Keeps the part on screen of a large JPEG decoded while it is zoomed in past the texture.
+    /// Only one part is asked for at a time, and never one inside the part decoded (`next_part`).
+    /// Returns false when the full resolution must be decoded instead: the image is no such JPEG,
+    /// or djpeg failed on it.
     fn follow_part(&mut self, area: egui::Rect, ppp: f32, scale: f32) -> bool {
         let shown = self.list.shown();
         let path = self.path(shown);
@@ -924,15 +808,13 @@ impl crate::App {
         true
     }
 
-    /// Drops textures outside the preload window, and the full-resolution versions of images
-    /// other than the shown one, and asks for the missing ones.
+    /// Drops the textures no longer needed, and asks for the missing ones.
     pub(crate) fn refill_preload(&mut self) {
         if self.list.files().is_empty() {
             return;
         }
         self.fill_panes();
-        // A slideshow reads ahead the images it planned, so its plan is made again first when
-        // what it was made from changed.
+        // The plan of a slideshow is what it reads ahead.
         self.follow_list_in_slideshow();
         let (window, full) = self.kept_places();
         self.decoding
@@ -949,15 +831,11 @@ impl crate::App {
         self.publish_awaited_images();
     }
 
-    /// Returns the places of the images kept decoded: those that the window shows and shows
-    /// next (`awaited_places`), and the images read ahead on each side, or those a slideshow
-    /// planned. Returns, second, how many of them at the start may be decoded at full
-    /// resolution.
+    /// Returns the places of the images kept decoded, those of `awaited_places` first, and how many
+    /// at the start may be at full resolution.
     pub(crate) fn kept_places(&self) -> (Vec<usize>, usize) {
         let ahead = self.decoding.preload.load(Ordering::Relaxed) as isize;
         let (mut window, full) = self.awaited_places();
-        // A slideshow reads ahead the images it shows next and the one that Left shows, as its
-        // next images are not the list's neighbours.
         let read_ahead: Vec<usize> = match self.slideshow.is_running() {
             true => (self.slideshow.next_places())
                 .chain(self.slideshow.previous_place())
@@ -975,10 +853,9 @@ impl crate::App {
         (window, full)
     }
 
-    /// Returns the places of the images that the window shows and shows next: the shown image
-    /// first, then the compared image or the other panes, which zoom with the shown one and may
-    /// be loaded at full resolution too, then the next images that the slideshow shows. Returns,
-    /// second, how many of them at the start may be decoded at full resolution.
+    /// Returns the places of the images that the window shows, then those a slideshow shows next,
+    /// and how many at the start may be at full resolution: the shown one and those that zoom with
+    /// it.
     fn awaited_places(&self) -> (Vec<usize>, usize) {
         let mut awaited = vec![self.list.shown()];
         for i in self.images_in_other_panes() {
@@ -1002,14 +879,10 @@ impl crate::App {
         (awaited, full)
     }
 
-    /// Tells the walk of a tree on a share which images the window waits for and are not
-    /// decoded yet (`listing::ImagesAwaited`): those it shows and shows next
-    /// (`awaited_places`), and the next and the previous image that an arrow key shows. It is
-    /// called whenever they or their decodes change: when the images kept are chosen again and
-    /// when decodes come in. So an image read ahead whose decode began before it was awaited
-    /// counts as soon as it is the next one. Before, a decode held the walk only when it was
-    /// awaited at its start, and with Preload 2 the next image's decode mostly began as one
-    /// read ahead.
+    /// Tells the walk of a tree on a share which images the window waits for: those of
+    /// `awaited_places`, and the next and previous one that an arrow key shows. Called whenever
+    /// they or their decodes change, so that an image read ahead counts as soon as it is the next
+    /// one.
     pub(crate) fn publish_awaited_images(&self) {
         let pending = self.list.decodes_pending();
         let arrows = [1, -1].into_iter().filter_map(|d| self.step(d, false));
@@ -1021,16 +894,13 @@ impl crate::App {
         self.decoding.images_awaited.set(awaited);
     }
 
-    /// Makes textures of the decoded images that are still wanted, and keeps why for those that
-    /// could not be decoded.
     pub(crate) fn receive_decoded(&mut self, ctx: &egui::Context) {
         while let Ok(d) = self.decoding.decoded.try_recv() {
             let Some(d) = self.receive_part(d, ctx) else {
                 continue;
             };
-            // A result whose job is no longer pending was asked for again, in another page or
-            // look, or its file left the list, and it is skipped. Its place in the list is the
-            // job's now, because the list may have been read again since.
+            // A result no longer pending was asked for again, or its file left the list. The place
+            // is the job's now, because the list may have been read again since.
             let Some(&(idx, full)) = (self.list.decodes_pending().iter())
                 .find(|(_, j)| j.0 == d.request_number)
                 .map(|(k, _)| k)
@@ -1038,16 +908,15 @@ impl crate::App {
                 continue;
             };
             let decoded_for = (self.list.take_decode((idx, full))).map_or([0; 2], |j| j.2);
-            // A file that another one has taken the name of since the list was read is not
-            // shown under the name. The listing that follows finds it and asks for it again.
+            // Another file may have taken the name since the list was read. The listing that
+            // follows finds it and asks for it again.
             let identity = d.read.and_then(|f| std::num::NonZeroU64::new(f.0?.1));
             let wanted = self.is_file(idx, &d.path)
                 && !crate::files::file_io::is_another_file(identity, self.list.identity(idx))
                 && d.rotated == self.config.auto_rotate
                 && d.page.0 == if idx == self.list.shown() { self.viewing.page } else { 0 }
                 && lock_even_if_poisoned(&self.decoding.kept_images).contains(&d.path)
-                // Full resolution is kept for each image on screen: the shown one, the compared
-                // one and the panes of a layout, which zoom together.
+                // The panes and the compared image zoom together.
                 && (!full
                     || idx == self.list.shown()
                     || self.images_in_other_panes().contains(&idx));
@@ -1056,7 +925,6 @@ impl crate::App {
             }
             match d.result {
                 Some(Ok((frames, orig, hist, pages, blurred))) if wanted => {
-                    // A screen-size version must not replace a full-resolution one already loaded.
                     if !full
                         && self
                             .list
@@ -1100,8 +968,8 @@ impl crate::App {
                             read: d.read,
                         },
                     );
-                    // A full-resolution decode keeps fewer frames of a large animation, because
-                    // of its memory budget. The frame stepped to stays among them.
+                    // A full-resolution decode keeps fewer frames of a large animation, because of
+                    // its memory budget.
                     let frames = self
                         .list
                         .loaded_images()
@@ -1126,10 +994,9 @@ impl crate::App {
                     self.list.full_resolution_failed(idx, e);
                 }
                 Some(Err(e)) if wanted => self.list.decode_failed(idx, e),
-                // A worker skipped the image, because it was not among the images kept when the
-                // worker took the job. The user went away from it and came back before the job
-                // was taken, so it is kept again now. Nothing else asks for it while this job is
-                // pending, so it is asked for again here, or the previous image would stay.
+                // A worker skipped the image, because the user had left it, and the user has since
+                // come back. Nothing else asks for it while this job is pending, so it is asked for
+                // again here.
                 None if !full
                     && self.is_file(idx, &d.path)
                     && !self.list.loaded_images().contains_key(&idx)
@@ -1143,8 +1010,8 @@ impl crate::App {
         self.publish_awaited_images();
     }
 
-    /// Has the folder of the image at place `idx`, which is `path`, read again when the image,
-    /// read as `read`, was written since the list was sorted by size or date.
+    /// Has the folder read again when the image was written since the list was sorted by size or
+    /// date. `read` is what it was decoded from.
     fn note_if_written_since_sorted(
         &self,
         idx: usize,
@@ -1155,7 +1022,7 @@ impl crate::App {
         let (Some((by, ..)), Some(key)) = (rows.order(), rows.key(idx)) else {
             return;
         };
-        // What a link was read as is the link's own size and time, not its file's.
+        // A link was listed with its own size and time, not its file's.
         let may_be_a_link = path
             .parent()
             .is_some_and(crate::model::listing::holds_links);
@@ -1164,7 +1031,7 @@ impl crate::App {
         }
     }
 
-    /// Decode the images and thumbnails again, to be shown in other colours.
+    /// Decodes the images and thumbnails again, to be shown in other colours.
     pub(crate) fn redecode(&mut self) {
         self.list.forget_loaded_images();
         self.thumbs_changed();
@@ -1172,7 +1039,7 @@ impl crate::App {
         self.refill_preload();
     }
 
-    /// The textures each pane shows now, for a fade to start from. Returns `None` with fading off.
+    /// What each pane shows now, for a fade to start from. `None` with fading off.
     pub(crate) fn shown_textures(&self) -> Option<Vec<Option<ShownTexture>>> {
         (self.fade_ms() > 0).then(|| {
             (std::iter::once(self.list.shown()).chain(self.list.panes().iter().copied()))
@@ -1186,9 +1053,8 @@ impl crate::App {
         })
     }
 
-    /// Pane `k` fading from another image to `now`. Returns how far the fade is (0 to 1, eased)
-    /// and the image it fades from. It ends the fade when it is done, and asks for the next
-    /// frame while it runs.
+    /// Returns how far pane `k`'s fade to `now` is (0 to 1, eased) and the image it fades from.
+    /// Ends the fade when it is done, and asks for the next frame while it runs.
     pub(crate) fn fading(
         &mut self,
         ctx: &egui::Context,
@@ -1206,12 +1072,10 @@ impl crate::App {
         Some((t * t * (3.0 - 2.0 * t), tex.clone(), *orig))
     }
 
-    /// What to show while the shown image is decoded, and whether it is its thumbnail. When the
-    /// image drawn last is of the same file, decoded again at another size or page, that image
-    /// stays, because it is sharper than the thumbnail. Otherwise it is the thumbnail when
-    /// there is one, and then the image shown before, so browsing does not flash black. A
-    /// video does not get the image before, because ffmpeg takes a while for its frame, and
-    /// another photo stood under its play button.
+    /// What to show while the shown image is decoded, and whether it is its thumbnail. The same
+    /// file drawn last, at another size or page, is sharper than the thumbnail. The image before
+    /// keeps browsing from flashing black, but not for a video, whose frame takes ffmpeg a while:
+    /// another photo would stand under its play button.
     pub(crate) fn placeholder(&self) -> Option<(egui::TextureHandle, [usize; 2], bool)> {
         let name = self.list.files().get(self.list.shown())?;
         let identity = self.list.identity(self.list.shown());
@@ -1232,14 +1096,13 @@ impl crate::App {
             .map(|(t, orig, _)| (t.clone(), *orig, false))
     }
 
-    /// The image shown next to the current one when comparing. It is the other of two selected
-    /// files, and otherwise the next image.
+    /// The image compared with the shown one: the other of two selected files, or the next image.
     pub(crate) fn compared_image(&self) -> Option<usize> {
         if !self.is_comparing {
             return None;
         }
-        // With two selected, it is the other of them. They are not collected first, because
-        // Select All in a large folder would copy the whole selection every frame.
+        // Not collected first, because Select All in a large folder would copy the whole selection
+        // every frame.
         let mut two = self.list.selected().iter().copied();
         match (self.list.selected().len(), two.next(), two.next()) {
             (2, Some(a), Some(b)) => Some(if a == self.list.shown() { b } else { a }),
@@ -1247,9 +1110,8 @@ impl crate::App {
         }
     }
 
-    /// The images in the panes after the first, in the order of the grid. While comparing, it is
-    /// the compared image in the right half. Painting, a click, Alt+arrow and decoding all ask
-    /// this one function, so that each names the image the pane shows.
+    /// The images in the panes after the first, or the compared one. Painting, clicks, Alt+arrow
+    /// and decoding all ask here, so that each names the image the pane shows.
     pub(crate) fn images_in_other_panes(&self) -> Vec<usize> {
         if self.is_comparing {
             self.compared_image().into_iter().collect()
@@ -1258,8 +1120,7 @@ impl crate::App {
         }
     }
 
-    /// The columns and rows of panes on screen. Comparing is two side by side in the one pane
-    /// of its layout.
+    /// The columns and rows on screen. Comparing is two side by side.
     pub(crate) fn pane_grid(&self) -> [usize; 2] {
         if self.is_comparing {
             [2, 1]
@@ -1268,7 +1129,6 @@ impl crate::App {
         }
     }
 
-    /// The layout's slideshow changes one pane at a time.
     pub(crate) fn changes_one_pane_at_a_time(&self) -> bool {
         let layout = &self.config.layout;
         self.config
@@ -1277,8 +1137,8 @@ impl crate::App {
             .any(|l| l == layout)
     }
 
-    /// The panes after the first show the images that follow the shown one, except while a
-    /// slideshow runs, which picks the images of every pane itself.
+    /// Fills the panes after the first with the images that follow the shown one. A slideshow picks
+    /// the images of every pane itself.
     pub(crate) fn fill_panes(&mut self) {
         let [c, r] = layout_grid(&self.config.layout);
         let n = c * r;
@@ -1307,12 +1167,10 @@ impl crate::App {
     pub(crate) fn set_layout(&mut self, layout: &str) {
         self.config.layout = layout.to_owned();
         self.config.save();
-        // Comparing is a layout of its own.
         self.is_comparing = false;
         self.refill_preload();
     }
 
-    /// View → Layout. It shows one image, two or four, and how a slideshow changes them.
     pub(crate) fn layout_menu(&mut self, ui: &mut egui::Ui, chosen: &mut Option<Action>) {
         scroll_menu(ui, with_icon(ui, theme::icon::LAYOUT, tr("Layout")), |ui| {
             menu_item(ui, chosen, Action::NextLayout);
@@ -1325,7 +1183,7 @@ impl crate::App {
                     _ => theme::icon::GRID_FOUR,
                 };
                 let text = with_icon(ui, icon, tr(label));
-                #[allow(clippy::disallowed_methods)] // It has an icon before the text, noted below.
+                #[allow(clippy::disallowed_methods)] // The icon before the text is noted below.
                 let radio = ui.radio(self.config.layout == key, text);
                 if noted(&radio, &tr(label)).clicked() {
                     self.set_layout(key);
@@ -1350,7 +1208,7 @@ impl crate::App {
                 (true, theme::icon::CURSOR, tr("One Image at a Time")),
             ] {
                 let text = with_icon(ui, icon, &label);
-                #[allow(clippy::disallowed_methods)] // It has an icon before the text, noted here.
+                #[allow(clippy::disallowed_methods)] // The icon before the text is noted here.
                 noted(&ui.radio_value(&mut chosen, value, text), &label);
             }
             if chosen != turns {
@@ -1373,10 +1231,8 @@ impl crate::App {
             Some((self.zoom.level.unwrap_or(self.zoom.last_scale) * factor).clamp(0.02, 32.0));
     }
 
-    /// Paints image `i` in `rect`, as one of a layout's panes after the first or as the compared
-    /// image. When zoomed, it has the same zoom and offset as the shown one, and otherwise it is
-    /// fitted. Returns the scale it is drawn at, for the status bar, and `None` while it is
-    /// decoded or for the compared image. `k` is the pane's number, for a slideshow fading it.
+    /// Paints image `i` in `rect`, as pane `k` or as the compared image, zoomed as the shown one
+    /// is. Returns the scale it is drawn at, `None` while it is decoded or for the compared image.
     pub(crate) fn paint_pane(
         &mut self,
         ui: &egui::Ui,
@@ -1385,8 +1241,6 @@ impl crate::App {
         zoom: Option<f32>,
         k: Option<usize>,
     ) -> Option<f32> {
-        // When zoomed in further than the screen-size version holds, the full resolution is
-        // loaded.
         let sharper = self.list.loaded_images().get(&i).is_some_and(|s| {
             !s.is_full_resolution
                 && zoom.is_some_and(|z| {
@@ -1420,7 +1274,6 @@ impl crate::App {
         Some(scale)
     }
 
-    /// The name of image `i` in the top left corner of `rect`.
     pub(crate) fn paint_name(&self, ui: &egui::Ui, rect: egui::Rect, i: usize) {
         let p = ui.painter();
         let font = egui::TextStyle::Body.resolve(ui.style());
@@ -1430,7 +1283,6 @@ impl crate::App {
         p.galley(text.min, galley, egui::Color32::WHITE);
     }
 
-    /// The shown image's histogram in the bottom right corner of `area`.
     pub(crate) fn paint_histogram(&self, ui: &egui::Ui, area: egui::Rect) {
         let Some(loaded) = self.list.loaded_images().get(&self.list.shown()) else {
             return;
@@ -1471,7 +1323,6 @@ impl crate::App {
         }
     }
 
-    /// Full screen info in the top left corner, from the template in Preferences.
     pub(crate) fn paint_full_screen_info(&mut self, ui: &mut egui::Ui, area: egui::Rect) {
         let text = self.full_screen_info_text(ui.ctx());
         if text.is_empty() {
@@ -1491,14 +1342,14 @@ impl crate::App {
         p.galley(at.min + egui::vec2(10.0, 6.0), galley, egui::Color32::WHITE);
     }
 
-    /// Returns the full screen info's text for the image shown, from the template in
-    /// Preferences. Its EXIF is asked for here, and its fields fill once it is read.
+    /// The template in Preferences filled in for the shown image. Its EXIF is asked for here, and
+    /// fills in once it is read.
     pub(crate) fn full_screen_info_text(&mut self, ctx: &egui::Context) -> ShownText {
         self.request_and_take_exif(ctx);
         let path = self.path(self.list.shown());
         let marks = self.mark_text(self.list.shown());
         let meta = self.info_panel.saved_drawn_for(&path);
-        // What the file says is shown on the lines of the template, its line breaks as escapes.
+        // Line breaks in what the file says are shown as escapes, so only the template makes lines.
         let said = ShownText::from_file_text_on_one_line;
         fill_template(
             &self.config.full_screen_info_template,
@@ -1530,12 +1381,10 @@ impl crate::App {
         )
     }
 
-    /// Window → Projector. It is a second window, for another screen or a projector, with only
-    /// the shown image as the main window shows it, fitted or, when zoomed, the same part of it
-    /// scaled to this window. It runs in the same process, so the textures are shared and
-    /// nothing is decoded twice. Wayland lets no program put a window on a chosen screen, so
-    /// the user drags it there, and F or a double-click makes it full screen. Its keys browse
-    /// the main window.
+    /// Window → Projector: a second window with only the shown image, for another screen. It is of
+    /// the same process, so textures are shared and nothing is decoded twice. Wayland lets no
+    /// program choose the screen of a window, so the user drags it there. Its keys browse the main
+    /// window.
     pub(crate) fn projector_window(&mut self, ctx: &egui::Context) {
         let id = egui::ViewportId::from_hash_of("glimt projector");
         let title = tr("Glimt Projector");
@@ -1558,8 +1407,7 @@ impl crate::App {
             let frame = egui::Frame::NONE.fill(egui::Color32::from_rgb(r, g, b));
             egui::CentralPanel::default().frame(frame).show(ui, |ui| {
                 let area = ui.max_rect();
-                // When the projector is larger than the main view (full screen on a big screen),
-                // the images are decoded again to its size, because they were too small for it.
+                // A projector larger than the main view needs the images decoded again to its size.
                 let ppp = pctx.pixels_per_point();
                 let size = [(area.width() * ppp) as u32, (area.height() * ppp) as u32];
                 if let Some(old) = self.window.projector_resized(size) {
@@ -1568,8 +1416,7 @@ impl crate::App {
                         self.decoding.view_box[1].max(old[1]),
                     ];
                     let grown = size[0] > had[0] || size[1] > had[1];
-                    // This happens only then. A projector smaller than the view shows the images
-                    // it has, and dragging its edge decodes nothing again.
+                    // Dragging the edge of a projector smaller than the view decodes nothing again.
                     if grown {
                         self.list.keep_full_resolution_only();
                         self.refill_preload();
@@ -1593,7 +1440,6 @@ impl crate::App {
         }
     }
 
-    /// The shown image in the projector's `area`, as `view` showed it, and the pointer's ring.
     pub(crate) fn paint_projector(&self, ui: &egui::Ui, area: egui::Rect) {
         let Some(loaded) = self.list.loaded_images().get(&self.list.shown()) else {
             return;
@@ -1608,7 +1454,7 @@ impl crate::App {
         } else {
             fit.min(1.0)
         };
-        // When zoomed, it shows the same part of the image, as large as this window allows.
+        // When zoomed, the same part of the image, as large as this window allows.
         let (scale, pan) = match self.last_image_area {
             Some(v) if v.zoomed => {
                 let k = (area.width() * ppp / (v.area.width() * v.ppp))
@@ -1625,7 +1471,7 @@ impl crate::App {
         }
         let tex = self.texture(loaded, ui.ctx());
         paint_turned(ui, tex, rect, self.viewing.turn, egui::Color32::WHITE);
-        // Where the pointer is over the main window's image, to point things out.
+        // To point things out.
         if self.config.projector_pointer
             && let Some(v) = self.last_image_area
             && let Some(at) = v.pointer
@@ -1645,7 +1491,6 @@ impl crate::App {
         }
     }
 
-    /// The frame of the shown animation playing now.
     pub(crate) fn playing_frame(&self) -> usize {
         let loaded = self.list.loaded_images().get(&self.list.shown());
         match self.config.animate {
@@ -1654,8 +1499,7 @@ impl crate::App {
         }
     }
 
-    /// What `loaded` shows now, in the main window and on the projector alike. It is the frame
-    /// stepped to, the frame playing, or the image.
+    /// What `loaded` shows now, in the main window and on the projector alike.
     pub(crate) fn texture<'a>(
         &self,
         loaded: &'a LoadedImage,
@@ -1668,7 +1512,7 @@ impl crate::App {
         }
     }
 
-    /// The frame (or page) shown now. It is the one stepped to, and otherwise the page.
+    /// The frame stepped to, or the page.
     pub(crate) fn shown_frame(&self) -> usize {
         let animated = self
             .list
@@ -1682,19 +1526,18 @@ impl crate::App {
         }
     }
 
-    /// The shown image is an animation, of more than one frame.
     pub(crate) fn is_animated(&self) -> bool {
         (self.list.loaded_images().get(&self.list.shown())).is_some_and(|s| s.frames.len() > 1)
     }
 
-    /// The frames, or pages, of the shown file, for the status bar and the File menu's entries.
+    /// Frames or pages.
     pub(crate) fn frame_count(&self) -> usize {
         (self.list.loaded_images().get(&self.list.shown()))
             .map_or(1, |s| s.frames.len().max(s.pages))
     }
 
-    /// The image area. It shows the shown image in one or more panes, compare, zoom and drag,
-    /// the overlay, and the film strip in full screen. Returns what a click there asked for.
+    /// The image area: the panes, the overlays and the film strip. Returns what a click there asked
+    /// for.
     pub(crate) fn image_area(
         &mut self,
         ctx: &egui::Context,
@@ -1703,7 +1546,6 @@ impl crate::App {
         bare: bool,
     ) {
         let ppp = ctx.pixels_per_point();
-        // Actions from the image area, run after drawing it.
         let mut later = None;
         let mut clicked_pane = None;
         egui::CentralPanel::default()
@@ -1715,7 +1557,6 @@ impl crate::App {
                 let [cols, rows] = layout_grid(&self.config.layout);
                 let (panes, area, right) =
                     pane_rects(ui.max_rect(), [cols, rows], self.is_comparing);
-                // The wheel and dragging work over every pane, and the compared half.
                 let several = panes.len() > 1 || right.is_some();
                 let input = if several { ui.max_rect() } else { area };
                 let response = ui.allocate_rect(input, egui::Sense::click_and_drag());
@@ -1754,8 +1595,6 @@ impl crate::App {
                 if self.viewing.crop.is_some() {
                     self.crop_over(ctx, ui, &response, area, scale, ppp);
                 }
-                // A video gets a play button over the preview frame (click or Enter). It can be
-                // read on any frame, also in the slideshow and in full screen.
                 #[cfg(feature = "video")]
                 if (self.list.files().get(self.list.shown()))
                     .is_some_and(|f| is_video(Path::new(f)))
@@ -1763,8 +1602,7 @@ impl crate::App {
                 {
                     later = Some(Action::PlayVideo);
                 }
-                // With several panes, the name is shown in each pane or in none (after the panes
-                // are drawn), rather than the shown image's details in one.
+                // With several panes, each has its name or none does.
                 if panes.len() == 1
                     && bare
                     && self.config.full_screen_info
@@ -1776,8 +1614,6 @@ impl crate::App {
                     self.paint_histogram(ui, area);
                 }
                 clicked_pane = self.paint_panes(ui, &panes, area, right, [cols, rows], bare);
-                // In full screen, a film strip of the images around this one shows while the
-                // pointer is near the bottom.
                 if fullscreen && !self.window.is_kiosk() && !self.list.files().is_empty() {
                     clicked_pane = self.filmstrip(ui, ui.max_rect()).or(clicked_pane);
                 }
@@ -1794,7 +1630,7 @@ impl crate::App {
         }
     }
 
-    /// A size `[w, h]` of the shown image as it is on screen, after its quarter turns.
+    /// A size `[w, h]` of the shown image after its quarter turns.
     fn turned_size(&self, [w, h]: [usize; 2]) -> [usize; 2] {
         if self.viewing.turn.0 % 2 == 1 {
             [h, w]
@@ -1803,8 +1639,8 @@ impl crate::App {
         }
     }
 
-    /// A drag pans the image at `scale`, only along a side where it is larger than `area` and
-    /// only up to its edge, so an image that fits stays put.
+    /// A drag pans the image, only along a side where it is larger than `area` and only up to its
+    /// edge.
     fn pan_within(&mut self, response: &egui::Response, area: egui::Rect, scale: f32, ppp: f32) {
         let orig = (self
             .list
@@ -1813,7 +1649,6 @@ impl crate::App {
             .map(|s| s.original_size))
         .or(self.decoding.last_drawn.as_ref().map(|d| d.1));
         if let Some([w, h]) = orig.map(|o| self.turned_size(o)) {
-            // Choosing a part to crop, a drag draws it instead.
             if response.dragged() && self.viewing.crop.is_none() {
                 self.zoom.offset += response.drag_delta();
             }
@@ -1824,13 +1659,10 @@ impl crate::App {
         }
     }
 
-    /// Decodes the image again when it needs it. When it is not zoomed, it is decoded again at
-    /// window size when the box the view decodes into has grown past the one the texture was
-    /// made for, and the previous texture is shown meanwhile. The box decides, not the
-    /// texture's size, because the decoders round. The same box gives the same texture, so the
-    /// image is not decoded again and again. When it is zoomed, it gets full resolution, also
-    /// where the size shown is larger than a texture may be (`long`), and a JPEG too large for
-    /// one texture or decode gets the part on screen instead (`follow_part`).
+    /// Decodes the image again when the view has outgrown the box its texture was made for, or,
+    /// when it is zoomed, at full resolution. The box decides, not the texture's size, because the
+    /// decoders round, and a comparison of sizes would decode again and again. A JPEG too large for
+    /// one texture or decode (`long`) gets the part on screen (`follow_part`).
     fn decode_again_if_needed(&mut self, area: egui::Rect, ppp: f32, scale: f32, long: u32) {
         let loaded = self.list.loaded_images().get(&self.list.shown());
         let decode_box = self.decode_box(self.list.shown());
@@ -1852,12 +1684,11 @@ impl crate::App {
         let too_small = loaded.is_some_and(|s| {
             !s.is_full_resolution && too_small(s.texture.resolution(), s.original_size, scale, view)
         });
-        // When not zoomed, the image is decoded again to the size shown, which the decoders'
-        // limit now holds. It gets full resolution only where that is larger than a texture may
-        // be.
+        // Not zoomed, it needs full resolution only where the size shown is larger than a texture
+        // may be.
         let fits = loaded.is_some_and(|s| fits_texture(s.original_size, scale, long));
         let fitted = self.zoom.level.is_none() && fits;
-        // A part of a large JPEG goes with the texture under it, and when the image is fitted.
+        // A part of a large JPEG goes with the texture under it.
         let under = loaded.map(|s| s.texture.id());
         if fitted || (self.decoding.zoomed_part.as_ref()).is_some_and(|p| Some(p.under) != under) {
             self.decoding.zoomed_part = None;
@@ -1870,7 +1701,6 @@ impl crate::App {
         }
     }
 
-    /// Edit → Crop over the shown image in `area` at `scale`. The part is chosen by a drag.
     fn crop_over(
         &mut self,
         ctx: &egui::Context,
@@ -1896,9 +1726,8 @@ impl crate::App {
         }
     }
 
-    /// Paints the other panes and the compared half `right`. It keeps what each pane shows, for
-    /// the status bar (the one under the pointer is outlined), and the names in each pane.
-    /// Returns the pane clicked, whose image becomes the shown one.
+    /// Paints the panes after the first, or the compared half `right`, and the names. Returns the
+    /// pane clicked, whose image becomes the shown one.
     fn paint_panes(
         &mut self,
         ui: &mut egui::Ui,
@@ -1909,10 +1738,9 @@ impl crate::App {
         bare: bool,
     ) -> Option<usize> {
         let mut clicked_pane = None;
-        // What each pane shows, for the status bar, which tells the one under the pointer.
+        // For the status bar, which tells the one under the pointer.
         let mut shown = vec![(self.list.shown(), Some(self.zoom.last_scale))];
-        // The compared half is the one other pane while comparing. It has a line between the
-        // halves and always its name, and a slideshow does not fade it.
+        // The compared half always has its name, and a slideshow does not fade it.
         let others = match right {
             Some(right) => {
                 ui.painter().vline(
@@ -1930,7 +1758,6 @@ impl crate::App {
             if right.is_some() {
                 self.paint_name(ui, *rect, i);
             }
-            // A click makes it the shown image, in the first pane.
             let pane = ui.interact(*rect, ui.scope_id().with(("pane", k)), egui::Sense::click());
             let name = self.name(i);
             pane.widget_info(|| crate::ui::menus::spoken(egui::Role::Image, true, &name));
@@ -1944,7 +1771,7 @@ impl crate::App {
         };
         let pointer = ui.ctx().pointer_hover_pos();
         let hovered = pointer.and_then(|p| rects.iter().position(|r| r.contains(p)));
-        // The pane the status bar tells about gets a thin outline.
+        // The pane the status bar tells about.
         if let Some(k) = hovered.filter(|_| rects.len() > 1 && !bare)
             && k < shown.len()
         {
@@ -1968,20 +1795,17 @@ impl crate::App {
         clicked_pane
     }
 
-    /// Works out the view's box the shown image is decoded into (`view_box`), from the fit mode
-    /// and, in Fill, the image's shape. Returns the longest side a texture may have.
+    /// Sets the box the shown image is decoded into (`view_box`). Returns the longest side a
+    /// texture may have.
     pub(crate) fn decode_size(&mut self, area: egui::Rect, ppp: f32, max_fit: f32) -> u32 {
-        // The image area counts, not the whole screen, so a small window on a 4K screen needs a
-        // fraction of the memory (3840×2160 is 33 MB per image).
+        // The image area, not the screen: an image for a whole 4K screen is 33 MB.
         let [w, h] = [(area.width() * ppp) as u32, (area.height() * ppp) as u32];
         let quarter = self.viewing.turn.0 % 2 == 1;
         let turned = |[w, h]: [usize; 2]| if quarter { [h, w] } else { [w, h] };
         let mode = self.config.fit_mode;
-        // The image is decoded to the size shown, which is the view for a whole image. Fit
-        // Width and Fit Height fill one side and may need up to the screen on the other,
-        // whatever the image, so the neighbours read ahead are sharp too. Fill depends on the
-        // image's shape. It uses the image's size at its scale once that is known (also while
-        // it is decoded again, from the image drawn), and otherwise the longer side.
+        // Fit Width and Fit Height may need up to the screen on the other side, whatever the image,
+        // so the neighbours read ahead are sharp too. Fill depends on the image's shape, and uses
+        // the longer side until its size is known.
         let long = self.decoding.max_side;
         let orig = (self
             .list
@@ -2005,7 +1829,7 @@ impl crate::App {
         long
     }
 
-    /// The box file `idx` is shrunk into for the view and the projector, as `decode_box`.
+    /// The box file `idx` is shrunk into, for the view and the projector.
     pub(crate) fn decode_box(&self, idx: usize) -> [u32; 2] {
         decode_box(
             self.decoding.view_box,
@@ -2017,9 +1841,8 @@ impl crate::App {
         )
     }
 
-    /// Paints the shown image in `area` at `scale`, turned as the view is, fading from the one
-    /// before in a slideshow. While it is decoded, it paints the thumbnail or the image before,
-    /// and otherwise why there is no image.
+    /// Paints the shown image in `area`, fading from the one before in a slideshow. While it is
+    /// decoded, it paints `placeholder`, and otherwise why there is no image.
     pub(crate) fn paint_shown(
         &mut self,
         ctx: &egui::Context,
@@ -2044,10 +1867,9 @@ impl crate::App {
                 / ppp;
             let rect = egui::Rect::from_center_size(area.center() + self.zoom.offset, size);
             let tex = self.texture(loaded, ctx);
-            // Within its pane or half, which zoom makes it overflow.
+            // Zoom makes it overflow its pane.
             let clip = ui.clip_rect();
             ui.set_clip_rect(area.intersect(clip));
-            // While a slideshow fades, the image before goes as this one comes.
             let shown = match &fade {
                 Some((t, old, orig)) => {
                     let look = (self.config.enlarge, mode);
@@ -2064,7 +1886,6 @@ impl crate::App {
                 paint_checker(ui.painter(), rect, self.viewing.turn.0, alpha(shown));
             }
             paint_turned(ui, tex, rect, self.viewing.turn, alpha(shown));
-            // The part of a large JPEG decoded at the zoom shown, over the image, turned with it.
             if let Some((part, covers, _)) = (self.decoding.zoomed_part.as_ref())
                 .filter(|p| p.under == loaded.texture.id())
                 .and_then(|p| p.decoded.as_ref())
@@ -2078,8 +1899,7 @@ impl crate::App {
                 self.list.identity(self.list.shown()),
             );
             self.decoding.last_drawn = Some((loaded.texture.clone(), loaded.original_size, file));
-            // The projector follows this view, and the pointer measured from the image's
-            // centre.
+            // The projector follows this view.
             let centre = area.center() + self.zoom.offset;
             let pointer = (ctx.pointer_hover_pos())
                 .filter(|p| area.contains(*p))
@@ -2095,8 +1915,7 @@ impl crate::App {
         } else if let Some((tex, orig, thumb)) = self.placeholder()
             && !self.list.decode_errors().contains_key(&self.list.shown())
         {
-            // A thumbnail fills the area, as the image will, while the image before keeps its
-            // size.
+            // A thumbnail fills the area, as the image will, while the image before keeps its size.
             let size = egui::vec2(orig[0] as f32, orig[1] as f32);
             let fit = (area.width() * ppp / size.x).min(area.height() * ppp / size.y);
             let fit = if thumb { fit } else { fit.min(max_fit) };
@@ -2118,8 +1937,7 @@ impl crate::App {
             } else {
                 ShownText::default()
             };
-            // The text is broken into lines that fit, because an error, such as a decoder's
-            // message, can be long.
+            // An error, such as a decoder's message, can be long.
             let (font, grey) = (egui::FontId::proportional(16.0), egui::Color32::GRAY);
             let width = (area.width() - 32.0).max(80.0);
             let galley = ui.painter().layout_shown_wrapped(&text, font, grey, width);
@@ -2128,10 +1946,8 @@ impl crate::App {
         }
     }
 
-    /// Paints the notice at the foot of `area` on a dark card, wrapped to at most 70 % of the
-    /// area's width. A stripe at the card's left edge tells an error (red, with a warning
-    /// sign) from an ordinary notice (blue). This is the one place a notice is shown, so a
-    /// screen reader hears every notice from here.
+    /// Paints the notice on a dark card at the foot of `area`. This is the one place a notice is
+    /// shown, so a screen reader hears every notice from here.
     pub(crate) fn paint_notice(&self, ui: &egui::Ui, area: egui::Rect) {
         #[cfg(feature = "accessibility")]
         crate::ui::accessibility::speak_notice(ui, area, &self.notice);
@@ -2169,15 +1985,13 @@ impl crate::App {
         painter.galley(text_at + egui::vec2(sign, 0.0), galley, NOTICE_HEADING);
     }
 
-    /// Paints the window's ID large in the middle of `area` while `--remote identify` asks for
-    /// it, so that a user with several windows can see which is which. A frame is asked for at
-    /// the end of that time, so the ID goes away without other input.
+    /// Paints the window's ID large while `--remote identify` asks for it. A frame is asked for at
+    /// the end of that time, so that the ID goes away without other input.
     pub(crate) fn paint_window_id(&self, ui: &egui::Ui, area: egui::Rect) {
         let Some(left) = self.remote.identify_time_left() else {
             return;
         };
         ui.ctx().request_repaint_after(left);
-        // The window's ID, the user's own --name, shown as the title shows it.
         let id = ShownText::from_file_text_on_one_line(&crate::features::remote::window_id());
         let size = (area.height() / 6.0).clamp(32.0, 160.0);
         let (font, white) = (egui::FontId::proportional(size), egui::Color32::WHITE);
@@ -2189,10 +2003,9 @@ impl crate::App {
         ui.painter().galley(at, galley, white);
     }
 
-    /// The wheel over the image. It zooms about the point under the pointer (Ctrl+wheel, or
-    /// every wheel with wheel_zoom). Otherwise a notch goes to the next or previous image, which
-    /// it returns. `fit` is the zoom that fits, `area` the first pane (or compared half), and
-    /// `right` the other half when comparing.
+    /// The wheel over the image: zooms about the point under the pointer (Ctrl+wheel, or every
+    /// wheel with wheel_zoom), or returns the step to the next or previous image. `fit` is the zoom
+    /// that fits, and `right` the compared half.
     pub(crate) fn wheel_input(
         &mut self,
         ctx: &egui::Context,
@@ -2226,7 +2039,7 @@ impl crate::App {
         if self.config.wheel_zoom {
             factor *= 1.0 + scroll / 400.0;
         } else {
-            // One notch is one image, and touchpad deltas add up to a notch.
+            // A touchpad's deltas add up to a notch.
             self.zoom.wheel_notches += notches;
             if self.zoom.wheel_notches.abs() >= 1.0 {
                 let up = self.zoom.wheel_notches > 0.0;
@@ -2238,10 +2051,9 @@ impl crate::App {
             let old = self.zoom.level.unwrap_or(fit);
             let new = (old * factor).clamp(0.02, 32.0);
             self.zoom.level = Some(new);
-            // Keep the point under the pointer in place, as in other viewers.
             if let Some(p) = response.hover_pos() {
-                // The zoom is about the centre of the pane under the pointer, because the panes
-                // share the offset.
+                // The panes share the offset, so the zoom is about the centre of the one under the
+                // pointer.
                 let under = (right.iter().chain(panes))
                     .find(|r| r.contains(p))
                     .map_or(area, |r| if *r == panes[0] { area } else { *r });
@@ -2252,14 +2064,12 @@ impl crate::App {
         step
     }
 
-    /// Enter. A video plays in the player (an image has nothing to play), and a slideshow waits
-    /// meanwhile until P resumes it.
     #[cfg_attr(not(feature = "video"), allow(unused_variables))] // ctx plays a video only
     pub(crate) fn play_video(&mut self, ctx: &egui::Context) {
         #[cfg(feature = "video")]
         if is_video(&self.location()) {
             self.open_in(&self.config.video_player, vec![self.location()]);
-            // The slideshow waits while the video plays, until P resumes it.
+            // Until P resumes it.
             if self.slideshow.is_running() {
                 self.slideshow.pause();
                 self.update_window_title(ctx);
@@ -2267,8 +2077,7 @@ impl crate::App {
         }
     }
 
-    /// Ctrl+Page Up/Down on an animation. It stops at the frame before or after the one shown,
-    /// and A plays on from there.
+    /// Ctrl+Page Up/Down on an animation. It stops there, and A plays on.
     pub(crate) fn step_frame(&mut self, action: Action) {
         let n = self
             .list
@@ -2282,7 +2091,7 @@ impl crate::App {
         });
     }
 
-    /// Ctrl+Page Up/Down. It decodes the next or previous page of a multi-page image anew.
+    /// Ctrl+Page Up/Down in a multi-page image.
     pub(crate) fn step_page(&mut self, action: Action) {
         let pages = self
             .list
@@ -2297,18 +2106,16 @@ impl crate::App {
             self.viewing.page = page;
             self.list.forget_loaded_image(self.list.shown());
             self.list.forget_decodes_of(self.list.shown());
-            // A page that failed says nothing about the next one, which is tried.
+            // A page that failed says nothing about the next one.
             self.list.forget_decode_error(self.list.shown());
             self.refill_preload();
         }
     }
 
-    /// Alt+arrow. As with a click on that pane, its image becomes the shown one, in the first
-    /// pane.
+    /// Alt+arrow: the pane's image becomes the shown one, as with a click on it.
     pub(crate) fn go_to_pane(&mut self, ctx: &egui::Context, action: Action) {
         let [cols, rows] = self.pane_grid();
-        // In one column there is no pane to the side, and in one row none above or below. The
-        // key does nothing there, rather than what another arrow does.
+        // In one column there is no pane to the side, and in one row none above or below.
         let across = matches!(action, Action::PaneLeft | Action::PaneRight);
         if cols * rows > 1 && if across { cols == 1 } else { rows == 1 } {
             return;
@@ -2320,8 +2127,8 @@ impl crate::App {
             Action::PaneUp => -cols,
             _ => cols,
         };
-        // Forward, the panes say which image is there, because a slideshow may change them one
-        // at a time. Back, the list says it.
+        // Forward, the panes say which image is there, because a slideshow may change them one at a
+        // time.
         let pane = (step > 0)
             .then(|| self.images_in_other_panes().get(step as usize - 1).copied())
             .flatten();
@@ -2330,7 +2137,6 @@ impl crate::App {
         }
     }
 
-    /// E. It shows two images side by side, in one pane.
     pub(crate) fn toggle_compare(&mut self) {
         self.is_comparing = !self.is_comparing;
         if self.is_comparing && self.config.layout != "1" {
@@ -2340,12 +2146,11 @@ impl crate::App {
         self.refill_preload();
     }
 
-    /// Turns or mirrors the shown image for viewing, until it is saved. To mirror or flip what
-    /// is on screen after a turn, it mirrors the image first and turns the other way. (A flip
-    /// is a mirror and half a turn.)
+    /// Turns or mirrors the shown image for viewing, until it is saved. After a turn, mirroring
+    /// what is on screen mirrors the image first and turns the other way.
     pub(crate) fn turn(&mut self, action: Action) {
-        // Until the image is saved, the old picture shows. Turned again, it would be saved
-        // twice, into the same temporary file.
+        // Until the image is saved, the old picture shows. Turned again, it would be saved twice,
+        // into the same temporary file.
         if self
             .file_operations
             .is_saving(&self.path(self.list.shown()))
@@ -2365,8 +2170,7 @@ impl crate::App {
         };
     }
 
-    /// Fit, Fit Width, Fit Height and Fill. These modes stay for the next images, as
-    /// ImageGlass's do, and X goes back to the whole image.
+    /// These modes stay for the next images, until X.
     pub(crate) fn set_fit_mode(&mut self, action: Action) {
         self.zoom.fit();
         self.config.fit_mode = match action {
@@ -2379,9 +2183,8 @@ impl crate::App {
     }
 }
 
-/// Where an image of `orig` is drawn in `rect`, and its scale. It is drawn at the `zoom` and
-/// pan given, and otherwise fitted in fit `mode`, centred, and larger than its size only with
-/// `enlarge`.
+/// Where an image of `orig` is drawn in `rect`, and its scale: at the `zoom` and pan given, or
+/// fitted in `mode`, larger than its size only with `enlarge`.
 pub(crate) fn placed(
     rect: egui::Rect,
     orig: [usize; 2],
@@ -2398,8 +2201,7 @@ pub(crate) fn placed(
     (at, scale)
 }
 
-/// `tex` drawn in `rect` (its size before turning), turned by quarter `turns` and mirrored as
-/// the view is, tinted.
+/// Draws `tex` in `rect` (its size before turning), turned by quarter `turns` and mirrored.
 pub(crate) fn paint_turned(
     ui: &egui::Ui,
     tex: &egui::TextureHandle,
@@ -2410,8 +2212,7 @@ pub(crate) fn paint_turned(
     paint_turned_about(ui, tex, rect, turn, tint, rect.center());
 }
 
-/// `tex` drawn as `paint_turned` draws it, turned about `pivot`, such as a part of an image
-/// turned about the image's centre.
+/// As `paint_turned`, about `pivot`, for a part turned about the image's centre.
 pub(crate) fn paint_turned_about(
     ui: &egui::Ui,
     tex: &egui::TextureHandle,
@@ -2432,8 +2233,8 @@ pub(crate) fn paint_turned_about(
         .paint_at(ui, rect);
 }
 
-/// Paints a checkerboard under the image at `rect`, turned as the image is, for an image that is
-/// transparent. It is one quad of a repeating 2×2 texture, with 8-point squares at any size.
+/// Paints a checkerboard under a transparent image, with 8-point squares at any size, as one quad
+/// of a repeating 2×2 texture.
 pub(crate) fn paint_checker(p: &egui::Painter, rect: egui::Rect, turns: u8, tint: egui::Color32) {
     let ctx = p.ctx();
     let id = egui::Id::unique("checkerboard");
@@ -2454,15 +2255,14 @@ pub(crate) fn paint_checker(p: &egui::Painter, rect: egui::Rect, turns: u8, tint
     p.image(tex.id(), rect, uv, tint);
 }
 
-/// A tint that fades to `alpha` (0 to 1). A fade draws the image before at 1 - t⁴ under the new
-/// one at t. The sum stays near full brightness, where 1 - t would darken the middle.
+/// The tint of a fade. The image before is drawn at 1 - t⁴ under the new one at t, which keeps the
+/// sum near full brightness, where 1 - t would darken the middle.
 pub(crate) fn alpha(a: f32) -> egui::Color32 {
     egui::Color32::from_white_alpha((a.clamp(0.0, 1.0) * 255.0) as u8)
 }
 
 /// The scale (screen pixels per image pixel) at which an image of `size` fits `view`, both in
-/// pixels, in fit `mode`. Mode 0 fits the whole image, 1 its width, 2 its height, and 3 fills
-/// the view.
+/// pixels. Mode 0 fits the whole image, 1 its width, 2 its height, and 3 fills the view.
 pub(crate) fn fit_scale(view: egui::Vec2, size: [f32; 2], mode: u8) -> f32 {
     let (x, y) = (view.x / size[0], view.y / size[1]);
     match mode {
@@ -2473,16 +2273,13 @@ pub(crate) fn fit_scale(view: egui::Vec2, size: [f32; 2], mode: u8) -> f32 {
     }
 }
 
-/// Whether a texture of `tex` is too small to show an image of `orig` zoomed to `scale` in a
-/// view of `view` pixels (all unturned). Then full resolution is loaded, once.
+/// Whether a texture of `tex` is too small to show an image of `orig` zoomed to `scale` in `view`
+/// pixels (all unturned), so that full resolution is loaded.
 ///
-/// The decoders fit an image into a box of whole pixels. The side that fills the view comes out
-/// within a pixel or so of it, and the other side is worked out from it, so one pixel there is
-/// `orig` side to side here. (4000×2657 into a box 1328 high is 1998 wide, where 1328.9 high
-/// shows it 2000.6 wide.) When it is short by more than that on any side, it is decoded again,
-/// which then gives a texture within that pixel or so, so it is not decoded again and again. A
-/// strip of 10000×5 grown from 1920 to 3840 wide is too small by its width, because its height
-/// fills nothing.
+/// The decoders fit an image into a box of whole pixels, and the side worked out from the other can
+/// be short by one of its pixels, which is `orig` side to side here. (4000×2657 into a box 1328
+/// high is 1998 wide, where 1328.9 high shows it 2000.6 wide.) Only a texture short by more than
+/// that is decoded again, so it is not decoded again and again.
 pub(crate) fn too_small(tex: [usize; 2], orig: [usize; 2], scale: f32, view: [f32; 2]) -> bool {
     (0..2).any(|i| {
         let j = 1 - i;
@@ -2493,26 +2290,23 @@ pub(crate) fn too_small(tex: [usize; 2], orig: [usize; 2], scale: f32, view: [f3
     })
 }
 
-/// Whether an image decoded into the box `was`, to a texture of `tex`, is decoded again for the
-/// box `now`. That happens when `now` is larger on a side, unless the texture is the whole image
-/// already.
+/// Whether an image decoded into the box `was`, to a texture of `tex`, is decoded again for the box
+/// `now`: a larger one, unless the texture is the whole image already.
 pub(crate) fn grown(now: [u32; 2], was: [u32; 2], tex: [usize; 2], orig: [usize; 2]) -> bool {
     let larger = (0..2).any(|i| now[i] > was[i]);
     larger && (0..2).any(|i| tex[i] < orig[i])
 }
 
-/// Whether an image of `orig` shown at `scale` fits in a texture whose sides are at most `long`.
-/// Then it is decoded again at that size, not at full resolution. `long` is not the decoders'
-/// limit, whose free side is `long` itself in Fit Width and Fit Height.
+/// Whether an image of `orig` at `scale` fits in a texture with sides of at most `long`, and so
+/// needs no full resolution. `long` is not the decoders' limit, whose free side is `long` itself in
+/// Fit Width and Fit Height.
 pub(crate) fn fits_texture(orig: [usize; 2], scale: f32, long: u32) -> bool {
     orig.iter().all(|&side| side as f32 * scale < long as f32)
 }
 
-/// The box an image is decoded into. For the shown image it is the `view` box, turned with the
-/// image when the user turned it a quarter (`quarter`). In Fill the view has the turn in it
-/// already. For a neighbour it is the same box unturned, or in Fill the longer side's square,
-/// because its shape is not known before it is decoded. (Shown larger, it is decoded again.)
-/// The box is at least the projector's size, also turned with the shown image.
+/// The box an image is decoded into. The shown image's turns with it (`quarter`), except in Fill,
+/// whose view has the turn in it already. A neighbour in Fill gets the longer side's square,
+/// because its shape is not known yet. The box is at least the projector's size.
 pub(crate) fn decode_box(
     view: [u32; 2],
     area: [u32; 2],
@@ -2535,7 +2329,7 @@ pub(crate) fn decode_box(
     [w.max(pw), h.max(ph)]
 }
 
-/// A small map of the panes in the status bar, with the one it tells about filled in.
+/// A small map of the panes in the status bar, with pane `on` filled in.
 pub(crate) fn pane_map(ui: &mut egui::Ui, [cols, rows]: [usize; 2], on: usize) {
     let cell = egui::vec2(9.0, 7.0);
     let size = egui::vec2(cols as f32, rows as f32) * (cell + egui::vec2(2.0, 2.0));
@@ -2564,10 +2358,9 @@ pub(crate) fn layout_grid(layout: &str) -> [usize; 2] {
         .map_or([1, 1], |l| l.2)
 }
 
-/// Starts the decode workers, `workers` threads that take jobs and send back what they decoded,
-/// in a pool that replaces a worker stuck on a share that stopped answering. They skip images
-/// the list has moved past (`kept_images`). On a share an image read ahead waits first for the
-/// images `awaited`, the next one first (`ReadsFirst::before_work_nobody_waits_for`).
+/// Starts the decode workers, in a pool that replaces one stuck on a share that stopped answering.
+/// They skip images the list has moved past. On a share an image read ahead waits first for the
+/// images `awaited`.
 pub(crate) fn spawn_decoders(
     ctx: &egui::Context,
     workers: usize,
@@ -2587,15 +2380,14 @@ pub(crate) fn spawn_decoders(
         ctx.clone(),
         awaited.clone(),
     );
-    // How many decoders wait at the gate.
     let at_the_gate = Arc::new(AtomicUsize::new(0));
     crate::support::threads::spawn_worker_pool(
         workers,
         STUCK_AFTER,
         job_rx,
         |_| {},
-        // The shown image and its preloads are never set aside, also when a link in their
-        // folder leads to a share that stopped answering.
+        // Never set aside, also when a link in their folder leads to a share that stopped
+        // answering.
         |_| None,
         move |job: DecodeJob| {
             let DecodeJob {
@@ -2605,8 +2397,8 @@ pub(crate) fn spawn_decoders(
                 request_number,
                 max_box,
             } = job;
-            // This cancels work, skipping images the user has already moved past.
-            // A part the view has left since it was asked for is skipped too (#388).
+            // Whether the job is still wanted: not for an image moved past, nor a part the view has
+            // left (#388).
             let judge = || {
                 let kept = lock_even_if_poisoned(&kept_images);
                 let n = full_resolution_count.load(Ordering::Relaxed);
@@ -2614,12 +2406,9 @@ pub(crate) fn spawn_decoders(
                 let part_left = matches!(&size, DecodeSize::Part(_, w) if !w.is_wanted());
                 (wanted && !part_left, is_shown)
             };
-            // An image read ahead lets the images awaited go first. It is judged before the
-            // wait, during it and after it, as the user may move past it meanwhile. The last
-            // decoder does not wait while every other one waits at the gate, as the image
-            // awaited may be behind it in the queue, and no decoder would be left to read it.
-            // Before, with more images read ahead than decoders, every decoder waited at the
-            // gate, and the image awaited waited behind them for seconds.
+            // An image read ahead lets the images awaited go first, and is judged again after the
+            // wait. The last decoder does not wait while every other one is at the gate, because
+            // the image awaited may be behind it in the queue.
             let others_at_the_gate = at_the_gate.fetch_add(1, Ordering::SeqCst);
             let turn = (others_at_the_gate + 1 < workers).then(|| {
                 crate::model::listing::ReadsFirst::for_files_anywhere(&awaited)
@@ -2627,8 +2416,7 @@ pub(crate) fn spawn_decoders(
             });
             at_the_gate.fetch_sub(1, Ordering::SeqCst);
             let (wanted, is_shown) = judge();
-            // The shown image takes its bytes of the decodes' budget before the thumbnails
-            // and the images read ahead.
+            // The shown image takes its share of the decodes' memory budget first.
             crate::images::decode::let_this_thread_go_first(is_shown);
             if turn.as_ref().is_some_and(Option::is_none) || !wanted {
                 let _ = done_tx.send(Decoded {
@@ -2667,9 +2455,8 @@ pub(crate) fn spawn_decoders(
     (jobs, done)
 }
 
-/// Decodes the image at `path` for a job of `size`. Returns it, and for a part of it what its
-/// pixels cover. The histogram and the blurred copy are made here too, so that the UI thread never
-/// walks the pixels.
+/// Decodes the image at `path`. Returns it, and for a part of it what its pixels cover. The
+/// histogram and the blurred copy are made here so that the UI thread never walks the pixels.
 fn decode_sized(
     path: &Path,
     size: DecodeSize,
@@ -2699,18 +2486,16 @@ fn decode_sized(
     (decoded, None)
 }
 
-/// Returns whether a decoder wants the job for the file `path` (at full resolution when
-/// `full`), and whether it is of the shown image: the files `kept` hold it, among their first
-/// `full_count` for full resolution, and it is the first of them. A job goes by its file, not
-/// by its place in the list, which a listing may have changed while the job waited.
+/// Whether a decoder wants the job for the file `path` (at full resolution when `full`), and
+/// whether it is of the shown image, the first of `kept`. A job goes by its file, as a listing may
+/// have changed its place while it waited.
 fn is_wanted(kept: &[PathBuf], full_count: usize, path: &Path, full: bool) -> (bool, bool) {
     let wanted = kept.iter().any(|k| k == path)
         && (!full || kept.iter().take(full_count).any(|k| k == path));
     (wanted, kept.first().is_some_and(|k| k == path))
 }
 
-/// Draws a play button over a video's preview frame in `area`, readable on any frame. Returns
-/// whether it was clicked.
+/// Draws a play button over a video's preview frame. Returns whether it was clicked.
 #[cfg(feature = "video")]
 pub(crate) fn play_button(ui: &egui::Ui, area: egui::Rect) -> bool {
     let shade = egui::Color32::from_black_alpha(150);
@@ -2745,7 +2530,7 @@ pub(crate) fn play_button(ui: &egui::Ui, area: egui::Rect) -> bool {
     play.clicked()
 }
 
-/// Draws the sign of a file Check Images found broken, an orange disc with "!", at `centre`.
+/// The sign of a file Check Images found broken.
 pub(crate) fn broken_mark(p: &egui::Painter, centre: egui::Pos2, text_size: f32) {
     p.circle_filled(centre, 7.0, egui::Color32::from_rgb(240, 140, 0));
     let bold = egui::FontId::proportional(text_size * 0.85);
@@ -2758,8 +2543,7 @@ pub(crate) fn broken_mark(p: &egui::Painter, centre: egui::Pos2, text_size: f32)
     );
 }
 
-/// The most milliseconds that `share` of the counted frames took. It is 0 when no frame was
-/// counted.
+/// The most milliseconds that `share` of the counted frames took, 0 when none was counted.
 pub(crate) fn frame_at(frame_ms: &[u32], share: f64) -> usize {
     let total: u32 = frame_ms.iter().sum();
     let mut seen = 0;
@@ -2770,8 +2554,8 @@ pub(crate) fn frame_at(frame_ms: &[u32], share: f64) -> usize {
     .unwrap_or(0)
 }
 
-/// The panes of a layout `[cols, rows]` in `max`, and the area of the shown image in the first.
-/// When comparing, the shown image is on the left half and the other on the right.
+/// The panes of a layout `[cols, rows]` in `max`, and the area of the shown image: the first, or
+/// the left half when comparing.
 fn pane_rects(
     max: egui::Rect,
     [cols, rows]: [usize; 2],
@@ -2802,9 +2586,9 @@ fn pane_rects(
     (panes, area, right)
 }
 
-/// Returns how wide a notice's text may be in an image area `area_width` points wide. The card
-/// is at most 70 % of the area and 900 points wide, but on a narrow area it takes nearly all of
-/// it, so that a few words still fit on a line. `is_error` makes room for the warning sign.
+/// How wide a notice's text may be. The card is at most 70 % of the area and 900 points, but takes
+/// nearly all of a narrow area, so that a few words still fit on a line. `is_error` makes room for
+/// the warning sign.
 fn notice_text_width(area_width: f32, is_error: bool) -> f32 {
     let card = (area_width * 0.7)
         .min(900.0)
@@ -2813,8 +2597,6 @@ fn notice_text_width(area_width: f32, is_error: bool) -> f32 {
     (card - NOTICE_STRIPE - 2.0 * NOTICE_PADDING - sign).max(40.0)
 }
 
-/// Returns the text of a notice's `messages`, wrapped at `width`: each message's heading in
-/// near white, with its detail under it smaller and lighter.
 fn notice_layout(messages: &[NoticeMessage], width: f32) -> egui::text::LayoutJob {
     let mut job = egui::text::LayoutJob::default();
     job.wrap.max_width = width;
@@ -2839,8 +2621,8 @@ fn notice_layout(messages: &[NoticeMessage], width: f32) -> egui::text::LayoutJo
 mod tests {
     use crate::support::test_support::app_on;
 
-    /// A notice set aside comes back with its number, and a pair that was never set aside is
-    /// given a number of its own, so a screen reader is not told an old number for a new text.
+    /// A pair that was never set aside gets a new number, so a screen reader is not told an old
+    /// number for a new text.
     #[test]
     fn a_notice_put_back_keeps_only_its_own_number() {
         let mut notice = super::Notice::told_at_start([Some("a".into()), None, None], None, &[]);
@@ -2855,9 +2637,7 @@ mod tests {
         assert_eq!(notice.set_aside(), Some((b, 2)));
     }
 
-    /// The notice at the start shows every error met while starting, and every other thing
-    /// the start tells under them, each as a message of its own. Before, a start error hid the
-    /// marks file left beside the new one, and that hid the old folders of tools.
+    /// One message at the start does not hide the others.
     #[test]
     fn a_start_notice_shows_every_message() {
         let errors = [
@@ -2878,11 +2658,8 @@ mod tests {
         );
     }
 
-    /// An error and a warning kept until drawn are shown as errors, also under an ordinary
-    /// notice given after them, and an ordinary notice alone is not. A heading is what the
-    /// caller gives, also when a file name in it holds ": ", and each failed write kept until
-    /// drawn is a message of its own. Before, a heading ended at the first ": ", and the second
-    /// of two failed writes of a frame was drawn as the first one's detail.
+    /// Errors are shown as errors, also under a later ordinary notice, and a file name holding ": "
+    /// does not split a heading.
     #[test]
     fn errors_are_told_from_ordinary_notices() {
         let is_error = |notice: &super::Notice| notice.messages().iter().any(|m| m.is_error());
@@ -2924,8 +2701,7 @@ mod tests {
         assert!(notice.messages()[1..].iter().all(|m| m.is_error()));
     }
 
-    /// A notice's card is at most 70 % of a wide image area and 900 points wide, fits a narrow
-    /// one with a margin, and always leaves room for a few words.
+    /// A notice's card fits its area and leaves room for a few words.
     #[test]
     fn a_notice_card_fits_its_area() {
         for area in [120.0, 240.0, 400.0, 800.0, 1280.0, 1920.0, 3840.0] {
@@ -2945,9 +2721,7 @@ mod tests {
         }
     }
 
-    /// The text and the warning sign on a notice's card meet WCAG AA (4.5), and the stripes
-    /// stand out from the card (3). The card has its own colours in every theme, so this holds
-    /// in each of them.
+    /// The text on a notice's card meets WCAG AA (4.5), and the stripes stand out from it (3).
     #[test]
     fn a_notice_card_reads_well() {
         let contrast = crate::ui::file_list::contrast;
@@ -2965,9 +2739,7 @@ mod tests {
         }
     }
 
-    /// Going to another image leaves nothing of the one before. Its turn, page, frame and crop
-    /// are one `Viewing`, made anew, so a field added later cannot be left out of the resets.
-    /// (A crop once outlived its image.)
+    /// Going to another image leaves nothing of the one before.
     #[test]
     fn another_image_starts_afresh() {
         let dir = crate::support::test_support::temp_dir();
@@ -2986,9 +2758,8 @@ mod tests {
         assert!(v.turned_file.as_os_str().is_empty() && v.crop.is_none());
     }
 
-    /// While the shown image is decoded again at another size, as after the window grew, the
-    /// sharp image drawn before stays. Before, its thumbnail stood in, stretched over the
-    /// whole view. Another file's image still gives way to the shown file's thumbnail.
+    /// The sharp image stays while the same file is decoded again, not its thumbnail stretched over
+    /// the view. Another file's image gives way to the thumbnail.
     #[test]
     fn a_decode_again_keeps_the_sharp_image_of_the_same_file() {
         use eframe::egui::{Color32, ColorImage};
@@ -3019,8 +2790,8 @@ mod tests {
         assert_eq!((placeholder.0.id(), placeholder.2), (thumbnail.id(), true));
     }
 
-    /// An image left lets go of the part of a large JPEG with no frame drawn, as in the grid, so
-    /// its djpeg is stopped (#406), and of a djpeg that failed, so that it is tried again (#391).
+    /// An image left lets go of its zoomed part with no frame drawn, so its djpeg is stopped (#406)
+    /// or, when it failed, tried again (#391).
     #[test]
     fn an_image_left_lets_go_of_its_zoomed_part() {
         let dir = crate::support::test_support::temp_dir();
@@ -3041,11 +2812,8 @@ mod tests {
         assert!(!wanted.is_wanted() && app.decoding.part_failed.is_none());
     }
 
-    /// An image read ahead, whose decode was asked for before the window waited for it, holds
-    /// the walk of a tree on a share as soon as it becomes the next image, until its decode is
-    /// in. An image read ahead beyond the next ones holds nothing. Before, whether a decode held
-    /// the walk was decided when the decode began, so with Preload 2 the next image of a
-    /// slideshow or an arrow key was mostly begun as one read ahead and held nothing (#256).
+    /// An image read ahead holds the walk of a tree on a share from when it becomes the next image
+    /// until its decode is in (#256).
     #[test]
     fn an_image_read_ahead_is_awaited_once_it_is_the_next_one() {
         let dir = crate::support::test_support::temp_dir();
@@ -3063,15 +2831,13 @@ mod tests {
             "read ahead only"
         );
         assert!(awaited(&app).contains(&dir.join("d.png")), "the next image");
-        // The decodes are not taken here, so e.png's is still on its way when it is the next
-        // image, and it is not asked for again.
+        // The decodes are not taken here, so e.png's is still on its way when it is the next image.
         app.show_file(&ctx, 3);
         assert_eq!(read_ahead(&app), Some(asked));
         assert!(
             awaited(&app).contains(&dir.join("e.png")),
             "the next image now"
         );
-        // A tree on a share is read on only once the images awaited are decoded.
         let tree = dir.join("tree");
         std::fs::create_dir_all(tree.join("sub")).unwrap();
         std::fs::write(tree.join("sub").join("1.jpg"), "x").unwrap();
@@ -3103,10 +2869,8 @@ mod tests {
         assert!(app.list.loaded_images().contains_key(&4), "decoded");
     }
 
-    /// A decode job waiting while the list was read again, which moved its image to another
-    /// place (a tree's parts with Include Subfolders), is still wanted, as it goes by its file.
-    /// Before, the workers judged it by its old place and skipped it, and with parts coming
-    /// faster than a slow share served the queue, the next image never showed.
+    /// A job waiting while the list was read again is still wanted, though its image has another
+    /// place.
     #[test]
     fn a_job_is_wanted_by_its_file_not_its_place() {
         use std::path::{Path, PathBuf};
@@ -3121,9 +2885,8 @@ mod tests {
         assert_eq!(wanted("/p/d.jpg", false), (false, false));
     }
 
-    /// An SVG is asked for at full resolution in the largest texture, as a photo is, so that a
-    /// zoom past 100 % draws it sharp. Before, it was asked for at the size the view counts as
-    /// its own, 2048 pixels, which a zoom to 400 % stretched four times.
+    /// An SVG at full resolution is asked for in the largest texture, so that a zoom past 100 % is
+    /// sharp.
     #[cfg(feature = "svg")]
     #[test]
     fn an_svg_at_full_resolution_fills_the_largest_texture() {
@@ -3142,9 +2905,8 @@ mod tests {
         assert_eq!(asked, Some([largest; 2]));
     }
 
-    /// A full-resolution decode that fails (here because the file is away for a moment) leaves
-    /// the screen-size decode of the same file free, as when it is decoded again for a larger
-    /// window. Full resolution is not asked for again.
+    /// A full-resolution decode that fails leaves the screen-size decode of the file free, and is
+    /// not asked for again.
     #[test]
     fn a_failed_full_resolution_decode_leaves_the_size_shown() {
         let dir = crate::support::test_support::temp_dir();
@@ -3173,8 +2935,7 @@ mod tests {
         assert!(!app.list.decode_errors().contains_key(&0));
     }
 
-    /// Alt+arrow goes to the pane in that direction, and does nothing where the layout has no
-    /// pane that way: Right in Two Above Each Other is not Down.
+    /// Alt+arrow does nothing where the layout has no pane that way.
     #[test]
     fn a_pane_key_follows_the_grid() {
         use crate::ui::actions::Action;
@@ -3198,8 +2959,8 @@ mod tests {
         }
     }
 
-    /// In Compare with two files selected, Alt+Right shows the compared one, the other selected
-    /// file, and not the next in the list. Up and Down do nothing, as in two side by side.
+    /// In Compare with two files selected, Alt+Right shows the other selected file, not the next in
+    /// the list.
     #[test]
     fn a_pane_key_in_compare_shows_the_compared_image() {
         use crate::ui::actions::Action;
@@ -3219,7 +2980,6 @@ mod tests {
         assert_eq!((app.list.shown(), app.compared_image()), (4, Some(0)));
     }
 
-    /// The median, 90 % and the slowest frame from the counts by milliseconds.
     #[test]
     fn frame_shares() {
         let mut ms = [0; 256];
@@ -3231,8 +2991,7 @@ mod tests {
         assert_eq!((at(0.5), at(0.9), at(1.0)), (2, 3, 90));
     }
 
-    /// The fit modes for a 4:3 image in a 2:1 view: the whole, the width, the height, and
-    /// filled.
+    /// A 4:3 image in a 2:1 view.
     #[test]
     fn fits_in_each_mode() {
         let view = eframe::egui::vec2(200.0, 100.0);
@@ -3240,20 +2999,17 @@ mod tests {
         assert_eq!(fits, [1.0 / 3.0, 0.5, 1.0 / 3.0, 0.5]);
     }
 
-    /// A photo shown larger after the window grew is decoded again at the size shown, whatever
-    /// the fit mode. Only a photo shown larger than a texture may be needs full resolution.
+    /// Only a photo shown larger than a texture may be needs full resolution after the window grew.
     #[test]
     fn decodes_again_at_the_size_shown() {
-        // 6000×4000 shown at 0.5 fits in a texture of at most 16384 as 3000×2000.
+        // Shown as 3000×2000.
         assert!(super::fits_texture([6000, 4000], 0.5, 16384));
-        // A panorama shown 20,000 pixels wide does not.
+        // A panorama shown 20,000 pixels wide.
         assert!(!super::fits_texture([40000, 2000], 0.5, 16384));
     }
 
-    /// A fitted image is decoded again only for a larger box than its texture was made for. The
-    /// same box gives the same texture, whatever the decoders round. (A JPEG of 13484×2499 in
-    /// Fit Height came out 6014 wide where 6021 were shown, again and again.) A texture of the
-    /// whole image needs no larger one.
+    /// A fitted image is decoded again only for a larger box, whatever the decoders round. (A JPEG
+    /// of 13484×2499 in Fit Height came out 6014 wide where 6021 were shown, again and again.)
     #[test]
     fn decodes_again_only_for_a_larger_box() {
         assert!(!super::grown(
@@ -3275,7 +3031,6 @@ mod tests {
             [1920, 1],
             [10000, 5]
         ));
-        // A smaller box, or a small image that is whole already, is not decoded again.
         assert!(!super::grown(
             [1000, 600],
             [1920, 1080],
@@ -3290,9 +3045,8 @@ mod tests {
         ));
     }
 
-    /// A photo fitted into a window whose height is not whole pixels is not decoded again and
-    /// again. Its width comes out two pixels short of the scale shown, and its height within
-    /// one. A grown window, 1:1, and a strip whose window grew only along it are decoded again.
+    /// A photo in a window whose height is not whole pixels is not decoded again and again, though
+    /// its width comes out two pixels short.
     #[test]
     fn a_texture_short_on_one_side_is_the_size_shown() {
         let view = [2614.0, 1328.9];
@@ -3306,14 +3060,14 @@ mod tests {
         ));
         assert!(super::too_small([1998, 1328], [4000, 2657], 1.0, view));
         assert!(!super::too_small([4000, 2657], [4000, 2657], 1.0, view));
-        // In Fit Width, the width fills, and the height is worked out from it.
+        // In Fit Width the height is worked out from the width.
         assert!(!super::too_small(
             [2000, 1328],
             [4000, 2657],
             2000.6 / 4000.0,
             [2000.6, 8192.0]
         ));
-        // A strip of 10000×5 is fitted 1920 wide, and then the window grows to 3840 wide.
+        // A strip of 10000×5 fitted 1920 wide, the window then 3840 wide.
         assert!(!super::too_small(
             [1920, 1],
             [10000, 5],
@@ -3328,8 +3082,7 @@ mod tests {
         ));
     }
 
-    /// The box turns with the shown image only, Fill has the turn in its view already, a Fill
-    /// neighbour gets the longer side's square, and the projector counts, turned with the image.
+    /// The box turns with the shown image only, and is at least the projector's.
     #[test]
     fn decode_box_turns_with_the_shown_image_only() {
         let b = |shown, quarter, fill| {
@@ -3347,11 +3100,8 @@ mod tests {
         assert_eq!(neighbour, [1920, 1080]);
     }
 
-    /// On a share, an image read ahead that the user has moved past leaves the decoders at
-    /// once, also when it was still kept as the job began and is passed while it waits for the
-    /// image awaited. Before, it waited at the gate for as long as the image awaited held it,
-    /// up to five seconds, and a few such jobs filled every decoder, so the image the user went
-    /// to waited behind them.
+    /// On a share, an image read ahead that the user has moved past leaves the decoders at once,
+    /// also while it waits at the gate for the image awaited.
     #[test]
     fn an_image_read_ahead_that_was_passed_leaves_the_decoders_at_once() {
         use crate::files::new_names::test_mount;
@@ -3380,7 +3130,6 @@ mod tests {
             request_number: 1,
             max_box: [100, 100],
         };
-        // Passed before it began.
         let began = Instant::now();
         jobs.send(job("passed.jpg")).unwrap();
         let answer = done.recv_timeout(Duration::from_secs(10)).unwrap();
@@ -3390,7 +3139,6 @@ mod tests {
             "{:?}",
             began.elapsed()
         );
-        // Passed while it waited at the gate.
         *crate::support::threads::lock_even_if_poisoned(&kept) =
             vec![dir.join("shown.jpg"), dir.join("next.jpg")];
         jobs.send(job("next.jpg")).unwrap();
@@ -3408,10 +3156,7 @@ mod tests {
         test_mount(&dir, None);
     }
 
-    /// On a share, the last decoder does not wait at the gate while every other one waits
-    /// there for the image awaited, so a decoder is left for that image. Before, with more
-    /// images read ahead than decoders (the Fastest preset), every decoder waited at the gate,
-    /// and the image awaited waited behind them in the queue for up to five seconds (#295).
+    /// With more images read ahead than decoders, one is still left for the image awaited (#295).
     #[test]
     fn a_decoder_is_left_for_the_image_awaited() {
         use crate::files::new_names::test_mount;

@@ -40,12 +40,21 @@ Small modules keep `#[cfg(test)] mod tests` at their end.
 
 ## Comments
 
-Comments say why, or what a reader cannot see from the code. They are written for someone new
-to the code, in plain English prose: whole sentences with a subject and a verb, with the
-articles kept, and one thought to a sentence. Many older comments use a clipped style, where a
-semicolon or colon joins a fragment (`…; None for no search.`) and punctuation stands in for
-"because", "when" and "so". New and changed comments do not. An older comment is rewritten in
-the new style when the code it describes changes, not on its own.
+Comments say why, or what a reader cannot see from the code, and nothing else. Code without a
+comment is the normal case. They are written for someone new to the code, in plain English prose:
+short whole sentences, one thought to a sentence, no punctuation in place of "because", "when" and
+"so". All of them were gone through in 0.138, so a comment that breaks these rules is a new one.
+
+Not written:
+
+- what the name, the signature or the next line says ("The number of images preloaded" over
+  `preload_count`), also on a `pub(crate)` item;
+- history ("Before, …"), which git and the CHANGELOG keep. The reason that still holds is written
+  as a reason: "A single frame is not enough, as a notice milliseconds later would hide it";
+- the callers, or what another function does. The explanation stands in one place, and the others
+  name it.
+
+An issue's number stays where the code looks wrong without it.
 
 For example, not this:
 
@@ -65,10 +74,8 @@ The doc comment of a function starts with what the function does. When its name 
 the result plain, a sentence starting with "Returns" says what it gives back, and when it gives
 back `None`. Comments fit 100 columns (`source_rules::comments_fit_the_width`).
 
-A doc comment is written where the signature leaves something out (a contract, an error case,
-a side effect, a decided limit), not on every function by habit. A private function whose name
-and signature say everything needs none. At 0.114 about one production line in four was a
-comment, and comments were more than half of the growth from 0.110 to 0.114.
+A doc comment is written where the signature leaves something out: a contract, an error case, a side
+effect, a decided limit.
 
 - **A shortcut with a known limit** (work in the UI thread, a whole file rewritten) gets a
   comment `shortcut: <the limit>; <when to do more>`, so the next reader knows it was chosen.
