@@ -1918,7 +1918,12 @@ for v in new old; do
     mkdir -p $d
     convert -size 64x64 xc:red $d/a.png
     $BIN --action-list >$d/list 2>/dev/null; status=$?
-    { sleep 0.3; $BIN --action-list 2>/dev/null; echo $? >$d/unread; } | true
+    # Its reader is gone before it starts.
+    python3 -c 'import os, subprocess, sys
+r, w = os.pipe()
+os.close(r)
+print(subprocess.run([sys.argv[1], "--action-list"], stdout=w, stderr=subprocess.DEVNULL).returncode)' \
+        $BIN >$d/unread
     lines=$(grep -c . $d/list)
     names=$(cut -f1 $d/list | sort -u | grep -c .)
     labelled=$(grep -cP '^[A-Za-z0-9]+\t.+$' $d/list)
