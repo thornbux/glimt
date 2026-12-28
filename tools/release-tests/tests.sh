@@ -2457,7 +2457,8 @@ else
     start $d/a.jpg
     answer $others; key ctrl+c; until_file $others/a.jpg 2
     quit
-    expect "a Copy To a disk of another user's files lands there" "$(cmp $d/a.jpg $others/a.jpg 2>&1)" ""
+    expect "a Copy To a disk of another user's files lands there" \
+        "$(md5sum 2>&1 <$others/a.jpg)" "$(md5sum <$d/a.jpg)"
     note "old: 0.139.0 says Operation not permitted, and copies nothing"
     cp $d/a.jpg $others/b.jpg
     start $others/b.jpg
