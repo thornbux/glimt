@@ -5,6 +5,8 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.141.0] - 2026-12-28
+
 ### Changed
 
 - **`%u` and `%U` in a tool of your own now give the files' addresses**, such as
@@ -5930,7 +5932,8 @@ The first release. Glimt is not 1.0 yet: it is in daily use, but expect rough ed
 - Remote control from the command line: `glimt --remote` and `--remote-all`.
 - Remembers the folder, window size and position.
 
-[Unreleased]: https://github.com/thornbux/glimt/compare/v0.140.0...HEAD
+[Unreleased]: https://github.com/thornbux/glimt/compare/v0.141.0...HEAD
+[0.141.0]: https://github.com/thornbux/glimt/compare/v0.140.0...v0.141.0
 [0.140.0]: https://github.com/thornbux/glimt/compare/v0.139.0...v0.140.0
 [0.139.0]: https://github.com/thornbux/glimt/compare/v0.138.0...v0.139.0
 [0.138.0]: https://github.com/thornbux/glimt/compare/v0.137.0...v0.138.0
