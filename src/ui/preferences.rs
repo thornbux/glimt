@@ -1104,7 +1104,7 @@ impl crate::App {
         ui.show_weak(tr("Previews need ffmpeg"));
         if checkbox(ui, &mut c.list_videos, tr("Show videos in the file list")).changed() {
             changed = true;
-            self.start_listing(ctx);
+            self.types_changed(ctx);
         }
         ui.horizontal(|ui| {
             ui.show_label(tr("Player (Enter):"));
@@ -1639,6 +1639,30 @@ mod tests {
         };
         let _ = ctx.run_ui(input, |ui| app.preferences_window(ui.ctx()));
         assert!(!app.preferences.open && !app.preferences.has_unsaved);
+    }
+
+    /// Risk: turned off here, the videos can still be selected and deleted until a slow share is
+    /// listed again.
+    #[cfg(feature = "video")]
+    #[test]
+    fn turning_the_videos_off_takes_them_out_of_the_list() {
+        use crate::support::test_support::{click_at, middle_of, texts_drawn, wait_until};
+        let dir = temp_dir();
+        crate::support::test_support::save_images(&dir, 4, &["a.png"]);
+        std::fs::write(dir.join("b.mp4"), b"").unwrap();
+        let (mut app, ctx) = app_on(&dir);
+        wait_until(&mut app, &ctx, |a| a.list.files().len() == 2);
+        let draw = |app: &mut crate::App, events| {
+            texts_drawn(&ctx, events, |ui| {
+                app.video_settings(ui, &ctx);
+            })
+        };
+        let texts = draw(&mut app, Vec::new());
+        let at = middle_of(&texts, "Show videos in the file list");
+        draw(&mut app, click_at(at));
+        assert!(!app.config.list_videos);
+        // At once, not when a slow share has been listed again.
+        assert_eq!(app.list.files().len(), 1);
     }
 
     /// Also one without a default key.

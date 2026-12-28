@@ -1434,7 +1434,7 @@ impl crate::App {
         changed
     }
 
-    fn types_changed(&mut self, ctx: &egui::Context) {
+    pub(crate) fn types_changed(&mut self, ctx: &egui::Context) {
         self.config.save();
         self.leave_out_names_not_shown(ctx);
         self.start_listing(ctx);
