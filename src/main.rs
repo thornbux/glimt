@@ -8,8 +8,7 @@
 // Tests make and read their files directly. The rules in clippy.toml are for Glimt's own code,
 // which `cargo clippy --release` checks without the tests.
 #![cfg_attr(test, allow(clippy::unwrap_used, clippy::expect_used))]
-// A test stops at the first unwrap or expect that fails, which is what a test should do. This
-// covers the modules built only with the tests too (source_rules, test_support).
+// This covers the modules built only with the tests too (source_rules, test_support).
 
 use crate::cli::Start;
 use crate::features::check::ImageCheck;
@@ -42,156 +41,135 @@ mod support;
 mod ui;
 mod viewer;
 
-/// Glimt's logo, 256 pixels square. It is the window's icon and appears on the About page.
+/// 256 pixels square: the window's icon, also shown on the About page.
 const LOGO: &[u8] = include_bytes!("../assets/glimt-256.png");
 
-/// The window's state. Each part is a struct in the module whose code uses it. A new part's
-/// state goes there too, not in a field of its own here (`source_rules::app_stays_small`).
+/// The window's state. Each part is a struct in the module whose code uses it. A new part's state
+/// goes there too, not in a field of its own here (`source_rules::app_stays_small`).
 struct App {
-    /// The window's context. It is kept for on_exit, the one caller that is not given one.
+    /// For on_exit, the one caller that is not given one.
     ctx: egui::Context,
     config: Config,
-    /// What the desktop says. It holds the desktop's dark style, its accent colour and its
-    /// screen profile.
+    /// The desktop's dark style, its accent colour and its screen profile.
     desktop_settings: crate::ui::theme::DesktopSettings,
 
-    // ---- What is open and its files ----
-    /// What is open (a folder, a collection or several folders), its listing in the
-    /// background, the way back and forward, and the folders sorted into.
+    /// A folder, a collection or several folders: its listing in the background, the way back and
+    /// forward, and the folders sorted into.
     folder: crate::model::folder::Folder,
-    /// The file list with everything indexed into it.
+    /// With everything indexed into it.
     list: List,
-    /// File operations in the background. It holds the jobs, the files they touch, what they
-    /// report, and Undo.
+    /// The jobs in the background, the files they touch, what they report, and Undo.
     file_operations: crate::files::file_ops::FileOperations,
-    /// The count of work still running in the background, for the busy pointer. Deletes,
-    /// copies and moves, printing, Check Images, Rename Many, the Lightroom import, tools and
-    /// every `run_in_background` count.
+    /// The count of work still running in the background, for the busy pointer.
     busy: Arc<AtomicUsize>,
 
-    // ---- The side panel ----
-    /// The file list in the side panel. It knows whether it is hidden, the shape of the icon
-    /// grid, and whether it scrolls to the shown image.
+    /// The file list in the side panel: whether it is hidden, the shape of the icon grid, and
+    /// whether it scrolls to the shown image.
     panel: crate::ui::file_list::Panel,
-    /// The folder tree. It holds the subfolders read so far, the folders opened in it and the
-    /// one shown.
+    /// The folder tree: the subfolders read so far, the folders opened in it and the one shown.
     tree: crate::ui::file_list::Tree,
-    /// The thumbnails for the file list. It holds those made, those being made, and the
-    /// workers that make them.
+    /// For the file list: those made, those being made, and the workers that make them.
     thumbs: crate::ui::file_list::Thumbs,
-    /// The search field. It holds the query, the matches, and the EXIF index that exif: and
-    /// date: terms look in.
+    /// The query, the matches, and the EXIF index that exif: and date: terms look in.
     search: crate::model::search::Search,
-    /// The status bar's numbers. It holds the shown image's size and place, the folder's total,
-    /// and the size of the selection.
+    /// The shown image's size and place, the folder's total, and the size of the selection.
     status_bar: crate::ui::file_list::StatusBar,
-    /// Files Check Images found broken, marked in the list until another list is shown.
+    /// Found by Check Images, and marked in the list until another list is shown.
     broken_files: HashSet<OsString>,
     #[cfg(feature = "marks")]
     marks: crate::metadata::marks::Marks,
 
-    // ---- The image and the window ----
-    /// The decoding of the shown image and its neighbours. It holds the workers, the images
-    /// they keep, and the size they decode to.
+    /// Of the shown image and its neighbours: the workers, the images they keep, and the size they
+    /// decode to.
     decoding: crate::viewer::view::Decoding,
     /// What belongs to the image shown, made anew when it is left.
     viewing: crate::viewer::view::Viewing,
-    /// The zoom, and where the zoomed image is in the view.
+    /// And where the zoomed image is in the view.
     zoom: crate::viewer::view::Zoom,
-    /// Whether two images are shown side by side (E), the shown one and `compared_image`.
+    /// Side by side (E), the shown image and `compared_image`.
     is_comparing: bool,
-    /// What the image area showed in the last frame, for the projector to show the same.
+    /// For the projector to show the same.
     last_image_area: Option<ImageArea>,
-    /// The image area. It keeps the keyboard focus for a screen reader, because a widget with
-    /// the focus would take the keys from the shortcuts.
+    /// It keeps the keyboard focus for a screen reader, because a widget with the focus would take
+    /// the keys from the shortcuts.
     image_area_id: Option<egui::Id>,
-    /// The slideshow. It knows whether it runs, its order, and the pane it changes next.
+    /// Whether it runs, its order, and the pane it changes next.
     slideshow: crate::viewer::slideshow::Slideshow,
-    /// The window. It holds the remembered window state, the kiosk, the projector, the screen
-    /// saver, the pointer and the title.
+    /// The remembered window state, the kiosk, the projector, the screen saver, the pointer and the
+    /// title.
     window: crate::ui::window::Window,
-    /// The info panel and the EXIF window. They hold what was read of the shown image and
-    /// what is being edited.
+    /// And the EXIF window: what was read of the shown image and what is being edited.
     info_panel: crate::ui::info_panel::InfoPanel,
-    /// The message shown over the image, until the next image.
+    /// Shown over the image, until the next image.
     notice: crate::viewer::view::Notice,
-    /// Messages from background tasks (deleting, copying), to become the notice.
+    /// For background tasks, whose messages become the notice.
     notice_sender: crate::support::threads::NoticeSender,
     notices: mpsc::Receiver<crate::support::threads::Told>,
 
-    // ---- Menus, dialogs and windows ----
-    /// The small dialogs. They ask for a name, confirm a delete or the trashing of a folder,
-    /// and open the file chooser.
+    /// The small ones: they ask for a name, confirm a delete or the trashing of a folder, and open
+    /// the file chooser.
     dialogs: crate::ui::dialogs::Dialogs,
-    /// The Preferences window. It knows whether it is open, its search, and the action whose
-    /// key is being chosen.
+    /// Whether the window is open, its search, and the action whose key is being chosen.
     preferences: crate::ui::preferences::Preferences,
-    /// Open With's programs for each file type, read in the background.
+    /// The programs for each file type, read in the background.
     open_with: crate::ui::menus::OpenWith,
     /// Edit → Tools, read in the background at start.
     tools: crate::features::tools::InstalledTools,
-    /// The tools running, for Stop in their menu.
+    /// For Stop in their menu.
     tools_running: crate::features::tools::RunningTools,
-    /// The help page open (F1), if any.
+    /// F1.
     help: Option<crate::ui::help::Page>,
-    /// File → Print's dialog, while open.
     print_dialog: Option<PrintDialog>,
-    /// A Lightroom catalog being read, with where its root folders are now, then imported with
-    /// the folders typed for them.
+    /// A Lightroom catalog being read, with where its root folders are now.
     lightroom_catalog_answer:
         Receiving<(Result<Import, crate::support::format::ShownText>, Working)>,
     lightroom: Option<Import>,
-    /// The pan view's window (Ctrl+J), while it is open.
+    /// Ctrl+J.
     pan_view: Option<PanView>,
-    /// File → Save As. It holds the dialog while it is open, and the answers given last.
+    /// The dialog while it is open, and the answers given last.
     save_as: Option<crate::viewer::save_as::SaveAs>,
     save_as_choices: crate::viewer::save_as::SaveAsChoices,
-    /// The Find Duplicates window, while open.
     find_duplicates: Option<FindDuplicates>,
-    /// The Check Images window. `None` means it is closed, and `Some(None)` means it is open
-    /// but not started.
+    /// `None` means the window is closed, and `Some(None)` that it is open but not started.
     check_images: Option<Option<ImageCheck>>,
     /// Commands from --remote, and the selects that wait until the list is read.
     remote: crate::features::remote::Listener,
-    /// The update check, and the newer version it found.
+    /// And the newer version it found.
     update_check: crate::features::update_check::UpdateCheck,
 }
 
-/// What Glimt reads of its own files before the window opens, in `main`, and hands to `App`: a
-/// home folder on a share that stopped answering then holds the start, but never a window. A
-/// test makes these itself (`app_on`).
+/// Of Glimt's own files, before the window opens, in `main`: a home folder on a share that stopped
+/// answering then holds the start, but never a window. A test makes these itself (`app_on`).
 struct ReadAtStart {
     config: Config,
-    /// What is wrong in the settings file, line by line.
+    /// In the settings file, line by line.
     problems: Vec<String>,
     /// Why the screen profile or the profile for images without one could not be read, when one
     /// could not (`set_up_colour`, which also sets them up).
     colour_error: Option<crate::viewer::view::Failure>,
     /// The first added format or tool whose desktop file gives its program no file
-    /// (`tools::desktop_file_problems`), as the window tells it.
+    /// (`tools::desktop_file_problems`).
     desktop_file_problem: Option<crate::viewer::view::Failure>,
-    /// The old folders of tools and added formats, and the desktop files with an old header,
-    /// that Glimt no longer reads (`tools::old_desktop_files`), as the window tells them.
+    /// The old folders of tools and added formats, and the desktop files with an old header, that
+    /// Glimt no longer reads (`tools::old_desktop_files`).
     old_desktop_files: Vec<crate::support::format::ShownText>,
-    /// That the marks file of Glimt 0.95 and older was left in its place, as the marks file is
-    /// in its new place too (`marks::move_old_marks_file`), as the window tells it.
+    /// The notice that the marks file of Glimt 0.95 and older was left in its place, as the marks
+    /// file is in its new place too (`marks::move_old_marks_file`).
     old_marks_file_left: Option<crate::support::format::ShownText>,
     #[cfg(feature = "marks")]
     marks: crate::metadata::marks::Marks,
-    /// The window state file's text, read once for both Remember Window and Remember Last
-    /// Folder, or `None` when neither is on or it cannot be read.
+    /// The file's text, read once for both Remember Window and Remember Last Folder, or `None` when
+    /// neither is on or it cannot be read.
     window_state: Option<String>,
     /// File → Open Recent's places (`folder::read_recent`).
     recent: Vec<PathBuf>,
-    /// The Sort Manager's folders.
+    /// The Sort Manager's.
     sort_folders: Vec<PathBuf>,
-    /// The keyword tree of the Info panel.
+    /// Of the Info panel.
     keyword_tree: Vec<String>,
 }
 
 impl App {
-    // ---- Starting up ----
-
     fn new(
         cc: &eframe::CreationContext,
         read: ReadAtStart,
@@ -202,8 +180,8 @@ impl App {
         Self::with_config(&cc.egui_ctx, read, path, start)
     }
 
-    /// The window's state from what `main` read before the window opened, or what a test
-    /// gives, so a test makes an `App` on `egui::Context::default()` with settings of its own.
+    /// From what `main` read before the window opened, or what a test gives, so a test makes an
+    /// `App` on `egui::Context::default()` with settings of its own.
     fn with_config(
         ctx: &egui::Context,
         read: ReadAtStart,
@@ -214,9 +192,9 @@ impl App {
         crate::support::lang::set_language(&config.language);
         start.apply_to(&mut config);
         crate::ui::actions::use_user_keys(&config.keys);
-        // The folder shown last is looked at only in the background (`open_last_folder`),
-        // because a share that stopped answering would hold the start before the window opens.
-        // It is read also when a path is given, because it is kept until another place opens.
+        // The folder shown last is looked at only in the background (`open_last_folder`), because a
+        // share that stopped answering would hold the start. It is read also when a path is given,
+        // because it is kept until another place opens.
         let remembered = (read.window_state.as_deref())
             .filter(|_| config.remember_folder)
             .and_then(parse_last_folder);
@@ -300,7 +278,6 @@ impl App {
             update_check: Default::default(),
             config,
         };
-        // Include Subfolders This Session starts as the setting says.
         app.folder.include_subfolders(app.config.include_subfolders);
         app.open_at_start(ctx, path, &start.more_paths, opens_last_folder);
         // Small folders are listed before the first frame. A large one holds startup back for
@@ -309,7 +286,7 @@ impl App {
         app
     }
 
-    /// Opens what the command line names, or the folder shown last when it names nothing and
+    /// What the command line names, or the folder shown last when it names nothing and
     /// `opens_last_folder` is set. Several paths open together as one list.
     fn open_at_start(
         &mut self,
@@ -318,8 +295,7 @@ impl App {
         more_paths: &[PathBuf],
         opens_last_folder: bool,
     ) {
-        // When a URI is on the command line, Glimt starts where it would otherwise and goes to
-        // the URI once it is mounted.
+        // Glimt starts where it would otherwise and goes to the URI once it is mounted.
         match path
             .to_str()
             .and_then(crate::files::external::network_location)
@@ -342,8 +318,8 @@ impl App {
         self.sync_thumb_source(ctx.pixels_per_point());
         self.poll_background(ctx);
         let mut chosen = self.read_keys(ctx);
-        // Full screen and Hide File List work as in Geeqie, showing only the image without the
-        // menu or the panels.
+        // As in Geeqie, full screen and Hide File List show only the image without the menu or the
+        // panels.
         let fullscreen = self.track_window(ctx);
         self.hide_still_pointer(ctx, fullscreen);
         let bare = fullscreen || self.panel.is_hidden() || self.window.is_kiosk();
@@ -353,15 +329,15 @@ impl App {
         if let Some(action) = chosen {
             self.run(ctx, action);
         }
-        // The icon grid sets the row step again in the file list, and the next frame's ↑ and ↓
-        // read it. The scroll to the shown image waits while no list is drawn.
+        // The icon grid sets the row step again in the file list, and the next frame's ↑ and ↓ read
+        // it. The scroll to the shown image waits while no list is drawn.
         self.panel
             .start_frame(!bare || self.panel.is_area_grid_shown());
-        // The status bar tells about the panes that the image area drew in the frame before, and
-        // about the shown image when the grid took the image area's place.
+        // About the panes that the image area drew in the frame before, and about the shown image
+        // when the grid took the image area's place.
         self.status_bar.start_frame();
-        // A drag's drop target is set again by the row under the pointer, in whichever list,
-        // so a drag let go elsewhere ends where it is.
+        // Set again by the row under the pointer, in whichever list, so a drag let go elsewhere
+        // ends where it is.
         if let Some(to) = self.list.drag_target_mut() {
             *to = None;
         }
@@ -414,16 +390,14 @@ impl App {
     }
 }
 
-// The parts of a frame, in the order `ui` draws them, and what reaches the frame from the
-// threads in the background. The windows of one feature (pan view, Find Duplicates, Check
-// Images, Preferences, the projector) are kept with that feature, above or in its own module.
+// The parts of a frame, in the order `ui` draws them, and what reaches the frame from the threads
+// in the background.
 impl eframe::App for App {
     /// The last folder is written once on exit, not on every folder change.
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
-        // The listener closes to new clients first, because a client coming after the answers
-        // would get none. Its socket is removed in a thread of its own, as every look at the
-        // disk is.
-        // The window is closing, and nothing waits for the socket to go.
+        // Closed to new clients first, because a client coming after the answers would get none.
+        // Its socket is removed in a thread of its own, as every look at the disk is, and nothing
+        // waits for it to go.
         threads::spawn(
             Busy::NoPointer(Unwaited::AtTheClose),
             crate::features::remote::close,
@@ -442,9 +416,9 @@ impl eframe::App for App {
         if self.config.remember_window {
             state += &self.window.state_text();
         }
-        // When there is nothing to keep, the old folder and window go too, so a later start
-        // does not use them. It is written in the writer's thread, which `flush` below waits
-        // for, so a home on a share that stopped answering does not hold the window.
+        // When there is nothing to keep, the old folder and window go too, so a later start does
+        // not use them. It is written in the writer's thread, which `flush` below waits for, so a
+        // home on a share that stopped answering does not hold the window.
         if let Some(p) = state_path() {
             crate::files::file_io::write_later(move || match state.is_empty() {
                 true => {
@@ -454,21 +428,21 @@ impl eframe::App for App {
             });
         }
         self.inhibit(false);
-        // This waits a few seconds at most for the state above, the settings, and the keywords
-        // queued at the first close. After a third close it does not wait, and Glimt ends at
-        // once whatever still runs.
+        // A few seconds at most, for the state above, the settings, and the keywords queued at the
+        // first close. After a third close it does not wait, and Glimt ends at once whatever still
+        // runs.
         if self.window.waits_at_exit() {
             crate::files::file_io::flush();
         }
-        // The clients are answered after the last writes, so that a command sent with --wait
-        // is told whether they failed. A query that comes meanwhile waits, within its time.
+        // After the last writes, so that a command sent with --wait is told whether they failed. A
+        // query that comes meanwhile waits, within its time.
         crate::features::remote::stop(|| {
             self.answer_waiting_selects();
             self.answer_awaited_outcomes(&ctx, true);
         });
         let at = |share| frame_at(self.decoding.frame_times(), share);
-        // The count tells the release tests that the median measured frames at all, as it is
-        // also 0 when no frame was counted.
+        // It tells the release tests that the median measured frames at all, as it is also 0 when
+        // no frame was counted.
         let counted: u32 = self.decoding.frame_times().iter().sum();
         eprintln!(
             "frames: median {} ms, 90% within {} ms, slowest {} ms, {counted} counted",
@@ -478,11 +452,9 @@ impl eframe::App for App {
         );
     }
 
-    /// Guards a close of the window, and takes the background work's answers and the
-    /// `--remote` commands (`receive_remote`). eframe calls this before each `ui`, and also
-    /// while the window is minimized or hidden, when it calls no `ui`. So a script gets its
-    /// answer at once, a close meets the guard also while no `ui` runs, and the busy pointer of
-    /// an answer taken here goes then.
+    /// eframe calls this before each `ui`, and also while the window is minimized or hidden, when
+    /// it calls no `ui`. So the background work's answers and the `--remote` commands
+    /// (`receive_remote`) are taken, and a close meets its guard, also then.
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         // A `where` from the release tests is answered from the frame drawn last.
         #[cfg(feature = "test-hooks")]
@@ -501,16 +473,16 @@ impl eframe::App for App {
     }
 }
 
-/// The windows' app ID, which is the desktop file's name, so the desktop shows Glimt's icon for
-/// them. It is glimt.desktop, or io.github.thornbux.Glimt.desktop (FLATPAK_ID) in a Flatpak.
+/// The desktop file's name, so the desktop shows Glimt's icon for the windows: glimt.desktop, or
+/// io.github.thornbux.Glimt.desktop (FLATPAK_ID) in a Flatpak.
 fn app_id() -> String {
     std::env::var("FLATPAK_ID").unwrap_or_else(|_| "glimt".into())
 }
 
-/// The program that New Window starts. From an AppImage it is the AppImage, because the binary
-/// is in the AppImage's mount, which goes away when this window closes. Otherwise it is the
-/// binary. Every program started from an AppImage inherits its APPIMAGE variable, so the
-/// variable counts only when the binary is inside APPDIR.
+/// The program that New Window starts. From an AppImage it is the AppImage, because the binary is
+/// in the AppImage's mount, which goes away when this window closes. Every program started from an
+/// AppImage inherits its APPIMAGE variable, so the variable counts only when the binary is inside
+/// APPDIR.
 fn new_window_program(
     exe: PathBuf,
     appdir: Option<OsString>,
@@ -522,10 +494,9 @@ fn new_window_program(
     }
 }
 
-/// What is wrong in the settings file, as the window tells it. It gives the first problem and
-/// where to see them all. A setting this Glimt does not know is left out, because a newer Glimt
-/// beside this one (a Flatpak and a .deb) writes it at each save, so the notice would otherwise
-/// come at every start. `glimt --check-config` still tells it.
+/// The first problem and where to see them all. A setting this Glimt does not know is left out,
+/// because a newer Glimt beside this one (a Flatpak and a .deb) writes it at each save, so the
+/// notice would otherwise come at every start. `glimt --check-config` still tells it.
 fn config_notice(problems: &[String]) -> Option<crate::viewer::view::Failure> {
     let problems: Vec<&String> = (problems.iter())
         .filter(|p| !p.contains(": there is no setting "))
@@ -540,12 +511,9 @@ fn config_notice(problems: &[String]) -> Option<crate::viewer::view::Failure> {
     Some(tf!("Settings file: {first}{more}", first, more).into())
 }
 
-/// Returns what the window starts from of Glimt's own files, with the settings `config` and
-/// their `problems` read already: the colour profiles are read and set up, the marks file of
-/// Glimt 0.95 and older is moved to its new place, the marks file, the
-/// window state, Open Recent, the Sort Manager's folders and the keyword tree are read, and the
-/// desktop files of added formats and tools are checked. It waits for the disk, so `main` calls
-/// it before the window opens.
+/// With the settings `config` and their `problems` read already. It also sets up the colour
+/// profiles and moves the marks file of Glimt 0.95 and older to its new place. It waits for the
+/// disk, so `main` calls it before the window opens.
 fn read_at_start(config: Config, problems: Vec<String>) -> ReadAtStart {
     let colour_error = crate::images::colour::set_up_colour(&config);
     let desktop_file_problems = crate::features::tools::desktop_file_problems();
@@ -587,11 +555,10 @@ fn main() -> eframe::Result {
     }
     // This Glimt's name is found before any thread starts, so the window never reads it.
     crate::features::remote::find_instance_id();
-    // There is one malloc arena for all threads. With one arena per thread, freed image
-    // buffers stayed in each decode thread's arena, and a folder of screenshots used 91 MB of
-    // own memory instead of 29 MB. Decoding is at most a few percent slower.
-    // The settings are read once, here, before the window opens, as is all of Glimt's own that
-    // the window starts from (`read_at_start`).
+    // With one malloc arena per thread, freed image buffers stay in each decode thread's arena, and
+    // a folder of screenshots used 91 MB of own memory instead of 29 MB. Decoding is at most a few
+    // percent slower. The settings are read once, here, before the window opens, as is all of
+    // Glimt's own that the window starts from (`read_at_start`).
     let (config, problems) = Config::load_checked();
     if config.one_malloc_arena {
         #[allow(unsafe_code)]
@@ -650,8 +617,7 @@ fn main() -> eframe::Result {
             rgba: icon.into_raw(),
         });
     }
-    // A kiosk changes no settings either, because a visitor's changes would last until the
-    // next boot.
+    // A visitor's changes would last until the next boot, so a kiosk changes no settings either.
     if start.lock_settings || start.kiosk || !is_surely_gone(Path::new(LOCK_FILE)) {
         crate::files::config::lock();
     }
@@ -689,8 +655,8 @@ fn main() -> eframe::Result {
 mod tests {
     use crate::support::test_support::app_on;
 
-    /// The window's state is made and lists a folder without a window, so its logic can be
-    /// tested in milliseconds rather than through the release tests' virtual display.
+    /// So the window's logic can be tested in milliseconds rather than through the release tests'
+    /// virtual display.
     #[test]
     fn an_app_lists_its_folder_without_a_window() {
         let dir = crate::support::test_support::temp_dir();
@@ -701,8 +667,7 @@ mod tests {
         assert_eq!(app.list.files(), ["a.png", "b.png"]);
     }
 
-    /// A setting this Glimt does not know, and an old key beside its new key, give no notice at
-    /// start, but a wrong value does.
+    /// At start. An old key beside its new key gives no notice either, but a wrong value does.
     #[test]
     fn tells_settings_problems_but_unknown_ones() {
         let unknown = "line 3: there is no setting projector_screen".to_string();
@@ -722,8 +687,8 @@ mod tests {
         assert_eq!(super::config_notice(&problems), None);
     }
 
-    /// New Window starts the AppImage only from inside it, not when Glimt was merely started
-    /// from another AppImage (a terminal), whose APPIMAGE it inherits.
+    /// The AppImage only from inside it, not when Glimt was merely started from another AppImage (a
+    /// terminal), whose APPIMAGE it inherits.
     #[test]
     fn new_window_program() {
         use std::path::PathBuf;

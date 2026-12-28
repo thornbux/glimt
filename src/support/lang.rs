@@ -1,9 +1,8 @@
 //! The interface in the user's language. The English texts are the keys: `tr("Open File…")`,
-//! `tf!("Could not save {name}: {e}", name, e)` for texts with values, and `plural` for
-//! `count`'s nouns. A translation is a gettext `.po` file built in (`po/no_nb.po` …); a text it
-//! lacks shows in English, mixed with the translated ones, as in Geeqie. The language follows
-//! `$LANGUAGE`, `$LC_ALL`, `$LC_MESSAGES` and `$LANG`, unless the `language` setting names one.
-//! Command-line output, `--remote` and the Help Manual stay English.
+//! `tf!("Could not save {name}: {e}", name, e)` for texts with values, and `plural` for `count`'s
+//! nouns. A translation is a gettext `.po` file built in (`po/no_nb.po` …); a text it lacks shows
+//! in English. The language follows `$LANGUAGE`, `$LC_ALL`, `$LC_MESSAGES` and `$LANG`, unless the
+//! `language` setting names one. Command-line output, `--remote` and the Help Manual stay English.
 
 use crate::support::format::{Shown, ShownText};
 use crate::support::threads::lock_even_if_poisoned;
@@ -11,8 +10,8 @@ use std::collections::HashMap;
 use std::sync::RwLock;
 
 /// `tf!("Could not save {name}: {e}", name, e = err)`: the text in the language in use, its
-/// `{name}`s filled in. A name alone is a variable of that name. A text whose `{name}`s are not
-/// the names passed does not compile, as the user would see the "{name}" left in it.
+/// `{name}`s filled in. A name alone is a variable of that name. A text whose `{name}`s are not the
+/// names passed does not compile, as the user would see the "{name}" left in it.
 #[macro_export]
 macro_rules! tf {
     (@value $name:ident = $value:expr) => { $value };
@@ -29,11 +28,10 @@ macro_rules! tf {
     }};
 }
 
-/// Returns the cause of a failure that has no translation, with its `{name}`s filled in as
-/// `tf!` fills them. It is for a cause with no words of its own, such as a name joined to the
-/// system's error ("{name}: {e}"), and for one whose English words code reads, such as an
-/// answer of `--remote`, which scripts read. A cause with other words of its own goes through
-/// `tf!`, and so does every word that a user reads as the interface.
+/// The cause of a failure with its `{name}`s filled in as `tf!` fills them. It is for a cause with
+/// no words of its own, such as a name joined to the system's error ("{name}: {e}"), and for one
+/// whose English words code reads, such as an answer of `--remote`. A cause with other words of its
+/// own goes through `tf!`, and so does every word that a user reads as the interface.
 #[macro_export]
 macro_rules! untranslated {
     ($text:literal $(, $name:ident $(= $value:expr)?)* $(,)?) => {{
@@ -48,13 +46,13 @@ macro_rules! untranslated {
     }};
 }
 
-/// The language setting's value for English, which Preferences writes. A value that names no
-/// language Glimt has (`is_language`), such as one of a later Glimt, shows English too, and the
-/// settings keep it. An empty value shows the system's language.
+/// As Preferences writes it. A value that names no language Glimt has (`is_language`), such as one
+/// of a later Glimt, shows English too, and the settings keep it. An empty value shows the system's
+/// language.
 pub const ENGLISH: &str = "en";
 
-/// The translations built in: code (the setting), name in its own language, the language codes
-/// of `$LANG` it is for, and its `.po` file. Each has every text of `no_nb.po`.
+/// Each as its code (the setting), its name in its own language, the language codes of `$LANG` it
+/// is for, and its `.po` file. Each has every text of `no_nb.po`.
 pub const LANGUAGES: &[(&str, &str, &[&str], &str)] = &[
     ("cs", "Čeština", &["cs"], include_str!("../../po/cs.po")),
     ("da", "Dansk", &["da"], include_str!("../../po/da.po")),
@@ -87,22 +85,22 @@ pub const LANGUAGES: &[(&str, &str, &[&str], &str)] = &[
     ("sv", "Svenska", &["sv"], include_str!("../../po/sv.po")),
 ];
 
-/// The translation in use; `None` for English.
+/// `None` for English.
 static CURRENT_TRANSLATION: RwLock<Option<&'static Translation>> = RwLock::new(None);
 
-/// The most forms a noun has in a translation built in (Polish: one, few, many).
+/// Of a noun, in a translation built in (Polish: one, few, many).
 const FORMS: usize = 4;
 
-// The language that `tr` uses on this thread in a test, in place of the one in use. A test can
-// then see the window in a translation without changing the language of the tests beside it.
+// The language that `tr` uses on this thread in a test, in place of the one in use, so that a test
+// can see the window in a translation without changing the language of the tests beside it.
 #[cfg(test)]
 thread_local! {
     static LANGUAGE_OF_THIS_TEST: std::cell::Cell<Option<&'static Translation>> =
         const { std::cell::Cell::new(None) };
 }
 
-/// A translation, parsed: each English text and its translation, and each noun of `count`
-/// with its forms; `code` picks the form.
+/// Parsed: each English text and its translation, and each noun of `count` with its forms; `code`
+/// picks the form.
 #[derive(Default)]
 struct Translation {
     code: &'static str,
@@ -110,10 +108,9 @@ struct Translation {
     plurals: HashMap<String, Vec<String>>,
 }
 
-/// Which of a noun's forms goes with `n`, by the language's rule (its `.po`'s Plural-Forms):
-/// one and many in most; 0 also one in French and Brazilian Portuguese; 21 one in Icelandic;
-/// one, few and many in Polish and Czech. `plural_form_follows_each_po_header` checks it
-/// against each header.
+/// By the language's rule (its `.po`'s Plural-Forms): one and many in most; 0 also one in French
+/// and Brazilian Portuguese; 21 one in Icelandic; one, few and many in Polish and Czech.
+/// `plural_form_follows_each_po_header` checks it against each header.
 fn plural_form(code: &str, n: usize) -> usize {
     match code {
         "fr" | "pt_BR" => (n > 1) as usize,
@@ -128,7 +125,7 @@ fn plural_form(code: &str, n: usize) -> usize {
     }
 }
 
-/// Use the language of `setting` (a code of `LANGUAGES`, "en"), or with "" the system's.
+/// `setting` is a code of `LANGUAGES`, "en", or "" for the system's.
 pub fn set_language(setting: &str) {
     let chosen = chosen_translation(setting);
     let mut current = crate::support::threads::write_even_if_poisoned(&CURRENT_TRANSLATION);
@@ -139,16 +136,13 @@ pub fn set_language(setting: &str) {
     *current = chosen;
 }
 
-/// Makes `tr` on this thread use the language of `setting`, as `set_language` does for the
-/// whole window. Only the tests use it, so that a test of a translated window leaves the others
-/// in English.
+/// On this thread only, so that a test of a translated window leaves the others in English.
 #[cfg(test)]
 pub(crate) fn set_language_of_this_test(setting: &str) {
     LANGUAGE_OF_THIS_TEST.set(chosen_translation(setting));
 }
 
-/// Returns the translation that the language setting `setting` asks for, and `None` for
-/// English.
+/// `None` for English.
 fn chosen_translation(setting: &str) -> Option<&'static Translation> {
     translation_code(setting).and_then(|code| {
         let k = LANGUAGES.iter().position(|l| l.0 == code)?;
@@ -156,8 +150,7 @@ fn chosen_translation(setting: &str) -> Option<&'static Translation> {
     })
 }
 
-/// Returns the code in `LANGUAGES` of the translation that the language setting `setting`
-/// asks for, and `None` for English. A value that is not a translation's code is read as a
+/// In `LANGUAGES`, or `None` for English. A value that is not a translation's code is read as a
 /// locale is, so "nb" gives bokmål as `LANG=nb_NO` does. An empty value gives the system's
 /// language.
 fn translation_code(setting: &str) -> Option<String> {
@@ -167,15 +160,14 @@ fn translation_code(setting: &str) -> Option<String> {
     }
 }
 
-/// Whether the language setting's value `setting` names a language Glimt has. That is English,
-/// or a translation by its code or by a language code of `$LANG`, such as "nb" or "pt".
+/// One Glimt has: English, or a translation by its code or by a language code of `$LANG`, such as
+/// "nb" or "pt".
 pub fn is_language(setting: &str) -> bool {
     let english = |l: &str| l.eq_ignore_ascii_case(ENGLISH);
     setting.split(['_', '.', '@']).next().is_some_and(english) || language(setting).is_some()
 }
 
-/// Each translation parsed once, the first time it is chosen, and kept: its texts are handed
-/// out as `&'static str`.
+/// Parsed once, the first time it is chosen, and kept: its texts are handed out as `&'static str`.
 fn translation(k: usize) -> &'static Translation {
     static TRANSLATIONS: std::sync::Mutex<Vec<Option<&'static Translation>>> =
         std::sync::Mutex::new(Vec::new());
@@ -190,8 +182,8 @@ fn translation(k: usize) -> &'static Translation {
     })
 }
 
-/// The translation's code for the first language the environment asks for, as gettext reads it.
-/// Returns `None` for English, C or one not built in.
+/// The first language the environment asks for, as gettext reads it. `None` for English, C or one
+/// not built in.
 fn from_env() -> Option<String> {
     let var = |name| std::env::var(name).ok().filter(|v| !v.is_empty());
     // LANGUAGE is a list by preference, and counts only with a locale other than C.
@@ -205,7 +197,7 @@ fn from_env() -> Option<String> {
     wanted.split(':').find_map(language)
 }
 
-/// The translation for one locale name, such as "nb_NO.UTF-8", "no_NO" or "nb".
+/// For a locale name such as "nb_NO.UTF-8", "no_NO" or "nb".
 fn language(locale: &str) -> Option<String> {
     let name = locale.split(['.', '@']).next()?;
     let lang = name.split('_').next()?.to_ascii_lowercase();
@@ -220,14 +212,14 @@ fn language(locale: &str) -> Option<String> {
         .map(|l| l.0.to_owned())
 }
 
-/// `en` in the language in use, or itself when that has no translation of it. It is the one way
-/// a fixed text becomes a `ShownText`, so every text of the interface is translated; a text that
-/// has no translation says so with `ShownText::untranslated`.
+/// `en` in the language in use, or itself when that has no translation of it. It is the one way a
+/// fixed text becomes a `ShownText`, so every text of the interface is translated; a text that has
+/// no translation says so with `ShownText::untranslated`.
 pub fn tr(en: &'static str) -> ShownText {
     ShownText::made(translated(en))
 }
 
-/// Returns `en` in the language in use, or itself when that has no translation of it.
+/// Or `en` itself when the language in use has no translation of it.
 fn translated(en: &'static str) -> &'static str {
     #[cfg(test)]
     if let Some(translation) = LANGUAGE_OF_THIS_TEST.get() {
@@ -240,15 +232,13 @@ fn translated(en: &'static str) -> &'static str {
     }
 }
 
-/// Returns the group separator and the decimal mark of the language in use, for numbers such
-/// as "1.200 Dateien" and "2,3 MB".
+/// Of groups and of decimals, for numbers such as "1.200 Dateien" and "2,3 MB".
 pub fn number_separators() -> (&'static str, &'static str) {
     let current = crate::support::threads::read_even_if_poisoned(&CURRENT_TRANSLATION);
     number_separators_of((*current).map_or("en", |t| t.code))
 }
 
-/// Returns the group separator and decimal mark of the language `code`. Most languages here
-/// group with a no-break space or a full stop and write a decimal comma.
+/// Most languages here group with a no-break space or a full stop and write a decimal comma.
 fn number_separators_of(code: &str) -> (&'static str, &'static str) {
     match code {
         "en" => (",", "."),
@@ -257,7 +247,7 @@ fn number_separators_of(code: &str) -> (&'static str, &'static str) {
     }
 }
 
-/// The form of `noun` for `n` of it: "image" or "images", or the translation's form.
+/// "image" or "images", or the translation's form.
 pub fn plural(noun: &'static str, n: usize) -> std::borrow::Cow<'static, str> {
     let current = crate::support::threads::read_even_if_poisoned(&CURRENT_TRANSLATION);
     if let Some(translation) = *current
@@ -272,7 +262,7 @@ pub fn plural(noun: &'static str, n: usize) -> std::borrow::Cow<'static, str> {
     }
 }
 
-/// `template` with each `{name}` replaced by its value from `values`; others stay as they are.
+/// Each `{name}` by its value from `values`; others stay as they are.
 pub fn fill_placeholders(template: ShownText, values: &[(&str, &dyn Shown)]) -> ShownText {
     let mut out = String::with_capacity(template.len());
     let mut rest = template.as_str();
@@ -296,8 +286,7 @@ pub fn fill_placeholders(template: ShownText, values: &[(&str, &dyn Shown)]) -> 
     ShownText::made(out)
 }
 
-/// Returns whether the `{name}`s of `text` are exactly `names`: each placeholder is among the
-/// names, and each name fills a placeholder. `tf!` asks this when it is compiled.
+/// And whether `text` has a placeholder for each of `names`. `tf!` asks this when it is compiled.
 pub const fn names_every_placeholder(text: &str, names: &[&str]) -> bool {
     let text = text.as_bytes();
     let (mut used, mut i) = (0u128, 0);
@@ -337,10 +326,10 @@ pub const fn names_every_placeholder(text: &str, names: &[&str]) -> bool {
     used.count_ones() as usize == names.len()
 }
 
-/// Reads the `.po` file's entries: msgid and msgstr, and msgid_plural with msgstr[0], [1] …
-/// The header and the untranslated entries are left out. An entry marked fuzzy is read like any
-/// other, unlike in gettext. Here fuzzy means that no native reader has read the text yet
-/// (AGENTS.md, *Language*), and the text is still shown rather than English.
+/// msgid and msgstr, and msgid_plural with msgstr[0], [1] … The header and the untranslated entries
+/// are left out. An entry marked fuzzy is read like any other, unlike in gettext. Here fuzzy means
+/// that no native reader has read the text yet (AGENTS.md, *Language*), and the text is still shown
+/// rather than English.
 fn parse(po: &str) -> Translation {
     let mut translation = Translation::default();
     let (mut field, mut id, mut id_plural) = ("", String::new(), None);
@@ -414,7 +403,7 @@ fn parse(po: &str) -> Translation {
     translation
 }
 
-/// The text of a quoted `.po` string, its escapes read: \" \\ \n \t.
+/// With its escapes read: \" \\ \n \t.
 fn unquote(s: &str) -> String {
     let s = s.trim();
     let s = s.strip_prefix('"').unwrap_or(s);
@@ -438,8 +427,7 @@ fn unquote(s: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    /// The language setting takes a translation's code, and also a language's own code, as
-    /// `$LANG` does. Before, "nb", "nn" and "pt" gave English without a word.
+    /// A translation's code, and also a language's own, as `$LANG` does.
     #[test]
     fn the_language_setting_reads_a_language_code() {
         for (setting, code) in [
@@ -470,7 +458,7 @@ mod tests {
         }
     }
 
-    /// Every language has its own marks for numbers, and English keeps its comma and point.
+    /// English keeps its comma and point.
     #[test]
     fn numbers_take_the_language_marks() {
         assert_eq!(super::number_separators_of("en"), (",", "."));
@@ -481,9 +469,9 @@ mod tests {
         }
     }
 
-    /// Reads entries, plurals, continued strings and escapes, and leaves out the header and the
-    /// empty entries. An entry marked fuzzy is read, because the translations that no native
-    /// reader has read yet are fuzzy, and they must still show rather than English.
+    /// Entries, plurals, continued strings and escapes, without the header and the empty entries.
+    /// An entry marked fuzzy is read, as the translations that no native reader has read yet are
+    /// fuzzy.
     #[test]
     fn reads_po_files() {
         let po = r#"# A comment
@@ -532,7 +520,7 @@ msgstr[1] "bilder"
         assert_eq!(t.plurals.get("file").unwrap(), &["plik", "pliki", "plików"]);
     }
 
-    /// `{name}`s filled in, others and a lone brace left as they are.
+    /// Others and a lone brace are left as they are.
     #[test]
     fn fills_in_values() {
         let (n, e) = (3, super::ShownText::from("full disk"));
@@ -551,7 +539,7 @@ msgstr[1] "bilder"
         );
     }
 
-    /// Locale names to the translation built in; English, C and others to none.
+    /// From a locale name. English, C and others give none.
     #[test]
     fn finds_the_language() {
         for l in ["nb_NO.UTF-8", "nb", "no_NO", "nb_NO@euro"] {
@@ -568,11 +556,10 @@ msgstr[1] "bilder"
         }
     }
 
-    /// The translation built in: every placeholder of a text kept in its translation, so a
-    /// value is never lost or shown as "{name}". A translation also keeps the key names as the
+    /// Risk: a value is lost or shown as "{name}". A translation also keeps the key names as the
     /// menus show them (Ctrl, Shift, Enter, Esc, and Delete where it names the key and not the
-    /// verb) and the `%field%` names of a template, and uses only the quotation marks that
-    /// Inter has.
+    /// verb) and the `%field%` names of a template, and uses only the quotation marks that Inter
+    /// has.
     #[test]
     fn translations_keep_placeholders() {
         let names = |s: &str| {
@@ -594,9 +581,9 @@ msgstr[1] "bilder"
             names.map(|name| name.unwrap().to_owned()).collect()
         };
         // The straight quotation mark reads as code. The single and low single quotes and the
-        // single guillemets are in Inter, but they are left out by choice, so that every
-        // language quotes in one style, with double marks. The corner brackets are not in
-        // Inter at all. They are escaped, as the glyph test reads this file's texts too.
+        // single guillemets are in Inter, but they are left out by choice, so that every language
+        // quotes in one style, with double marks. The corner brackets are not in Inter at all. They
+        // are escaped, as the glyph test reads this file's texts too.
         let other_quotes = [
             '"', '\u{2018}', '\u{201a}', '\u{2039}', '\u{203a}', '\u{300c}', '\u{300d}',
         ];
@@ -617,8 +604,7 @@ msgstr[1] "bilder"
         }
     }
 
-    /// A text of `tf!` names exactly the values passed. A `{name}` left out was shown to the
-    /// user as it is, as fill_placeholders leaves a name it is not given.
+    /// Risk: a `{name}` left out is shown to the user as it is.
     #[test]
     fn every_placeholder_is_passed() {
         use super::names_every_placeholder as names_all;
@@ -630,7 +616,7 @@ msgstr[1] "bilder"
         assert!(!names_all("Saved {name", &["name"]));
     }
 
-    /// Each language's form for a number: Polish's few and many, Icelandic's 21, French's 0.
+    /// Polish's few and many, Icelandic's 21, French's 0.
     #[test]
     fn picks_the_plural_form() {
         let forms = |code, ns: &[usize]| {
@@ -652,10 +638,9 @@ msgstr[1] "bilder"
         );
     }
 
-    /// `plural_form` picks for each language what its `.po`'s Plural-Forms header says. The rule
-    /// is written in both places, and a new language with three forms (Russian) and no rule in
-    /// `plural_form` fell to "one and many" and never showed its third form. A header that is
-    /// not in this table fails too, until its rule is written in `plural_form` and here.
+    /// The rule is written in both places. Risk: a new language with three forms (Russian) falls to
+    /// "one and many" and never shows its third form. A header that is not in this table fails too,
+    /// until its rule is written in `plural_form` and here.
     #[test]
     fn plural_form_follows_each_po_header() {
         const NUMBERS: [usize; 13] = [0, 1, 2, 4, 5, 11, 12, 21, 22, 25, 101, 111, 112];
@@ -707,8 +692,8 @@ msgstr[1] "bilder"
         assert!(follows("ru", "\"Plural-Forms: nplurals=4; plural=(n%4);\\n\"").is_err());
     }
 
-    /// The template for a new language, po/glimt.pot, has every text of no_nb.po, in its order,
-    /// and no translation. After a text is added or changed, `python3 tools/pot.py` writes it.
+    /// po/glimt.pot, for a new language: every text of no_nb.po, in its order, and no translation.
+    /// After a text is added or changed, `python3 tools/pot.py` writes it.
     #[test]
     fn the_template_has_every_text() {
         let ids = |po: &'static str| -> Vec<&'static str> {
@@ -724,10 +709,9 @@ msgstr[1] "bilder"
         assert_eq!(translated, None, "po/glimt.pot has a translation");
     }
 
-    /// Only Norwegian bokmål has been read by a native reader, the maintainer. So every entry of
-    /// the other languages is marked fuzzy, and no entry of no_nb.po is. A new text written in
-    /// another language without the mark would pass for one that a native reader has read. When
-    /// a native reader has read another language, the maintainer changes this test with it.
+    /// The maintainer is the reader. Every entry of the other languages is marked fuzzy, as a new
+    /// text without the mark would pass for one that a native reader has read. When a native reader
+    /// has read another language, the maintainer changes this test with it.
     #[test]
     fn only_norwegian_bokmal_is_read_by_a_native_reader() {
         for (code, _, _, po) in super::LANGUAGES {
@@ -739,9 +723,8 @@ msgstr[1] "bilder"
         }
     }
 
-    /// The guard above sees every entry but the header, also one whose msgid is wrapped over
-    /// lines (`msgid ""` and then its text), and a fuzzy mark among other flags or above another
-    /// comment. Before, it took every `msgid ""` for the header and passed a wrapped text.
+    /// Also one whose msgid is wrapped over lines (`msgid ""` and then its text), and a fuzzy mark
+    /// among other flags or above another comment.
     #[test]
     fn the_fuzzy_guard_sees_every_entry_but_the_header() {
         let po = "msgid \"\"\nmsgstr \"\"\n\"Language: de\\n\"\n\n\
@@ -756,8 +739,7 @@ msgstr[1] "bilder"
         assert_eq!(wrongly_marked(indented, false), ["msgid \"Four\""]);
     }
 
-    /// Every translation has every text and noun of the Norwegian one, which each new text
-    /// gets first: a language that lacks one would show it in English.
+    /// Those of the Norwegian one, which each new text gets first. Risk: a text shows in English.
     #[test]
     fn every_language_has_every_text() {
         let nb = super::parse(include_str!("../../po/no_nb.po"));
@@ -783,14 +765,11 @@ msgstr[1] "bilder"
         }
     }
 
-    /// Every text the window shows goes through tr, tf! or plural: a literal handed straight to
-    /// a widget, also through format!, or one that starts with a capital and has two words, is
-    /// translated where it stands, or is a text of no_nb.po in a table (a const or static)
-    /// translated where it is shown, or stays English for a reason below. Each literal in tr or
-    /// tf! is a text of no_nb.po, and each noun of count or plural a noun of it, so the
-    /// translation test above finds it in every language. Before, a noun of count was not
-    /// checked, a text in format! was not seen, and an exception excused every text that
-    /// started with it.
+    /// A literal handed straight to a widget, also through format!, or one that starts with a
+    /// capital and has two words, is translated where it stands, or is a text of no_nb.po in a
+    /// table (a const or static) translated where it is shown, or stays English for a reason below.
+    /// Each literal in tr or tf! is a text of no_nb.po, and each noun of count or plural a noun of
+    /// it, so the translation test above finds it in every language.
     #[test]
     fn every_text_shown_is_translated() {
         use std::collections::HashSet;
@@ -917,11 +896,10 @@ msgstr[1] "bilder"
                 "the reason given to the screen saver",
             ),
         ];
-        // The calls by which a text reaches the user in the window, from the one list that every
-        // check that asks so reads, also the crate's own functions that show what they are
-        // given. A text printed on the terminal stays English, and an error is translated where
-        // its caller shows it. A translation's own text is checked below, and its other
-        // arguments are values put into it.
+        // From the one list that every check that asks so reads, also the crate's own functions
+        // that show what they are given. A text printed on the terminal stays English, and an error
+        // is translated where its caller shows it. A translation's own text is checked below, and
+        // its other arguments are values put into it.
         use crate::support::source_rules::{Reaches, rust_sources, texts_for_the_user};
         let sources = rust_sources();
         let shown_by = texts_for_the_user(&sources);
@@ -946,10 +924,10 @@ msgstr[1] "bilder"
                             .ends_with(|ch: char| ch.is_alphanumeric() || ch == '_'))
             })
         };
-        /// Finds the call that the literal at `at` is an argument of, wherever it stands among
-        /// the arguments. Quotes are skipped over, so parentheses in an earlier argument's text
-        /// do not count. Returns the code up to the call's opening parenthesis, or "" when the
-        /// literal is in no call of its statement.
+        /// The call that the literal at `at` is an argument of, wherever it stands among the
+        /// arguments. Quotes are skipped over, so parentheses in an earlier argument's text do not
+        /// count. Returns the code up to the call's opening parenthesis, or "" when the literal is
+        /// in no call of its statement.
         fn enclosing(code: &str, at: usize) -> &str {
             let (mut depth, mut quoted) = (0, false);
             let b = code.as_bytes();
@@ -970,8 +948,8 @@ msgstr[1] "bilder"
         let sample = r#"x.y(); choice(ui, &mut c, f("("), "Calendar")"#;
         let at = sample.find("\"Calendar").unwrap();
         assert!(called(enclosing(sample, at), &shown_by));
-        // An item's lines: from its first line to the one that closes it, the next one no
-        // deeper, or that line alone when it ends in ;.
+        // From its first line to the one that closes it, the next one no deeper, or that line alone
+        // when it ends in ;.
         let item = |code: &str, start: usize| {
             let first = code[start..].find('\n').map_or(code.len(), |n| start + n);
             let depth = start - code[..start].rfind('\n').map_or(0, |n| n + 1);
@@ -992,8 +970,7 @@ msgstr[1] "bilder"
         let nb = super::parse(include_str!("../../po/no_nb.po"));
         let msgid = |t: &str| nb.texts.contains_key(t) || nb.plurals.contains_key(t);
         let nouns = |t: &str| nb.plurals.contains_key(t);
-        // The texts of one file that are shown in English, each with its place. An exception
-        // of ENGLISH that excuses one is put in `used`.
+        // Each with its place. An exception of ENGLISH that excuses one is put in `used`.
         let check = |file: &str, text: &str, used: &mut HashSet<(String, String)>| {
             let mut wrong = Vec::new();
             let code = text.split("\n#[cfg(test)]\nmod tests").next().unwrap();
@@ -1060,7 +1037,6 @@ msgstr[1] "bilder"
             }
             wrong
         };
-        // What each spelling that slipped through before is found as.
         let mut used = HashSet::new();
         let samples = [
             ("x.rs", "fn f() {\n    count(n, \"folderz\");\n}\n"),
@@ -1110,7 +1086,7 @@ msgstr[1] "bilder"
         );
     }
 
-    /// `.po` files broken in thousands of ways: read without a panic.
+    /// Without a panic.
     #[test]
     fn survives_broken_po_files() {
         let seed = "msgid \"a\\\"b\"\nmsgstr \"c\\n\"\n\"d\"\nmsgid \"x\"\nmsgid_plural \"xs\"\nmsgstr[0] \"y\"\nmsgstr[1] \"ys\"\n";
@@ -1119,10 +1095,10 @@ msgstr[1] "bilder"
         }
     }
 
-    /// Returns the first line of each entry of `po` that is marked fuzzy when `read_by_native`,
-    /// or not marked when not. The header, the entry whose msgid is empty also after its
-    /// continued lines, is no text and is left out. The mark is found among all the comment
-    /// lines above the msgid, also with other flags beside it.
+    /// The first line of each entry of `po` that is marked fuzzy when `read_by_native`, or not
+    /// marked when not. The header, the entry whose msgid is empty also after its continued lines,
+    /// is left out. The mark is found among all the comment lines above the msgid, also with other
+    /// flags beside it.
     fn wrongly_marked(po: &str, read_by_native: bool) -> Vec<&str> {
         // Trimmed, as `parse` trims each line, so an indented mark or msgid is read too (#303).
         let lines: Vec<&str> = po.lines().map(str::trim).collect();

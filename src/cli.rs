@@ -9,7 +9,7 @@ use crate::viewer::view::LAYOUTS;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
-/// Options on the command line before the file or folder, for --help.
+/// Before the file or folder, for --help.
 pub(crate) const START_OPTIONS: &[(&str, &str)] = &[
     (
         "--slideshow",
@@ -55,22 +55,20 @@ pub(crate) const START_OPTIONS: &[(&str, &str)] = &[
     ),
 ];
 
-/// The exit code of a command that was done: --check-config with nothing wrong, --back-up, and
-/// --remote. The exit codes are frozen in 1.x, as scripts read them.
+/// --check-config with nothing wrong, --back-up, and --remote. The exit codes are frozen in 1.x, as
+/// scripts read them.
 pub(crate) const DONE: i32 = 0;
 
-/// The exit code of --check-config when something is wrong in the settings file, or it cannot
-/// be read. A problem in the desktop files of added formats and tools is printed, but it does
-/// not give this code (`config_report`).
+/// The exit code of --check-config when something is wrong in the settings file, or it cannot be
+/// read. A problem in the desktop files of added formats and tools does not give it
+/// (`config_report`).
 pub(crate) const CHECK_CONFIG_PROBLEMS: i32 = 1;
 
-/// The exit code of --back-up when the backup fails.
 pub(crate) const BACK_UP_FAILED: i32 = 1;
 
 /// The exit code of --back-up without the folder to put the backup in.
 pub(crate) const BACK_UP_NO_FOLDER: i32 = 2;
 
-/// What the start options ask for.
 #[derive(Clone, Default)]
 pub(crate) struct Start {
     pub(crate) slideshow: bool,
@@ -82,34 +80,33 @@ pub(crate) struct Start {
     pub(crate) lock_settings: bool,
     /// --wait: a --remote command is answered when the work it started has ended.
     pub(crate) wait: bool,
-    /// --fade: an index in FADES.
+    /// An index in FADES.
     pub(crate) fade: Option<usize>,
-    /// More folders after the first, to show together.
+    /// After the first folder, to show together.
     pub(crate) more_paths: Vec<PathBuf>,
-    /// Whether `--` ended the options. Every argument after it is then a file or folder, also
-    /// one named like an option or a command, such as `-h` or `--remote`.
+    /// After `--` every argument is a file or folder, also one named like an option or a command,
+    /// such as `-h` or `--remote`.
     pub(crate) files_only: bool,
 }
 
 impl Start {
-    /// Sets the settings that --layout, --random and --fade ask for, for this window only. They
-    /// are not saved, so a script's start does not change the starts after it.
+    /// --layout, --random and --fade, for this window only. They are not saved, so a script's start
+    /// does not change the starts after it.
     pub(crate) fn apply_to(&self, config: &mut Config) {
         config.change_for_this_start_only(self.layout, self.random, self.fade);
     }
 
-    /// Reads the start options in `args`, and returns them with the other arguments. The
-    /// options come before the files and folders, and also after them, as Geeqie reads its
-    /// own. After a file or folder only the start options are read: `--remote`, a command or
-    /// an unknown `--word` there is a file or folder, as it always was. `--` ends the options.
-    /// An argument that names a file or folder in the current folder is one, also when it
-    /// looks like an option, so that `glimt *` in a folder with a file named "--kiosk" does
-    /// not start a kiosk.
+    /// Returns the start options and the other arguments. The options come before the files and
+    /// folders, and also after them, as Geeqie reads its own. After a file or folder only the start
+    /// options are read: `--remote`, a command or an unknown `--word` there is a file or folder.
+    /// `--` ends the options. An argument that names a file or folder in the current folder is one,
+    /// also when it looks like an option, so that `glimt *` in a folder with a file named "--kiosk"
+    /// does not start a kiosk.
     pub(crate) fn parse(args: Vec<OsString>) -> Result<(Start, Vec<OsString>), String> {
         Start::parse_in(args, Path::new(""))
     }
 
-    /// Reads the start options in `args` as `parse` does, with `folder` as the current folder.
+    /// With `folder` as the current folder.
     fn parse_in(mut args: Vec<OsString>, folder: &Path) -> Result<(Start, Vec<OsString>), String> {
         let mut start = Start::default();
         while let Some(arg) = args.first().and_then(|a| a.to_str()).map(str::to_owned) {
@@ -132,8 +129,7 @@ impl Start {
                 _ => break,
             }
         }
-        // The first file or folder is here. Before, a start option after it was taken as one
-        // more folder: `glimt a.jpg --fullscreen` showed the current folder with a.jpg's.
+        // The first file or folder is here. A start option after it is still read as one.
         let mut paths = Vec::with_capacity(args.len());
         let mut i = 0;
         while i < args.len() {
@@ -159,9 +155,9 @@ impl Start {
         Ok((start, paths))
     }
 
-    /// Forgets the options that only `--remote` takes, for the window that `--remote open`
-    /// starts when no Glimt runs: a --name of a process ID, as the new window opens the path
-    /// under its own process ID, and --wait, as nothing waits for the window.
+    /// Those that only `--remote` takes, for the window that `--remote open` starts when no Glimt
+    /// runs: a --name of a process ID, as the new window opens the path under its own, and --wait,
+    /// as nothing waits for the window.
     pub(crate) fn forget_remote_options(&mut self) {
         if self.name.as_deref().is_some_and(remote::is_process_id) {
             self.name = None;
@@ -169,8 +165,8 @@ impl Start {
         self.wait = false;
     }
 
-    /// Ends Glimt with exit code 2 when a window starts with an option that only `--remote`
-    /// takes: a --name of only digits, or --wait.
+    /// Ends Glimt with exit code 2 when a window starts with a --name of only digits, or --wait,
+    /// which only `--remote` takes.
     pub(crate) fn refuse_remote_options(&self) {
         let why = match (self.name.as_deref(), self.wait) {
             (Some(name), _) if remote::is_process_id(name) => {
@@ -183,8 +179,8 @@ impl Start {
         std::process::exit(2);
     }
 
-    /// Takes the start option `arg`, with `value` after it for an option that has one.
-    /// Returns how many arguments it took, or `None` when `arg` is no start option.
+    /// `value` is the argument after `arg`, for an option that has one. Returns how many arguments
+    /// it took, or `None` when `arg` is no start option.
     fn take_option(
         &mut self,
         arg: &str,
@@ -235,7 +231,7 @@ impl Start {
     }
 }
 
-/// The commands that answer and end without opening a window.
+/// One that answers and ends without opening a window.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum Command {
     Version,
@@ -246,9 +242,8 @@ pub(crate) enum Command {
 }
 
 impl Command {
-    /// Returns the command that the argument `arg` names, or `None` for another argument.
-    /// The parser stops at these names and `answer_without_window` acts on them, so both read
-    /// the one list that the frozen options are checked against.
+    /// The parser stops at these names and `answer_without_window` acts on them, so both read the
+    /// one list that the frozen options are checked against.
     pub(crate) fn named(arg: &str) -> Option<Command> {
         Some(match arg {
             "--version" | "-V" => Command::Version,
@@ -261,9 +256,7 @@ impl Command {
     }
 }
 
-/// Answers the commands that need no window: --version, --check-config, --back-up, --help and
-/// --action-list.
-/// Returns true when one of them was given, and Glimt has nothing more to do. After `--` the
+/// Returns true when a command was given, and Glimt has nothing more to do. After `--` the
 /// arguments are files, never a command.
 pub(crate) fn answer_without_window(start: &Start, args_os: &[OsString]) -> bool {
     let first = (args_os.first().filter(|_| !start.files_only)).and_then(|a| a.to_str());
@@ -278,9 +271,9 @@ pub(crate) fn answer_without_window(start: &Start, args_os: &[OsString]) -> bool
     true
 }
 
-/// Tells, for glimt --check-config [FILE], what is wrong in the settings file, or FILE, and in
-/// the desktop files of added formats and tools (`config_report`). It exits with 1 only when
-/// something is wrong in the settings file.
+/// For glimt --check-config [FILE]: what is wrong in the settings file, or FILE, and in the desktop
+/// files of added formats and tools (`config_report`). It exits with 1 only when something is wrong
+/// in the settings file.
 fn check_config(file: Option<PathBuf>) -> ! {
     let given = file.is_some();
     let Some(path) = file.or_else(config::config_path) else {
@@ -295,8 +288,8 @@ fn check_config(file: Option<PathBuf>) -> ! {
         .collect();
     let (out, err, code) = config_report(config_check(&path, given), &desktop_file_problems);
     out.iter().for_each(|line| println!("{line}"));
-    // The marks file of Glimt 0.95 and older left beside the new one, which the window tells
-    // at its start too. It is no problem of the settings file, so it changes no exit code.
+    // The window tells it at its start too. It is no problem of the settings file, so it changes no
+    // exit code.
     #[cfg(feature = "marks")]
     if let Some(left) = crate::metadata::marks::old_marks_file_left() {
         println!("{left}");
@@ -305,10 +298,9 @@ fn check_config(file: Option<PathBuf>) -> ! {
     std::process::exit(code)
 }
 
-/// Returns what --check-config prints on its output and on its errors, and its exit code, for
-/// the settings file's check `checked` and the `desktop_file_problems` of added formats and
-/// tools. Those are printed under a heading of their own and leave the exit code as it is,
-/// because a script reads exit 1 as a problem in the settings file, as it was in 0.79.
+/// What --check-config prints on its output and on its errors, and its exit code. The
+/// `desktop_file_problems` are printed under a heading of their own and leave the exit code as it
+/// is, because a script reads exit 1 as a problem in the settings file.
 fn config_report(
     checked: Result<String, Vec<String>>,
     desktop_file_problems: &[String],
@@ -324,9 +316,9 @@ fn config_report(
     (out, err, code)
 }
 
-/// Checks the settings file at `path` for --check-config. Returns the line that says it is
-/// fine, or a line for each problem. A settings file that is not there yet is fine, as Glimt
-/// then uses the defaults, unless `given` says that the command line named it.
+/// Returns the line that says it is fine, or a line for each problem. A settings file that is not
+/// there yet is fine, as Glimt then uses the defaults, unless `given` says that the command line
+/// named it.
 fn config_check(path: &Path, given: bool) -> Result<String, Vec<String>> {
     let shown = escaped_name(path);
     // Parsed by `parse_checked`, which config's survives_broken_files feeds broken input.
@@ -343,8 +335,8 @@ fn config_check(path: &Path, given: bool) -> Result<String, Vec<String>> {
     }
 }
 
-/// Copies Glimt's data into a new folder in `dir` for glimt --back-up DIR. It ends Glimt with
-/// exit code 2 when the folder is missing, and with 1 when the backup fails.
+/// For glimt --back-up DIR. It ends Glimt with exit code 2 when the folder is missing, and with 1
+/// when the backup fails.
 fn back_up(dir: Option<&OsString>) {
     let Some(dir) = dir else {
         eprintln!("glimt: --back-up takes the folder to put the backup in");
@@ -359,7 +351,6 @@ fn back_up(dir: Option<&OsString>) {
     }
 }
 
-/// Prints the usage, the start options and the --remote commands for glimt --help.
 fn print_help() {
     println!(
         "Usage: glimt [OPTIONS] [FILE_OR_FOLDER …]   several folders show as one list\n       glimt --remote COMMAND      to the Glimt used last\n       glimt --remote-all COMMAND  to every running Glimt\n\nOptions:"
@@ -371,7 +362,7 @@ fn print_help() {
     for (command, does) in remote::COMMANDS {
         println!("  {command:<12} {does}");
     }
-    // The actions have a list of their own, as their names alone filled a screen here.
+    // Their names alone would fill a screen here.
     println!("\nThe actions for run: glimt --action-list");
     println!(
         "\nExit status of --remote: {} done, {} no Glimt took it or none answered in time, {} \
@@ -384,10 +375,9 @@ fn print_help() {
     );
 }
 
-/// Returns the text of glimt --action-list: a line for each action that `--remote run` takes,
-/// in the order of `SCRIPT_ACTIONS`, with the action's name, a tab and its menu label in
-/// English. Scripts read this format, so it is frozen in 1.x: a line stays one name, one tab
-/// and one label, and new actions only add lines.
+/// A line for each action that `--remote run` takes, in the order of `SCRIPT_ACTIONS`: its name, a
+/// tab and its menu label in English. Scripts read this format, so it is frozen in 1.x, and new
+/// actions only add lines.
 fn action_list() -> String {
     let lines = crate::ui::actions::SCRIPT_ACTIONS.iter();
     lines.map(|a| format!("{a:?}\t{}\n", a.english())).collect()
@@ -397,8 +387,8 @@ fn action_list() -> String {
 mod tests {
     use super::Start;
 
-    /// A desktop file's problem alone is printed under its heading, and --check-config still
-    /// exits with 0. Exit 1 stays a problem in the settings file, as scripts read it.
+    /// It is printed under its heading. Exit 1 stays a problem in the settings file, as scripts
+    /// read it.
     #[test]
     fn a_desktop_file_problem_alone_keeps_check_config_at_0() {
         let problem = ["t.desktop gets no files".to_owned()];
@@ -411,7 +401,7 @@ mod tests {
         assert_eq!(out, ["settings: OK"]);
     }
 
-    /// Start options in front of the file or folder; the rest is left as it was.
+    /// In front of the file or folder. The rest is left as it was.
     #[test]
     fn parses_start_options() {
         let args = |a: &[&str]| {
@@ -476,8 +466,8 @@ mod tests {
         assert_eq!(rest, args(&["--version"]));
     }
 
-    /// glimt --action-list prints each action that --remote run takes once, as its name, a tab
-    /// and a label. The format is frozen in 1.x, so one line of it is pinned here.
+    /// As its name, a tab and a label. The format is frozen in 1.x, so one line of it is pinned
+    /// here.
     #[test]
     fn the_action_list_has_every_script_action_once() {
         let text = super::action_list();
@@ -495,10 +485,8 @@ mod tests {
         assert!(text.contains("\nZoomIn\tZoom In\n"));
     }
 
-    /// --check-config on a new account, with no settings file yet, says that the defaults are
-    /// used and exits with 0, as Glimt then starts without a problem. Before, it said that the
-    /// file cannot be read and exited with 1. A file named on the command line that is not
-    /// there is still a problem.
+    /// On a new account: it says that the defaults are used and exits with 0. A file named on the
+    /// command line that is not there is still a problem.
     #[test]
     fn checks_a_settings_file_that_is_not_there_yet() {
         let dir = crate::support::test_support::temp_dir();
@@ -520,9 +508,8 @@ mod tests {
         assert_eq!(super::config_check(&none, true).unwrap_err().len(), 1);
     }
 
-    /// After `--` every argument is a file or folder, also `-h` or one named like an option.
-    /// Before, `glimt -- -h` was an unknown option, and a file named `--x.jpg` or `-h` could not
-    /// be opened from the command line.
+    /// Also `-h`, or one named like an option, which could otherwise not be opened from the command
+    /// line.
     #[test]
     fn files_follow_two_dashes() {
         let args = |a: &[&str]| {
@@ -543,10 +530,8 @@ mod tests {
         assert!(!Start::parse(args(&["d"])).unwrap().0.files_only);
     }
 
-    /// A start option after the file or folder is read as one, as Geeqie reads its options.
-    /// Before, `glimt a.jpg --fullscreen` showed the current folder with a.jpg's, as if
-    /// "--fullscreen" were a file there. Anything else after a file stays a file, as before, and
-    /// `--` still ends the options.
+    /// As Geeqie reads its options. Anything else after a file stays a file, and `--` still ends
+    /// the options.
     #[test]
     fn start_options_after_the_files_are_read() {
         let args = |a: &[&str]| {
@@ -571,9 +556,8 @@ mod tests {
         assert_eq!(rest, args(&["--remote", "open", "a", "--random"]));
     }
 
-    /// A file whose name looks like a start option, as a shell's `*` gives it from a downloaded
-    /// folder, is a file, before and after the other files. A file named "--kiosk" once
-    /// started a kiosk that only `--remote quit` ended.
+    /// As a shell's `*` gives it from a downloaded folder, before and after the other files. Risk:
+    /// a file named "--kiosk" starts a kiosk that only `--remote quit` ends.
     #[test]
     fn a_file_named_like_an_option_is_a_file() {
         let args = |a: &[&str]| {

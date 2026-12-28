@@ -1,9 +1,9 @@
-//! Text for the user: sizes, counts, times, a text cut to fit, templates filled in, and names
-//! made from a file's bytes.
+//! Text for the user: sizes, counts, times, a text cut to fit, templates filled in, and names made
+//! from a file's bytes.
 
 use crate::support::lang::{self, tr};
 
-/// Makes each number type a `Number` and a `Shown`, shown as `ShownText::number` writes it.
+/// Each shown as `ShownText::number` writes it.
 macro_rules! numbers {
     ($($t:ty),*) => { $(
         impl Number for $t {}
@@ -15,7 +15,7 @@ macro_rules! numbers {
     )* };
 }
 
-/// Makes each error type a `Shown`, shown as `ShownText::of_error` escapes it.
+/// Each shown as `ShownText::of_error` escapes it.
 macro_rules! errors {
     ($($t:ty),*) => { $(
         impl Shown for $t {
@@ -26,12 +26,12 @@ macro_rules! errors {
     )* };
 }
 
-/// The size that a sum of the files of a share gives (`listing::is_on_a_share`). Their sizes
-/// are not summed there, because a look at each file is a round trip over the network, and a
-/// tree of many files kept the share busy for a program the user started on it.
+/// The size that a sum of the files of a share gives (`listing::is_on_a_share`). A look at each
+/// file there is a round trip over the network, and would keep the share busy for a tree of many
+/// files.
 pub(crate) const NOT_COUNTED_ON_A_SHARE: u64 = u64::MAX;
 
-/// A piece of a text with `%` codes, as `pieces` reads it.
+/// Of a text with `%` codes, as `pieces` reads it.
 #[derive(Debug, PartialEq)]
 pub(crate) enum Piece<'a> {
     /// Text as it stands. A `%%` is the text "%".
@@ -41,75 +41,65 @@ pub(crate) enum Piece<'a> {
 }
 
 /// A text that reaches the user: a label, a button, a notice, a failure, a question, the window
-/// title, a screen reader's words or a print's caption. Only these make one, so a text of
-/// another kind, such as a path's `to_string_lossy` or a raw `String`, does not compile where
-/// one is shown:
+/// title, a screen reader's words or a print's caption. Only these make one, so a text of another
+/// kind, such as a path's `to_string_lossy` or a raw `String`, does not compile where one is shown:
 /// - `lang::tr` and `tf!`, a translated text (`tf!` takes its values as `Shown`);
 /// - `escaped_name` and `escaped_file_name`, and through them `App::name` and
 ///   `file_io::shown_path`, a name or path;
 /// - `thousands`, `count`, `human_size`, `size_text` and `ShownText::number`, a number;
 /// - `ShownText::from_file_text_on_one_line` and `from_file_text`, a text read from a file;
-/// - `ShownText::untranslated`, a text that has no translation, such as "…" or a key's name,
-///   and `untranslated!`, a cause of a failure with no words of its own, or English words
-///   that code reads, with its values filled in;
-/// - `ShownText::of_error` and `of_message`, a library's error or a program's message, the
-///   cause of a failure;
+/// - `ShownText::untranslated`, a text that has no translation, such as "…" or a key's name, and
+///   `untranslated!`, a cause of a failure with no words of its own, or English words that code
+///   reads, with its values filled in;
+/// - `ShownText::of_error` and `of_message`, a library's error or a program's message, the cause of
+///   a failure;
 /// - `ShownText::of`, a value as `tf!` fills a placeholder with it, and `keys_of`, keys;
 /// - `join` and `push`, of texts that are shown texts already.
 ///
-/// Some of these take any `&str`, which the type cannot tell from a name's lossy text: the
-/// readers of files and programs give a `String`, in many modules, and Rust cannot let only
-/// those make a value. So `source_rules::names_are_shown_through_one_function` finds a name's
-/// lossy text given to `from_file_text`, `from_file_text_on_one_line`, `of_message` and
-/// `fill_template`. `untranslated` takes a `&'static str`, which a literal is, but so is the
-/// text of a `LazyLock<String>` or a leaked `String` (`clippy.toml` refuses `String::leak`).
-/// No type refuses that, so review holds it.
-///
-/// Before, every widget and notice took any `String`, and `source_rules` read the source to find
-/// a name that reached the user unescaped, which a spelling it did not know slipped past (#320,
-/// #323).
+/// Some of these take any `&str`, which the type cannot tell from a name's lossy text, as the
+/// readers of files and programs give a `String`. So
+/// `source_rules::names_are_shown_through_one_function` finds a name's lossy text given to
+/// `from_file_text`, `from_file_text_on_one_line`, `of_message` and `fill_template`. `untranslated`
+/// takes a `&'static str`, which the text of a `LazyLock<String>` or a leaked `String` is too
+/// (`clippy.toml` refuses `String::leak`). No type refuses that, so review holds it.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub(crate) struct ShownText(std::borrow::Cow<'static, str>);
 
 impl ShownText {
-    /// Returns `text`, which has no translation: a symbol such as "…", a key's name, or a text
-    /// that stays English, such as the About window's credits.
-    /// It is given a literal or a constant: the text of a `LazyLock<String>` is a `&'static
-    /// str` too, which the type cannot refuse (see the type's doc).
+    /// A symbol such as "…", a key's name, or a text that stays English, such as the About window's
+    /// credits. It is given a literal or a constant (see the type's doc).
     pub(crate) const fn untranslated(text: &'static str) -> Self {
         ShownText(std::borrow::Cow::Borrowed(text))
     }
 
-    /// Returns `text`, made by one of the ways in that the type's doc lists. Only this module
-    /// and `lang` make a text from a `String`.
+    /// By one of the ways in that the type's doc lists. Only this module and `lang` make a text
+    /// from a `String`.
     pub(in crate::support) fn made(text: impl Into<std::borrow::Cow<'static, str>>) -> Self {
         ShownText(text.into())
     }
 
-    /// Returns the number `n` as a text, as it is written in code ("12", "2.5"). A count of
-    /// things goes through `count` or `thousands` instead, which group the digits.
+    /// As it is written in code ("12", "2.5"). A count of things goes through `count` or
+    /// `thousands` instead, which group the digits.
     pub(crate) fn number(n: impl Number) -> Self {
         ShownText(n.to_string().into())
     }
 
-    /// Returns `text`, read from a file (an EXIF or XMP value, a template's field), for one
-    /// line: the window title, the full screen info, a print's caption, a notice or a question.
-    /// Its line breaks, other control characters and marks of direction are written as escapes,
-    /// so it cannot add a line of its own. Its backslashes are kept, as in a comment
-    /// "D:\Archive": only a name doubles them (`escaped_name`), so that the text "\n" in a name
-    /// is not taken for a line break of the name. A file's or folder's name goes through
+    /// For one line: the window title, the full screen info, a print's caption, a notice or a
+    /// question. Line breaks, other control characters and marks of direction are written as
+    /// escapes, so the text cannot add a line of its own. Its backslashes are kept, as in a comment
+    /// "D:\Archive": only a name doubles them. A file's or folder's name goes through
     /// `escaped_name` instead.
     pub(crate) fn from_file_text_on_one_line(text: &str) -> Self {
         ShownText::with_hidden_marks_escaped(text)
     }
 
-    /// Returns `text`, read from a file, for a place that shows it whole, as the info panel
-    /// shows a comment or a description: its own line breaks are kept.
+    /// For a place that shows it whole, as the info panel shows a comment or a description: its own
+    /// line breaks are kept.
     pub(crate) fn from_file_text(text: &str) -> Self {
         ShownText(text.to_owned().into())
     }
 
-    /// Returns the keys of `shortcut` as the menus show them, such as "Ctrl+Shift+N".
+    /// As the menus show them, such as "Ctrl+Shift+N".
     pub(crate) fn keys_of(
         ctx: &eframe::egui::Context,
         shortcut: &eframe::egui::KeyboardShortcut,
@@ -117,32 +107,27 @@ impl ShownText {
         ShownText(ctx.format_shortcut(shortcut).into())
     }
 
-    /// Returns `value` alone as a text, as `tf!` would fill a placeholder with it, such as an
-    /// error's text that is drawn as a failure's cause.
+    /// `value` alone, as `tf!` would fill a placeholder with it.
     pub(crate) fn of(value: &impl Shown) -> Self {
         value.shown()
     }
 
-    /// Returns the text of `error`, made by a library or the system (a decoder's, a codec's, a
-    /// bus's or a regular expression's error), as the cause of a failure. Its line breaks,
-    /// other control characters and marks of direction are written as escapes, as a library
-    /// may put a name it was given into its text. Its backslashes are kept, so a text that was
-    /// escaped once, such as a `ShownText` passed on inside an `std::io::Error`, is not
-    /// escaped again.
+    /// The cause of a failure, from a library or the system. Its line breaks, other control
+    /// characters and marks of direction are written as escapes, as a library may put a name it was
+    /// given into its text. Its backslashes are kept, so a text that was escaped once, such as a
+    /// `ShownText` passed on inside an `std::io::Error`, is not escaped again.
     pub(crate) fn of_error(error: &impl std::error::Error) -> Self {
         ShownText::with_hidden_marks_escaped(&error.to_string())
     }
 
-    /// Returns `text`, a message that a program or a library wrote (ffmpeg's last error line,
-    /// the line of a regular expression's error that says what is wrong), as the cause of a
-    /// failure. It is escaped as `of_error` escapes a library's error, as such a message may
-    /// hold the names or the pattern it was given.
+    /// The cause of a failure as a program or a library wrote it (ffmpeg's last error line, the
+    /// line of a regular expression's error that says what is wrong). It is escaped as `of_error`
+    /// escapes an error, as it may hold the names or the pattern it was given.
     pub(crate) fn of_message(text: &str) -> Self {
         ShownText::with_hidden_marks_escaped(text)
     }
 
-    /// Returns `text` with its line breaks, other control characters and marks of direction
-    /// written as escapes, and its backslashes kept.
+    /// Its line breaks and other control characters too. Its backslashes are kept.
     fn with_hidden_marks_escaped(text: &str) -> Self {
         let mut shown = String::new();
         for c in text.chars() {
@@ -154,7 +139,6 @@ impl ShownText {
         ShownText(shown.into())
     }
 
-    /// Returns `parts` joined by `separator`.
     pub(crate) fn join<'a>(
         parts: impl IntoIterator<Item = &'a ShownText>,
         separator: &ShownText,
@@ -163,28 +147,25 @@ impl ShownText {
         ShownText(parts.join(separator.as_str()).into())
     }
 
-    /// Returns `parts` one after the other, such as a number and a symbol.
+    /// Such as a number and a symbol.
     pub(crate) fn concat<'a>(parts: impl IntoIterator<Item = &'a ShownText>) -> Self {
         ShownText::join(parts, &ShownText::default())
     }
 
-    /// Adds `more` at the end of the text.
     pub(crate) fn push(&mut self, more: &ShownText) {
         self.0.to_mut().push_str(more.as_str());
     }
 
-    /// Returns the text without the white space at its start and end.
     pub(crate) fn trimmed(&self) -> Self {
         ShownText(self.0.trim().to_owned().into())
     }
 
-    /// Returns the text with each line break as `separator`, such as the lines of a template
-    /// on a caption's one line.
+    /// Such as the lines of a template on a caption's one line.
     pub(crate) fn with_line_breaks_as(&self, separator: &ShownText) -> Self {
         ShownText(self.0.replace('\n', separator.as_str()).into())
     }
 
-    /// Returns the text cut to `chars` characters, with "..." at the end when it is longer.
+    /// In characters, with "..." at the end when the text is longer.
     pub(crate) fn cut_to(&self, chars: usize) -> Self {
         match self.0.chars().count() > chars {
             true => {
@@ -195,7 +176,6 @@ impl ShownText {
         }
     }
 
-    /// Returns the text.
     pub(crate) fn as_str(&self) -> &str {
         &self.0
     }
@@ -226,7 +206,7 @@ impl std::fmt::Display for ShownText {
     }
 }
 
-/// A shown text is an error's text too, as when a step words why it failed.
+/// As when a step words why it failed.
 impl std::error::Error for ShownText {}
 
 impl AsRef<ShownText> for ShownText {
@@ -235,7 +215,7 @@ impl AsRef<ShownText> for ShownText {
     }
 }
 
-/// A test gives a text as a literal, which the code itself makes only through `tr`.
+/// For the tests. The code itself makes one from a literal only through `tr`.
 #[cfg(test)]
 impl From<&'static str> for ShownText {
     fn from(text: &'static str) -> Self {
@@ -267,12 +247,10 @@ impl PartialEq<&str> for ShownText {
     }
 }
 
-/// A value that `tf!` may fill a placeholder with: a shown text, a number, or an error's text.
-/// Each says how it is shown, so a value fills a placeholder only in the form it has as a text
-/// of its own: an error escaped by `ShownText::of_error`. Before, an error filled a placeholder
-/// with its raw text, while `of_error` escaped the same error (audit 0.102.0 r1, A-1).
+/// What `tf!` may fill a placeholder with: a shown text, a number, or an error's text. Each fills
+/// it only in the form it has as a text of its own, such as an error escaped by
+/// `ShownText::of_error`.
 pub(crate) trait Shown {
-    /// Returns the value as a text for the user.
     fn shown(&self) -> ShownText;
 }
 
@@ -295,15 +273,15 @@ errors!(
     arboard::Error
 );
 
-/// A number that `ShownText::number` writes, and that fills a placeholder of `tf!`.
+/// Written by `ShownText::number`, and it fills a placeholder of `tf!`.
 pub(crate) trait Number: std::fmt::Display {}
 
 numbers!(
     u8, u16, u32, u64, u128, usize, i8, i16, i32, i64, i128, isize, f32, f64
 );
 
-/// A size for the status bar, or "calculating…" while it is summed (`None`), or that it is not
-/// counted on a share (`NOT_COUNTED_ON_A_SHARE`).
+/// "calculating…" while it is summed (`None`), or that it is not counted on a share
+/// (`NOT_COUNTED_ON_A_SHARE`).
 pub(crate) fn size_text(bytes: Option<u64>) -> ShownText {
     match bytes {
         None => tr("calculating…"),
@@ -312,8 +290,8 @@ pub(crate) fn size_text(bytes: Option<u64>) -> ShownText {
     }
 }
 
-/// Size as in the file manager: "850.0 kB", "2.3 MB", "1.2 GB" (decimal units), with the
-/// decimal mark of the language in use.
+/// As in the file manager: "850.0 kB", "2.3 MB", "1.2 GB" (decimal units), with the decimal mark of
+/// the language in use.
 pub(crate) fn human_size(bytes: u64) -> ShownText {
     // A unit starts where the one below would round to 1000.0, so 999,950 bytes are "1.0 MB".
     let (value, unit) = match bytes {
@@ -325,13 +303,11 @@ pub(crate) fn human_size(bytes: u64) -> ShownText {
     ShownText::made(format!("{value:.1} {unit}").replacen('.', lang::number_separators().1, 1))
 }
 
-/// Integer with its thousands grouped as the language in use writes them: 300000 → "300,000"
-/// in English, "300.000" in German.
+/// As the language in use writes them: 300000 → "300,000" in English, "300.000" in German.
 pub(crate) fn thousands(n: usize) -> ShownText {
     ShownText::made(grouped(n, lang::number_separators().0))
 }
 
-/// Returns `n` with `separator` between each group of three digits.
 fn grouped(n: usize, separator: &str) -> String {
     let digits = n.to_string();
     let mut out = String::new();
@@ -344,14 +320,13 @@ fn grouped(n: usize, separator: &str) -> String {
     out
 }
 
-/// `n` and `noun` in the singular or plural, with thousands separated: "1 image", "1,200 images".
+/// In the singular or plural, with thousands separated: "1 image", "1,200 images".
 pub(crate) fn count(n: usize, noun: &'static str) -> ShownText {
     ShownText::made(format!("{} {}", thousands(n), lang::plural(noun, n)))
 }
 
 /// `text` as it is if it `fits`, else its start and end around "…", as long as fits; found by
-/// halving, so a row lays out a few texts, not one for each letter. `fits` is given each text
-/// tried as a shown text, as it measures it the way it is drawn.
+/// halving, so a row lays out a few texts, not one for each letter.
 pub(crate) fn middle_cut(text: &ShownText, fits: impl Fn(&ShownText) -> bool) -> ShownText {
     if fits(text) {
         return text.clone();
@@ -375,14 +350,12 @@ pub(crate) fn middle_cut(text: &ShownText, fits: impl Fn(&ShownText) -> bool) ->
     cut(lo)
 }
 
-/// Returns the pieces of `text` from left to right: the text, and the codes in it. With
-/// `named_codes`, as in the templates, a code is `%name%` for a name that `named_codes` takes.
-/// A `%` before another name is text, and the `%` after that name starts the next code, so
-/// "100% of %pages%" keeps its page count. Without it, as in a desktop file's Exec, a code is a
-/// `%` with the one character after it. A `%%` is a `%` of its own in both, never the start
-/// or the end of a code, so `%page%%pages%` is two codes and `%%f` is the text "%f". A `%`
-/// that starts no code is text. Every template and Exec word is read here, so the rule for
-/// `%%` is held in one place.
+/// The text and the codes in it, from left to right. With `named_codes`, as in the templates, a
+/// code is `%name%` for a name that `named_codes` takes. A `%` before another name is text, and the
+/// `%` after that name starts the next code, so "100% of %pages%" keeps its page count. Without it,
+/// as in a desktop file's Exec, a code is a `%` with the one character after it. A `%%` is a `%` of
+/// its own in both, never the start or the end of a code, so `%page%%pages%` is two codes and `%%f`
+/// is the text "%f". A `%` that starts no code is text.
 pub(crate) fn pieces(
     text: &str,
     named_codes: Option<fn(&str) -> bool>,
@@ -419,8 +392,8 @@ pub(crate) fn pieces(
     })
 }
 
-/// `template` (see FULL_SCREEN_INFO_TEMPLATE) with each `%field%` replaced by `value(field)`.
-/// A `%%` is a `%` of its own, not a field, so it never takes its part along.
+/// `template` (see FULL_SCREEN_INFO_TEMPLATE) with each `%field%` replaced by `value(field)`. A
+/// `%%` is a `%` of its own, not a field, so it never takes its part along.
 pub(crate) fn fill_template(template: &str, value: impl Fn(&str) -> ShownText) -> ShownText {
     let lines = template.split("\\n").filter_map(|line| {
         let parts: Vec<String> = (line.split('|'))
@@ -448,13 +421,13 @@ pub(crate) fn fill_template(template: &str, value: impl Fn(&str) -> ShownText) -
     ShownText::made(lines.collect::<Vec<_>>().join("\n"))
 }
 
-/// Seconds since 1970 as local "2026-10-11 00:34:12" (`local_time`), as a text for the user.
+/// Seconds since 1970 as local "2026-10-11 00:34:12".
 pub(crate) fn shown_time(secs: i64) -> ShownText {
     ShownText(local_time(secs).into())
 }
 
-/// Seconds since 1970 as local "2026-10-11 00:34:12". Undo compares this form, with a T for
-/// the space, with the trash's DeletionDate: keep it so.
+/// Seconds since 1970 as local "2026-10-11 00:34:12". Undo compares this form, with a T for the
+/// space, with the trash's DeletionDate: keep it so.
 pub(crate) fn local_time(secs: i64) -> String {
     // A time that the system's time_t cannot hold (after 2038 with a 32-bit one) has no date.
     let Some(time) = libc::time_t::try_from(secs).ok() else {
@@ -481,11 +454,11 @@ pub(crate) fn local_time(secs: i64) -> String {
     )
 }
 
-/// Seconds since 1970 as UTC in RFC 3339, such as "2026-11-10T08:05:09Z", for scripts to read.
+/// Seconds since 1970 in RFC 3339, such as "2026-11-10T08:05:09Z", for scripts to read.
 pub(crate) fn utc_time(secs: i64) -> String {
     let (days, second_of_day) = (secs.div_euclid(86_400), secs.rem_euclid(86_400));
-    // The calendar date of a day count, by Howard Hinnant's civil_from_days. Its years start
-    // in March, so that the leap day falls at their end.
+    // By Howard Hinnant's civil_from_days. Its years start in March, so that the leap day falls at
+    // their end.
     let from_year_0 = days + 719_468;
     let (era, day_of_era) = (
         from_year_0.div_euclid(146_097),
@@ -510,22 +483,20 @@ pub(crate) fn utc_time(secs: i64) -> String {
     )
 }
 
-/// Returns `text` with each control character, such as a line break, turned into "?". A name
-/// made from a file's bytes goes through it, so it shows on one line and cannot add a line, and
-/// with it a word, to a file that holds one name to a line.
+/// Each turned into "?". A name made from a file's bytes goes through it, so it shows on one line
+/// and cannot add a line, and with it a word, to a file that holds one name to a line.
 pub(crate) fn without_control_characters(text: &str) -> String {
     text.chars()
         .map(|c| if c.is_control() { '?' } else { c })
         .collect()
 }
 
-/// Returns `name`, a file's or folder's name or path, as a text for the user: a label, a
-/// question, a notice or a line printed. Each control character, such as a line break, and each
+/// The one way a file's or folder's name or path is shown
+/// (`source_rules::names_are_shown_through_one_function`). Each control character and each
 /// character that turns the direction of the text around it, such as U+202E, is written as an
-/// escape ("\n", "\u{202e}"). A backslash is written as two, so a name that holds the text
-/// "\n" is not taken for one with a line break. So a planted name cannot add lines of its own
-/// to a question, push its buttons off the screen, or show itself reversed. It is the one way
-/// such a name is shown (`source_rules::names_are_shown_through_one_function`).
+/// escape ("\n", "\u{202e}"). A backslash is written as two, so a name that holds the text "\n" is
+/// not taken for one with a line break. A planted name could otherwise add lines of its own to a
+/// question, push its buttons off the screen, or show itself reversed.
 pub(crate) fn escaped_name(name: impl AsRef<std::ffi::OsStr>) -> ShownText {
     let mut shown = String::new();
     for c in name.as_ref().to_string_lossy().chars() {
@@ -538,8 +509,7 @@ pub(crate) fn escaped_name(name: impl AsRef<std::ffi::OsStr>) -> ShownText {
     ShownText(shown.into())
 }
 
-/// Returns whether `c` is a control character or a mark of direction, which a name or an
-/// error's text shows only as an escape, so that it cannot break a line or turn a text around.
+/// A control character or a mark of direction.
 fn is_hidden_mark(c: char) -> bool {
     c.is_control()
         || matches!(
@@ -550,19 +520,16 @@ fn is_hidden_mark(c: char) -> bool {
         || ('\u{2066}'..='\u{2069}').contains(&c)
 }
 
-/// Returns the name of the file or folder at `path` as `escaped_name` shows it, or the whole
-/// path, escaped, when it ends in no name, such as "/" or "photos/..". Before, each caller
-/// took the name itself, and such a path was shown as an empty name.
+/// As `escaped_name` shows it, or the whole path when it ends in no name, such as "/" or
+/// "photos/..".
 pub(crate) fn escaped_file_name(path: &std::path::Path) -> ShownText {
     escaped_name(path.file_name().unwrap_or(path.as_os_str()))
 }
 
 #[cfg(test)]
 mod tests {
-    /// A library's error or a program's message is shown on its line, with its line breaks
-    /// and marks of direction as escapes, and a text escaped once is not escaped again.
-    /// Risk: a planted name inside an error's text breaks the failure's line, or a cause passed
-    /// on inside an `std::io::Error` shows its escapes doubled.
+    /// A library's error or a program's message. A text escaped once is not escaped again. Risk: a
+    /// planted name inside an error's text breaks the failure's line.
     #[test]
     fn an_error_text_is_shown_without_its_control_characters() {
         let planted = "a.jpg\nOnly the cached copy is removed.\u{202e}gpj";
@@ -582,10 +549,8 @@ mod tests {
         );
     }
 
-    /// A name is shown with its line breaks, other control characters and marks of direction
-    /// written as escapes, and is otherwise as it is. Before, a name of line breaks added a
-    /// sentence of its own to the delete question, and U+202E showed it reversed (#189).
-    /// Risk: a planted name breaks a line or shows itself reversed.
+    /// Nor its marks of direction, and it is otherwise as it is. Risk: a name of line breaks adds a
+    /// sentence of its own to the delete question, and U+202E shows it reversed (#189).
     #[test]
     fn a_name_is_shown_without_its_control_characters() {
         let planted = "a.jpg\"?\n\nOnly the cached copy is removed.\u{202e}gpj.exe\t\u{7}";
@@ -599,7 +564,7 @@ mod tests {
         );
         let path = std::path::Path::new("/tmp/a\u{2066}b");
         assert_eq!(super::escaped_name(path), "/tmp/a\\u{2066}b");
-        // A backslash is written as two, so the text "\n" in a name is no line break shown (#320).
+        // So the text "\n" in a name is no line break shown (#320).
         assert_eq!(super::escaped_name("a\\nb\n"), "a\\\\nb\\n");
         // A path's name alone, and the whole path when it ends in no name.
         assert_eq!(super::escaped_file_name(path), "a\\u{2066}b");
@@ -607,11 +572,9 @@ mod tests {
         assert_eq!(super::escaped_file_name(up), "/tmp/..");
     }
 
-    /// Text read from a file is shown on one line with its line breaks and marks of direction as
-    /// escapes and its backslashes kept, or whole where a place shows it whole, as the info
-    /// panel does.
-    /// Risk: an EXIF or XMP text adds a line of its own to the title, a caption or a notice, or
-    /// a comment "D:\Archive" is printed with its backslash doubled.
+    /// Whole as the info panel shows it. Risk: an EXIF or XMP text adds a line of its own to the
+    /// title, a caption or a notice, or a comment "D:\Archive" is printed with its backslash
+    /// doubled.
     #[test]
     fn text_from_a_file_is_shown_on_one_line_or_whole() {
         let planted = "Nice\nCopy\u{202e}gpj";
@@ -632,7 +595,7 @@ mod tests {
         );
     }
 
-    /// The full screen info's and the print's template broken in thousands of ways: no panic.
+    /// The full screen info's and the print's: no panic.
     #[test]
     fn survives_broken_templates() {
         let seed = b"%name% | %exif:DateTimeOriginal%\\n[%keywords%] %stars% %%";
@@ -641,7 +604,7 @@ mod tests {
         }
     }
 
-    /// The one reader of `%` codes: `%%` is a `%` and never part of a code, also beside one.
+    /// `%%` is a `%` and never part of a code, also beside one.
     #[test]
     fn reads_percent_codes() {
         use super::Piece::{Code, Text};
@@ -666,8 +629,8 @@ mod tests {
         );
     }
 
-    /// The templates of the full screen info, the caption and the title are filled as 0.75.0
-    /// filled them, wherever they have no `%%`, which 0.76.0 made a `%`.
+    /// As 0.75.0 filled those of the full screen info, the caption and the title, wherever they
+    /// have no `%%`.
     #[test]
     fn templates_are_filled_as_before() {
         // 0.75.0's fill_template, as it was.
@@ -717,7 +680,7 @@ mod tests {
         }
     }
 
-    /// The overlay template: empty fields take their part along, an empty line goes.
+    /// Empty fields take their part along, and an empty line goes.
     #[test]
     fn fills_templates() {
         let value = |f: &str| match f {
