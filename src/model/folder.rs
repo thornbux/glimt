@@ -6569,7 +6569,7 @@ mod tests {
     /// walk, whole lists, file operations, other sort orders, hidden files, searches, the
     /// slideshow's keys, stops and starts. The tree has a link into a hidden folder, a folder
     /// reached by two paths and one that cannot be read, and its images have dates in another order
-    /// than their names.
+    /// than their names. Risk: images lost from the list or shown twice.
     /// After each event:
     /// - no name is twice in the list, the list is in the order that its rows hold, with a key of
     ///   it for each row, and no image that the tree on disk holds has left it;
@@ -6580,7 +6580,6 @@ mod tests {
     ///   round begins only then;
     /// - Left goes back through the images shown and Right forward again, and a stop keeps the
     ///   image shown.
-    /// Risk: images lost from the list or shown twice.
     #[test]
     fn a_slideshow_keeps_its_order_through_every_listing() {
         for seed in [0x9e37_79b9_u64, 0x85eb_ca6b, 0xc2b2_ae35] {
