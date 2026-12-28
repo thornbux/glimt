@@ -4297,6 +4297,16 @@ msgstr "Conservati in ~/.cache/glimt/lists: una cartella riaperta mostra subito 
 msgid "Not a date: write 2024, 2024-06, 2024-06-15 or a range such as 2024-06..2024-08"
 msgstr "Non è una data: scrivi 2024, 2024-06, 2024-06-15 o un intervallo come 2024-06..2024-08"
 
+#: src/model/search.rs
+#, fuzzy
+msgid "Not a mark: write mark:1 to mark:6"
+msgstr "Non è un contrassegno: scrivere da mark:1 a mark:6"
+
+#: src/model/search.rs
+#, fuzzy
+msgid "Not a number of stars: write stars:0 to stars:5, which finds that many or more"
+msgstr "Non è un numero di stelle: scrivere da stars:0 a stars:5, che trova quel numero o più"
+
 #: src/images/colour.rs
 #, fuzzy
 msgid "{named}: not an RGB colour profile"

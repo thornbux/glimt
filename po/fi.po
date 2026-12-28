@@ -4297,6 +4297,16 @@ msgstr "Säilytetään kansiossa ~/.cache/glimt/lists: uudelleen avattu kansio n
 msgid "Not a date: write 2024, 2024-06, 2024-06-15 or a range such as 2024-06..2024-08"
 msgstr "Ei päivämäärä: kirjoita 2024, 2024-06, 2024-06-15 tai väli, kuten 2024-06..2024-08"
 
+#: src/model/search.rs
+#, fuzzy
+msgid "Not a mark: write mark:1 to mark:6"
+msgstr "Ei ole merkki: kirjoita mark:1 – mark:6"
+
+#: src/model/search.rs
+#, fuzzy
+msgid "Not a number of stars: write stars:0 to stars:5, which finds that many or more"
+msgstr "Ei ole tähtien määrä: kirjoita stars:0 – stars:5, joka löytää vähintään niin monta"
+
 #: src/images/colour.rs
 #, fuzzy
 msgid "{named}: not an RGB colour profile"

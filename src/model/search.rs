@@ -519,7 +519,12 @@ impl crate::App {
                 Some((IndexTerm::Date, dates)) => self.date_matches(ctx, dates),
                 None => match self.stars_read_for(term) {
                     Some(n) => self.star_matches(ctx, n),
-                    None => Some(self.term_matches(ctx, term, 1).unwrap_or_default()),
+                    None => {
+                        let found = self.term_matches(ctx, term, 1).unwrap_or_default();
+                        // A term that cannot be read finds nothing under a "not" too, where taken
+                        // as "no match" it would show every file.
+                        (self.search.error.is_none()).then_some(found)
+                    }
                 },
             },
             Query::Not(inner) => {
@@ -600,12 +605,15 @@ impl crate::App {
         }
     }
 
+                if self.is_unreadable_mark(term) {
+                    return Some(Vec::new());
+                }
     /// Files whose EXIF contains every word, or that a regular expression after "re:" finds.
     fn exif_matches(&mut self, ctx: &egui::Context, words: &str) -> Option<Vec<usize>> {
         let re = match words.strip_prefix("re:").map(|p| regex(p, false)) {
             Some(Err(e)) => {
                 self.search.error = Some(tf!("Not a pattern: {e}", e));
-                return Some(Vec::new());
+                return None;
             }
             Some(Ok(re)) => Some(re),
             None => None,
@@ -626,7 +634,7 @@ impl crate::App {
             self.search.error = Some(tr(
                 "Not a date: write 2024, 2024-06, 2024-06-15 or a range such as 2024-06..2024-08",
             ));
-            return Some(Vec::new());
+            return None;
         };
         self.index_matches(ctx, |entry| entry.day.is_some_and(|d| range.contains(&d)))
     }
@@ -789,7 +797,31 @@ impl crate::App {
         self.index_matches(ctx, |entry| entry.stars >= n)
     }
 
-    /// "mark:2" finds the files with mark 2, "stars:3" those with three stars or more.
+    /// Tells it under the search field when `term` is a "mark:" or "stars:" without a number it
+    /// can have. Not taken for a file name, so that a later Glimt can give such a term a meaning.
+    #[cfg(feature = "marks")]
+    fn is_unreadable_mark(&mut self, term: &str) -> bool {
+        let is_in = |n: &str, range: std::ops::RangeInclusive<u8>| {
+            n.trim().parse().is_ok_and(|n| range.contains(&n))
+        };
+        let error = match (term.strip_prefix("mark:"), term.strip_prefix("stars:")) {
+            (Some(n), _) if !is_in(n, 1..=6) => tr("Not a mark: write mark:1 to mark:6"),
+            (_, Some(n)) if !is_in(n, 0..=5) => {
+                tr("Not a number of stars: write stars:0 to stars:5, which finds that many or more")
+            }
+            _ => return false,
+        };
+        self.search.error = Some(error);
+        true
+    }
+
+    #[cfg(not(feature = "marks"))]
+    fn is_unreadable_mark(&mut self, _: &str) -> bool {
+        false
+    }
+
+    /// "mark:2" finds the files with mark 2, "stars:3" those with three stars or more, and
+    /// "stars:0" every file.
     #[cfg(feature = "marks")]
     fn mark_matches(&self, query: &str) -> Option<Vec<usize>> {
         let (mark, n) = match (query.strip_prefix("mark:"), query.strip_prefix("stars:")) {
@@ -815,6 +847,9 @@ impl crate::App {
             (0..self.list.files().len())
                 .filter(|&i| names.contains(self.list.files()[i].as_os_str()))
                 .collect(),
+        if !mark && n == 0 {
+            return Some((0..self.list.files().len()).collect());
+        }
         )
     }
 
@@ -1433,6 +1468,39 @@ mod tests {
         let (_reads, rx) = mpsc::channel();
         app.search.exif_index_rx = super::Receiving::of(rx);
         app.read_stars_of_search_again(&ctx);
+    /// Risk: a term that cannot be read, under a "not", shows every file, and Select All and Delete
+    /// take those it was meant to leave out.
+    #[cfg(feature = "marks")]
+    #[test]
+    fn a_term_that_cannot_be_read_finds_nothing_and_is_told() {
+        let dir = temp_dir();
+        fs::write(dir.join("a.png"), b"").unwrap();
+        let (mut app, ctx) = app_on(&dir);
+        let bad = [
+            "stars:3-5",
+            "stars:6",
+            "stars:",
+            "mark:9",
+            "re:[",
+            "date:junk",
+            "exif:re:[",
+        ];
+        for bad in bad {
+            for query in [bad.to_owned(), format!("-{bad}"), format!("a | -{bad}")] {
+                app.search.set_query(&query);
+                app.update_search(&ctx);
+                assert_eq!(app.list.matches(), Some(&[][..]), "{query}");
+                assert!(app.search.error.is_some(), "{query}");
+            }
+        }
+        for (query, found) in [("stars:0", &[0][..]), ("-stars:0", &[]), ("-stars:5", &[0])] {
+            app.search.set_query(query);
+            app.update_search(&ctx);
+            assert_eq!(app.list.matches(), Some(found), "{query}");
+            assert!(app.search.error.is_none(), "{query}");
+        }
+    }
+
         assert!(app.search.stars_rx.is_none(), "read beside the index");
         app.search.exif_index_rx = super::Receiving::none();
         app.update_search(&ctx);
