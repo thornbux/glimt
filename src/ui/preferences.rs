@@ -617,7 +617,7 @@ impl crate::App {
             .changed();
             changed |= checkbox(
                 ui,
-                &mut c.xmp_stars,
+                &mut c.write_xmp_stars,
                 tr("Also write stars to XMP sidecars (photo.jpg.xmp), for darktable and digiKam"),
             )
             .changed();

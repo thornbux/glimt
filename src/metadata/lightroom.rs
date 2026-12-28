@@ -521,7 +521,7 @@ impl crate::App {
         }
         #[cfg(not(feature = "marks"))]
         let _ = (&stars, takes_lightroom_stars);
-        let xmp = cfg!(feature = "marks") && self.config.xmp_stars;
+        let xmp = cfg!(feature = "marks") && self.config.write_xmp_stars;
         if !image_keywords.is_empty() {
             done.push(tf!(
                 "the keywords of {count}",

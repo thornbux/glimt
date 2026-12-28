@@ -166,7 +166,7 @@ impl crate::App {
         let stars: Vec<Option<u8>> = (files.iter())
             .map(|file| {
                 let own = self.own_stars(file.path())?;
-                Some(if self.config.xmp_stars { own } else { 0 })
+                Some(if self.config.write_xmp_stars { own } else { 0 })
             })
             .collect();
         let is_put_off = Arc::new(AtomicBool::new(false));

@@ -29,7 +29,6 @@ setting language
 setting show_marks
 setting keys
 setting remote_control
-setting xmp_stars
 setting slideshow_subfolders
 setting save_orientation
 setting webp_quality
@@ -574,3 +573,4 @@ setting check_sidecars_types
 setting new_sidecars
 setting image_buttons
 setting blurred_background
+setting write_xmp_stars

@@ -1557,7 +1557,7 @@ impl crate::App {
                 false => self.marks.rate(&files, n),
             }
             // In the background: a thousand photos on a network share would hold the window.
-            if self.config.xmp_stars {
+            if self.config.write_xmp_stars {
                 self.write_sidecars(
                     ctx,
                     tr("Writing stars"),

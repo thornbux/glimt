@@ -174,11 +174,12 @@ const LAST_FOLDER: &str = "last_folder";
 /// no `LAST_FOLDER`.
 const OLD_LAST_FOLDER: &str = "last_dir";
 
-/// That Glimt 0.106 and older wrote, each with the key it is read as now. The next save writes the
-/// new key. When a file holds both, the new one counts (`old_names_mapped`).
-const OLD_SETTING_KEYS: [(&str, &str); 2] = [
+/// That older releases wrote, each with the key it is read as now. The next save writes the new
+/// key. When a file holds both, the new one counts (`old_names_mapped`).
+const OLD_SETTING_KEYS: [(&str, &str); 3] = [
     ("show_subfolders", "include_subfolders"),
     ("remember_dir", "remember_folder"),
+    ("xmp_stars", "write_xmp_stars"),
 ];
 
 /// That Glimt 0.106 and older wrote, as (key, old value, the value it is read as now), read as
@@ -376,7 +377,7 @@ config! {
     /// Listen for `glimt --remote` commands.
     remote_control: bool = true,
     /// Stars are also written as xmp:Rating to `<file>.xmp` sidecars, for darktable and digiKam.
-    xmp_stars: bool = false,
+    write_xmp_stars: bool = false,
     /// Stars in `<file>.xmp` sidecars and inside the images are shown for the files that have none
     /// in Glimt.
     read_xmp_stars: bool = false,
@@ -1379,15 +1380,15 @@ mod tests {
         assert_eq!(save(&config).layout, "1");
     }
 
-    /// A settings file of 0.106 keeps every choice, --check-config finds nothing wrong in it, and
-    /// the next save writes only the new names. Risk: a user loses Include Subfolders, the last
-    /// folder, the sort order or an own key in the upgrade.
+    /// A settings file of an older release keeps every choice, --check-config finds nothing wrong
+    /// in it, and the next save writes only the new names. Risk: a user loses Include Subfolders,
+    /// the last folder, the sort order, the stars in sidecars or an own key in the upgrade.
     #[test]
     fn names_renamed_before_1_0_are_read_once() {
-        let old = "# mine\nshow_subfolders=true\nremember_dir = true\nsort=date\n\
+        let old = "# mine\nshow_subfolders=true\nremember_dir = true\nsort=date\nxmp_stars=true\n\
                    keys=ThumbnailGrid=Ctrl+G;Next=N\n";
         let config = super::Config::parse(old);
-        assert!(config.include_subfolders && config.remember_folder);
+        assert!(config.include_subfolders && config.remember_folder && config.write_xmp_stars);
         assert_eq!(config.sort, listing::Sort::Modified);
         assert_eq!(config.keys.to_string(), "ImageAreaGrid=Ctrl+G;Next=N");
         assert_eq!(super::Config::parse_checked(old).1, Vec::<String>::new());
@@ -1397,6 +1398,7 @@ mod tests {
             "show_subfolders",
             "remember_dir",
             "sort=date",
+            "xmp_stars",
             "keys=ThumbnailGrid",
         ] {
             assert!(
