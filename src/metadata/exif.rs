@@ -1470,6 +1470,37 @@ fn apple_hdr_maker_note(maker_note: &[u8]) -> Option<Vec<u8>> {
     Some(out)
 }
 
+/// One TIFF block of `parts`, each a block of its own whose first directory is IFD0, the Exif or
+/// the GPS one, in this order. `None` when there is nothing in them.
+pub fn block_of_directories(parts: [Option<&[u8]>; 3]) -> Option<Vec<u8>> {
+    let mut dirs: [NewIfd; 5] = Default::default();
+    let mut order = None;
+    for (dir, part) in dirs.iter_mut().zip(parts) {
+        let Some((t, ifd, ..)) = part.and_then(ifds) else {
+            continue;
+        };
+        // The values are copied as they are, so all have the first one's byte order.
+        if *order.get_or_insert(t.is_little_endian) != t.is_little_endian {
+            continue;
+        }
+        // A crafted block could name one large value from every entry.
+        let mut left = t.data.len();
+        for (tag, e) in ifd {
+            let len = type_size(e.field_type).saturating_mul(e.count as usize);
+            // A pointer to another directory holds nowhere else.
+            if len > left || [EXIF_IFD, GPS_IFD, INTEROP_IFD].contains(&tag) {
+                continue;
+            }
+            left -= len;
+            let value = t
+                .data
+                .get(e.value_offset..e.value_offset.saturating_add(len));
+            dir.extend(value.map(|v| (tag, e.field_type, e.count, v.to_vec())));
+        }
+    }
+    write_block(order?, dirs, None)
+}
+
 /// A TIFF block of the directories `dirs` (IFD0, Exif, GPS, Interop and IFD1, whose entries are
 /// made here for `thumbnail`), in the byte order `little` says. The pointers between them are added
 /// for the directories that have entries. The directories come one after the other from byte 8, and

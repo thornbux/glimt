@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, mpsc};
 
-/// The RAW types whose metadata Glimt does not read, as they are no TIFFs.
+/// The RAW types whose keywords and stars Glimt does not read, as they are no TIFFs.
 const RAW_NOT_READ: &[&str] = &["cr3", "raf", "crw", "mrw", "x3f"];
 
 /// By extension, each with its name here.

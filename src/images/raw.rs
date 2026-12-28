@@ -32,24 +32,62 @@ pub fn unturned(
         DecodeFailure::OfTheFile,
         ShownText::untranslated("no preview image in the RAW file"),
     ))?;
-    // TIFF-based RAW files carry the orientation in their own header, and others in the JPEG.
+    // TIFF-based RAW files and CR3 carry the orientation themselves, and others in the JPEG.
     let in_jpeg = || {
         let mut dec = image::codecs::jpeg::JpegDecoder::new(std::io::Cursor::new(jpeg)).ok()?;
         dec.orientation().ok()
     };
-    let orientation = crate::metadata::exif::orientation(data)
+    let orientation = orientation(data)
         .or_else(in_jpeg)
         .unwrap_or(image::metadata::Orientation::NoTransforms);
     // The preview lies in `data`, which a decode holds counted (`from_memory`).
     Ok((crate::images::decode::from_memory(jpeg)?, orientation))
 }
 
-/// The file itself if it is TIFF-based (its header is enough), else the block in the preview JPEG.
+/// Of a TIFF-based RAW file's own header, or a CR3's boxes. `None` for another file.
+pub fn orientation(data: &[u8]) -> Option<image::metadata::Orientation> {
+    use crate::metadata::exif;
+    exif::orientation(data).or_else(|| exif::orientation(&cr3_exif(data)?))
+}
+
+/// Canon's box in a CR3's `moov` holds a TIFF block for each directory: CMT1 is IFD0, CMT2 the Exif
+/// one and CMT4 the GPS one. CMT3, the maker note, is left out. `None` for another file, or when
+/// `data` ends before them.
+fn cr3_exif(data: &[u8]) -> Option<Vec<u8>> {
+    const CANON: &[u8] = b"uuid\x85\xc0\xb6\x87\x82\x0f\x11\xe0\x81\x11\xf4\xce\x46\x2b\x6a\x48";
+    data.get(4..12).filter(|start| *start == b"ftypcrx ")?;
+    let canon = box_in(box_in(data, b"moov")?, CANON)?;
+    let block = |kind| box_in(canon, kind);
+    crate::metadata::exif::block_of_directories([
+        Some(block(b"CMT1")?),
+        block(b"CMT2"),
+        block(b"CMT4"),
+    ])
+}
+
+/// What the first box in `boxes` that starts with `kind` holds after it. A box longer than 4 GB, as
+/// the pictures' may be, ends the search, as Canon writes it last.
+fn box_in<'a>(mut boxes: &'a [u8], kind: &[u8]) -> Option<&'a [u8]> {
+    loop {
+        let size = u32::from_be_bytes(boxes.get(..4)?.try_into().ok()?) as usize;
+        let content = boxes.get(4..size)?;
+        if let Some(found) = content.strip_prefix(kind) {
+            return Some(found);
+        }
+        boxes = &boxes[size..];
+    }
+}
+
+/// The file itself if it is TIFF-based (its header is enough), a CR3's own, else the block in the
+/// preview JPEG.
 /// `Ok(None)` when there is none, and an error when the file could not be read.
 pub fn exif<'a>(file: impl ImageBytes<'a>) -> std::io::Result<Option<Vec<u8>>> {
     let head = file.first_bytes(1 << 20)?;
     if matches!(head.get(..2), Some(b"II" | b"MM")) {
         return Ok(Some(head.into_owned()));
+    }
+    if let Some(exif) = cr3_exif(&head) {
+        return Ok(Some(exif));
     }
     // The preview's headers come before its picture, so the first MB has them in most files. The
     // whole file (50 MB and more) is read only when not, as sorting thousands by date reads the
@@ -135,6 +173,66 @@ mod tests {
             .unwrap();
         assert!(super::is_whole_jpeg(&jpeg));
         assert!(!super::is_whole_jpeg(&jpeg[..jpeg.len() - 40]));
+    }
+
+    /// Its picture is 16×8, turned a quarter by its EXIF.
+    fn a_cr3() -> Vec<u8> {
+        let tiff = |tag: u16, kind: u16, count: u32, value: [u8; 4], more: &[u8]| {
+            let mut t = b"II*\0\x08\0\0\0\x01\0".to_vec();
+            t.extend(tag.to_le_bytes());
+            t.extend(kind.to_le_bytes());
+            t.extend(count.to_le_bytes());
+            t.extend(value);
+            t.extend([0; 4]);
+            t.extend(more);
+            t
+        };
+        let boxed = |kind: &[u8], content: &[u8]| {
+            let size = (4 + kind.len() + content.len()) as u32;
+            [&size.to_be_bytes()[..], kind, content].concat()
+        };
+        // Turned a quarter, and a date that lies after its directory.
+        let cmt1 = tiff(0x0112, 3, 1, [6, 0, 0, 0], b"");
+        let cmt2 = tiff(0x9003, 2, 20, [26, 0, 0, 0], b"2021:05:12 12:21:21\0");
+        let canon = [
+            boxed(b"CNCV", b"x"),
+            boxed(b"CMT1", &cmt1),
+            boxed(b"CMT2", &cmt2),
+        ]
+        .concat();
+        let id = b"uuid\x85\xc0\xb6\x87\x82\x0f\x11\xe0\x81\x11\xf4\xce\x46\x2b\x6a\x48";
+        let moov = boxed(b"moov", &boxed(id, &canon));
+        let mut jpeg = Vec::new();
+        image::RgbImage::new(16, 8)
+            .write_to(&mut io::Cursor::new(&mut jpeg), image::ImageFormat::Jpeg)
+            .unwrap();
+        [
+            boxed(b"ftyp", b"crx \0\0\0\x01"),
+            moov,
+            boxed(b"mdat", &jpeg),
+        ]
+        .concat()
+    }
+
+    /// Risk: a CR3 shows no camera and no date, and one taken upright lies on its side.
+    #[test]
+    fn reads_the_exif_of_a_cr3() {
+        let dir = temp_dir();
+        let file = dir.join("a.cr3");
+        std::fs::write(&file, a_cr3()).unwrap();
+        let date = crate::metadata::exif::date(&file, false);
+        assert_eq!(date.as_deref(), Some("2021:05:12 12:21:21"));
+        let (whole, _) = decode::load_icc(file.as_path(), true).unwrap();
+        assert_eq!((whole.width(), whole.height()), (8, 16));
+        let (scaled, ..) = decode::decode_shrunk(&file, [4, 8], true).unwrap();
+        assert_eq!((scaled.width(), scaled.height()), (4, 8));
+    }
+
+    #[test]
+    fn survives_broken_cr3_files() {
+        for bytes in broken(&a_cr3()) {
+            super::orientation(&bytes);
+        }
     }
 
     /// In a made-up RAW file: a header, a small JPEG, lossless sensor data, a larger JPEG and a

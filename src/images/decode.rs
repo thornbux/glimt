@@ -1523,10 +1523,10 @@ fn scaled_jpeg(
         return scaled(&DecodeInput::read(path).ok()?, max, rotate, None);
     }
     if has_ext(path, raw::EXTS) {
-        // As in raw::load, the orientation comes from a TIFF-based RAW's own header, and there is
-        // no profile.
+        // As in raw::load, the orientation comes from the RAW itself when it has one, and there
+        // is no profile.
         let from = |data: &[u8]| {
-            let (img, _, orig) = scaled(raw::preview(data)?, max, rotate, exif::orientation(data))?;
+            let (img, _, orig) = scaled(raw::preview(data)?, max, rotate, raw::orientation(data))?;
             Some((img, None, orig))
         };
         // The first 8 MB are read first. Cameras put the preview before the sensor data, so a
