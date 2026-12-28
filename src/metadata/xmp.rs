@@ -1,9 +1,8 @@
-//! Keywords and comment, as Geeqie's info sidebar edits them, which are dc:subject and
-//! dc:description in XMP. It also handles IPTC's alt text and extended description, and the
-//! keywords' tree paths (lr:hierarchicalSubject). They are written to the sidecar
-//! `<file>.xmp`, which darktable and digiKam read too, and read from it, or else from the XMP
-//! inside the image. `update_sidecar` writes the stars too, and `follow` takes sidecars along
-//! when their files move.
+//! Keywords and comment, as Geeqie's info sidebar edits them (dc:subject and dc:description in
+//! XMP), IPTC's alt text and extended description, and the keywords' tree paths
+//! (lr:hierarchicalSubject). They are written to the sidecar `<file>.xmp`, which darktable and
+//! digiKam read too, and read from it, or else from the XMP inside the image. `update_sidecar`
+//! writes the stars too, and `follow` takes sidecars along when their files move.
 
 use crate::files::config::fits_on_a_line;
 use crate::files::file_io::{
@@ -28,12 +27,11 @@ const ALT: &str = "Iptc4xmpCore:AltTextAccessibility";
 
 const EXTENDED: &str = "Iptc4xmpCore:ExtDescrAccessibility";
 
-/// The keyword tree lists that digiKam and Windows Photo Gallery keep beside
-/// lr:hierarchicalSubject, with "/" between the levels, each with its container and namespace.
-/// digiKam reads them before dc:subject. Glimt reads their paths with Lightroom's
-/// (`tree_paths_in`) and writes them again from the paths it writes (`with_slashed_tree_lists`),
-/// so they never hold a keyword taken out or lack one added. Media Pro's catalog sets and
-/// ACDSee's categories are not keywords, and stay as they are.
+/// Kept by digiKam and Windows Photo Gallery beside lr:hierarchicalSubject, with "/" between the
+/// levels, each with its container and namespace. digiKam reads them before dc:subject. Glimt reads
+/// their paths with Lightroom's (`tree_paths_in`) and writes them again from the paths it writes
+/// (`with_slashed_tree_lists`), so they never hold a keyword taken out or lack one added. Media
+/// Pro's catalog sets and ACDSee's categories are not keywords, and stay as they are.
 const SLASHED_TREE_LISTS: [(&str, &str, &str); 2] = [
     ("digiKam:TagsList", "Seq", "http://www.digikam.org/ns/1.0/"),
     (
@@ -43,46 +41,43 @@ const SLASHED_TREE_LISTS: [(&str, &str, &str); 2] = [
     ),
 ];
 
-/// The most of the 64 sidecar locks that a delete holds at once (`chunks_by_sidecar_lock`).
-/// It holds them across a gio call, which waits for ever on a share that stopped answering.
+/// Of the 64 sidecar locks, for a delete (`chunks_by_sidecar_lock`). It holds them across a gio
+/// call, which waits for ever on a share that stopped answering.
 const MOST_LOCKS_IN_A_CHUNK: usize = 4;
 
-/// Why there are no sidecar locks without a runtime folder, which the warning of `locks_in`
-/// shows in the user's language.
+/// The reason that the warning of `locks_in` shows, in the user's language.
 const NO_RUNTIME_FOLDER: &str = "it is not set, or is not a folder of this user's own";
 
-/// The 64 locks within this Glimt, by `sidecar_lock_number`.
+/// Within this Glimt, by `sidecar_lock_number`.
 #[cfg(not(test))]
 static SIDECAR_LOCKS: [std::sync::Mutex<()>; LOCK_FILES as usize] =
     [const { std::sync::Mutex::new(()) }; LOCK_FILES as usize];
 
-/// The number of lock files of sidecars, in `LOCK_FOLDER`. Windows of every version must take the
-/// same lock file for a sidecar, so this, the folder's name and how a sidecar's lock file is
-/// numbered (`lock_file_number`) are pinned in src/frozen-1.0.txt.
+/// Of sidecars, in `LOCK_FOLDER`. Windows of every version must take the same lock file for a
+/// sidecar, so this, the folder's name and how a sidecar's lock file is numbered
+/// (`lock_file_number`) are pinned in src/frozen-1.0.txt.
 pub(crate) const LOCK_FILES: u64 = 64;
 
-/// The folder of the lock files of sidecars, in Glimt's runtime folder (`lock_dir`).
+/// For the lock files of sidecars, in Glimt's runtime folder (`lock_dir`).
 pub(crate) const LOCK_FOLDER: &str = "sidecar-locks";
 
 thread_local! {
-    /// The file the sidecar write of this thread is for (`write_for`), which `update` checks
-    /// under the sidecar's lock, and the refusal of that check.
+    /// The file the sidecar write of this thread is for (`write_for`), which `update` checks under
+    /// the sidecar's lock, and the refusal of that check.
     static WRITING_FOR: std::cell::RefCell<Option<(ListedFile, Option<ShownText>)>> =
         const { std::cell::RefCell::new(None) };
     /// The folders whose sidecars this thread's job locked one at a time (`lock_sidecar`), each
     /// with who it was when it was looked at (`disk_identity`) and who it is for its sidecars'
     /// locks (`folder_id`), while the job holds `FoldersOfOneJob`. A folder that is still who it
-    /// was is not looked at again within the job, so stars set on 500,000 files of one folder
-    /// read the mount table once, not once for each file. It is `None` outside a job, where
-    /// each lock looks its folder up.
+    /// was is not looked at again within the job, so stars set on 500,000 files of one folder read
+    /// the mount table once. `None` outside a job, where each lock looks its folder up.
     static FOLDERS_OF_THE_JOB: std::cell::RefCell<Option<FoldersLocked>> =
         const { std::cell::RefCell::new(None) };
-    /// How many times this thread read a sidecar (`own_sidecar`), for the test that a writer
-    /// reads it once.
+    /// By this thread (`own_sidecar`), for the test that a writer reads a sidecar once.
     #[cfg(test)]
     pub(crate) static SIDECAR_READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-    /// How many folders this thread listed for Adobe's sidecars (`list_adobe_names`), for the
-    /// test that an undo of Rename Many lists none again for each photo.
+    /// By this thread (`list_adobe_names`), for the test that an undo of Rename Many lists no
+    /// folder again for each photo.
     #[cfg(test)]
     pub(crate) static FOLDERS_LISTED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
@@ -94,14 +89,14 @@ pub struct KeywordsAndComment {
 }
 
 impl KeywordsAndComment {
-    /// The keywords as typed, separated by commas.
+    /// As typed, separated by commas.
     pub fn keywords_text(&self) -> String {
         self.keywords.join(", ")
     }
 
-    /// Keywords from text separated by commas, without empty or repeated ones. It is private,
-    /// because such a split breaks a keyword that holds a comma ("Smith, John"): the keywords
-    /// field is read through `KeywordChange::made_by_field`, which keeps such a keyword whole.
+    /// Separated by commas, without empty or repeated ones. It is private, because such a split
+    /// breaks a keyword that holds a comma ("Smith, John"): the keywords field is read through
+    /// `KeywordChange::made_by_field`, which keeps such a keyword whole.
     fn parse_keywords(text: &str) -> Vec<String> {
         let mut out: Vec<String> = Vec::new();
         for k in text.split(',').map(str::trim).filter(|k| !k.is_empty()) {
@@ -112,15 +107,14 @@ impl KeywordsAndComment {
         out
     }
 
-    /// Keywords and comment as one line, for searching.
+    /// As one line, for searching.
     pub fn text(&self) -> String {
         format!("{} {}", self.keywords.join(" "), self.comment)
     }
 }
 
-/// An edit of the keywords field: the keywords it added and those it took out. `write_changed`
-/// applies it to the keywords on disk, so keywords that another window or a background job set
-/// meanwhile stay, and so do keywords the edit did not touch, also one that holds a comma.
+/// The keywords an edit of the field added and those it took out. `write_changed` applies it to the
+/// keywords on disk, so keywords that another window or a background job set meanwhile stay.
 #[derive(Clone, Default, PartialEq, Debug)]
 pub struct KeywordChange {
     pub added: Vec<String>,
@@ -128,11 +122,10 @@ pub struct KeywordChange {
 }
 
 impl KeywordChange {
-    /// The change from the keywords `saved` to the keywords `typed`, which the field gives split
-    /// at commas. A saved keyword that holds a comma ("Smith, John") stays when each of its parts
-    /// is still typed. Otherwise it is taken out whole, and its parts still typed are added as
-    /// keywords of their own. A keyword written in another letter case counts as taken out and
-    /// added, so the new spelling is written.
+    /// The field gives `typed` split at commas. A saved keyword that holds a comma ("Smith, John")
+    /// stays when each of its parts is still typed. Otherwise it is taken out whole, and its parts
+    /// still typed are added as keywords of their own. A keyword written in another letter case
+    /// counts as taken out and added, so the new spelling is written.
     pub fn between(saved: &[String], typed: &[String]) -> Self {
         let (mut kept_parts, mut removed) = (Vec::new(), Vec::new());
         for keyword in saved {
@@ -151,57 +144,51 @@ impl KeywordChange {
         }
     }
 
-    /// The change that the keywords field makes when it holds the text `field` and the file's
-    /// keywords as read or saved are `saved`. This is the one way the field's text is read, by
-    /// the save and by "Add the keywords to the selected" alike.
+    /// `saved` are the file's keywords as read or saved. This is the one way the field's text is
+    /// read, by the save and by "Add the keywords to the selected" alike.
     pub fn made_by_field(saved: &[String], field: &str) -> Self {
         Self::between(saved, &KeywordsAndComment::parse_keywords(field))
     }
 
-    /// Takes the removed keywords out of `keywords` and adds the added ones at its end. A removed
-    /// keyword is taken out only as it is spelled, because `between` chose it by its spelling,
-    /// and "Rose" stays when "rose" goes.
+    /// The added ones go at the end. A removed keyword is taken out only as it is spelled, so
+    /// "Rose" stays when "rose" goes.
     pub fn apply(&self, keywords: &mut Vec<String>) {
         keywords.retain(|k| !self.removed.contains(k));
         add_to(keywords, &self.added);
     }
 }
 
-/// IPTC's fields for accessibility (Photo Metadata 2021), in XMP. They are a short text for
-/// someone who cannot see the picture, and a longer description of it. Web pages, publishing
-/// tools and screen readers use them. They are kept apart from the keywords and comment, which
-/// Geeqie edits.
+/// IPTC's fields for accessibility (Photo Metadata 2021): a short text for someone who cannot see
+/// the picture, and a longer description of it. Web pages, publishing tools and screen readers use
+/// them.
 #[derive(Clone, Default, PartialEq, Debug)]
 pub struct AltText {
     pub text: String,
     pub extended_description: String,
 }
 
-/// An edit of the alt text and extended description, with each field that was edited, and
-/// `None` for one that stays as the file has it. Only what the user changed is written, as for
-/// the keywords (`KeywordChange`) and the comment.
+/// Each field that was edited, and `None` for one that stays as the file has it.
 #[derive(Clone, Default, Debug)]
 pub struct AltTextChange {
     pub text: Option<String>,
     pub extended_description: Option<String>,
 }
 
-/// The namespaces one XMP packet declares, each as (prefix, URI), shared by its properties.
+/// As one XMP packet declares them, each as (prefix, URI), shared by its properties.
 pub(crate) type Namespaces = std::sync::Arc<Vec<(String, String)>>;
 
-/// The top-level properties of XMP packets, as Copy for Sharing reads them to write a new packet
-/// of those the user keeps (`packet`). Each property is held by its name ("dc:subject"), its
-/// element as written (`<dc:subject>…</dc:subject>`), and the namespaces of the packet it came
-/// from, which bind its element's prefixes. The packets of the image and its sidecar may bind
-/// one prefix to two namespaces, so each property keeps its own. The name has the prefix of
-/// its namespace in `xmp_packet::KNOWN_NAMESPACES`, which may differ from the element's.
+/// The top-level properties of XMP packets, as Copy for Sharing reads them to write a new packet of
+/// those the user keeps (`packet`). Each is held by its name ("dc:subject"), its element as written
+/// (`<dc:subject>…</dc:subject>`), and the namespaces of the packet it came from, as the packets of
+/// the image and its sidecar may bind one prefix to two namespaces. The name has the prefix of its
+/// namespace in `xmp_packet::KNOWN_NAMESPACES`, which may differ from the element's.
 #[derive(Clone, Default, Debug)]
 pub(crate) struct Properties {
     pub(crate) list: Vec<(String, String, Namespaces)>,
 }
 
 impl Properties {
-    /// Adds the properties of `other`, each in place of one of the same name.
+    /// Each in place of one of the same name.
     pub(crate) fn add_over(&mut self, other: Properties) {
         for property in other.list {
             self.list.retain(|(name, ..)| *name != property.0);
@@ -209,7 +196,6 @@ impl Properties {
         }
     }
 
-    /// Adds the properties of `other` whose names it lacks.
     pub(crate) fn add_missing(&mut self, other: Properties) {
         for property in other.list {
             if !self.list.iter().any(|(name, ..)| *name == property.0) {
@@ -219,7 +205,7 @@ impl Properties {
     }
 }
 
-/// The fields that Check Sidecars looks for in a sidecar, each on when it is to be written.
+/// That Check Sidecars looks for, each on when it is to be written.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub(crate) struct SidecarFields {
     pub(crate) stars: bool,
@@ -236,17 +222,16 @@ pub(crate) type FilledIn = (Lacking, bool);
 #[derive(Clone, Default, PartialEq, Debug)]
 pub(crate) struct Lacking {
     pub(crate) has_sidecar: bool,
-    /// The stars, 0 when none are lacking.
+    /// 0 when none are lacking.
     pub(crate) stars: u8,
-    /// The stars inside the image, or `None` when the sidecar has a rating.
+    /// `None` when the sidecar has a rating.
     stars_in_image: Option<u8>,
-    /// How many keywords.
+    /// How many.
     pub(crate) keywords: usize,
     pub(crate) comment: bool,
-    /// Whether the sidecar lacks the image's comment, but gets it from no write, as the comment
-    /// would hide the image's keywords (`lacking_in`).
+    /// The sidecar gets it from no write, as it would hide the image's keywords (`lacking_in`).
     pub(crate) comment_left_out: bool,
-    /// The alt text or the extended description, which are read as one.
+    /// Or the extended description, which are read as one.
     pub(crate) alt_text: bool,
 }
 
@@ -260,7 +245,6 @@ impl SidecarFields {
 }
 
 impl Lacking {
-    /// Whether any of `fields` is lacking.
     pub(crate) fn has_any_of(&self, fields: SidecarFields) -> bool {
         (fields.stars && self.stars > 0)
             || (fields.keywords && self.keywords > 0)
@@ -268,7 +252,7 @@ impl Lacking {
             || (fields.alt_text && self.alt_text)
     }
 
-    /// Takes the stars that Glimt has for the file now, as `lacking` takes them.
+    /// Those that Glimt has for the file now, as `lacking` takes them.
     pub(crate) fn take_own_stars(&mut self, own_stars: Option<u8>) {
         if let Some(in_image) = self.stars_in_image {
             self.stars = own_stars.unwrap_or(in_image);
@@ -276,7 +260,7 @@ impl Lacking {
     }
 }
 
-/// The fields a write of `write_keywords` changes. The others stay as the sidecar has them.
+/// By a write of `write_keywords`. The other fields stay as the sidecar has them.
 #[derive(Clone, Copy, PartialEq)]
 enum Edited {
     Keywords,
@@ -284,31 +268,26 @@ enum Edited {
     Both,
 }
 
-/// A sidecar's lock while it is held. It holds the lock file, if it could be made, and the
-/// mutex in `SIDECAR_LOCKS` that its number picks.
+/// While it is held: the lock file, if it could be made, and the mutex in `SIDECAR_LOCKS` that its
+/// number picks.
 pub(crate) type SidecarLock = (Option<std::fs::File>, std::sync::MutexGuard<'static, ()>);
 
-/// The folders of the sidecars that one operation locks, each with who it is (`folder_id`).
-/// Each folder is looked at once for the whole operation, as finding its file system's type
-/// reads the mount table, so a Move of 500,000 files of one folder reads it once.
+/// Of the sidecars that one operation locks, each with who it is (`folder_id`). Each folder is
+/// looked at once for the whole operation, as finding its file system's type reads the mount table.
 pub(crate) type FolderIds = std::collections::HashMap<PathBuf, Option<DiskIdentity>>;
 
-/// The folders of `FOLDERS_OF_THE_JOB`, each with who it was when it was looked at and its
-/// `folder_id`.
+/// Of `FOLDERS_OF_THE_JOB`, each with who it was when it was looked at and its `folder_id`.
 type FoldersLocked = std::collections::HashMap<PathBuf, (DiskIdentity, Option<DiskIdentity>)>;
 
-/// Keeps the folders that the sidecar locks of this thread look up (`FOLDERS_OF_THE_JOB`) for
-/// one job, from `for_this_job` until it is dropped at the job's end (`threads::told_work`).
-/// The next job on the same thread looks each folder up again, as the folder may since have
-/// been mounted anew with another file system at the same device and inode, or a link to it
-/// pointed elsewhere. Before, the sidecar writer's thread, which lasts the whole session, kept
-/// the lock it first found for a folder (#171). It is not `Send`, so it is dropped on the
-/// thread whose folders it keeps, and it borrows the `threads::OneJob` that only `told_work`
-/// makes, so it cannot outlive that job (#346).
+/// Keeps the folders that this thread's sidecar locks look up (`FOLDERS_OF_THE_JOB`) for one job,
+/// until it is dropped at the job's end (`threads::told_work`). The next job looks each folder up
+/// again, as it may since have been mounted anew with another file system at the same device and
+/// inode, or a link to it pointed elsewhere (#171). It is not `Send`, so it is dropped on the
+/// thread whose folders it keeps, and it borrows the `threads::OneJob` that only `told_work` makes,
+/// so it cannot outlive that job (#346).
 pub(crate) struct FoldersOfOneJob<'job>(std::marker::PhantomData<(*const (), &'job OneJob)>);
 
 impl<'job> FoldersOfOneJob<'job> {
-    /// Starts keeping the folders that this thread's sidecar locks look up, for `job`.
     pub(crate) fn for_this_job(_job: &'job OneJob) -> Self {
         FOLDERS_OF_THE_JOB.set(Some(FoldersLocked::new()));
         FoldersOfOneJob(std::marker::PhantomData)
@@ -321,21 +300,21 @@ impl Drop for FoldersOfOneJob<'_> {
     }
 }
 
-/// The RAW files and Adobe sidecars of each folder that one operation looks at, by their name
-/// stem (`adobe_stem`). A folder is read once for the whole operation, and only when a RAW file
-/// in it is asked about, so a folder of JPEG files is never read. Before, every RAW extension
-/// was looked up in two cases for each file, about 56 lookups a file on a network share.
+/// The RAW files and Adobe sidecars of each folder that one operation looks at, by their name stem
+/// (`adobe_stem`). A folder is read once for the whole operation, and only when a RAW file in it is
+/// asked about, so a folder of JPEG files is never read. A look for each RAW extension would be
+/// about 56 lookups a file on a network share.
 #[derive(Default)]
 pub(crate) struct AdobeNames {
     folders: std::collections::HashMap<PathBuf, std::collections::HashMap<String, StemNames>>,
-    /// The RAW files that the operation brings into a folder, by folder and name stem.
+    /// That the operation brings into a folder, by folder and name stem.
     arriving: std::collections::HashMap<(PathBuf, String), Vec<PathBuf>>,
 }
 
 impl AdobeNames {
-    /// Returns the names for an operation that brings files to the names `arriving` (an Undo, a
-    /// move, a rename). A RAW file among them counts as another RAW file of its name stem for
-    /// each of the others, because it will be there too.
+    /// For an operation that brings files to the names `arriving` (an Undo, a move, a rename). A
+    /// RAW file among them counts as another RAW file of its name stem for each of the others,
+    /// because it will be there too.
     pub(crate) fn arriving(arriving: impl IntoIterator<Item = PathBuf>) -> Self {
         let mut names = Self::default();
         for path in arriving.into_iter().filter(|p| is_adobe_raw(p)) {
@@ -347,10 +326,10 @@ impl AdobeNames {
         names
     }
 
-    /// Returns the names for an operation that takes the files `leaving` away (a move, its
-    /// Undo), with the folders of the RAW files among them read now, before the first one goes.
-    /// A folder read later would miss a RAW file that was away at that moment and then came
-    /// back, and the stem's sidecar would leave without it.
+    /// For an operation that takes the files `leaving` away (a move, its Undo). The folders of the
+    /// RAW files among them are read now, before the first one goes. A folder read later would miss
+    /// a RAW file that was away at that moment and then came back, and the stem's sidecar would
+    /// leave without it.
     pub(crate) fn leaving<'a>(leaving: impl IntoIterator<Item = &'a PathBuf>) -> Self {
         let mut names = Self::default();
         for path in leaving.into_iter().filter(|p| is_adobe_raw(p)) {
@@ -359,8 +338,7 @@ impl AdobeNames {
         names
     }
 
-    /// Returns the RAW files and Adobe sidecars in the folder of `path` that have its name stem.
-    /// Returns `None` when there are none, also when the folder cannot be read.
+    /// In the folder of `path`. `None` when there are none, also when the folder cannot be read.
     fn of_stem(&mut self, path: &Path) -> Option<&StemNames> {
         let (dir, stem) = adobe_stem(path)?;
         let folder = (self.folders.entry(dir.to_owned())).or_insert_with(|| list_adobe_names(dir));
@@ -368,40 +346,37 @@ impl AdobeNames {
     }
 }
 
-/// The RAW files and Adobe sidecars of one name stem in a folder, by their names there.
+/// In a folder, by their names there.
 #[derive(Default)]
 struct StemNames {
     raw_files: Vec<std::ffi::OsString>,
     sidecars: Vec<std::ffi::OsString>,
 }
 
-/// A sidecar that an act found right then beside its photo (`sidecars_moving_with`,
-/// `sidecar_found`), and so did not pick before a wait, or that it put at a new name itself
-/// (`follow`). Only this module makes one, so no other module can give a user's file as a
-/// sidecar found (`Checked::sidecar_found`).
+/// Beside its photo, by an act right then (`sidecars_moving_with`, `sidecar_found`), and so not
+/// picked before a wait, or put at a new name by the act itself (`follow`). Only this module makes
+/// one, so no other module can give a user's file as a sidecar found (`Checked::sidecar_found`).
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct FoundSidecar(PathBuf);
 
 impl FoundSidecar {
-    /// Returns the sidecar's name.
     pub(crate) fn path(&self) -> &Path {
         &self.0
     }
 
-    /// Returns the sidecar's name, for what keeps it past the act, which no longer counts as
-    /// found then.
+    /// For what keeps the name past the act, which no longer counts as found then.
     pub(crate) fn into_path(self) -> PathBuf {
         self.0
     }
 
-    /// The sidecar at `path` in a test, which plans renames of names it made up.
+    /// A test plans renames of names it made up.
     #[cfg(test)]
     pub(crate) fn in_a_test(path: PathBuf) -> FoundSidecar {
         FoundSidecar(path)
     }
 }
 
-/// A sidecar found is compared with a path in the tests.
+/// For the tests.
 #[cfg(test)]
 impl PartialEq<PathBuf> for FoundSidecar {
     fn eq(&self, other: &PathBuf) -> bool {
@@ -409,44 +384,42 @@ impl PartialEq<PathBuf> for FoundSidecar {
     }
 }
 
-/// The sidecars of a file that all followed it (`follow`).
+/// The sidecars of a file, all of which followed it (`follow`).
 #[derive(Debug)]
 pub struct Followed {
-    /// Each sidecar that followed, `(from, to, how)`, copied or moved, which its caller takes
-    /// back when the file goes back after all (a copy whose file is not the one copied).
+    /// `(from, to, how)`, copied or moved, which the caller takes back when the file goes back
+    /// after all (a copy whose file is not the one copied).
     pub followed: Vec<(PathBuf, FoundSidecar, Transfer)>,
-    /// Each sidecar among those that followed that was copied, as it could not be moved.
+    /// Those that were copied, as they could not be moved.
     pub left_behind: Vec<LeftBehind>,
 }
 
-/// The sidecars of a file that could not all follow it (`follow`).
+/// The sidecars of a file, not all of which could follow it (`follow`).
 #[derive(Debug)]
 pub struct NotFollowed {
-    /// Each sidecar that could not follow, by its name where it stays and by its new name, where
-    /// it could not be put, with the error and how its step failed.
+    /// By its name where it stays and by its new name, where it could not be put, with the error
+    /// and how its step failed.
     pub failed: Vec<(FoundSidecar, FoundSidecar, std::io::Error, StepFailed)>,
-    /// Each sidecar that followed, `(from, to, how)`, copied or moved. The caller takes these
-    /// back only once the file itself is back, so that they never part from it.
+    /// `(from, to, how)`, copied or moved. The caller takes these back only once the file itself is
+    /// back, so that they never part from it.
     pub followed: Vec<(PathBuf, FoundSidecar, Transfer)>,
-    /// Each sidecar among those that followed that was copied, as it could not be moved.
+    /// Those that were copied, as they could not be moved.
     pub left_behind: Vec<LeftBehind>,
 }
 
 /// A sidecar that could not be moved with its file (`follow`). One of someone else's in a shared
-/// folder was copied to its new name instead. A symbolic link is never copied, so it has no
-/// copy. Either way it stays at its old name, where the next file of that name would read it as
-/// its own, so the user is told.
+/// folder was copied to its new name instead. A symbolic link is never copied. Either way it stays
+/// at its old name, where the next file of that name would read it as its own, so the user is told.
 #[derive(Debug)]
 pub struct LeftBehind {
     pub sidecar: PathBuf,
-    /// The copy at the new name, or `None` for a link, which was not copied.
+    /// `None` for a link, which was not copied.
     pub copy: Option<PathBuf>,
-    /// Why it could not be moved.
     pub error: std::io::Error,
 }
 
 impl LeftBehind {
-    /// Returns the text that tells the user where the sidecar is still, and why.
+    /// Tells the user where the sidecar is still, and why.
     pub fn told(&self) -> crate::support::format::ShownText {
         let (sidecar, e) = (escaped_name(&self.sidecar), &self.error);
         let Some(copy) = &self.copy else {
@@ -473,10 +446,9 @@ fn parse_alt_text(xmp: &Packet) -> AltText {
     }
 }
 
-/// `read` and `tree_paths` of `path`, and its alt text and extended description (from its
-/// sidecar if that has them, and otherwise from the image), for the panel. Its sidecar and the
-/// XMP inside it are each read once, because on a network share each reading of a large photo
-/// costs.
+/// `read` and `tree_paths` of `path`, and its alt text and extended description (from its sidecar
+/// if that has them, and otherwise from the image), for the panel. The sidecar and the XMP inside
+/// the image are each read once, as each reading of a large photo costs on a network share.
 pub fn read_all(path: &Path) -> (KeywordsAndComment, Vec<String>, AltText) {
     let side = own_sidecar_text(path);
     let inside = std::cell::OnceCell::new();
@@ -494,13 +466,12 @@ pub fn read_all(path: &Path) -> (KeywordsAndComment, Vec<String>, AltText) {
     )
 }
 
-/// Writes the fields of `change` that were edited to the sidecar of `path`, and everything else
-/// in it stays, also the field that was not edited. So an extended description that another
-/// window saved after the panel read the file is not written over by an edit of the alt text.
-/// Fields the image holds itself and that were cleared are written empty, as the comment is.
+/// Only the fields that were edited, so an extended description that another window saved after the
+/// panel read the file is not written over by an edit of the alt text. Fields the image holds
+/// itself and that were cleared are written empty, as the comment is.
 pub fn write_alt_text(path: &Path, change: &AltTextChange) -> Result<(), ShownText> {
-    // The image's own XMP is read before the lock, because its read may wait for the decodes'
-    // budget, and every other write of a sidecar under this lock would wait with it.
+    // Before the lock, because the read may wait for the decodes' budget, and every other write of
+    // a sidecar under this lock would wait with it.
     let inside = read_embedded(path)?;
     let _lock = lock_sidecar(path);
     let own = (inside.as_ref()).is_some_and(|x| parse_alt_text(x) != AltText::default());
@@ -517,12 +488,11 @@ pub fn write_alt_text(path: &Path, change: &AltTextChange) -> Result<(), ShownTe
     })
 }
 
-/// `xmp` with the fields of `change` that were edited, each in place of the language shown, and
-/// their other languages kept (`language_alternative`). A field that was not edited stays as
-/// `xmp` has it. When `xmp` has neither field, they are taken from `inside`, the image's own
-/// XMP, and the field not edited is written as the image has it. The alt text is read whole from
-/// a sidecar that has either field (`read_all`), so before, an edit of one hid the image's
-/// other. Returns `None` if `xmp` has no rdf:Description.
+/// The fields of `change` that were edited, each in place of the language shown, with their other
+/// languages kept (`language_alternative`). When `xmp` has neither field, they are taken from
+/// `inside`, the image's own XMP, and the field not edited is written as the image has it, because
+/// the alt text is read whole from a sidecar that has either (`read_all`). `None` if `xmp` has no
+/// rdf:Description.
 fn set_alt_text(
     xmp: &Packet,
     change: &AltTextChange,
@@ -535,7 +505,7 @@ fn set_alt_text(
         (ALT, &change.text),
         (EXTENDED, &change.extended_description),
     ];
-    // A field not edited is written with its own text, and nothing when the image has none.
+    // With its own text, and nothing when the image has none.
     let written: Vec<(&str, String, bool)> = (fields.into_iter())
         .filter_map(|(tag, text)| match text {
             Some(text) => Some((tag, text.clone(), say_empty)),
@@ -557,12 +527,12 @@ fn set_alt_text(
     })
 }
 
-/// Whether two keywords are the same one. Letter case does not count ("Oslo" and "oslo").
+/// Letter case does not count ("Oslo" and "oslo").
 pub fn same_keyword(a: &str, b: &str) -> bool {
     a.to_lowercase() == b.to_lowercase()
 }
 
-/// The keywords without repeats, each as first written.
+/// Each as first written.
 fn unique(keywords: impl IntoIterator<Item = String>) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     for k in keywords {
@@ -573,14 +543,13 @@ fn unique(keywords: impl IntoIterator<Item = String>) -> Vec<String> {
     out
 }
 
-/// The keyword of a keyword tree path, which is its last level.
+/// The path's last level.
 fn keyword_of_path(tag: &str) -> &str {
     tag.rsplit('|').next().unwrap_or(tag)
 }
 
-/// Whether an image with `keywords` and keyword tree `paths` has `tag`. It must have the
-/// keyword, and the path too unless no path ends in that keyword (as when a program that
-/// writes keywords only set it).
+/// It must have the keyword, and the path too unless no path ends in that keyword (as when a
+/// program that writes keywords only set it).
 pub fn has_tag(keywords: &[String], paths: &[String], tag: &str) -> bool {
     let name = keyword_of_path(tag);
     keywords.iter().any(|k| same_keyword(k, name))
@@ -588,9 +557,8 @@ pub fn has_tag(keywords: &[String], paths: &[String], tag: &str) -> bool {
             || !paths.iter().any(|p| same_keyword(keyword_of_path(p), name)))
 }
 
-/// Set keyword tree path `tag` on or off in `keywords` and `paths`. Its keyword is added once,
-/// and taken off only when no other path ends in it ("Events|Oslo" off keeps Oslo for
-/// "Places|Norway|Oslo").
+/// The keyword of the tree path `tag` is added once, and taken off only when no other path ends in
+/// it ("Events|Oslo" off keeps Oslo for "Places|Norway|Oslo").
 pub fn set_tag(keywords: &mut Vec<String>, paths: &mut Vec<String>, tag: &str, on: bool) {
     let name = keyword_of_path(tag);
     paths.retain(|p| !same_keyword(p, tag));
@@ -604,22 +572,19 @@ pub fn set_tag(keywords: &mut Vec<String>, paths: &mut Vec<String>, tag: &str, o
     }
 }
 
-/// The keyword tree paths (lr:hierarchicalSubject) of `path`, from where `read` takes the
-/// keywords: the sidecar, or else the XMP inside the image. The writers read them with the
-/// keywords from the sidecar they write (`write_keywords`), and the panel with everything else
-/// (`read_all`).
+/// Of lr:hierarchicalSubject, from where `read` takes the keywords: the sidecar, or else the XMP
+/// inside the image. The writers read them from the sidecar they write (`write_keywords`), and the
+/// panel with everything else (`read_all`).
 #[cfg(test)]
 fn tree_paths(path: &Path) -> Vec<String> {
     source(path).map_or_else(Vec::new, |x| tree_paths_in(&x))
 }
 
-/// The keyword tree paths that the XMP packet `xmp` holds: those of lr:hierarchicalSubject and
-/// of the lists with "/" between the levels (`SLASHED_TREE_LISTS`), together. A program may have
+/// Those of lr:hierarchicalSubject and of `SLASHED_TREE_LISTS`, together. A program may have
 /// written one list and not the others, so a path that only one holds is kept, and the writers
 /// write it into each of them.
 fn tree_paths_in(xmp: &Packet) -> Vec<String> {
     let piped = list_items(xmp, "lr:hierarchicalSubject");
-    // A slashed entry that is a path of lr:hierarchicalSubject with "/" for "|" is that path.
     // So a level that holds a "/" itself, as in Music|AC/DC, is not split into two.
     let slashed: Vec<String> = (SLASHED_TREE_LISTS.iter())
         .flat_map(|(list, ..)| list_items(xmp, list))
@@ -629,28 +594,27 @@ fn tree_paths_in(xmp: &Packet) -> Vec<String> {
     unique(piped.into_iter().chain(slashed))
 }
 
-/// The XMP the keywords and comment of `path` come from. It is the sidecar if that has them,
-/// and otherwise the image's own.
+/// The XMP the keywords and comment come from: the sidecar if that has them, and otherwise the
+/// image's own.
 fn source(path: &Path) -> Option<Packet> {
     own_sidecar_text(path)
         .filter(has_keywords_or_comment)
         .or_else(|| embedded(path))
 }
 
-/// Whether `xmp` has keywords or a comment, as top-level elements (`has_property`).
+/// As top-level elements.
 fn has_keywords_or_comment(xmp: &Packet) -> bool {
     xmp.has_property("dc:subject") || xmp.has_property("dc:description")
 }
 
-/// Whether `xmp` has alt text or an extended description, as top-level elements
-/// (`has_property`). The panel reads both from a sidecar that has either, and an edit takes
-/// them from the same packet.
+/// Or an extended description, as top-level elements. The panel reads both from a sidecar that has
+/// either, and an edit takes them from the same packet.
 fn has_alt_text(xmp: &Packet) -> bool {
     xmp.has_property(ALT) || xmp.has_property(EXTENDED)
 }
 
-/// Reads the sidecar of `path` as text for the panel and the search. Returns `None` when there
-/// is none, when it cannot be read or is not UTF-8, and when it is a link (`own_sidecar`).
+/// For the panel and the search. `None` when there is none, when it cannot be read or is not UTF-8,
+/// and when it is a link (`own_sidecar`).
 fn own_sidecar_text(path: &Path) -> Option<Packet> {
     let bytes = own_sidecar(path).ok()??;
     std::str::from_utf8(&bytes)
@@ -658,14 +622,12 @@ fn own_sidecar_text(path: &Path) -> Option<Packet> {
         .then(|| Packet::from_bytes(bytes))
 }
 
-/// Reads the sidecar of `path`, the one way a sidecar is read. Returns `None` when there is
-/// none or when it is a link, and an error when one is there that cannot be read (no
-/// permission, a folder), which a writer must not write over. A sidecar that is a link is not
-/// the photo's own, because a downloaded folder could point it at another file of the user's,
-/// whose contents would then show for this photo or be copied with it. The link is refused by
-/// the open itself, so one swapped in after a look at the name is not read through either. A
-/// photo whose name is too long for ".xmp" after it has no sidecar (ENAMETOOLONG). Before, that
-/// was an error, and every crop or Save As of such a photo was refused.
+/// The one way a sidecar is read. `None` when there is none or when it is a link, and an error when
+/// one is there that cannot be read (no permission, a folder), which a writer must not write over.
+/// A downloaded folder could point a link at another file of the user's, whose contents would then
+/// show for this photo or be copied with it. The link is refused by the open itself, so one swapped
+/// in after a look at the name is not read through either. A photo whose name is too long for
+/// ".xmp" after it has no sidecar (ENAMETOOLONG).
 pub(crate) fn own_sidecar(path: &Path) -> std::io::Result<Option<Vec<u8>>> {
     #[cfg(test)]
     SIDECAR_READS.set(SIDECAR_READS.get() + 1);
@@ -677,16 +639,15 @@ pub(crate) fn own_sidecar(path: &Path) -> std::io::Result<Option<Vec<u8>>> {
     }
 }
 
-/// Looks whether a new image that Glimt names may take `path` as far as its sidecar goes: no
-/// sidecar is at its sidecar name. A sidecar left there without its image holds keywords that
-/// are not the new image's, and may be their only copy, so the name is not used, and the error
-/// names that sidecar and says what to do, as the file list does not show it. A name too long
-/// for a sidecar has none there, which leaves the name free unless `will_have_one`, a new image
-/// that gets a sidecar of its own. Returns the error to tell: `AlreadyExists` for a sidecar
-/// there, or the look's own error when it failed, which says nothing either way.
+/// Whether a new image that Glimt names may take `path` as far as its sidecar goes. A sidecar left
+/// there without its image holds keywords that are not the new image's, and may be their only copy,
+/// so the name is not used, and the error names that sidecar and says what to do, as the file list
+/// does not show it. A name too long for a sidecar has none there, which leaves the name free
+/// unless `will_have_one`, a new image that gets a sidecar of its own. The error is `AlreadyExists`
+/// for a sidecar there, or the look's own when it failed, which says nothing either way.
 ///
-/// The caller holds the sidecar's lock `_sidecar_lock` (`lock_sidecar`) from this look until
-/// the new image has its name, so that no sidecar is written at that name in between.
+/// The caller holds the sidecar's lock `_sidecar_lock` (`lock_sidecar`) from this look until the
+/// new image has its name, so that no sidecar is written at that name in between.
 pub(crate) fn check_no_sidecar(
     path: &Path,
     will_have_one: bool,
@@ -721,14 +682,13 @@ pub fn sidecar(path: &Path) -> PathBuf {
     path.with_file_name(name)
 }
 
-/// The keywords and comment of `path`, from its sidecar if that has them, and otherwise from
-/// the image.
+/// From the sidecar if that has them, and otherwise from the image.
 pub fn read(path: &Path) -> KeywordsAndComment {
     source(path).map_or_else(KeywordsAndComment::default, |x| parse(&x))
 }
 
 /// `read`, and the stars that the file holds (`stars_from`), or `None` when they could not be read,
-/// for the search. Its sidecar and the XMP inside it are each read once.
+/// for the search. The sidecar and the XMP inside the image are each read once.
 pub(crate) fn read_with_stars(path: &Path) -> (KeywordsAndComment, Option<u8>) {
     let side = own_sidecar(path).map(|side| side.map(Packet::from_bytes));
     let inside = std::cell::OnceCell::new();
@@ -740,7 +700,7 @@ pub(crate) fn read_with_stars(path: &Path) -> (KeywordsAndComment, Option<u8>) {
     (read, stars)
 }
 
-/// Returns the stars that the file at `path` holds (`stars_from`), without its keywords.
+/// That the file holds (`stars_from`), without its keywords.
 #[cfg(feature = "marks")]
 pub(crate) fn stars(path: &Path) -> Option<u8> {
     let side = own_sidecar(path).map(|side| side.map(Packet::from_bytes));
@@ -750,9 +710,9 @@ pub(crate) fn stars(path: &Path) -> Option<u8> {
     })
 }
 
-/// Returns the stars that a file holds, 0 to 5: from its sidecar `side` if that has a rating, and
-/// otherwise from the XMP `inside` it. Returns `None` when either could not be read. It is the
-/// one rule for a row, the search and `--remote info`, so that they never tell different stars.
+/// 0 to 5: from the sidecar `side` if that has a rating, and otherwise from the XMP `inside` the
+/// file. `None` when either could not be read. It is the one rule for a row, the search and
+/// `--remote info`, so that they never tell different stars.
 fn stars_from(
     side: &std::io::Result<Option<Packet>>,
     inside: impl FnOnce() -> Option<Option<Packet>>,
@@ -763,25 +723,23 @@ fn stars_from(
     }
 }
 
-/// Returns the stars of xmp:Rating in `xmp`, or `None` when it has no rating. A rejected image
-/// (-1) and a value that is no number have no stars, and one above 5 has 5.
+/// The stars of xmp:Rating, or `None` when there is no rating. A rejected image (-1) and a value
+/// that is no number have no stars, and one above 5 has 5.
 fn rating(xmp: &Packet) -> Option<u8> {
     let rating = xmp.property_text("xmp:Rating")?.trim().parse::<f32>();
     // The cast takes a number below 0, or none, as 0.
     Some((rating.unwrap_or(0.0) as u8).min(5))
 }
 
-/// The XMP packet inside the image, for the panel and the search, which show one that could
-/// not be read as none (`read_embedded`).
+/// For the panel and the search, which show one that could not be read as none (`read_embedded`).
 fn embedded(path: &Path) -> Option<Packet> {
     read_embedded(path).ok().flatten()
 }
 
-/// Reads the XMP packet inside the image. A JPEG's is read from its first 256 KB, as its EXIF
-/// is. Returns `None` when the image has no XMP that Glimt reads. Returns an error that names the
-/// image when its file could not be read, as on a share that stopped answering, or its reader
-/// refused the packet, judged as a copy judges it (`save::is_failed_read`). A sidecar written
-/// then would start without the image's own keywords, and hide them from then on.
+/// The XMP inside the image. A JPEG's is read from its first 256 KB, as its EXIF is. `None` when
+/// the image has no XMP that Glimt reads. An error means that its file could not be read, or its
+/// reader refused the packet, judged as a copy judges it (`save::is_failed_read`). A sidecar
+/// written then would start without the image's own keywords, and hide them from then on.
 fn read_embedded(path: &Path) -> Result<Option<Packet>, ShownText> {
     const JPEG: &[u8] = b"http://ns.adobe.com/xap/1.0/\0";
     let is_raw = crate::model::listing::has_ext(path, crate::images::raw::EXTS);
@@ -801,8 +759,8 @@ fn read_embedded(path: &Path) -> Result<Option<Packet>, ShownText> {
             let _job = crate::images::decode::start_decode_job();
             let reader = match crate::images::decode::image_reader(path) {
                 Ok(reader) => reader,
-                // A write refuses an image that is gone by itself, and a file too large to be
-                // read whole has no XMP that it could give, as a copy of it has none.
+                // A write refuses an image that is gone by itself, and a file too large to be read
+                // whole has no XMP that it could give, as a copy of it has none.
                 Err(e)
                     if matches!(
                         e.kind(),
@@ -815,8 +773,8 @@ fn read_embedded(path: &Path) -> Result<Option<Packet>, ShownText> {
             };
             let read = match reader.format() {
                 // The image crate reads no TIFF's XMP of more than a 32nd of its pixels' bytes,
-                // and a DNG's first image is a small preview, so their keywords were not shown.
-                // An ORF or RW2 is a TIFF with a header of its own, so its format is not known.
+                // which a DNG's small preview makes too little. An ORF or RW2 is a TIFF with a
+                // header of its own, so its format is not known.
                 Some(image::ImageFormat::Tiff) => tiff_xmp(path),
                 None if is_raw => tiff_xmp(path),
                 _ => (reader.into_decoder()).and_then(|mut decoder| decoder.xmp_metadata()),
@@ -832,13 +790,12 @@ fn read_embedded(path: &Path) -> Result<Option<Packet>, ShownText> {
     Ok(text.map(Packet::from_bytes))
 }
 
-/// Reads the XMP packet of a TIFF, or of a RAW read as one such as a DNG (tag 700 of its first
-/// image), for the info panel, the search and a copy alike. A classic TIFF's first IFD is read
-/// without its image (`exif::first_ifd_entry`), because a first image of a kind the tiff crate
-/// does not decode, such as a DNG's raw sensor data, made its XMP look absent. A BigTIFF is read
-/// by the tiff crate. The packet is counted in the decodes' budget before it is read, and a
-/// count that claims more bytes than the file holds, or more than the read cap of a decode
-/// (`MAX_DECODE_BYTES`), is refused as a limit before anything is allocated. Returns `None` when
+/// Of a TIFF, or of a RAW read as one such as a DNG (tag 700 of its first image), for the info
+/// panel, the search and a copy alike. A classic TIFF's first IFD is read without its image
+/// (`exif::first_ifd_entry`), because the tiff crate does not decode every first image, such as a
+/// DNG's raw sensor data. A BigTIFF is read by the tiff crate. The packet is counted in the
+/// decodes' budget before it is read, and a count that claims more bytes than the file holds, or
+/// more than `MAX_DECODE_BYTES`, is refused as a limit before anything is allocated. `None` when
 /// the TIFF has no XMP.
 pub(crate) fn tiff_xmp<'a>(
     file: impl crate::images::decode::ImageBytes<'a>,
@@ -850,7 +807,7 @@ pub(crate) fn tiff_xmp<'a>(
     let read = || -> tiff::TiffResult<Option<Vec<u8>>> {
         let mut reader = file.open_reader()?;
         let length = reader.seek(std::io::SeekFrom::End(0))?;
-        // Returns the bytes to read the packet into, with their reservation in the budget.
+        // To read the packet into, with their reservation in the budget.
         let room_for = |kind: Option<Type>, count: u64| {
             if !matches!(kind, Some(Type::BYTE | Type::UNDEFINED)) {
                 return Err(tiff::TiffError::FormatError(
@@ -901,12 +858,10 @@ pub(crate) fn tiff_xmp<'a>(
     })
 }
 
-/// Writes the fields that were edited (`None` means as it is on disk). The keywords' change is
-/// applied to the keywords on disk, read and written as one change under the sidecar's lock. So
-/// keywords that another window or a background job set since the panel read the file stay,
-/// and everything else in the sidecar stays too. Keywords or a comment the image holds itself
-/// and that were cleared are written as empty elements, because if they were left out, the
-/// image's own would be read again. Returns the keywords and comment as written.
+/// The fields that were edited (`None` means as it is on disk). The keywords' change is applied to
+/// the keywords on disk, under the sidecar's lock, so keywords that another window or a background
+/// job set since the panel read the file stay, as everything else in the sidecar does. Returns the
+/// keywords and comment as written.
 pub fn write_changed(
     path: &Path,
     keywords: Option<KeywordChange>,
@@ -927,7 +882,7 @@ pub fn write_changed(
     })
 }
 
-/// Adds each of `keywords` that `have` lacks to it, at its end.
+/// Those that `have` lacks, at its end.
 pub fn add_to(have: &mut Vec<String>, keywords: &[String]) {
     for k in keywords {
         if !have.iter().any(|m| same_keyword(m, k)) {
@@ -936,7 +891,7 @@ pub fn add_to(have: &mut Vec<String>, keywords: &[String]) {
     }
 }
 
-/// Add `keywords` to those `path` has, read and written as one change.
+/// To those `path` has, read and written as one change.
 pub fn add_keywords(path: &Path, keywords: &[String]) -> Result<(), ShownText> {
     let added = write_keywords(path, Edited::Keywords, |meta, _| {
         add_to(&mut meta.keywords, keywords)
@@ -944,24 +899,22 @@ pub fn add_keywords(path: &Path, keywords: &[String]) -> Result<(), ShownText> {
     added.map(drop)
 }
 
-/// Changes the keywords, comment and keyword tree paths of `path` with `edit`, and writes the
-/// fields that were `edited` and the paths to its sidecar, under the sidecar's lock.
-/// Returns the keywords and comment as written. It is the one way keywords are written. `edit`
-/// is given them as read from the sidecar that is written, when that has keywords or a comment,
-/// and otherwise from the image, so the sidecar is read once. Before, the writers read the
-/// keywords first and the sidecar again to write it, and a first read that failed on a share
-/// while the second did not wrote the image's keywords over the sidecar's own. The paths come
-/// from where the keywords come from, so a hierarchy that only the image holds is not flattened
-/// when its first sidecar is made. An edit of the comment alone leaves every keyword list as the
-/// sidecar has it. Keywords or a comment that the image holds itself and that were cleared are
-/// written as empty elements, because if they were left out, the image's own would be read
-/// again. Nothing is written when `edit` changes nothing.
+/// The one way keywords are written. `edit` changes the keywords, comment and tree paths, and the
+/// fields that were `edited` and the paths are written to the sidecar, under its lock. `edit` is
+/// given them as read from the sidecar that is written, when that has keywords or a comment, and
+/// otherwise from the image, so the sidecar is read once: of two reads on a share, one could fail
+/// and the image's keywords be written over the sidecar's own. The paths come from where the
+/// keywords come from, so a hierarchy that only the image holds is not flattened when its first
+/// sidecar is made. An edit of the comment alone leaves every keyword list as the sidecar has it.
+/// Keywords or a comment that the image holds itself and that were cleared are written as empty
+/// elements, because if they were left out, the image's own would be read again. Nothing is written
+/// when `edit` changes nothing. Returns the keywords and comment as written.
 fn write_keywords(
     path: &Path,
     edited: Edited,
     edit: impl FnOnce(&mut KeywordsAndComment, &mut Vec<String>),
 ) -> Result<KeywordsAndComment, ShownText> {
-    // The image's own XMP is read before the lock, as `write_alt_text` reads it.
+    // Before the lock, as in `write_alt_text`.
     let inside = read_embedded(path)?;
     let _lock = lock_sidecar(path);
     let own = inside
@@ -973,7 +926,6 @@ fn write_keywords(
         .filter(|list| inside.as_ref().is_some_and(|x| x.has_property(list)))
         .collect();
     let mut written = KeywordsAndComment::default();
-    // An image without XMP of its own gives nothing to read.
     let no_packet = Packet::default();
     update(path, IfMissing::Create, |x| {
         let from = match has_keywords_or_comment(x) {
@@ -988,8 +940,7 @@ fn write_keywords(
             return Some(x.clone());
         }
         let (meta, paths) = (&meta, &paths);
-        // A sidecar without dc:subject takes the keywords that were read, so that a new one
-        // does not hide the image's.
+        // A new sidecar would else hide the image's.
         if edited == Edited::Comment && x.has_property("dc:subject") {
             return set_comment(x, from, &meta.comment, own);
         }
@@ -1003,10 +954,9 @@ fn write_keywords(
     Ok(written)
 }
 
-/// Returns what the image at `path` has that its sidecar has no field for. `own_stars` are the
-/// stars that Glimt has for it, 0 when the user took them off, and `None` when those inside the
-/// image count. Returns an error when either could not be read, or when the sidecar is one that
-/// no write changes.
+/// What the image has that its sidecar has no field for. `own_stars` are the stars that Glimt has
+/// for it, 0 when the user took them off, and `None` when those inside the image count. An error
+/// means that either could not be read, or that the sidecar is one that no write changes.
 pub(crate) fn lacking(path: &Path, own_stars: Option<u8>) -> Result<Lacking, ShownText> {
     let side = sidecar(path);
     refuse_link(&side)?;
@@ -1035,7 +985,7 @@ pub(crate) fn lacking(path: &Path, own_stars: Option<u8>) -> Result<Lacking, Sho
     Ok(lacking)
 }
 
-/// `lacking` of the packets of a sidecar, `side`, and of the image, `inside`.
+/// Of the packets of a sidecar, `side`, and of the image, `inside`.
 ///
 /// The comment is not lacking in a sidecar with a keyword tree and no dc:subject, when the image
 /// has keywords. Glimt reads keywords and comment from the image then (`has_keywords_or_comment`),
@@ -1071,16 +1021,15 @@ fn lacking_in(side: &Packet, inside: Option<&Packet>, own_stars: Option<u8>) -> 
     }
 }
 
-/// Writes those of `fields` that the sidecar of `path` lacks (`lacking`) to it, or to a new one.
-/// What it lacks is judged again under its lock, so a field that another program wrote meanwhile
-/// stays as it is.
+/// Those of `fields` that the sidecar lacks (`lacking`), into it or into a new one. What it lacks
+/// is judged again under its lock, so a field that another program wrote meanwhile stays as it is.
 pub(crate) fn fill_in_sidecar(
     path: &Path,
     own_stars: Option<u8>,
     fields: SidecarFields,
 ) -> Result<FilledIn, ShownText> {
-    // The image's own XMP is read before the lock, as `write_alt_text` reads it. A photo that took
-    // the name after the read would get it, which a disk without inodes tells by this alone.
+    // The image's own XMP is read before the lock, as in `write_alt_text`. A photo that took the
+    // name after the read would get it, which a disk without inodes tells by this alone.
     let before = fingerprint_before_reading(path).map_err(|e| ShownText::of(&e))?;
     let inside = read_embedded(path)?;
     let _lock = lock_sidecar(path);
@@ -1095,10 +1044,9 @@ pub(crate) fn fill_in_sidecar(
     Ok((left, is_written))
 }
 
-/// Makes a sidecar for the image at `path` with all that `lacking` finds, and returns whether it
-/// did. One that is there, or that cannot be looked at, is left as it is, and none is made for an
-/// image that was moved, renamed or deleted, or is no longer the `image` listed, nor when the work
-/// `is_put_off`.
+/// With all that `lacking` finds. Returns whether it made one. A sidecar that is there, or that
+/// cannot be looked at, is left as it is, and none is made for an image that was moved, renamed or
+/// deleted, or is no longer the `image` listed, nor when the work `is_put_off`.
 pub(crate) fn make_sidecar(
     image: &ListedFile,
     own_stars: Option<u8>,
@@ -1132,10 +1080,10 @@ pub(crate) fn make_sidecar(
     Ok(is_made)
 }
 
-/// `side` with those of `fields` that it lacks, from `inside` and `own_stars`. The keywords and
-/// the comment are read from a sidecar that has either (`source`), so one that has neither gets
-/// both when either is asked for, or it would hide the other in the image. Returns `None` if
-/// `side` has no rdf:Description.
+/// `side` with those of `fields` that it lacks, from `inside` and `own_stars`. The keywords and the
+/// comment are read from a sidecar that has either (`source`), so one that has neither gets both
+/// when either is asked for, or it would hide the other in the image. `None` if `side` has no
+/// rdf:Description.
 fn with_lacking(
     side: &Packet,
     inside: Option<&Packet>,
@@ -1181,11 +1129,11 @@ fn with_lacking(
     Some(filled)
 }
 
-/// Runs `write`, a sidecar write of `file`, which has `file` checked to be the file the list
-/// showed (`ListedFile::check`) under the sidecar's lock, right before its sidecar is written
-/// (`update`). Another window's Rename Many holds that lock while it swaps names, so a check
-/// before the lock passed, waited for the swap, and wrote on the other photo's sidecar.
-/// Returns what `write` returns, and the error of the check when it refused the write.
+/// Runs `write`, a sidecar write of `file`, which has `file` checked to be the file the list showed
+/// (`ListedFile::check`) under the sidecar's lock, right before its sidecar is written (`update`).
+/// Another window's Rename Many holds that lock while it swaps names, so a check before the lock
+/// would pass, wait for the swap, and let the write go to the other photo's sidecar. Returns what
+/// `write` returns, and the error of the check when it refused the write.
 pub(crate) fn write_for<R>(file: &ListedFile, write: impl FnOnce() -> R) -> (R, Option<ShownText>) {
     WRITING_FOR.set(Some((file.clone(), None)));
     let written = write();
@@ -1193,26 +1141,23 @@ pub(crate) fn write_for<R>(file: &ListedFile, write: impl FnOnce() -> R) -> (R, 
     (written, refused)
 }
 
-/// Holds the lock of the sidecar of `path` while it is read and written again, by this
-/// window's threads and by every other Glimt window. So keywords added in the background, stars
-/// saved and a comment edited in another window meanwhile each keep what the others wrote.
+/// Held while the sidecar of `path` is read and written again, by this window's threads and by
+/// every other Glimt window, so that each keeps what the others wrote.
 ///
 /// It is one of 64 locks, chosen by the sidecar's folder and name (`sidecar_hash`). Within this
 /// Glimt it is a mutex, and across windows a lock file in Glimt's runtime folder, not one beside
-/// the sidecar in the user's folder. The mutex is always taken, so two threads of this Glimt
-/// wait for each other also when the lock file cannot be made for one of them (a full runtime
-/// folder) and can for the other. There are 64 locks, so a sidecar on a share that stopped
-/// answering holds up only the sidecars of its own lock, not every write of the window. A move
-/// holds it too, so a write that waited finds the photo gone, not its old name free for a
-/// sidecar.
+/// the sidecar in the user's folder. The mutex is always taken, so two threads of this Glimt wait
+/// for each other also when the lock file cannot be made for one of them (a full runtime folder)
+/// and can for the other. There are 64, so a sidecar on a share that stopped answering holds up
+/// only the sidecars of its own lock. A move holds it too, so a write that waited finds the photo
+/// gone, not its old name free for a sidecar.
 pub(crate) fn lock_sidecar(path: &Path) -> SidecarLock {
     let side = sidecar(path);
     let hash = sidecar_hash(&side, known_folder_id(&side).as_ref());
     lock_by_hash(lock_dir().as_deref(), hash)
 }
 
-/// `lock_sidecar` for one file of an operation over many, which looks at each folder once
-/// (`FolderIds`).
+/// For one file of an operation over many, which looks at each folder once (`FolderIds`).
 pub(crate) fn lock_sidecar_among(path: &Path, folders: &mut FolderIds) -> SidecarLock {
     lock_sidecar_in(lock_dir().as_deref(), path, folders)
 }
@@ -1221,8 +1166,8 @@ fn lock_sidecar_in(dir: Option<&Path>, path: &Path, folders: &mut FolderIds) -> 
     lock_by_hash(dir, sidecar_hash_among(&sidecar(path), folders))
 }
 
-/// Takes the lock of the sidecar whose hash is `hash` (`sidecar_hash`): its mutex, and its lock
-/// file in `dir` when there is one.
+/// The mutex of the sidecar whose hash is `hash` (`sidecar_hash`), and its lock file in `dir` when
+/// there is one.
 fn lock_by_hash(dir: Option<&Path>, hash: u64) -> SidecarLock {
     let guard = lock_even_if_poisoned(lock_of(sidecar_lock_key(hash)));
     (
@@ -1231,15 +1176,14 @@ fn lock_by_hash(dir: Option<&Path>, hash: u64) -> SidecarLock {
     )
 }
 
-/// Returns `folder_id` of the folder of the sidecar `side`. The folder is looked at once for
-/// each file, as in 0.82, and its `folder_id` is worked out again only when this thread's job
-/// has not seen it before or another folder has taken its place since (`FOLDERS_OF_THE_JOB`).
-/// So the mount table is not read for each file of a write over many files. Outside a job it is
-/// worked out for each file. Returns `None` when the folder cannot be looked at.
+/// `folder_id` of the folder of the sidecar `side`, worked out again only when this thread's job
+/// has not seen the folder before or another has taken its place since (`FOLDERS_OF_THE_JOB`), so
+/// the mount table is not read for each file of a write over many files. `None` when the folder
+/// cannot be looked at.
 ///
-/// shortcut: within one job, a folder mounted anew at the same device and inode keeps the lock
-/// it had at the job's start; look it up for each file if a remount in the middle of a job is
-/// seen to take two locks.
+/// shortcut: within one job, a folder mounted anew at the same device and inode keeps the lock it
+/// had at the job's start; look it up for each file if a remount in the middle of a job is seen to
+/// take two locks.
 fn known_folder_id(side: &Path) -> Option<DiskIdentity> {
     let folder = folder_of(side);
     let meta = crate::files::file_io::look_through(folder)
@@ -1266,16 +1210,15 @@ fn known_folder_id(side: &Path) -> Option<DiskIdentity> {
     })
 }
 
-/// `lock_sidecar` for many files at once, as a delete moves a photo and then its sidecar. Each
-/// lock is taken once, because taking one twice would wait for itself. They are taken in the
-/// order of their numbers, which every Glimt and every thread takes them in, so two of these
-/// never wait for each other.
+/// For many files at once, as a delete moves a photo and then its sidecar. Each lock is taken once,
+/// because taking one twice would wait for itself, and in the order of their numbers, as every
+/// Glimt and every thread takes them, so two of these never wait for each other.
 pub(crate) fn lock_sidecars<'a>(paths: impl IntoIterator<Item = &'a PathBuf>) -> Vec<SidecarLock> {
     lock_sidecars_in(lock_dir().as_deref(), paths)
 }
 
-/// `lock_sidecars` for a few files of an operation over many, which looks at each folder once
-/// (`FolderIds`). Rename Many locks the old and the new name of one photo at a time with it.
+/// For a few files of an operation over many, which looks at each folder once (`FolderIds`). Rename
+/// Many locks the old and the new name of one photo at a time with it.
 pub(crate) fn lock_sidecars_among<'a>(
     paths: impl IntoIterator<Item = &'a PathBuf>,
     folders: &mut FolderIds,
@@ -1293,8 +1236,8 @@ fn lock_sidecars_in<'a>(
     lock_hashes(dir, sidecar_hashes(paths))
 }
 
-/// Takes the locks of the sidecars whose hashes are `hashes` (`sidecar_hash`), each once and in
-/// the order of their numbers, as `lock_sidecars` says.
+/// Of the sidecars whose hashes are `hashes` (`sidecar_hash`), each once and in the order of their
+/// numbers, as `lock_sidecars` says.
 fn lock_hashes(dir: Option<&Path>, mut hashes: Vec<u64>) -> Vec<SidecarLock> {
     hashes.sort_by_key(|&h| sidecar_lock_key(h));
     hashes.dedup_by_key(|h| sidecar_lock_key(*h));
@@ -1309,8 +1252,8 @@ fn lock_hashes(dir: Option<&Path>, mut hashes: Vec<u64>) -> Vec<SidecarLock> {
         .collect()
 }
 
-/// Returns `sidecar_hash` of the sidecar of each of `paths`, in their order. Each folder is
-/// looked at once, so 500,000 photos of one folder cost one look.
+/// In the order of `paths`. Each folder is looked at once, so 500,000 photos of one folder cost one
+/// look.
 fn sidecar_hashes<'a>(paths: impl IntoIterator<Item = &'a PathBuf>) -> Vec<u64> {
     let mut folders = FolderIds::new();
     (paths.into_iter())
@@ -1318,20 +1261,18 @@ fn sidecar_hashes<'a>(paths: impl IntoIterator<Item = &'a PathBuf>) -> Vec<u64> 
         .collect()
 }
 
-/// Returns `sidecar_hash` of the sidecar `side`, with its folder looked at only when `folders`
-/// does not have it yet.
+/// The folder is looked at only when `folders` does not have it yet.
 fn sidecar_hash_among(side: &Path, folders: &mut FolderIds) -> u64 {
     let folder = side.parent().unwrap_or(Path::new("")).to_path_buf();
     let id = folders.entry(folder).or_insert_with(|| folder_id(side));
     sidecar_hash(side, id.as_ref())
 }
 
-/// Splits `paths` into the chunks whose sidecar locks a delete holds at once: at most
-/// `most_files` files, whose sidecars take at most `MOST_LOCKS_IN_A_CHUNK` of the 64 locks.
-/// The files are sorted by the number of their lock first, so a large delete still has chunks
-/// of `most_files`. Before, a chunk of 100 files held about 51 of the 64 locks across its gio
-/// call, and on a share that stopped answering most sidecar writes in every window waited for
-/// good.
+/// The chunks whose sidecar locks a delete holds at once: at most `most_files` files, whose
+/// sidecars take at most `MOST_LOCKS_IN_A_CHUNK` of the 64 locks. The files are sorted by the
+/// number of their lock first, so a large delete still has chunks of `most_files`. Unsorted, a
+/// chunk of 100 files would hold about 51 locks across its gio call, and on a share that stopped
+/// answering most sidecar writes in every window would wait for good.
 pub(crate) fn chunks_by_sidecar_lock(paths: &[PathBuf], most_files: usize) -> Vec<Vec<PathBuf>> {
     let numbers = sidecar_hashes(paths).into_iter().map(lock_file_number);
     let mut numbered: Vec<(u64, &PathBuf)> = numbers.zip(paths).collect();
@@ -1357,10 +1298,9 @@ pub(crate) fn chunks_by_sidecar_lock(paths: &[PathBuf], most_files: usize) -> Ve
     chunks
 }
 
-/// The folder of the lock files, where there is a runtime folder. Tests take only the mutexes,
-/// because the runtime folder's lock files are shared with a Glimt that runs there, and two
-/// tests' sidecars of one number would wait for each other at their lock file. The tests of the
-/// lock files name a folder of their own.
+/// Where there is a runtime folder. Tests take only the mutexes, because the runtime folder's lock
+/// files are shared with a Glimt that runs there, and two tests' sidecars of one number would wait
+/// for each other at their lock file. The tests of the lock files name a folder of their own.
 fn lock_dir() -> Option<PathBuf> {
     #[cfg(test)]
     return None;
@@ -1368,9 +1308,9 @@ fn lock_dir() -> Option<PathBuf> {
     return locks_in(crate::features::remote::sidecar_locks_runtime_dir());
 }
 
-/// Returns the folder of the sidecar locks in Glimt's runtime folder `runtime`. Without one
-/// ($XDG_RUNTIME_DIR unset, relative or another user's), windows edit a sidecar without
-/// keeping each other out, and the user is told so once, as when a lock cannot be had.
+/// In Glimt's runtime folder `runtime`. Without one ($XDG_RUNTIME_DIR unset, relative or another
+/// user's), windows edit a sidecar without keeping each other out, and the user is told so once, as
+/// when a lock cannot be had.
 fn locks_in(runtime: Option<PathBuf>) -> Option<PathBuf> {
     let Some(dir) = runtime else {
         let why = crate::support::lang::tr(NO_RUNTIME_FOLDER);
@@ -1384,7 +1324,7 @@ fn locks_in(runtime: Option<PathBuf>) -> Option<PathBuf> {
     Some(dir.join(LOCK_FOLDER))
 }
 
-/// Takes the lock file `number` in `dir`, the number that `sidecar_lock_number` gives a sidecar.
+/// `number` is the one that `sidecar_lock_number` gives a sidecar.
 fn lock_file(dir: &Path, number: u64) -> Option<std::fs::File> {
     use std::os::unix::fs::DirBuilderExt;
     // Not told: `lock_or_tell` below tells a lock that cannot be made in a folder not there.
@@ -1395,32 +1335,30 @@ fn lock_file(dir: &Path, number: u64) -> Option<std::fs::File> {
     crate::files::file_io::lock_or_tell(&lock_file_path(dir, number))
 }
 
-/// Returns the name of the lock file `number` in `dir`. Windows of every version must take the
-/// same lock file for one sidecar, so the name is pinned in src/frozen-1.0.txt.
+/// Windows of every version must take the same lock file for one sidecar, so the name is pinned in
+/// src/frozen-1.0.txt.
 pub(crate) fn lock_file_path(dir: &Path, number: u64) -> PathBuf {
     dir.join(number.to_string())
 }
 
-/// Which of the 64 lock files a sidecar has (`sidecar_hash`), for the tests that pick sidecars
-/// of other locks.
+/// For the tests that pick sidecars of other locks.
 #[cfg(test)]
 pub(crate) fn sidecar_lock_number(side: &Path) -> u64 {
     lock_file_number(sidecar_hash(side, folder_id(side).as_ref()))
 }
 
-/// Returns the number of the lock file, in `LOCK_FOLDER`, of the sidecar of the hash `hash`
-/// (`sidecar_hash`).
+/// In `LOCK_FOLDER`, for the sidecar of the hash `hash` (`sidecar_hash`).
 pub(crate) fn lock_file_number(hash: u64) -> u64 {
     hash % LOCK_FILES
 }
 
-/// Returns who the folder of the sidecar `side` is (`save::disk_identity`). Where its file system
-/// makes up its inode numbers (`DiskFacts::inodes_last`), that is the folder's real path, with its
-/// links resolved, as an `Err`. Returns `None` when the folder cannot be looked at.
+/// Who the folder of the sidecar `side` is (`save::disk_identity`), or its real path, as an `Err`,
+/// where its file system makes up its inode numbers (`DiskFacts::inodes_last`). `None` when the
+/// folder cannot be looked at.
 ///
-/// The type of the file system is found for the real path, because the identity follows links
-/// too. When it was found for the path as written, a link into a FAT card took the type of the
-/// folder that holds the link, and a sidecar on the card had a lock by inode and another by path.
+/// The type of the file system is found for the real path, because the identity follows links too.
+/// Found for the path as written, a link into a FAT card would take the type of the folder that
+/// holds the link, and a sidecar on the card would have a lock by inode and another by path.
 fn folder_id(side: &Path) -> Option<DiskIdentity> {
     let folder = folder_of(side);
     folder_id_from(
@@ -1431,11 +1369,10 @@ fn folder_id(side: &Path) -> Option<DiskIdentity> {
     )
 }
 
-/// Returns `folder_id` of `folder`, whose metadata the caller looked up as `meta`. A sidecar's
-/// lock goes by its folder's inode only where the inodes last (`DiskFacts::inodes_last`). FAT,
-/// exFAT, CIFS with noserverino and sshfs make inode numbers up, and they can change while the
-/// path stays, so two writers of one sidecar there could take two locks. There a sidecar is
-/// locked by its real path, which never changes, as every sidecar was by its path before 0.82.
+/// `meta` is the metadata of `folder` that the caller looked up. A sidecar's lock goes by its
+/// folder's inode only where the inodes last (`DiskFacts::inodes_last`). FAT, exFAT, CIFS with
+/// noserverino and sshfs make inode numbers up, and they can change while the path stays, so two
+/// writers of one sidecar there could take two locks. There a sidecar is locked by its real path.
 fn folder_id_from(folder: &Path, meta: &std::fs::Metadata) -> Option<DiskIdentity> {
     let real = crate::model::listing::real_dir(folder);
     let inodes_last = crate::files::file_io::disk_facts(&real).inodes_last();
@@ -1445,20 +1382,19 @@ fn folder_id_from(folder: &Path, meta: &std::fs::Metadata) -> Option<DiskIdentit
     })
 }
 
-/// Returns the folder of the sidecar `side`, which is "." for a sidecar named without one.
+/// "." for a sidecar named without one.
 fn folder_of(side: &Path) -> &Path {
     let folder = side.parent().filter(|f| !f.as_os_str().is_empty());
     folder.unwrap_or(Path::new("."))
 }
 
-/// Returns FNV-1a of who the folder of the sidecar `side` is, `folder` (`folder_id`), and of
-/// the sidecar's name. It is the same in every Glimt from 0.82 on, also one built with another
-/// Rust, whose own hasher may differ. On a file system known by inode, two windows that reach
-/// one folder by two paths (a link to it, a bind mount) take the same lock for its sidecars. A
-/// folder known by its real path gives the hash of the sidecar's real path, as 0.81 hashed a
-/// sidecar's path. There a link to the folder takes the same lock, but each bind mount of it
-/// has a real path, and so a lock, of its own. A folder that could not be looked at is taken by
-/// the sidecar's path as written.
+/// FNV-1a of who the folder of the sidecar is, `folder` (`folder_id`), and of the sidecar's name.
+/// It is the same in every Glimt from 0.82 on, also one built with another Rust, whose own hasher
+/// may differ. On a file system known by inode, two windows that reach one folder by two paths (a
+/// link to it, a bind mount) take the same lock for its sidecars. A folder known by its real path
+/// gives the hash of the sidecar's real path, so a link to it takes the same lock, but each bind
+/// mount of it has a real path, and so a lock, of its own. A folder that could not be looked at is
+/// taken by the sidecar's path as written.
 pub(crate) fn sidecar_hash(side: &Path, folder: Option<&DiskIdentity>) -> u64 {
     use std::os::unix::ffi::OsStrExt;
     let name = side.file_name().unwrap_or_default().as_bytes();
@@ -1472,17 +1408,15 @@ pub(crate) fn sidecar_hash(side: &Path, folder: Option<&DiskIdentity>) -> u64 {
     fnv(&bytes)
 }
 
-/// Returns FNV-1a of `bytes`.
 fn fnv(bytes: &[u8]) -> u64 {
     (bytes.iter()).fold(0xcbf2_9ce4_8422_2325_u64, |h, &b| {
         (h ^ b as u64).wrapping_mul(0x100_0000_01b3)
     })
 }
 
-/// Returns the number of the mutex that the sidecar of the hash `hash` (`sidecar_hash`) takes,
-/// which is its lock file's number. In tests every sidecar has a mutex of its own, because the
-/// tests run side by side in one process. A test that held a lock on purpose for seconds held up
-/// another test's sidecar of the same number, and that test timed out.
+/// The number of the mutex, which is the lock file's number. In tests every sidecar has a mutex of
+/// its own, because the tests run side by side in one process, and one that holds a lock on purpose
+/// for seconds would hold up another's sidecar of the same number.
 fn sidecar_lock_key(hash: u64) -> u64 {
     #[cfg(test)]
     return hash;
@@ -1490,7 +1424,7 @@ fn sidecar_lock_key(hash: u64) -> u64 {
     return lock_file_number(hash);
 }
 
-/// Returns the mutex of the lock number `key` (`sidecar_lock_key`).
+/// By its number (`sidecar_lock_key`).
 fn lock_of(key: u64) -> &'static std::sync::Mutex<()> {
     #[cfg(not(test))]
     return &SIDECAR_LOCKS[key as usize];
@@ -1505,11 +1439,9 @@ fn lock_of(key: u64) -> &'static std::sync::Mutex<()> {
     }
 }
 
-/// Changes the sidecar of `path` with `change`, or a new, empty sidecar with
-/// `IfMissing::Create`. With `LeaveMissing` a file without a sidecar keeps having none, and that
-/// counts as done. It is written to a temporary file
-/// first, so a crash never leaves half a sidecar. The stars are written with it; a turn holds the
-/// lock on after the change, so it takes the lock itself (`update_locked_sidecar`).
+/// With `change`, or a new, empty sidecar with `IfMissing::Create`. With `LeaveMissing` a file
+/// without a sidecar keeps having none, and that counts as done. It is written to a temporary file
+/// first, so a crash never leaves half a sidecar.
 #[cfg(any(feature = "marks", test))]
 pub fn update_sidecar(
     path: &Path,
@@ -1520,8 +1452,8 @@ pub fn update_sidecar(
     update(path, if_missing, change)
 }
 
-/// Changes the sidecar of `path` as `update_sidecar` does, with its lock already taken by the
-/// caller, who holds it on after the change (`save::replace_with_sidecar`).
+/// As `update_sidecar` does, with the lock taken by the caller, who holds it on after the change
+/// (`save::replace_with_sidecar`).
 pub(crate) fn update_locked_sidecar(
     _lock: &SidecarLock,
     path: &Path,
@@ -1536,8 +1468,8 @@ fn update(
     if_missing: IfMissing,
     change: impl FnOnce(&Packet) -> Option<Packet>,
 ) -> Result<(), ShownText> {
-    // When the image was moved, renamed or deleted while this waited, no sidecar of its old
-    // name is made, and it does not count as done.
+    // When the image was moved, renamed or deleted while this waited, no sidecar of its old name is
+    // made, and it does not count as done.
     if !crate::files::file_io::is_surely_there(path) {
         return Err(crate::support::lang::tr(
             "the image was moved, renamed or deleted meanwhile",
@@ -1554,17 +1486,17 @@ fn update(
         return Err(e);
     }
     let side = sidecar(path);
-    // A link is not written through, because a downloaded folder may point IMG.jpg.xmp at
-    // another file of the user's, which a keyword added here would then change. A sidecar
-    // that cannot be looked at is not written either, as it may be such a link.
+    // A downloaded folder may point IMG.jpg.xmp at another file of the user's, which a keyword
+    // added here would then change. A sidecar that cannot be looked at is not written either, as it
+    // may be such a link.
     refuse_link(&side)?;
     let named =
         |e: std::io::Error| crate::untranslated!("{name}: {e}", name = escaped_name(&side), e);
-    // The sidecar is looked at before it is read, so that one another program writes after the
-    // read is not written over with what was read.
+    // Before it is read, so that one another program writes after the read is not written over with
+    // what was read.
     let read = crate::files::file_io::fingerprint_if_there(&side).map_err(named)?;
-    // A sidecar that is there but cannot be read (no permission, not UTF-8) is not written
-    // over, because it may hold another program's edits.
+    // A sidecar that is there but cannot be read (no permission, not UTF-8) is not written over,
+    // because it may hold another program's edits.
     let old = match own_sidecar(path) {
         Err(e) => {
             return Err(crate::untranslated!(
@@ -1592,15 +1524,15 @@ fn update(
     if text == old {
         return Ok(());
     }
-    // A link put there since the look above is replaced, and the file it points to is left
-    // alone. A sidecar changed or made since the read is left alone too.
+    // A link put there since the look above is replaced, and the file it points to is left alone. A
+    // sidecar changed or made since the read is left alone too.
     let named =
         |e: std::io::Error| crate::untranslated!("{name}: {e}", name = escaped_name(&side), e);
     let write = |f: &mut std::fs::File| std::io::Write::write_all(f, text.bytes_to_write());
     crate::files::file_io::replace_what_was_read(&side, read, write).map_err(named)
 }
 
-/// Returns an error when the sidecar at `side` is a link, or could not be looked at.
+/// Also when the sidecar could not be looked at.
 fn refuse_link(side: &Path) -> Result<(), ShownText> {
     let name = escaped_name(side);
     match crate::files::file_io::is_link(side) {
@@ -1610,19 +1542,18 @@ fn refuse_link(side: &Path) -> Result<(), ShownText> {
     }
 }
 
-/// Returns the sidecar of `path` when there is one, as a name in the folder. A link counts, also
-/// one that points nowhere, so that it goes with its file rather than stay behind under the old
-/// name for the next file of that name. So does a sidecar that could not be looked at, so that
-/// its move is tried and a failure told. Whether it may be read or copied is for `is_link` to say.
+/// When there is one, as a name in the folder. A link counts, also one that points nowhere, so that
+/// it goes with its file rather than stay behind for the next file of the old name. So does a
+/// sidecar that could not be looked at, so that its move is tried and a failure told. Whether it
+/// may be read or copied is for `is_link` to say.
 pub(crate) fn sidecar_of(path: &Path) -> Option<PathBuf> {
     let side = sidecar(path);
     (!crate::files::file_io::is_surely_gone(&side)).then_some(side)
 }
 
-/// Whether `path` is a camera RAW file that Lightroom, Camera Raw, Bridge and Capture One write
-/// a sidecar beside: `IMG_1.xmp` for `IMG_1.CR2`. A DNG, like a JPEG, has Adobe's metadata
-/// inside it, and so is no such file. Glimt never reads or writes Adobe's sidecar. It only
-/// keeps it with its RAW file.
+/// A camera RAW file that Lightroom, Camera Raw, Bridge and Capture One write a sidecar beside:
+/// `IMG_1.xmp` for `IMG_1.CR2`. A DNG, like a JPEG, has Adobe's metadata inside it, and so is no
+/// such file. Glimt never reads or writes Adobe's sidecar. It only keeps it with its RAW file.
 fn is_adobe_raw(path: &Path) -> bool {
     let ext = path
         .extension()
@@ -1630,24 +1561,23 @@ fn is_adobe_raw(path: &Path) -> bool {
     ext.is_some_and(|ext| ext != "dng" && crate::images::raw::EXTS.contains(&ext.as_str()))
 }
 
-/// Whether `path` has the name of an Adobe sidecar: `NAME.xmp`, with the extension in any case,
-/// because Capture One and Photo Mechanic write `NAME.XMP`.
+/// `NAME.xmp`, with the extension in any case, because Capture One and Photo Mechanic write
+/// `NAME.XMP`.
 fn is_adobe_sidecar_name(path: &Path) -> bool {
     path.extension()
         .is_some_and(|e| e.eq_ignore_ascii_case("xmp"))
 }
 
-/// Returns the folder and the name stem, in lowercase, that tie a RAW file and its Adobe
-/// sidecar together: `IMG_1` for both `IMG_1.CR2` and `IMG_1.XMP`. The case is left out, as
-/// Lightroom's own disks ignore it. Returns `None` for a path that is neither.
+/// The folder and the name stem, in lowercase, that tie a RAW file and its Adobe sidecar together:
+/// `IMG_1` for both `IMG_1.CR2` and `IMG_1.XMP`. The case is left out, as Lightroom's own disks
+/// ignore it. `None` for a path that is neither.
 pub(crate) fn adobe_stem(path: &Path) -> Option<(&Path, String)> {
     let is_either = is_adobe_raw(path) || is_adobe_sidecar_name(path);
     let stem = path.file_stem().filter(|_| is_either)?;
     Some((path.parent()?, stem.to_string_lossy().to_lowercase()))
 }
 
-/// Returns the RAW files and Adobe sidecars in the folder `dir`, by name stem. A folder that
-/// cannot be read has none.
+/// By name stem. A folder that cannot be read has none.
 fn list_adobe_names(dir: &Path) -> std::collections::HashMap<String, StemNames> {
     #[cfg(test)]
     FOLDERS_LISTED.with(|listed| listed.set(listed.get() + 1));
@@ -1666,13 +1596,12 @@ fn list_adobe_names(dir: &Path) -> std::collections::HashMap<String, StemNames> 
     stems
 }
 
-/// Returns the Adobe sidecars that belong to the RAW file `path`, whether or not it is there
-/// yet. This is the one rule of whose such a sidecar is. It is the file's when no other RAW file
-/// of its name stem is in its folder. Another one (an `IMG_1.NEF` beside `IMG_1.CR2`, also as
-/// `IMG_1.Nef`) could own it as well, and then it belongs to neither and stays where it is. A
-/// RAW file whose path is in `ours` is leaving with the operation, and so does not count, while
-/// one that `names` has arriving does. A JPEG beside the RAW owns none, because Lightroom writes
-/// a JPEG's metadata into the JPEG.
+/// Those that belong to the RAW file `path`, whether or not it is there yet. This is the one rule
+/// of whose such a sidecar is: the file's, when no other RAW file of its name stem is in its
+/// folder. Another one (an `IMG_1.NEF` beside `IMG_1.CR2`, also as `IMG_1.Nef`) could own it as
+/// well, and then it stays where it is. A RAW file whose path is in `ours` is leaving with the
+/// operation, and so does not count, while one that `names` has arriving does. A JPEG beside the
+/// RAW owns none, because Lightroom writes a JPEG's metadata into the JPEG.
 pub(crate) fn adobe_sidecars_of(
     path: &Path,
     ours: &std::collections::HashSet<&PathBuf>,
@@ -1696,8 +1625,8 @@ pub(crate) fn adobe_sidecars_of(
         .collect()
 }
 
-/// Returns whether `stem`, the names of one name stem in the folder `dir`, holds another RAW
-/// file than `path`, not among the files `ours` that leave with the operation.
+/// In `stem`, the names of one name stem in the folder `dir`: another RAW file than `path`, not
+/// among the files `ours` that leave with the operation.
 fn has_another_raw(
     path: &Path,
     dir: &Path,
@@ -1715,8 +1644,8 @@ fn has_another_raw(
         .any(|n| Some(n.as_os_str()) == own_name)
     {
         true => others.next().is_some(),
-        // The file is gone (a move or delete), or named in another case on a camera card,
-        // where IMG_1.cr2 names IMG_1.CR2 too. The other names are then told by who they are.
+        // The file is gone (a move or delete), or named in another case on a camera card, where
+        // IMG_1.cr2 names IMG_1.CR2 too. The other names are then told by who they are.
         false => {
             let identity = |p: &Path| {
                 let meta = crate::files::file_io::look_at(p).metadata().ok()?;
@@ -1728,11 +1657,10 @@ fn has_another_raw(
     }
 }
 
-/// Returns each sidecar of `path` that is there, Glimt's own and Adobe's, paired with its name
-/// for the file at `to`. Every operation that moves, renames, copies or deletes a file asks
-/// this, so a sidecar never stays behind for the next file of the old name. `names` holds the
-/// folders that the operation has read already, and `ours` the RAW files leaving with it
-/// (`adobe_sidecars_of`).
+/// Glimt's own and Adobe's, each that is there paired with its name for the file at `to`. Every
+/// operation that moves, renames, copies or deletes a file asks this, so a sidecar never stays
+/// behind for the next file of the old name. `names` holds the folders that the operation has read
+/// already, and `ours` the RAW files leaving with it (`adobe_sidecars_of`).
 pub(crate) fn sidecars_moving_with(
     path: &Path,
     to: &Path,
@@ -1750,25 +1678,21 @@ pub(crate) fn sidecars_moving_with(
     found.map(|(side, to)| (FoundSidecar(side), to)).collect()
 }
 
-/// Returns the sidecar of Glimt's of `photo` by its name, found at the act, whether or not a
-/// file is there: Save As sets aside the sidecar of the file it replaces, when there is one. It
-/// takes the photo as the `Checked` of the look right before, that it is still the file read or
-/// asked about, so that no module names a sidecar found of a path no look was made at.
+/// The sidecar of Glimt's of `photo`, whether or not a file is there: Save As sets aside the
+/// sidecar of the file it replaces, when there is one. It takes the photo as the `Checked` of the
+/// look right before, so that no module names a sidecar found of a path no look was made at.
 pub(crate) fn sidecar_found(photo: &crate::files::file_io::Checked<'_>) -> FoundSidecar {
     FoundSidecar(sidecar(photo.path()))
 }
 
-/// Copies or moves the sidecars of `from` (`sidecars_moving_with`) with the file that went to
-/// `to`. Every sidecar is tried, also after one that could not follow. Returns those that
-/// followed, among them those that could not be moved and were copied, which stay at their old
-/// names too, for the caller to tell. Returns, when one could not follow, those that failed and
-/// those that followed: the caller then moves the file back first and takes these back only
-/// once it is there, so that the file and its sidecars end in one place.
-/// `names` holds the folders that the operation has read already. `moving` are all the files
-/// that a move takes, so that two RAW files of one name stem moved together take Adobe's
-/// sidecar with the first of them, whatever their order. A copy passes none, because both
-/// files stay, and the sidecar then stays theirs alone. Its caller syncs the folders of a
-/// sidecar moved, before a later step counts on the move.
+/// Copies or moves the sidecars of `from` (`sidecars_moving_with`) with the file that went to `to`.
+/// Every sidecar is tried, also after one that could not follow. When one could not, the caller
+/// moves the file back first and takes back those that followed only once it is there, so that the
+/// file and its sidecars end in one place. `names` holds the folders that the operation has read
+/// already. `moving` are all the files that a move takes, so that two RAW files of one name stem
+/// moved together take Adobe's sidecar with the first of them, whatever their order. A copy passes
+/// none, because both files stay, and the sidecar then stays theirs alone. The caller syncs the
+/// folders of a sidecar moved, before a later step counts on the move.
 pub fn follow(
     from: &Path,
     to: &Path,
@@ -1776,27 +1700,27 @@ pub fn follow(
     moving: &std::collections::HashSet<&PathBuf>,
     names: &mut AdobeNames,
 ) -> Result<Followed, NotFollowed> {
-    // Each sidecar is found here, at the move, not picked before it, so it is the photo's
-    // sidecar by what it is now. They are all found before the first of them moves.
+    // Found here, at the move, not picked before it, so each is the photo's sidecar by what it is
+    // now, and all before the first of them moves.
     let sidecars = sidecars_moving_with(from, to, moving, names);
-    // Each step returns how the sidecar went, copied or moved, with the error of the move when
-    // it was copied as it could not be moved, or `None` when nothing was put at its new name.
+    // Copied or moved, with the error of the move when it was copied as it could not be moved, or
+    // `None` when nothing was put at its new name.
     type SidecarWent = Option<(Transfer, Option<std::io::Error>)>;
     type SidecarFailed = (std::io::Error, StepFailed);
     let follow_one = |side: &FoundSidecar, to: &Path| -> Result<SidecarWent, SidecarFailed> {
-        // A link is no sidecar to copy. Moved, it goes as itself on the same disk, or it stays
-        // and the caller tells it (`LeftBehind` without a copy). The photo's move goes on.
-        // One that cannot be looked at may be a link, so it is not copied, and its failure is
-        // told as the sidecar's, judged as its step's own error.
+        // A link is no sidecar to copy. Moved, it goes as itself on the same disk, or it stays and
+        // the caller tells it (`LeftBehind` without a copy). One that cannot be looked at may be a
+        // link, so it is not copied, and its failure is told as the sidecar's, judged as its step's
+        // own error.
         let is_link = crate::files::file_io::is_link(side.path()).map_err(|e| {
             let looked = Stepped::<std::convert::Infallible>::of_a_look_before(e, side.path(), to);
             let (e, how) = looked.into_failure();
             (e.into(), how)
         })?;
         let step = transfer_plan::sidecar_step(is_link, transfer);
-        // The sidecar goes as the file went. It is on disk before the original goes, and never
-        // over a sidecar there, which belongs to another file or is a copy kept on purpose. What
-        // is done when it cannot go is decided on values (`after_sidecar_step_failed`).
+        // On disk before the original goes, and never over a sidecar there, which belongs to
+        // another file or is a copy kept on purpose. What is done when it cannot go is decided on
+        // values (`after_sidecar_step_failed`).
         let sidecar = || Checked::sidecar_found(side);
         // A copy leaves its sidecar, so it renames nothing that a later step counts on.
         let put = match step {
@@ -1874,15 +1798,15 @@ fn parse(xmp: &Packet) -> KeywordsAndComment {
     }
 }
 
-/// The texts of the rdf:li items of element `tag`.
+/// The texts of the rdf:li items.
 fn list_items(xmp: &Packet, tag: &str) -> Vec<String> {
     (xmp.items_with_languages(tag).into_iter())
         .map(|(_, text)| text)
         .collect()
 }
 
-/// Returns which of the items of a language alternative (an rdf:Alt) the panel shows and an
-/// edit replaces: the x-default one, or else the first. Returns `None` when there are none.
+/// Of the items of a language alternative (an rdf:Alt), the one the panel shows and an edit
+/// replaces: the x-default one, or else the first. `None` when there are none.
 fn shown_language(items: &[(String, String)]) -> Option<usize> {
     let default = items
         .iter()
@@ -1890,17 +1814,15 @@ fn shown_language(items: &[(String, String)]) -> Option<usize> {
     default.or((!items.is_empty()).then_some(0))
 }
 
-/// The text of the language alternative `tag` in `xmp` that the panel shows (`shown_language`).
+/// The language shown of the alternative `tag` (`shown_language`).
 fn language_text(xmp: &Packet, tag: &str) -> String {
     let mut items = languages(xmp, tag);
     shown_language(&items).map_or_else(String::new, |i| items.swap_remove(i).1)
 }
 
-/// The items of the language alternative `tag` in `xmp` (`items_with_languages`), one for each
-/// language. An item without a language is the x-default one, as `language_alternative`
-/// writes it so. When a language is written twice, the text of the first is the one read,
-/// edited and written. Before, an item without a language and an x-default item were read as
-/// two languages and written as one, so an edit read back as the old text.
+/// Of the language alternative `tag`, one item for each language. An item without a language is the
+/// x-default one, as `language_alternative` writes it so. When a language is written twice, the
+/// text of the first is the one read, edited and written.
 fn languages(xmp: &Packet, tag: &str) -> Vec<(String, String)> {
     let mut out: Vec<(String, String)> = Vec::new();
     for mut item in xmp.items_with_languages(tag) {
@@ -1914,15 +1836,14 @@ fn languages(xmp: &Packet, tag: &str) -> Vec<(String, String)> {
     out
 }
 
-/// The element `tag` as a language alternative, to be put in place of the one in a sidecar,
-/// with `text` in place of the item shown (`shown_language`), or as x-default when there is
-/// none. The other languages are those of `read_from`, which must be the packet the text shown
-/// was read from: the sidecar, or the image when the panel read the field there. Only
-/// `set_alt_text` and `comment_element` call it, as they choose that packet
-/// (`source_rules::language_fields_keep_the_languages_read`). An empty `text` clears every
-/// language, as the field shows no other. The element is written with the name `written_as`,
-/// `tag` with the prefix in force where it goes (`insert`). Returns an empty text for no
-/// element, or an empty rdf:Alt when `say_empty`.
+/// The element `tag`, to be put in place of the one in a sidecar, with `text` in place of the item
+/// shown (`shown_language`), or as x-default when there is none. The other languages are those of
+/// `read_from`, which must be the packet the text shown was read from: the sidecar, or the image
+/// when the panel read the field there. Only `set_alt_text` and `comment_element` call it, as they
+/// choose that packet (`source_rules::language_fields_keep_the_languages_read`). An empty `text`
+/// clears every language, as the field shows no other. The element is written with the name
+/// `written_as`, `tag` with the prefix in force where it goes (`insert`). Returns an empty text for
+/// no element, or an empty rdf:Alt when `say_empty`.
 fn language_alternative(
     read_from: &Packet,
     tag: &str,
@@ -1953,9 +1874,8 @@ fn language_alternative(
     out + &format!("    </rdf:Alt>\n   </{written_as}>")
 }
 
-/// `set_keywords_and_comment` for a change of keywords only. A comment the sidecar has stays as
-/// it is, in all its languages. A comment only inside the image is copied into a new sidecar in
-/// all its languages, because the sidecar would hide it otherwise.
+/// A comment the sidecar has stays as it is, in all its languages. One only inside the image is
+/// copied into a new sidecar in all its languages, because the sidecar would hide it otherwise.
 fn set_keywords(
     xmp: &Packet,
     read_from: &Packet,
@@ -1968,10 +1888,9 @@ fn set_keywords(
     with_keywords(xmp, &meta.keywords, |_| String::new(), say_empty)
 }
 
-/// `xmp` with the keywords and comment of `meta`, in its first rdf:Description. The comment
-/// goes in place of the language shown, and its other languages stay as `read_from` has them
-/// (`comment_element`). Empty ones are written as empty elements when `say_empty` is set.
-/// Returns `None` if `xmp` has no rdf:Description.
+/// In the first rdf:Description of `xmp`. The comment goes in place of the language shown, and its
+/// other languages stay as `read_from` has them (`comment_element`). Empty ones are written as
+/// empty elements when `say_empty` is set. `None` if `xmp` has no rdf:Description.
 fn set_keywords_and_comment(
     xmp: &Packet,
     read_from: &Packet,
@@ -1983,12 +1902,10 @@ fn set_keywords_and_comment(
     with_keywords(&comment_out, &meta.keywords, description, say_empty)
 }
 
-/// Writes the dc:description element with `comment` in place of the language shown, given the
-/// prefix it is written with. Its other languages are those of `read_from`, the packet the
-/// comment was read from: the sidecar when it has keywords or a comment, and otherwise the
-/// image (`write_keywords`). Before, they were taken from the sidecar alone, so the first
-/// sidecar of an image whose comment had several languages kept only the one shown, and every
-/// program that reads the sidecar first lost the others.
+/// The dc:description element with `comment` in place of the language shown, given the prefix it is
+/// written with. Its other languages are those of `read_from`, the packet the comment was read
+/// from: the sidecar when it has keywords or a comment, and otherwise the image (`write_keywords`),
+/// so that an image's first sidecar keeps them all.
 fn comment_element<'a>(
     read_from: &'a Packet,
     comment: &'a str,
@@ -2000,10 +1917,10 @@ fn comment_element<'a>(
     }
 }
 
-/// `xmp` with `keywords` in its first rdf:Description, followed by the elements of the same
-/// namespace that `also` writes with the prefix it is given, and the keyword tree paths for
-/// them (`tree_paths_for`). No keywords are written as an empty element when `say_empty` is
-/// set. Returns `None` if `xmp` has no rdf:Description.
+/// In the first rdf:Description of `xmp`, followed by the elements of the same namespace that
+/// `also` writes with the prefix it is given, and the keyword tree paths for them
+/// (`tree_paths_for`). No keywords are written as an empty element when `say_empty` is set. `None`
+/// if `xmp` has no rdf:Description.
 fn with_keywords(
     xmp: &Packet,
     keywords: &[String],
@@ -2030,14 +1947,13 @@ fn with_keywords(
     with_paths(xmp, &paths)
 }
 
-/// The keyword tree paths for `keywords`, as Lightroom writes them. They are those of `paths`
-/// that end in one of them, and each keyword without one as a path of its own (Immich, which
-/// shows tags, reads only these). A keyword's own path goes when a longer one ends in it.
+/// As Lightroom writes them: those of `paths` that end in one of the keywords, and each keyword
+/// without one as a path of its own (Immich, which shows tags, reads only these). A keyword's own
+/// path goes when a longer one ends in it.
 fn tree_paths_for(keywords: &[String], paths: Vec<String>) -> Vec<String> {
     let is_keyword = |p: &str| keywords.iter().any(|k| same_keyword(k, keyword_of_path(p)));
-    // A path whose keyword was taken out is cut back to its longest start that ends in a keyword
-    // still there. So Places|Norway stays when Oslo goes from Places|Norway|Oslo, and Norway is
-    // not written as a keyword at the top of the tree.
+    // To its longest start that ends in a keyword still there. So Places|Norway stays when Oslo
+    // goes from Places|Norway|Oslo, and Norway is not written as a keyword at the top of the tree.
     let cut_back = |p: String| -> Option<String> {
         let mut levels: Vec<&str> = p.split('|').collect();
         while !levels.is_empty() && !is_keyword(&levels.join("|")) {
@@ -2062,35 +1978,31 @@ fn tree_paths_for(keywords: &[String], paths: Vec<String>) -> Vec<String> {
     out
 }
 
-/// `xmp` with its rating set to `stars`, as an attribute of its first rdf:Description. Returns
-/// `None` if it has no rdf:Description to put it in.
+/// As an attribute of its first rdf:Description, or `None` if it has none.
 pub(crate) fn set_rating(xmp: &Packet, stars: u8) -> Option<Packet> {
-    // The rating it has goes first, under any prefix bound to XMP's namespace and in whatever
-    // form and quotes it was written, so the sidecar never holds two, which darktable and
-    // digiKam refuse as broken XML.
+    // Under any prefix bound to XMP's namespace and in whatever form and quotes it was written, so
+    // the sidecar never holds two, which darktable and digiKam refuse as broken XML.
     let xmp = xmp.without_property("xmp:Rating");
-    // It is written with the prefix that the sidecar binds to XMP's namespace, such as an old
-    // packet's xap, so it is the same property as the rating there.
+    // With the prefix that the sidecar binds to XMP's namespace, such as an old packet's xap.
     let uri = "http://ns.adobe.com/xap/1.0/";
     xmp.with_attribute_added("xmp", uri, "Rating", &stars.to_string())
 }
 
-/// `xmp` with `comment` in place of its comment's language shown, and the other languages of
-/// `read_from` kept (`comment_element`). An empty one is written as an empty element when
-/// `say_empty` is set. Returns `None` if `xmp` has no rdf:Description.
+/// `comment` in place of the language shown, and the other languages of `read_from` kept
+/// (`comment_element`). An empty one is written as an empty element when `say_empty` is set. `None`
+/// if `xmp` has no rdf:Description.
 fn set_comment(xmp: &Packet, read_from: &Packet, comment: &str, say_empty: bool) -> Option<Packet> {
     let comment_out = xmp.without_property("dc:description");
     let description = comment_element(read_from, comment, say_empty);
     comment_out.with_elements_added("dc", "http://purl.org/dc/elements/1.1/", description)
 }
 
-/// `xmp` with each list of `SLASHED_TREE_LISTS` that it has, or that `lists_in_image` names,
-/// written again from its lr:hierarchicalSubject with "/" between the levels. A path with a "/"
-/// inside a level is left out of them. digiKam has no escape for it there and would read the
-/// "/" as one more level. It reads lr:hierarchicalSubject itself with the "/" kept in the
-/// level, as a backslash. A list the image has is written also when it is empty, because if it
-/// were left out, the image's own would be read in its place. Returns `None` if `xmp` has no
-/// rdf:Description.
+/// Each list of `SLASHED_TREE_LISTS` that `xmp` has, or that `lists_in_image` names, written again
+/// from its lr:hierarchicalSubject with "/" between the levels. A path with a "/" inside a level is
+/// left out of them, as digiKam has no escape for it there and would read the "/" as one more
+/// level. It reads lr:hierarchicalSubject itself with the "/" kept in the level, as a backslash. A
+/// list the image has is written also when it is empty, because if it were left out, the image's
+/// own would be read in its place. `None` if `xmp` has no rdf:Description.
 fn with_slashed_tree_lists(xmp: Packet, lists_in_image: &[&str]) -> Option<Packet> {
     let paths = list_items(&xmp, "lr:hierarchicalSubject");
     let mut xmp = xmp;
@@ -2112,7 +2024,7 @@ fn with_slashed_tree_lists(xmp: Packet, lists_in_image: &[&str]) -> Option<Packe
     Some(xmp)
 }
 
-/// `xmp` with lr:hierarchicalSubject holding `paths`, or without it if there are none.
+/// In lr:hierarchicalSubject, or without it if there are none.
 fn with_paths(xmp: Packet, paths: &[String]) -> Option<Packet> {
     let xmp = xmp.without_property("lr:hierarchicalSubject");
     if paths.is_empty() {
@@ -2128,19 +2040,19 @@ fn with_paths(xmp: Packet, paths: &[String]) -> Option<Packet> {
     })
 }
 
-/// Returns `tag`, a name such as "dc:subject", with `prefix` in place of its own.
+/// `tag`, a name such as "dc:subject", with `prefix` in place of its own.
 fn named(prefix: &str, tag: &str) -> String {
     let local = tag.split_once(':').map_or(tag, |(_, local)| local);
     format!("{prefix}:{local}")
 }
 
-/// Returns the prefix that a property of the namespace `uri` is written with in a Description
-/// whose namespaces in force are `declared` (`xmp_packet::first_description`), and the
-/// declaration to add to its start tag, which is empty when the prefix is declared already. It
-/// is the prefix that `declared` binds to `uri`, so that a property is written as the same one
-/// as the packet has (`ns1:subject`). When none is bound, it is `prefix`, or `prefix` with a
-/// number when that is bound to another namespace. exiftool gives each namespace a Description
-/// of its own, and a prefix declared on a later one is not in force in the first.
+/// The prefix that a property of the namespace `uri` is written with in a Description whose
+/// namespaces in force are `declared` (`xmp_packet::first_description`), and the declaration to add
+/// to its start tag, which is empty when the prefix is declared already. It is the prefix that
+/// `declared` binds to `uri`, so that a property is written as the same one as the packet has
+/// (`ns1:subject`). When none is bound, it is `prefix`, or `prefix` with a number when that is
+/// bound to another namespace. exiftool gives each namespace a Description of its own, and a prefix
+/// declared on a later one is not in force in the first.
 pub(crate) fn prefix_in_force(
     declared: &[(&str, &str)],
     prefix: &str,
@@ -2160,9 +2072,9 @@ pub(crate) fn prefix_in_force(
     (free, ns)
 }
 
-/// Sets a keyword of the keyword tree, "Places|Norway|Oslo", on `path` or takes it off. Its
-/// name (Oslo) goes among the keywords, and the whole path in lr:hierarchicalSubject, where
-/// darktable, digiKam and Lightroom keep the tree's place of a keyword.
+/// Sets a keyword of the keyword tree, "Places|Norway|Oslo", or takes it off. Its name (Oslo) goes
+/// among the keywords, and the whole path in lr:hierarchicalSubject, where darktable, digiKam and
+/// Lightroom keep the tree's place of a keyword.
 pub fn tag_file(path: &Path, tag: &str, on: bool) -> Result<(), ShownText> {
     let tagged = write_keywords(path, Edited::Keywords, |meta, paths| {
         set_tag(&mut meta.keywords, paths, tag, on)
@@ -2170,9 +2082,8 @@ pub fn tag_file(path: &Path, tag: &str, on: bool) -> Result<(), ShownText> {
     tagged.map(drop)
 }
 
-/// Sets the keyword tree paths `tags` on `path` in one write, as `tag` sets one. Each name goes
-/// among its keywords and each path in lr:hierarchicalSubject, beside what it has, which stays.
-/// Nothing is written when it has them all.
+/// In one write, as `tag_file` sets one, beside what the file has. Nothing is written when it has
+/// them all.
 pub fn add_tags(path: &Path, tags: &[String]) -> Result<(), ShownText> {
     let tagged = write_keywords(path, Edited::Keywords, |meta, paths| {
         for t in tags {
@@ -2182,11 +2093,10 @@ pub fn add_tags(path: &Path, tags: &[String]) -> Result<(), ShownText> {
     tagged.map(drop)
 }
 
-/// Writes a new XMP packet of the properties of `properties`. The properties of each packet
-/// they came from go into an rdf:Description of their own, with the namespaces they use
-/// declared on it, so a prefix that two packets bind to two namespaces keeps both. It writes
-/// markup and walks none, so it has no comment to pass over (`not_element_length`): a '<' in a
-/// namespace's URI is escaped.
+/// A new one of `properties`. Those of each packet they came from go into an rdf:Description of
+/// their own, with the namespaces they use declared on it, so a prefix that two packets bind to two
+/// namespaces keeps both. It writes markup and walks none, so it has no comment to pass over
+/// (`not_element_length`): a '<' in a namespace's URI is escaped.
 pub(crate) fn packet(properties: &Properties) -> Packet {
     let mut out = String::from(
         "<?xpacket begin=\"\u{feff}\" id=\"W5M0MpCehiHzreSzNTczkc9d\"?>\n\
@@ -2222,12 +2132,12 @@ pub(crate) fn packet(properties: &Properties) -> Packet {
     Packet::from_bytes(out.into_bytes())
 }
 
-/// `text` as XML character data or an attribute's value. The characters that XML 1.0 does not
-/// allow (the control characters below U+0020 but tab, line feed and carriage return, and the
-/// noncharacters U+FFFE and U+FFFF) are left out, as no entity can stand for them either. Left
-/// in, they make the whole sidecar unreadable for exiv2, and so for darktable and digiKam. A
-/// comment pasted from a PDF may hold a form feed. The text is a value, not markup, so it has
-/// no comment to pass over (`not_element_length`).
+/// `text` as XML character data or an attribute's value. The characters that XML 1.0 does not allow
+/// (the control characters below U+0020 but tab, line feed and carriage return, and the
+/// noncharacters U+FFFE and U+FFFF) are left out, as no entity can stand for them either, and they
+/// make the whole sidecar unreadable for exiv2, and so for darktable and digiKam. A comment pasted
+/// from a PDF may hold a form feed. The text is a value, not markup, so it has no comment to pass
+/// over (`not_element_length`).
 pub(crate) fn escape(text: &str) -> String {
     let not_allowed = |c: char| {
         (c < ' ' && !matches!(c, '\t' | '\n' | '\r')) || matches!(c, '\u{fffe}' | '\u{ffff}')
@@ -2239,9 +2149,9 @@ pub(crate) fn escape(text: &str) -> String {
         .replace('"', "&quot;")
 }
 
-/// Keyword tree paths cleaned up: trimmed around each level, without empty ones, sorted, and
-/// each once. A path with a line break, which a sidecar can give as `&#10;`, is left out, because
-/// the keyword tree file would read it back as two paths.
+/// Trimmed around each level, without empty ones, sorted, and each once. A path with a line break,
+/// which a sidecar can give as `&#10;`, is left out, because the keyword tree file would read it
+/// back as two paths.
 pub(crate) fn keyword_paths<'a>(paths: impl Iterator<Item = &'a str>) -> Vec<String> {
     let mut out: Vec<String> = paths
         .map(|p| {
@@ -2259,16 +2169,15 @@ pub(crate) fn keyword_paths<'a>(paths: impl Iterator<Item = &'a str>) -> Vec<Str
     out
 }
 
-/// The keyword tree that the keyword tree file's bytes `file` hold. A line that is not UTF-8 is
-/// skipped, so the rest of the tree still shows.
+/// Of the keyword tree file's bytes. A line that is not UTF-8 is skipped, so the rest of the tree
+/// still shows.
 pub(crate) fn keyword_tree_of(file: &[u8]) -> Vec<String> {
     let lines = file.split(|&b| b == b'\n');
     keyword_paths(lines.filter_map(|line| std::str::from_utf8(line).ok()))
 }
 
-/// The keyword tree file `file` with `add` added, or `remove` and the paths below it taken out
-/// (`keyword_tree_changed`), and the tree it then holds. A line that is not UTF-8, which the user
-/// typed in by hand, is kept as it is after the tree, not changed into another character.
+/// `file` with the change of `keyword_tree_changed`, and the tree it then holds. A line that is not
+/// UTF-8, which the user typed in by hand, is kept as it is after the tree.
 pub(crate) fn keyword_tree_file_changed(
     file: &[u8],
     add: Vec<String>,
@@ -2285,8 +2194,8 @@ pub(crate) fn keyword_tree_file_changed(
     (out, tree)
 }
 
-/// The keyword tree `tree` with `add` added, or `remove` and the paths below it taken out (an
-/// inner level is only there for the paths under it).
+/// `tree` with `add` added, or `remove` and the paths below it taken out (an inner level is only
+/// there for the paths under it).
 pub(crate) fn keyword_tree_changed(
     tree: &[String],
     add: Vec<String>,
@@ -2304,7 +2213,7 @@ pub(crate) fn keyword_tree_changed(
     keyword_paths(all.into_iter())
 }
 
-/// Writes a small JPEG at `path` with an XMP packet of `properties` (`tests::packet_of`).
+/// With an XMP packet of `properties` (`tests::packet_of`).
 #[cfg(test)]
 pub(crate) fn jpeg_holding(path: &Path, properties: &str) {
     tests::jpeg_with_xmp(path, &tests::packet_of(properties));
@@ -2312,8 +2221,7 @@ pub(crate) fn jpeg_holding(path: &Path, properties: &str) {
 
 #[cfg(test)]
 mod tests {
-    /// Without a runtime folder, sidecars are edited without the locks between windows, and
-    /// the user is told so once. Before, nothing was told.
+    /// Once: sidecars are edited without the locks between windows.
     #[test]
     fn no_runtime_folder_is_told() {
         let _ = crate::files::file_io::take_lock_warnings();
@@ -2334,15 +2242,14 @@ mod tests {
         assert!(told.contains(super::NO_RUNTIME_FOLDER), "{told}");
         super::locks_in(None);
         assert!(crate::files::file_io::take_lock_warnings().is_empty());
-        // The reason is translated as the rest of the warning is. Before, it stayed English.
         let msgid = format!("msgid \"{}\"", super::NO_RUNTIME_FOLDER);
         for (code, _, _, po) in crate::support::lang::LANGUAGES {
             assert!(po.contains(&msgid), "{code}");
         }
     }
 
-    /// Returns each sidecar of `paths` that is there, Glimt's own and Adobe's, each named once,
-    /// as a delete with no RAW file leaving with it finds them.
+    /// Each that is there, Glimt's own and Adobe's, once, as a delete with no RAW file leaving with
+    /// it finds them.
     fn sidecars_of(paths: &[PathBuf]) -> Vec<PathBuf> {
         let mut names = AdobeNames::default();
         let sides: std::collections::BTreeSet<PathBuf> = (paths.iter())
@@ -2352,10 +2259,9 @@ mod tests {
         sides.into_iter().collect()
     }
 
-    /// The readers and editors see only the photo's own properties, the top-level ones of its
-    /// Descriptions. Before, the keywords of another document in xmpMM:Pantry were read as the
-    /// photo's, and an edit of the keywords, the rating or the orientation changed that
-    /// document's too.
+    /// Only the top-level properties of the packet's Descriptions are the photo's own. Risk: an
+    /// edit of the keywords, the rating or the orientation changes those of another document in
+    /// xmpMM:Pantry too.
     #[test]
     fn what_is_inside_a_property_is_left_alone() {
         use super::KeywordsAndComment;
@@ -2391,12 +2297,11 @@ mod tests {
         assert_eq!(subjects, 1);
     }
 
-    /// Sidecars as Lightroom, darktable and digiKam write them, with a CDATA section that holds
-    /// a quote and a '<', a processing instruction with a quote and a Description in a comment.
-    /// Each is read whole, and an edit of the keywords, the rating or the orientation leaves one
-    /// of each property. Before, the walk read the CDATA section's quote as the start of an
-    /// attribute's value and stopped there, so the panel showed no comment and no keywords, and
-    /// a keyword edit wrote a second dc:subject.
+    /// Sidecars as Lightroom, darktable and digiKam write them, with a CDATA section that holds a
+    /// quote and a '<', a processing instruction with a quote and a Description in a comment. An
+    /// edit of the keywords, the rating or the orientation leaves one of each property. Risk: the
+    /// walk stops at the quote, the panel shows no keywords, and an edit writes a second
+    /// dc:subject.
     #[test]
     fn markup_that_is_no_element_is_passed_over() {
         use super::KeywordsAndComment;
@@ -2495,9 +2400,8 @@ mod tests {
             "{turned}"
         );
         assert!(turned.contains("<![CDATA[Where's </dc:title> <dc:subject>]]>"));
-        // A namespace declared only inside a comment, a CDATA section or a processing
-        // instruction is not in force, so a writer declares it where it writes. Before, a
-        // keyword went in with its prefix bound to nothing.
+        // A namespace declared only inside such markup is not in force, so a writer declares it
+        // where it writes.
         let hidden = "<rdf:RDF xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\">\
             <!-- <rdf:Description xmlns:lr=\"http://ns.adobe.com/lightroom/1.0/\"/> -->\
             <?note xmlns:dc='http://purl.org/dc/elements/1.1/'?>\
@@ -2521,7 +2425,7 @@ mod tests {
         assert_eq!(parse(&keyworded).keywords, ["Oslo"]);
     }
 
-    /// A keyword tree file damaged in any way is read without a panic.
+    /// Damaged in any way, without a panic.
     #[test]
     fn survives_broken_keyword_tree() {
         for bytes in crate::support::test_support::broken(b"Animals\nPlaces|Oslo\nPlaces|Bergen\n")
@@ -2530,8 +2434,7 @@ mod tests {
         }
     }
 
-    /// A keyword written while the photo is moved, which waited for the move, lands on no old
-    /// name. No sidecar is left there without its photo, for a later file of that name.
+    /// A later file of the old name would get it.
     #[test]
     fn a_write_that_waits_for_a_move_leaves_no_sidecar() {
         let dir = crate::support::test_support::temp_dir();
@@ -2565,10 +2468,8 @@ mod tests {
         assert!(!super::sidecar(&from).exists());
     }
 
-    /// Two tests never wait for each other's sidecar locks. A sidecar whose lock number
-    /// another test's sidecar shares is locked at once while that test holds its own, as
-    /// `a_copy_waits_for_its_sidecar_lock` does for seconds. Before, file operations' contract
-    /// timed out now and then on "save frame over b".
+    /// One whose lock number another test's sidecar shares is locked at once while that test holds
+    /// its own, as `a_copy_waits_for_its_sidecar_lock` does for seconds.
     #[test]
     fn tests_never_share_a_sidecar_lock() {
         let dir = crate::support::test_support::temp_dir();
@@ -2593,9 +2494,8 @@ mod tests {
         );
     }
 
-    /// The lock file of a sidecar is the same in every Glimt, by FNV-1a, as known for these
-    /// sidecars: by their folder's device and inode and their name, and by the path as written
-    /// when the folder could not be looked at.
+    /// In every Glimt, by FNV-1a, as known for these sidecars: by their folder's device and inode
+    /// and their name, and by the path as written when the folder could not be looked at.
     #[test]
     fn lock_slots_stay() {
         use std::path::Path;
@@ -2611,12 +2511,8 @@ mod tests {
         );
     }
 
-    /// A sidecar on a file system that makes up its inode numbers is locked by its real path, so
-    /// one sidecar always takes one lock, also through a link to its folder. Before 0.83 it went
-    /// by the folder's inode there too, which FAT and sshfs can change while the path stays, and
-    /// two writers took two locks. Then the type was found for the path as written, which a link
-    /// into a FAT card took past, and the sidecar there was locked by its inode through the link
-    /// and by its path without it.
+    /// So one sidecar always takes one lock, also through a link to its folder. Risk: FAT and sshfs
+    /// change the inode while the path stays, and two writers take two locks.
     #[test]
     fn a_sidecar_is_locked_by_its_real_path_where_inodes_change() {
         let dir = crate::support::test_support::temp_dir();
@@ -2624,8 +2520,8 @@ mod tests {
         std::fs::create_dir_all(&card).unwrap();
         std::os::unix::fs::symlink(&card, &link).unwrap();
         let card = crate::model::listing::real_dir(&card);
-        // A file system whose type could not be read is in `DiskFacts`' own test, as no test
-        // can make the mount table unreadable for one folder.
+        // A file system whose type could not be read is in `DiskFacts`' own test, as no test can
+        // make the mount table unreadable for one folder.
         let folder_id_on = |kind: &str| {
             crate::files::new_names::test_mount(&card, Some(kind));
             let id = super::folder_id(&super::sidecar(&card.join("a.jpg")));
@@ -2648,9 +2544,8 @@ mod tests {
         assert_eq!(hashes, [by_path, by_path]);
     }
 
-    /// Two windows that name one folder differently, through a link to it, take the same lock
-    /// for a sidecar in it, and so wait for each other. Before, the lock went by the path as
-    /// written, and both read the old sidecar, so the last write dropped the other's change.
+    /// Through a link to it. Risk: two windows both read the old sidecar, and the last write drops
+    /// the other's change.
     #[test]
     fn one_folder_named_two_ways_has_one_sidecar_lock() {
         let dir = crate::support::test_support::temp_dir();
@@ -2677,11 +2572,9 @@ mod tests {
         assert!(waited, "the lock through the link did not wait");
     }
 
-    /// Stars, keywords, tags and a comment written to many files of one folder, one file at a
-    /// time in one job as `write_sidecars` writes them, read the mount table for their locks
-    /// once, not once for each file. A folder that another has taken the place of is looked up
-    /// again. Before, each file's lock read and parsed /proc/self/mountinfo again, which for
-    /// 500,000 files took tens of seconds more than 0.82.
+    /// Stars, keywords, tags and a comment written one file at a time in one job, as
+    /// `write_sidecars` writes them. A folder that another has taken the place of is looked up
+    /// again. Risk: reading /proc/self/mountinfo for each of 500,000 files takes tens of seconds.
     #[test]
     fn sidecar_writes_of_one_folder_read_the_mount_table_once() {
         use crate::files::file_io::MOUNT_TABLES_PARSED;
@@ -2708,8 +2601,7 @@ mod tests {
             "{}",
             MOUNT_TABLES_PARSED.get()
         );
-        // Another folder put in its place, here one that a test takes for a FAT card, is not
-        // taken for the folder that was there.
+        // One that a test takes for a FAT card is not taken for the folder that was there.
         std::fs::rename(&photos, dir.join("old")).unwrap();
         std::fs::create_dir_all(&photos).unwrap();
         let real = crate::model::listing::real_dir(&photos);
@@ -2721,11 +2613,9 @@ mod tests {
         assert_eq!(known, Some(Err(real)));
     }
 
-    /// Each job of the sidecar writer, whose thread lasts the whole session, looks the folders of
-    /// its sidecars up again. So a folder mounted anew with another file system at the same
-    /// device and inode gets the lock that another window's fresh look gives its sidecar. Before,
-    /// the thread kept the lock it found first for the rest of the session, and two windows
-    /// could write one sidecar at once (#171).
+    /// The sidecar writer's thread lasts the whole session. Risk: a folder mounted anew with
+    /// another file system at the same device and inode keeps its old lock, and two windows write
+    /// one sidecar at once (#171).
     #[test]
     fn each_sidecar_job_looks_its_folders_up_again() {
         use crate::support::test_support::{app_on, run_background_until, unlisted_with};
@@ -2760,8 +2650,7 @@ mod tests {
         lock_in_a_job(&mut app);
         let first = hashes.recv_timeout(wait);
         assert!(run_background_until(&mut app, &ctx, done));
-        // The folder is now a FAT card at the same device and inode, whose sidecars are locked
-        // by their real paths.
+        // At the same device and inode, and its sidecars are locked by their real paths.
         crate::files::new_names::test_mount(&dir, Some("vfat"));
         lock_in_a_job(&mut app);
         let second = hashes.recv_timeout(wait);
@@ -2776,8 +2665,8 @@ mod tests {
         assert!(run_background_until(&mut app, &ctx, done));
     }
 
-    /// Within one Glimt, a holder whose lock file could not be made waits for one whose could,
-    /// and the other way round, because neither goes by another lock than the other.
+    /// For a holder whose lock file could be made, and the other way round, because neither goes by
+    /// another lock than the other.
     #[test]
     fn a_failed_lock_file_still_waits_in_this_glimt() {
         let own = crate::support::test_support::temp_dir();
@@ -2802,10 +2691,8 @@ mod tests {
         }
     }
 
-    /// A delete's chunks each take at most four of the 64 sidecar locks, as each holds them
-    /// across a gio call that a share that stopped answering keeps for good. Each file is in
-    /// one chunk, and a large delete still has chunks of about 100 files. Before, a chunk of 100
-    /// files took about 51 of the locks.
+    /// At most four of the 64, as a share that stopped answering keeps them for good across a gio
+    /// call. A large delete still has chunks of about 100 files.
     #[test]
     fn a_chunk_takes_few_sidecar_locks() {
         let dir = crate::support::test_support::temp_dir();
@@ -2828,8 +2715,7 @@ mod tests {
         assert_eq!(all, want);
     }
 
-    /// The lock of a sidecar holds off another holder of it, as another window would be, until
-    /// it is let go.
+    /// For another holder of it, as another window would be, until it is let go.
     #[test]
     fn sidecar_lock_waits() {
         let own = crate::support::test_support::temp_dir();
@@ -2848,9 +2734,7 @@ mod tests {
         assert!(other.join().unwrap() >= std::time::Duration::from_millis(300));
     }
 
-    /// A link planted in the folder of the sidecar locks is not followed, so the file it points
-    /// to is neither emptied nor locked. Before, the lock was opened with `File::create`, which
-    /// emptied it.
+    /// In the folder of the sidecar locks. The file it points to is neither emptied nor locked.
     #[test]
     fn a_sidecar_lock_leaves_a_planted_link_alone() {
         let dir = crate::support::test_support::temp_dir();
@@ -2863,8 +2747,8 @@ mod tests {
         assert_eq!(std::fs::read_to_string(&target).unwrap(), "keep");
     }
 
-    /// Read together, the keywords, their tree paths and the alt text are those read one by
-    /// one, the sidecar's where it has them and otherwise the image's own.
+    /// The keywords, their tree paths and the alt text: the sidecar's where it has them, and
+    /// otherwise the image's own.
     #[test]
     fn reads_all_as_one_by_one() {
         let dir = crate::support::test_support::temp_dir();
@@ -2884,40 +2768,33 @@ mod tests {
 
     use super::*;
 
-    // The readers and editors take a `Packet`. These give them a packet's text and give back
-    // text, so that a test reads as the packet it writes.
+    // The readers and editors take a `Packet`. These give them a packet's text and give back text,
+    // so that a test reads as the packet it writes.
 
-    /// `super::parse` of the packet `xmp`.
     fn parse(xmp: &str) -> KeywordsAndComment {
         super::parse(&Packet::for_test(xmp))
     }
 
-    /// `super::list_items` of the packet `xmp`.
     fn list_items(xmp: &str, tag: &str) -> Vec<String> {
         super::list_items(&Packet::for_test(xmp), tag)
     }
 
-    /// `super::tree_paths_in` of the packet `xmp`.
     fn tree_paths_in(xmp: &str) -> Vec<String> {
         super::tree_paths_in(&Packet::for_test(xmp))
     }
 
-    /// `Packet::items_with_languages` of the packet `xmp`.
     fn items_with_languages(xmp: &str, tag: &str) -> Vec<(String, String)> {
         Packet::for_test(xmp).items_with_languages(tag)
     }
 
-    /// `Packet::properties` of the packet `xmp`.
     fn properties(xmp: &str) -> Properties {
         Packet::for_test(xmp).properties()
     }
 
-    /// `Packet::without_property` of the packet `xmp`, as text.
     fn without_property(xmp: &str, tag: &str) -> String {
         text(Some(Packet::for_test(xmp).without_property(tag))).unwrap_or_default()
     }
 
-    /// `super::set_keywords_and_comment` of the packets `xmp` and `read_from`, as text.
     fn set_keywords_and_comment(
         xmp: &str,
         read_from: &str,
@@ -2930,7 +2807,6 @@ mod tests {
         ))
     }
 
-    /// `super::set_keywords` of the packets `xmp` and `read_from`, as text.
     fn set_keywords(
         xmp: &str,
         read_from: &str,
@@ -2941,13 +2817,11 @@ mod tests {
         text(super::set_keywords(&xmp, &read_from, meta, say_empty))
     }
 
-    /// `super::set_comment` of the packets `xmp` and `read_from`, as text.
     fn set_comment(xmp: &str, read_from: &str, comment: &str, say_empty: bool) -> Option<String> {
         let (xmp, read_from) = (Packet::for_test(xmp), Packet::for_test(read_from));
         text(super::set_comment(&xmp, &read_from, comment, say_empty))
     }
 
-    /// `super::set_alt_text` of the packets `xmp` and `inside`, as text.
     fn set_alt_text(
         xmp: &str,
         change: &AltTextChange,
@@ -2963,12 +2837,10 @@ mod tests {
         ))
     }
 
-    /// `super::with_paths` of the packet `xmp`, as text.
     fn with_paths(xmp: String, paths: &[String]) -> Option<String> {
         text(super::with_paths(Packet::for_test(&xmp), paths))
     }
 
-    /// `super::with_slashed_tree_lists` of the packet `xmp`, as text.
     fn with_slashed_tree_lists(xmp: String, lists_in_image: &[&str]) -> Option<String> {
         text(super::with_slashed_tree_lists(
             Packet::for_test(&xmp),
@@ -2976,37 +2848,32 @@ mod tests {
         ))
     }
 
-    /// `super::parse_alt_text` of the packet `xmp`.
     fn parse_alt_text(xmp: &str) -> AltText {
         super::parse_alt_text(&Packet::for_test(xmp))
     }
 
-    /// `super::languages` of the packet `xmp`.
     fn languages(xmp: &str, tag: &str) -> Vec<(String, String)> {
         super::languages(&Packet::for_test(xmp), tag)
     }
 
-    /// `super::has_keywords_or_comment` of the packet `xmp`.
     fn has_keywords_or_comment(xmp: &str) -> bool {
         super::has_keywords_or_comment(&Packet::for_test(xmp))
     }
 
-    /// `super::has_alt_text` of the packet `xmp`.
     fn has_alt_text(xmp: &str) -> bool {
         super::has_alt_text(&Packet::for_test(xmp))
     }
 
-    /// The text of the packet `packet`, if there is one.
     fn text(packet: Option<Packet>) -> Option<String> {
         packet.map(|p| p.text_for_test().to_owned())
     }
 
-    /// The change that adds `keywords`, as an edit of the panel's empty field sends it.
+    /// As an edit of the panel's empty field sends it.
     fn adding(keywords: &[String]) -> Option<KeywordChange> {
         Some(KeywordChange::between(&[], keywords))
     }
 
-    /// The change that writes both fields of `alt_text`, as an edit of both sends it.
+    /// As an edit of both fields sends it.
     fn both(alt_text: &AltText) -> AltTextChange {
         AltTextChange {
             text: Some(alt_text.text.clone()),
@@ -3014,7 +2881,6 @@ mod tests {
         }
     }
 
-    /// Writes a JPEG at `path` with the XMP packet `packet` inside it.
     pub(super) fn jpeg_with_xmp(path: &Path, packet: &str) {
         let mut base = Vec::new();
         let mut out = std::io::Cursor::new(&mut base);
@@ -3028,10 +2894,10 @@ mod tests {
         std::fs::write(path, bytes).unwrap();
     }
 
-    /// The stars of a file are its sidecar's when that has a rating, also 0, and else the image's,
-    /// in every form tools write them, for a row and for the search. A sidecar that cannot be read
-    /// is not a file without stars.
-    /// Risk: a photo shown with the camera's stars after the user changed them in darktable.
+    /// The sidecar's when that has a rating, also 0, and else the image's, in every form tools
+    /// write them, for a row and for the search. A sidecar that cannot be read is not a file
+    /// without stars. Risk: a photo is shown with the camera's stars after the user changed them in
+    /// darktable.
     #[test]
     #[cfg(feature = "marks")]
     fn stars_come_from_the_sidecar_and_then_the_image() {
@@ -3088,9 +2954,8 @@ mod tests {
         assert_eq!(super::read_with_stars(&photo).1, None, "not the image's");
     }
 
-    /// A keyword hierarchy that only the image holds, as Lightroom exports it, goes into the
-    /// first sidecar whole, whichever writer makes it. Before, adding a keyword wrote its paths
-    /// flat, so the tree's box of Places|Norway|Oslo was no longer ticked.
+    /// As Lightroom exports it, whichever writer makes the sidecar. Risk: adding a keyword writes
+    /// the paths flat, and the tree's box of Places|Norway|Oslo is no longer ticked.
     #[test]
     fn the_first_sidecar_keeps_the_images_hierarchy() {
         let dir = crate::support::test_support::temp_dir();
@@ -3112,10 +2977,9 @@ mod tests {
         }
     }
 
-    /// The keyword and alt-text writers read the image's own XMP before they take the sidecar's
-    /// lock, because that read may wait for the decodes' budget, and every other sidecar write
-    /// under the lock would wait with it. The image is changed while another writer holds the
-    /// lock, and the writers must have read it before.
+    /// That read may wait for the decodes' budget, and every other sidecar write under the lock
+    /// would wait with it. The image is changed while another writer holds the lock, and the
+    /// writers must have read it before.
     #[test]
     fn the_images_own_xmp_is_read_before_the_sidecar_lock() {
         let dir = crate::support::test_support::temp_dir();
@@ -3150,9 +3014,9 @@ mod tests {
         assert_eq!(read_all(&a).2.extended_description, "old");
     }
 
-    /// digiKam's lists follow a keyword added and one taken out. digiKam reads its own TagsList
-    /// before dc:subject, so the writers write it again from the paths they write, as they write
-    /// Windows' LastKeywordXMP. Before 0.76.0 the lists kept a keyword taken out.
+    /// digiKam reads its own TagsList before dc:subject, so the writers write it again from the
+    /// paths they write, as they write Windows' LastKeywordXMP. Risk: the lists keep a keyword
+    /// taken out.
     #[test]
     fn digikams_own_keyword_lists_follow_an_edit() {
         let dir = crate::support::test_support::temp_dir();
@@ -3184,9 +3048,8 @@ mod tests {
         assert_eq!(tree_paths(&file), ["Places|Oslo", "Beach"]);
     }
 
-    /// A keyword level with a "/" in it, as Lightroom allows, is kept out of digiKam's and
-    /// Windows' lists, where the "/" would be one more level: Music|AC/DC would be the tag DC
-    /// under AC. lr:hierarchicalSubject keeps it.
+    /// Lightroom allows it in a level. In digiKam's and Windows' lists the "/" would be one more
+    /// level: Music|AC/DC would be the tag DC under AC. lr:hierarchicalSubject keeps it.
     #[test]
     fn a_slash_inside_a_level_stays_out_of_the_slashed_lists() {
         let xmp = r#"<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF><rdf:Description rdf:about=""
@@ -3200,8 +3063,7 @@ mod tests {
             list_items(&written, "lr:hierarchicalSubject"),
             ["Music|AC/DC", "Places|Oslo"]
         );
-        // A slashed list that already holds the path as Music/AC/DC reads as that one path,
-        // not as Music|AC|DC beside it.
+        // That one path, not Music|AC|DC beside it.
         let both = xmp.replace("<rdf:li>Old</rdf:li>", "<rdf:li>Music/AC/DC</rdf:li>");
         assert_eq!(tree_paths_in(&both), ["Music|AC/DC", "Places|Oslo"]);
         // Without that path in lr:hierarchicalSubject, each "/" is a level.
@@ -3209,10 +3071,9 @@ mod tests {
         assert_eq!(tree_paths_in(&alone), ["Places|Oslo", "Music|AC|DC"]);
     }
 
-    /// A path that only digiKam's TagsList holds stays after an edit of the comment and of the
-    /// keywords, and goes into lr:hierarchicalSubject too. ACDSee's categories, which are not
-    /// keywords, stay as they are. Before, any edit took TagsList out, and People/Ann became
-    /// Ann at the top of the tree.
+    /// Here digiKam's TagsList, after an edit of the comment and of the keywords, and it goes into
+    /// lr:hierarchicalSubject too. ACDSee's categories, which are not keywords, stay. Risk:
+    /// People/Ann becomes Ann at the top of the tree.
     #[test]
     fn a_hierarchy_that_only_one_list_holds_stays() {
         let dir = crate::support::test_support::temp_dir();
@@ -3258,9 +3119,9 @@ mod tests {
         assert_eq!(read(&file).comment, "Trip");
     }
 
-    /// A keyword taken out of a photo whose own XMP has digiKam's TagsList is taken out of that
-    /// list in the sidecar too, which is written even when it is left empty. Otherwise the
-    /// image's list would still hold the keyword for a program that reads both.
+    /// digiKam's TagsList inside the photo: a keyword taken out goes from that list in the sidecar
+    /// too, which is written even when it is left empty. Risk: the image's list still holds the
+    /// keyword for a program that reads both.
     #[test]
     fn the_images_own_tree_list_is_countered() {
         let dir = crate::support::test_support::temp_dir();
@@ -3281,9 +3142,7 @@ mod tests {
         assert!(read(&file).keywords.is_empty());
     }
 
-    /// The comment and the alt text show the x-default language, or else the first, and an
-    /// edit replaces only that one. Before, the first was shown, and an edit wrote it alone as
-    /// x-default, so the other languages were lost.
+    /// It replaces only the one shown, the x-default one or else the first.
     #[test]
     fn an_edit_keeps_the_other_languages() {
         let xmp = r#"<rdf:Description rdf:about="" xmlns:dc="http://purl.org/dc/elements/1.1/">
@@ -3315,10 +3174,8 @@ mod tests {
         assert_eq!(parse(&written).comment, "Hello");
     }
 
-    /// A comment written as an attribute, which is an item without a language, and an
-    /// x-default item are one language. An edit replaces the text shown, and the next read
-    /// shows the new text. Before, both were written as x-default, and it showed the old one.
-    /// Risk: an edited comment is written beside the old one, and the old text still shows.
+    /// A comment written as an attribute is one, beside an x-default item. Risk: an edited comment
+    /// is written beside the old one, and the old text still shows.
     #[test]
     fn an_item_without_a_language_is_the_default_one() {
         let xmp = r#"<rdf:Description rdf:about="" xmlns:dc="http://purl.org/dc/elements/1.1/"
@@ -3333,9 +3190,8 @@ mod tests {
         );
     }
 
-    /// The writers read the first Description's start tag as the reader does: a namespace
-    /// declared with spaces around its equals sign is not declared again, and a '>' inside an
-    /// attribute's value does not end the tag.
+    /// A namespace declared with spaces around its equals sign is not declared again, and a '>'
+    /// inside an attribute's value does not end the tag.
     #[test]
     fn writers_read_the_start_tag_as_the_reader_does() {
         let xmp = r#"<rdf:Description rdf:about="" xmlns:dc = "http://purl.org/dc/elements/1.1/"
@@ -3354,8 +3210,7 @@ mod tests {
         assert!(names.contains(&"dc:subject".to_owned()), "{names:?}");
     }
 
-    /// A control character or noncharacter in a comment or keyword, typed, pasted or read as
-    /// `&#1;`, is left out of the sidecar, which stays well-formed XML for exiv2.
+    /// Typed, pasted or read as `&#1;`, so the sidecar stays well-formed XML for exiv2.
     #[test]
     fn control_characters_are_not_written() {
         let meta = KeywordsAndComment {
@@ -3373,8 +3228,8 @@ mod tests {
         assert_eq!(parse(&written).comment, "pagebreak\ttab\nline");
     }
 
-    /// A keyword taken out of a path cuts the path back to the level above it, when that level
-    /// is still a keyword, instead of writing the levels above it as keywords at the top.
+    /// When the level above is still a keyword. Risk: the levels above it are written as keywords
+    /// at the top.
     #[test]
     fn a_path_without_its_keyword_keeps_its_levels_above() {
         let k = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
@@ -3387,9 +3242,8 @@ mod tests {
         assert_eq!(tree_paths_for(&k(&["beach"]), paths), ["beach"]);
     }
 
-    /// A keyword that holds a comma is taken out or changed whole in the field. Before, the
-    /// change was made from the saved keywords split at commas, so taking "Smith, John" out took
-    /// nothing out, and changing it to "Smith, Jon" kept it beside Jon.
+    /// Risk: taking "Smith, John" out in the field takes nothing out, and changing it to "Smith,
+    /// Jon" keeps it beside Jon.
     #[test]
     fn a_keyword_with_a_comma_is_changed_whole() {
         let k = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
@@ -3405,8 +3259,7 @@ mod tests {
         assert_eq!(edited("Smith, Jon, x"), ["x", "Smith", "Jon"]);
     }
 
-    /// Taking out one of two keywords that differ only in letter case keeps the other. Before,
-    /// `apply` took out every keyword the same but for letter case, so both went.
+    /// Of two keywords that differ only in letter case.
     #[test]
     fn taking_out_one_spelling_keeps_the_other() {
         let k = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
@@ -3423,9 +3276,8 @@ mod tests {
         );
     }
 
-    /// An edit of the keywords field changes only the keywords it added or took out. A keyword
-    /// that another window or a Lightroom import wrote after the panel read the file stays, and
-    /// so does one that holds a comma, which the field would split in two.
+    /// By another window or a Lightroom import. So does one that holds a comma, which the field
+    /// would split in two.
     #[test]
     fn an_edit_keeps_keywords_written_after_the_panel_read() {
         let dir = crate::support::test_support::temp_dir();
@@ -3441,8 +3293,7 @@ mod tests {
         assert_eq!(read(&file).keywords, ["Smith, John", "Oslo", "beach"]);
     }
 
-    /// A JPEG with an empty APP1 segment followed by the XMP name gives no keywords, and no
-    /// panic.
+    /// Followed by the XMP name: no keywords, and no panic.
     #[test]
     fn reads_an_empty_xmp_segment() {
         let dir = crate::support::test_support::temp_dir();
@@ -3453,7 +3304,7 @@ mod tests {
         assert!(read(&file).keywords.is_empty());
     }
 
-    /// A sidecar that cannot be read as text is left as it is, not replaced by a new one.
+    /// As text. It is not replaced by a new one.
     #[test]
     fn keeps_a_sidecar_it_cannot_read() {
         let dir = crate::support::test_support::temp_dir();
@@ -3471,8 +3322,7 @@ mod tests {
         );
     }
 
-    /// A read-only sidecar is refused with its own name in the error. Before, the bare "the
-    /// file is read-only" was shown against the image, which is not read-only.
+    /// In the error, not the image, which is not read-only.
     #[test]
     fn a_read_only_sidecar_is_named() {
         use std::os::unix::fs::PermissionsExt;
@@ -3492,8 +3342,8 @@ mod tests {
         );
     }
 
-    /// A sidecar that is a link, as a downloaded folder may hold, is not written through. The
-    /// XMP file it points to, elsewhere among the user's files, keeps what it had.
+    /// A downloaded folder may hold such a link. The XMP file it points to, elsewhere among the
+    /// user's files, keeps what it had.
     #[test]
     fn never_writes_through_a_linked_sidecar() {
         let dir = crate::support::test_support::temp_dir();
@@ -3509,9 +3359,7 @@ mod tests {
         assert!(link.file_type().is_symlink());
     }
 
-    /// A sidecar that another program writes, or makes, between the read and the write keeps
-    /// what that program wrote, and the write fails. Before, Glimt wrote over it with what it
-    /// had read.
+    /// Nor over one made then, by another program. The write fails.
     #[test]
     fn never_writes_over_a_sidecar_changed_after_its_read() {
         let dir = crate::support::test_support::temp_dir();
@@ -3532,8 +3380,8 @@ mod tests {
         }
     }
 
-    /// An image renamed with its folder while its keywords waited does not make a folder of the
-    /// old name again, with a sidecar of nothing in it.
+    /// One renamed with its folder while its keywords waited. Risk: a folder of the old name is
+    /// made again, with a sidecar of nothing in it.
     #[test]
     fn no_sidecar_for_an_image_gone() {
         let own = crate::support::test_support::temp_dir();
@@ -3544,8 +3392,8 @@ mod tests {
         assert!(!dir.exists());
     }
 
-    /// In exiftool's layout, with a Description for each namespace, "dc" declared on the second
-    /// one is declared again on the first, where the keywords go.
+    /// In exiftool's layout, with a Description for each namespace, "dc" declared on the second one
+    /// is declared again on the first, where the keywords go.
     #[test]
     fn declares_dc_where_it_writes() {
         let exiftool = "<x:xmpmeta xmlns:x=\"adobe:ns:meta/\"><rdf:RDF>\
@@ -3562,8 +3410,8 @@ mod tests {
         assert_eq!(first.matches("xmlns:dc=").count(), 1, "{written}");
     }
 
-    /// A keyword of the tree is set on and off. Its name goes among the keywords and its path in
-    /// lr:hierarchicalSubject, and the other keywords and paths are kept.
+    /// The name goes among the keywords and the path in lr:hierarchicalSubject, and the others are
+    /// kept.
     #[test]
     fn tags_with_the_tree_path() {
         let dir = crate::support::test_support::temp_dir();
@@ -3589,8 +3437,8 @@ mod tests {
         assert_eq!(paths(&file), ["Places|Norway|Bergen"]);
     }
 
-    /// One keyword for two paths that end in it, also in another letter case, is set once. It
-    /// is kept while one of the paths is on, and only that path's box is ticked.
+    /// Also in another letter case. It is set once, and only the box of the path that is on is
+    /// ticked.
     #[test]
     fn keeps_a_keyword_another_path_ends_in() {
         let (mut keywords, mut paths) = (vec!["oslo".to_owned()], Vec::new());
@@ -3617,8 +3465,8 @@ mod tests {
         );
     }
 
-    /// Keywords typed in the field get paths of their own, which Immich reads. A keyword taken
-    /// away takes its paths along, and a longer path replaces a keyword's own.
+    /// Those typed in the field too, which Immich reads. A keyword taken away takes its paths
+    /// along, and a longer path replaces a keyword's own.
     #[test]
     fn writes_a_path_for_every_keyword() {
         let paths = |k: &[&str], p: &[&str]| {
@@ -3637,8 +3485,7 @@ mod tests {
         assert_eq!(list_items(&xmp, "lr:hierarchicalSubject"), ["beach"]);
     }
 
-    /// Keywords inside a JPEG that are cleared stay cleared, and are not read from the image
-    /// again.
+    /// Cleared, they stay cleared, and are not read from the image again.
     #[test]
     fn clears_the_image_own_keywords() {
         let dir = crate::support::test_support::temp_dir();
@@ -3677,8 +3524,7 @@ mod tests {
             keywords: vec!["beach".into(), "Tom & Ann".into()],
             comment: "Summer <2024>\nsecond line".into(),
         };
-        // A darktable sidecar has an attribute-only Description with a rating, which is kept as
-        // it is.
+        // An attribute-only Description with a rating, which is kept as it is.
         let dt = "<x:xmpmeta xmlns:x=\"adobe:ns:meta/\"><rdf:RDF><rdf:Description rdf:about=\"\" \
                   xmlns:xmp=\"http://ns.adobe.com/xap/1.0/\" xmp:Rating=\"3\"/></rdf:RDF></x:xmpmeta>";
         let written = set_keywords_and_comment(dt, dt, &meta, false).unwrap();
@@ -3708,8 +3554,7 @@ mod tests {
         );
     }
 
-    /// The IPTC alt text and extended description are written, read back, replaced and
-    /// cleared, and the keywords, comment and other fields are kept.
+    /// Written, read back, replaced and cleared, with the keywords, comment and other fields kept.
     #[test]
     fn alt_text_round_trip() {
         let meta = KeywordsAndComment {
@@ -3759,9 +3604,8 @@ mod tests {
         );
     }
 
-    /// Each keyword writer reads the sidecar once, under its lock. Before, each read the keywords
-    /// and then the sidecar again to write it, and a first read that failed on a share while the
-    /// second did not wrote the image's keywords over the sidecar's own.
+    /// Under its lock. Risk: a first read that fails on a share while the second does not writes
+    /// the image's keywords over the sidecar's own.
     #[test]
     fn keyword_writers_read_the_sidecar_once() {
         let dir = crate::support::test_support::temp_dir();
@@ -3781,9 +3625,8 @@ mod tests {
         assert_eq!(read(&file).keywords, ["x", "Oslo", "Bergen"]);
     }
 
-    /// An edit of one of the alt text's two fields leaves the other as the sidecar has it. Before,
-    /// the panel sent both as it had read them, and an extended description that another
-    /// window saved meanwhile was cleared by an edit of the alt text.
+    /// Risk: an extended description that another window saved meanwhile is cleared by an edit of
+    /// the alt text.
     #[test]
     fn an_alt_text_edit_keeps_the_other_field_written_meanwhile() {
         let dir = crate::support::test_support::temp_dir();
@@ -3804,9 +3647,8 @@ mod tests {
         assert_eq!(read_all(&file).2.text, "Pier");
     }
 
-    /// An edit of one alt text field in a sidecar without either field keeps the image's own
-    /// other field. Before, only the edited field went into the sidecar, and the panel then read
-    /// the whole alt text from it, so the image's extended description read as empty.
+    /// In a sidecar without either field. Risk: the panel then reads the whole alt text from it,
+    /// and the image's extended description reads as empty.
     #[test]
     fn an_alt_text_edit_keeps_the_images_other_field() {
         let dir = crate::support::test_support::temp_dir();
@@ -3838,12 +3680,10 @@ mod tests {
         assert_eq!(read.extended_description, "A dog on a beach");
     }
 
-    /// Every writer of a sidecar keeps each language of the image's comment, alt text and
-    /// extended description in the first sidecar it makes, and replaces only the language shown
-    /// of the field it edits. A field is checked where the panel reads it: in the sidecar when
-    /// the sidecar has it or its sibling, and otherwise in the image. Before, a keyword added to
-    /// a photo whose comment had two languages wrote the shown one alone into the new sidecar,
-    /// and from then on every program that reads the sidecar first saw only that one.
+    /// Of the comment, alt text and extended description, whichever writer makes the sidecar. Only
+    /// the language shown of the field edited is replaced. A field is checked where the panel reads
+    /// it: in the sidecar when the sidecar has it or its sibling, and otherwise in the image. Risk:
+    /// every program that reads the sidecar first loses the other languages.
     #[test]
     fn the_first_sidecar_keeps_every_language_of_the_image() {
         let dir = crate::support::test_support::temp_dir();
@@ -3939,10 +3779,9 @@ mod tests {
         assert!(lost.is_empty(), "{}", lost.join("\n\n"));
     }
 
-    /// A property written twice, under two prefixes bound to its namespace, is read whole, as
-    /// the editors take out both. Glimt 0.83 wrote a `dc:subject` beside a sidecar's
-    /// `ns1:subject`, and before, the next keyword edit read only the first and wrote it alone,
-    /// so the keywords of the second were lost.
+    /// Under two prefixes bound to its namespace, as Glimt 0.83 wrote a `dc:subject` beside a
+    /// sidecar's `ns1:subject`. Risk: the next keyword edit reads only the first, and the keywords
+    /// of the second are lost.
     #[test]
     fn a_property_written_twice_is_read_and_kept_whole() {
         let dir = crate::support::test_support::temp_dir();
@@ -4002,9 +3841,8 @@ mod tests {
         assert!(has_keywords_or_comment(attribute));
     }
 
-    /// A sidecar that binds Dublin Core to another prefix, as a tool that makes up its prefixes
-    /// writes it, shows its keywords, and an edit changes that property rather than writing a
-    /// second `dc:subject` beside it, which exiv2 refuses. A prefix `dc` bound to another
+    /// A tool that makes up its prefixes may bind Dublin Core to another one. Risk: an edit writes
+    /// a second `dc:subject` beside it, which exiv2 refuses. A prefix `dc` bound to another
     /// namespace is not taken for Dublin Core's.
     #[test]
     fn properties_are_found_by_their_namespace() {
@@ -4036,9 +3874,8 @@ mod tests {
         assert_eq!(parse(&written).keywords, ["Oslo"]);
     }
 
-    /// Keyword tree paths from another program are added to an image in one write. Its own
-    /// keyword stays, each name and path is there once, and nothing is written when all are
-    /// there.
+    /// In one write. The image's own keyword stays, each name and path is there once, and nothing
+    /// is written when all are there.
     #[test]
     fn adds_tags_of_another_program() {
         let dir = crate::support::test_support::temp_dir();
@@ -4056,7 +3893,7 @@ mod tests {
         assert_eq!(paths, ["Mine", "People|Ann", "Places|Norway|Oslo"]);
     }
 
-    /// Keywords added from several threads at once are not lost.
+    /// Keywords added from several threads.
     #[test]
     fn changes_at_once_are_all_kept() {
         let dir = crate::support::test_support::temp_dir();
@@ -4074,9 +3911,8 @@ mod tests {
         assert_eq!(read(&path).keywords.len(), 80);
     }
 
-    /// Keywords and a comment written again replace those a sidecar has in any form: an element
-    /// with attributes, an empty element and an attribute. Before, only `<dc:subject>` was
-    /// found, and the others stayed beside the new ones, a property twice.
+    /// An element with attributes, an empty element and an attribute. Risk: the property is there
+    /// twice.
     #[test]
     fn replaces_a_property_in_any_form() {
         let xmp = r#"<rdf:Description rdf:about="" dc:title='t'>
@@ -4096,9 +3932,8 @@ mod tests {
         assert!(new.contains("dc:title='t'") && !new.contains("\n\n"));
     }
 
-    /// An empty `<dc:subject/>` or `<dc:description/>` ends where it stands. Before, the
-    /// readers looked for its end tag, read the items of the lists after it as keywords and
-    /// comment, and a keyword edit wrote them into the sidecar.
+    /// `<dc:subject/>` or `<dc:description/>`. Risk: the readers look for its end tag, and read the
+    /// items of the lists after it as keywords and comment.
     #[test]
     fn an_empty_element_holds_nothing() {
         let xmp = r#"<rdf:Description rdf:about="">
@@ -4139,8 +3974,7 @@ mod tests {
   </rdf:Description></rdf:RDF></x:xmpmeta>"#,
         )
         .unwrap();
-        // The person and the flower stay two, and a tag and an added keyword leave both
-        // comments.
+        // A tag and an added keyword leave both comments.
         assert_eq!(read(&file).keywords, ["Rose", "rose"]);
         tag_file(&file, "Places|Oslo", true).unwrap();
         add_keywords(&file, &k(&["ROSE"])).unwrap();
@@ -4149,8 +3983,8 @@ mod tests {
         assert!(x.contains(">Hello<") && x.contains(">Hallo<"), "{x}");
     }
 
-    /// Saving an edited comment keeps keywords set in the background since it was read, and the
-    /// tree paths inside an image count as the keywords there do.
+    /// A comment's edit keeps keywords set in the background since it was read, and the tree paths
+    /// inside an image count as the keywords there do.
     #[test]
     fn edits_keep_what_others_set() {
         let dir = crate::support::test_support::temp_dir();
@@ -4239,8 +4073,8 @@ mod tests {
         assert_eq!(read(&a), other);
     }
 
-    /// Lightroom's `IMG_1.xmp` belongs to the RAW file `IMG_1.CR2`, also with an `IMG_1.JPG`
-    /// beside it, but to neither of two RAW files of that name, nor to a DNG or a JPEG.
+    /// Lightroom's `IMG_1.xmp` is `IMG_1.CR2`'s, also with an `IMG_1.JPG` beside it, but neither's
+    /// of two RAW files of that name, nor a DNG's or a JPEG's.
     #[test]
     fn adobe_sidecars_belong_to_their_raw_file_alone() {
         let dir = crate::support::test_support::temp_dir();
@@ -4280,8 +4114,8 @@ mod tests {
             sidecars_of(&[p("IMG_1.CR2")]),
             [p("IMG_1.CR2.xmp"), p("IMG_1.xmp")]
         );
-        // `IMG_3.XMP` is Adobe's too and keeps its case, and a RAW file of the stem in mixed
-        // case (`IMG_4.Nef`) is another RAW file.
+        // `IMG_3.XMP` is Adobe's too and keeps its case, and a RAW file of the stem in mixed case
+        // (`IMG_4.Nef`) is another RAW file.
         for name in [
             "IMG_3.CR2",
             "IMG_3.XMP",
@@ -4306,8 +4140,7 @@ mod tests {
         assert!(adobe_sidecars_of(&p("IMG_3.CR2"), &ours, &mut arriving).is_empty());
     }
 
-    /// A sidecar that is a link is not read, because a downloaded folder could point it at
-    /// another file of the user's. Neither the search nor the panel reads through it.
+    /// A downloaded folder could point it at another file of the user's.
     #[test]
     fn a_linked_sidecar_is_not_read() {
         let dir = crate::support::test_support::temp_dir();
@@ -4323,8 +4156,8 @@ mod tests {
         );
     }
 
-    /// A sidecar that is a link (a downloaded folder pointing IMG.jpg.xmp at a private key) is
-    /// not copied through, so a copy and a crop get none. Moved, the link goes as itself.
+    /// Such as one pointing IMG.jpg.xmp at a private key, so a copy and a crop get none. Moved, the
+    /// link goes as itself.
     #[test]
     fn a_linked_sidecar_is_not_copied_through() {
         let dir = crate::support::test_support::temp_dir();
@@ -4371,10 +4204,8 @@ mod tests {
         assert_eq!(std::fs::read_to_string(&secret).unwrap(), "PRIVATE KEY");
     }
 
-    /// A sidecar that is a link, whose move may have been done (a share that linked it at its
-    /// new name and lost the answer of the unlink), is not counted as left at its old name, and
-    /// its caller settles where it is, as for any other sidecar. Before, it counted as left
-    /// behind, also when it was only at its new name (#282).
+    /// A share may link it at its new name and lose the answer of the unlink. Its caller settles
+    /// where it is, as for any other sidecar (#282).
     #[test]
     fn a_linked_sidecar_whose_move_may_have_been_done_is_not_left_behind() {
         let dir = crate::support::test_support::temp_dir();
@@ -4402,9 +4233,8 @@ mod tests {
         assert!(not_followed.left_behind.is_empty());
     }
 
-    /// A link swapped in at a sidecar's name, again and again while it is read, is never read
-    /// through. The old look at the name and the read after it were two steps, so a link put
-    /// there between them showed another file of the user's as the photo's keywords.
+    /// At a sidecar's name, again and again while it is read. Risk: a look at the name and then a
+    /// read shows another file of the user's as the photo's keywords.
     #[test]
     fn a_link_swapped_in_is_not_read_through() {
         let dir = crate::support::test_support::temp_dir();
@@ -4439,7 +4269,7 @@ mod tests {
         assert!(!read_through, "read through a link swapped in");
     }
 
-    /// Sidecars broken in thousands of ways are read and written to without a panic.
+    /// Read and written to without a panic.
     #[test]
     fn survives_broken_sidecars() {
         let meta = KeywordsAndComment {
@@ -4475,8 +4305,8 @@ mod tests {
         }
     }
 
-    /// Copy for Sharing reads a packet's properties, written as attributes or as elements, past
-    /// a comment, with their namespaces, and writes a packet of them that reads back the same.
+    /// Written as attributes or as elements, past a comment, with their namespaces, and a packet of
+    /// them reads back the same.
     #[test]
     fn reads_and_writes_properties() {
         let xmp = "<x:xmpmeta xmlns:x=\"adobe:ns:meta/\"><rdf:RDF><rdf:Description \
@@ -4504,8 +4334,8 @@ mod tests {
         assert!(written.contains("xmlns:tiff=") && !written.contains("xml:lang"));
     }
 
-    /// A property is named by its namespace, not by the prefix the packet gave it, so Exif's GPS
-    /// under "ns1:" is "exif:" and the old "xap:" is "xmp:".
+    /// Not by the prefix the packet gave them, so Exif's GPS under "ns1:" is "exif:" and the old
+    /// "xap:" is "xmp:".
     #[test]
     fn names_properties_by_their_namespace() {
         let xmp = "<x:xmpmeta xmlns:x=\"adobe:ns:meta/\"><rdf:RDF><rdf:Description \
@@ -4521,9 +4351,8 @@ mod tests {
         assert!(written.contains("<ns1:GPSLatitude>59,55N</ns1:GPSLatitude>"));
     }
 
-    /// A known prefix bound to another namespace, or to none, names its property by that
-    /// namespace, so Copy for Sharing does not take it for the known one and leaves it out with
-    /// any group.
+    /// Or bound to none: the property is named by that namespace, so Copy for Sharing leaves it out
+    /// with any group.
     #[test]
     fn a_known_prefix_of_another_namespace_is_not_known() {
         let xmp = "<rdf:Description rdf:about=\"\" xmlns:aux=\"http://example.com/x\" \
@@ -4545,8 +4374,8 @@ mod tests {
         }
     }
 
-    /// digiKam 4's keyword list, in the namespace that version wrote, is named as digiKam's, so
-    /// Copy for Sharing leaves it out with Keywords only and keeps it with Place.
+    /// Its keyword list is named as digiKam's, so Copy for Sharing leaves it out with Keywords only
+    /// and keeps it with Place.
     #[test]
     fn digikam_4s_namespace_is_known() {
         let xmp = "<rdf:Description rdf:about=\"\" xmlns:digiKam=\"http://www.digikam.org/\">\
@@ -4558,9 +4387,8 @@ mod tests {
         assert_eq!(groups, [crate::images::shared_copy::Group::Keywords]);
     }
 
-    /// A namespace declared with spaces around its "=", as XML allows, is read, so the
-    /// orientation and an HDR gain map's properties keep the names a copy for sharing always
-    /// keeps them by, and the copy's packet declares their namespaces.
+    /// As XML allows. Risk: the orientation and an HDR gain map's properties lose the names a copy
+    /// for sharing always keeps them by.
     #[test]
     fn reads_a_namespace_with_spaces_around_its_equals_sign() {
         let xmp = "<rdf:Description rdf:about=\"\" \
@@ -4579,11 +4407,8 @@ mod tests {
         assert!(written.contains("xmlns:tiff=\"http://ns.adobe.com/tiff/1.0/\""));
     }
 
-    /// A prefix is read as it is bound where the property is written. A second Description that
-    /// binds dc to DCMI's terms keeps its subject out of the keywords, and an edit leaves it
-    /// there. A third that binds dc to nothing has its dc:subject read as written. A copy for
-    /// sharing names each by its own namespace and writes it under that one. Before, every
-    /// prefix was read as the first declaration of the packet binds it.
+    /// A second Description that binds dc to DCMI's terms keeps its subject out of the keywords,
+    /// and an edit leaves it there. A copy for sharing names each property by its own namespace.
     /// Risk: a property of another namespace is read, edited or shared as keywords.
     #[test]
     fn a_prefix_is_read_as_its_own_description_binds_it() {
@@ -4623,9 +4448,8 @@ mod tests {
         assert_eq!(parse(&unbound).keywords, ["Beach"]);
     }
 
-    /// The writers declare a prefix by the namespaces in force in the first Description: those
-    /// of the elements around it, not those of an element that ended before it.
-    /// Risk: a writer declares a prefix by a namespace that is no longer in force.
+    /// The first one's: those of the elements around it, not those of an element that ended before
+    /// it. Risk: a writer takes a prefix that is no longer in force.
     #[test]
     fn a_writer_reads_only_the_declarations_around_the_description() {
         let xmp = "<x:xmpmeta xmlns:x='adobe:ns:meta/'><x:other xmlns:dc='urn:other'/>\
@@ -4639,8 +4463,7 @@ mod tests {
         assert_eq!(parse(&written).keywords, ["Sea"]);
     }
 
-    /// A name made from a namespace holds no control character, so it cannot add a line, and
-    /// with it a word, to Copy for Sharing's saved choice.
+    /// One would add a line, and with it a word, to Copy for Sharing's saved choice.
     #[test]
     fn a_property_name_holds_no_control_character() {
         let xmp = "<rdf:Description xmlns:aux=\"u\nkeep:GPSLatitude\n\" aux:A=\"1\"/>";
@@ -4650,9 +4473,8 @@ mod tests {
         assert!(!names[0].chars().any(char::is_control), "{names:?}");
     }
 
-    /// A GPS field inside a kept keyword list is known by its namespace, not by its prefix's
-    /// text: also in a default namespace, and with the prefix dc bound to Exif's namespace
-    /// inside the list, while the packet binds dc to Dublin Core.
+    /// A GPS field inside a kept keyword list: also in a default namespace, and with the prefix dc
+    /// bound to Exif's namespace inside the list, while the packet binds dc to Dublin Core.
     #[test]
     fn a_name_inside_a_property_is_read_by_its_namespace() {
         let namespaces = [
@@ -4677,8 +4499,7 @@ mod tests {
         }
     }
 
-    /// A property whose value does not read as balanced XML is left out whole, so the copy's
-    /// packet stays XML, and a CDATA section with a quote is kept as the text it is.
+    /// So the copy's packet stays XML. A CDATA section with a quote is kept as the text it is.
     #[test]
     fn a_property_that_is_not_balanced_is_left_out_whole() {
         let namespaces = [
@@ -4707,8 +4528,8 @@ mod tests {
         );
     }
 
-    /// A packet whose text puts a letter of two bytes across the 1 KB after a namespace is read
-    /// without a panic, also with the cut one byte later.
+    /// With a letter of two bytes across the 1 KB after the namespace, also with the cut one byte
+    /// later: no panic.
     #[test]
     fn reads_a_namespace_before_long_text() {
         for pad in ["", "a"] {
@@ -4722,8 +4543,7 @@ mod tests {
         }
     }
 
-    /// The embedded packet and the sidecar may bind one prefix to two namespaces. Each property
-    /// is written with the namespace of the packet it came from.
+    /// The embedded packet and the sidecar may bind one prefix to two namespaces.
     #[test]
     fn keeps_each_packets_own_namespaces() {
         let packet = |uri: &str, name: &str| {
@@ -4743,7 +4563,6 @@ mod tests {
         );
     }
 
-    /// Keyword tree paths are trimmed around each level, sorted and kept once.
     #[test]
     fn cleans_keyword_paths() {
         let paths = [
@@ -4757,8 +4576,7 @@ mod tests {
         assert_eq!(got, ["Animals", "places|Norway|Oslo", "Places|x"]);
     }
 
-    /// The keyword tree changed by one window keeps what another added. Removing a level takes
-    /// the levels below it.
+    /// What another window added is kept. Removing a level takes the levels below it.
     #[test]
     fn changes_the_keyword_tree_alone() {
         let on_disk = [
@@ -4775,9 +4593,7 @@ mod tests {
         assert_eq!(removed, ["Animals", "People|Kari"]);
     }
 
-    /// A line of the keyword tree file that is not UTF-8 keeps its bytes when the tree is
-    /// changed, and the other lines still show. Before, it became U+FFFD at the next change,
-    /// and at the start the whole tree showed empty.
+    /// When the tree is changed, and the other lines still show.
     #[test]
     fn the_keyword_tree_file_keeps_bytes_that_are_not_utf8() {
         let file = b"Places|Oslo\nCaf\xe9\nAnimals\n";
@@ -4787,8 +4603,7 @@ mod tests {
         assert_eq!(written, b"Animals\nPeople\nPlaces|Oslo\nCaf\xe9\n");
     }
 
-    /// A keyword with a line break is not put into the keyword tree, whose file would hold it
-    /// as two lines and so as two paths.
+    /// The tree's file would hold it as two lines and so as two paths.
     #[test]
     fn a_keyword_with_a_line_break_stays_out_of_the_tree() {
         let added = vec!["Places|Os\nlo".into(), "Animals".into()];
@@ -4797,9 +4612,7 @@ mod tests {
         assert_eq!(written, b"Animals\n");
     }
 
-    /// A sidecar whose look fails (a share that dropped for a moment) is not written, because it
-    /// may be a link to another file of the user's. Before, a failed look counted as no link, and
-    /// the keywords went into whatever was there.
+    /// As on a share that dropped for a moment. It may be a link to another file of the user's.
     #[test]
     fn a_sidecar_that_cannot_be_looked_at_is_not_written() {
         let dir = crate::support::test_support::temp_dir();
@@ -4814,8 +4627,8 @@ mod tests {
         assert!(!side.exists());
     }
 
-    /// Returns a grey TIFF of one pixel whose XMP (tag 700) claims `claimed` bytes, followed by
-    /// `xmp`. The image crate reads no XMP of more than a 32nd of one pixel's byte.
+    /// With an XMP (tag 700) that claims `claimed` bytes, followed by `xmp`. The image crate reads
+    /// no XMP of more than a 32nd of one pixel's byte.
     fn tiff_of_one_pixel(xmp: &[u8], claimed: u32) -> Vec<u8> {
         let entry = |tag: u16, kind: u16, count: u32, value: u32| {
             [
@@ -4841,9 +4654,7 @@ mod tests {
         tiff
     }
 
-    /// The panel and the search show the keywords of a TIFF or a DNG whose XMP is long for its
-    /// first image's pixels, as a DNG's small preview makes it. Before, the image crate's
-    /// read refused such an XMP, and the panel showed no keywords.
+    /// As a DNG's small preview makes it. The image crate's read refuses such an XMP.
     #[test]
     fn a_tiffs_xmp_long_for_its_pixels_is_shown() {
         let dir = crate::support::test_support::temp_dir();
@@ -4861,9 +4672,8 @@ mod tests {
         assert_eq!(shown, [true, true]);
     }
 
-    /// A TIFF's XMP is counted in the decodes' budget, and a count that claims more than the
-    /// file holds is refused before anything is allocated. Before, a file of 1 KB that claimed
-    /// 511 MB made the tiff crate zero-fill them outside the budget before its read failed.
+    /// In the decodes' budget. Risk: a file of 1 KB that claims 511 MB makes the tiff crate
+    /// zero-fill them outside the budget.
     #[test]
     fn a_tiffs_xmp_is_counted_and_a_count_past_its_file_refused() {
         let dir = crate::support::test_support::temp_dir();
@@ -4885,10 +4695,9 @@ mod tests {
         );
     }
 
-    /// A keyword or alt text added to an image whose own XMP could not be read is refused and
-    /// told, and no sidecar is started, as one without the image's keywords would hide them from
-    /// then on. The refusal says that the image's metadata could not be read. The panel shows
-    /// that image as without keywords, as before. Before, the sidecar was written.
+    /// For a keyword or an alt text. The write is refused and told, as a sidecar without the
+    /// image's keywords would hide them from then on. The panel shows that image as without
+    /// keywords.
     #[test]
     fn no_sidecar_is_started_when_the_images_xmp_cannot_be_read() {
         let dir = crate::support::test_support::temp_dir();
@@ -4914,9 +4723,8 @@ mod tests {
         assert_eq!(shown, super::KeywordsAndComment::default());
     }
 
-    /// A sidecar read into a `Packet` and handed back unchanged is left byte for byte as it was,
-    /// with its line ends and byte order mark, and one that is not UTF-8 is refused and left as
-    /// it was. The risk is that the type's way in or out changes a sidecar that nobody edited.
+    /// With its line ends and byte order mark, after a read into a `Packet`. One that is not UTF-8
+    /// is refused and left as it was.
     #[test]
     fn a_sidecar_handed_back_unchanged_stays_byte_for_byte() {
         let dir = crate::support::test_support::temp_dir();
@@ -4933,8 +4741,7 @@ mod tests {
         }
     }
 
-    /// A packet whose rdf:Description ends its start tag with the start of `properties`, and
-    /// holds the rest.
+    /// Its rdf:Description ends its start tag with the start of `properties`, and holds the rest.
     pub(super) fn packet_of(properties: &str) -> String {
         format!(
             "<x:xmpmeta xmlns:x=\"adobe:ns:meta/\"><rdf:RDF \
@@ -4945,9 +4752,9 @@ mod tests {
         )
     }
 
-    /// A sidecar gets only the fields it lacks. One it has stays, also when it is empty, as a
-    /// comment cleared in Glimt is, or differs from the image's. With neither keywords nor a
-    /// comment it gets both, as it would otherwise hide the other in the image.
+    /// A field it has stays, also when it is empty, as a comment cleared in Glimt is, or differs
+    /// from the image's. With neither keywords nor a comment it gets both, as it would otherwise
+    /// hide the other in the image.
     #[test]
     fn only_what_a_sidecar_lacks_is_filled_in() {
         use super::{SidecarFields, lacking_in, with_lacking};
@@ -5006,9 +4813,9 @@ mod tests {
         assert_eq!(super::parse(&filled).comment, "Harbour");
     }
 
-    /// A photo that takes the name of another between the read of that one's metadata and the
-    /// write gets none of it, also on a disk that gives no identities. The photos are swapped while
-    /// the write waits for the sidecar's lock, some time after its read began.
+    /// One that takes the name between the read of the other's metadata and the write, also on a
+    /// disk that gives no identities. The photos are swapped while the write waits for the
+    /// sidecar's lock, some time after its read began.
     #[test]
     fn a_photo_swapped_in_gets_none_of_the_others_metadata() {
         use crate::files::file_io::{ListedFile, Unlisted};

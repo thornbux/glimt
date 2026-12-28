@@ -1,17 +1,15 @@
-//! EXIF: a minimal reader of its TIFF structure (from JPEG, PNG, WebP and TIFF) for the panel's
-//! fields a photographer looks at, every field for the EXIF window, the dates that sorting by
-//! EXIF date reads, and the orientation, which turning a JPEG writes.
+//! EXIF: a minimal reader of its TIFF structure (from JPEG, PNG, WebP and TIFF) for the info panel,
+//! the EXIF window and the sort by date, and the orientation, which turning a JPEG writes.
 
 use crate::images::decode::ImageBytes;
 use crate::support::format::ShownText;
 use image::metadata::Orientation;
 use std::path::Path;
 
-/// The panel's EXIF rows, in the order `read` gives them, each as (its field, its label). The
-/// field names the row in a template (%focal_length%) and in `--remote info`
-/// (exif.focal_length), which prints a line for each, also for a file that lacks it, so a
-/// script always finds the same keys. The fields are frozen (src/frozen-1.0.txt), and a new row
-/// goes at the end. The label is only the panel's text, which `read` gives each row by.
+/// In the order `read` gives them, each as (its field, its label). The field names the row in a
+/// template (%focal_length%) and in `--remote info` (exif.focal_length), which prints a line for
+/// each, also for a file that lacks it, so a script always finds the same keys. The fields are
+/// frozen (src/frozen-1.0.txt), and a new row goes at the end.
 pub const FIELDS: [(&str, &str); 10] = [
     ("camera", "Camera"),
     ("lens", "Lens"),
@@ -25,21 +23,18 @@ pub const FIELDS: [(&str, &str); 10] = [
     ("gps", "GPS"),
 ];
 
-/// The start of a JPEG's APP1 segment that holds a part of its extended XMP
-/// (`jpeg_extended_xmp`).
+/// The start of a JPEG's APP1 segment that holds a part of its extended XMP (`jpeg_extended_xmp`).
 pub const EXTENDED_XMP: &[u8] = b"http://ns.adobe.com/xmp/extension/\0";
 
-/// The longest extended XMP that `jpeg_extended_xmp` joins, 16 MiB. The longest that cameras
-/// write are Google Camera's Lens Blur photos, whose GImage:Data holds the whole original JPEG
-/// in base64, a few MB for a 12 MP photo. Dynamic Depth's Device element, which is what the
-/// extended XMP is read for, is more than 64 kB in most files and often some MB, as the Dynamic
-/// Depth 1.0 specification says. Without a cap, a crafted packet could be as long as the file,
-/// up to 512 MiB, and the memory and the reading of it would grow with it.
+/// 16 MiB. The longest that cameras write are Google Camera's Lens Blur photos, whose GImage:Data
+/// holds the whole original JPEG in base64, a few MB for a 12 MP photo. Dynamic Depth's Device
+/// element, which is what the extended XMP is read for, is often some MB. Without a cap, a crafted
+/// packet could be as long as the file, up to 512 MiB.
 pub const MAX_EXTENDED_XMP: usize = 16 << 20;
 
-/// The most segments a JPEG is walked for, far more than any camera or editor writes (an
-/// extended XMP of `MAX_EXTENDED_XMP` takes about 260). A crafted file of tiny segments would
-/// otherwise make a list of them that is many times larger than the file.
+/// Far more than any camera or editor writes (an extended XMP of `MAX_EXTENDED_XMP` takes about
+/// 260). A crafted file of tiny segments would otherwise make a list of them many times larger than
+/// the file.
 pub const MAX_JPEG_SEGMENTS: usize = 1 << 16;
 
 /// TIFF tags used in more than one place (the panel's own are named in `tag_name`).
@@ -68,44 +63,44 @@ const SLONG: u16 = 9;
 
 const SRATIONAL: u16 = 10;
 
-/// A directory's offset, as libtiff writes the Exif and GPS pointers.
+/// As libtiff writes the Exif and GPS pointers.
 const IFD: u16 = 13;
 
-/// The fields of IFD0 that describe the stored pixels of the file the block came from: their
-/// size, layout, strips, tiles, thumbnail and the SubIFDs of a RAW. A copy has pixels of its
-/// own, so its block drops them, and the DNG fields (`DNG_FIELDS`) with them.
+/// The fields of IFD0 that describe the stored pixels of the file the block came from: their size,
+/// layout, strips, tiles, thumbnail and the SubIFDs of a RAW. A copy has pixels of its own, so its
+/// block drops them, and `DNG_FIELDS` with them.
 const PIXEL_FIELDS: [u16; 23] = [
     0x00fe, 0x00ff, 0x0100, 0x0101, 0x0102, 0x0103, 0x0106, 0x0111, 0x0115, 0x0116, 0x0117, 0x0118,
     0x0119, 0x011c, 0x0142, 0x0143, 0x0144, 0x0145, 0x014a, 0x0152, 0x0153, 0x0201, 0x0202,
 ];
 
-/// The tags of the DNG specification, which describe a RAW's pixels and how to develop them.
+/// They describe a RAW's pixels and how to develop them.
 const DNG_FIELDS: std::ops::RangeInclusive<u16> = 0xc612..=0xcd3f;
 
-/// The longest text read from one field. A description or a comment is far shorter. Without a
-/// cap, a crafted block of 1,500 fields all naming the same megabyte would take gigabytes.
+/// Of one field. A description or a comment is far shorter. Without a cap, a crafted block of 1,500
+/// fields all naming the same megabyte would take gigabytes.
 const MAX_TEXT: usize = 4096;
 
-/// The most entries of an IFD that are read. A real one has far fewer, and a broken count
-/// would otherwise make each read of it walk 65,535 of them.
+/// A real IFD has far fewer, and a broken count would otherwise make each read of it walk 65,535 of
+/// them.
 const MAX_IFD_ENTRIES: usize = 500;
 
-/// The name Copy for Sharing gives the EXIF thumbnail (IFD1), a small JPEG of the whole photo.
+/// The name Copy for Sharing gives IFD1, a small JPEG of the whole photo.
 pub const EXIF_THUMBNAIL: &str = "EXIF thumbnail";
 
-/// The tag of the maker note, the camera maker's own block in the Exif directory.
+/// The camera maker's own block in the Exif directory.
 const MAKER_NOTE: u16 = 0x927c;
 
-/// The start of an iPhone's maker note: the maker, a version and the byte order (big-endian).
-/// Its directory follows, and its offsets count from the start of the maker note.
+/// The start of an iPhone's: the maker, a version and the byte order (big-endian). Its directory
+/// follows, and its offsets count from the start of the maker note.
 const APPLE_MAKER_NOTE_HEADER: &[u8] = b"Apple iOS\0\0\x01MM";
 
-/// The tags of an iPhone's maker note that say how bright its HDR gain map may make the photo:
-/// HDRHeadroom (33) and HDRGain (48), each a signed rational (exiftool's Apple.pm).
+/// HDRHeadroom (33) and HDRGain (48) of an iPhone's maker note, each a signed rational (exiftool's
+/// Apple.pm). They say how bright its HDR gain map may make the photo.
 const APPLE_HDR_TAGS: [u16; 2] = [33, 48];
 
-/// EXIF orientations 1–8 as 2×2 matrices on (x, y) with y down: what to do with the stored
-/// pixels to show them upright.
+/// 1–8, as 2×2 matrices on (x, y) with y down: what to do with the stored pixels to show them
+/// upright.
 const ORIENTATIONS: [[i8; 4]; 8] = [
     [1, 0, 0, 1],
     [-1, 0, 0, 1],
@@ -117,11 +112,11 @@ const ORIENTATIONS: [[i8; 4]; 8] = [
     [0, 1, -1, 0],
 ];
 
-/// The keywords of a PNG's text chunks (tEXt, zTXt or iTXt) that hold its metadata, and what
-/// each holds. An eXIf chunk holds EXIF too. This is the one list of them: `png_metadata` reads
-/// each, wherever it stands, and a file written with new pixels drops one only when it carries
-/// what the chunk held (`save::png_with_chunks`), so no chunk is dropped that was not read back.
-/// The XMP chunk comes before ImageMagick's copy of it, so that it is read first.
+/// The keywords of a PNG's text chunks (tEXt, zTXt or iTXt) that hold its metadata, and what each
+/// holds, as its eXIf chunk holds EXIF. This is the one list of them: `png_metadata` reads each,
+/// wherever it stands, and a file written with new pixels drops one only when it carries what the
+/// chunk held (`save::png_with_chunks`), so no chunk is dropped that was not read back. The XMP
+/// chunk comes before ImageMagick's copy of it, so that it is read first.
 pub(crate) const PNG_METADATA_TEXT: [(&[u8], PngMetadataKind); 5] = [
     (b"Raw profile type exif", PngMetadataKind::Exif),
     (b"Raw profile type APP1", PngMetadataKind::Exif),
@@ -133,14 +128,14 @@ pub(crate) const PNG_METADATA_TEXT: [(&[u8], PngMetadataKind); 5] = [
     ),
 ];
 
-/// A directory being written into a new block (`shared_block`). It holds its entries as (tag,
-/// type, count, value), each value as its bytes in the block's byte order.
+/// Being written into a new block (`shared_block`): its entries as (tag, type, count, value), each
+/// value as its bytes in the block's byte order.
 type NewIfd = Vec<(u16, u16, u32, Vec<u8>)>;
 
-/// A field of the EXIF window: (directory, name, value).
+/// Of the EXIF window: (directory, name, value).
 pub type Field = (&'static str, String, String);
 
-/// JPEG segments: (marker, start of its data, length of its data).
+/// (marker, start of its data, length of its data).
 type Segments = Vec<(u8, usize, usize)>;
 
 type Ifd = Vec<(u16, Entry)>;
@@ -169,7 +164,7 @@ impl Tiff<'_> {
         })
     }
 
-    /// The entries of the IFD at `offset`, by tag.
+    /// The entries, by tag.
     fn ifd(&self, offset: usize) -> Vec<(u16, Entry)> {
         let n = self.u16(offset).unwrap_or(0) as usize;
         (0..n.min(MAX_IFD_ENTRIES))
@@ -202,8 +197,8 @@ impl Tiff<'_> {
         (!text.is_empty()).then(|| text.to_owned())
     }
 
-    /// Any field as text: strings as they are, numbers and fractions listed, other data as
-    /// text if it reads as such, else its length.
+    /// As text: strings as they are, numbers and fractions listed, other data as text if it reads
+    /// as such, else its length.
     fn value(&self, e: Entry) -> String {
         let n = (e.count as usize).min(16);
         let list = |items: Vec<String>| {
@@ -261,10 +256,10 @@ impl Tiff<'_> {
         }
     }
 
-    /// Rational number `i` of the entry (signed for SRATIONAL).
+    /// Number `i` of the entry (signed for SRATIONAL).
     fn rational(&self, e: Entry, i: usize) -> Option<f64> {
-        // Only the values the entry has: a GPS position of one value read its minutes and
-        // seconds from whatever followed.
+        // A GPS position of one value would otherwise read its minutes and seconds from whatever
+        // follows.
         if i >= e.count as usize {
             return None;
         }
@@ -287,14 +282,12 @@ struct Entry {
     value_offset: usize,
 }
 
-/// What `first_ifd_entry` found of an entry of a TIFF's first IFD.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum FirstIfdEntry {
-    /// The file is no classic TIFF: a BigTIFF, or no TIFF at all, which another reader judges.
+    /// A BigTIFF, or no TIFF at all, which another reader judges.
     NotClassicTiff,
-    /// The first IFD has no such entry.
     Missing,
-    /// The entry's type and count, and where in the file its value starts.
+    /// Where in the file its value starts.
     Found {
         field_type: u16,
         count: u32,
@@ -302,16 +295,16 @@ pub(crate) enum FirstIfdEntry {
     },
 }
 
-/// What a PNG's metadata chunk holds (`PNG_METADATA_TEXT`).
+/// Of a chunk (`PNG_METADATA_TEXT`).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum PngMetadataKind {
     Exif,
     Xmp,
-    /// Photoshop's image resources, with the IPTC caption, copyright and keywords.
+    /// With the IPTC caption, copyright and keywords.
     PhotoshopResources,
 }
 
-/// The EXIF block, XMP packet and Photoshop resources of a PNG, as `png_metadata` read them.
+/// As `png_metadata` read them.
 #[derive(Default, Debug)]
 pub(crate) struct PngMetadata {
     pub exif: Option<Vec<u8>>,
@@ -320,7 +313,6 @@ pub(crate) struct PngMetadata {
 }
 
 impl PngMetadata {
-    /// Returns the place for what a chunk of the kind `kind` holds.
     fn slot(&mut self, kind: PngMetadataKind) -> &mut Option<Vec<u8>> {
         match kind {
             PngMetadataKind::Exif => &mut self.exif,
@@ -330,9 +322,7 @@ impl PngMetadata {
     }
 }
 
-/// The entry for `tag` in `ifd`.
-/// An exposure time as cameras show it: a fraction up to 1/4 s, then seconds with a decimal
-/// (0.4 s, not "1/3 s").
+/// As cameras show it: a fraction up to 1/4 s, then seconds with a decimal (0.4 s, not "1/3 s").
 fn exposure(s: f64) -> String {
     match s {
         s if s > 0.0 && s <= 0.25 => format!("1/{} s", (1.0 / s).round()),
@@ -345,9 +335,8 @@ fn find(ifd: &[(u16, Entry)], tag: u16) -> Option<Entry> {
     ifd.iter().find(|e| e.0 == tag).map(|e| e.1)
 }
 
-/// (label, value) rows for the panel, in display order; empty if the file has no EXIF.
-/// The program reads them together with what else it needs from the block (`read_with_date`,
-/// `read_and_all`, `read_with_orientation`), so only the tests read them alone.
+/// (label, value) rows for the panel, in display order; empty if the file has no EXIF. The program
+/// reads them together with what else it needs from the block, so only the tests read them alone.
 #[cfg(test)]
 pub fn read(path: &Path) -> Vec<(&'static str, String)> {
     // The panel shows a block it cannot read as none.
@@ -357,16 +346,15 @@ pub fn read(path: &Path) -> Vec<(&'static str, String)> {
         .map_or_else(Vec::new, |raw| parse(&raw))
 }
 
-/// `read` of `path`, and every field of IFD0, the Exif and the GPS directory for the EXIF
-/// window (unknown tags by number), from one reading of its EXIF block: on a network share
-/// each reading of a large photo costs.
+/// `read` of `path`, and every field of IFD0, the Exif and the GPS directory for the EXIF window
+/// (unknown tags by number), from one reading of its EXIF block, as each reading of a large photo
+/// costs on a network share.
 pub fn read_and_all(path: &Path) -> (Vec<(&'static str, String)>, Vec<Field>) {
     (read_exif_block(path).ok().flatten())
         .map_or_else(Default::default, |raw| (parse(&raw), fields(&raw)))
 }
 
-/// `read` of `path`, and its EXIF orientation (1–8 as stored), from one reading of its EXIF
-/// block. The orientation is `None` when the file has none.
+/// The orientation is 1 to 8 as stored, and `None` when the file has none. The block is read once.
 pub fn read_with_orientation(path: &Path) -> (Vec<(&'static str, String)>, Option<u32>) {
     let Some(raw) = read_exif_block(path).ok().flatten() else {
         return Default::default();
@@ -375,8 +363,8 @@ pub fn read_with_orientation(path: &Path) -> (Vec<(&'static str, String)>, Optio
     (parse(&raw), orientation)
 }
 
-/// `read` of `path`, and its DateTimeOriginal as `date` gives it, from one reading of its EXIF
-/// block. The date is `None` when the file has none.
+/// The date is DateTimeOriginal as `date` gives it, and `None` when the file has none. The block is
+/// read once.
 pub fn read_with_date(path: &Path) -> (Vec<(&'static str, String)>, Option<String>) {
     let Some(raw) = read_exif_block(path).ok().flatten() else {
         return Default::default();
@@ -384,7 +372,7 @@ pub fn read_with_date(path: &Path) -> (Vec<(&'static str, String)>, Option<Strin
     (parse(&raw), date_in(&raw, false))
 }
 
-/// Every field of an EXIF block, for the EXIF window.
+/// For the EXIF window.
 fn fields(raw: &[u8]) -> Vec<Field> {
     let Some((t, ifd0, exif, gps)) = ifds(raw) else {
         return Vec::new();
@@ -514,9 +502,7 @@ fn tag_name(gps: bool, tag: u16) -> Option<&'static str> {
 }
 
 /// DateTimeOriginal (or DateTimeDigitized) as "YYYY:MM:DD HH:MM:SS", which sorts as text. Some
-/// programs write the day with dashes ("YYYY-MM-DD"), which is made the same form, so the
-/// date sort and Pan view put those photos among the others of their day. Before, they came
-/// after or before every other date, and Pan view showed their day twice.
+/// programs write the day with dashes ("YYYY-MM-DD"), which is made the same form.
 pub fn date(path: &Path, digitized: bool) -> Option<String> {
     // A decoder panicking on one file must not end the sort or the Pan view that asked.
     crate::support::threads::catch_panic(|| {
@@ -526,7 +512,6 @@ pub fn date(path: &Path, digitized: bool) -> Option<String> {
     .flatten()
 }
 
-/// `date` of the EXIF block `raw`.
 fn date_in(raw: &[u8], digitized: bool) -> Option<String> {
     let (t, _, exif, _) = ifds(raw)?;
     let tag = if digitized { 0x9004 } else { 0x9003 };
@@ -538,9 +523,8 @@ fn date_in(raw: &[u8], digitized: bool) -> Option<String> {
     Some(date)
 }
 
-/// Whether the EXIF block says the pixels are Adobe RGB without an ICC profile, as cameras set
-/// to Adobe RGB do: ColorSpace 2, or "uncalibrated" with the Interoperability index R03 (R98 is
-/// sRGB). Read as Geeqie reads it.
+/// As cameras set to Adobe RGB write it, without an ICC profile: ColorSpace 2, or "uncalibrated"
+/// with the Interoperability index R03 (R98 is sRGB). Read as Geeqie reads it.
 pub fn is_adobe_rgb(raw: &[u8]) -> bool {
     let Some((t, _, exif, _)) = ifds(raw) else {
         return false;
@@ -556,7 +540,7 @@ pub fn is_adobe_rgb(raw: &[u8]) -> bool {
     }
 }
 
-/// The Orientation tag of a TIFF block (a TIFF-based RAW file's header).
+/// Of a TIFF block (a TIFF-based RAW file's header).
 pub fn orientation(raw: &[u8]) -> Option<image::metadata::Orientation> {
     let (t, ifd0, _, _) = ifds(raw)?;
     let e = find(&ifd0, ORIENTATION)?;
@@ -572,8 +556,8 @@ fn compose_orientations(a: [i8; 4], b: [i8; 4]) -> [i8; 4] {
     ]
 }
 
-/// The orientation after the view's `turns` quarter turns clockwise, mirrored first if
-/// `mirrored`, on top of orientation `o`.
+/// After the view's `turns` quarter turns clockwise, mirrored first if `mirrored`, on top of
+/// orientation `o`.
 pub fn turned(o: u8, turns: u8, mirrored: bool) -> u8 {
     let mut m = ORIENTATIONS[(o.clamp(1, 8) - 1) as usize];
     if mirrored {
@@ -588,24 +572,24 @@ pub fn turned(o: u8, turns: u8, mirrored: bool) -> u8 {
         .map_or(1, |i| i as u8 + 1)
 }
 
-/// Save the view's rotation in a JPEG as its EXIF orientation: the two bytes of the field if
-/// there is one, or a small EXIF block if the file has none. The pixels are not touched, and the
-/// file is replaced in one step (a new file renamed over it), keeping its permissions. The
-/// view's turns are on what it showed: the file's orientation when Auto Rotate was on
-/// (`rotate`), else the pixels as stored. A sidecar that holds the orientation is set to it too.
+/// Saves the view's rotation in a JPEG: the two bytes of the field if there is one, or a small EXIF
+/// block if the file has none. The pixels are not touched, and the file is replaced in one step,
+/// keeping its permissions. The view's turns are on what it showed: the file's orientation when
+/// Auto Rotate was on (`rotate`), else the pixels as stored. A sidecar that holds the orientation
+/// is set to it too.
 pub fn write_orientation(
     path: &Path,
     turns: u8,
     mirrored: bool,
     rotate: bool,
 ) -> Result<(), ShownText> {
-    // Through a symlink, the file it points to: the new file is renamed over that, not the link.
+    // Through a symlink, the new file is renamed over the file it points to, not over the link.
     let real = &std::fs::canonicalize(path).map_err(|e| ShownText::of_error(&e))?;
     // Taken before the read, so a JPEG still being copied in is not written back cut off.
     let read = crate::files::file_io::fingerprint_before_reading(real)
         .map_err(|e| ShownText::of_error(&e))?;
-    // The file counts in the decodes' budget while it is read and turned. The job ends before
-    // the sidecar's lock is taken, so that the budget is never held while a lock is waited for.
+    // The file counts in the decodes' budget while it is read and turned. The job ends before the
+    // sidecar's lock is taken, so that the budget is never held while a lock is waited for.
     let (data, new) = {
         let _job = crate::images::decode::start_decode_job();
         let data =
@@ -616,8 +600,7 @@ pub fn write_orientation(
     crate::images::save::replace_with_sidecar(real, path, read, data, how)
 }
 
-/// The JPEG `data` with the view's rotation as its EXIF orientation, as `write_orientation`
-/// writes it. Returns the new data and the orientation it has.
+/// As `write_orientation` writes it. Returns the new data and the orientation it has.
 fn oriented(
     mut data: Vec<u8>,
     turns: u8,
@@ -650,8 +633,8 @@ fn oriented(
                     let old = t
                         .u16(e.value_offset)
                         .ok_or(ShownText::untranslated("cut off"))?;
-                    // A value outside 1 to 8 is shown unturned, as the view and the panel read
-                    // it, so the turn starts from 1 and the file shows what the view showed.
+                    // A value outside 1 to 8 is shown unturned, so the turn starts from 1 and the
+                    // file shows what the view showed.
                     let shown = match u8::try_from(old) {
                         Ok(o @ 1..=8) if rotate => o,
                         _ => 1,
@@ -693,8 +676,8 @@ fn oriented(
             data.splice(at..at, app1);
         }
     }
-    // The XMP's the same, as Lightroom and digiKam write one there too: else programs that read
-    // it first would turn the photo the old way.
+    // Lightroom and digiKam write one there too, and programs that read it first would else turn
+    // the photo the old way.
     if let Some((segments, _)) = jpeg_segments(&data)
         && let Some(&(_, start, len)) = (segments.iter()).find(|s| {
             s.0 == 0xe1 && segment(&data, s).starts_with(b"http://ns.adobe.com/xap/1.0/\0")
@@ -710,12 +693,11 @@ fn oriented(
     Ok((data, new as u8))
 }
 
-/// Set the orientation in an EXIF block, as PNG and WebP keep it, to 1: for pixels that were
-/// turned upright. A block without the field is left as it is, and so is one without a TIFF
-/// header: no program finds an orientation in it to turn the pixels again. Also clears the EXIF
-/// thumbnail (IFD1), which a copy must not keep: of a crop it shows the whole frame, so every
-/// copy goes through here, upright or not. The pixel sizes the block has are set to `size`,
-/// the copy's own. This is what `save::Derived::Turned` and `Copy` keep of EXIF.
+/// For pixels that were turned upright, in a PNG's or WebP's block: the orientation 1, no EXIF
+/// thumbnail (IFD1), which of a crop would show the whole frame, and the pixel sizes the block has
+/// set to `size`, the copy's own. Every copy goes through here, upright or not
+/// (`save::Derived::Turned` and `Copy`). A block without the field is left as it is, and so is one
+/// without a TIFF header, as no program finds an orientation in it.
 pub fn set_upright(block: &mut [u8], size: (u32, u32)) -> Result<(), ShownText> {
     let Some((t, ifd0, exif, _)) = ifds(block) else {
         return Ok(());
@@ -764,10 +746,10 @@ pub fn set_upright(block: &mut [u8], size: (u32, u32)) -> Result<(), ShownText> 
     Ok(())
 }
 
-/// Clears the EXIF thumbnail (IFD1) of `block`, which may start with "Exif\0\0": its bytes are
-/// zeroed and IFD0's pointer to it is cleared. The thumbnail would show the old way up, and of a
-/// crop the whole frame. Its bytes are cleared, not only unlinked, because a tool that looks for
-/// a JPEG in the block would still find them. A block without a TIFF header is left as it is.
+/// IFD1, whose bytes are zeroed and whose pointer in IFD0 is cleared. It would show the old way up,
+/// and of a crop the whole frame. It is cleared, not only unlinked, because a tool that looks for a
+/// JPEG in the block would still find it. `block` may start with "Exif\0\0", and one without a TIFF
+/// header is left as it is.
 fn clear_thumbnail(block: &mut [u8]) {
     let Some((t, _, _, _)) = ifds(block) else {
         return;
@@ -809,11 +791,10 @@ fn clear_thumbnail(block: &mut [u8]) {
     }
 }
 
-/// Returns the segments of a JPEG before its image data, and whether the image data was
-/// reached. Returns `None` when a segment's length is cut off, or after `MAX_JPEG_SEGMENTS`
-/// segments. Bytes between segments that are
-/// no marker, which some phones and editors write, are skipped to the next 0xff, as decoders
-/// and Copy for Sharing's walk (`shared_copy::walk_jpeg_segments`) skip them.
+/// Before its image data, and whether that was reached. `None` when a segment's length is cut off,
+/// or after `MAX_JPEG_SEGMENTS` segments. Bytes between segments that are no marker, which some
+/// phones and editors write, are skipped to the next 0xff, as decoders and Copy for Sharing's walk
+/// (`shared_copy::walk_jpeg_segments`) skip them.
 fn jpeg_segments(data: &[u8]) -> Option<(Segments, bool)> {
     let mut segments = Vec::new();
     let mut i = 2;
@@ -848,17 +829,15 @@ fn jpeg_segments(data: &[u8]) -> Option<(Segments, bool)> {
     Some((segments, false))
 }
 
-/// Where a JPEG's image data begins (its first SOS marker), past the segments before it and what
-/// they hold, such as the EXIF thumbnail, which is a JPEG of its own. Returns `None` if not
-/// reached.
+/// At its first SOS marker, past the segments before it and what they hold, such as the EXIF
+/// thumbnail, which is a JPEG of its own. `None` if not reached.
 pub fn jpeg_scan_start(data: &[u8]) -> Option<usize> {
     let (segments, reached) = jpeg_segments(data)?;
     reached.then(|| segments.last().map_or(2, |&(_, start, len)| start + len))
 }
 
-/// Returns the contents of the first segment of the JPEG `data`, before its image data, that
-/// has `marker` and starts with `prefix`, with where they start in `data`. Returns `None` when
-/// it has none.
+/// The contents of the first segment before the image data that has `marker` and starts with
+/// `prefix`, with where they start in `data`.
 pub fn jpeg_segment_with<'a>(
     data: &'a [u8],
     marker: u8,
@@ -870,12 +849,11 @@ pub fn jpeg_segment_with<'a>(
     Some((found.1, segment(data, found)))
 }
 
-/// Returns the extended XMP of the JPEG `data` whose GUID is `guid`, joined from its parts.
-/// The extended XMP is the rest of a packet too long for one segment, and the main packet names
-/// its GUID in xmpNote:HasExtendedXMP. The XMP spec (part 3) puts each part in an APP1 segment
-/// of its own, after `EXTENDED_XMP`, the GUID as 32 hex digits, and the whole packet's length
-/// and the part's offset in it (4 bytes each, big-endian). The parts may come in any order.
-/// Returns `None` when a part of the GUID is missing or too short, or the parts do not agree on
+/// The extended XMP whose GUID is `guid`, joined from its parts: the rest of a packet too long for
+/// one segment, whose GUID the main packet names in xmpNote:HasExtendedXMP. The XMP spec (part 3)
+/// puts each part in an APP1 segment of its own, after `EXTENDED_XMP`, the GUID as 32 hex digits,
+/// and the whole packet's length and the part's offset in it (4 bytes each, big-endian). The parts
+/// may come in any order. `None` when a part is missing or too short, or the parts do not agree on
 /// the length, or the packet is longer than `MAX_EXTENDED_XMP`.
 pub fn jpeg_extended_xmp(data: &[u8], guid: &[u8]) -> Option<Vec<u8>> {
     let (segments, _) = jpeg_segments(data)?;
@@ -915,16 +893,16 @@ pub fn jpeg_extended_xmp(data: &[u8], guid: &[u8]) -> Option<Vec<u8>> {
     packet.filter(|packet| covered == packet.len())
 }
 
-/// The bytes of a segment from `jpeg_segments`, as far as `data` has them: a prefix is looked
-/// for in the segment only, not in what follows a short one.
+/// As far as `data` has them. A prefix is looked for in the segment only, not in what follows a
+/// short one.
 fn segment<'a>(data: &'a [u8], &(_, start, len): &(u8, usize, usize)) -> &'a [u8] {
     data.get(start..).map_or(&[], |d| &d[..len.min(d.len())])
 }
 
-/// The APP1 segment of a JPEG that starts with `prefix` (EXIF or XMP), from its first 256 KB,
-/// where it is: the decoder would read the whole file, and sorting by EXIF date reads every file
-/// of the folder. `Some(None)` if it has none; `None` if it is no JPEG or that part is not enough
-/// to tell, so the decoder reads the whole file after all.
+/// The APP1 segment that starts with `prefix` (EXIF or XMP), from the file's first 256 KB: the
+/// decoder would read the whole file, and sorting by EXIF date reads every file of the folder.
+/// `Some(None)` if it has none; `None` if it is no JPEG or that part is not enough to tell, so the
+/// decoder reads the whole file after all.
 pub fn jpeg_app1<'a>(file: impl ImageBytes<'a>, prefix: &[u8]) -> Option<Option<Vec<u8>>> {
     let head = file.first_bytes(1 << 18).ok()?;
     if !head.starts_with(&[0xff, 0xd8]) {
@@ -940,10 +918,9 @@ pub fn jpeg_app1<'a>(file: impl ImageBytes<'a>, prefix: &[u8]) -> Option<Option<
     }
 }
 
-/// Finds the entry `tag` in the first IFD of a classic TIFF, from the file's header and the
-/// IFD's entries alone. A first image whose pixels no decoder makes out, such as a DNG's raw
-/// sensor data, so does not hide the entry. Returns an error when the IFD could not be read or
-/// is cut short.
+/// Of a classic TIFF, from the file's header and the IFD's entries alone, so a first image whose
+/// pixels no decoder makes out, such as a DNG's raw sensor data, does not hide the entry. An error
+/// means that the IFD could not be read or is cut short.
 pub(crate) fn first_ifd_entry(
     reader: &mut (impl std::io::Read + std::io::Seek),
     tag: u16,
@@ -1000,9 +977,8 @@ pub(crate) fn first_ifd_entry(
     })
 }
 
-/// Add an orientation field to an EXIF block that has none: a copy of IFD0 with the field is
-/// put at the end of the block and the header pointed at it. Everything else stays where it
-/// is, so no other offset changes.
+/// A copy of IFD0 with the field is put at the end of the block and the header pointed at it.
+/// Everything else stays where it is, so no other offset changes.
 fn add_orientation(
     data: &mut Vec<u8>,
     start: usize,
@@ -1078,11 +1054,10 @@ fn add_orientation(
     Ok(())
 }
 
-/// Reads the EXIF block of `file`, as the panel, the date sort and a copy read it. Returns
-/// `Ok(None)` when the file has none, is of a format whose EXIF Glimt does not read, or is
-/// too large to be read whole where its block is, as such a file has no block a copy could
-/// keep. Returns an error when the file or its metadata could not be read, so that a copy is not
-/// written without it as if it had none.
+/// As the panel, the date sort and a copy read it. `Ok(None)` when the file has none, is of a
+/// format whose EXIF Glimt does not read, or is too large to be read whole where its block is, as
+/// such a file has no block a copy could keep. An error means that the file or its metadata could
+/// not be read, so that a copy is not written without it as if it had none.
 fn read_exif_block<'a>(file: impl ImageBytes<'a>) -> std::io::Result<Option<Vec<u8>>> {
     match read_exif_block_up_to_the_cap(file) {
         Err(e) if e.kind() == std::io::ErrorKind::FileTooLarge => Ok(None),
@@ -1090,15 +1065,14 @@ fn read_exif_block<'a>(file: impl ImageBytes<'a>) -> std::io::Result<Option<Vec<
     }
 }
 
-/// `read_exif_block` of `file`, with an error of the kind `FileTooLarge` when the file is too
-/// large to be read whole where its block is.
+/// With an error of the kind `FileTooLarge` when the file is too large to be read whole where its
+/// block is.
 fn read_exif_block_up_to_the_cap<'a>(
     file: impl ImageBytes<'a>,
 ) -> std::io::Result<Option<Vec<u8>>> {
     let path = file.path();
-    // A RAW or HEIC whose EXIF is not in its first MB, or a JPEG under another name, is read
-    // whole, and that counts in the decodes' budget while the block is found. The sort by date
-    // and the "exif:" search read a folder's files in several threads at once.
+    // A RAW or HEIC whose EXIF is not in its first MB, or a JPEG under another name, is read whole,
+    // by several threads at once in the sort by date and the "exif:" search.
     let _job = crate::images::decode::start_decode_job();
     if crate::model::listing::has_ext(path, crate::images::raw::EXTS) {
         return crate::images::raw::exif(file);
@@ -1109,8 +1083,8 @@ fn read_exif_block_up_to_the_cap<'a>(
             .map_err(|e| std::io::Error::other(e.to_string()))?;
         return block_from_decoder(file, &mut dec);
     }
-    // HEIC and AVIF keep the EXIF block as an item of its own, "Exif\0\0" and a TIFF header.
-    // From the first MB, where it usually is, before the whole file; a MB of it at most.
+    // HEIC and AVIF keep the EXIF block as an item of its own, "Exif\0\0" and a TIFF header. It is
+    // usually in the first MB. A MB of it is read at most.
     if crate::files::external::is_heif(path) {
         let find = |data: &[u8]| {
             let at = (data.windows(8))
@@ -1133,10 +1107,9 @@ fn read_exif_block_up_to_the_cap<'a>(
     {
         return Ok(exif);
     }
-    // A PNG is read once, by the png crate, as the date sort and the search read every PNG of
-    // a folder. Through the image crate, one without an eXIf chunk was opened a second time for
-    // its text.
-    // One the png crate cannot read is read again below, which tells why.
+    // Once, by the png crate, as the date sort and the search read every PNG of a folder: the image
+    // crate would open one without an eXIf chunk a second time for its text. One the png crate
+    // cannot read is read again below, which tells why.
     if crate::model::listing::has_ext(path, &["png"])
         && let Ok(exif) = png_exif(file)
     {
@@ -1153,16 +1126,14 @@ fn read_exif_block_up_to_the_cap<'a>(
     block_from_decoder(file, &mut dec)
 }
 
-/// Reads the EXIF block of `file` as a file made from its image keeps it (`how`). It is read as the
-/// panel reads it (`read_exif_block`), so a copy of a HEIC, AVIF, JPEG XL or RAW photo keeps the
-/// EXIF the panel shows. Before, a copy read it only through the image crate, which cannot open
-/// those, and lost it. The block is made a bare TIFF block, because a JPEG's encoder puts its own
-/// "Exif\0\0" before it and a PNG's eXIf chunk must start with the TIFF header. A turned image
-/// keeps the rest of its block whole, because it is the user's own file and the cut would lose what
-/// lies past the values it follows, such as a SubIFDs directory or a maker note's data. Only a copy
-/// is cut (`derived_block`). A copy for sharing gets the whole block too, because it takes only
-/// the tags the user keeps into a block made new (`shared_block`). Returns `Ok(None)` when there
-/// is no block, and an error when it could not be read (`read_exif_block`).
+/// What a file made from the image keeps of it (`how`), read as the panel reads it, so a copy of a
+/// HEIC, AVIF, JPEG XL or RAW photo keeps the EXIF the panel shows. It is a bare TIFF block,
+/// because a JPEG's encoder puts its own "Exif\0\0" before it and a PNG's eXIf chunk must start
+/// with the TIFF header. A turned image keeps the rest of its block whole, because it is the user's
+/// own file and a cut would lose what lies past the values it follows, such as a SubIFDs directory
+/// or a maker note's data. A copy is cut (`derived_block`). A copy for sharing gets the whole
+/// block, because it takes only the tags the user keeps into a block made new (`shared_block`).
+/// `Ok(None)` when there is no block, and an error when it could not be read.
 pub fn derived<'a>(
     file: impl ImageBytes<'a>,
     how: crate::images::save::Derived,
@@ -1170,8 +1141,7 @@ pub fn derived<'a>(
     Ok(read_exif_block(file)?.and_then(|raw| derived_of(&raw, how)))
 }
 
-/// Makes the EXIF block `raw` what a file made as `how` keeps of it, as `derived` does.
-/// Returns `None` for a block without a TIFF header.
+/// `None` for a block without a TIFF header.
 pub fn derived_of(raw: &[u8], how: crate::images::save::Derived) -> Option<Vec<u8>> {
     match how {
         crate::images::save::Derived::Copy => derived_block(raw),
@@ -1179,16 +1149,14 @@ pub fn derived_of(raw: &[u8], how: crate::images::save::Derived) -> Option<Vec<u
     }
 }
 
-/// Cuts the EXIF block `raw` to what a copy keeps of it: a bare TIFF block of the directories
-/// that IFD0, Exif, GPS and Interop are and the values they name, without the fields of IFD0
-/// that describe the stored pixels (`drop_pixel_fields`). The thumbnail (IFD1), which a copy
-/// drops anyway, and a RAW's or HEIC's picture after the block are left out. Returns
-/// `None` for a block without a TIFF header.
+/// What a copy keeps: a bare TIFF block of the directories that IFD0, Exif, GPS and Interop are and
+/// the values they name, without the fields of the stored pixels (`drop_pixel_fields`), the
+/// thumbnail (IFD1) and a RAW's or HEIC's picture after the block. `None` for a block without a
+/// TIFF header.
 fn derived_block(raw: &[u8]) -> Option<Vec<u8>> {
     let mut data = ifds(raw)?.0.data.to_vec();
-    // The thumbnail is cleared before `drop_pixel_fields` clears the pointer that finds it.
-    // Where IFD1 and the thumbnail lie before the end of IFD0, as after `add_orientation`, the
-    // cut below keeps their bytes.
+    // Before `drop_pixel_fields` clears the pointer that finds it. Where IFD1 and the thumbnail lie
+    // before the end of IFD0, as after `add_orientation`, the cut below keeps their bytes.
     clear_thumbnail(&mut data);
     drop_pixel_fields(&mut data);
     let (t, ifd0, exif, gps) = ifds(&data)?;
@@ -1216,10 +1184,10 @@ fn derived_block(raw: &[u8]) -> Option<Vec<u8>> {
     Some(t.data[..end.min(t.data.len())].to_vec())
 }
 
-/// Removes from IFD0 of the bare TIFF block `data` the fields that describe the stored pixels
-/// of the file it came from (`PIXEL_FIELDS`, `DNG_FIELDS`). The entries kept move up, and the
-/// space left, with the pointer to IFD1, is cleared. Before, a copy of a RAW said it had the
-/// RAW's size, strips and SubIFDs. A directory that runs past the block is left as it is.
+/// From IFD0 of the bare TIFF block `data` (`PIXEL_FIELDS`, `DNG_FIELDS`), as a copy of a RAW would
+/// otherwise say it had the RAW's size, strips and SubIFDs. The entries kept move up, and the space
+/// left, with the pointer to IFD1, is cleared. A directory that runs past the block is left as it
+/// is.
 fn drop_pixel_fields(data: &mut [u8]) {
     let Some((t, _, _, _)) = ifds(data) else {
         return;
@@ -1247,18 +1215,16 @@ fn drop_pixel_fields(data: &mut [u8]) {
     entries[2..2 + kept.len()].copy_from_slice(&kept);
 }
 
-/// Returns the name Copy for Sharing gives the tag `tag` of the directory `dir` ("Image", "Exif"
-/// or "GPS"). It is the tag's name in the EXIF window, or else the directory and the tag's
-/// number, so a tag without a name can still be left out.
+/// In Copy for Sharing: the tag's name in the EXIF window, or else its directory `dir` ("Image",
+/// "Exif" or "GPS") and its number, so a tag without a name can still be left out.
 fn shared_tag_name(dir: &str, tag: u16) -> String {
     tag_name(dir == "GPS", tag).map_or_else(|| format!("{dir} 0x{tag:04x}"), str::to_owned)
 }
 
-/// Returns the name that the word `stored` of the file of the last choice (`LeftOut`) has now.
-/// A tag without a name is stored as its directory and number, such as "Exif 0xa460". When a
-/// later Glimt gives that tag a name in `tag_name`, the stored number still means the same tag,
-/// now under its name, so a tag the user left out is not kept unseen. Returns `stored` itself
-/// for every other word.
+/// Of the word `stored` in the file of the last choice (`LeftOut`). A tag without a name is stored
+/// as its directory and number, such as "Exif 0xa460". When a later Glimt gives that tag a name in
+/// `tag_name`, the stored number still means the same tag, so a tag the user left out is not kept
+/// unseen. Every other word is returned as it is.
 pub fn shared_tag_name_now(stored: &str) -> String {
     let named = stored.split_once(" 0x").and_then(|(dir, number)| {
         let dir = ["Image", "Exif", "GPS"].into_iter().find(|d| *d == dir)?;
@@ -1269,8 +1235,7 @@ pub fn shared_tag_name_now(stored: &str) -> String {
     named.unwrap_or_else(|| stored.to_owned())
 }
 
-/// Returns the names a copy for sharing gives the tags of IFD0, Exif and GPS: each name of
-/// `tag_name`, and in each directory one name of the form a tag without a name gets
+/// Each name of `tag_name`, and in each directory one name of the form a tag without a name gets
 /// (`shared_tag_name`). The file of the last choice holds them, so src/frozen-1.0.txt pins them.
 #[cfg(test)]
 pub(crate) fn every_shared_tag_name() -> Vec<String> {
@@ -1286,16 +1251,15 @@ pub(crate) fn every_shared_tag_name() -> Vec<String> {
     names
 }
 
-/// Whether the tag `tag` of the directory `dir` is in every copy for sharing, also after Remove
-/// All. The orientation keeps a photo upright, and the colour space says that a photo without a
-/// profile is Adobe RGB, so both decide how the copy looks.
+/// Also after Remove All. The orientation keeps a photo upright, and the colour space says that a
+/// photo without a profile is Adobe RGB, so both decide how the copy looks.
 fn is_always_shared(dir: &str, tag: u16) -> bool {
     (dir == "Image" && tag == ORIENTATION) || (dir == "Exif" && tag == 0xa001)
 }
 
-/// The tags of the directories IFD0, Exif and GPS that a copy for sharing can take, each with
-/// its directory's name. The pointers to the other directories are not tags of their own, and
-/// IFD0's fields of the stored pixels (`PIXEL_FIELDS`, `DNG_FIELDS`) are in no copy.
+/// The tags of IFD0, Exif and GPS that a copy for sharing can take, each with its directory's name.
+/// The pointers to the other directories are not tags of their own, and IFD0's fields of the stored
+/// pixels (`PIXEL_FIELDS`, `DNG_FIELDS`) are in no copy.
 fn shareable<'a>(
     ifd0: &'a Ifd,
     exif: &'a Ifd,
@@ -1314,8 +1278,7 @@ fn shareable<'a>(
     })
 }
 
-/// Returns the EXIF thumbnail of the block `t`: the JPEG that IFD1 points at, or `None` when the
-/// block has none or it lies past the block.
+/// The JPEG that IFD1 points at, or `None` when there is none or it lies past the block.
 fn exif_thumbnail<'a>(t: &Tiff<'a>) -> Option<&'a [u8]> {
     let ifd0 = t.u32(4)? as usize;
     let ifd1 = t.u32(ifd0 + 2 + 12 * t.u16(ifd0)? as usize)? as usize;
@@ -1328,9 +1291,9 @@ fn exif_thumbnail<'a>(t: &Tiff<'a>) -> Option<&'a [u8]> {
     t.data.get(at..at.checked_add(len)?)
 }
 
-/// Returns the names of the tags of the EXIF block `raw` that Copy for Sharing can leave out
-/// (`shared_tag_name`), and `EXIF_THUMBNAIL` when it has one. The tags every copy keeps
-/// (`is_always_shared`) are not among them. Returns nothing for a block without a TIFF header.
+/// Of the tags that Copy for Sharing can leave out, and `EXIF_THUMBNAIL` when the block has one.
+/// The tags every copy keeps (`is_always_shared`) are not among them. Nothing for a block without a
+/// TIFF header.
 pub fn shared_tag_names(raw: &[u8]) -> Vec<String> {
     let Some((t, ifd0, exif, gps)) = ifds(raw) else {
         return Vec::new();
@@ -1345,19 +1308,18 @@ pub fn shared_tag_names(raw: &[u8]) -> Vec<String> {
     names
 }
 
-/// Makes a new EXIF block for a copy for sharing. It holds the tags of `raw` that `keeps` keeps
-/// by their names (`shared_tag_name`), and always the orientation, the colour space and the
-/// Interop directory's index and version, which decide how the image looks. Its other entries
-/// are not taken, as a crafted one could point at the GPS directory's values. Nothing else of
-/// `raw` is in it: each value is copied on its own into a block made new, so the bytes of a tag
-/// left out cannot linger in it. The block is written in `raw`'s byte order, so the values are
-/// copied as they are. The EXIF thumbnail (IFD1) is in it, as a JPEG, only when `keeps` keeps
+/// A new EXIF block for a copy for sharing, of the tags of `raw` that `keeps` keeps by their names
+/// (`shared_tag_name`), and always the orientation, the colour space and the Interop directory's
+/// index and version, which decide how the image looks. Its other entries are not taken, as a
+/// crafted one could point at the GPS directory's values. Each value is copied on its own, so the
+/// bytes of a tag left out cannot linger in the block. It is written in `raw`'s byte order, so the
+/// values are copied as they are. The thumbnail (IFD1) is in it only when `keeps` keeps
 /// `EXIF_THUMBNAIL`. With `keeps_hdr_headroom`, a maker note left out of an iPhone's photo is
 /// written new with only its HDR headroom and gain (`apple_hdr_maker_note`), which its gain map
-/// needs. Returns `None` when `raw` has no TIFF header or nothing is kept.
-/// shortcut: a kept MakerNote moves to where the new block puts it, so a maker note that points
-/// at offsets from the TIFF header (Canon) loses them, as in every tool that writes a new block;
-/// move its offsets too if users need a maker note kept whole.
+/// needs. `None` when `raw` has no TIFF header or nothing is kept.
+/// shortcut: a kept MakerNote moves to where the new block puts it, so a maker note that points at
+/// offsets from the TIFF header (Canon) loses them, as in every tool that writes a new block; move
+/// its offsets too if users need a maker note kept whole.
 pub fn shared_block(
     raw: &[u8],
     keeps: &dyn Fn(&str) -> bool,
@@ -1365,8 +1327,8 @@ pub fn shared_block(
 ) -> Option<Vec<u8>> {
     let (t, ifd0, exif, gps) = ifds(raw)?;
     // The value bytes taken so far. A real block holds no more of them than its own size, but a
-    // crafted one can name one large value from every entry, which would fill memory if each
-    // were copied. Such a block is refused whole.
+    // crafted one can name one large value from every entry, which would fill memory if each were
+    // copied. Such a block is refused whole.
     let taken = std::cell::Cell::new(0usize);
     let value = |e: &Entry| {
         let len = type_size(e.field_type).checked_mul(e.count as usize)?;
@@ -1411,11 +1373,9 @@ pub fn shared_block(
     write_block(t.is_little_endian, dirs, thumbnail)
 }
 
-/// Makes a new iPhone maker note that holds only the HDR headroom and gain
-/// (`APPLE_HDR_TAGS`) of the maker note `maker_note`. Chrome and Apple read them to show the
-/// photo's HDR gain map, and they are numbers that say nothing of the place, the camera or the
-/// owner. Every other tag of the maker note is left out. Returns `None` when `maker_note` is no
-/// iPhone's (`APPLE_MAKER_NOTE_HEADER`) or has no HDR headroom.
+/// Only the HDR headroom and gain (`APPLE_HDR_TAGS`) of `maker_note`. Chrome and Apple read them to
+/// show the photo's HDR gain map, and they are numbers that say nothing of the place, the camera or
+/// the owner. `None` when `maker_note` is no iPhone's or has no HDR headroom.
 fn apple_hdr_maker_note(maker_note: &[u8]) -> Option<Vec<u8>> {
     if !maker_note.starts_with(APPLE_MAKER_NOTE_HEADER) {
         return None;
@@ -1454,11 +1414,11 @@ fn apple_hdr_maker_note(maker_note: &[u8]) -> Option<Vec<u8>> {
     Some(out)
 }
 
-/// Writes a new TIFF block of the directories `dirs` (IFD0, Exif, GPS, Interop and IFD1, whose
-/// entries are made here for `thumbnail`), in the byte order `little` says. The pointers between
-/// them are added for the directories that have entries. The directories come one after the
-/// other from byte 8, and the values longer than four bytes after them, the thumbnail first.
-/// Returns `None` when there is nothing to write.
+/// A TIFF block of the directories `dirs` (IFD0, Exif, GPS, Interop and IFD1, whose entries are
+/// made here for `thumbnail`), in the byte order `little` says. The pointers between them are added
+/// for the directories that have entries. The directories come one after the other from byte 8, and
+/// the values longer than four bytes after them, the thumbnail first. `None` when there is nothing
+/// to write.
 fn write_block(little: bool, mut dirs: [NewIfd; 5], thumbnail: Option<&[u8]>) -> Option<Vec<u8>> {
     let p16 = |v: u16| {
         if little {
@@ -1541,12 +1501,11 @@ fn write_block(little: bool, mut dirs: [NewIfd; 5], thumbnail: Option<&[u8]>) ->
     Some(out)
 }
 
-/// Moves the offsets of the images that the index of an MPF segment names (a phone's second
-/// image or gain map after the main one) by `by` bytes, and sets the size of the first, the
-/// main image, to `first_size`. A copy for sharing that keeps them calls it, because the
-/// metadata before the main image changed, while the images after it are copied as they are.
-/// `mpf` is the segment's contents, from "MPF\0". Returns `None`, with nothing changed, when its
-/// index cannot be read.
+/// Of the images that the index of an MPF segment names (a phone's second image or gain map after
+/// the main one), by `by` bytes, and the size of the first, the main image, is set to `first_size`.
+/// In a copy for sharing that keeps them, the metadata before the main image changed, while the
+/// images after it are copied as they are. `mpf` is the segment's contents, from "MPF\0". `None`,
+/// with nothing changed, when its index cannot be read.
 pub fn shift_mp_offsets(mpf: &mut [u8], by: i64, first_size: u32) -> Option<()> {
     let (start, n, little) = mp_index(mpf)?;
     let index = mpf.get_mut(start..start.checked_add(16 * n)?)?;
@@ -1583,9 +1542,8 @@ pub fn shift_mp_offsets(mpf: &mut [u8], by: i64, first_size: u32) -> Option<()> 
     Some(())
 }
 
-/// Returns where the index of the MPF segment `mpf` (its contents, from "MPF\0") starts in it,
-/// how many entries of 16 bytes it has, and whether they are little-endian. Returns `None` when
-/// the index cannot be read.
+/// Where the index starts in `mpf` (the segment's contents, from "MPF\0"), how many entries of 16
+/// bytes it has, and whether they are little-endian. `None` when it cannot be read.
 fn mp_index(mpf: &[u8]) -> Option<(usize, usize, bool)> {
     let (t, ifd0, _, _) = ifds(mpf.get(4..)?)?;
     let e = find(&ifd0, 0xb002).filter(|e| e.field_type == UNDEFINED)?;
@@ -1596,9 +1554,9 @@ fn mp_index(mpf: &[u8]) -> Option<(usize, usize, bool)> {
     ))
 }
 
-/// Returns the entries of the index of the MPF segment `mpf` (its contents, from "MPF\0"), one
-/// for each image: its attribute, its size, and its offset from the segment's TIFF header,
-/// which is 0 for the main image. Returns `None` when the index cannot be read.
+/// One for each image that the index of `mpf` (the segment's contents, from "MPF\0") names: its
+/// attribute, its size, and its offset from the segment's TIFF header, which is 0 for the main
+/// image. `None` when the index cannot be read.
 pub fn mp_entries(mpf: &[u8]) -> Option<Vec<[u32; 3]>> {
     let (start, n, little) = mp_index(mpf)?;
     let index = mpf.get(start..start.checked_add(16 * n)?)?;
@@ -1618,11 +1576,10 @@ pub fn mp_entries(mpf: &[u8]) -> Option<Vec<[u32; 3]>> {
     )
 }
 
-/// Reads the EXIF block of `file` through `dec`, the image crate's decoder of it. A PNG keeps
-/// EXIF in an eXIf chunk, which the decoder reads, or in the text chunk that exiv2 (digiKam,
-/// GIMP) and older ImageMagick write (`png_exif`). This is the one reader of an EXIF block the
+/// Through `dec`, the image crate's decoder of `file`. A PNG keeps EXIF in an eXIf chunk, which the
+/// decoder reads, or in a text chunk (`png_exif`). This is the one reader of an EXIF block the
 /// image crate decodes, so the panel, the date sort and a copy or turned file all see the same.
-/// Returns `Ok(None)` when there is none, and an error when it could not be read.
+/// `Ok(None)` when there is none, and an error when it could not be read.
 pub fn block_from_decoder<'a>(
     file: impl ImageBytes<'a>,
     dec: &mut impl image::ImageDecoder,
@@ -1638,13 +1595,12 @@ pub fn block_from_decoder<'a>(
     }
 }
 
-/// Reads the orientation that the image `dec` decodes is turned upright by. It is the decoder's
-/// own, or else the one in `exif`, the EXIF block `block_from_decoder` read of it, as the info
-/// panel reads it. It is the one reader of it, so the view, a turned or copied file and the info
-/// panel agree. The decoder finds none in a PNG's text chunk, nor in an EXIF block that starts with
-/// "Exif\0\0", as some programs write a WebP's. Before, such a photo was shown unturned while the
-/// panel said "Rotate 90 CW". The caller reads `exif` once for this and its other uses, because for
-/// a PNG without an eXIf chunk `block_from_decoder` opens the file again.
+/// The orientation that the image `dec` decodes is turned upright by: the decoder's own, or else
+/// the one in `exif`, the block `block_from_decoder` read of it. It is the one reader of it, so the
+/// view, a turned or copied file and the info panel agree. The decoder finds none in a PNG's text
+/// chunk, nor in an EXIF block that starts with "Exif\0\0", as some programs write a WebP's. The
+/// caller reads `exif` once for this and its other uses, because for a PNG without an eXIf chunk
+/// `block_from_decoder` opens the file again.
 pub fn stored_orientation(dec: &mut impl image::ImageDecoder, exif: Option<&[u8]>) -> Orientation {
     let own = dec.orientation().unwrap_or(Orientation::NoTransforms);
     if own != Orientation::NoTransforms {
@@ -1653,11 +1609,10 @@ pub fn stored_orientation(dec: &mut impl image::ImageDecoder, exif: Option<&[u8]
     exif.and_then(orientation).unwrap_or(own)
 }
 
-/// Reads the EXIF block of a PNG with the png crate: its eXIf chunk, or else the text chunk
-/// that exiv2 (digiKam, GIMP) and older ImageMagick write, named "Raw profile type exif" or
-/// "Raw profile type APP1", plain, compressed (zTXt) or international (iTXt). Returns
-/// `Ok(None)` for a PNG without one, and an error when the png crate cannot read the file, of
-/// the kind `InvalidData` when the file is no PNG it reads.
+/// With the png crate: its eXIf chunk, or else the text chunk that exiv2 (digiKam, GIMP) and older
+/// ImageMagick write, named "Raw profile type exif" or "Raw profile type APP1", plain, compressed
+/// (zTXt) or international (iTXt). `Ok(None)` for a PNG without one, and an error of the kind
+/// `InvalidData` when the file is no PNG the crate reads.
 fn png_exif<'a>(file: impl ImageBytes<'a>) -> std::io::Result<Option<Vec<u8>>> {
     // shortcut: only the text before the pixels is read, where exiv2 and ImageMagick put it,
     // so the panel and the date sort do not read a whole PNG; read the chunks after IDAT too if
@@ -1676,17 +1631,16 @@ fn png_exif<'a>(file: impl ImageBytes<'a>) -> std::io::Result<Option<Vec<u8>>> {
     Ok(png_texts(info, &KEYS).find_map(|text| raw_profile(&text)))
 }
 
-/// Reads the EXIF block, XMP packet and Photoshop resources of the PNG `data` from every chunk
-/// of `PNG_METADATA_TEXT` and its eXIf, before the pixels or after them, plain or compressed.
-/// The first of each kind is taken. What cannot be read is left `None`, as is all of it for a
-/// file the png crate cannot read, and the chunks after a broken one are not read.
+/// From every chunk of `PNG_METADATA_TEXT` and its eXIf, before the pixels or after them, plain or
+/// compressed. The first of each kind is taken. What cannot be read is left `None`, and the chunks
+/// after a broken one are not read.
 pub(crate) fn png_metadata(data: &[u8]) -> PngMetadata {
     let mut found = PngMetadata::default();
     let Ok(mut reader) = png::Decoder::new(std::io::Cursor::new(data)).read_info() else {
         return found;
     };
-    // The pixels are passed over, not decoded, to reach the chunks after them. A chunk that
-    // cannot be read ends the walk, and what was read before it is kept.
+    // The pixels are passed over, not decoded, to reach the chunks after them. A chunk that cannot
+    // be read ends the walk, and what was read before it is kept.
     let _ = reader.finish();
     let info = reader.info();
     found.exif = info.exif_metadata.as_deref().map(<[u8]>::to_vec);
@@ -1705,8 +1659,7 @@ pub(crate) fn png_metadata(data: &[u8]) -> PngMetadata {
     found
 }
 
-/// Returns what the PNG chunk `name` with the data `data` holds of `PNG_METADATA_TEXT`, or
-/// `None` when it is none of them.
+/// `None` when the chunk is none of `PNG_METADATA_TEXT`.
 pub(crate) fn png_metadata_kind(name: &[u8], data: &[u8]) -> Option<PngMetadataKind> {
     if name == b"eXIf" {
         return Some(PngMetadataKind::Exif);
@@ -1720,8 +1673,8 @@ pub(crate) fn png_metadata_kind(name: &[u8], data: &[u8]) -> Option<PngMetadataK
         .map(|(_, kind)| *kind)
 }
 
-/// Returns the texts of the PNG's text chunks named one of `keys`, plain, compressed (zTXt) or
-/// international (iTXt), as the png crate read them before the pixels.
+/// The text chunks named one of `keys`, plain, compressed (zTXt) or international (iTXt), as the
+/// png crate read them before the pixels.
 pub(crate) fn png_texts<'a>(
     info: &'a png::Info,
     keys: &'a [&[u8]],
@@ -1748,20 +1701,17 @@ pub(crate) fn png_texts<'a>(
     (plain.chain(zipped).chain(international)).flatten()
 }
 
-/// Reads the EXIF block of an ImageMagick raw profile: a line with its type, a line with its
-/// length in bytes, then the bytes in hex over several lines. exiv2 writes "Exif\0\0" before
-/// the TIFF header, and so may APP1, so the block starts at the TIFF header, as exiv2 reads it
-/// and as an eXIf chunk holds it. Returns `None` for a profile that is cut short, not hex, or
-/// without a TIFF header.
+/// The EXIF block of an ImageMagick raw profile (`raw_profile_bytes`), from its TIFF header, as
+/// exiv2 and APP1 may write "Exif\0\0" before it. `None` for a profile that is cut short, not hex,
+/// or without a TIFF header.
 fn raw_profile(text: &str) -> Option<Vec<u8>> {
     let bytes = raw_profile_bytes(text)?;
     let at = (bytes.windows(4)).position(|w| w == b"II*\0" || w == b"MM\0*")?;
     Some(bytes[at..].to_vec())
 }
 
-/// Reads the bytes of an ImageMagick raw profile of any type: a line with its type, a line with
-/// its length in bytes, then the bytes in hex over several lines. Returns `None` for a profile
-/// that is cut short or not hex.
+/// Of any type: a line with its type, a line with its length in bytes, then the bytes in hex over
+/// several lines. `None` for a profile that is cut short or not hex.
 pub(crate) fn raw_profile_bytes(text: &str) -> Option<Vec<u8>> {
     let mut words = text.split_ascii_whitespace();
     let _kind = words.next()?;
@@ -1776,13 +1726,12 @@ pub(crate) fn raw_profile_bytes(text: &str) -> Option<Vec<u8>> {
         .collect()
 }
 
-/// Returns whether a value of `count` items of the type `kind` is stored in its IFD entry
-/// itself, as one of up to four bytes is, rather than at the offset the entry gives.
+/// A value of up to four bytes is, and a longer one is at the offset the entry gives.
 fn value_is_in_the_entry(kind: u16, count: u32) -> bool {
     type_size(kind) * count as usize <= 4
 }
 
-/// The size in bytes of one value of the TIFF type `kind`.
+/// In bytes, of one value.
 fn type_size(kind: u16) -> usize {
     match kind {
         SHORT | 8 => 2,
@@ -1792,7 +1741,7 @@ fn type_size(kind: u16) -> usize {
     }
 }
 
-/// The TIFF block with its IFD0, Exif and GPS directories.
+/// The block with its IFD0, Exif and GPS directories.
 fn ifds(raw: &[u8]) -> Option<(Tiff<'_>, Ifd, Ifd, Ifd)> {
     let data = raw.strip_prefix(b"Exif\0\0").unwrap_or(raw);
     // JPEG XL's Exif box starts with a 4-byte offset to the TIFF header.
@@ -1891,14 +1840,13 @@ fn parse(raw: &[u8]) -> Vec<(&'static str, String)> {
     rows
 }
 
-/// Returns the label of the EXIF row that the template field `field` names (`FIELDS`), or
-/// `None` when it names none.
+/// `None` when `field` names no row (`FIELDS`).
 pub fn label_of_field(field: &str) -> Option<&'static str> {
     FIELDS.iter().find(|f| f.0 == field).map(|f| f.1)
 }
 
-/// Returns a row's value as the panel shows it, with the flash's in the language in use. The
-/// rows keep English, which the exif: search and the print caption's %flash% read.
+/// As the panel shows it, with the flash's in the language in use. The rows keep English, which the
+/// exif: search and the print caption's %flash% read.
 pub fn shown_value(label: &str, value: &str) -> crate::support::format::ShownText {
     match (label, value) {
         ("Flash", "Fired") => crate::support::lang::tr("Fired"),
@@ -1909,10 +1857,8 @@ pub fn shown_value(label: &str, value: &str) -> crate::support::format::ShownTex
 
 #[cfg(test)]
 mod tests {
-    /// A PNG's EXIF, XMP and Photoshop resources are read from every chunk of
-    /// `PNG_METADATA_TEXT`, plain, compressed (zTXt) and international and compressed (iTXt),
-    /// also after the pixels, where ExifTool adds them. A turn drops these chunks, so each one
-    /// it drops must be read here.
+    /// Plain, compressed (zTXt) and international and compressed (iTXt), also after the pixels,
+    /// where ExifTool adds them. A turn drops these chunks, so each one it drops must be read here.
     #[test]
     fn png_metadata_reads_every_form_wherever_it_stands() {
         use crate::support::test_support::{CANON_EXIF, png_with_texts, raw_profile_text};
@@ -1934,7 +1880,7 @@ mod tests {
         }
     }
 
-    /// A damaged PNG's metadata is read or not, never a panic.
+    /// Read or not, never a panic.
     #[test]
     fn survives_broken_png_metadata() {
         use crate::support::test_support::{CANON_EXIF, png_with_texts, raw_profile_text};
@@ -1945,7 +1891,7 @@ mod tests {
         }
     }
 
-    /// A damaged HEIC's EXIF block is found or not, never a panic.
+    /// Found or not, never a panic.
     #[test]
     fn survives_broken_heif_heads() {
         let dir = crate::support::test_support::temp_dir();
@@ -1957,9 +1903,8 @@ mod tests {
         }
     }
 
-    /// A TIFF's first IFD read for one entry (`first_ifd_entry`), broken in thousands of ways,
-    /// is read without a panic. The good one gives its value's place: in the entry itself for
-    /// four bytes, and at its offset for more.
+    /// Without a panic. The good one gives its value's place: in the entry itself for four bytes,
+    /// and at its offset for more.
     #[test]
     fn survives_broken_tiff_heads() {
         // IFD0 at 8 with two entries, then no next IFD, then "<x:xmp/>" at 38.
@@ -1980,9 +1925,9 @@ mod tests {
         assert_eq!(not_tiff.unwrap(), super::FirstIfdEntry::NotClassicTiff);
     }
 
-    /// A RAW whose preview is not in its first MB is read whole for its EXIF, and that read
-    /// counts in the decodes' budget, as the sort by date and the "exif:" search read many
-    /// such files at once. Before, each thread of the pass held up to 512 MB outside it.
+    /// One whose preview is not in its first MB, as the sort by date and the "exif:" search read
+    /// many such files at once. Risk: each thread of the pass holds up to 512 MB outside the
+    /// budget.
     #[test]
     fn a_raw_read_whole_for_its_exif_counts_in_the_budget() {
         let dir = crate::support::test_support::temp_dir();
@@ -2003,8 +1948,8 @@ mod tests {
         assert!(held >= bytes.len() as u64, "{held}");
     }
 
-    /// A PNG's EXIF in the text chunk that exiv2 and ImageMagick write is read for the panel
-    /// and the date sort, in each kind of text chunk, with "Exif\0\0" before it or not.
+    /// As exiv2 and ImageMagick write it, in each kind of text chunk, with "Exif\0\0" before it or
+    /// not.
     #[test]
     fn reads_exif_from_png_text() {
         use crate::support::test_support::{CANON_EXIF, png_with_raw_profile};
@@ -2036,7 +1981,7 @@ mod tests {
         assert_eq!(read_exif_block(&file).unwrap(), None);
     }
 
-    /// A date written with dashes reads in EXIF's own form, so it sorts among the others.
+    /// So it sorts among the others.
     #[test]
     fn a_date_with_dashes_reads_with_colons() {
         use crate::support::test_support::CANON_EXIF;
@@ -2052,8 +1997,7 @@ mod tests {
         assert_eq!(date(&file, false).as_deref(), Some("2020:01:02 03:04:05"));
     }
 
-    /// A damaged PNG raw profile, and a damaged PNG around one, give an EXIF block or none,
-    /// never a panic.
+    /// And a damaged PNG around one: an EXIF block or none, never a panic.
     #[test]
     fn survives_broken_png_raw_profiles() {
         use crate::support::test_support::{CANON_EXIF, broken, png_with_raw_profile};
@@ -2081,8 +2025,8 @@ mod tests {
         assert_eq!(exposure(2.0), "2 s");
     }
 
-    /// With Auto Rotate off the view showed the pixels as stored: a quarter turn saved on a
-    /// photo stored at 6 is 6, as the user saw it upright; with Auto Rotate on it is 3.
+    /// With Auto Rotate off the view showed the pixels as stored: a quarter turn saved on a photo
+    /// stored at 6 is 6. With Auto Rotate on it is 3.
     #[test]
     fn saves_the_turn_on_what_was_shown() {
         use image::metadata::Orientation as O;
@@ -2117,7 +2061,7 @@ mod tests {
         assert_eq!(turned(1, 1, true), 7);
     }
 
-    /// Adobe RGB from ColorSpace 2, or uncalibrated with R03; sRGB and R98 are not.
+    /// ColorSpace 2, or uncalibrated with R03. sRGB and R98 are not.
     #[test]
     fn tells_adobe_rgb() {
         // IFD0 with a pointer to the Exif IFD (at 26): ColorSpace, and a pointer to Interop.
@@ -2139,9 +2083,8 @@ mod tests {
         assert!(!super::is_adobe_rgb(b"junk"));
     }
 
-    /// Bytes between a JPEG's segments that are no marker, which some phones and editors write,
-    /// are skipped as decoders skip them, so the image data after them is found, as it is by
-    /// Copy for Sharing's walk.
+    /// Ones that are no marker, which some phones and editors write, are skipped as decoders skip
+    /// them.
     #[test]
     fn finds_the_scan_after_bytes_between_segments() {
         let mut jpeg = Vec::new();
@@ -2157,8 +2100,8 @@ mod tests {
         assert_eq!(super::jpeg_scan_start(&junky), Some(scan + moved));
     }
 
-    /// The EXIF block from the head of a JPEG; past the head, as after big other segments, from
-    /// the whole file; none if the image data comes first.
+    /// Past the head, as after big other segments, it is read from the whole file. There is none if
+    /// the image data comes first.
     #[test]
     fn reads_jpeg_exif_from_head() {
         let dir = crate::support::test_support::temp_dir();
@@ -2206,8 +2149,8 @@ mod tests {
         assert_eq!(from_head(), Some(None));
     }
 
-    /// An orientation field with several values points elsewhere, maybe out of the EXIF block
-    /// into the picture: it is refused and the file left as it was.
+    /// It points elsewhere, maybe out of the EXIF block into the picture. The file is left as it
+    /// was.
     #[test]
     fn refuses_an_orientation_field_with_several_values() {
         let dir = crate::support::test_support::temp_dir();
@@ -2228,8 +2171,7 @@ mod tests {
         std::fs::write(&file, &jpeg).unwrap();
         assert!(super::write_orientation(&file, 1, false, true).is_err());
         assert_eq!(std::fs::read(&file).unwrap(), jpeg);
-        // An entry at the very end of the block, with no room for its value; and IFD0 past the
-        // block. Both refused, the file as it was.
+        // And IFD0 past the block.
         for app1 in [
             b"Exif\0\0MM\0*\0\0\0\x08\0\x01\x01\x12\0\x03\0\0\0\x01".as_slice(),
             b"Exif\0\0MM\0*\0\0\0\x40\0\0".as_slice(),
@@ -2299,8 +2241,8 @@ mod tests {
         assert_eq!(o(&file), image::metadata::Orientation::NoTransforms);
     }
 
-    /// A little-endian TIFF block: IFD0 with Make, Model and an Exif IFD with exposure,
-    /// aperture and ISO.
+    /// A little-endian block: IFD0 with Make, Model and an Exif IFD with exposure, aperture and
+    /// ISO.
     #[test]
     fn parses_common_fields() {
         let d = sample();
@@ -2322,8 +2264,7 @@ mod tests {
         super::parse(&bad);
     }
 
-    /// An entry that says it has no values, or fewer than are read, shows nothing: an
-    /// aperture of count 0 showed an "f/" made of the next entry's tag and type.
+    /// Risk: an aperture of count 0 shows an "f/" made of the next entry's tag and type.
     #[test]
     fn reads_only_the_values_an_entry_has() {
         let mut d = sample();
@@ -2335,7 +2276,7 @@ mod tests {
         assert!(rows.iter().any(|(k, _)| *k == "Exposure"));
     }
 
-    /// A GPS position stored as degrees alone, one value where the standard has three: shown.
+    /// One value where the standard has three.
     #[test]
     fn reads_a_gps_position_of_degrees_alone() {
         let mut d = b"Exif\0\0II*\0\x08\0\0\0".to_vec();
@@ -2366,8 +2307,8 @@ mod tests {
         );
     }
 
-    /// A block with every field the panel shows gives a row for each of `FIELDS`, in their
-    /// order, so `--remote info`, which prints only those, misses none of `parse`'s rows.
+    /// In their order, for a block with every field the panel shows, so `--remote info`, which
+    /// prints only `FIELDS`, misses none of `parse`'s rows.
     #[test]
     fn the_rows_are_the_labels() {
         let d = crate::support::test_support::exif_with_every_row();
@@ -2376,7 +2317,7 @@ mod tests {
         assert_eq!(labels, super::FIELDS.map(|f| f.1), "{rows:?}");
     }
 
-    /// An EXIF block with strings, rationals, a short and the Exif directory.
+    /// With strings, rationals, a short and the Exif directory.
     fn sample() -> Vec<u8> {
         let mut d = b"Exif\0\0II*\0\x08\0\0\0".to_vec();
         let entry = |d: &mut Vec<u8>, tag: u16, kind: u16, count: u32, value: u32| {
@@ -2404,9 +2345,7 @@ mod tests {
         d
     }
 
-    /// An Exif directory named by a pointer of type IFD (13), as libtiff writes it, is read for
-    /// the panel and kept in a copy. Before, only SHORT and LONG pointers were followed, so the
-    /// panel showed no date or exposure and a copy lost the whole Exif directory.
+    /// As libtiff writes the Exif directory's (13), for the panel and in a copy.
     #[test]
     fn follows_a_pointer_of_type_ifd() {
         let mut block = crate::support::test_support::CANON_EXIF.to_vec();
@@ -2420,8 +2359,7 @@ mod tests {
         assert!(copy.ends_with(b"03:04:05\0"));
     }
 
-    /// A copy's block drops the fields of IFD0 that describe the stored pixels of a RAW, such
-    /// as its size, its SubIFDs and the DNG version, and keeps the camera and the date.
+    /// Such as its size, its SubIFDs and the DNG version. The camera and the date are kept.
     #[test]
     fn a_copy_drops_the_fields_of_the_raw_pixels() {
         let entry = |d: &mut Vec<u8>, tag: u16, kind: u16, count: u32, value: u32| {
@@ -2460,7 +2398,7 @@ mod tests {
         );
     }
 
-    /// A PNG's or WebP's EXIF that cannot be read stays as it is when the image is saved turned.
+    /// A PNG's or WebP's, when the image is saved turned.
     #[test]
     fn keeps_unreadable_exif() {
         let mut block = b"Exif\0\0not a TIFF header".to_vec();
@@ -2468,7 +2406,7 @@ mod tests {
         assert_eq!(block, b"Exif\0\0not a TIFF header");
     }
 
-    /// Turned upright: orientation 1, and no EXIF thumbnail (IFD1) left the old way up.
+    /// Orientation 1, and no thumbnail (IFD1) left the old way up.
     #[test]
     fn sets_upright_without_thumbnail() {
         // IFD0 at 8 with the orientation 6, then IFD1 at 26.
@@ -2481,9 +2419,8 @@ mod tests {
         assert_eq!(block[28..32], [0, 0, 0, 0]);
     }
 
-    /// Turned upright or cropped, a copy keeps no EXIF thumbnail of the whole frame: its bytes
-    /// are cleared, not only unlinked, as a crop shared was found to hold the camera's thumbnail
-    /// of what was cut away.
+    /// Its bytes, not only its pointer. Risk: a crop shared holds the camera's thumbnail of what
+    /// was cut away.
     #[test]
     fn clears_the_exif_thumbnail() {
         let entry = |d: &mut Vec<u8>, tag: u16, kind: u16, value: u32| {
@@ -2505,8 +2442,8 @@ mod tests {
         super::set_upright(&mut d, (1, 1)).unwrap();
         assert!(!d.windows(2).any(|w| w == b"\xff\xd8"));
         assert_eq!(d.len(), 6 + 62);
-        // An uncompressed thumbnail in two strips: both cleared. IFD1 at 26 with StripOffsets
-        // (two LONGs at 0x38) and StripByteCounts (two SHORTs, inline), the strips at 0x40, 0x44.
+        // An uncompressed thumbnail in two strips. IFD1 at 26 with StripOffsets (two LONGs at 0x38)
+        // and StripByteCounts (two SHORTs, inline), the strips at 0x40, 0x44.
         let mut d = b"Exif\0\0II*\0\x08\0\0\0".to_vec();
         d.extend(1u16.to_le_bytes());
         entry(&mut d, 0x0112, 3, 6);
@@ -2528,10 +2465,9 @@ mod tests {
         assert_eq!(&d[6 + 0x40..], [0; 8]);
     }
 
-    /// A copy keeps no thumbnail where IFD0 comes after IFD1 and the thumbnail, as a turn saved
-    /// by `add_orientation` leaves it. The copy's steps run as `save::derived_metadata` runs
-    /// them. Before, `drop_pixel_fields` cleared IFD0's pointer to IFD1, so `set_upright` found no
-    /// thumbnail to clear, and the cut kept its bytes: a crop held the whole frame.
+    /// As a turn saved by `add_orientation` leaves it. The copy's steps run as
+    /// `save::derived_metadata` runs them. Risk: `drop_pixel_fields` clears the pointer to IFD1
+    /// first, and a crop holds the whole frame.
     #[test]
     fn a_copy_clears_a_thumbnail_before_ifd0() {
         let entry = |d: &mut Vec<u8>, tag: u16, kind: u16, value: u32| {
@@ -2562,7 +2498,7 @@ mod tests {
         assert_eq!(super::orientation(&copy), Some(upright));
     }
 
-    /// A copy's EXIF says its own pixel sizes, not the original's, in a SHORT or a LONG field.
+    /// Not the original's, in a SHORT or a LONG field.
     #[test]
     fn sets_the_pixel_sizes_of_a_copy() {
         let entry = |d: &mut Vec<u8>, tag: u16, kind: u16, value: u32| {
@@ -2591,9 +2527,8 @@ mod tests {
         assert_eq!((size(0xa002), size(0xa003)), (Some(400), Some(50)));
     }
 
-    /// A block for sharing is made new of the tags kept: the exposure kept, the camera's make
-    /// and model are nowhere in it, and the orientation, which every copy keeps, is. A thumbnail
-    /// in IFD1 comes along only when it is kept, and is then where the new IFD1 says.
+    /// The exposure kept, the make and model are nowhere in it, and the orientation, which every
+    /// copy keeps, is. A thumbnail in IFD1 comes along only when it is kept.
     #[test]
     fn a_shared_block_holds_only_what_is_kept() {
         let mut block = sample();
@@ -2626,8 +2561,7 @@ mod tests {
         assert_eq!(super::exif_thumbnail(&t), Some(&b"THMB"[..]));
     }
 
-    /// A block for sharing takes only the Interop directory's own tags, the index and its
-    /// version, and never an entry of it that points at the GPS directory's text.
+    /// The index and its version, and never an entry that points at the GPS directory's text.
     #[test]
     fn a_shared_block_takes_only_interops_own_tags() {
         let entry = |d: &mut Vec<u8>, tag: u16, kind: u16, count: u32, value: u32| {
@@ -2660,13 +2594,12 @@ mod tests {
         assert!(has(b"R98\0") && !has(b"WGS-84-SECRET"));
     }
 
-    /// Blocks and a JPEG broken in thousands of ways, as a damaged or crafted file has them:
-    /// read without a panic, cut for a copy within the block, and turned upright without
-    /// writing past the block.
+    /// Blocks and a JPEG broken in thousands of ways are read, cut for a copy within the block, and
+    /// turned upright without a write past the block.
     #[test]
     fn survives_broken_blocks() {
-        // Many text fields that all name the same large part of the block: each is read only up
-        // to MAX_TEXT, so they come to little, not to their count times the part's size.
+        // Many text fields that all name the same large part of the block: each is read only up to
+        // MAX_TEXT.
         let n = 200u16;
         let blob = vec![b'a'; 100_000];
         let at = 8 + 2 + 12 * n as u32 + 4;
@@ -2682,8 +2615,7 @@ mod tests {
         big.extend(&blob);
         let read: usize = super::fields(&big).iter().map(|f| f.2.len()).sum();
         assert!(read > 0 && read <= n as usize * super::MAX_TEXT, "{read}");
-        // A copy for sharing takes no more value bytes than the block holds. Before, it copied
-        // the part once for each field, which a block of 64 MB made 64 GB.
+        // Risk: a block of 64 MB copied once for each field makes 64 GB.
         let shared = super::shared_block(&big, &|_| true, false);
         assert!(shared.is_none_or(|b| b.len() <= big.len()));
         // A tag named twice is taken once, the first time.
@@ -2712,8 +2644,7 @@ mod tests {
                 assert_eq!(block.len(), len);
             }
         }
-        // An iPhone's maker note of only the HDR headroom and gain is made again as it is, and
-        // a broken one gives at most as much.
+        // Made again as it is, and a broken one gives at most as much.
         let apple = b"Apple iOS\0\0\x01MM\0\x02\0\x21\0\x0a\0\0\0\x01\0\0\0\x2c\
                       \0\x30\0\x0a\0\0\0\x01\0\0\0\x34\0\0\0\0\
                       \0\0\0\x03\0\0\0\x02\0\0\0\x01\0\0\0\x04";
@@ -2736,8 +2667,7 @@ mod tests {
         with_exif.extend(mm);
         with_exif.extend(&jpeg[2..]);
         assert!(super::oriented(with_exif.clone(), 1, false, true).is_ok());
-        // An orientation of 9 or 257, which the view shows unturned, is turned from 1: a
-        // quarter turn clockwise saves 6.
+        // The view shows them unturned, so a quarter turn clockwise saves 6.
         for value in [9u16, 257] {
             let mut odd = with_exif.clone();
             let at = (odd.windows(4))
@@ -2763,8 +2693,7 @@ mod tests {
         }
     }
 
-    /// A JPEG of more segments than `MAX_JPEG_SEGMENTS`, tiny ones that a crafted file holds by
-    /// the million, is not read into a list many times its size.
+    /// Tiny ones that a crafted file holds by the million. Risk: a list many times the file's size.
     #[test]
     fn a_jpeg_of_too_many_segments_is_not_listed() {
         let segments = super::MAX_JPEG_SEGMENTS + 10;

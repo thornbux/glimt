@@ -8,21 +8,21 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc;
 
-/// The most files whose stars are kept, as only the rows on screen are asked about.
+/// As only the rows on screen are asked about.
 const MOST_KEPT: usize = 20_000;
 
-/// The stars that the files on screen hold themselves, each read once, in the background.
+/// Each file is read once, in the background.
 #[derive(Default)]
 pub(crate) struct FileStars {
-    /// The stars by path, `None` while they are read.
+    /// `None` while they are read.
     known: HashMap<PathBuf, Option<u8>>,
     asked: Option<mpsc::Sender<((), PathBuf)>>,
     found: Receiving<((), PathBuf, Option<u8>)>,
 }
 
 impl FileStars {
-    /// Returns the stars that the file at `path` holds, 0 until they are read, which the first
-    /// call asks for. On a share the read waits for the images `awaited`.
+    /// 0 until they are read, which the first call asks for. On a share the read waits for the
+    /// images `awaited`.
     fn get(&mut self, (ctx, awaited): (&eframe::egui::Context, &ImagesAwaited), path: &Path) -> u8 {
         if let Some(stars) = self.known.get(path) {
             return stars.unwrap_or(0);
@@ -45,8 +45,7 @@ impl FileStars {
         0
     }
 
-    /// Takes the stars read in the background, and returns them by path. A file whose question
-    /// was dropped is asked about again when it is drawn again.
+    /// By path. A file whose question was dropped is asked about again when it is drawn again.
     fn receive(&mut self) -> Vec<(PathBuf, u8)> {
         let mut read = Vec::new();
         loop {
@@ -66,8 +65,7 @@ impl FileStars {
         }
     }
 
-    /// Forgets the stars of `paths`, which changed, and what is still being read, as it may have
-    /// been read before the change.
+    /// And what is still being read, as it may have been read before the change.
     pub(crate) fn forget(&mut self, paths: &[PathBuf]) {
         self.asked = None;
         self.found = Receiving::none();
@@ -77,15 +75,14 @@ impl FileStars {
         }
     }
 
-    /// Forgets every file's stars, so that the rows on screen are read again.
     pub(crate) fn forget_all(&mut self) {
         *self = FileStars::default();
     }
 }
 
 impl crate::App {
-    /// Returns the (mark bits, stars) shown for the file at `path`: its marks and stars in Glimt,
-    /// and with `read_xmp_stars` the stars the file holds itself when Glimt has none for it.
+    /// The marks and stars in Glimt, and with `read_xmp_stars` the stars the file holds itself when
+    /// Glimt has none for it.
     pub(crate) fn marks_shown(&mut self, path: &Path) -> (u8, u8) {
         let own = self.marks.get(path);
         if !self.config.read_xmp_stars || marks::decides_the_stars(own) {
@@ -98,8 +95,8 @@ impl crate::App {
         )
     }
 
-    /// Takes the stars that the files on screen hold. A `stars:` search is run again when it held
-    /// other stars of one of them, so that it never finds a file by other stars than its row shows.
+    /// A `stars:` search is run again when the index held other stars of one of the files, so that
+    /// it never finds a file by other stars than its row shows.
     pub(crate) fn receive_file_stars(&mut self, ctx: &eframe::egui::Context) {
         let mut changed = false;
         for (path, stars) in self.marks.held_by_files().receive() {
@@ -112,8 +109,8 @@ impl crate::App {
         }
     }
 
-    /// Gives the search's index the stars that the rows show, after a reading that may have read a
-    /// file before its row did. So the search never finds a file by other stars than its row shows.
+    /// After a reading that may have read a file before its row did, for the reason
+    /// `receive_file_stars` gives.
     pub(crate) fn give_index_the_stars_of_rows(&mut self) {
         for (path, stars) in &self.marks.held_by_files().known {
             if let (Some(stars), Ok(name)) = (stars, path.strip_prefix(self.folder.dir())) {
@@ -122,8 +119,7 @@ impl crate::App {
         }
     }
 
-    /// Turns `read_xmp_stars` on or off. What was read of the files without it goes, as the
-    /// index then holds no stars.
+    /// What was read of the files without it goes, as the index then holds no stars.
     pub(crate) fn set_read_xmp_stars(&mut self, ctx: &eframe::egui::Context, on: bool) {
         self.config.read_xmp_stars = on;
         self.config.save();
@@ -133,9 +129,9 @@ impl crate::App {
     }
 }
 
-/// Returns the stars that the file at `path` holds itself (`xmp::stars`). A file that cannot be
-/// read, or breaks its reader, has none until it is listed again, as in the search's index: asked
-/// about at each frame, it would be read at each frame.
+/// The stars the file holds itself (`xmp::stars`). A file that cannot be read, or breaks its
+/// reader, has none until it is listed again, as in the search's index. Asked about at each frame,
+/// it would be read at each frame.
 pub(crate) fn stars_held(path: &Path) -> Option<u8> {
     let stars = catch_panic(|| crate::metadata::xmp::stars(path)).flatten();
     Some(stars.unwrap_or(0))
@@ -146,11 +142,10 @@ mod tests {
     use crate::support::test_support::{app_on, run_background_until};
     use crate::ui::actions::Action;
 
-    /// With `read_xmp_stars` the stars in a sidecar show in the list and are found by `stars:`,
-    /// also under a "not" and beside stars set in Glimt, which come first. Stars taken off with
-    /// Alt+0 stay off. Without the setting, which is the default, nothing is read.
-    /// Risk: a search that finds other files than those the list shows stars on, which Select All
-    /// and Delete then act on.
+    /// Also under a "not", and beside stars set in Glimt, which come first. Stars taken off with
+    /// Alt+0 stay off. Without the setting, which is the default, nothing is read. Risk: a search
+    /// finds other files than those the list shows stars on, which Select All and Delete then act
+    /// on.
     #[test]
     fn stars_in_sidecars_show_and_are_found_with_the_setting() {
         let dir = crate::support::test_support::temp_dir();

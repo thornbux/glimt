@@ -1,7 +1,7 @@
-//! Optional marks and ratings (`cargo build --features marks`): Geeqie's marks 1–6 and 0–5
-//! stars, kept by full path in `$XDG_DATA_HOME/glimt/marks`, one file as "bits\tstars\tpath"
-//! lines. They follow files that Glimt copies, moves and renames, and go with those it deletes;
-//! files renamed or moved outside Glimt lose them.
+//! Optional marks and ratings (`cargo build --features marks`): Geeqie's marks 1–6 and 0–5 stars,
+//! kept by full path in `$XDG_DATA_HOME/glimt/marks`, one file of "bits\tstars\tpath" lines. They
+//! follow files that Glimt copies, moves and renames, and go with those it deletes; files renamed
+//! or moved outside Glimt lose them.
 
 use crate::files::config::{OwnPath, fits_on_a_line, old_marks_file};
 use crate::files::file_io::{Checked, ListedFile, Transfer};
@@ -14,69 +14,66 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 /// The mark bit of a file whose stars the user took off (Alt+0) while the stars that files hold
-/// themselves are shown. Without it those would come back. It says nothing beside stars above 0.
-/// A Glimt before 0.132 shows only marks 1 to 6, and keeps the other bits as they are.
+/// themselves are shown. Without it those would come back. It says nothing beside stars above 0. A
+/// Glimt before 0.132 shows only marks 1 to 6, and keeps the other bits as they are.
 const GIVEN_NO_STARS: u8 = 1 << 7;
 
-/// Each marks file as this window's marks hold it: as read, or as its own write left it when
-/// no other window had written since. A refresh that finds it so reads nothing.
+/// Each marks file as this window's marks hold it: as read, or as its own write left it when no
+/// other window had written since. A refresh that finds it so reads nothing.
 static KNOWN_STAMPS: std::sync::Mutex<std::collections::BTreeMap<PathBuf, Option<FileStamp>>> =
     std::sync::Mutex::new(std::collections::BTreeMap::new());
 
-/// Changes sent to the writer and not yet in the file, each counted by a `Working` held until
-/// it is written, also when the write panics.
+/// Changes sent to the writer and not yet in the file, each counted by a `Working` until it is
+/// written, also when the write panics.
 static WRITING: std::sync::LazyLock<std::sync::Arc<std::sync::atomic::AtomicUsize>> =
     std::sync::LazyLock::new(Default::default);
 
-/// The edits sent to the writer thread and not yet taken by it. The writer takes all of them
-/// for one write, so the mark keys pressed while a write waits or runs cost one more write of
-/// the whole file, not one each.
+/// Not yet taken by the writer thread, which takes all of them for one write, so the mark keys
+/// pressed while a write waits or runs cost one more write of the whole file, not one each.
 static QUEUED_EDITS: std::sync::Mutex<Vec<Edit>> = std::sync::Mutex::new(Vec::new());
 
-/// The edits of each marks file that follow what happened on disk (files moved, renamed or
-/// deleted) and could not be written. They are made again before the next edits, and over the
-/// file each time it is read, so the marks stay on the files whose names changed. A failed
-/// change of a mark or of stars is told instead and not kept, as the user can make it again.
+/// The edits of each marks file that follow what happened on disk (files moved, renamed or deleted)
+/// and could not be written. They are made again before the next edits, and over the file each time
+/// it is read, so the marks stay on the files whose names changed. A failed change of a mark or of
+/// stars is told instead, as the user can make it again.
 static UNWRITTEN_EDITS: std::sync::Mutex<std::collections::BTreeMap<PathBuf, Vec<Edit>>> =
     std::sync::Mutex::new(std::collections::BTreeMap::new());
 
-/// Whether this window keeps the marks file where Glimt 0.95 and older kept it,
-/// `$XDG_STATE_HOME/glimt`, because its move to `$XDG_DATA_HOME/glimt` at start failed.
+/// In `$XDG_STATE_HOME/glimt`, where Glimt 0.95 and older kept the file, because its move to
+/// `$XDG_DATA_HOME/glimt` at start failed.
 static MARKS_IN_OLD_FOLDER: std::sync::atomic::AtomicBool =
     std::sync::atomic::AtomicBool::new(false);
 
-/// Mark bits (bit 0 = mark 1) and stars, by path.
+/// Mark bits (bit 0 = mark 1) and stars.
 type MarksByPath = HashMap<PathBuf, (u8, u8)>;
 
 #[derive(Default)]
 pub struct Marks {
-    /// Mark bits (bit 0 = mark 1) and stars, by path; files with neither are left out.
+    /// Files with neither are left out.
     by_path: HashMap<PathBuf, (u8, u8)>,
-    /// How many edits this window has made, so that a read of the file asked for before one of
-    /// them is not taken over it.
+    /// By this window, so that a read of the file asked for before one of them is not taken over
+    /// it.
     edits_made: u64,
-    /// The marks file read again in the writer's thread (`refresh`), with `edits_made` when it
-    /// was asked for.
+    /// The file read again in the writer's thread (`refresh`), with `edits_made` when it was asked
+    /// for.
     read_again: crate::support::threads::Receiving<(u64, ReadAgain)>,
-    /// The marks and stars that this window's changes replaced, by path, since the marks file
-    /// last showed that it holds what this window holds. Each path keeps the value of its first
-    /// change. A change whose write failed is not kept, so when the file cannot be read to show
-    /// which did, they are all put back. They follow a move and go with a delete, as `by_path`
-    /// does, so that a file that later takes the name does not get them.
+    /// What this window's changes replaced since the marks file last showed that it holds what this
+    /// window holds. Each path keeps the value of its first change. When the file cannot be read to
+    /// show which writes failed, they are all put back. They follow a move and go with a delete, as
+    /// `by_path` does.
     not_confirmed: ValuesToPutBack,
-    /// The window's context, asked for a frame when the file has been read again, so that
-    /// marks another window set show at once, not at the next input.
+    /// Asked for a frame when the file has been read again, so that marks another window set show
+    /// at once, not at the next input.
     repaint: eframe::egui::Context,
-    /// Whether the marks this window holds changed since `take_changed` was last asked. Every
-    /// change goes through `edit` or `receive`, so a search by marks or stars learns of each
-    /// one in one place: a key, an import, a crop, Undo, or another window's marks read again.
+    /// Since `take_changed` was last asked. Every change goes through `edit` or `receive`, so a
+    /// search by marks or stars learns of each one in one place.
     changed: bool,
     /// The stars that the files on screen hold themselves (`read_xmp_stars`).
     in_files: crate::metadata::file_stars::FileStars,
 }
 
 impl Marks {
-    /// Returns these marks, which ask `ctx` for a frame when the file has been read again.
+    /// `ctx` is asked for a frame when the file has been read again.
     pub fn repainting(self, ctx: &eframe::egui::Context) -> Self {
         Marks {
             repaint: ctx.clone(),
@@ -84,26 +81,24 @@ impl Marks {
         }
     }
 
-    /// Reads the file again in the writer's thread, unless it is as this window's marks hold
-    /// it: what another Glimt window marked meanwhile, and after a write that failed, what the
-    /// file kept. Not while this window's own changes are still on their way to it: those would
-    /// be read back as they were before. The marks read are taken by `receive`, at the next
-    /// frame, as the file may be on a share that stopped answering.
+    /// Reads the file again in the writer's thread, unless it is as this window's marks hold it:
+    /// what another window marked meanwhile, and after a write that failed, what the file kept. Not
+    /// while this window's own changes are still on their way to it, as those would be read back as
+    /// they were before. `receive` takes the marks read.
     pub fn refresh(&mut self) {
         if !own_writes_queued() {
             self.read_file_again(false);
         }
     }
 
-    /// Reads the marks file again in the writer's thread, as `refresh` says, unless a read
-    /// runs already. The read comes after this window's writes queued before it, as they go
-    /// through the same thread. A `forced` read reads the file also when it is as held.
+    /// Unless a read runs already. The read comes after this window's writes queued before it, as
+    /// they go through the same thread. A `forced` one reads the file also when it is as held.
     fn read_file_again(&mut self, forced: bool) {
         if self.read_again.is_some() {
             return;
         }
-        // A test without a marks file of its own writes its edits to a file in memory (`save`),
-        // so the file on disk, which the tests side by side share, holds none of them.
+        // Such a test writes its edits to a file in memory (`save`), so the file on disk, which the
+        // tests side by side share, holds none of them.
         #[cfg(test)]
         if TEST_FILE.with(|f| f.borrow().is_none()) {
             return;
@@ -113,9 +108,8 @@ impl Marks {
         let asked_at = self.edits_made;
         let repaint = self.repaint.clone();
         crate::files::file_io::write_later(move || {
-            // As read, or changed only by this window's own writes: not read again on every
-            // mark key in a file of 500,000 marked. The file is looked at before the lock is
-            // taken, so the lock is never held while the disk is waited for.
+            // Not read again on every mark key in a file of 500,000 marked. The file is looked at
+            // before the lock is taken, so the lock is never held while the disk is waited for.
             let stamp = file_stamp(&file);
             let is_as_held = !forced && known_stamps().get(&file) == Some(&stamp);
             let read = match is_as_held {
@@ -128,12 +122,11 @@ impl Marks {
         self.read_again = crate::support::threads::Receiving::of(rx);
     }
 
-    /// Takes the marks file as `refresh` read it again. When this window made an edit after it
-    /// was asked for, what was read lacks that edit and is dropped, so a mark set meanwhile is
-    /// not lost. The file is then read again after that edit is written, also when that write
-    /// leaves it as this window holds it, so what another window wrote shows all the same.
-    /// When the file cannot be read, the window keeps its marks, but for the changes that the
-    /// file has not shown to hold (`not_confirmed`), as their writes may have failed.
+    /// The file as `refresh` read it again. When this window made an edit after it was asked for,
+    /// what was read lacks that edit and is dropped, and the file is read again after that edit is
+    /// written, also when that write leaves it as this window holds it, so what another window
+    /// wrote shows all the same. When the file cannot be read, the window keeps its marks, but for
+    /// the changes that may not have been written (`not_confirmed`).
     pub fn receive(&mut self) {
         let crate::support::threads::Took::Answer((asked_at, read)) = self.read_again.take() else {
             return;
@@ -160,79 +153,72 @@ impl Marks {
         }
     }
 
-    /// Whether a read of the marks file that `refresh` queued has not come back yet.
     pub fn is_reading(&self) -> bool {
         self.read_again.is_some()
     }
 
-    /// Returns whether the marks or stars this window holds changed since this was last asked,
-    /// so that a search by them is run again.
+    /// Since this was last asked, so that a search by marks or stars is run again.
     pub fn take_changed(&mut self) -> bool {
         std::mem::take(&mut self.changed)
     }
 
-    /// The stars that the files on screen hold themselves, to ask for, take or forget.
+    /// The stars, to ask for, take or forget.
     pub(crate) fn held_by_files(&mut self) -> &mut crate::metadata::file_stars::FileStars {
         &mut self.in_files
     }
 
-    /// `held_by_files`, for a test to look at.
+    /// For a test to look at.
     #[cfg(test)]
     pub(crate) fn seen_in_files(&self) -> &crate::metadata::file_stars::FileStars {
         &self.in_files
     }
 
-    /// Every file with a mark or stars, or that was given none (`GIVEN_NO_STARS`), and them.
+    /// Every file with a mark or stars, or that was given none (`GIVEN_NO_STARS`).
     pub fn marked(&self) -> impl Iterator<Item = (&Path, (u8, u8))> {
         (self.by_path.iter()).map(|(p, &(bits, stars))| (p.as_path(), (bits, stars.min(5))))
     }
 
-    /// (mark bits, stars) of `path`. Stars above 5, which a later Glimt may write, are shown as
-    /// 5 and kept in the file as they are.
+    /// (mark bits, stars). Stars above 5, which a later Glimt may write, are shown as 5 and kept in
+    /// the file as they are.
     pub fn get(&self, path: &Path) -> (u8, u8) {
         let (bits, stars) = self.by_path.get(path).copied().unwrap_or_default();
         (bits, stars.min(5))
     }
 
-    /// Toggle mark `n` (1–6) as Geeqie does: set on all of `paths`, or off if all have it.
-    /// Whether all have it is decided on the marks file as it is when the edit is written, not
-    /// on this window's copy, which may lack a mark that another window set meanwhile. So the
-    /// file is read back after the write, and this window then shows what the file decided.
-    /// The read back reads the file only when another window wrote it, because the write keeps
-    /// the file's stamp as known only when no other window wrote in between. So a key pressed
-    /// with 500,000 files marked does not cost a read of the whole file.
+    /// Mark `n` (1–6), as Geeqie does: set on all of `files`, or off if all have it. Whether all
+    /// have it is decided on the marks file when the edit is written, not on this window's copy,
+    /// which may lack a mark that another window set meanwhile. So the file is read back after the
+    /// write, which costs a read only when another window wrote it.
     pub fn toggle(&mut self, files: &[ListedFile], n: u8) {
         self.change(files, Change::Toggle(1 << (n - 1)));
         self.read_file_again(false);
     }
 
-    /// Gives `files` the stars `stars`. The file is read back after the write, as for `toggle`,
-    /// so that stars the writer refused (`ListedFile::check`) do not stay shown. It reads the
-    /// file only when the write did not leave it as this window holds it.
+    /// The file is read back after the write, as for `toggle`, so that stars the writer refused
+    /// (`ListedFile::check`) do not stay shown.
     pub fn rate(&mut self, files: &[ListedFile], stars: u8) {
         self.change(files, Change::Stars(stars));
         self.read_file_again(false);
     }
 
-    /// Takes the stars off `files`, also those that a file holds itself (`GIVEN_NO_STARS`). The
-    /// file is read back, as for `rate`.
+    /// Also those that a file holds itself (`GIVEN_NO_STARS`). The file is read back, as for
+    /// `rate`.
     pub fn take_stars_off(&mut self, files: &[ListedFile]) {
         self.change(files, Change::NoStars);
         self.read_file_again(false);
     }
 
-    /// Reads the marks file again after this window's writes queued before, also when it is as
-    /// held: a write found a name that another file had taken, and left its mark out.
+    /// Also when it is as held: a write found a name that another file had taken, and left its mark
+    /// out.
     pub fn read_again(&mut self) {
         self.read_file_again(true);
     }
 
-    /// Takes away the marks of the files deleted, and of every file in the folders deleted, so a
-    /// new file of the same name does not get them. The file forgets every mark under the names,
-    /// also those that another window set and this window has not read. When `for_undo` is
-    /// given, the writer thread adds to it the marks that the file held under the names. It
-    /// does so after this window's queued edits, so a mark cleared here is not brought back by
-    /// Undo, and the file is read there rather than on the UI thread.
+    /// The marks of the files deleted, and of every file in the folders deleted, so a new file of
+    /// the same name does not get them. The file forgets every mark under the names, also those
+    /// that this window has not read. The writer thread adds the marks that the file held there to
+    /// `for_undo`, after this window's queued edits, so a mark cleared here is not brought back by
+    /// Undo.
     pub fn forget(&mut self, paths: &[PathBuf], for_undo: Option<ForgottenMarks>) {
         // Most messages of a file operation have nothing gone: no look at every mark.
         if paths.is_empty() {
@@ -241,7 +227,7 @@ impl Marks {
         self.edit(Edit::Forget(paths.to_vec(), for_undo));
     }
 
-    /// Marks and stars put back as `forget` gave them for Undo: one change for each value.
+    /// As `forget` gave them for Undo: one change for each value.
     pub fn restore(&mut self, marks: Vec<(PathBuf, (u8, u8))>) {
         let mut by_value: HashMap<(u8, u8), Vec<PathBuf>> = HashMap::new();
         for (path, value) in marks {
@@ -260,19 +246,18 @@ impl Marks {
         }
     }
 
-    /// Files copied or moved and renamed `(from, to)`, as `transfer` says: the new ones get
-    /// the marks. A folder renamed goes through `follow_folder`, so a report of files never
-    /// stats them on the UI thread to find a folder among them. When the moves are known from a
-    /// record (`known_from`), they were not made just now, and the writer gives the marks only
-    /// to a name where a file is (`follow_only_to_files_there`).
+    /// Files copied or moved and renamed `(from, to)`, as `transfer` says. A folder renamed goes
+    /// through `follow_folder`, so that no file is looked at on the UI thread to find a folder
+    /// among them. Moves known from a record (`known_from`) were not made just now, and give the
+    /// marks only to a name where a file is (`follow_only_to_files_there`).
     pub fn follow_files(
         &mut self,
         pairs: Vec<(PathBuf, PathBuf)>,
         transfer: Transfer,
         known_from: MovesKnownFrom,
     ) {
-        // From the file as it is: stars set in another window since this one last read it were
-        // left behind on the old names, as this window did not know them.
+        // Stars set in another window since this one last read the file would otherwise be left
+        // behind on the old names.
         self.refresh();
         // Every pair goes to the file, also one whose marks this window does not know, for
         // the reason `forget` gives.
@@ -287,10 +272,9 @@ impl Marks {
     }
 
     /// Files that Rename Many renamed, or put back after it was stopped or failed, `(from, to)`,
-    /// with the marks that the window knew at each photo's new name when the job began. A mark
-    /// set at a new name while the job ran follows the photo, and an old mark that a file gone
-    /// from that name left behind never does (`follow_pairs`). `known_from` is as for
-    /// `follow_files`.
+    /// with the marks that the window knew at each photo's new name when the job began. A mark set
+    /// at a new name while the job ran follows the photo, and an old mark that a file gone from
+    /// that name left behind never does (`follow_pairs`). `known_from` is as for `follow_files`.
     pub fn follow_renames(
         &mut self,
         pairs: Vec<(PathBuf, PathBuf)>,
@@ -308,9 +292,8 @@ impl Marks {
         }
     }
 
-    /// The folder `from` renamed to `to` (Rename Folder): the files in it keep their marks under
-    /// the new name. Every mark is looked at, so this is only for a folder, not for each rename
-    /// of a file with 500,000 marked.
+    /// The files in the folder keep their marks under the new name. Every mark is looked at, so
+    /// this is only for a folder, not for each rename of a file with 500,000 marked.
     pub fn follow_folder(&mut self, from: PathBuf, to: PathBuf) {
         self.refresh();
         self.edit(Edit::FollowFolder(from, to));
@@ -320,16 +303,16 @@ impl Marks {
         self.edit(Edit::Change(files.to_vec(), change));
     }
 
-    /// Makes `edit` to this window's marks and sends it to the file, where it is made again to
-    /// the marks as they are there, so the two agree on what it did.
+    /// To this window's marks, and to the file, where it is made again to the marks as they are
+    /// there, so the two agree on what it did.
     fn edit(&mut self, edit: Edit) {
         self.edits_made += 1;
         // The next frame runs a search by marks again (`take_changed`).
         self.changed = true;
         self.repaint.request_repaint();
         for edit in refuse_names_with_line_breaks(edit, &self.by_path) {
-            // Only a change of a mark or stars is left out when its write fails. The other
-            // edits follow the disk, and are made again at the next write.
+            // Only a change of a mark or stars is left out when its write fails. The other edits
+            // follow the disk, and are made again at the next write.
             match &edit {
                 Edit::Change(files, _) => {
                     for file in files {
@@ -339,8 +322,8 @@ impl Marks {
                             .or_insert(value);
                     }
                 }
-                // The values to put back follow the files, so that they are put back on the
-                // file they were about, not on another file that takes its name later.
+                // They are put back on the file they were about, not on another file that takes its
+                // name later.
                 Edit::Follow(..) | Edit::FollowFolder(..) | Edit::Forget(..) => {
                     self.not_confirmed.follow(&edit)
                 }
@@ -351,17 +334,16 @@ impl Marks {
     }
 }
 
-/// The marks and stars that a window's changes replaced, by path, to be put back when their
-/// writes may have failed (`Marks::not_confirmed`). A path without an entry has no change to put
-/// back, which is not a path without marks. So these values follow a move as they are, and are
-/// never merged with the marks changed at a new name while a Rename Many ran, as `follow_pairs`
-/// merges marks. Before, such a name was taken for marks cleared during the job, and the value
-/// to put back on the photo was lost.
+/// What a window's changes replaced, by path, when their writes may have failed
+/// (`Marks::not_confirmed`). A path without an entry has no change to put back, which is not a path
+/// without marks. So these values follow a move as they are, and are never merged with the marks
+/// changed at a new name while a Rename Many ran, as `follow_pairs` merges marks: such a name would
+/// be taken for marks cleared during the job.
 #[derive(Default)]
 struct ValuesToPutBack(MarksByPath);
 
 impl ValuesToPutBack {
-    /// Makes `edit`, a move or a delete, to the values, so that each stays with its file.
+    /// A move or a delete, so that each value stays with its file.
     fn follow(&mut self, edit: &Edit) {
         match edit {
             Edit::Follow(pairs, transfer, ..) => {
@@ -372,22 +354,20 @@ impl ValuesToPutBack {
     }
 }
 
-/// What the marks file read again in the writer's thread gave.
 enum ReadAgain {
-    /// The file is as this window's marks hold it, and was not read.
+    /// The file was not read.
     AsHeld,
-    /// The marks that the file holds.
     Read(MarksByPath),
-    /// The file could not be read, which was told.
+    /// Which was told.
     Unreadable,
 }
 
-/// A marks file told apart from another: every write makes a new file (a new inode), and two
-/// writes in the same tick of the clock have the same time.
+/// Every write makes a new file (a new inode), as two writes in the same tick of the clock have the
+/// same time.
 type FileStamp = (u64, std::time::SystemTime);
 
-// The marks file of one test, on its thread: the tests run side by side, and one that writes
-// the shared file would change what the others read back.
+// Of one test, on its thread: the tests run side by side, and one that writes the shared file would
+// change what the others read back.
 #[cfg(test)]
 thread_local! {
     pub(crate) static TEST_FILE: std::cell::RefCell<Option<PathBuf>> =
@@ -395,30 +375,27 @@ thread_local! {
     static SENT: std::cell::RefCell<Vec<Edit>> = const { std::cell::RefCell::new(Vec::new()) };
     static TEST_FILE_IN_MEMORY: std::cell::RefCell<HashMap<PathBuf, (u8, u8)>> =
         std::cell::RefCell::new(HashMap::new());
-    /// Whether a test takes this window's own writes as queued. `WRITING` is shared by the
-    /// tests that run side by side, so a test that raised it would skip their refreshes too.
+    /// `WRITING` is shared by the tests that run side by side, so a test that raised it would skip
+    /// their refreshes too.
     static TEST_WRITES_QUEUED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
-/// What `move_marks_file` did with the marks file of Glimt 0.95 and older.
+/// For the marks file of Glimt 0.95 and older.
 #[derive(Debug, PartialEq)]
 enum MarksMove {
-    /// The old file was moved to its new place, or there was none to move.
+    /// Or there was none to move.
     Done,
-    /// Both files are there. The new one is used, and the old one is left as it is, which the
-    /// text tells the user.
+    /// The new one is used, and the old one is left as it is, which the text tells the user.
     BothKept(crate::support::format::ShownText),
-    /// The old file could not be moved, which was told, and is used where it is.
+    /// Which was told. The old file is used where it is.
     Failed,
 }
 
-/// The marks file of Glimt 0.95 or older, at its old name, which `move_own_file` moves to the
-/// new place of the marks file. Only this module makes one, so no other module can give a
-/// user's file as the marks file (`Checked::old_marks_file`).
+/// Of Glimt 0.95 or older, at its old name, which `move_own_file` moves. Only this module makes
+/// one, so no other module can give a user's file as the marks file (`Checked::old_marks_file`).
 pub(crate) struct OldMarksFile<'a>(&'a Path);
 
 impl<'a> OldMarksFile<'a> {
-    /// Returns the old name of the marks file.
     pub(crate) fn path(&self) -> &'a Path {
         self.0
     }
@@ -426,51 +403,48 @@ impl<'a> OldMarksFile<'a> {
 
 /// What a window did, applied to the file as it is then.
 enum Edit {
-    /// A change of the files picked, each checked to be the one listed before it is made.
+    /// Each file is checked to be the one listed before the change is made.
     Change(Vec<ListedFile>, Change),
-    /// Files moved or copied from each first path to the second. Moves read from a record,
-    /// rather than made by the job that sent them, have each new name looked at before the
-    /// marks go there. The last field holds the marks at the new names of a Rename Many when
-    /// it began, empty for any other move (`follow_pairs`).
+    /// Files moved or copied from each first path to the second. Moves read from a record, rather
+    /// than made by the job that sent them, have each new name looked at before the marks go there.
+    /// The last field holds the marks at the new names of a Rename Many when it began, empty for
+    /// any other move (`follow_pairs`).
     Follow(
         Vec<(PathBuf, PathBuf)>,
         Transfer,
         MovesKnownFrom,
         MarksAtNewNames,
     ),
-    /// A folder renamed from the first path to the second, with every file in it.
+    /// With every file in it.
     FollowFolder(PathBuf, PathBuf),
-    /// Files or folders deleted, with every file in the folders. The marks that the file held
-    /// under them are added to the second field, for Undo.
+    /// Files or folders, with every file in the folders. The marks that the file held under them
+    /// are added to the second field, for Undo.
     Forget(Vec<PathBuf>, Option<ForgottenMarks>),
 }
 
-/// Where the moves that marks follow are known from: the job that just made them, so each file
-/// is at its new name, or a record read after a kill, so a new name may hold nothing now.
+/// The job that just made them, so each file is at its new name, or a record read after a kill, so
+/// a new name may hold nothing now.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum MovesKnownFrom {
     TheJob,
     ARecord,
 }
 
-/// A change, rather than the new value, so that applied to the file it keeps what another
-/// Glimt window set on the same file meanwhile.
+/// Rather than the new value, so that applied to the file it keeps what another window set on the
+/// same file meanwhile.
 #[derive(Clone, Copy)]
 enum Change {
-    /// A mark bit set or cleared.
     Mark(u8, bool),
-    /// A mark bit set on every path, or cleared when every path has it already.
+    /// Set on every path, or cleared when every path has it already.
     Toggle(u8),
     Stars(u8),
-    /// No stars, whatever the file itself holds (`GIVEN_NO_STARS`).
+    /// Whatever the file itself holds (`GIVEN_NO_STARS`).
     NoStars,
-    /// These marks and stars, as they were.
     Set(u8, u8),
 }
 
-/// Returns this window's marks, read from the marks file. It waits for the disk, so it is called
-/// before the window opens (`main`), or in a test. A file that cannot be read gives no marks
-/// for now, and the next `refresh` reads it again.
+/// It waits for the disk, so it is called before the window opens (`main`), or in a test. A file
+/// that cannot be read gives no marks for now, and the next `refresh` reads it again.
 pub fn read_marks() -> Marks {
     let by_path = marks_file()
         .and_then(|f| read_marks_file(&f))
@@ -481,22 +455,21 @@ pub fn read_marks() -> Marks {
     }
 }
 
-/// Reads the marks in the marks file `file` and notes the file as read (`known_stamps`). A file
-/// that is not there holds no marks. Returns `None` when the file cannot be read, which is told
-/// and not noted, so that the window keeps its marks and the next refresh reads it again.
+/// Notes the file as read (`known_stamps`). A file that is not there holds no marks. `None` when it
+/// cannot be read, which is told and not noted, so that the window keeps its marks and the next
+/// refresh reads it again.
 fn read_marks_file(file: &Path) -> Option<HashMap<PathBuf, (u8, u8)>> {
-    // The file is looked at before it is read, so a write in between makes it read again. It is
-    // also looked at before the lock is taken, as in `read_file_again`.
+    // Before the read, so a write in between makes it read again, and before the lock is taken, as
+    // in `read_file_again`.
     let stamp = file_stamp(file);
     let read = crate::images::decode::read_limited(file);
     let text = match read {
         Ok(text) => text,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Vec::new(),
         Err(e) => {
-            // The stamp of this window's last write is no longer known to be what the window
-            // holds, as the window may put back its changes now. Kept, it would make the next
-            // refresh take the file as held when the share answers again, unchanged, and never
-            // read it.
+            // The window may put back its changes now, so the stamp of its last write is no longer
+            // known to be what it holds. Kept, it would make the next refresh take the file as held
+            // when the share answers again, unchanged.
             known_stamps().remove(file);
             crate::files::file_io::save_failed(crate::tf!(
                 "Could not read the marks file {name}: {e}",
@@ -518,8 +491,7 @@ fn read_marks_file(file: &Path) -> Option<HashMap<PathBuf, (u8, u8)>> {
     Some(map)
 }
 
-/// Returns the inode and time of `file`, which show that the file at the path changed since,
-/// or `None` when it cannot be looked up.
+/// `None` when the file cannot be looked up.
 fn file_stamp(file: &Path) -> Option<FileStamp> {
     use std::os::unix::fs::MetadataExt;
     let m = crate::files::file_io::look_through(file).metadata().ok()?;
@@ -533,7 +505,6 @@ fn known_stamps()
     lock_even_if_poisoned(&KNOWN_STAMPS)
 }
 
-/// Returns whether this window's own changes are still on their way to the marks file.
 fn own_writes_queued() -> bool {
     #[cfg(test)]
     if TEST_WRITES_QUEUED.with(std::cell::Cell::get) {
@@ -542,9 +513,8 @@ fn own_writes_queued() -> bool {
     WRITING.load(std::sync::atomic::Ordering::Relaxed) > 0
 }
 
-/// Returns the marks file, `$XDG_DATA_HOME/glimt/marks`, or where Glimt 0.95 and older kept it
-/// while it could not be moved from there (`move_old_marks_file`). Returns `None` when neither
-/// $HOME nor the XDG folder is set.
+/// `$XDG_DATA_HOME/glimt/marks`, or where Glimt 0.95 and older kept it while it could not be moved
+/// from there (`move_old_marks_file`). `None` when neither $HOME nor the XDG folder is set.
 pub(crate) fn marks_file() -> Option<PathBuf> {
     #[cfg(test)]
     if let Some(file) = TEST_FILE.with(|f| f.borrow().clone()) {
@@ -557,9 +527,8 @@ pub(crate) fn marks_file() -> Option<PathBuf> {
     }
 }
 
-/// Moves the marks file of Glimt 0.95 and older to its place now (`move_marks_file`). It waits
-/// for the disk, so `main` calls it before the window opens and before the marks are read. A
-/// move that failed leaves this window with the old file, where it is. Returns the notice that
+/// It waits for the disk, so `main` calls it before the window opens and before the marks are read.
+/// A move that failed leaves this window with the old file, where it is. Returns the notice that
 /// both files are there, when they are.
 pub fn move_old_marks_file() -> Option<crate::support::format::ShownText> {
     let (old, new) = (old_marks_file()?, marks_file()?);
@@ -573,13 +542,11 @@ pub fn move_old_marks_file() -> Option<crate::support::format::ShownText> {
     }
 }
 
-/// Moves the marks file `old` to `new` when only `old` is there, and leaves a link to `new` at
-/// `old` (`link_old_name`). It holds the lock that every window takes to write `old`
-/// (`marks_lock`), so that no window writes it during the move. It never writes over `new`, so
+/// When only `old` is there, moves it to `new` and leaves a link at `old` (`link_old_name`), under
+/// the lock that every window takes to write `old` (`marks_lock`). It never writes over `new`, so
 /// it needs no lock of that. On one disk the move is a rename, and to another a copy that is on
-/// disk before the old file is removed (`copy_never_over`), so the marks are never lost. When
-/// both are there, the new one is used and the old one is left as it is, unless both hold the same
-/// marks. A move that failed is told, and the old file is used where it is.
+/// disk before the old file is removed, so the marks are never lost. When both are there, the new
+/// one is used and the old one is left as it is, unless both hold the same marks.
 fn move_marks_file(old: &OwnPath, new: &Path) -> MarksMove {
     move_marks_file_by(old, new, |file| {
         let m = crate::files::file_io::look_through(file)
@@ -589,8 +556,8 @@ fn move_marks_file(old: &OwnPath, new: &Path) -> MarksMove {
     })
 }
 
-/// `move_marks_file`, which tells two files apart by `identity`, the look at a file that
-/// returns what tells it from every other, or why the look failed.
+/// `identity` is the look at a file that returns what tells it from every other, or why the look
+/// failed.
 fn move_marks_file_by(
     old: &OwnPath,
     new: &Path,
@@ -617,8 +584,8 @@ fn move_marks_file_by(
     if let Err(e) = std::fs::create_dir_all(new.parent().unwrap_or(Path::new("."))) {
         return failed(&e);
     }
-    // One lock only: two, of names that cannot be told to be one file, are one lock when they
-    // are, and the second would wait for the first for good.
+    // One lock only: two, of names that cannot be told to be one file, are one lock when they are,
+    // and the second would wait for the first for good.
     let _lock = marks_lock(old).and_then(|lock| lock_or_tell(&lock));
     // Another window may have moved it while this one waited for the lock.
     if is_surely_gone(old) || is_one_file(old, new) {
@@ -626,10 +593,10 @@ fn move_marks_file_by(
     }
     // A new file that could not be looked at counts as there, so the old one is left alone.
     if !is_surely_gone(new) {
-        // The same marks under both names, as a move to another disk that was cut short or a
-        // backup copied back leaves them, are one file, and the old name becomes the link. It
-        // goes only when both are surely two files: after a failed look they may be one file
-        // through a linked folder, whose one name would go with every mark.
+        // A move to another disk that was cut short or a backup copied back leaves the same marks
+        // under both names, and the old name becomes the link. It goes only when both are surely
+        // two files: after a failed look they may be one file through a linked folder, whose one
+        // name would go with every mark.
         let read = |file: &Path| crate::images::decode::read_limited(file);
         if read(old).is_ok_and(|marks| read(new).is_ok_and(|other| other == marks)) {
             return match identity(old).and_then(|a| Ok(a != identity(new)?)) {
@@ -651,13 +618,10 @@ fn move_marks_file_by(
     }
 }
 
-/// Leaves a link to `new`, where the marks file is now, at `old`, its name in Glimt 0.95 and
-/// older, which the move has just emptied. A window of those versions that is still open writes
-/// through it, as their `replace_file` writes the file a link points to. Without the link, such a
-/// window would make a new file at `old` for a mark set, and its moves and deletes, which make
-/// no file, would be lost. Glimt itself writes through the link under the lock of `new`
-/// (`marks_lock`). A link that cannot be made is told. Returns `Done`, as the marks are at `new`
-/// either way.
+/// At `old`, the name in Glimt 0.95 and older, which the move has just emptied, to `new`. A window
+/// of those versions that is still open writes through it. Without it, such a window would make a
+/// new file at `old` for a mark set, and its moves and deletes, which make no file, would be lost.
+/// A link that cannot be made is told. Returns `Done`, as the marks are at `new` either way.
 fn link_old_name(old: &Path, new: &Path) -> MarksMove {
     #[allow(clippy::disallowed_methods)] // Glimt's own: the marks file's old name, under its lock
     let linked = std::os::unix::fs::symlink(new, old);
@@ -671,39 +635,35 @@ fn link_old_name(old: &Path, new: &Path) -> MarksMove {
     MarksMove::Done
 }
 
-/// Returns whether `old` and `new` name one marks file: one file under two names, as when
-/// $XDG_STATE_HOME and $XDG_DATA_HOME are one folder or one is a link to the other, or the link
-/// to `new` that the move leaves at `old`, also while no file is at `new`.
+/// One file under two names, as when $XDG_STATE_HOME and $XDG_DATA_HOME are one folder or one is a
+/// link to the other, or the link to `new` that the move leaves at `old`, also while no file is at
+/// `new`.
 fn is_one_file(old: &Path, new: &Path) -> bool {
     use crate::images::save::disk_identity;
     is_link_to(old, new)
         || matches!((disk_identity(old), disk_identity(new)), (Some(Ok(a)), Some(Ok(b))) if a == b)
 }
 
-/// Returns whether `old` is a link to `new`, as the move of the marks file leaves it.
 fn is_link_to(old: &Path, new: &Path) -> bool {
     std::fs::read_link(old).is_ok_and(|target| target == new)
 }
 
-/// Returns the lock file of the marks file `file`, beside the file that its name leads to now,
-/// through every link and linked folder (`real_dir`). So every window locks the one file: by
-/// its new name, through the link the move left at the old one, or at the old name where a
-/// move failed. Returns `None` when `file` has no name.
+/// Beside the file that the name `file` leads to now, through every link and linked folder
+/// (`real_dir`). So every window locks the one file: by its new name, through the link the move
+/// left at the old one, or at the old name where a move failed. `None` when `file` has no name.
 fn marks_lock(file: &Path) -> Option<PathBuf> {
     crate::files::file_io::lock_beside(&crate::model::listing::real_dir(file))
 }
 
-/// Returns that the marks file of Glimt 0.95 and older is left beside the marks file in its
-/// place now, for `--check-config`, which moves nothing. Returns `None` when they are not both
-/// there.
+/// Beside the one in its place now, for `--check-config`, which moves nothing. `None` when they are
+/// not both there.
 pub fn old_marks_file_left() -> Option<ShownText> {
     old_file_left_beside(&old_marks_file()?, &marks_file()?)
 }
 
-/// Returns the notice that the old marks file `old` is left as it is, because the new one `new`
-/// is there too, or `None` when either is gone. A file that could not be looked at counts as
-/// there, so that the old one is left alone. The link the move leaves at `old` is no file left
-/// beside the new one.
+/// The notice that the old file is left as it is, or `None` when either is gone. A file that could
+/// not be looked at counts as there, so that the old one is left alone. The link the move leaves at
+/// `old` is no file left beside the new one.
 fn old_file_left_beside(old: &Path, new: &Path) -> Option<ShownText> {
     use crate::files::file_io::is_surely_gone;
     (!is_surely_gone(old) && !is_surely_gone(new) && !is_one_file(old, new)).then(|| {
@@ -715,10 +675,9 @@ fn old_file_left_beside(old: &Path, new: &Path) -> Option<ShownText> {
     })
 }
 
-/// Moves `old`, a file of Glimt's own that no window writes meanwhile, to `new`, which is not
-/// there, and makes the move lasting: a rename on one disk, and to another a copy that is on
-/// disk with its name before the old file is removed. A failure leaves the file at `old`, or
-/// under both names.
+/// A file that no window writes meanwhile, to `new`, which is not there, and lasting: a rename on
+/// one disk, and to another a copy that is on disk with its name before the old file is removed. A
+/// failure leaves the file at `old`, or under both names.
 fn move_own_file(old: &OwnPath, new: &Path) -> std::io::Result<()> {
     use crate::files::file_io::{
         StepOutcome, copy_never_over, remove_own, rename_never_over, sync_folder_of,
@@ -738,8 +697,8 @@ fn move_own_file(old: &OwnPath, new: &Path) -> std::io::Result<()> {
     // Glimt's own: the marks file, under the locks of both places.
     #[cfg(not(test))]
     let renamed = rename_never_over(Checked::old_marks_file(OldMarksFile(old)), new);
-    // A step that may have been done leaves the file at `old` or under both names, which the
-    // error tells.
+    // A step that may have been done leaves the file at `old` or under both names, which the error
+    // tells.
     match renamed.outcome() {
         StepOutcome::Done(renamed) => renamed.sync_folder_of(new),
         StepOutcome::NotDone(e) if e.crosses_devices() => match copy_never_over(old, new).outcome()
@@ -751,11 +710,10 @@ fn move_own_file(old: &OwnPath, new: &Path) -> std::io::Result<()> {
     }
 }
 
-/// Leaves out of `edit` the names that a line of the marks file cannot hold, and tells the user
-/// how many files lost their marks and stars so. A file moved, or a folder renamed, to such a
-/// name has the marks of its old name forgotten, so that a new file of that name does not get
-/// them. Returns the edits to make in place of `edit`, which `map`, this window's marks, counts
-/// the files of.
+/// A line of the marks file cannot hold them, and the user is told how many files lost their marks
+/// and stars so. A file moved, or a folder renamed, to such a name has the marks of its old name
+/// forgotten, so that a new file of that name does not get them. Returns the edits to make in place
+/// of `edit`, which `map`, this window's marks, counts the files of.
 fn refuse_names_with_line_breaks(edit: Edit, map: &HashMap<PathBuf, (u8, u8)>) -> Vec<Edit> {
     let (edits, left_out) = match edit {
         Edit::Change(mut paths, change) => {
@@ -798,7 +756,7 @@ fn refuse_names_with_line_breaks(edit: Edit, map: &HashMap<PathBuf, (u8, u8)>) -
     edits
 }
 
-/// Apply `change` to each path's marks and stars; a path with neither is removed.
+/// A path with neither marks nor stars is removed.
 fn apply(map: &mut HashMap<PathBuf, (u8, u8)>, paths: &[&Path], change: Change) {
     let change = match change {
         Change::Toggle(bit) => {
@@ -830,30 +788,28 @@ fn apply(map: &mut HashMap<PathBuf, (u8, u8)>, paths: &[&Path], change: Change) 
 /// (`transfer`). All are taken before any is given, because in a Rename Many that swaps or shifts
 /// names a `to` is another pair's `from`.
 ///
-/// `marks_when_begun` holds the marks that the window saw at the new names of a Rename Many
-/// when it began. Where a pair's new name holds other marks now, they were changed there while
-/// the job ran, on the photo shown under that name. Those changes are the photo's: they are made
-/// to the photo's own marks at the new name, and to the marks it kept at its old name when its
-/// rename was undone (a pair from its new name, in `marks_when_begun`, to its old one). Where
-/// the marks are as they were, they are an old mark that a file gone from the name left behind,
-/// and never go on the photo: a rename gives the photo its own marks, as any move does, and an
-/// undo leaves both names as they are. Before, a mark set during the job was lost (#311), and
-/// then it took the place of the photo's own marks and stars.
+/// `marks_when_begun` holds the marks that the window saw at the new names of a Rename Many when it
+/// began. Where a pair's new name holds other marks now, they were changed there while the job ran,
+/// on the photo shown under that name. Those changes are the photo's: they are made to its own
+/// marks at the new name, and to the marks it kept at its old name when its rename was undone (a
+/// pair from its new name, in `marks_when_begun`, to its old one). Where the marks are as they
+/// were, they are an old mark that a file gone from the name left behind, and never go on the
+/// photo: a rename gives the photo its own marks, and an undo leaves both names as they are.
 fn follow_pairs(
     map: &mut HashMap<PathBuf, (u8, u8)>,
     pairs: &[(PathBuf, PathBuf)],
     transfer: Transfer,
     marks_when_begun: &MarksAtNewNames,
 ) {
-    // The marks at the new name `name` when the job began and now, `None` when they are the
-    // same or it is no new name of one.
+    // At the new name `name` when the job began and now, `None` when they are the same or it is no
+    // new name of one.
     let set_meanwhile = |map: &HashMap<PathBuf, (u8, u8)>, name: &PathBuf| {
         let now = map.get(name).copied().unwrap_or_default();
         let then = *marks_when_begun.get(name)?;
         (now != then).then_some((then, now))
     };
-    // Each pair, with the changes made meanwhile and, for an undo, the marks the photo kept at
-    // its old name. Those are read before any marks are taken.
+    // With the changes made meanwhile and, for an undo, the marks the photo kept at its old name,
+    // read before any marks are taken.
     let pairs: Vec<_> = (pairs.iter())
         .filter_map(|(from, to)| match marks_when_begun.contains_key(from) {
             // An undo: only a change made during the job goes back.
@@ -886,15 +842,14 @@ fn follow_pairs(
     }
 }
 
-/// Returns the marks `own` of a photo with the changes made to it while a job ran, under a name
-/// whose marks were `then` when the job began and are `now`. Each mark set or cleared meanwhile
-/// is set or cleared, and stars given meanwhile take the place of the photo's own. Every other
-/// mark and the stars stay the photo's own. Returns `None` for no marks and no stars.
+/// The marks `own` of a photo with the changes made to it while a job ran, under a name whose marks
+/// were `then` when the job began and are `now`. Each mark set or cleared meanwhile is set or
+/// cleared, and stars given meanwhile take the place of the photo's own. `None` for no marks and no
+/// stars.
 ///
-/// `own` is `None` for a photo without marks: it is read from a map of marks, the marks file
-/// read under its lock or this window's copy of it, where a name with neither marks nor stars
-/// has no entry (`apply`). The values to put back, where a name without an entry means no
-/// change, never come here (`ValuesToPutBack`).
+/// `own` is `None` for a photo without marks, as a name with neither has no entry in a map of marks
+/// (`apply`). The values to put back, where a name without an entry means no change, never come
+/// here (`ValuesToPutBack`).
 fn with_changes_made_meanwhile(
     own: Option<(u8, u8)>,
     (then, now): ((u8, u8), (u8, u8)),
@@ -907,8 +862,7 @@ fn with_changes_made_meanwhile(
     ((bits, stars) != (0, 0)).then_some((bits, stars))
 }
 
-/// Makes `edit` to the marks `map`, leaving out the files in `taken`, whose names other files
-/// have taken since the list showed them.
+/// The names of the files in `taken` are other files' now, which are left alone.
 fn apply_edit(map: &mut HashMap<PathBuf, (u8, u8)>, edit: &Edit, taken: &[&ListedFile]) {
     match edit {
         Edit::Change(files, change) => {
@@ -942,9 +896,8 @@ fn apply_edit(map: &mut HashMap<PathBuf, (u8, u8)>, edit: &Edit, taken: &[&Liste
     }
 }
 
-/// Makes `edit` to the marks as the file holds them, leaving out the files in `taken`. A delete
-/// first adds the marks it takes away to its list for Undo, so that list holds what the file
-/// held, not what the window knew.
+/// To the marks as the file holds them. A delete first adds the marks it takes away to its list for
+/// Undo, so that list holds what the file held, not what the window knew.
 fn apply_edit_to_file(map: &mut HashMap<PathBuf, (u8, u8)>, edit: &Edit, taken: &[&ListedFile]) {
     if let Edit::Forget(paths, Some(for_undo)) = edit {
         let gone: std::collections::HashSet<&Path> = paths.iter().map(PathBuf::as_path).collect();
@@ -956,15 +909,14 @@ fn apply_edit_to_file(map: &mut HashMap<PathBuf, (u8, u8)>, edit: &Edit, taken: 
     apply_edit(map, edit, taken);
 }
 
-/// Returns the files of the changes in `edits` whose names other files have taken since the
-/// list showed them (`ListedFile::check`), and the error of the first, to tell. Their marks are
-/// left out of the file, and the window, which set them already, reads the file again
-/// (`read_again`). It waits for the disk, so it runs in the writer's thread, under the file's
-/// lock.
-/// shortcut: the files of a file system that keeps its inodes (NFS among them) are looked at in
-/// the thread of Glimt's own files, so an NFS share that stopped answering holds the settings
-/// behind a mark set there; move the marks to the thread of the user's folders (keeping
-/// `read_file_again` in the same thread) if that is seen.
+/// By other files, since the list showed the files of the changes in `edits` (`ListedFile::check`),
+/// and the error of the first, to tell. Their marks are left out of the file, and the window, which
+/// set them already, reads the file again (`read_again`). It waits for the disk, so it runs in the
+/// writer's thread, under the file's lock.
+/// shortcut: the files of a file system that keeps its inodes (NFS among them) are looked at in the
+/// thread of Glimt's own files, so an NFS share that stopped answering holds the settings behind a
+/// mark set there; move the marks to the thread of the user's folders (keeping `read_file_again` in
+/// the same thread) if that is seen.
 fn names_taken(edits: &[Edit]) -> (Vec<&ListedFile>, Option<ShownText>) {
     let files = edits.iter().flat_map(|edit| match edit {
         Edit::Change(files, _) => files.as_slice(),
@@ -995,30 +947,29 @@ fn to_text(map: &HashMap<PathBuf, (u8, u8)>) -> Vec<u8> {
     text
 }
 
-/// Sends `edit` to the marks file. Only the changes go to the file. The one writer thread makes
-/// them in order and merges them into the file as it is now, so the marks that another Glimt
-/// window wrote meanwhile are kept. The file is renamed into place, so a crash never leaves half
-/// of it. The edits that wait for the writer are made in one write.
+/// The one writer thread makes the edits in order and merges them into the file as it is now, so
+/// the marks that another window wrote meanwhile are kept. The edits that wait for the writer are
+/// made in one write.
 /// shortcut: each write rewrites the whole file, about 0.4 s with 500,000 marked; write only the
 /// changed lines if a single change must be quick at that scale.
 #[cfg(not(test))]
 fn save(edit: Edit) {
-    // The count is held from now until the edit is written, so a refresh does not read the
-    // file back as it was before. An edit that joins a waiting write is counted by that write.
+    // Held from now until the edit is written, so a refresh does not read the file back as it was
+    // before. An edit that joins a waiting write is counted by that write.
     let writing = crate::support::threads::Working::new(&WRITING);
     if !queue_for_writer(edit) {
         return;
     }
-    // Through the thread that writes Glimt's own files, which Glimt waits for before it ends:
-    // a mark set, or moved with its file, just before closing is not lost.
+    // Glimt waits for this thread before it ends, so a mark set, or moved with its file, just
+    // before closing is not lost.
     crate::files::file_io::write_later(move || {
         let _writing = writing;
         write_to(marks_file(), take_queued_edits());
     });
 }
 
-/// Makes `edits` to the marks file `file`, in the writer's thread. Marks set where there is no
-/// marks file, as neither $HOME nor $XDG_DATA_HOME is set, are told as not saved.
+/// In the writer's thread. Marks set where there is no marks file, as neither $HOME nor
+/// $XDG_DATA_HOME is set, are told as not saved.
 fn write_to(file: Option<PathBuf>, edits: Vec<Edit>) {
     // Only a change can add marks, so the other edits make no marks file where none is.
     let adds = edits.iter().any(|edit| matches!(edit, Edit::Change(..)));
@@ -1035,50 +986,48 @@ fn write_to(file: Option<PathBuf>, edits: Vec<Edit>) {
     }
 }
 
-/// Adds `edit` to the edits that wait for the writer thread. Returns whether the writer must be
-/// asked to write them, which is so only when no edit was waiting: a write asked for earlier and
-/// not yet started takes this edit too.
+/// Returns whether the writer must be asked, which is so only when no edit was waiting: a write
+/// asked for earlier and not yet started takes this edit too.
 fn queue_for_writer(edit: Edit) -> bool {
     let mut queued = lock_even_if_poisoned(&QUEUED_EDITS);
     queued.push(edit);
     queued.len() == 1
 }
 
-/// Takes every edit that waits for the writer thread, in the order they were made.
+/// In the order they were made.
 fn take_queued_edits() -> Vec<Edit> {
     std::mem::take(&mut *lock_even_if_poisoned(&QUEUED_EDITS))
 }
 
-/// `changes` applied to the marks file as it is now, after the edits of it that could not be
-/// written before (`UNWRITTEN_EDITS`).
+/// To the marks file as it is now, after the edits of it that could not be written before
+/// (`UNWRITTEN_EDITS`).
 fn write(file: &Path, changes: Vec<Edit>) {
-    // Each move not written before keeps its own kind. A job's move is not looked at now either,
-    // so that after a failed write of a Move of 500,000 files each later write does not look at
-    // every name again. A file that moved on since is followed by the later edit that says so.
+    // A job's move is not looked at now either, so that after a failed write of a Move of 500,000
+    // files each later write does not look at every name again. A file that moved on since is
+    // followed by the later edit that says so.
     let unwritten = lock_even_if_poisoned(&UNWRITTEN_EDITS).remove(file);
     let mut changes: Vec<Edit> = unwritten.into_iter().flatten().chain(changes).collect();
     let some_left_out = follow_only_to_files_there(&mut changes);
     let stamp_before = file_stamp(file);
-    // These changes on the file as another window may have left it; one that cannot be read
-    // is not written over with these changes alone, as every other mark would be lost.
+    // A file that cannot be read is not written over with these changes alone, as every other mark
+    // would be lost.
     let edit = |bytes: &[u8]| {
-        // The files are checked under the file's lock, which another window's Rename Many
-        // takes to make the marks follow its swap. Checked before it, stars waited for that
-        // swap and then went on the other photo.
+        // Under the file's lock, which another window's Rename Many takes to make the marks follow
+        // its swap. Checked before it, stars would wait for that swap and then go on the other
+        // photo.
         let (taken, refused) = names_taken(&changes);
-        // Under the file's lock: no other window wrote since this one read or wrote it. The file
-        // is looked at before `KNOWN_STAMPS` is taken, as in `read_file_again`.
+        // The file is looked at before `KNOWN_STAMPS` is taken, as in `read_file_again`.
         let stamp = file_stamp(file);
-        // A pair left out, or a change refused, was made in the window's marks, so the window
-        // reads the file again and shows what it holds.
+        // A pair left out, or a change refused, was made in the window's marks, so the window reads
+        // the file again.
         let ours = known_stamps().get(file) == Some(&stamp) && !some_left_out && taken.is_empty();
         let mut map = parse(bytes);
         let before = map.clone();
         for change in &changes {
             apply_edit_to_file(&mut map, change, &taken);
         }
-        // An edit that changes no mark, as a move of files without marks, leaves the file as
-        // it is. So it is not written again, and the other windows do not read it again.
+        // As a move of files without marks. The file is not written, and the other windows do not
+        // read it again.
         if map == before {
             return (bytes.to_vec(), (ours, refused));
         }
@@ -1086,9 +1035,8 @@ fn write(file: &Path, changes: Vec<Edit>) {
         text.extend(unread_lines(bytes));
         (text, (ours, refused))
     };
-    // Under the lock of the file that the name leads to (`marks_lock`). When it leads to another
-    // file once the lock is had, as another window moved it meanwhile, the edit is made again
-    // under the lock of that file.
+    // When the name leads to another file once the lock is had (`marks_lock`), as another window
+    // moved it meanwhile, the edit is made again under the lock of that file.
     let real_file = || crate::model::listing::real_dir(file);
     let result = loop {
         let real = real_file();
@@ -1127,22 +1075,20 @@ fn write(file: &Path, changes: Vec<Edit>) {
             name = escaped_name(file),
             e
         ));
-        // A file whose stamp changed was written after all (only its folder's sync failed), or
-        // by another window, and the edits are not made twice.
+        // A file whose stamp changed was written after all (only its folder's sync failed), or by
+        // another window, and the edits are not made twice.
         if file_stamp(file) == stamp_before {
             keep_unwritten(file, changes);
         }
     }
 }
 
-/// Leaves out of the moves in `changes` that were read from a record each file whose new name
-/// holds nothing now, so that its marks stay where they are and never go to an empty name,
-/// where a later file of that name would get them. A move that its own job just made is not
-/// looked at, because its file was at the new name, and a Move of 500,000 files on a share
-/// would otherwise wait for 500,000 looks here. A new name that a later edit names is kept,
-/// as the file was there and went on from it. A name that cannot be looked at is kept, and
-/// told (`is_followed_to`). It waits for the disk, so it runs in the writer's thread. Returns
-/// whether a file was left out.
+/// Each file moved by a record whose new name holds nothing now is left out, so that its marks stay
+/// where they are and never go to an empty name, where a later file of that name would get them. A
+/// move that its own job just made is not looked at, because a Move of 500,000 files on a share
+/// would wait for 500,000 looks. A new name that a later edit names is kept, as the file was there
+/// and went on from it. A name that cannot be looked at is kept, and told (`is_followed_to`). It
+/// waits for the disk, so it runs in the writer's thread. Returns whether a file was left out.
 fn follow_only_to_files_there(changes: &mut [Edit]) -> bool {
     let mut named_later: std::collections::HashSet<PathBuf> = Default::default();
     let mut some_left_out = false;
@@ -1166,9 +1112,9 @@ fn follow_only_to_files_there(changes: &mut [Edit]) -> bool {
     some_left_out
 }
 
-/// Keeps the edits among `changes` that follow what happened on disk, to make them again
-/// (`UNWRITTEN_EDITS`). A move whose marks were not saved would otherwise leave each file with
-/// the stars of the file that had its name before.
+/// Those that follow what happened on disk, to make them again (`UNWRITTEN_EDITS`). A move whose
+/// marks were not saved would otherwise leave each file with the stars of the file that had its
+/// name before.
 fn keep_unwritten(file: &Path, changes: Vec<Edit>) {
     let following = changes
         .into_iter()
@@ -1180,9 +1126,8 @@ fn keep_unwritten(file: &Path, changes: Vec<Edit>) {
         .extend(following);
 }
 
-/// In a test, the edits are kept for the test to write, so the tests side by side do not write
-/// one shared file. A test without a marks file of its own has its edits made to a file in
-/// memory instead, as the writer thread would make them, so a delete's marks reach Undo.
+/// For the test to write, so the tests side by side do not write one shared file. A test without a
+/// marks file of its own has its edits made to a file in memory, so a delete's marks reach Undo.
 #[cfg(test)]
 fn save(edit: Edit) {
     if TEST_FILE.with(|f| f.borrow().is_none()) {
@@ -1191,16 +1136,14 @@ fn save(edit: Edit) {
     SENT.with(|sent| sent.borrow_mut().push(edit));
 }
 
-/// The marks file: a line for each file.
+/// A line for each file.
 fn parse(text: &[u8]) -> HashMap<PathBuf, (u8, u8)> {
     text.split(|&b| b == b'\n').filter_map(parse_line).collect()
 }
 
-/// Reads one line of the marks file. The mark bits are kept as they are, also those of marks a
-/// newer Glimt may add, so that this one writes them back; only marks 1 to 6 are shown and
-/// changed. The stars are kept as they are too, also a value above 5 that a newer Glimt may
-/// write, and they are shown as 5 at most (`Marks::get`). Returns `None` for a line that is not
-/// of this form.
+/// The mark bits and the stars are kept as they are, also marks that a newer Glimt may add and
+/// stars above 5, so that this one writes them back. Only marks 1 to 6 are shown and changed.
+/// `None` for a line that is not of this form.
 fn parse_line(line: &[u8]) -> Option<(PathBuf, (u8, u8))> {
     let mut parts = line.splitn(3, |&b| b == b'\t');
     let number = |b: &[u8]| std::str::from_utf8(b).ok()?.parse::<u8>().ok();
@@ -1210,10 +1153,9 @@ fn parse_line(line: &[u8]) -> Option<(PathBuf, (u8, u8))> {
     Some((PathBuf::from(path), (bits, stars)))
 }
 
-/// Returns the lines of the marks file `text` that `parse_line` cannot read but that have the
-/// form of a marks line, each with its line break. A write keeps them as they were, so a line
-/// of a newer Glimt is not lost when this one changes a mark. Other lines are damage or
-/// garbage, and they go at the next write, as they did before 0.76.0.
+/// Those that `parse_line` cannot read but that have the form of a marks line, each with its line
+/// break. A write keeps them, so a line of a newer Glimt is not lost when this one changes a mark.
+/// Other lines are garbage, and go at the next write.
 fn unread_lines(text: &[u8]) -> Vec<u8> {
     (text.split(|&b| b == b'\n'))
         .filter(|line| parse_line(line).is_none() && has_form_of_marks_line(line))
@@ -1221,19 +1163,17 @@ fn unread_lines(text: &[u8]) -> Vec<u8> {
         .collect()
 }
 
-/// Whether `line` has the form of a marks line, in this Glimt's form or a newer one's. Such a
-/// line has two fields and then a full path, each after a tab, as `bits\tstars\t/path`. A
-/// newer Glimt may write other words in the two fields, but the path stays last, because a
-/// path may hold a tab.
+/// This Glimt's or a newer one's: two fields and then a full path, each after a tab, as
+/// `bits\tstars\t/path`. A newer Glimt may write other words in the two fields, but the path stays
+/// last, because a path may hold a tab.
 fn has_form_of_marks_line(line: &[u8]) -> bool {
     let mut parts = line.splitn(3, |&b| b == b'\t');
     let fields = parts.next().is_some_and(|f| !f.is_empty()) && parts.next().is_some();
     fields && parts.next().is_some_and(|path| path.starts_with(b"/"))
 }
 
-/// Write `stars` as xmp:Rating into the sidecar `<file>.xmp` that darktable and digiKam read.
-/// An existing sidecar keeps everything else: only the rating changes, or is added to its first
-/// rdf:Description. Without a sidecar, 0 stars writes none.
+/// As xmp:Rating in the sidecar `<file>.xmp` that darktable and digiKam read. An existing sidecar
+/// keeps everything else. Without a sidecar, 0 stars writes none.
 pub fn write_xmp(path: &Path, stars: u8) -> Result<(), ShownText> {
     use crate::files::file_io::IfMissing;
     use crate::metadata::xmp;
@@ -1244,13 +1184,12 @@ pub fn write_xmp(path: &Path, stars: u8) -> Result<(), ShownText> {
     xmp::update_sidecar(path, if_missing, |x| xmp::set_rating(x, stars))
 }
 
-/// Whether the stars of a file with `(bits, stars)` in Glimt are those, and not the ones the file
-/// holds itself: it has stars in Glimt, or the user took them off.
+/// And not the ones the file holds itself: it has stars in Glimt, or the user took them off.
 pub fn decides_the_stars((bits, stars): (u8, u8)) -> bool {
     stars > 0 || bits & GIVEN_NO_STARS != 0
 }
 
-/// "★★★" for the stars and "1 4" for the marks, for the file list and overlay.
+/// "★★★" for the stars and "1 4" for the marks.
 pub fn text((bits, stars): (u8, u8)) -> ShownText {
     let marks: Vec<ShownText> = (1..=6u8)
         .filter(|n| bits & (1 << (n - 1)) != 0)
@@ -1270,17 +1209,15 @@ pub fn text((bits, stars): (u8, u8)) -> ShownText {
 mod tests {
     use crate::support::threads::lock_even_if_poisoned;
 
-    /// `super::set_rating` of the packet `xmp`, as text.
+    /// As text.
     fn set_rating(xmp: &str, stars: u8) -> Option<String> {
         let packet = crate::metadata::xmp_packet::Packet::for_test(xmp);
         crate::metadata::xmp::set_rating(&packet, stars).map(|p| p.text_for_test().to_owned())
     }
 
-    /// A mark set during Rename Many at the photo's new name is added to the photo's own marks
-    /// and stars, at the new name and back at the old one when the rename is undone. A mark
-    /// that the old file of the new name left behind stays off the photo. Before, the new
-    /// name's whole value took the place of the photo's own, and its 3 stars were lost.
-    /// Risk: the merge after Rename Many loses the photo's own stars or takes an old file's mark.
+    /// At its new name while Rename Many ran, and back at the old one when the rename is undone. A
+    /// mark that the old file of the new name left behind stays off the photo. Risk: the merge
+    /// loses the photo's own stars or takes an old file's mark.
     #[test]
     fn a_mark_set_meanwhile_is_added_to_the_photos_own() {
         use std::path::PathBuf;
@@ -1311,10 +1248,8 @@ mod tests {
         assert_eq!(changed, Some((2, 5)));
     }
 
-    /// The marks file of Glimt 0.95 and older is moved to its new place when only it is there,
-    /// also to another disk. When both are there, both are kept as they are and the user is
-    /// told. With neither there is nothing to do. A move that fails keeps the old file where it
-    /// is, which the window then uses, and is told.
+    /// On one disk and to another. With both files there, both are kept and the user is told, and a
+    /// move that fails keeps the old file, which the window then uses.
     #[test]
     fn the_old_marks_file_is_moved_and_never_lost() {
         use super::{MarksMove, move_marks_file};
@@ -1372,9 +1307,8 @@ mod tests {
         );
     }
 
-    /// After the move, a window of Glimt 0.95 that is still open writes the one marks file
-    /// through the link at the old name. A later start takes the link as moved, also while no
-    /// file is at the new name, and the same marks under both names become the link.
+    /// One that is still open. A later start takes the link as moved, also while no file is at the
+    /// new name, and the same marks under both names become the link.
     #[test]
     fn a_window_of_0_95_writes_the_moved_marks_file_through_the_link() {
         use super::{Edit, MarksMove, move_marks_file};
@@ -1404,9 +1338,8 @@ mod tests {
         assert_eq!(std::fs::read_link(&old).unwrap(), new);
     }
 
-    /// When $XDG_STATE_HOME and $XDG_DATA_HOME are one folder, or one is a link to the other,
-    /// the old and the new marks file are one file with one lock. There is nothing to move, and
-    /// the start does not wait for the lock that it holds itself.
+    /// When $XDG_STATE_HOME and $XDG_DATA_HOME are one folder, or one is a link to the other, the
+    /// two are one file with one lock. The start does not wait for the lock that it holds itself.
     #[test]
     fn one_marks_file_under_both_names_is_not_moved() {
         use super::{MarksMove, move_marks_file};
@@ -1425,9 +1358,8 @@ mod tests {
         }
     }
 
-    /// The same marks under both names lose the old name only when both are surely two files.
-    /// When a look at either fails, as on a share for a moment, they may be one file through a
-    /// linked folder, whose one name would go. Both are kept, and the user is told.
+    /// As on a share for a moment. They may be one file through a linked folder, whose one name
+    /// would go. Both are kept, and the user is told.
     #[test]
     fn the_same_marks_under_both_names_are_kept_when_a_look_fails() {
         use super::{MarksMove, move_marks_file_by};
@@ -1454,9 +1386,9 @@ mod tests {
         );
     }
 
-    /// When $XDG_STATE_HOME is a link to $XDG_DATA_HOME and the marks file cannot be looked at
-    /// (here a link to itself), the move cannot tell the two names are one file. It takes the
-    /// one lock all the same and does not wait for itself, and it changes nothing.
+    /// When $XDG_STATE_HOME is a link to $XDG_DATA_HOME, the move then cannot tell the two names
+    /// are one file. It takes the one lock all the same, does not wait for itself, and changes
+    /// nothing.
     #[test]
     fn a_marks_file_that_cannot_be_looked_at_does_not_hang_the_move() {
         let dir = crate::support::test_support::temp_dir();
@@ -1481,9 +1413,9 @@ mod tests {
         );
     }
 
-    /// Every window locks the one marks file by the file its name leads to. A window whose move
-    /// failed writes it by its old name, and when another window has moved it meanwhile, it
-    /// writes through the link under the lock that the windows writing the new name take.
+    /// By the file its name leads to. A window whose move failed writes it by its old name, and
+    /// when another window has moved it meanwhile, it writes through the link under the lock that
+    /// the windows writing the new name take.
     #[test]
     fn every_window_locks_the_one_marks_file() {
         use crate::files::file_io::{lock_beside, open_and_lock};
@@ -1527,14 +1459,13 @@ mod tests {
         assert_eq!(std::fs::read_link(&old).unwrap(), new);
     }
 
-    /// Reads the marks file again as `refresh` does, and takes what it read, as the window
-    /// does at its next frames.
+    /// As the window does at its next frames.
     fn refreshed(marks: &mut super::Marks) {
         marks.refresh();
         settled(marks);
     }
 
-    /// Takes what the marks file's reads in the background give, until none runs.
+    /// Until no read runs.
     fn settled(marks: &mut super::Marks) {
         for _ in 0..10 {
             crate::files::file_io::wait_for_queued_writes();
@@ -1545,9 +1476,8 @@ mod tests {
         }
     }
 
-    /// A mark set while the file is read again in the background is not lost: what was read
-    /// lacks it, so the window keeps its own marks, and reads the file again at the next
-    /// refresh.
+    /// What was read lacks it, so the window keeps its own marks, and reads the file again at the
+    /// next refresh.
     #[test]
     fn a_mark_set_while_the_file_is_read_again_is_kept() {
         let dir = crate::support::test_support::temp_dir();
@@ -1560,8 +1490,7 @@ mod tests {
             (format!("0\t3\t{}\n", b.display()).into_bytes(), ())
         })
         .unwrap();
-        // The file is read before this window rates a.png, and the rating is written after
-        // that read, as the writer's thread does them in that order.
+        // The rating is written after that read, as the writer's thread does them in that order.
         marks.refresh();
         crate::files::file_io::wait_for_queued_writes();
         marks.rate(
@@ -1582,10 +1511,8 @@ mod tests {
         super::TEST_FILE.with(|f| *f.borrow_mut() = None);
     }
 
-    /// A marks file that cannot be read is told, and the window keeps its marks and reads the
-    /// file again at the next refresh. Before, the window took it for a file without marks and
-    /// noted it as read, so it showed no marks until another window wrote the file, and a
-    /// Lightroom import that keeps Glimt's stars rated over the stars that the file held.
+    /// The window keeps its marks. Risk: it is taken for a file without marks, and a Lightroom
+    /// import that keeps Glimt's stars rates over them.
     #[test]
     fn a_marks_file_that_cannot_be_read_is_told_and_read_again() {
         let dir = crate::support::test_support::temp_dir();
@@ -1596,8 +1523,8 @@ mod tests {
         super::TEST_FILE.with(|f| *f.borrow_mut() = Some(file.clone()));
         let mut marks = super::read_marks();
         assert_eq!(marks.get(&a), (0, 3));
-        // A folder in the file's place cannot be read, as a share's EIO cannot. The file is
-        // kept under another name, so that the folder cannot take its inode and look unchanged.
+        // A folder in the file's place cannot be read, as a share's EIO cannot. The file is kept
+        // under another name, so that the folder cannot take its inode and look unchanged.
         std::fs::rename(&file, dir.join("marks-before")).unwrap();
         std::fs::create_dir(&file).unwrap();
         crate::files::file_io::take_saves_failed();
@@ -1613,10 +1540,8 @@ mod tests {
         super::TEST_FILE.with(|f| *f.borrow_mut() = None);
     }
 
-    /// A marks file that could not be read for a moment, and then answers again unchanged, is
-    /// read again. Before, the stamp of this window's own last write stayed known, so the
-    /// refresh took the file as held and never read it, and the window showed the changes it
-    /// had put back for the rest of the session.
+    /// Risk: the stamp of this window's own last write stays known, and the window shows the
+    /// changes it has put back for the rest of the session.
     #[test]
     fn a_marks_file_that_answers_again_unchanged_is_read_again() {
         let dir = crate::support::test_support::temp_dir();
@@ -1625,16 +1550,15 @@ mod tests {
         std::fs::write(&file, format!("0\t3\t{}\n", a.display())).unwrap();
         super::TEST_FILE.with(|f| *f.borrow_mut() = Some(file.clone()));
         let mut marks = super::read_marks();
-        // The rating as `rate` makes it, without the read back it queues after the write, as
-        // the test writes by hand.
+        // As `rate` makes it, without the read back it queues after the write, as the test writes
+        // by hand.
         marks.change(
             &crate::support::test_support::unlisted(std::slice::from_ref(&a)),
             super::Change::Stars(4),
         );
         super::write(&file, super::SENT.with(|sent| sent.take()));
-        // The share stops answering: the read fails, and the rating, not yet confirmed by a
-        // read, is put back. The file keeps its inode and time. The read is the writer's, in a
-        // thread of its own.
+        // The share stops answering: the read fails, and the rating, not yet confirmed by a read,
+        // is put back. The file keeps its inode and time.
         let share = crate::support::test_support::SimulatedShare::over(&dir);
         share.opens_fail(&file, libc::EIO);
         crate::files::file_io::take_saves_failed();
@@ -1649,12 +1573,8 @@ mod tests {
         super::TEST_FILE.with(|f| *f.borrow_mut() = None);
     }
 
-    /// The changes put back when the marks file cannot be read follow the files that a delete
-    /// or a move changed since, so each is put back on the file it was about. Before, they were
-    /// put back by name: a file renamed to the name of a deleted one got that one's stars, and a
-    /// file moved kept stars that its write may not have saved. A Rename Many moves them as any
-    /// move does: a name without a change to put back holds no marks of its own there. Before,
-    /// such a name was read as a photo's marks cleared during the job, and its change was lost.
+    /// After a delete, a move or a Rename Many since, when the marks file cannot be read. Risk: a
+    /// file renamed to the name of a deleted one gets that one's stars.
     #[test]
     fn changes_put_back_follow_their_files() {
         let dir = crate::support::test_support::temp_dir();
@@ -1695,8 +1615,8 @@ mod tests {
             super::MovesKnownFrom::TheJob,
             begun,
         );
-        // None of it is written, and the file cannot be read. The reads that the moves asked
-        // for are taken first, as the read below would otherwise wait for them.
+        // The reads that the moves asked for are taken first, as the read below would otherwise
+        // wait for them.
         super::SENT.with(|sent| sent.take());
         settled(&mut marks);
         let share = crate::support::test_support::SimulatedShare::over(&dir);
@@ -1715,8 +1635,7 @@ mod tests {
         super::TEST_FILE.with(|f| *f.borrow_mut() = None);
     }
 
-    /// Select Mark selects the files that another window marked meanwhile too, once the marks
-    /// file read again has come back. Before, it selected by the marks held before the read.
+    /// Those that another window set meanwhile, once the marks file has been read again.
     #[test]
     fn select_mark_counts_the_marks_read_again() {
         let dir = crate::support::test_support::temp_dir();
@@ -1741,8 +1660,7 @@ mod tests {
         super::TEST_FILE.with(|f| *f.borrow_mut() = None);
     }
 
-    /// The marks file read again in the writer's thread asks the window for a frame, so that
-    /// another window's marks show at once. Before, they showed only at the next input.
+    /// So that another window's marks show at once, not at the next input.
     #[test]
     fn a_read_again_asks_for_a_frame() {
         use std::sync::atomic::{AtomicBool, Ordering};
@@ -1760,7 +1678,7 @@ mod tests {
         super::TEST_FILE.with(|f| *f.borrow_mut() = None);
     }
 
-    /// A name in another encoding (Latin-1) keeps its bytes, read from the marks file.
+    /// It is in Latin-1, and keeps its bytes.
     #[test]
     fn reads_a_name_that_is_not_utf8() {
         use std::os::unix::ffi::OsStrExt;
@@ -1770,10 +1688,9 @@ mod tests {
         assert_eq!(value, (3, 2));
     }
 
-    /// Stars set on a name with a line break, which a line of the marks file cannot hold, are
-    /// refused with a notice. A file moved or a folder renamed to such a name loses its marks
-    /// with a notice too, and the old name forgets them. Before, they were shown and then left
-    /// out of the file at its next save without a word.
+    /// A line of the marks file cannot hold it. A file moved or a folder renamed to such a name
+    /// loses its marks with a notice too, and the old name forgets them. Risk: they are shown and
+    /// then left out of the file at its next save without a word.
     #[test]
     fn a_name_with_a_line_break_is_refused_with_a_notice() {
         let dir = crate::support::test_support::temp_dir();
@@ -1823,8 +1740,8 @@ mod tests {
         super::TEST_FILE.with(|f| *f.borrow_mut() = None);
     }
 
-    /// Stars set in another window follow a move and go with a delete made in this one, which
-    /// had not read them yet: they stayed on names that were gone.
+    /// And go with a delete, made in a window that had not read them yet. Risk: they stay on names
+    /// that are gone.
     #[test]
     fn stars_from_another_window_follow_a_move() {
         let dir = crate::support::test_support::temp_dir();
@@ -1853,9 +1770,8 @@ mod tests {
         super::TEST_FILE.with(|f| *f.borrow_mut() = None);
     }
 
-    /// A mark's key toggles the mark as the file has it, also when another window set the mark
-    /// after this one read the file. Before, the toggle was decided on this window's copy, which
-    /// lacked the mark, so the key set it again where the user saw it and meant to clear it.
+    /// Set after this window read the file. Risk: the key sets again a mark that the user saw and
+    /// meant to clear.
     #[test]
     fn a_toggle_goes_from_the_mark_another_window_set() {
         let dir = crate::support::test_support::temp_dir();
@@ -1887,9 +1803,8 @@ mod tests {
         super::TEST_FILE.with(|f| *f.borrow_mut() = None);
     }
 
-    /// A toggle with no other window writing the marks file does not read the whole file back.
-    /// The file's bytes are taken away here with its stamp kept, so a read would lose the
-    /// marks. Before, every mark key read the file again, also with 500,000 files marked.
+    /// The file's bytes are taken away here with its stamp kept, so a read would lose the marks.
+    /// Risk: every mark key reads a file of 500,000 marked.
     #[test]
     fn a_toggle_alone_does_not_read_the_file_again() {
         let dir = crate::support::test_support::temp_dir();
@@ -1919,9 +1834,7 @@ mod tests {
         super::TEST_FILE.with(|f| *f.borrow_mut() = None);
     }
 
-    /// Stars that another window set while this one did not read the file (its own writes were
-    /// queued, so the refresh was skipped) follow a move and go with a delete in the file. The
-    /// window sent nothing for marks it did not know, so they stayed on names that were gone.
+    /// And go with a delete, when the refresh was skipped as this window's own writes were queued.
     #[test]
     fn marks_not_read_yet_follow_in_the_file() {
         let dir = crate::support::test_support::temp_dir();
@@ -1947,11 +1860,8 @@ mod tests {
         super::TEST_FILE.with(|f| *f.borrow_mut() = None);
     }
 
-    /// A delete while this window's own writes are queued keeps for Undo the marks that the
-    /// file holds after those writes. Those are the marks that another window set meanwhile,
-    /// which this window has not read, but not a mark that this window cleared. Before, Undo
-    /// lost the first, and then, as the file was read before the clear was in it, it brought
-    /// back the second.
+    /// Those that another window set while this window's own writes were queued, but not a mark
+    /// that this window cleared.
     #[test]
     fn a_delete_keeps_for_undo_the_marks_not_read_yet() {
         let dir = crate::support::test_support::temp_dir();
@@ -1986,7 +1896,7 @@ mod tests {
         super::TEST_FILE.with(|f| *f.borrow_mut() = None);
     }
 
-    /// After this window's own write, a refresh takes what it wrote instead of the whole file.
+    /// A refresh takes what the window wrote instead.
     #[test]
     fn own_writes_are_not_read_again() {
         let dir = crate::support::test_support::temp_dir();
@@ -2029,9 +1939,8 @@ mod tests {
         super::TEST_FILE.with(|f| *f.borrow_mut() = None);
     }
 
-    /// Stars for a file whose name another file has taken since the list showed it are left
-    /// out of the marks file, and those of a file still listed are written. Another window's
-    /// Rename Many that swapped two names had the stars land on the other photo.
+    /// And those of a file still listed are written. Risk: another window's Rename Many swaps two
+    /// names, and the stars land on the other photo.
     #[test]
     fn stars_for_a_name_another_file_has_taken_are_not_written() {
         let dir = crate::support::test_support::temp_dir();
@@ -2060,10 +1969,8 @@ mod tests {
         super::TEST_FILE.with(|f| *f.borrow_mut() = None);
     }
 
-    /// A mark or stars refused for an entry that no listing has checked do not stay shown: the
-    /// writer does not take the file as held after the refusal, and a rate asks for the read
-    /// back as a toggle does. Risk: the window showing, and Select Mark selecting, a mark the
-    /// file does not have, for good when the listing then fails.
+    /// Risk: the window shows, and Select Mark selects, a mark the file does not have, for good
+    /// when the listing then fails.
     #[test]
     fn a_mark_refused_for_an_unchecked_entry_is_not_shown() {
         let dir = crate::support::test_support::temp_dir();
@@ -2077,8 +1984,8 @@ mod tests {
             &Default::default(),
         )];
         let mut marks = super::read_marks();
-        // The changes as `rate` and `toggle` make them, without the read back they queue after
-        // the write, as the test writes by hand.
+        // As `rate` and `toggle` make them, without the read back they queue after the write, as
+        // the test writes by hand.
         marks.change(&entry, super::Change::Stars(3));
         marks.change(&entry, super::Change::Toggle(1));
         assert_eq!(marks.get(&a), (1, 3));
@@ -2094,10 +2001,8 @@ mod tests {
         super::TEST_FILE.with(|f| *f.borrow_mut() = None);
     }
 
-    /// Stars for a photo whose name another window's Rename Many gives to another photo, while
-    /// the stars wait for the marks file's lock, go on neither photo. That window holds the lock
-    /// to make the marks follow its swap. Before, the check was made before the lock, passed,
-    /// and the stars went on the other photo.
+    /// They wait for the marks file's lock, which that window's Rename Many holds to make the marks
+    /// follow its swap, and go on neither photo.
     #[test]
     fn stars_waiting_for_another_windows_swap_are_checked_after_it() {
         let dir = crate::support::test_support::temp_dir();
@@ -2135,7 +2040,7 @@ mod tests {
         super::TEST_FILE.with(|f| *f.borrow_mut() = None);
     }
 
-    /// A mark whose write failed is not kept in the window as if it were in the file.
+    /// In the window, as if it were in the file.
     #[test]
     fn a_mark_not_written_is_not_kept() {
         let dir = crate::support::test_support::temp_dir();
@@ -2159,10 +2064,8 @@ mod tests {
         super::TEST_FILE.with(|f| *f.borrow_mut() = None);
     }
 
-    /// Names that two files swapped, whose marks could not be saved, keep their marks on the
-    /// right file: in the window, when the file is read again, and in the file at the next
-    /// write. Before, the window took back the marks file as it was, so each photo showed the
-    /// other's stars, and the next write left them so.
+    /// Of two files that swapped names: in the window, when the file is read again, and in the file
+    /// at the next write. Risk: each photo shows the other's stars.
     #[test]
     fn marks_that_follow_files_are_written_later_when_they_could_not_be() {
         let dir = crate::support::test_support::temp_dir();
@@ -2207,11 +2110,9 @@ mod tests {
         super::TEST_FILE.with(|f| *f.borrow_mut() = None);
     }
 
-    /// The marks file keeps what this Glimt does not understand: mark bits above mark 6 stay on
-    /// their file, also when mark 1 is set beside them, and a line it cannot read is written
-    /// back as it was. Before, the bits were cut to marks 1 to 6 and such a line was dropped, so
-    /// an older Glimt that changed one mark deleted what a newer one had added. Only a line in
-    /// the form of a marks line is kept, and garbage still goes, so it does not pile up.
+    /// Mark bits above mark 6, also when mark 1 is set beside them, and a line it cannot read.
+    /// Risk: an older Glimt that changes one mark deletes what a newer one added. Garbage still
+    /// goes, so it does not pile up.
     #[test]
     fn keeps_what_it_does_not_understand() {
         let dir = crate::support::test_support::temp_dir();
@@ -2251,9 +2152,8 @@ mod tests {
         super::TEST_FILE.with(|f| *f.borrow_mut() = None);
     }
 
-    /// Stars taken off while the files' own are shown stay taken off through the marks file, in a
-    /// line that a Glimt before 0.132 reads and keeps, also when it gives stars and takes them.
-    /// Risk: the stars of the file come back after Alt+0.
+    /// That is, in a line that a Glimt before 0.132 reads and keeps, also when it gives stars and
+    /// takes them. Risk: the stars of the file come back after Alt+0.
     #[test]
     fn stars_taken_off_are_kept_in_a_line_older_versions_read() {
         let dir = crate::support::test_support::temp_dir();
@@ -2271,9 +2171,8 @@ mod tests {
         assert_eq!(change(super::Change::Stars(0)), "");
     }
 
-    /// Stars above 5, which a later Glimt may write in the marks file's frozen
-    /// `bits\tstars\tpath` lines, are kept through a read and a write, and shown as 5. Before,
-    /// the first write of this Glimt made them 5 in the file.
+    /// A later Glimt may write them in the marks file's frozen `bits\tstars\tpath` lines. They are
+    /// shown as 5.
     #[test]
     fn keeps_stars_above_five() {
         let dir = crate::support::test_support::temp_dir();
@@ -2304,8 +2203,7 @@ mod tests {
         super::TEST_FILE.with(|f| *f.borrow_mut() = None);
     }
 
-    /// A mark set where there is no marks file, as neither $HOME nor $XDG_DATA_HOME is set,
-    /// is told as not saved. Before, it was dropped without a word.
+    /// When neither $HOME nor $XDG_DATA_HOME is set.
     #[test]
     fn marks_without_a_marks_file_are_told() {
         crate::files::file_io::take_saves_failed();
@@ -2318,9 +2216,8 @@ mod tests {
         assert!(told.iter().any(|e| e.contains("marks")), "{told:?}");
     }
 
-    /// A move of a file without marks leaves the marks file alone: it is not written again,
-    /// so its stamp stays and the other windows do not read it again. Before, every move,
-    /// rename and delete wrote the whole file.
+    /// Such as a move of a file without marks, so the file's stamp stays and the other windows do
+    /// not read it again.
     #[test]
     fn an_edit_that_changes_nothing_writes_nothing() {
         let dir = crate::support::test_support::temp_dir();
@@ -2332,8 +2229,8 @@ mod tests {
             (meta.ino(), meta.mtime_nsec())
         };
         let before = stamp();
-        // A move that its job just made, as a Move of 500,000 unmarked files, so that the pair
-        // reaches `follow_pairs` and is not left out first by a look at its new name.
+        // One that its job just made, so that the pair reaches `follow_pairs` and is not left out
+        // first by a look at its new name.
         let pairs = vec![("/b.jpg".into(), "/c.jpg".into())];
         super::write(
             &file,
@@ -2352,9 +2249,8 @@ mod tests {
         assert_eq!(std::fs::read_to_string(&file).unwrap(), "1\t0\t/a.jpg\n");
     }
 
-    /// Marks never follow a file to a name where nothing is, where a later file of that name
-    /// would get them. They stay on the old name. A file that went on from the new name in a
-    /// later edit still takes its marks along.
+    /// A later file of an empty name would get them. They stay on the old name. A file that went on
+    /// from the new name in a later edit still takes its marks along.
     #[test]
     fn marks_follow_only_to_a_name_where_a_file_is() {
         let dir = crate::support::test_support::temp_dir();
@@ -2362,8 +2258,8 @@ mod tests {
         let p = |n: &str| dir.join(n);
         std::fs::write(p("there.jpg"), "a").unwrap();
         std::fs::write(p("last.jpg"), "c").unwrap();
-        // A name on a share that does not answer was there when the record was made, so the
-        // marks follow the file there, and that is told.
+        // It was there when the record was made, so the marks follow the file there, and that is
+        // told.
         std::fs::write(p("unanswered.jpg"), "d").unwrap();
         let share = crate::support::test_support::SimulatedShare::over(&dir);
         share.fails(&p("unanswered.jpg"), libc::EIO);
@@ -2422,9 +2318,8 @@ mod tests {
         );
     }
 
-    /// A swap read from a record, of a with b, whose look at one new name fails, still swaps both
-    /// photos' marks. Before, the pair whose look failed was left out and the other was made,
-    /// so a got b's marks, and a's own were lost.
+    /// Read from a record. Risk: the pair whose look failed is left out and the other made, so one
+    /// photo gets the other's marks and its own are lost.
     #[test]
     fn a_swap_with_a_failed_look_keeps_both_photos_marks() {
         let dir = crate::support::test_support::temp_dir();
@@ -2452,10 +2347,9 @@ mod tests {
         let _ = crate::files::file_io::take_saves_failed();
     }
 
-    /// A job's move whose write failed is made at the next write as a job's move still, with
-    /// no look at its new name. Before, it was made as one read from a record, so after a
-    /// failed write of a Move of 500,000 files each later write looked at every name again.
-    /// A new name with nothing there shows which kind it was made as.
+    /// With no look at its new name at the next write. Risk: after a failed write of a Move of
+    /// 500,000 files each later write looks at every name again. A new name with nothing there
+    /// shows which kind it was made as.
     #[test]
     fn a_jobs_move_not_written_stays_a_jobs_move() {
         let dir = crate::support::test_support::temp_dir();
@@ -2476,7 +2370,7 @@ mod tests {
         assert_eq!(written.get(&p("b.jpg")), Some(&(0, 3)));
     }
 
-    /// A damaged marks file is read as far as it goes, never a panic.
+    /// Read as far as it goes, never a panic.
     #[test]
     fn survives_broken_marks() {
         let seed = b"3\t4\t/a/b c.jpg\n0\t0\t/d.png\n255\t9\tbroken\n";
@@ -2540,8 +2434,7 @@ mod tests {
             set_rating(dt, 4).unwrap(),
             r#"<rdf:Description xmp:Rating="4" rdf:about="" xmlns:xmp="http://ns.adobe.com/xap/1.0/" darktable:x="y">"#
         );
-        // A rating in single quotes, as exiftool may write it, is replaced, not written twice,
-        // which would make the XML broken.
+        // As exiftool may write it. Written twice, it would make the XML broken.
         let quoted = r#"<rdf:Description xmlns:xmp="http://ns.adobe.com/xap/1.0/" xmp:Rating='3'>"#;
         assert_eq!(
             set_rating(quoted, 4).unwrap(),
@@ -2560,9 +2453,8 @@ mod tests {
             .unwrap(),
             r#"<rdf:Description xmlns:xmp="http://ns.adobe.com/xap/1.0/" xmp:Rating="0"></rdf:Description>"#
         );
-        // An old packet's xap prefix and a declaration with spaces around its equals sign are
-        // read as the reader reads them, so the rating is neither written twice nor declared
-        // twice.
+        // An old packet's xap prefix and a declaration with spaces around its equals sign are read
+        // as the reader reads them.
         let xap = r#"<rdf:Description xmlns:xap = "http://ns.adobe.com/xap/1.0/" xap:Rating="3">"#;
         assert_eq!(
             set_rating(xap, 4).unwrap(),
@@ -2571,13 +2463,11 @@ mod tests {
         let spaced = r#"<rdf:Description xmlns:xmp = "http://ns.adobe.com/xap/1.0/">"#;
         assert_eq!(set_rating(spaced, 1).unwrap().matches("xmlns:").count(), 1);
         assert_eq!(set_rating("nothing", 1), None);
-        // A rating under another prefix in a later Description, as exiftool writes one
-        // Description for each namespace, is replaced, not left beside the new one.
+        // exiftool writes one Description for each namespace.
         let later = r#"<rdf:Description rdf:about=""/><rdf:Description rdf:about="" xmlns:ns2="http://ns.adobe.com/xap/1.0/" ns2:Rating="2"/>"#;
         assert_eq!(set_rating(later, 4).unwrap().matches("Rating=").count(), 1);
-        // A Description in a comment is not the one the rating goes into, and a CDATA section
-        // with a quote does not hide the rating after it. Before, the rating went into the
-        // comment, and the one after the CDATA section stayed beside it.
+        // A Description in a comment is not the one the rating goes into, and a CDATA section with
+        // a quote does not hide the rating after it.
         let title = "<dc:title><rdf:Alt><rdf:li><![CDATA[It's]]></rdf:li></rdf:Alt></dc:title>";
         let commented = format!(
             "<!-- <rdf:Description xmp:Rating='1'> --><rdf:Description rdf:about=\"\">\
@@ -2591,10 +2481,8 @@ mod tests {
                  {title}</rdf:Description>"
             )
         );
-        // A declaration of the prefix in a comment, a CDATA section or a processing
-        // instruction is none, so the rating's Description declares it. Before, the rating was
-        // written with its prefix bound to nothing, and darktable and digiKam refused the
-        // whole sidecar.
+        // A declaration there is none, so the rating's Description declares the prefix. Risk:
+        // darktable and digiKam refuse the whole sidecar.
         for hidden in [
             "<!-- <rdf:Description xmlns:xmp='http://ns.adobe.com/xap/1.0/' xmp:Rating='1'/> -->",
             "<?note xmlns:xmp='http://ns.adobe.com/xap/1.0/'?>",
@@ -2612,13 +2500,13 @@ mod tests {
         super::TEST_FILE.with(|f| *f.borrow_mut() = None);
     }
 
-    /// Marks follow a move and a rename, are kept by a copy, go with a delete, and a new file
-    /// where a deleted one was does not get them.
+    /// A move and a rename, and a copy keeps them. They go with a delete, and a new file where a
+    /// deleted one was does not get them.
     #[test]
     fn follow_their_files() {
         use std::path::PathBuf;
         let p = PathBuf::from;
-        // A marks file of its own, which is not there: the shared one may hold other tests'.
+        // The shared one may hold other tests'.
         let own = crate::support::test_support::temp_dir();
         // Not there yet.
         let none = own.join("new");
@@ -2649,8 +2537,7 @@ mod tests {
         );
         m.forget(&[p("/b.jpg")], None);
         assert_eq!(m.get(&p("/b.jpg")), (0, 0));
-        // A folder renamed: its files' marks go along; trashed: they go. The folders are only
-        // names, as nothing on the disk is looked at to tell a folder.
+        // The folders are only names, as nothing on the disk is looked at to tell a folder.
         m.rate(
             &crate::support::test_support::unlisted(&[p("/trip/old/a.jpg")]),
             5,
@@ -2684,7 +2571,7 @@ mod tests {
         super::TEST_FILE.with(|f| *f.borrow_mut() = None);
     }
 
-    /// Marks files broken in thousands of ways: read without a panic.
+    /// Without a panic.
     #[test]
     fn survives_broken_files() {
         let own = crate::support::test_support::temp_dir();
@@ -2704,9 +2591,9 @@ mod tests {
         super::TEST_FILE.with(|f| *f.borrow_mut() = None);
     }
 
-    /// Every writer of a sidecar keeps what the others wrote, in either order: the stars, the
-    /// keywords and tree paths, the comment, the alt text and another program's property. Two
-    /// windows that write one sidecar in turn each keep the other's change.
+    /// In either order: the stars, the keywords and tree paths, the comment, the alt text and
+    /// another program's property. Two windows that write one sidecar in turn each keep the other's
+    /// change.
     #[test]
     fn every_sidecar_writer_keeps_what_the_others_wrote() {
         use crate::metadata::xmp;
@@ -2772,9 +2659,8 @@ mod tests {
         }
     }
 
-    /// A hundred edits made while a write waits go to the file in one write. Only the first asks
-    /// the writer thread for a write, which rewrites the whole file, about 0.4 s with 500,000
-    /// marked. Before, each edit asked for a write of its own.
+    /// Only the first of a hundred asks the writer thread for a write, which rewrites the whole
+    /// file, about 0.4 s with 500,000 marked.
     #[test]
     fn edits_waiting_for_the_writer_go_in_one_write() {
         let dir = crate::support::test_support::temp_dir();

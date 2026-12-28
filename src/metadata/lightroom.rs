@@ -1,7 +1,6 @@
 //! Lightroom Classic catalogs (`.lrcat`, an SQLite database), read once through the `sqlite3`
-//! program: the collections, the keyword tree, the stars and each image's keywords, for Glimt's
-//! own files. Only columns that have been the same for many Lightroom versions are read. Also
-//! File → Import Lightroom Catalog's dialog, what it will do (`Catalog::plan`) and the import.
+//! program, and File → Import Lightroom Catalog. Only columns that have been the same for many
+//! Lightroom versions are read.
 
 use crate::files::file_io::{IfMissing, ListedFile, Unlisted};
 use crate::files::file_ops::{Names, Waits};
@@ -21,7 +20,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-/// The tables `QUERY` reads, in lower case as SQLite matches names.
+/// In lower case, as SQLite matches names in any case.
 const TABLES: &str = "'aglibraryrootfolder', 'adobe_images', 'aglibraryfile', 'aglibraryfolder', \
     'aglibrarycollection', 'aglibrarycollectionimage', 'aglibrarykeyword', 'aglibrarykeywordimage'";
 
@@ -41,8 +40,8 @@ UNION ALL SELECT 'm', collection, image, '', '' FROM AgLibraryCollectionImage
 UNION ALL SELECT 'k', id_local, coalesce(parent, 0), coalesce(name, ''), '' FROM AgLibraryKeyword
 UNION ALL SELECT 'w', image, tag, '', '' FROM AgLibraryKeywordImage;";
 
-/// sqlite3's options for reading a catalog. -init /dev/null: the user's sqliterc (.mode json,
-/// .output /dev/null) would change what is printed, and the import would find nothing in it.
+/// -init /dev/null: the user's sqliterc (.mode json, .output /dev/null) would change what is
+/// printed, and the import would find nothing in it.
 const ARGS: [&str; 11] = [
     "-init",
     "/dev/null",
@@ -57,7 +56,7 @@ const ARGS: [&str; 11] = [
     "\x1e",
 ];
 
-/// Between the columns and after the rows: neither is in a file name or keyword.
+/// Neither this nor the row's end is in a file name or keyword.
 const COLUMN_END: u8 = 0x1f;
 
 const ROW_END: u8 = 0x1e;
@@ -66,7 +65,7 @@ const NEEDS_SQLITE3: &str = "Reading a Lightroom catalog needs the sqlite3 progr
 
 #[derive(Default)]
 pub struct Catalog {
-    /// The root folders as the catalog names them, with a slash at the end.
+    /// As the catalog names them, with a slash at the end.
     pub roots: Vec<(i64, String)>,
     /// Image: (root folder, path below it, stars).
     images: HashMap<i64, (i64, String, u8)>,
@@ -78,13 +77,13 @@ pub struct Catalog {
     keywords: HashMap<i64, (i64, String)>,
     /// (image, keyword)
     image_keyword_ids: Vec<(i64, i64)>,
-    /// The tables read that are something else: (name, type).
+    /// The tables read that are something else, such as a view: (name, type).
     not_tables: Vec<(String, String)>,
 }
 
 impl Catalog {
-    /// The path of each image, its root folder replaced by `now`, the folder where the user
-    /// says it is now (in the order of `roots`).
+    /// By image, with its root folder replaced by the one in `now`, where the user says it is now
+    /// (in the order of `roots`).
     pub fn paths(&self, now: &[PathBuf]) -> HashMap<i64, PathBuf> {
         // A root folder the user gave no place is left out.
         let roots: HashMap<i64, &PathBuf> = (self.roots.iter().map(|r| r.0))
@@ -102,8 +101,8 @@ impl Catalog {
             .collect()
     }
 
-    /// The plain collections (not smart ones, sets or publish services), named with the sets
-    /// they are in ("Travel - Norway"), and their images at `paths` (from `Catalog::paths`).
+    /// The plain ones (not smart ones, sets or publish services), named with the sets they are in
+    /// ("Travel - Norway"), with their images at `paths` (from `Catalog::paths`).
     pub fn collections(&self, paths: &HashMap<i64, PathBuf>) -> Vec<(String, Vec<PathBuf>)> {
         let mut images: HashMap<i64, Vec<PathBuf>> = HashMap::new();
         for (coll, image) in &self.collection_images {
@@ -127,7 +126,7 @@ impl Catalog {
         all
     }
 
-    /// The keywords as keyword tree paths ("Places|Norway|Oslo").
+    /// As keyword tree paths ("Places|Norway|Oslo").
     pub fn keyword_paths(&self) -> Vec<String> {
         (self.keywords.keys())
             .filter_map(|&id| self.keyword_path(id))
@@ -139,8 +138,8 @@ impl Catalog {
         (!names.is_empty()).then(|| names.join("|"))
     }
 
-    /// The keywords of each image, as keyword tree paths, at `paths` (from `Catalog::paths`).
-    /// One list for each file: the keywords of its virtual copies too, each once.
+    /// As keyword tree paths, by the images' `paths` (from `Catalog::paths`). A file's virtual
+    /// copies are images of their own, and their keywords count for the file, each once.
     pub fn image_keywords(&self, paths: &HashMap<i64, PathBuf>) -> Vec<(PathBuf, Vec<String>)> {
         let mut per_file: HashMap<PathBuf, Vec<String>> = HashMap::new();
         for (image, keyword) in &self.image_keyword_ids {
@@ -158,8 +157,8 @@ impl Catalog {
         all
     }
 
-    /// The images with stars, at `paths` (from `Catalog::paths`). One value for each file: a
-    /// virtual copy is an image of its own on the same file, and the most stars of them count.
+    /// By the images' `paths` (from `Catalog::paths`). Of a file and its virtual copies, the most
+    /// stars count.
     #[cfg_attr(not(feature = "marks"), allow(dead_code))] // stars are kept only with marks
     pub fn stars(&self, paths: &HashMap<i64, PathBuf>) -> Vec<(PathBuf, u8)> {
         let mut best: HashMap<PathBuf, u8> = HashMap::new();
@@ -172,17 +171,15 @@ impl Catalog {
         best.into_iter().collect()
     }
 
-    /// What importing the catalog with its root folders `now` would do. It is made once, when
-    /// Next is clicked, in a thread of its own (`start_planning`), because it looks at every
-    /// image of the catalog on disk. How many stars differ from Glimt's is counted in the window
-    /// when it comes (`differing_stars`).
+    /// Made once, when Next is clicked, in a thread of its own (`start_planning`), because it looks
+    /// at every image of the catalog on disk. The window counts the stars that differ when it comes
+    /// (`differing_stars`).
     pub(crate) fn plan(&self, now: &[String]) -> Plan {
         let now: Vec<PathBuf> = now.iter().map(|s| typed_root_folder(s)).collect();
         let mut paths = self.paths(&now);
-        // Only the images that are there now get stars, keywords and a place in a collection.
-        // A catalog from elsewhere could else have a sidecar written beside any file it names,
-        // such as ~/.ssh/id_ed25519. The stars of a photo deleted long ago would also wait on
-        // its name for the next photo that takes it.
+        // A catalog from elsewhere could else have a sidecar written beside any file it names, such
+        // as ~/.ssh/id_ed25519. The stars of a photo deleted long ago would also wait on its name
+        // for the next photo that takes it.
         let every_type = Types {
             images: true,
             raw: true,
@@ -218,29 +215,25 @@ impl Catalog {
     }
 }
 
-/// A Lightroom catalog read, the folders where its root folders are now, and once Next is
-/// clicked what importing it will do.
+/// The catalog read, the folders where its root folders are now, and once Next is clicked the plan.
 pub(crate) struct Import {
     catalog: Arc<Catalog>,
     root_folders_now: Vec<String>,
     plan: Option<Plan>,
-    /// The plan while its thread makes it, with the folders it is made for.
+    /// While its thread makes it, with the folders it is made for.
     planning: Receiving<((Vec<String>, Plan), Working)>,
-    /// Whether each folder typed for a root folder is there, as last looked at in the
-    /// background, with the texts it was looked at for (`look_at_typed_folders`).
+    /// As last looked at in the background, with the texts it was looked at for
+    /// (`look_at_typed_folders`).
     typed_folders_there: (Vec<String>, Vec<bool>),
-    /// The look at the typed folders that runs in the background, and the texts it looks at.
+    /// With the texts it looks at.
     typed_folders_answer: Receiving<(Vec<String>, Vec<bool>)>,
     typed_folders_asked: Vec<String>,
 }
 
 impl Import {
-    /// Takes the answer of the look at the typed folders, and starts a new look in the
-    /// background when a field changed since the last one. A share that stopped answering then
-    /// holds only that thread, not the window. Before, the dialog looked at each folder in the
-    /// window's thread in every frame. A new look replaces one that still runs, whose answer is
-    /// then dropped. Before, a look that hung on such a share kept every later one from
-    /// starting, and no field showed its ✓ again.
+    /// Looks again in the background when a field changed since the last look. A new look replaces
+    /// one that still runs, whose answer is then dropped, so a look that hangs on a share holds
+    /// only its own thread and no later look.
     fn look_at_typed_folders(&mut self, ctx: &egui::Context) {
         if let Took::Answer(answer) = self.typed_folders_answer.take() {
             self.typed_folders_there = answer;
@@ -259,15 +252,13 @@ impl Import {
         self.typed_folders_answer = Receiving::of(rx);
     }
 
-    /// Returns whether the folder typed in field `i` was there when it was last looked at. A
-    /// field changed since is not, until it has been looked at again.
+    /// A field changed since the last look is not, until it has been looked at again.
     fn is_typed_folder_there(&self, i: usize) -> bool {
         let (typed, there) = &self.typed_folders_there;
         typed.get(i) == self.root_folders_now.get(i) && there.get(i).copied().unwrap_or(false)
     }
 
-    /// Draws a row for each of the catalog's root folders: its name in the catalog, the field
-    /// of the folder where it is now, and a ✓ when `there` says that folder is there.
+    /// `there` says which of the folders are there, each marked with a ✓.
     fn root_folders_grid(&mut self, ui: &mut egui::Ui, there: &[bool]) {
         egui::Grid::new("lightroom roots")
             .striped(true)
@@ -288,34 +279,29 @@ impl Import {
 }
 
 pub(crate) struct Plan {
-    /// How many images of the catalog are not there now, so that they are left out. Their
-    /// drive may not be mounted.
+    /// Images of the catalog that are not there now are left out. Their drive may not be mounted.
     not_found: usize,
     collections: Vec<(String, Vec<PathBuf>)>,
-    /// The names of those that are there already.
+    /// The names of the collections that are there already.
     existing: Vec<String>,
     keywords: Vec<String>,
     stars: Vec<(PathBuf, u8)>,
-    /// Each image's keywords, as keyword tree paths.
+    /// As keyword tree paths.
     image_keywords: Vec<(PathBuf, Vec<String>)>,
-    /// How many images have other stars in Glimt, and whether Lightroom's replace them.
+    /// Images with other stars in Glimt, and whether Lightroom's replace them.
     differing_stars: usize,
     takes_lightroom_stars: bool,
 }
 
-// ---- Import Lightroom Catalog: the dialog, the plan and the import ----
-
 impl crate::App {
-    /// Read a Lightroom catalog in the background; the import dialog opens when it is read.
+    /// The import dialog opens when the catalog is read.
     pub(crate) fn read_lightroom(&mut self, ctx: &egui::Context, file: PathBuf) {
         let (tx, rx) = answer_channel(&self.busy);
         threads::spawn_answering(tx, ctx, move || read(&file).map(import_dialog_for));
         self.lightroom_catalog_answer = Receiving::of(rx);
     }
 
-    /// File → Import Lightroom Catalog: where the catalog's root folders are now; then what the
-    /// import will do, with the collections that are there already and the stars that differ;
-    /// then Import.
+    /// Asks where the catalog's root folders are now, and then shows what the import will do.
     pub(crate) fn lightroom_dialog(&mut self, ctx: &egui::Context) {
         let Some(mut lr) = self.lightroom.take() else {
             return;
@@ -338,7 +324,7 @@ impl crate::App {
                          stars to the marks. Smart collections are left out.",
                     ));
                     ui.horizontal(|ui| {
-                        // Next is not taken again while the plan is being made.
+                        // Not taken again while the plan is being made.
                         next = crate::ui::menus::button(ui, tr("Next")).clicked()
                             && lr.planning.is_none();
                         if crate::ui::menus::button(ui, tr("Cancel (Esc)")).clicked() {
@@ -430,9 +416,8 @@ impl crate::App {
         }
     }
 
-    /// Makes the plan of `lr` in a thread of its own, with the busy pointer, because it looks
-    /// at each image of the catalog on disk, which takes long on a share. The dialog takes it
-    /// when it comes.
+    /// With the busy pointer, because it looks at each image of the catalog on disk, which takes
+    /// long on a share.
     fn start_planning(&mut self, ctx: &egui::Context, lr: &mut Import) {
         let (tx, rx) = answer_channel(&self.busy);
         let (catalog, now) = (lr.catalog.clone(), lr.root_folders_now.clone());
@@ -443,9 +428,7 @@ impl crate::App {
         lr.planning = Receiving::of(rx);
     }
 
-    /// Takes the plan of `lr` when its thread has made it, with the stars that differ counted.
-    /// A plan made for other folders than the fields hold now is dropped, as the user changed
-    /// them while it was made, and Next makes a new one.
+    /// A plan made for other folders than the fields hold now is dropped, and Next makes a new one.
     fn take_plan_of(&mut self, lr: &mut Import) {
         match lr.planning.take() {
             Took::Answer(((folders, mut plan), _pointer)) if folders == lr.root_folders_now => {
@@ -458,7 +441,6 @@ impl crate::App {
         }
     }
 
-    /// Returns how many of the images in `stars` have other stars in Glimt than in Lightroom.
     /// An image without stars in Glimt does not count.
     fn differing_stars(&self, stars: &[(PathBuf, u8)]) -> usize {
         #[cfg(feature = "marks")]
@@ -472,11 +454,11 @@ impl crate::App {
         }
     }
 
-    /// Returns the collections of `plan`, each by its name with its photos, when the photos that
-    /// `plan` gives stars or puts in a collection are free of the job logs a kill left and of the
-    /// plans the window follows (`are_free_of_jobs_cut_short`). Otherwise it returns `None` and
-    /// shows a notice, as a star given to such a photo would be written over when its marks
-    /// follow, and an entry would be moved to another photo.
+    /// The collections of `plan`, by name with their photos, when the photos that `plan` gives
+    /// stars or puts in a collection are free of the job logs a kill left and of the plans the
+    /// window follows (`are_free_of_jobs_cut_short`). Otherwise a notice is shown: a star given to
+    /// such a photo would be written over when its marks follow, and an entry would be moved to
+    /// another photo.
     fn can_import_now(&mut self, plan: &Plan) -> Option<Vec<(String, EntriesFreeToChange)>> {
         let starred: Vec<PathBuf> = plan.stars.iter().map(|(path, _)| path.clone()).collect();
         if !self.are_free_of_jobs_cut_short(&starred) {
@@ -487,12 +469,12 @@ impl crate::App {
             .collect()
     }
 
-    /// Imports `plan`: the keyword tree and stars here; the collections' files and the stars' XMP
-    /// when they go there, in the background. When `can_import_now` refuses it, or work runs
-    /// that moves the photos of its collections, it gives `plan` back with a notice, and the
-    /// dialog stays open with it. Those photos are held back until they are written
-    /// (`Waits::ForTheirNames`), so that a Move, delete or rename of them is refused meanwhile:
-    /// an entry written after their names had followed would name another photo or none.
+    /// The keyword tree and the stars are set here, and the collections' files and the sidecars are
+    /// written in the background. When `can_import_now` refuses the plan, or work runs that moves
+    /// the photos of its collections, `plan` is given back with a notice, and the dialog stays open
+    /// with it. Those photos are held back until the collections are written
+    /// (`Waits::ForTheirNames`), as an entry written after a move of its photo would name another
+    /// photo or none.
     pub(crate) fn import_lightroom(
         &mut self,
         ctx: &egui::Context,
@@ -550,8 +532,8 @@ impl crate::App {
                 count = count(image_keywords.len(), "image")
             ));
         }
-        // The stars (as stars set by hand go there with this setting) and the keywords to the
-        // sidecars, through the writer that keeps them in order with what is set meanwhile.
+        // Through the writer that keeps them in order with what is set meanwhile. The stars go
+        // there as stars set by hand do with this setting.
         let mut sidecars: HashMap<PathBuf, (u8, Vec<String>)> = HashMap::new();
         if xmp {
             for (path, n) in &stars {
@@ -581,8 +563,8 @@ impl crate::App {
                 _ => None,
             },
         );
-        // The collections: one of the same name gets the images it lacks, nothing is lost.
-        // The collections' own files, each edited under its lock.
+        // A collection of the same name gets the images it lacks. Each collection's file is edited
+        // under its lock.
         self.run_in_background(ctx, Vec::new(), Names::Kept, move || {
             let dir = collections::collections_dir();
             let failed = append_to_collections(dir.as_deref(), &all);
@@ -598,8 +580,8 @@ impl crate::App {
             if dir.is_none() && !all.is_empty() {
                 msg += tr(" (no data folder: $HOME is not set)");
             }
-            // The sidecars may still wait for their writer, which tells a failure on its own.
-            // Before, they were told as done here.
+            // The sidecars may still wait for their writer, which tells a failure on its own, so
+            // they are not told as done.
             if sidecars_written_later {
                 msg += tr("; the sidecars are still being written");
             }
@@ -612,9 +594,8 @@ impl crate::App {
     }
 }
 
-/// Adds the photos of each collection of `all`, by its name, to the collection of that name in
-/// `dir`, which is made when it is not there, as is `dir`. Returns the names of those that could
-/// not be saved, every name when there is no `dir`.
+/// To the collection of the same name in `dir`, both made when they are not there. Returns the
+/// names of those that could not be saved, which is every name when there is no `dir`.
 fn append_to_collections<'a>(
     dir: Option<&Path>,
     all: &'a [(String, EntriesFreeToChange)],
@@ -635,9 +616,9 @@ fn append_to_collections<'a>(
         .collect()
 }
 
-/// Before `QUERY`, with -bail: each table it reads that is not a table (a view, or a virtual
-/// table such as zipfile('/any/file'), which -safe does not stop) printed as a 'v' row, and then
-/// an error (an integer overflow) that ends the run before anything is read from it.
+/// Goes before `QUERY`, with -bail. Each table it reads that is not a table (a view, or a virtual
+/// table such as zipfile('/any/file'), which -safe does not stop) is printed as a 'v' row, and then
+/// an error (an integer overflow) ends the run before anything is read from it.
 fn non_table_check() -> String {
     let not_tables = format!(
         "FROM pragma_table_list WHERE schema = 'main' AND lower(name) IN ({TABLES}) \
@@ -649,7 +630,7 @@ fn non_table_check() -> String {
     )
 }
 
-/// Read `file`; an error says why in words for the user.
+/// The error says why in words for the user.
 pub fn read(file: &Path) -> Result<Catalog, ShownText> {
     if !crate::files::file_io::is_surely_gone(&file.with_extension("lrcat.lock")) {
         return Err(tr("Lightroom has the catalog open: close Lightroom first"));
@@ -660,12 +641,10 @@ pub fn read(file: &Path) -> Result<Catalog, ShownText> {
             needs = tr(NEEDS_SQLITE3)
         ));
     }
-    // A catalog may come from anywhere: one with a view (or a schema whose rows say otherwise)
-    // in the place of a table it reads would have sqlite3 run what the view says, its writefile
-    // and readfile too. -safe refuses those wherever they are. An sqlite3 older than 3.37 has no
-    // -safe and is not used: before 3.30 nothing else stops them.
-    // As every external program: its output read beside its errors, and ended after the usual
-    // limit, so a catalog on a share that stalls does not hold the import for ever.
+    // A catalog may come from anywhere: one with a view (or a schema whose rows say otherwise) in
+    // the place of a table it reads would have sqlite3 run what the view says, its writefile and
+    // readfile too. -safe refuses those wherever they are. An sqlite3 older than 3.37 has no -safe
+    // and is not used: before 3.30 nothing else stops them.
     let mut child = crate::files::external::stoppable_command("sqlite3")
         .args(ARGS)
         .arg(file)
@@ -693,9 +672,8 @@ pub fn read(file: &Path) -> Result<Catalog, ShownText> {
     Ok(catalog)
 }
 
-/// Tells why sqlite3 could not read a catalog, from what it wrote: one too old for -safe, or
-/// the catalog. Only the first line is told, because sqlite3 puts the reason there and then
-/// echoes the query with a caret under the error.
+/// From what sqlite3 wrote: one too old for -safe, or the catalog. Only the first line is told,
+/// because sqlite3 puts the reason there and then echoes the query with a caret under the error.
 fn sqlite_error_text(why: &str) -> ShownText {
     let first = (why.lines().map(str::trim)).find(|l| !l.is_empty());
     match why.contains("unknown option: -safe") {
@@ -739,8 +717,8 @@ fn parse(text: &[u8]) -> Catalog {
     c
 }
 
-/// The names from the top down to `id`, through `parent_and_name`; the nameless root that
-/// Lightroom keeps keywords under is left out. A loop in a damaged catalog ends after 32 steps.
+/// Down to `id`, through `parent_and_name`. The nameless root that Lightroom keeps keywords under
+/// is left out. A loop in a damaged catalog ends after 32 steps.
 fn names_from_top<'a>(
     mut id: i64,
     parent_and_name: impl Fn(i64) -> Option<(i64, &'a str)>,
@@ -759,8 +737,8 @@ fn names_from_top<'a>(
     names
 }
 
-/// The folder typed for a root folder: `~/` is the home folder, and a relative path or nothing
-/// is no folder (empty), as a collection keeps absolute paths only.
+/// `~/` is the home folder, and a relative path or nothing is no folder (empty), as a collection
+/// keeps absolute paths only.
 pub fn typed_root_folder(typed: &str) -> PathBuf {
     let typed = typed.trim();
     let path = match typed.strip_prefix("~/") {
@@ -774,9 +752,8 @@ pub fn typed_root_folder(typed: &str) -> PathBuf {
     }
 }
 
-/// Returns the import dialog for `catalog`, with the folders where its photos are now worked
-/// out and nothing planned yet. It looks at the disk, so it is called in the thread that reads
-/// the catalog, never in the window's.
+/// With the folders where the photos are now worked out. It looks at the disk, so it is called in
+/// the thread that reads the catalog, never in the window's.
 fn import_dialog_for(catalog: Catalog) -> Import {
     let root_folders_now = roots_now(&catalog);
     let there = folders_there(&root_folders_now);
@@ -791,7 +768,6 @@ fn import_dialog_for(catalog: Catalog) -> Import {
     }
 }
 
-/// Returns whether each folder typed for a root folder is there.
 fn folders_there(typed: &[String]) -> Vec<bool> {
     typed
         .iter()
@@ -799,8 +775,7 @@ fn folders_there(typed: &[String]) -> Vec<bool> {
         .collect()
 }
 
-/// Where each root folder is now: the same place if it is there, else empty for the user to
-/// fill in.
+/// The same place if it is there, else empty for the user to fill in.
 pub fn roots_now(catalog: &Catalog) -> Vec<String> {
     (catalog.roots.iter())
         .map(|(_, r)| {
@@ -813,9 +788,8 @@ pub fn roots_now(catalog: &Catalog) -> Vec<String> {
         .collect()
 }
 
-/// Writes the stars and keywords that a Lightroom import gives the photo at `path` to its
-/// sidecar. A photo gone since gets nothing, and one that could not be looked at is tried, so
-/// its failure is told. Returns the text of the failure.
+/// To its sidecar. A photo gone since gets nothing, and one that could not be looked at is tried,
+/// so its failure is told.
 fn write_imported(path: &Path, (stars, keywords): &(u8, Vec<String>)) -> Result<(), ShownText> {
     if crate::files::file_io::is_surely_gone(path) {
         return Ok(());
@@ -837,8 +811,8 @@ fn write_imported(path: &Path, (stars, keywords): &(u8, Vec<String>)) -> Result<
 mod tests {
     use std::path::PathBuf;
 
-    /// A catalog as sqlite3 writes it: a root folder on a Mac, two images, a collection in a
-    /// set, a smart collection, and keywords under Lightroom's nameless root.
+    /// As sqlite3 writes it: a root folder on a Mac, two images, a collection in a set, a smart
+    /// collection, and keywords under Lightroom's nameless root.
     fn sample() -> Vec<u8> {
         let rows = [
             "r\x1f1\x1f/Volumes/Photos/\x1f\x1f",
@@ -901,9 +875,9 @@ mod tests {
         assert_eq!(super::typed_root_folder("Pictures"), PathBuf::new());
     }
 
-    /// The plan holds only image files that are there. A file that is no image (a key in a
-    /// root folder that a catalog from elsewhere names) and a photo deleted since get no stars,
-    /// keywords or place in a collection, so no sidecar is written beside them.
+    /// A file that is no image (a key in a root folder that a catalog from elsewhere names) and a
+    /// photo deleted since get no stars, keywords or place in a collection. Risk: a sidecar is
+    /// written beside them.
     #[test]
     fn plans_only_the_images_that_are_there() {
         let dir = crate::support::test_support::temp_dir();
@@ -935,9 +909,8 @@ mod tests {
         assert_eq!(plan.not_found, 1);
     }
 
-    /// The plan is made in a thread of its own, which looks at each image on disk, and the
-    /// window counts the stars that differ when it comes. Before, Next made it in the window's
-    /// thread, which stood still for a catalog of photos on a share.
+    /// And the window counts the stars that differ when it comes. Risk: the window stands still for
+    /// a catalog of photos on a share.
     #[test]
     fn the_plan_is_made_in_the_background() {
         let dir = crate::support::test_support::temp_dir();
@@ -965,8 +938,7 @@ mod tests {
         }
         let plan = lr.plan.unwrap();
         assert_eq!(plan.differing_stars, usize::from(cfg!(feature = "marks")));
-        // A folder changed while the plan is made: the plan for the old one is not shown, and
-        // Import cannot write onto the files of the folder given first.
+        // Import could otherwise write onto the files of the folder given first.
         lr.plan = None;
         app.start_planning(&ctx, &mut lr);
         lr.root_folders_now = vec![dir.join("other").display().to_string()];
@@ -979,8 +951,7 @@ mod tests {
         assert!(lr.plan.is_none());
     }
 
-    /// Whether each typed folder is there is looked at in the background, and the ✓ comes from
-    /// that answer. A field changed since shows no ✓ until it has been looked at again.
+    /// A field changed since shows no ✓ until it has been looked at again.
     #[test]
     fn the_typed_folders_are_looked_at_in_the_background() {
         let dir = crate::support::test_support::temp_dir();
@@ -999,15 +970,14 @@ mod tests {
         assert!(!lr.is_typed_folder_there(0));
     }
 
-    /// A look at the typed folders that does not answer, as on a share that stopped answering,
-    /// keeps no later look from starting. Before, every field showed no ✓ for the rest of the
+    /// As on a share that stopped answering. Risk: every field shows no ✓ for the rest of the
     /// dialog.
     #[test]
     fn a_look_that_hangs_is_replaced_by_the_next() {
         let dir = crate::support::test_support::temp_dir();
         let rows = format!("r\x1f1\x1f{}/\x1f\x1f", dir.join("gone").display());
         let mut lr = super::import_dialog_for(super::parse(rows.as_bytes()));
-        // A look at a folder on the share, which never answers.
+        // On the share, never answered.
         let (_never_sent, hanging) = std::sync::mpsc::channel();
         lr.typed_folders_answer = crate::support::threads::Receiving::of(hanging);
         lr.root_folders_now = vec![dir.join("share").display().to_string()];
@@ -1022,9 +992,8 @@ mod tests {
         }
     }
 
-    /// A catalog of tables is read with sqlite3's -safe; one with a view in the place of a table,
-    /// in any case, has no file written by its writefile, and one with a virtual table is refused
-    /// before it is read.
+    /// One with a view in the place of a table, in any case, has no file written by its writefile,
+    /// and one with a virtual table is refused before it is read.
     #[test]
     fn refuses_a_catalog_with_views() {
         if !crate::files::external::has_program("sqlite3") {
@@ -1060,7 +1029,7 @@ mod tests {
         let catalog = super::read(&tables).unwrap();
         assert_eq!(catalog.roots, [(1, "/Volumes/Photos/".to_owned())]);
         let pwned = dir.join("pwned");
-        // Named in another case too, which SQLite finds the table by all the same.
+        // SQLite finds the table in any case.
         for name in ["AgLibraryRootFolder", "aglibraryrootfolder"] {
             let view = format!(
                 "CREATE VIEW {name} AS SELECT 1 AS id_local, \
@@ -1070,7 +1039,7 @@ mod tests {
             assert!(super::read(&make(&format!("{name}.lrcat"), &view)).is_err());
             assert!(!pwned.exists());
         }
-        // A virtual table, which -safe lets through: zipfile reads any file it is given.
+        // -safe lets it through: zipfile reads any file it is given.
         let secret = dir.join("secret");
         std::fs::write(&secret, "private").unwrap();
         let zip = format!(
@@ -1084,9 +1053,9 @@ mod tests {
         );
     }
 
-    /// A user's sqliterc that changes the output (as JSON) changes nothing read. sqlite3 finds
-    /// it in $XDG_CONFIG_HOME/sqlite3 (3.44 and newer), or in the home folder from the user
-    /// database, which a test cannot point elsewhere.
+    /// One that changes the output (as JSON). sqlite3 finds it in $XDG_CONFIG_HOME/sqlite3 (3.44
+    /// and newer), or in the home folder from the user database, which a test cannot point
+    /// elsewhere.
     #[test]
     fn ignores_the_users_sqliterc() {
         if !crate::files::external::has_program("sqlite3") {
@@ -1110,7 +1079,7 @@ mod tests {
         assert_eq!(super::parse(&out).roots, [(1, "/Photos/".to_owned())]);
     }
 
-    /// An sqlite3 too old for -safe (before 3.37) is told as such, not as a bad catalog.
+    /// Not as a bad catalog.
     #[test]
     fn tells_an_sqlite3_without_safe_mode() {
         let old = "sqlite3: Error: unknown option: -safe\nUse -help for a list of options.\n";
@@ -1125,8 +1094,8 @@ mod tests {
         assert!(super::sqlite_error_text(parse).ends_with("no such table: Adobe_images"));
     }
 
-    /// sqlite3 not on the host of a Flatpak, or not in PATH, is told from a catalog it cannot read.
-    /// sqlite3 output broken in thousands of ways: read without a panic or an endless loop.
+    /// And sqlite3 not on the host of a Flatpak, or not in PATH, is told from a catalog it cannot
+    /// read.
     #[test]
     fn survives_broken_output() {
         let now = [PathBuf::from("/x")];
@@ -1140,9 +1109,8 @@ mod tests {
         }
     }
 
-    /// The import's notice says that the sidecars are still being written, as their writer
-    /// tells only a failure, later. Before, it named their keywords and stars as imported while
-    /// they waited for the writer, which might yet fail.
+    /// They still wait for their writer, which tells only a failure, later, so the notice says that
+    /// they are being written.
     #[test]
     fn the_import_does_not_tell_sidecars_as_done() {
         let dir = crate::support::test_support::temp_dir();
@@ -1179,8 +1147,7 @@ mod tests {
         ));
     }
 
-    /// Risk: the import adds a photo to a collection while a Move or rename of it runs, and the
-    /// entry then names another photo or none (#359).
+    /// Risk: the entry added names another photo or none (#359).
     #[test]
     fn the_import_waits_for_a_move_of_its_photos() {
         let dir = crate::support::test_support::temp_dir();
@@ -1211,8 +1178,8 @@ mod tests {
         std::fs::remove_file(made.join(format!("{name}.gqv"))).unwrap();
     }
 
-    /// Risk: a Move or rename of a photo starting while the import still appends it to its
-    /// collection, whose entry then names another photo or none (#359).
+    /// Risk: a Move or rename starts while the import still appends the photo to its collection,
+    /// whose entry then names another photo or none (#359).
     #[test]
     fn the_import_holds_its_photos_until_its_collections_are_written() {
         let dir = crate::support::test_support::temp_dir();
