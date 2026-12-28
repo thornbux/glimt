@@ -1,5 +1,6 @@
-//! EXIF: a minimal reader of its TIFF structure (from JPEG, PNG, WebP and TIFF) for the info panel,
-//! the EXIF window and the sort by date, and the orientation, which turning a JPEG writes.
+//! EXIF: a minimal reader of its TIFF structure (from JPEG, PNG, WebP and most RAW files) for the
+//! info panel, the EXIF window and the sort by date, and the orientation, which turning a JPEG
+//! writes.
 
 use crate::images::decode::ImageBytes;
 use crate::support::format::ShownText;

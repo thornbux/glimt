@@ -467,6 +467,8 @@ pub(crate) const MANUAL: &[(&str, &str)] = &[
          - camera RAW files through their embedded preview\n\
          - HEIC, AVIF and video through ffmpeg, JPEG XL and SVG, in the builds that have them, as \
          the packages do.\n\n\
+         The EXIF of a TIFF and of a Canon CR3 is not read yet: they show no camera and no date \
+         taken, are not found or sorted by them, and a copy of one has none.\n\n\
          A video shows as a still frame from it; `Enter` (File → Play Video) plays it in the player \
          set in Preferences, a command line such as mpv --fs, or else in the desktop's default \
          player.\n\n\
