@@ -5,6 +5,12 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed
+
+- The setting xmp_stars is named write_xmp_stars, as it writes stars to XMP sidecars and
+  read_xmp_stars reads them. A settings file with the old name keeps its choice, and the next save
+  writes the new name.
+
 ## [0.142.0] - 2026-12-28
 
 ### Added
