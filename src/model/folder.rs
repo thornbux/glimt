@@ -3706,6 +3706,8 @@ mod tests {
         use crate::model::{listing::Sort, listing_thread::ListingReads};
         for sort in [Sort::Size, Sort::Modified] {
             let (dir, mut app, ctx) = tree_shown(&["s1/a.png", "s1/b.png", "s2/c.png"], &[]);
+            // A decode begun before the images are written tells that they changed since.
+            wait_until(&mut app, &ctx, |a| a.list.decodes_pending().is_empty());
             let time = |secs| UNIX_EPOCH + std::time::Duration::from_secs(secs);
             for (name, size) in [("s1/a.png", 10), ("s1/b.png", 20), ("s2/c.png", 30)] {
                 image::RgbImage::from_fn(size, size, |x, y| image::Rgb([x as u8, y as u8, 7]))
