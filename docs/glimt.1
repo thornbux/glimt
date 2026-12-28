@@ -248,9 +248,9 @@ that names no action or a key that cannot be read (such as
 .BR Next=ctrl+N ).
 Prints OK and exits with 0 when nothing is wrong, and also
 when there is no settings file yet, as Glimt then uses the defaults; else exits with 1, also
-when the file cannot be read or a
+when the file cannot be read, a
 .I FILE
-given is not there. When it starts, Glimt tells the first of these
+given is not there or the answer cannot be printed, as to a full disk. When it starts, Glimt tells the first of these
 in its window, but not a setting it does not know, which a newer Glimt beside it may have
 written. Under a heading of its own, it also tells each added format or tool whose
 .B Exec
@@ -288,7 +288,8 @@ and with 1
 when
 .I FOLDER
 is no folder or lies inside Glimt's own folders, when there is nothing to back up, or when a
-file could not be copied.
+file could not be copied. It exits with 1 too when the backup is made but where it went cannot be
+printed, as to a full disk.
 .TP
 .B \-\-action\-list
 Print the actions that
