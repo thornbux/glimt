@@ -13,7 +13,13 @@ use std::path::{Path, PathBuf};
 /// `glimt --action-list | head -1`.
 macro_rules! print {
     ($($text:tt)*) => {{
-        let _ = std::io::Write::write_fmt(&mut std::io::stdout(), format_args!($($text)*));
+        match std::io::Write::write_fmt(&mut std::io::stdout(), format_args!($($text)*)) {
+            Err(e) if e.kind() != std::io::ErrorKind::BrokenPipe => {
+                eprintln!("glimt: {e}");
+                std::process::exit(1);
+            }
+            _ => {}
+        }
     }};
 }
 
