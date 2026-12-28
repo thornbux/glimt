@@ -11,6 +11,10 @@ the desktop file formats of tools and added formats. Add to them; never take one
 what it means. A list of choices grows at its end only (`config::NAMED`). A setting that goes
 out of use is still read, and ignored.
 
+A setting's default is not frozen: a save writes every setting, so a new default reaches only those
+who have no settings file yet. Nor are the words of notices, of `--help` and of the reasons on
+standard error, which are for people to read.
+
 Before 1.0 the maintainer may still take a name or format away that should not go into 1.0. The
 tests below hold the names until then too, so such a change takes its line out of the frozen file,
 and an agent asks before it does (AGENTS.md, *What an agent decides, and what it asks*). A file
@@ -115,7 +119,16 @@ sends it every command and choice that `COMMANDS` lists, and fails on one it doe
 
 No test pins the following, so they are kept by hand:
 
-- what the commands print;
+- what the commands print: a path of `current`, `selection` and `select` ends with a NUL byte, and
+  `--action-list` prints a name, a tab and the English label on each line;
+- the exit codes of a start: 2 for options that Glimt does not take, 1 for an `--action-list` that
+  cannot be written, and 143 after a third SIGTERM or SIGHUP;
+- the lists Glimt opens: Geeqie's `.gqv`, and `.txt`, `.m3u` and `.m3u8` with a path to a line and
+  `#` for comments;
+- a sidecar's name, the photo's whole name with `.xmp` after it;
+- a theme's file, `NAME.theme`, with its colours as `#rrggbb`;
+- `GLIMT_FORMAT_MEMORY_MB`, which an added format's program finds its memory limit in, and the
+  folders `glimt/tools` and `glimt/formats` in `$XDG_DATA_DIRS`, read after the user's own;
 - the formats inside the files Glimt owns: `key=value` read by name, the marks file's
   `bits\tstars\tpath` (bit 128 since 0.132: the user took the stars off, whatever the file
   holds), the keyword tree's `A|B|C`, a path to a line, and the update check's
