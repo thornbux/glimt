@@ -1918,6 +1918,7 @@ for v in new old; do
     mkdir -p $d
     convert -size 64x64 xc:red $d/a.png
     $BIN --action-list >$d/list 2>/dev/null; status=$?
+    { sleep 0.3; $BIN --action-list 2>/dev/null; echo $? >$d/unread; } | true
     lines=$(grep -c . $d/list)
     names=$(cut -f1 $d/list | sort -u | grep -c .)
     labelled=$(grep -cP '^[A-Za-z0-9]+\t.+$' $d/list)
@@ -1925,8 +1926,8 @@ for v in new old; do
     start $d/a.png
     remote run "$first" >/dev/null 2>&1; ran=$?
     quit
-    got="$status $([ "$lines" -gt 50 ] && [ "$lines" = "$names" ] && [ "$lines" = "$labelled" ] && echo whole) $ran"
-    if [ $v = new ]; then expect "exit 0, every line a name once with a label, the first one run" "$got" "0 whole 0"
+    got="$status $([ "$lines" -gt 50 ] && [ "$lines" = "$names" ] && [ "$lines" = "$labelled" ] && echo whole) $ran $(cat $d/unread)"
+    if [ $v = new ]; then expect "exit 0, every line a name once with a label, the first one run, exit 0 unread" "$got" "0 whole 0 0"
     else note "old: $got"; fi
 done
 
@@ -3222,13 +3223,16 @@ for v in new old; do
             for i in $(seq 120); do grep -q "first image" /tmp/glimt.err && break; sleep 0.5; done
             shot sample-$name-$v
             grep -q "first image" /tmp/glimt.err || missing="$missing $name"
+            [ $name = canon.cr3 ] && cr3=$(remote info 2>/dev/null | grep -P '^exif.(camera|taken)\t' | cut -f2)
             quit
         else
             missing="$missing $name"
         fi
     done
-    if [ $v = new ]; then expect "each one shown" "${missing:- none}" " none"
-    else note "old, not shown:${missing:- none}"; fi
+    if [ $v = new ]; then
+        expect "each one shown" "${missing:- none}" " none"
+        expect "the camera and date of a CR3" "$(echo $cr3)" "Canon EOS R6 2021:05:12 12:21:21"
+    else note "old, not shown:${missing:- none}, CR3: $(echo $cr3)"; fi
 done
 
 section "a long error under the image: broken into lines inside the image area"
