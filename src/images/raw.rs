@@ -99,7 +99,10 @@ pub fn exif<'a>(file: impl ImageBytes<'a>) -> std::io::Result<Option<Vec<u8>>> {
     };
     match from(&head) {
         Some(exif) => Ok(Some(exif)),
-        None => Ok(from(&file.all_bytes()?)),
+        None => {
+            let whole = file.all_bytes()?;
+            Ok(cr3_exif(&whole).or_else(|| from(&whole)))
+        }
     }
 }
 
