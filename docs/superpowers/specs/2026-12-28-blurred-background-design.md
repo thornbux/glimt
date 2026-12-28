@@ -17,7 +17,8 @@ image there gives the window the image's own colours, as music and TV programs d
 
 - Behind one image, in the window and in full screen, at a quarter of its brightness. The maintainer
   chose that over 45 %, which draws more attention from the image.
-- It turns with the image, fades with it in a slideshow, and stays while the next image is decoded.
+- It turns with the image, fades with it in a slideshow, and stays while the next image is decoded,
+  except for a video with no thumbnail yet, which has the background colour until its first frame.
 - The background colour stays for a transparent image, which the copy would shine through, for several
   panes and Compare, and on the projector.
 - One setting, `blurred_background`, in Preferences → Look, off by default: a neutral ground is best

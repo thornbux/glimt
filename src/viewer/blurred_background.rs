@@ -73,7 +73,8 @@ impl crate::App {
     /// Draws the blurred copy of the shown image over `area`, before the image is drawn. The
     /// background colour stays with the setting off, with `several` images on screen, and for
     /// an image that is transparent, which the copy would shine through. While the shown image
-    /// is decoded the copy before stays, where the image before does (`placeholder`).
+    /// is decoded the copy before stays, as long as something stands in for the image, its
+    /// thumbnail or the image before (`placeholder`).
     pub(super) fn paint_blurred_background(
         &mut self,
         ui: &mut egui::Ui,
