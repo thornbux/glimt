@@ -711,6 +711,19 @@ fn seen_as(path: &Path) -> Option<SeenAs> {
     Some(SeenAs { name, read })
 }
 
+/// The first path of each file, by its identity in `ids`. A path whose file could not be looked up
+/// is left out, as it may be another path to a file found: taken for a file of its own, it would be
+/// offered as that file's copy.
+fn one_path_for_each_file(
+    paths: Vec<PathBuf>,
+    ids: Vec<Option<crate::images::save::DiskIdentity>>,
+) -> Vec<PathBuf> {
+    let mut seen = std::collections::HashSet::new();
+    (paths.into_iter().zip(ids))
+        .filter_map(|(path, id)| seen.insert(id?).then_some(path))
+        .collect()
+}
+
 /// Groups of two or more of `paths` that match `by`, largest groups first. `rotate` and `save` are
 /// passed on to the thumbnails used for similarity.
 fn find(
@@ -732,13 +745,7 @@ fn find(
         Step::Identity,
         crate::images::save::disk_identity,
     );
-    let mut seen = std::collections::HashSet::new();
-    let paths: Vec<PathBuf> = (paths.into_iter().zip(ids))
-        .filter_map(|(path, id)| {
-            seen.insert(id.unwrap_or_else(|| Err(path.clone())))
-                .then_some(path)
-        })
-        .collect();
+    let paths = one_path_for_each_file(paths, ids);
     let mut groups = match by {
         By::Name => {
             let names = paths
@@ -1200,6 +1207,15 @@ mod tests {
     use std::path::{Path, PathBuf};
     use std::thread;
     use std::time::Instant;
+    /// Risk: a short outage of a share makes one file its own copy, and the only one is trashed.
+    #[test]
+    fn a_path_that_could_not_be_looked_up_is_no_copy() {
+        let paths = ["/a", "/mnt/a", "/b", "/linked/b"].map(PathBuf::from);
+        let ids = vec![Some(Ok((1, 7))), None, Some(Ok((1, 8))), Some(Ok((1, 8)))];
+        let kept = super::one_path_for_each_file(paths.to_vec(), ids);
+        assert_eq!(kept, ["/a", "/b"].map(PathBuf::from));
+    }
+
     /// It says why, and the user's selection stays as it was.
     #[test]
     fn checked_files_the_search_hides_are_not_trashed() {
