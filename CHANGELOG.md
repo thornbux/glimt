@@ -5,6 +5,11 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- Each release has a Flatpak bundle again, glimt-X.Y.Z-x86_64.flatpak, built and tested with the
+  other packages. `flatpak install --user` of the file fetches its runtime from Flathub.
+
 ### Changed
 
 - The setting xmp_stars is named write_xmp_stars, as it writes stars to XMP sidecars and
