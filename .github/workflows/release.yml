@@ -344,6 +344,8 @@ jobs:
   # docs/RELEASING.md), and no job of this workflow sends anything there.
   flatpak:
     runs-on: ubuntu-latest
+    # A download from Flathub that hangs would else hold the release for six hours.
+    timeout-minutes: 60
     container:
       image: ghcr.io/flathub-infra/flatpak-github-actions:freedesktop-26.08@sha256:6ed6921bb5a9e1a916989971844f159b854b7b225880c381fa34f7a158863039
       options: --privileged
