@@ -5,6 +5,19 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- Preferences says under the language when it is a machine translation that no native speaker has
+  read yet, with where to send a correction. That is all but English and Norwegian bokmål.
+
+### Fixed
+
+- Undo of a move or a rename can be tried again when the network folder was away for a moment. It
+  said that another file had taken the photo's place, and let go of it.
+- The buttons over the image work on a touch screen: a tap shows them, and the next one presses.
+- In full screen, the zoom buttons no longer lie hidden under a tall message, where a click on it
+  zoomed.
+
 ## [0.141.0] - 2026-12-28
 
 ### Changed
