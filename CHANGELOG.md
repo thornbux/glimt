@@ -22,7 +22,8 @@ and versions follow [Semantic Versioning](https://semver.org/).
 - Find Duplicates no longer offers a file as its own copy when a share is away for a moment.
 - A Rename Many of so many files that its log could not be read back does not start. Ended halfway,
   it left photos with hidden names.
-- A file dialog that fails to open is told, with its reason. It was taken for Cancel.
+- A file dialog that crashes, or ends with another status than Cancel's, is told, with its reason.
+  It was taken for Cancel.
 - Turning off "Show videos in the file list" takes the videos out of the list at once, also on a
   slow share.
 - A text list that starts with a byte order mark, as some Windows programs write, keeps its first
