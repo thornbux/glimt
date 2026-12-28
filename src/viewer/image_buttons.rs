@@ -13,9 +13,9 @@ const MARGIN: f32 = 16.0;
 
 impl crate::App {
     /// Draws the buttons while the pointer moves in `area` or is on one of them, and returns the
-    /// action of the one clicked. The zoom's lie `above_bottom`, which leaves the film strip its
-    /// place. An end of the list has no button that way, but its place still takes the click: the
-    /// second of two quick clicks can come after the first reached the end, and would turn full
+    /// action of the one clicked. The zoom's lie `zoom_above_bottom`, which leaves the film strip
+    /// its place. An end of the list has no button that way, but its place still takes the click:
+    /// the second of two quick clicks can come after the first reached the end, and would turn full
     /// screen on as a double click.
     pub(super) fn image_buttons(
         &self,

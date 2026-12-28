@@ -141,8 +141,8 @@ impl VolumesNow {
     }
 }
 
-/// How the start reads a job log that a kill cut short. `jobs_cut_short` has an arm for each, so a
-/// new kind of job gets a reader or the build fails.
+/// How the start reads a job log that a kill cut short. `jobs_cut_short_holding_their_names` has an
+/// arm for each, so a new kind of job gets a reader or the build fails.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum ReadAtStart {
     /// A delete for good, or a Save As over a file: the sidecars it put aside under hidden names
@@ -529,10 +529,10 @@ impl Drop for Journal {
 /// has followed them with the marks and collections, and removed after their writes
 /// (`remove_once_followed`). Removed first, a kill before the marks are written would leave them at
 /// the old names, in a swap on the other photo. Dropped without that, it stays, and the next start
-/// follows it again (`jobs_cut_short`), which is harmless done twice: the marks are given from the
-/// marks the plan holds (`MarksWhenBegun`), and the entries of a swap go through its hidden names
-/// (`EntriesFollowed`). Until it goes, the window holds its names back from every change, mark and
-/// star (`hold_names`), as the second follow would undo one made meanwhile.
+/// follows it again (`jobs_cut_short_holding_their_names`), which is harmless done twice: the marks
+/// are given from the marks the plan holds (`MarksWhenBegun`), and the entries of a swap go through
+/// its hidden names (`EntriesFollowed`). Until it goes, the window holds its names back from every
+/// change, mark and star (`hold_names`), as the second follow would undo one made meanwhile.
 pub struct RenamesDone {
     /// It stays on disk when dropped (`WhenDropped::Kept`).
     plan: Journal,
@@ -1179,8 +1179,8 @@ fn left_after(records: &[Record]) -> Option<usize> {
 
 /// At its old names (`marks` records), so that a second follow after a kill gives the same marks. A
 /// plan of Glimt 0.114 and older holds none: followed twice, a swap's marks would go back to the
-/// other photo, so it is asked about as one cut short, and a Finish writes them (`finished_plan`).
-/// Without marks built in, every plan holds what it needs.
+/// other photo, so it is asked about as one cut short, and a Finish writes them
+/// (`kept_until_followed`). Without marks built in, every plan holds what it needs.
 fn holds_the_marks_it_follows_from(records: &[Record]) -> bool {
     !cfg!(feature = "marks") || (records.iter()).any(|r| matches!(r, Record::Marks { .. }))
 }
@@ -1644,14 +1644,15 @@ pub fn start_journal_marked(
     start_journal_of(dir, moves.to_vec(), marks)
 }
 
-/// Down in `dir`, the folder of the job logs, as a job log of the kind "rename", locked and on disk
-/// with its name, before the first of them is done. Each step has the fingerprint of the photo it
-/// moves (`known_fingerprints`), a `new-marks` record when its new name is among the `marks` at the
-/// new names (`read_marks_at_new_names`), and a `marks` record when its old name is among those at
-/// the old names, by which a start gives the photo its marks again (`RenamesDone`). After an error
-/// the renames are not started: without the plan, a crash halfway would leave names that no start
-/// puts right. A plan not written whole is removed (`JobLog::start`), because finishing a plan left
-/// half written would undo renames done without it.
+/// The renames of `plan`, written down in `dir`, the folder of the job logs, as a job log of the
+/// kind "rename", locked and on disk with its name, before the first of them is done. Each step has
+/// the fingerprint of the photo it moves (`known_fingerprints`), a `new-marks` record when its new
+/// name is among the `marks` at the new names (`read_marks_at_new_names`), and a `marks` record
+/// when its old name is among those at the old names, by which a start gives the photo its marks
+/// again (`RenamesDone`). After an error the renames are not started: without the plan, a crash
+/// halfway would leave names that no start puts right. A plan not written whole is removed
+/// (`JobLog::start`), because finishing a plan left half written would undo renames done without
+/// it.
 pub(crate) fn start_journal_with_marks(
     dir: &Path,
     plan: &RenamePlan,

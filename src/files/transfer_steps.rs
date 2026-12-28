@@ -153,9 +153,10 @@ pub(crate) fn put_files(
     (errors, put)
 }
 
-/// For the Undo of a move, each with its sidecar (`put_photos`). A file whose place another file
-/// has taken since the move is left where it is, and so is one that cannot go back. The first is
-/// not among the files left to be undone again, as no later Undo can take it back.
+/// For the Undo of a move, each with its sidecar (`put_photos`). A file that cannot go back, as
+/// when its old name is taken or a share did not answer, stays where it is and is among the files
+/// left to be undone again. One that another file has replaced at its new name is not among them,
+/// as no later Undo can take it back.
 pub(crate) fn move_back(pairs: Vec<Moved>) -> MovedBack {
     let pairs = pairs
         .into_iter()

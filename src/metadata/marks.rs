@@ -362,8 +362,8 @@ enum ReadAgain {
     Unreadable,
 }
 
-/// Every write makes a new file (a new inode), as two writes in the same tick of the clock have the
-/// same time.
+/// The inode beside the time, because two writes in the same tick of the clock have the same time,
+/// and every write makes a new file (a new inode).
 type FileStamp = (u64, std::time::SystemTime);
 
 // Of one test, on its thread: the tests run side by side, and one that writes the shared file would
@@ -1016,6 +1016,7 @@ fn write(file: &Path, changes: Vec<Edit>) {
         // its swap. Checked before it, stars would wait for that swap and then go on the other
         // photo.
         let (taken, refused) = names_taken(&changes);
+        // Unchanged under the file's lock, no other window wrote since this one read or wrote it.
         // The file is looked at before `KNOWN_STAMPS` is taken, as in `read_file_again`.
         let stamp = file_stamp(file);
         // A pair left out, or a change refused, was made in the window's marks, so the window reads

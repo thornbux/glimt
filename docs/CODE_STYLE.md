@@ -43,7 +43,7 @@ Small modules keep `#[cfg(test)] mod tests` at their end.
 Comments say why, or what a reader cannot see from the code, and nothing else. Code without a
 comment is the normal case. They are written for someone new to the code, in plain English prose:
 short sentences, one thought to a sentence, no punctuation in place of "because", "when" and "so".
-All of them were gone through in 0.138, so a comment that breaks these rules is a new one.
+All of them were gone through in 0.138.
 
 Not written:
 
@@ -72,8 +72,8 @@ but this:
 
 A doc comment goes on from its item's name and does not say it again: over `check_free`,
 "`AlreadyExists` when something is there, a link too". It says what `None`, `false` or an error
-means where the name and the type leave that open. The doc comment of a test is one line with the
-risk it covers ("Risk: …"), when its name does not say it. Comments fit 100 columns
+means where the name and the type leave that open. The doc comment of a test is the risk it covers
+("Risk: …"), in as few lines as it takes, when its name does not say it. Comments fit 100 columns
 (`source_rules::comments_fit_the_width`).
 
 A doc comment is written where the signature leaves something out: a contract, an error case, a side
@@ -261,7 +261,7 @@ it. Its check is then a release test that makes the failure happen.
 
 ## Tests
 
-A test's comment says which risk it covers, in one line. The steps of the test are read from
+A test's comment says which risk it covers. The steps of the test are read from
 its body and its helpers, not retold in a paragraph above it.
 
 The window's logic (the list, the selection, file operations and what follows them) is tested

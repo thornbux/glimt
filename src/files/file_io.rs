@@ -4863,9 +4863,7 @@ fn folder_time((_, _, time): FileFingerprint, keeps_inodes: bool) -> Option<(i64
 /// inode alone says nothing: a file system gives a freed inode to the next new file, so a file
 /// copied in at the name after the first one was deleted may have the same inode. The inode itself
 /// may differ, as FAT gives the same file another one later. Glimt's own rewrites of the file (a
-/// turn saved) update the fingerprint through `written_anew`, so they still match. A fingerprint
-/// taken before a Move that may have copied the file to another disk is compared by
-/// `same_time_as_kept` instead.
+/// turn saved) update the fingerprint through `written_anew`, so they still match.
 pub(crate) fn same_fingerprint(a: FileFingerprint, b: FileFingerprint) -> bool {
     (a.1, a.2) == (b.1, b.2)
         && match (a.0, b.0) {

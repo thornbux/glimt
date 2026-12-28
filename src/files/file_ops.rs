@@ -9727,7 +9727,7 @@ mod tests {
     }
 
     /// What the next start does with the plans of Rename Many that `case` left, as the user answers
-    /// `answer`: what `jobs_cut_short`, `dialogs::put_cut_short_right` and
+    /// `answer`: what `jobs_cut_short_holding_their_names`, `dialogs::put_cut_short_right` and
     /// `leave_names_as_they_are` do and hand the window. The marks follow every file of a plan
     /// whose renames were all done before the kill, without a question. Of a plan cut short, they
     /// follow every file when the renames were finished, none when the old names were put back, and

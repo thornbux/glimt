@@ -593,9 +593,9 @@ impl Notice {
         self.kept_until_drawn.push((warning, None));
     }
 
-    /// Shows the failed writes that a frame takes, each kept until drawn. A notice older than the
-    /// last frame's is taken away first, so that a failure is not read as part of it. One of this
-    /// frame stays, such as Add to Collection's "added" (#301).
+    /// Shows the failed writes that a frame takes, each kept until drawn. A notice that an earlier
+    /// frame has shown is taken away first, so that a failure is not read as part of it. One of
+    /// this frame stays, such as Add to Collection's "added" (#301).
     pub(crate) fn show_failed_writes(&mut self, failures: Vec<Failure>) {
         let since = self.given_when_failures_taken;
         let is_new = (self.shown.as_ref()).is_some_and(|(_, number)| *number > since);

@@ -176,7 +176,8 @@ pub(crate) fn restore(
     // Nor one dated later than now. A trash folder on a stick from someone else (FAT and exFAT give
     // every file to whoever mounts it) may hold an entry of the same name dated in the future,
     // which would else come back where the user's own is gone. An hour and a minute ahead: local
-    // time, which goes back an hour in autumn.
+    // time, which goes back an hour in autumn. The first since the move is taken, so one dated
+    // within that hour comes after the user's own.
     let latest = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
     let until = latest.map_or(0, |d| d.as_secs()) as i64 + 3660;
     let until = crate::support::format::local_time(until).replacen(' ', "T", 1);
