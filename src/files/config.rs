@@ -978,9 +978,9 @@ fn key_now(key: &str) -> &str {
 }
 
 /// A line `key`=`value` of the settings file `text` under the names that this Glimt reads: an old
-/// key or value of Glimt 0.106 and older, and an old action's name in `keys`. `None` for an old key
-/// when `text` also holds its new key, which counts then. This is the one place an old name is
-/// read, and `Config::parse`, `parse_checked` and the save's `merged` all read the file through it.
+/// key or value of an older Glimt, and an old action's name in `keys`. `None` for an old key when
+/// `text` also holds its new key, which counts then. This is the one place an old name is read, and
+/// `Config::parse`, `parse_checked` and the save's `merged` all read the file through it.
 fn old_names_mapped<'a>(key: &'a str, value: &str, text: &str) -> Option<(&'a str, String)> {
     let now = key_now(key);
     let has_new_key = |l: &str| l.split_once('=').is_some_and(|(k, _)| k.trim() == now);
