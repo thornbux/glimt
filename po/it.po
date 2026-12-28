@@ -1778,6 +1778,16 @@ msgstr "{images} in {days}"
 
 #: src/ui/preferences.rs
 #, fuzzy
+msgid "Machine translation, not yet read by a native speaker"
+msgstr "Traduzione automatica, non ancora riletta da un madrelingua"
+
+#: src/ui/preferences.rs
+#, fuzzy
+msgid "Send a correction"
+msgstr "Invia una correzione"
+
+#: src/ui/preferences.rs
+#, fuzzy
 msgid "Also write stars to XMP sidecars (photo.jpg.xmp), for darktable and digiKam"
 msgstr "Scrivi le stelle anche nei file sidecar XMP (photo.jpg.xmp), per darktable e digiKam"
 

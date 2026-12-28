@@ -85,6 +85,10 @@ pub const LANGUAGES: &[(&str, &str, &[&str], &str)] = &[
     ("sv", "Svenska", &["sv"], include_str!("../../po/sv.po")),
 ];
 
+/// By their codes, bokmål by the maintainer. Preferences says of the others that they are machine
+/// translations. Add a language when a native speaker has read all of it.
+const READ_BY_A_NATIVE_SPEAKER: &[&str] = &["nb"];
+
 /// `None` for English.
 static CURRENT_TRANSLATION: RwLock<Option<&'static Translation>> = RwLock::new(None);
 
@@ -148,6 +152,11 @@ fn chosen_translation(setting: &str) -> Option<&'static Translation> {
         let k = LANGUAGES.iter().position(|l| l.0 == code)?;
         Some(translation(k))
     })
+}
+
+/// The language that `setting` gives is a translation no native speaker has read.
+pub(crate) fn is_machine_translation(setting: &str) -> bool {
+    translation_code(setting).is_some_and(|code| !READ_BY_A_NATIVE_SPEAKER.contains(&&*code))
 }
 
 /// In `LANGUAGES`, or `None` for English. A value that is not a translation's code is read as a
@@ -711,18 +720,20 @@ msgstr[1] "bilder"
         assert_eq!(translated, None, "po/glimt.pot has a translation");
     }
 
-    /// The maintainer is the reader. Every entry of the other languages is marked fuzzy, as a new
-    /// text without the mark would pass for one that a native reader has read. When a native reader
-    /// has read another language, the maintainer changes this test with it.
+    /// Every entry of the languages not in `READ_BY_A_NATIVE_SPEAKER` is marked fuzzy, as a new
+    /// text without the mark would pass for one that a native speaker has read.
     #[test]
     fn only_norwegian_bokmal_is_read_by_a_native_reader() {
         for (code, _, _, po) in super::LANGUAGES {
-            let wrong = wrongly_marked(po, *code == "nb");
+            let wrong = wrongly_marked(po, super::READ_BY_A_NATIVE_SPEAKER.contains(code));
             assert!(
                 wrong.is_empty(),
                 "{code}: wrongly marked or unmarked: {wrong:?}"
             );
+            // Preferences tells it of the same languages.
+            assert_eq!(super::is_machine_translation(code), *code != "nb", "{code}");
         }
+        assert!(!super::is_machine_translation(super::ENGLISH));
     }
 
     /// Also one whose msgid is wrapped over lines (`msgid ""` and then its text), and a fuzzy mark

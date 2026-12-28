@@ -38,5 +38,5 @@ reader has read it. Glimt shows a fuzzy translation like any other (`lang::parse
 `lang::tests::only_norwegian_bokmal_is_read_by_a_native_reader` fails on an entry of another
 language without the mark, and on one of `no_nb.po` with it. The tests check only that each text
 is there and keeps its placeholders, not that it reads well. The maintainer decides who reads
-which other language. An agent changes another text's translation only when it is wrong, and
+which other language, and `READ_BY_A_NATIVE_SPEAKER` in lang.rs then gets it. An agent changes another text's translation only when it is wrong, and
 says so in the commit message.

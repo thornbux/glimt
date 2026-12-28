@@ -32,9 +32,11 @@ const LOOK: &[&str] = &[
     "Language",
     "Large",
     "Larger still when the desktop's text is (GNOME's Large Text)",
+    "Machine translation, not yet read by a native speaker",
     "Medium",
     "Open Themes Folder",
     "Save as Theme…",
+    "Send a correction",
     "Show the file name search",
     "Show the folder path",
     "Show the toolbar",
@@ -46,6 +48,9 @@ const LOOK: &[&str] = &[
 
 /// The search finds it in English and as shown (`language_names`).
 const AUTOMATIC_LANGUAGE: &str = "Automatic (system language)";
+
+const TRANSLATING: &str =
+    "https://github.com/thornbux/glimt/blob/main/CONTRIBUTING.md#translating-glimt";
 
 const KEYBOARD: &[&str] = &[
     "Keyboard",
@@ -381,6 +386,14 @@ impl crate::App {
                 lang::set_language(&self.config.language);
             }
         });
+        if lang::is_machine_translation(&self.config.language) {
+            ui.horizontal(|ui| {
+                ui.show_weak(tr("Machine translation, not yet read by a native speaker"));
+                if crate::ui::menus::link(ui, tr("Send a correction")).clicked() {
+                    crate::files::external::open_url(TRANSLATING);
+                }
+            });
+        }
         let follow = tr("High Contrast when the desktop asks for high contrast");
         if checkbox(ui, &mut self.config.follow_contrast, follow).changed() {
             changed = true;

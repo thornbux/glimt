@@ -1581,6 +1581,14 @@ msgid "{images} on {days}"
 msgstr ""
 
 #: src/ui/preferences.rs
+msgid "Machine translation, not yet read by a native speaker"
+msgstr ""
+
+#: src/ui/preferences.rs
+msgid "Send a correction"
+msgstr ""
+
+#: src/ui/preferences.rs
 msgid "Also write stars to XMP sidecars (photo.jpg.xmp), for darktable and digiKam"
 msgstr ""
 

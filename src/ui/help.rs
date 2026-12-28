@@ -802,6 +802,7 @@ pub(crate) const MANUAL: &[(&str, &str)] = &[
          Icelandic, Italian, Norwegian bokmål and nynorsk, Polish, Brazilian Portuguese, Spanish \
          or Swedish, by the system's language (LANG) or as chosen; a text not translated shows in \
          English, and this manual stays English. \
+         All but English and Norwegian bokmål are machine translations, which a line there says. \
          Under Keyboard shortcuts, Change gives an action the next key you press; \
          Reset gives it Geeqie's keys back.\n\n\
          Memory use at the top sets several at once:\n\n\
