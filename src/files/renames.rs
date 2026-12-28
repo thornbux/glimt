@@ -310,7 +310,8 @@ impl crate::App {
         let result = result.map_err(|e| e.text);
         let failed = result.is_err();
         let is_left_alone = |k: usize| left_alone.binary_search_by_key(&k, |l| l.0).is_ok();
-        // The files left alone are told by name, as an Undo of a move tells them.
+        // The files left alone are told by name, as an Undo of a move tells them, but for those
+        // gone.
         let mut errors: Vec<ShownText> = (left_alone.iter())
             .filter_map(|(k, why)| {
                 let name = escaped_name(&job.from[*k]);

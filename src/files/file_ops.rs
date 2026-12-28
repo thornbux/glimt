@@ -136,8 +136,9 @@ pub(crate) enum FilesMoved {
 
 /// A file moved or renamed, `(from, to, fingerprint)`, as Undo puts it back. The fingerprint is the
 /// file's at `to`. When Glimt itself writes the file anew there (a turn saved), it takes the new
-/// fingerprint. It is `None` when the look for it failed, as on a share that dropped for a moment.
-/// Undo then leaves the file and says so, as another file may have its name.
+/// fingerprint. It is `None` when the look for it failed, as on a share that dropped for a moment,
+/// or when Glimt wrote the file anew and it is gone. Undo then leaves the file and says so, as
+/// another file may have its name, but tells nothing of one that is gone.
 pub(crate) type Moved = (PathBuf, PathBuf, Option<FileFingerprint>);
 
 /// What waits for a look at a folder before its job (its real path, its file system), which
@@ -2003,8 +2004,8 @@ impl crate::App {
                     || (to.file_name().is_some_and(|n| names.contains(n))
                         && real_path(to).is_some_and(|t| real.contains(&t)))
             };
-            // A file put there later is still told apart by it. One whose look fails stays without
-            // (`Moved`), so that Undo tells of it.
+            // A file put there later is still told apart by it. One that is gone, or whose look
+            // fails, stays without (`Moved`), and Undo tells of the second alone.
             for (_, to, old) in pairs.iter_mut().filter(|(_, to, _)| same(to)) {
                 *old = fingerprint(to);
             }
