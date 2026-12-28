@@ -1220,16 +1220,24 @@ fn clear_pictures(block: &mut [u8], mut kept: Vec<std::ops::Range<usize>>) {
         }
         end = part_end.max(end);
         let value = &mut block[start..part_end.max(start)];
-        if let Some(at) = value.windows(3).position(|w| w == [0xff, 0xd8, 0xff]) {
+        if let Some(at) = jpeg_start(value) {
             let picture = &mut value[at..];
             let last_end = picture.windows(2).rposition(|w| w == [0xff, 0xd9]);
             let picture_end = last_end.map_or(picture.len(), |end| end + 2);
-            let is_cut = part.end > len
-                || (picture[picture_end..].windows(3)).any(|w| w == [0xff, 0xd8, 0xff]);
+            let is_cut = part.end > len || jpeg_start(&picture[picture_end..]).is_some();
             let picture_end = if is_cut { picture.len() } else { picture_end };
             picture[..picture_end].fill(0);
         }
     }
+}
+
+/// Where the first JPEG in `value` starts. The preview of some Minolta cameras has another first
+/// byte than 0xff, and exiftool knows it, as here, by the quantization table that follows.
+fn jpeg_start(value: &[u8]) -> Option<usize> {
+    (0..value.len()).find(|&at| {
+        value[at..].starts_with(&[0xff, 0xd8, 0xff])
+            || value[at + 1..].starts_with(&[0xd8, 0xff, 0xdb])
+    })
 }
 
 /// `block` written new without the maker note and the thumbnail, for a JPEG that has no room for
@@ -2503,6 +2511,23 @@ mod tests {
             let mut block = [&b"II*\0\x08\0\0\0"[..], &bytes].concat();
             super::clear_pictures(&mut block, vec![8..12, 12..value_end]);
             assert!(block.ends_with(&vec![0; bytes.len() - 4]) && block[8..12] == *b"note");
+        }
+    }
+
+    /// Risk: a crop of a Minolta's photo is published with the whole photo hidden in its EXIF.
+    #[test]
+    fn a_preview_with_a_wrong_first_byte_is_cleared() {
+        let preview = b"\x02\xd8\xff\xdbwhole\xff\xd9";
+        let thumbnail = b"\xff\xd8\xff\xaa\xff\xd9";
+        for (pictures, after) in [
+            (preview.to_vec(), &b"more"[..]),
+            ([&thumbnail[..], b"\x02\xd8\xff\xdbcut"].concat(), b""),
+        ] {
+            let mut block = [&b"II*\0\x08\0\0\0note"[..], &pictures, after].concat();
+            let end = block.len();
+            super::clear_pictures(&mut block, vec![8..12, 12..end]);
+            let cleared = vec![0; pictures.len()];
+            assert_eq!(block[8..], [&b"note"[..], &cleared, after].concat());
         }
     }
 
