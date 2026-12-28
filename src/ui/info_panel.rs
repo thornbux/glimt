@@ -74,49 +74,9 @@ pub(crate) struct MetadataEdit {
     alt_text: String,
     extended_description: String,
     pub(crate) saved_alt_text: xmp::AltText,
-    before_writes: Option<BeforeWrites>,
-    /// The fields' text could not be saved. It is saved again once a field is edited or left, and
-    /// not by the saves that each frame and a close ask for, which would fail without end.
-    is_save_failed: bool,
-}
-
-/// What the edit held before the writes under way counted it as saved. It is put back when one of
-/// them fails, so that the text typed stays and is still told from what the file holds.
-struct BeforeWrites {
-    keywords: String,
-    saved: xmp::KeywordsAndComment,
-    paths: Vec<String>,
-    saved_alt_text: xmp::AltText,
 }
 
 impl MetadataEdit {
-    /// Before a write counts as saved. `others_run` tells that writes of the file sent before it
-    /// may still fail, and what the edit held before those stays then.
-    fn keep_before_a_write(&mut self, others_run: bool) {
-        if self.before_writes.is_none() || !others_run {
-            self.before_writes = Some(BeforeWrites {
-                keywords: self.keywords.clone(),
-                saved: self.saved.clone(),
-                paths: self.paths.clone(),
-                saved_alt_text: self.saved_alt_text.clone(),
-            });
-        }
-    }
-
-    fn write_failed(&mut self) {
-        self.is_save_failed = true;
-        let Some(before) = self.before_writes.take() else {
-            return;
-        };
-        // Text typed since is kept.
-        if self.keywords == self.saved.keywords_text() {
-            self.keywords = before.keywords;
-        }
-        self.saved = before.saved;
-        self.paths = before.paths;
-        self.saved_alt_text = before.saved_alt_text;
-    }
-
     /// The saved keywords with the field's change applied. A saved keyword that holds a comma
     /// ("Smith, John") stays one keyword while the field still holds it.
     fn keywords_meant(&self) -> Vec<String> {
@@ -197,9 +157,6 @@ pub(crate) struct InfoPanel {
     /// at once could come before the writer. The fields cannot be edited meanwhile, as they show
     /// the file as it was.
     reread_after_write: Option<(PathBuf, Vec<std::sync::Weak<crate::files::jobs::Job>>)>,
-    /// Files whose metadata a write of the panel's could not save, from its thread to
-    /// `take_failed_saves`.
-    failed_saves: Arc<Mutex<Vec<PathBuf>>>,
     /// Alt+K, when the panel shows next.
     keywords_take_focus: bool,
     /// Paths such as "Places|Norway|Oslo", sorted.
@@ -239,7 +196,6 @@ impl InfoPanel {
             reread_after_write: None,
             is_exif_window_open: false,
             metadata_edit: None,
-            failed_saves: Arc::default(),
             keywords_take_focus: false,
             keyword_tree: Vec::new(),
             keyword_nodes: KeywordNode::default(),
@@ -312,33 +268,6 @@ impl InfoPanel {
         self.is_exif_window_open
     }
 
-    fn take_failed_saves(&mut self) {
-        let failed = std::mem::take(&mut *lock_even_if_poisoned(&self.failed_saves));
-        if let Some(edit) = &mut self.metadata_edit
-            && failed.iter().any(|file| file == edit.file.path())
-        {
-            edit.write_failed();
-        }
-    }
-
-    /// Text that could not be saved is saved again by the next save.
-    fn try_failed_save_again(&mut self) {
-        if let Some(edit) = &mut self.metadata_edit {
-            edit.is_save_failed = false;
-        }
-    }
-
-    /// For a write of the panel's: has the panel told when `write` fails for a file.
-    fn told_if_failed(
-        &self,
-        write: impl Fn(&Path) -> Result<(), ShownText> + Send + 'static,
-    ) -> impl Fn(&Path, &()) -> Result<(), ShownText> + Send + 'static {
-        let failed = self.failed_saves.clone();
-        move |path, ()| {
-            write(path).inspect_err(|_| lock_even_if_poisoned(&failed).push(path.to_owned()))
-        }
-    }
-
     /// Alt+K, when the panel shows next.
     pub(crate) fn focus_keywords(&mut self) {
         self.keywords_take_focus = true;
@@ -349,7 +278,6 @@ impl crate::App {
     /// Asks once per image.
     pub(crate) fn request_and_take_exif(&mut self, ctx: &egui::Context) {
         self.info_panel.drawn_at = Instant::now();
-        self.info_panel.take_failed_saves();
         self.reread_when_written();
         let path = self.path(self.list.shown());
         // On a disk without identities (a FAT card, say) a file system may make up another one once
@@ -446,8 +374,6 @@ impl crate::App {
                     alt_text: alt_text.text.clone(),
                     extended_description: alt_text.extended_description.clone(),
                     saved_alt_text: alt_text,
-                    before_writes: None,
-                    is_save_failed: false,
                 });
             }
             self.info_panel.exif = Some((path, rows));
@@ -580,12 +506,10 @@ impl crate::App {
         {
             self.add_field_keywords_to_selected(ui.ctx());
         }
-        let fields = [keywords, comment, alt, extended];
-        let is_left = fields.iter().any(egui::Response::lost_focus);
-        if is_left || fields.iter().any(egui::Response::changed) {
-            self.info_panel.try_failed_save_again();
-        }
-        if is_left {
+        if [keywords, comment, alt, extended]
+            .iter()
+            .any(egui::Response::lost_focus)
+        {
             self.save_metadata_edit(ui.ctx());
         }
     }
@@ -684,7 +608,6 @@ impl crate::App {
         }
         if let Some((tag, on)) = tick {
             // Also when the search refuses the targets.
-            self.info_panel.try_failed_save_again();
             self.save_metadata_edit(ui.ctx());
             if let Some(targets) = self.targets() {
                 self.set_keyword_on_files(ui.ctx(), targets, tag, on);
@@ -737,10 +660,6 @@ impl crate::App {
         if targets.contains(&self.list.shown())
             && let Some(edit) = &mut self.info_panel.metadata_edit
         {
-            let running = self
-                .file_operations
-                .jobs_writing_sidecar_of(edit.file.path());
-            edit.keep_before_a_write(!running.is_empty());
             xmp::set_tag(&mut edit.saved.keywords, &mut edit.paths, &tag, on);
             edit.keywords = edit.saved.keywords_text();
         }
@@ -755,7 +674,7 @@ impl crate::App {
             ctx,
             activity,
             files,
-            (self.info_panel).told_if_failed(move |path| xmp::tag_file(path, &written, on)),
+            move |path, _| xmp::tag_file(path, &written, on),
             move |failed, job| match () {
                 _ if failed > 0 => Some(tf!(
                     "The keyword could not be saved for {count}",
@@ -809,17 +728,12 @@ impl crate::App {
     }
 
     /// If it changed: in the thread that writes this window's sidecars, which closing waits for, as
-    /// a sidecar on a slow share would hold the window. The fields count as saved at once. A
-    /// failure is told, and they count as edited again (`MetadataEdit::write_failed`).
+    /// a sidecar on a slow share would hold the window. The fields show what was saved at once; a
+    /// failure is told.
     pub(crate) fn save_metadata_edit(&mut self, ctx: &egui::Context) {
-        let Some(edit) = (self.info_panel.metadata_edit.as_mut()).filter(|e| !e.is_save_failed)
-        else {
+        let Some(edit) = &mut self.info_panel.metadata_edit else {
             return;
         };
-        let running = self
-            .file_operations
-            .jobs_writing_sidecar_of(edit.file.path());
-        edit.keep_before_a_write(!running.is_empty());
         // Browsing writes nothing. Only the field that was edited is sent, so that the other stays
         // as the file has it, also when another window or program wrote it since.
         let edited = |typed: &mut String, saved: &mut String| {
@@ -844,10 +758,10 @@ impl crate::App {
                 ctx,
                 tr("Saving the alt text"),
                 vec![(file, ())],
-                (self.info_panel).told_if_failed(move |p| {
+                move |p, _| {
                     xmp::write_alt_text(p, &alt_text)
                         .map_err(|e| tf!("Could not save the alt text: {e}", e))
-                }),
+                },
                 |_, _| None,
             );
         }
@@ -880,12 +794,10 @@ impl crate::App {
             ctx,
             tr("Saving keywords"),
             vec![(file, ())],
-            (self.info_panel).told_if_failed(move |p| {
-                match xmp::write_changed(p, keywords.clone(), comment.clone()) {
-                    Ok(_) => Ok(()),
-                    Err(e) => Err(tf!("Could not save the keywords: {e}", e)),
-                }
-            }),
+            move |p, _| match xmp::write_changed(p, keywords.clone(), comment.clone()) {
+                Ok(_) => Ok(()),
+                Err(e) => Err(tf!("Could not save the keywords: {e}", e)),
+            },
             |_, _| None,
         );
     }
@@ -920,7 +832,6 @@ impl crate::App {
         let keywords = edit.keywords_meant();
         if !keywords.is_empty() {
             // Also when the search refuses the targets.
-            self.info_panel.try_failed_save_again();
             self.save_metadata_edit(ctx);
             if let Some(targets) = self.targets() {
                 self.add_keywords_to_selected(ctx, targets, keywords);
@@ -942,10 +853,6 @@ impl crate::App {
         if targets.contains(&self.list.shown())
             && let Some(edit) = &mut self.info_panel.metadata_edit
         {
-            let running = self
-                .file_operations
-                .jobs_writing_sidecar_of(edit.file.path());
-            edit.keep_before_a_write(!running.is_empty());
             xmp::add_to(&mut edit.saved.keywords, &keywords);
             edit.keywords = edit.saved.keywords_text();
         }
@@ -956,7 +863,7 @@ impl crate::App {
             ctx,
             tr("Adding keywords"),
             files,
-            (self.info_panel).told_if_failed(move |path| xmp::add_keywords(path, &keywords)),
+            move |path, _| xmp::add_keywords(path, &keywords),
             move |failed, job| match () {
                 _ if failed > 0 => Some(tf!(
                     "Keywords could not be saved for {count}",
@@ -1840,38 +1747,6 @@ mod tests {
                 .keywords,
             ["beach"]
         );
-    }
-
-    /// Risk: text whose save failed counts as saved, so it is never written, though the panel shows
-    /// it. Or it is tried again in each frame.
-    #[test]
-    fn text_that_could_not_be_saved_is_saved_when_a_field_is_left_again() {
-        use crate::metadata::xmp;
-        let dir = temp_dir();
-        let file = dir.join("a.png");
-        image::RgbImage::new(4, 4).save(&file).unwrap();
-        let (mut app, ctx) = app_on(&dir);
-        read_panel(&mut app, &ctx);
-        let written = |a: &crate::App| !a.file_operations.is_writing_sidecars();
-        // No sidecar that Glimt can read, so its writes refuse it.
-        std::fs::write(xmp::sidecar(&file), b"\xff\xfe not UTF-8").unwrap();
-        let edit = app.info_panel.metadata_edit.as_mut().unwrap();
-        (edit.keywords, edit.alt_text) = ("beach".into(), "A beach".into());
-        app.save_metadata_edit(&ctx);
-        crate::support::test_support::wait_until(&mut app, &ctx, written);
-        app.request_and_take_exif(&ctx);
-        let edit = app.info_panel.metadata_edit.as_ref().unwrap();
-        assert_eq!((&*edit.keywords, &*edit.alt_text), ("beach", "A beach"));
-        assert!(edit.saved.keywords.is_empty() && edit.saved_alt_text.text.is_empty());
-        app.save_metadata_edit(&ctx);
-        assert!(written(&app), "a failed save is tried again by itself");
-
-        std::fs::remove_file(xmp::sidecar(&file)).unwrap();
-        app.info_panel.try_failed_save_again();
-        app.save_metadata_edit(&ctx);
-        crate::support::test_support::wait_until(&mut app, &ctx, written);
-        let sidecar = std::fs::read_to_string(xmp::sidecar(&file)).unwrap();
-        assert!(sidecar.contains(">beach<") && sidecar.contains(">A beach<"));
     }
 
     /// The panel keeps showing the edit, not to be edited, until no sidecar job runs. Another image
