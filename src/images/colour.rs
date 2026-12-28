@@ -1,6 +1,6 @@
-//! Colour management: images from their own ICC profile (or Adobe RGB from EXIF, or the
-//! profile chosen for images without one) to sRGB or to the screen's profile, with moxcms. The
-//! screen profile can come from colord.
+//! Colour management: images from their own ICC profile (or Adobe RGB from EXIF, or the profile
+//! chosen for images without one) to sRGB or to the screen's profile, with moxcms. The screen
+//! profile can come from colord.
 
 use crate::files::config::Config;
 use crate::metadata::exif;
@@ -18,7 +18,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::Instant;
 
-/// Colour management on (Preferences); read by the decode and thumbnail threads.
+/// Read by the decode and thumbnail threads.
 pub static COLOR_MANAGEMENT: AtomicBool = AtomicBool::new(true);
 
 /// View → Filter, for low vision: an index into `FILTERS`; read by the decode and thumbnail
@@ -39,11 +39,11 @@ pub static COLOUR: std::sync::LazyLock<std::sync::RwLock<Colour>> =
         })
     });
 
-/// The colour settings for what Glimt writes or hands to other programs: the image's own
-/// profile to sRGB, untagged images left as sRGB, and the perceptual intent. They never change,
-/// so the shared thumbnail cache, a print, the clipboard and an exported frame get the same
-/// colours whatever the view is set to. Their transforms are kept apart from the view's, so a
-/// change in Preferences does not make them again.
+/// For what Glimt writes or hands to other programs: the image's own profile to sRGB, untagged
+/// images left as sRGB, and the perceptual intent. They never change, so the shared thumbnail
+/// cache, a print, the clipboard and an exported frame get the same colours whatever the view is
+/// set to. Their transforms are kept apart from the view's, so a change in Preferences does not
+/// make them again.
 static FOR_FILES: std::sync::LazyLock<Colour> = std::sync::LazyLock::new(|| Colour {
     screen: None,
     screen_path: String::new(),
@@ -58,10 +58,10 @@ static FOR_FILES: std::sync::LazyLock<Colour> = std::sync::LazyLock::new(|| Colo
 pub static SCREEN_WAIT: (Mutex<Option<Instant>>, std::sync::Condvar) =
     (Mutex::new(None), std::sync::Condvar::new());
 
-/// How long images wait at start for colord, which usually answers in about 50 ms.
+/// Colord usually answers in about 50 ms.
 pub const SCREEN_WAIT_MS: u64 = 150;
 
-/// The rendering intents: (config value, label, intent).
+/// (config value, label, intent)
 pub const INTENTS: [(&str, &str, moxcms::RenderingIntent); 4] = [
     (
         "perceptual",
@@ -85,9 +85,9 @@ pub const INTENTS: [(&str, &str, moxcms::RenderingIntent); 4] = [
     ),
 ];
 
-/// The built-in input profiles: (config value, label, profile). The profile is `None` for sRGB,
-/// which images are shown in without a conversion. Preferences writes these values and
-/// `set_input` reads them, so a renamed one fails `config::tests::frozen_names_are_kept`.
+/// (config value, label, profile). The profile is `None` for sRGB, which images are shown in
+/// without a conversion. Preferences writes these values and `set_input` reads them, so a renamed
+/// one fails `config::tests::frozen_names_are_kept`.
 pub const INPUT_PROFILES: [(&str, &str, BuiltIn); 3] = [
     ("srgb", "sRGB", || None),
     ("adobe", "Adobe RGB", || {
@@ -98,11 +98,11 @@ pub const INPUT_PROFILES: [(&str, &str, BuiltIn); 3] = [
     }),
 ];
 
-/// Held while a colour profile chosen is read and set (`ProfileChanges`), so that two chosen
-/// at once are set one after the other.
+/// Held while a colour profile chosen is read and set, so that two chosen at once are set one after
+/// the other.
 static PROFILE_CHANGES: Mutex<()> = Mutex::new(());
 
-/// An Adobe RGB profile, for images whose EXIF says Adobe RGB without carrying one.
+/// For images whose EXIF says Adobe RGB without carrying a profile.
 pub static ADOBE_RGB: std::sync::LazyLock<Vec<u8>> = std::sync::LazyLock::new(|| {
     moxcms::ColorProfile::new_adobe_rgb()
         .encode()
@@ -121,31 +121,28 @@ pub struct Colour {
     pub input: Option<moxcms::ColorProfile>,
     /// An image's own profile counts (Geeqie's "Use image's color profile").
     pub use_image_profile: bool,
-    /// Geeqie's rendering intent.
     pub intent: moxcms::RenderingIntent,
-    /// Made once for each source and target: some profiles cost more to make a transform from
-    /// than the transform itself. By (source, to the screen, the pixels' form): 0 is sRGB, 1
-    /// the input profile, the rest a hash of the image's profile.
+    /// Kept, because some profiles cost more to make a transform from than the transform itself. By
+    /// (source, to the screen, the pixels' form): 0 is sRGB, 1 the input profile, the rest a hash
+    /// of the image's profile.
     pub transforms: Arc<Mutex<Transforms>>,
 }
 
-/// A colour profile to read and set in the background (`ProfileChanges::ask`).
+/// To read and set in the background.
 pub(crate) enum ProfileAsked {
-    /// The screen profile in the file at `path`, chosen by the user (`chosen`), or the one that
-    /// counts now, the desktop's or the chosen one.
+    /// Chosen by the user (`chosen`), or the one that counts now, the desktop's or the chosen one.
     Screen { path: String, chosen: bool },
-    /// The profile for images without one, by its name in `INPUT_PROFILES` or its file.
+    /// For images without a profile, by its name in `INPUT_PROFILES` or its file.
     Input { name: String },
 }
 
-/// A colour profile read and set in the background, with what `set_screen` answered (whether
-/// the screen's transform changed), or `set_input` (always true), or `Broke` when the work
-/// panicked.
+/// With what `set_screen` answered (whether the screen's transform changed), or `set_input` (always
+/// true), or `Broke` when the work panicked.
 pub(crate) type ProfileSet = Answered<ProfileAsked, Result<bool, ShownText>>;
 
-/// The colour profiles chosen, read and set in threads of their own, because a profile's file
-/// may be on a share that stopped answering. Their answers keep the busy pointer until the
-/// window has taken them.
+/// The colour profiles chosen are read and set in threads of their own, because a profile's file
+/// may be on a share that stopped answering. Their answers keep the busy pointer until the window
+/// has taken them.
 #[derive(Default)]
 pub(crate) struct ProfileChanges {
     sender: Option<KeptAnswerSender<ProfileSet>>,
@@ -153,7 +150,7 @@ pub(crate) struct ProfileChanges {
 }
 
 impl ProfileChanges {
-    /// Reads and sets the profile `asked` in a thread of its own, after the ones asked before.
+    /// After the ones asked before.
     pub(crate) fn ask(
         &mut self,
         busy: &Arc<AtomicUsize>,
@@ -175,8 +172,8 @@ impl ProfileChanges {
         });
     }
 
-    /// Sends `set` as the work's answer, for a test of how the window takes a panic's answer,
-    /// as no profile a test can choose makes the reading panic.
+    /// For how the window takes a panic's answer, as no profile a test can choose makes the reading
+    /// panic.
     #[cfg(test)]
     pub(crate) fn send_in_a_test(&mut self, busy: &Arc<AtomicUsize>, set: ProfileSet) {
         let sender = self.sender.get_or_insert_with(|| {
@@ -187,8 +184,7 @@ impl ProfileChanges {
         assert!(sender.send(set).is_ok());
     }
 
-    /// Returns the next profile set, with the busy pointer it holds until it is handled, or
-    /// `None` while none has come.
+    /// With the busy pointer it holds until it is handled.
     pub(crate) fn next(&mut self) -> Option<(ProfileSet, Working)> {
         match self.answers.next() {
             Took::Answer(answer) => Some(answer),
@@ -197,26 +193,23 @@ impl ProfileChanges {
     }
 }
 
-/// Makes a built-in profile of `INPUT_PROFILES`.
 pub type BuiltIn = fn() -> Option<moxcms::ColorProfile>;
 
-/// Colour transforms by (source, to the screen, the pixels' form); `None` where none can be
-/// made.
+/// By (source, to the screen, the pixels' form); `None` where none can be made.
 pub type Transforms = HashMap<(u64, bool, Form), Option<Transform>>;
 
-/// The form of the pixels a colour transform reads and writes.
+/// Of the pixels a colour transform reads and writes.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub struct Form {
-    /// 16 bits for each channel, else 8.
+    /// For each channel, else 8.
     pub sixteen_bits: bool,
-    /// An alpha channel, which the transform carries over unchanged.
+    /// Which the transform carries over unchanged.
     pub alpha: bool,
 }
 
 impl Form {
-    /// The form `img` goes through a transform in: its own depth (a float as 16 bits) and its
-    /// own alpha, grey as RGB. Before, every image came out in 8-bit RGBA, so Export Frames
-    /// wrote a 16-bit page with a profile in 8 bits.
+    /// Its own depth (a float as 16 bits) and its own alpha, grey as RGB, so that Export Frames
+    /// writes a 16-bit page with a profile in 16 bits.
     pub fn of(img: &image::DynamicImage) -> Form {
         let colour = img.color();
         Form {
@@ -226,7 +219,7 @@ impl Form {
     }
 }
 
-/// A colour transform of 8-bit or of 16-bit pixels.
+/// Of 8-bit or of 16-bit pixels.
 #[derive(Clone)]
 pub enum Transform {
     Eight(Arc<moxcms::Transform8BitExecutor>),
@@ -244,20 +237,18 @@ thread_local! {
     static READING: std::cell::Cell<Option<fn()>> = const { std::cell::Cell::new(None) };
 }
 
-/// Converts the image from its own ICC profile (Adobe RGB, Display P3 …, or Adobe RGB that its
-/// EXIF names, which arrives as `icc`) to sRGB, as the file says. An image without a profile is
-/// sRGB and stays as it is. This is for everything that leaves Glimt: files, the shared
-/// thumbnail cache, prints and the clipboard. It reads none of the view's colour settings, so
-/// Preferences never change what other programs get. Without it such photos look dull. It is
-/// done after scaling down, where it costs a few milliseconds.
+/// From the image's own ICC profile (or Adobe RGB that its EXIF names, which arrives as `icc`), as
+/// the file says. An image without a profile is sRGB and stays as it is. This is for everything
+/// that leaves Glimt: files, the shared thumbnail cache, prints and the clipboard. It reads none of
+/// the view's colour settings, so Preferences never change what other programs get.
 pub fn to_srgb(img: image::DynamicImage, icc: Option<&[u8]>) -> image::DynamicImage {
     converted(&FOR_FILES, img, icc, false, false)
 }
 
-/// The image as the screen is to get it: from its profile straight to the screen profile, so
-/// that colours outside sRGB which the screen has are kept; without a screen profile to sRGB.
-/// It follows the colour settings of Preferences and the view filter, so it is for what is
-/// shown only, never for files or the shared thumbnail cache (`to_srgb`).
+/// From the image's profile straight to the screen profile, so that colours outside sRGB which the
+/// screen has are kept; without a screen profile to sRGB. It follows the colour settings of
+/// Preferences and the view filter, so it is for what is shown only, never for files or the shared
+/// thumbnail cache (`to_srgb`).
 pub fn to_display(img: image::DynamicImage, icc: Option<&[u8]>) -> image::DynamicImage {
     apply_view_filter(
         convert(img, icc, true, false),
@@ -265,8 +256,8 @@ pub fn to_display(img: image::DynamicImage, icc: Option<&[u8]>) -> image::Dynami
     )
 }
 
-/// An image that is sRGB already (a thumbnail, made by `to_srgb` or read from the shared cache)
-/// to the screen profile, not through the profile for images without one a second time.
+/// For a thumbnail, which is sRGB already: not through the profile for images without one a second
+/// time.
 pub fn srgb_to_display(img: image::DynamicImage) -> image::DynamicImage {
     apply_view_filter(
         convert(img, None, true, true),
@@ -274,7 +265,7 @@ pub fn srgb_to_display(img: image::DynamicImage) -> image::DynamicImage {
     )
 }
 
-/// Applies the view filter `f` to the pixels; alpha stays as it was.
+/// Alpha stays as it was.
 fn apply_view_filter(img: image::DynamicImage, f: usize) -> image::DynamicImage {
     if f == 0 {
         return img;
@@ -299,10 +290,9 @@ fn apply_view_filter(img: image::DynamicImage, f: usize) -> image::DynamicImage 
     rgba.into()
 }
 
-/// The pixels of `img` from `icc` (when it counts, else the input profile or sRGB; sRGB with
-/// `srgb`) to the screen profile with `screen`, else to sRGB, by the settings of Preferences.
-/// Unchanged when both are sRGB, or with colour management off. A profile that does not fit the
-/// pixels (`profile_fits`) counts as none.
+/// From `icc` (when it counts, else the input profile or sRGB; sRGB with `srgb`) to the screen
+/// profile with `screen`, else to sRGB. Unchanged when both are sRGB, or with colour management
+/// off. A profile that does not fit the pixels (`profile_fits`) counts as none.
 fn convert(
     img: image::DynamicImage,
     icc: Option<&[u8]>,
@@ -322,7 +312,7 @@ fn convert(
     converted(&c, img, icc, screen, srgb)
 }
 
-/// The pixels of `img` as `convert` says, by the colour settings `c`.
+/// As `convert` says, by the colour settings `c`.
 fn converted(
     c: &Colour,
     img: image::DynamicImage,
@@ -349,13 +339,12 @@ fn converted(
     let key = (from, screen, form);
     let cached = (lock_even_if_poisoned(&c.transforms)).get(&key).cloned();
     let t = cached.unwrap_or_else(|| {
-        // The transform is made without the cache locked. A large or crafted profile can take
-        // long to parse, and the other decoding threads should not wait for it.
+        // The transform is made without the cache locked. A large or crafted profile can take long
+        // to parse, and the other decoding threads should not wait for it.
         let t = make_transform(c, icc, from, screen, form);
         let mut transforms = lock_even_if_poisoned(&c.transforms);
-        // The cache keeps a transform for each profile the images have. Profiles that differ
-        // only in the date written into them (exports of one editor) count as others, so a few
-        // dozen are kept and then all are made again.
+        // Profiles that differ only in the date written into them (exports of one editor) count as
+        // others, so a few dozen are kept and then all are made again.
         if transforms.len() >= 64 && !transforms.contains_key(&key) {
             transforms.clear();
         }
@@ -368,18 +357,16 @@ fn converted(
     }
 }
 
-/// Returns whether the ICC profile `icc` describes pixels of the colour type `pixels`: its colour
-/// space, in bytes 16 to 20 of its header, is RGB for colour pixels and grey for grey ones. A
-/// CMYK JPEG or TIFF is decoded to RGB but keeps its CMYK profile. Before, the view read the RGB
-/// pixels as CMYK through that profile and showed the image nearly black. A derived file keeps
-/// a profile by the same rule.
+/// By its colour space, in bytes 16 to 20 of its header: RGB for colour pixels and grey for grey
+/// ones. A CMYK JPEG or TIFF is decoded to RGB but keeps its CMYK profile, and RGB pixels read as
+/// CMYK come out nearly black. A derived file keeps a profile by the same rule.
 pub fn profile_fits(icc: &[u8], pixels: image::ColorType) -> bool {
     let space: &[u8] = if pixels.has_color() { b"RGB " } else { b"GRAY" };
     icc.get(16..20) == Some(space)
 }
 
-/// The RGB profile in the ICC file `path`, or `None` when it shows sRGB as it is (so that it
-/// costs nothing); an error for one that cannot be read or is not RGB.
+/// `None` when it shows sRGB as it is (so that it costs nothing); an error for one that cannot be
+/// read or is not RGB.
 pub fn rgb_profile(path: &str) -> Result<Option<moxcms::ColorProfile>, ShownText> {
     use moxcms::{ColorProfile, DataColorSpace};
     #[cfg(test)]
@@ -397,7 +384,7 @@ pub fn rgb_profile(path: &str) -> Result<Option<moxcms::ColorProfile>, ShownText
     Ok((!is_like_srgb(&profile)).then_some(profile))
 }
 
-/// Returns whether a few colours from sRGB through `profile` come out unchanged.
+/// A few colours from sRGB through `profile` come out unchanged.
 pub fn is_like_srgb(profile: &moxcms::ColorProfile) -> bool {
     use moxcms::{ColorProfile, Layout, TransformOptions};
     let samples = [
@@ -411,14 +398,14 @@ pub fn is_like_srgb(profile: &moxcms::ColorProfile) -> bool {
         && samples.iter().zip(out).all(|(a, b)| a.abs_diff(b) <= 1)
 }
 
-/// Change the colour settings with `change`, and make the transforms again.
+/// And makes the transforms again.
 pub fn set_colour(change: impl FnOnce(&mut Colour)) {
     let mut c = crate::support::threads::write_even_if_poisoned(&COLOUR);
     #[cfg(not(test))]
     change(&mut c);
-    // In tests the change is made on a copy first, so that one that the shared settings may
-    // not take changes nothing (`shared_setting_set`). Two profiles of the same kind are not
-    // told apart.
+    // In tests the change is made on a copy first, so that one that the shared settings may not
+    // take changes nothing (`shared_setting_set`). Two profiles of the same kind are not told
+    // apart.
     #[cfg(test)]
     {
         let set = |c: &Colour| {
@@ -437,9 +424,8 @@ pub fn set_colour(change: impl FnOnce(&mut Colour)) {
     c.transforms = Arc::default();
 }
 
-/// The screen profile in `path` (empty: none, sRGB). A file that is not an RGB profile is an
-/// error, and the old one stays. False when it was sRGB and still is, so nothing need be shown
-/// again.
+/// An empty `path` is none, sRGB. A file that is not an RGB profile is an error, and the old one
+/// stays. False when it was sRGB and still is, so nothing need be shown again.
 pub fn set_screen(path: &str) -> Result<bool, ShownText> {
     let was = {
         let c = crate::support::threads::read_even_if_poisoned(&COLOUR);
@@ -455,9 +441,8 @@ pub fn set_screen(path: &str) -> Result<bool, ShownText> {
     Ok(use_screen_profile(path, profile, was))
 }
 
-/// Makes `profile`, read from `path`, the screen profile. Returns whether the images must be
-/// shown again, which they need not when `was`, whether a screen profile was used, and the new
-/// one are both sRGB.
+/// `was` tells whether a screen profile was used. Returns whether the images must be shown again,
+/// which they need not when both are sRGB.
 fn use_screen_profile(path: &str, profile: Option<moxcms::ColorProfile>, was: bool) -> bool {
     let changed = was || profile.is_some();
     set_colour(|c| {
@@ -467,7 +452,7 @@ fn use_screen_profile(path: &str, profile: Option<moxcms::ColorProfile>, was: bo
     changed
 }
 
-/// Wait while the desktop's screen profile is being read at start, at most until the deadline.
+/// While the desktop's screen profile is being read at start, at most until the deadline.
 pub fn wait_for_screen() {
     let (lock, ready) = &SCREEN_WAIT;
     let mut until = lock_even_if_poisoned(lock);
@@ -483,8 +468,7 @@ pub fn wait_for_screen() {
     }
 }
 
-/// Sets the profile for images without one: a value of `INPUT_PROFILES`, an empty one for
-/// sRGB, or the path of an ICC file.
+/// A value of `INPUT_PROFILES`, an empty one for sRGB, or the path of an ICC file.
 pub fn set_input(name: &str) -> Result<(), ShownText> {
     let profile = match INPUT_PROFILES.iter().find(|p| p.0 == name) {
         Some(p) => p.2(),
@@ -495,7 +479,7 @@ pub fn set_input(name: &str) -> Result<(), ShownText> {
     Ok(())
 }
 
-/// The rendering intent named `name` in `INTENTS`; another name is perceptual.
+/// Another name than those in `INTENTS` is perceptual.
 pub fn set_intent(name: &str) {
     let intent = INTENTS
         .iter()
@@ -504,13 +488,13 @@ pub fn set_intent(name: &str) {
     set_colour(|c| c.intent = intent);
 }
 
-/// The profile an image is shown from, for the info panel: its own (by name), Adobe RGB from
-/// its EXIF, or the one taken for images without a profile.
+/// For the info panel: the image's own profile (by name), Adobe RGB from its EXIF, or the one taken
+/// for images without a profile.
 pub fn colour_source(path: &Path) -> ShownText {
     use moxcms::{ColorProfile, ProfileText};
-    // The file is read before the colour settings are locked. On a stalled share the read can
-    // take long, and a change in Preferences would wait for it, with every decoding thread
-    // waiting behind that change.
+    // The file is read before the colour settings are locked. On a stalled share the read can take
+    // long, and a change in Preferences would wait for it, with every decoding thread waiting
+    // behind that change.
     #[cfg(test)]
     if let Some(hook) = READING.get() {
         hook();
@@ -552,14 +536,13 @@ pub fn colour_source(path: &Path) -> ShownText {
     }
 }
 
-/// The desktop's screen profile file, read from colord in the background.
-/// At start (`SCREEN_WAIT` set), the profile is used at once if it came in time, and the images
-/// waiting for it go on.
+/// From colord, in the background. At start (`SCREEN_WAIT` set), the profile is used at once if it
+/// came in time, and the images waiting for it go on.
 pub fn read_desktop_screen(ctx: &egui::Context) -> mpsc::Receiver<Option<String>> {
     let (tx, rx) = mpsc::channel();
     let ctx = ctx.clone();
-    // The first images wait for it a short while on their own (`SCREEN_WAIT`).
-    // The screen's profile is read as the window opens.
+    // The first images wait for it a short while on their own (`SCREEN_WAIT`). The screen's profile
+    // is read as the window opens.
     threads::spawn(Busy::NoPointer(Unwaited::LookUp), move || {
         let path = desktop_screen_profile();
         take_desktop_screen(path.as_deref());
@@ -569,10 +552,9 @@ pub fn read_desktop_screen(ctx: &egui::Context) -> mpsc::Receiver<Option<String>
     rx
 }
 
-/// Uses the desktop's screen profile at `path` at once if it came before the start's deadline,
-/// and lets the images that wait for it go on. The file is read before `SCREEN_WAIT` is locked,
-/// because every decoding thread waits on that lock, and a read from a stalled home share
-/// would hold them all past the deadline.
+/// If it came before the start's deadline, and lets the images that wait for it go on. The file is
+/// read before `SCREEN_WAIT` is locked, because every decoding thread waits on that lock, and a
+/// read from a stalled home share would hold them all past the deadline.
 fn take_desktop_screen(path: Option<&str>) {
     // An error is shown when the window takes the path up.
     let profile = path.map(|path| (path, rgb_profile(path)));
@@ -590,10 +572,10 @@ fn take_desktop_screen(path: Option<&str>) {
     ready.notify_all();
 }
 
-/// The file of the default profile of the first screen in colord, which GNOME and KDE set, on
-/// X and Wayland alike. Runs `gdbus`, so it belongs in a background thread.
-/// shortcut: the first screen's profile is used on every screen; take each screen's own once
-/// Glimt knows which screen it is on.
+/// The default profile of the first screen in colord, which GNOME and KDE set, on X and Wayland
+/// alike. Runs `gdbus`, so it belongs in a background thread.
+/// shortcut: the first screen's profile is used on every screen; take each screen's own once Glimt
+/// knows which screen it is on.
 pub fn desktop_screen_profile() -> Option<String> {
     let call = |object: &str, method: &[&str]| {
         let mut args = vec!["call", "--system", "--dest", "org.freedesktop.ColorManager"];
@@ -615,15 +597,14 @@ pub fn desktop_screen_profile() -> Option<String> {
     )
 }
 
-/// The first text in single quotes of what gdbus prints: "([objectpath '/a', '/b'],)" is "/a".
-/// Returns `None` for an empty list, "(@ao [],)".
+/// Of what gdbus prints: "([objectpath '/a', '/b'],)" is "/a". `None` for an empty list, "(@ao
+/// [],)".
 pub fn first_quoted(text: &str) -> Option<&str> {
     text.split('\'').nth(1).filter(|s| !s.is_empty())
 }
 
-/// Makes the transform of an image's colours from `icc` (or the profile `from` stands for, see
-/// `Colour::transforms`) to the screen with `screen`, else to sRGB, for pixels of the form
-/// `form`. Returns `None` where none is needed or none can be made.
+/// From `icc` (or the profile `from` stands for, see `Colour::transforms`) to the screen with
+/// `screen`, else to sRGB. `None` where none is needed or none can be made.
 fn make_transform(
     c: &Colour,
     icc: Option<&[u8]>,
@@ -650,9 +631,9 @@ fn make_transform(
         (Some(p), true) => p.clone(),
         _ => ColorProfile::new_srgb(),
     };
-    // An image's own profile that is sRGB (as most exports have) changes nothing on the way
-    // to sRGB: no pass over every pixel, and no second copy of a large image for it. Looked
-    // at once, as the transform is kept for that profile.
+    // An image's own profile that is sRGB (as most exports have) changes nothing on the way to
+    // sRGB: no pass over every pixel, and no second copy of a large image for it. Looked at once,
+    // as the transform is kept for that profile.
     if !screen && from >= 2 && is_like_srgb(&source) {
         return None;
     }
@@ -677,8 +658,7 @@ fn make_transform(
     (make(c.intent).or_else(|_| make(RenderingIntent::Perceptual))).ok()
 }
 
-/// `img` through the colour transform `t`, made for the pixels' form (`Form::of`), in that
-/// form.
+/// `t` was made for the pixels' form (`Form::of`).
 pub fn transformed(t: &Transform, img: image::DynamicImage) -> image::DynamicImage {
     let alpha = img.color().has_alpha();
     match t {
@@ -689,9 +669,8 @@ pub fn transformed(t: &Transform, img: image::DynamicImage) -> image::DynamicIma
     }
 }
 
-/// `pixels` of `channels` channels through `t`, a quarter of a million pixels at a time through
-/// one small buffer: a full-size photo for printing or saving does not need a second copy of
-/// itself.
+/// A quarter of a million pixels at a time through one small buffer: a full-size photo for printing
+/// or saving does not need a second copy of itself.
 fn in_place<P, T>(
     t: &(dyn moxcms::TransformExecutor<T> + Send + Sync),
     mut pixels: image::ImageBuffer<P, Vec<T>>,
@@ -713,7 +692,6 @@ where
     pixels.into()
 }
 
-/// Turns colour management on or off for the decode and thumbnail threads.
 pub fn use_color_management(on: bool) {
     #[cfg(test)]
     crate::support::test_support::shared_setting_set(
@@ -722,16 +700,15 @@ pub fn use_color_management(on: bool) {
     COLOR_MANAGEMENT.store(on, Ordering::Relaxed);
 }
 
-/// Makes `filter`, an index into `FILTERS`, View → Filter for the decode and thumbnail threads.
+/// `filter` is an index into `FILTERS`.
 pub fn use_view_filter(filter: usize) {
     #[cfg(test)]
     crate::support::test_support::shared_setting_set(VIEW_FILTER.load(Ordering::Relaxed) != filter);
     VIEW_FILTER.store(filter, Ordering::Relaxed);
 }
 
-/// Sets up the colour settings in effect at start. Returns the screen profile's or input profile's
-/// error, if either could not be read. The wait for the desktop's profile starts later, where
-/// colord is asked (`start_screen_wait`).
+/// At start. Returns the screen profile's or input profile's error, if either could not be read.
+/// The wait for the desktop's profile starts later, where colord is asked (`start_screen_wait`).
 pub(crate) fn set_up_colour(config: &Config) -> Option<crate::viewer::view::Failure> {
     use_color_management(config.color_management);
     use_view_filter(config.view_filter);
@@ -743,10 +720,9 @@ pub(crate) fn set_up_colour(config: &Config) -> Option<crate::viewer::view::Fail
     error.map(crate::viewer::view::Failure::from)
 }
 
-/// Makes the images for the screen wait a moment for the desktop's screen profile, when colour
-/// management is on. It is called just before colord is asked, in the window, and not when the
-/// settings are set up in `main`: the window takes 100 to 300 ms to open in between, and the
-/// wait ran out before the question was asked.
+/// When colour management is on. It is called just before colord is asked, in the window, and not
+/// when the settings are set up in `main`: the window takes 100 to 300 ms to open in between,
+/// longer than the wait.
 pub(crate) fn start_screen_wait() {
     if COLOR_MANAGEMENT.load(Ordering::Relaxed) {
         let deadline = Instant::now() + std::time::Duration::from_millis(SCREEN_WAIT_MS);
@@ -758,9 +734,8 @@ pub(crate) fn start_screen_wait() {
 mod tests {
     use crate::support::threads::lock_even_if_poisoned;
 
-    /// A profile chosen is read and set in a thread of its own, and its answer comes back with
-    /// the busy pointer: a file that is no profile is refused with the reason, and a built-in
-    /// profile is set.
+    /// A file that is no profile is refused with the reason. The answer comes with the busy
+    /// pointer.
     #[test]
     fn a_profile_is_set_in_the_background() {
         let _held = crate::support::test_support::change_shared_settings();
@@ -801,7 +776,7 @@ mod tests {
         assert_eq!(busy.load(std::sync::atomic::Ordering::Relaxed), 0);
     }
 
-    /// A damaged colour profile in a photo gives the photo as it is, never a panic.
+    /// A photo with a damaged colour profile is shown as it is.
     #[test]
     fn survives_broken_device_lists() {
         for bytes in crate::support::test_support::broken(b"([objectpath '/a', '/b'],)") {
@@ -835,9 +810,8 @@ mod tests {
         assert_eq!(parts.as_raw(), &whole);
     }
 
-    /// A 16-bit page with a profile comes out in 16 bits and without an alpha channel it did
-    /// not have, so Export Frames writes it as it writes one without a profile. Before, every
-    /// page with a profile came out as 8-bit RGBA.
+    /// 16 bits stay, and no alpha channel comes that was not there. Risk: Export Frames writes a
+    /// 16-bit page with a profile in 8 bits.
     #[test]
     fn keeps_the_pixels_form() {
         let deep = image::DynamicImage::from(image::ImageBuffer::from_pixel(
@@ -855,8 +829,8 @@ mod tests {
         assert_ne!(srgb, flat);
     }
 
-    /// Greyscale keeps white white, inverted turns red cyan, more contrast spreads from the
-    /// middle; alpha stays.
+    /// Greyscale keeps white white, inverted turns red cyan, more contrast spreads from the middle;
+    /// alpha stays.
     #[test]
     fn view_filters() {
         let px = |f, rgba| {
@@ -873,8 +847,8 @@ mod tests {
         assert_eq!(px(3, [128, 200, 20, 9]), [128, 243, 0, 9]);
     }
 
-    /// Through a Display P3 screen profile, sRGB red is less red in the screen's numbers. A file
-    /// that is no profile leaves the one there; an sRGB screen profile counts as none.
+    /// Through Display P3, sRGB red is less red in the screen's numbers. A file that is no profile
+    /// leaves the one there; an sRGB screen profile counts as none.
     #[test]
     fn shows_through_a_screen_profile() {
         let _held = crate::support::test_support::change_shared_settings();
@@ -963,8 +937,7 @@ mod tests {
         super::set_screen("").unwrap();
     }
 
-    /// A profile with a table for perceptual and another for colorimetric: the intent picks one,
-    /// and saturation, which has none, takes the perceptual one.
+    /// Saturation, which has no table in this profile, takes the perceptual one.
     #[test]
     fn rendering_intent_picks_its_table() {
         use moxcms::{LutDataType, LutStore, LutType, LutWarehouse, Matrix3d};
@@ -1016,14 +989,13 @@ mod tests {
         super::set_intent("perceptual");
     }
 
-    /// A CMYK profile with an RGB image, as a CMYK JPEG or TIFF is decoded: the pixels come out as
-    /// they are. Before, moxcms read them as CMYK with K = 255 and the image showed nearly black.
+    /// As a CMYK JPEG or TIFF is decoded to RGB. Risk: the image shows nearly black.
     #[test]
     fn a_profile_that_does_not_fit_the_pixels_is_none() {
         use moxcms::{DataColorSpace, Layout, LutDataType, LutStore, LutType, LutWarehouse};
         let _held = crate::support::test_support::change_shared_settings();
-        // CMYK to XYZ through a 2×2×2×2 grid: a real CMYK profile, which moxcms makes a
-        // transform from.
+        // CMYK to XYZ through a 2×2×2×2 grid: a real CMYK profile, which moxcms makes a transform
+        // from.
         let mut profile = moxcms::ColorProfile::default();
         profile.color_space = DataColorSpace::Cmyk;
         profile.pcs = DataColorSpace::Xyz;
@@ -1066,9 +1038,8 @@ mod tests {
         );
     }
 
-    /// What Glimt hands out is in the colours the file says, whatever the view's settings are:
-    /// colour management off, an input profile, the image's own profile left out and another
-    /// intent change nothing. Before, they reached the shared thumbnail cache and prints.
+    /// Colour management off, an input profile, the image's own profile left out and another intent
+    /// change nothing. Risk: they reach the shared thumbnail cache and prints.
     #[test]
     fn hands_out_the_files_colours_whatever_the_view() {
         let _held = crate::support::test_support::change_shared_settings();
@@ -1099,8 +1070,8 @@ mod tests {
         assert_eq!(set, (tagged, grey()));
     }
 
-    /// Returns whether `free` comes true within two seconds. Other tests' threads take the
-    /// colour locks for a moment too.
+    /// Whether `free` comes true within two seconds. Other tests' threads take the colour locks for
+    /// a moment too.
     fn soon(free: impl Fn() -> bool) -> bool {
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
         while !free() {
@@ -1112,8 +1083,7 @@ mod tests {
         true
     }
 
-    /// The transform cache and the colour settings are free while an image's profile is parsed,
-    /// so that a slow one holds up no other decoding thread and no change in Preferences.
+    /// Risk: a slow profile holds up the other decoding threads and a change in Preferences.
     #[test]
     fn parses_a_profile_with_the_cache_free() {
         use std::sync::atomic::{AtomicBool, Ordering};
@@ -1139,8 +1109,7 @@ mod tests {
         assert!(PARSED.load(Ordering::Relaxed));
     }
 
-    /// The colour settings are free while the info panel's colour source reads the file, so that
-    /// a stalled share holds up no change in Preferences and no decoding thread.
+    /// Risk: a stalled share holds up a change in Preferences and every decoding thread.
     #[test]
     fn reads_the_colour_source_with_the_settings_free() {
         use std::sync::atomic::{AtomicBool, Ordering};
@@ -1159,9 +1128,7 @@ mod tests {
         assert!(READ.load(Ordering::Relaxed));
     }
 
-    /// The start's wait for the screen profile is free while the desktop's profile file is
-    /// read, so that a stalled home share holds no decoding thread past the deadline. Before,
-    /// the file was read under the lock that every decode waits on.
+    /// Risk: a stalled home share holds every decoding thread past the deadline.
     #[test]
     fn reads_the_desktop_screen_profile_with_the_wait_free() {
         use std::sync::atomic::{AtomicBool, Ordering};
@@ -1183,8 +1150,7 @@ mod tests {
         assert!(lock_even_if_poisoned(&super::SCREEN_WAIT.0).is_none());
     }
 
-    /// The wait for the desktop's screen profile starts where colord is asked, not when the
-    /// settings are set up before the window opens, which it outlasted.
+    /// Not when the settings are set up before the window opens, which outlasts the wait.
     #[test]
     fn the_screen_wait_starts_where_colord_is_asked() {
         let _held = crate::support::test_support::change_shared_settings();
@@ -1201,7 +1167,7 @@ mod tests {
         assert!(deadline.is_some_and(|d| d > std::time::Instant::now()));
     }
 
-    /// Images for the screen wait for colord at start until the deadline, and not at all after.
+    /// And not at all after.
     #[test]
     fn waits_for_the_screen_profile_until_the_deadline() {
         // The test above sets the deadline too.
@@ -1213,15 +1179,15 @@ mod tests {
         let waited = start.elapsed().as_millis();
         assert!((35..1000).contains(&waited), "{waited} ms");
         assert!(lock_even_if_poisoned(&super::SCREEN_WAIT.0).is_none());
-        // A second wait of its own would take at least the 40 ms above. The bound leaves room
-        // for a busy machine running the tests in parallel, where 5 ms was too tight.
+        // A second wait of its own would take at least the 40 ms above. The bound leaves room for a
+        // busy machine running the tests in parallel.
         let start = std::time::Instant::now();
         super::wait_for_screen();
         let again = start.elapsed().as_millis();
         assert!(again < 30, "{again} ms");
     }
 
-    /// What gdbus prints for colord: the first object or file, and nothing for an empty list.
+    /// The first object or file, and nothing for an empty list.
     #[test]
     fn reads_colord() {
         let devices = "([objectpath '/org/freedesktop/ColorManager/devices/a', '/b'],)\n";

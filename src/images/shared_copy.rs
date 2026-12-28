@@ -1,11 +1,9 @@
 //! Copy for Sharing's copies: a JPEG, PNG or WebP with its image data byte for byte and only the
-//! metadata the user keeps. The file is walked part by part (`walk_jpeg`, `walk_png`,
-//! `walk_webp`), and the copy is made new of the parts kept (`assembled`): an allow-list, so
-//! nothing the user did not keep can come along. The EXIF block and the XMP packet are written
-//! new of the tags kept (`save::shared_metadata`), with the sidecar's properties in the XMP. The
-//! tags the dialog lists come from the same walk (`tags_of`), so the list and the copy agree. The
-//! list reads only the metadata of each file (`read_without_image_data`), not its image data, so
-//! thousands of photos are listed in seconds.
+//! metadata the user keeps. The file is walked part by part (`walk_jpeg`, `walk_png`, `walk_webp`),
+//! and the copy is made new of the parts kept (`assembled`): an allow-list, so nothing the user did
+//! not keep can come along. The EXIF block and the XMP packet are written new of the tags kept,
+//! with the sidecar's properties in the XMP. The tags the dialog lists come from the same walk
+//! (`tags_of`), so the list and the copy agree.
 
 use crate::files::config::fits_on_a_line;
 use crate::images::decode::{
@@ -20,15 +18,13 @@ use std::borrow::Cow;
 use std::collections::{BTreeSet, HashSet};
 use std::path::Path;
 
-/// The words that put a known tag (`Group::groups_of`) in a group, looked for in its whole name
-/// (its namespace's prefix and its own name) in lower case. A tag with words of several groups
-/// is in each of them: GPSDateStamp says where and when, and a file name such as
-/// PXL_20231004_142355 holds the date, while a path names the user. A known tag with none of
-/// them is in More tags, unless `GROUP_EXCEPTIONS` says otherwise. A prefix here counts only
-/// for the properties of its namespace that `KNOWN_NAMES` lists: those of Exif's auxiliary
-/// namespace (aux:) say which camera and lens, those of PLUS (plus:) give the licence and its
-/// owner, and those of DJI's namespace (drone-dji:) say where the drone flew and which way it
-/// and its camera pointed.
+/// The words that put a known tag in a group, looked for in its whole name (its namespace's prefix
+/// and its own name) in lower case. A tag with words of several groups is in each of them:
+/// GPSDateStamp says where and when. A known tag with none of them is in More tags, unless
+/// `GROUP_EXCEPTIONS` says otherwise. A prefix here counts only for the properties of its namespace
+/// that `KNOWN_NAMES` lists: Exif's auxiliary namespace (aux:) says which camera and lens, PLUS
+/// (plus:) gives the licence and its owner, and DJI's (drone-dji:) says where the drone flew and
+/// which way it and its camera pointed.
 const GROUP_WORDS: [(Group, &[&str]); 7] = [
     (
         Group::Place,
@@ -86,11 +82,11 @@ const GROUP_WORDS: [(Group, &[&str]); 7] = [
     (Group::Preview, &["thumbnail"]),
 ];
 
-/// The tags whose groups are not those their words give (`GROUP_WORDS`), with the groups they
-/// are in instead. Some have no word of their group, such as a caption. Others have a word of
-/// a group they say nothing of: an exposure time is no date, the subject's location is a place
-/// in the picture, not on the map, and the camera's owner is a person, not the camera. A name
-/// of EXIF here is matched in its XMP spellings too (`local_name`).
+/// The tags whose groups are not those their words give, with the groups they are in instead. Some
+/// have no word of their group, such as a caption. Others have a word of a group they say nothing
+/// of: an exposure time is no date, the subject's location is a place in the picture, not on the
+/// map, and the camera's owner is a person, not the camera. A name of EXIF here is matched in its
+/// XMP spellings too (`local_name`).
 const GROUP_EXCEPTIONS: &[(&str, &[Group])] = &[
     ("photoshop:State", &[Group::Place]),
     ("mediapro:Location", &[Group::Place]),
@@ -125,16 +121,16 @@ const GROUP_EXCEPTIONS: &[(&str, &[Group])] = &[
     ("plus:ModelReleaseID", &[Group::Photographer]),
     // EXIF 3.0's name of the main person who edited the image.
     ("ImageEditor", &[Group::Photographer]),
-    // An iPhone writes its model here, and a computer may write its own name, which often
-    // names its user.
+    // An iPhone writes its model here, and a computer may write its own name, which often names its
+    // user.
     (
         "HostComputer",
         &[Group::Camera, Group::Photographer, Group::Software],
     ),
     ("xmp:CreatorTool", &[Group::Software]),
-    // The files a photo was made from, by their paths, names and dates, and the programs.
-    // digiKam's history names the original's folder and file, and Photoshop's history log
-    // names each file it opened and saved.
+    // The files a photo was made from, by their paths, names and dates, and the programs. digiKam's
+    // history names the original's folder and file, and Photoshop's history log names each file it
+    // opened and saved.
     (
         "xmpMM:DerivedFrom",
         &[Group::Date, Group::Photographer, Group::Software],
@@ -194,12 +190,11 @@ const GROUP_EXCEPTIONS: &[(&str, &[Group])] = &[
     ("Iptc4xmpExt:AddlModelInfo", &[Group::Keywords]),
 ];
 
-/// The names of the tags that are known to say nothing beyond the groups their words give
-/// (`GROUP_WORDS`), or nothing of any group when they have none. They are EXIF's names, also in
-/// their XMP spellings (`local_name`), and the properties that phones, cameras, drones,
-/// Lightroom, Photoshop, digiKam, darktable and ACDSee write, each by its own name. A tag that
-/// is not known by its name or as a block (`BLOCKS`) may say anything, so it goes with every
-/// group (`Group::groups_of`).
+/// The tags that are known to say nothing beyond the groups their words give, or nothing of any
+/// group when they have none: EXIF's names, also in their XMP spellings (`local_name`), and the
+/// properties that phones, cameras, drones, Lightroom, Photoshop, digiKam, darktable and ACDSee
+/// write, each by its own name. A tag that is not known by its name or as a block (`BLOCKS`) may
+/// say anything, so it goes with every group.
 const KNOWN_NAMES: &[&str] = &[
     // EXIF, TIFF and CIPA's EXIF 2.3 and 3.0 in XMP (exifEX:), by their names in EXIF.
     "ProcessingSoftware",
@@ -393,9 +388,9 @@ const KNOWN_NAMES: &[&str] = &[
     "aux:EnhanceDenoiseVersion",
     "aux:EnhanceDenoiseLumaAmount",
     "aux:FujiRatingAlreadyApplied",
-    // PLUS, the licence of the image, from exiftool's PLUS table. Its free texts (the notes,
-    // the other conditions, the licensee's project, Custom1 to Custom10) and the model's age
-    // may say anything.
+    // PLUS, the licence of the image, from exiftool's PLUS table. Its free texts (the notes, the
+    // other conditions, the licensee's project, Custom1 to Custom10) and the model's age may say
+    // anything.
     "plus:Version",
     "plus:Licensee",
     "plus:EndUser",
@@ -441,8 +436,8 @@ const KNOWN_NAMES: &[&str] = &[
     "mediapro:Status",
     "mediapro:People",
     "mediapro:CatalogSets",
-    // DJI's drones: where the drone flew and which way it and its camera pointed, from
-    // exiftool's DJI XMP table, and the time of the shot. Its calibration and own data are not.
+    // DJI's drones: where the drone flew and which way it and its camera pointed, from exiftool's
+    // DJI XMP table, and the time of the shot. Its calibration and own data are not.
     "drone-dji:AbsoluteAltitude",
     "drone-dji:RelativeAltitude",
     "drone-dji:GimbalRollDegree",
@@ -466,8 +461,8 @@ const KNOWN_NAMES: &[&str] = &[
     "drone-dji:RtkStdLat",
     "drone-dji:RtkStdHgt",
     "drone-dji:UTCAtExposure",
-    // Google's camera: the flags of a motion photo, a burst and a portrait, from exiftool's
-    // GCamera table. Its maker notes, its shot log and its portrait note may hold anything.
+    // Google's camera: the flags of a motion photo, a burst and a portrait, from exiftool's GCamera
+    // table. Its maker notes, its shot log and its portrait note may hold anything.
     "GCamera:MotionPhoto",
     "GCamera:MotionPhotoVersion",
     "GCamera:MicroVideo",
@@ -512,8 +507,8 @@ const KNOWN_NAMES: &[&str] = &[
     "xmpRights:Owner",
     "xmpRights:UsageTerms",
     "xmpRights:WebStatement",
-    // darktable's plain values. Its history holds the camera's and the lens's names in the
-    // settings of its modules.
+    // darktable's plain values. Its history holds the camera's and the lens's names in the settings
+    // of its modules.
     "darktable:xmp_version",
     "darktable:history_end",
     "darktable:import_timestamp",
@@ -768,17 +763,16 @@ const KNOWN_NAMES: &[&str] = &[
     "crs:HDRMaxValue",
 ];
 
-/// The prefixes of the XMP spellings of EXIF's names (`local_name`): Exif's, CIPA's and TIFF's
-/// namespaces.
+/// The prefixes of the XMP spellings of EXIF's names: Exif's, CIPA's and TIFF's namespaces.
 const EXIF_IN_XMP: [&str; 3] = ["exif:", "exifEX:", "tiff:"];
 
-/// The tags that are blocks of other tags, not a single tag, with the groups whose tags each
-/// can hold. A block is left out when any tag of one of its groups is (`LeftOut::is_left_out`),
-/// because it may hold that tag again: a phone's second image has its own EXIF with GPS, and
-/// a maker note can hold the city or the owner's name. When it is unclear what a block holds,
-/// it counts as holding every group. A part that only decides how the image looks, such as
-/// the JFIF header or the ICC profile, is no tag, and every copy keeps it. The Interop
-/// directory is not here either, as a copy takes only its own tags (`exif::shared_block`).
+/// The tags that are blocks of other tags, with the groups whose tags each can hold. A block is
+/// left out when any tag of one of its groups is, because it may hold that tag again: a phone's
+/// second image has its own EXIF with GPS, and a maker note can hold the city or the owner's name.
+/// When it is unclear what a block holds, it counts as holding every group. A part that only
+/// decides how the image looks, such as the JFIF header or the ICC profile, is no tag, and every
+/// copy keeps it. The Interop directory is not here either, as a copy takes only its own tags
+/// (`exif::shared_block`).
 const BLOCKS: &[(&str, &[Group])] = &[
     (MPF, &Group::ALL),
     (AFTER_IMAGE, &Group::ALL),
@@ -800,10 +794,9 @@ const BLOCKS: &[(&str, &[Group])] = &[
     ),
 ];
 
-/// The starts of the names of tags whose contents are not known: a JPEG's other APPn
-/// segments and the other markers that a decoder does not need, a PNG's and a WebP's other
-/// chunks, and the EXIF tags without a name. Each counts as a block that holds every group
-/// (`BLOCKS`).
+/// How the names of tags whose contents are not known start: a JPEG's other APPn segments and the
+/// other markers that a decoder does not need, a PNG's and a WebP's other chunks, and the EXIF tags
+/// without a name. Each counts as a block that holds every group.
 const UNKNOWN_BLOCKS: [&str; 6] = [
     "JPEG APP",
     "JPEG marker 0x",
@@ -813,26 +806,24 @@ const UNKNOWN_BLOCKS: [&str; 6] = [
     "Exif 0x",
 ];
 
-/// The tag of a JPEG's JFXX segment, a thumbnail beside the JFIF header, and of a thumbnail
-/// inside the JFIF header itself (`add_jfif`).
+/// A JPEG's JFXX segment, a thumbnail beside the JFIF header, or a thumbnail inside the JFIF header
+/// itself (`add_jfif`).
 const JFIF_THUMBNAIL: &str = "JFIF thumbnail";
 
-/// The tag of an MPF segment and of the images after the main one that it indexes: a phone's
-/// second image or HDR gain map, each with an EXIF block of its own.
+/// An MPF segment and the images after the main one that it indexes: a phone's second image or HDR
+/// gain map, each with an EXIF block of its own.
 const MPF: &str = "Extra images (MPF)";
 
-/// The namespace of the XMP that describes an HDR gain map (Ultra HDR, Adobe's gain maps): the
-/// image after the main one that an HDR screen brightens the main image with.
+/// For Ultra HDR and Adobe's gain maps: the image after the main one that an HDR screen brightens
+/// the main image with.
 const GAIN_MAP_NAMESPACE: &str = "http://ns.adobe.com/hdr-gain-map/1.0/";
 
-/// The XMP property that marks an iPhone's HDR gain map as one (exiftool's XMP-HDRGainMap).
-/// How much the gain map brightens the image is in the main image's maker note instead
-/// (`exif::apple_hdr_maker_note`).
+/// Marks an iPhone's HDR gain map as one (exiftool's XMP-HDRGainMap). How much the gain map
+/// brightens the image is in the main image's maker note instead (`exif::apple_hdr_maker_note`).
 const APPLE_GAIN_MAP_VERSION: &str = "HDRGainMap:HDRGainMapVersion";
 
-/// Ultra HDR's gain map properties (Adobe's hdrgm), which say only how the gain map brightens
-/// the image. They are listed by name, as a namespace kept whole would keep whatever a file
-/// puts in it, a place among them.
+/// Adobe's hdrgm, which say only how the gain map brightens the image. They are listed by name, as
+/// a namespace kept whole would keep whatever a file puts in it, a place among them.
 const ULTRA_HDR_PROPERTIES: &[&str] = &[
     "hdrgm:Version",
     "hdrgm:BaseRenditionIsHDR",
@@ -845,15 +836,13 @@ const ULTRA_HDR_PROPERTIES: &[&str] = &[
     "hdrgm:HDRCapacityMax",
 ];
 
-/// Apple's HDRGainMap properties that exiftool knows, which say only how the gain map
-/// brightens the image, listed by name as `ULTRA_HDR_PROPERTIES` are.
+/// Those of HDRGainMap that exiftool knows, listed by name as `ULTRA_HDR_PROPERTIES` are.
 const APPLE_GAIN_MAP_PROPERTIES: &[&str] =
     &[APPLE_GAIN_MAP_VERSION, "HDRGainMap:HDRGainMapHeadroom"];
 
-/// The XMP that a copy of a gain map keeps (`gain_map_xmp`): each prefix, by the namespace it is
-/// written with, and the names of its properties that are kept. Ultra HDR's properties and
-/// Apple's HDRGainMap ones each say only how the gain map brightens the image, and Apple's apdi
-/// ones say that the image is a gain map and how its pixels are stored.
+/// The XMP that a copy of a gain map keeps: each prefix, by the namespace it is written with, and
+/// the names of its properties that are kept. Apple's apdi ones say that the image is a gain map
+/// and how its pixels are stored.
 const GAIN_MAP_PROPERTIES: [(&str, &str, &[&str]); 3] = [
     ("hdrgm", GAIN_MAP_NAMESPACE, ULTRA_HDR_PROPERTIES),
     (
@@ -876,62 +865,59 @@ const GAIN_MAP_PROPERTIES: [(&str, &str, &[&str]); 3] = [
 /// (Google's container): a gain map, or the video of a motion photo.
 const CONTAINER_DIRECTORY: &str = "Container:Directory";
 
-/// The start of a JPEG's APP2 segment of the ISO 21496-1 metadata of a gain map. It says only
-/// how the gain map brightens the image, so every copy keeps it, and it marks an image after the
-/// main one as a gain map (`gain_map`).
+/// The start of a JPEG's APP2 segment of ISO 21496-1. It says only how the gain map brightens the
+/// image, so every copy keeps it, and it marks an image after the main one as a gain map.
 const ISO_GAIN_MAP_NAME: &[u8] = b"urn:iso:std:iso:ts:21496:-1\0";
 
-/// The size of the MPF segment that a copy with a gain map writes new (`mpf_segment`).
+/// Of the MPF segment that a copy with a gain map writes new.
 const MPF_SEGMENT_SIZE: usize = 90;
 
 /// The tag of what follows a JPEG's main image when no MPF segment indexes it.
 const AFTER_IMAGE: &str = "Data after the image";
 
-/// The tag of a JPEG's Photoshop resources other than its IPTC IIM, its EXIF and its XMP, such as
-/// a thumbnail or the paths of a clipping.
+/// The tag of those other than the IPTC IIM, the EXIF and the XMP, such as a thumbnail or the paths
+/// of a clipping.
 const PHOTOSHOP_RESOURCES: &str = "Photoshop resources";
 
-/// The tag of a PNG's ImageMagick raw profiles other than those of EXIF, XMP and IPTC, which the
-/// copy writes new or leaves out (`REWRITTEN_PROFILES`).
+/// The tag of a PNG's ImageMagick raw profiles other than `REWRITTEN_PROFILES`.
 const RAW_PROFILES: &str = "Raw profiles";
 
-/// What goes before the keyword of a PNG text chunk that starts like a word of the choice's
-/// file that is no tag (`GROUP_KEY_START`), so that its tag is never read back as a group word.
+/// Goes before the keyword of a PNG text chunk that starts like a word of the choice's file that is
+/// no tag (`GROUP_KEY_START`), so that its tag is never read back as a group word.
 const PNG_TEXT_LIKE_A_GROUP_WORD: &str = "PNG text ";
 
-/// The tag of a JPEG's comment segment (COM).
 const JPEG_COMMENT: &str = "JPEG comment";
 
-/// The kinds of a PNG's raw profiles that hold the EXIF, the XMP or the IPTC again. They are
-/// never copied, because the copy's own EXIF and XMP hold what is kept of them.
+/// The kinds of a PNG's raw profiles that hold the EXIF, the XMP or the IPTC again. They are never
+/// copied, because the copy's own EXIF and XMP hold what is kept of them.
 /// shortcut: the IPTC of a PNG's raw profile is not carried into the XMP; read it if users keep
 /// IPTC in PNG files.
 const REWRITTEN_PROFILES: [&[u8]; 4] = [b"exif", b"app1", b"xmp", b"iptc"];
 
-/// The Photoshop resources a copy never carries: the IPTC IIM (0x0404), which goes into the XMP,
-/// its digest (0x0425), and copies of the EXIF and XMP (0x0422, 0x0423, 0x0424).
+/// A copy never carries the IPTC IIM (0x0404), which goes into the XMP, its digest (0x0425), and
+/// copies of the EXIF and XMP (0x0422, 0x0423, 0x0424).
 const LEFT_OUT_RESOURCES: [u16; 5] = [0x0404, 0x0422, 0x0423, 0x0424, 0x0425];
 
-/// The PNG chunks that are the image or decide how it looks, which every copy keeps.
+/// The image, or what decides how it looks. Every copy keeps them.
 const PNG_IMAGE_CHUNKS: [&[u8; 4]; 20] = [
     b"IHDR", b"PLTE", b"IDAT", b"IEND", b"tRNS", b"gAMA", b"cHRM", b"sRGB", b"iCCP", b"sBIT",
     b"pHYs", b"bKGD", b"cICP", b"mDCV", b"cLLI", b"hIST", b"sPLT", b"acTL", b"fcTL", b"fdAT",
 ];
 
-/// The WebP chunks that are the image or decide how it looks, which every copy keeps.
+/// The image, or what decides how it looks. Every copy keeps them.
 const WEBP_IMAGE_CHUNKS: [&[u8; 4]; 7] = [
     b"VP8 ", b"VP8L", b"VP8X", b"ALPH", b"ANIM", b"ANMF", b"ICCP",
 ];
 
-/// The start of a JPEG's APP1 segment of XMP, Adobe's name for it.
+/// The start of a JPEG's APP1 segment of XMP.
 const XMP_NAME: &[u8] = b"http://ns.adobe.com/xap/1.0/\0";
 
-/// The start of a JPEG's APP13 segment of Photoshop resources.
+/// The start of a JPEG's APP13 segment.
 const PHOTOSHOP_NAME: &[u8] = b"Photoshop 3.0\0";
 
 /// The IPTC IIM datasets of record 2 carried into XMP: the dataset's number, the XMP property of
-/// the same meaning in IPTC Core or Dublin Core, and its form: a bag ('b'), an ordered list
-/// ('s'), a text in languages ('a'), or a text ('t').
+/// the same meaning in IPTC Core or Dublin Core, and its form: a bag ('b'), an ordered list ('s'),
+/// a text in languages ('a'), or a text ('t').
 const IIM_IN_XMP: [(u8, &str, char); 18] = [
     (5, "dc:title", 'a'),
     (25, "dc:subject", 'b'),
@@ -953,7 +939,7 @@ const IIM_IN_XMP: [(u8, &str, char); 18] = [
     (122, "photoshop:CaptionWriter", 't'),
 ];
 
-/// The namespaces of the XMP properties that IPTC IIM is carried into.
+/// Of the XMP properties in `IIM_IN_XMP`.
 const IIM_NAMESPACES: [(&str, &str); 3] = [
     ("dc", "http://purl.org/dc/elements/1.1/"),
     ("photoshop", "http://ns.adobe.com/photoshop/1.0/"),
@@ -963,17 +949,16 @@ const IIM_NAMESPACES: [(&str, &str); 3] = [
     ),
 ];
 
-/// The word kept in the choice's file (`LeftOut::text`) when the copies' file names are left
-/// out. The name is not a tag, so it has a box of its own beside the groups, and an older file
-/// without the word keeps the names, as Glimt did before. The word is frozen in 1.x like the
-/// groups' (`Group::key`).
+/// The word kept in the choice's file (`LeftOut::text`) when the copies' file names are left out.
+/// The name is not a tag, so it has a box of its own beside the groups, and an older file without
+/// the word keeps the names. The word is frozen in 1.x like the groups'.
 pub(crate) const FILE_NAME_KEY: &str = "group:filename";
 
 /// How every word of the choice's file that is not a tag's name starts: the groups' keys and
 /// `FILE_NAME_KEY`. A later 1.x may add more such words to the file, which only grows.
 pub(crate) const GROUP_KEY_START: &str = "group:";
 
-/// A group of tags, which the dialog shows with a checkbox for all of them and a list of each.
+/// The dialog shows it with a checkbox for all its tags and a list of each.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum Group {
     Place,
@@ -988,7 +973,7 @@ pub(crate) enum Group {
 }
 
 impl Group {
-    /// Every group, in the order the dialog shows them.
+    /// In the order the dialog shows them.
     pub(crate) const ALL: [Group; 8] = [
         Group::Place,
         Group::Camera,
@@ -1000,7 +985,7 @@ impl Group {
         Group::Other,
     ];
 
-    /// The group's name in the dialog.
+    /// In the dialog.
     pub(crate) fn name(self) -> crate::support::format::ShownText {
         match self {
             Group::Place => tr("Place"),
@@ -1014,9 +999,9 @@ impl Group {
         }
     }
 
-    /// The word kept in the choice's file (`LeftOut::text`) when the whole group is left out.
-    /// A file's tag may have the same name, so `LeftOut` holds the groups apart from the tags.
-    /// The words are frozen in 1.x, as the users' sharing files hold them.
+    /// The word kept in the choice's file when the whole group is left out. A file's tag may have
+    /// the same name, so `LeftOut` holds the groups apart from the tags. The words are frozen in
+    /// 1.x, as the users' sharing files hold them.
     pub(crate) fn key(self) -> &'static str {
         match self {
             Group::Place => "group:place",
@@ -1030,13 +1015,12 @@ impl Group {
         }
     }
 
-    /// Returns the groups of the tag named `tag`, in the order of `Group::ALL`: those
-    /// `GROUP_EXCEPTIONS` gives it, or else, for a known tag (`is_known`), those whose words
-    /// (`GROUP_WORDS`) its name has, or More tags when it has none. A tag that is not known
-    /// may say anything, so it is in every group. An XMP property's prefix is that of its
-    /// namespace (`xmp::properties`), not the one its packet wrote. This is the one place that
-    /// decides a tag's groups: the box of any of them leaves it out, and the dialog lists it
-    /// under each (`Group::lists`).
+    /// In the order of `Group::ALL`: those `GROUP_EXCEPTIONS` gives the tag, or else, for a known
+    /// tag, those whose words its name has, or More tags when it has none. A tag that is not known
+    /// may say anything, so it is in every group. An XMP property's prefix is that of its namespace
+    /// (`xmp::properties`), not the one its packet wrote. This is the one place that decides a
+    /// tag's groups: the box of any of them leaves it out, and the dialog lists it under each
+    /// (`Group::lists`).
     pub(crate) fn groups_of(tag: &str) -> Vec<Group> {
         let local = local_name(tag);
         if let Some((_, groups)) = GROUP_EXCEPTIONS.iter().find(|(name, _)| *name == local) {
@@ -1060,8 +1044,7 @@ impl Group {
         }
     }
 
-    /// Whether the dialog lists the tag `tag` under this group: one of its groups
-    /// (`Group::groups_of`), or More tags for a tag of every group, which is not known. Such a
+    /// One of the tag's groups, or More tags for a tag of every group, which is not known. Such a
     /// tag is kept by unticking it there.
     pub(crate) fn lists(self, tag: &str) -> bool {
         let groups = Group::groups_of(tag);
@@ -1071,51 +1054,46 @@ impl Group {
         }
     }
 
-    /// Returns the group whose key (`Group::key`) `word` is, or `None` when it names a tag.
+    /// `None` when `word` names a tag.
     fn of_key(word: &str) -> Option<Group> {
         Group::ALL.into_iter().find(|g| g.key() == word)
     }
 }
 
-/// What Copy for Sharing leaves out, as the user ticked it: the names of single tags, the
-/// groups left out whole, and the tags kept out of a group left out whole. A tag of a group
-/// left out whole is left out also when it was not seen before, so a new GPS field cannot slip
-/// through. Keeping one tag leaves the group left out for that reason. The dialog starts with
-/// the choice made last time, kept in `config::sharing_path` one word to a line: a group by its
-/// key (`Group::key`), a tag by its name. The groups and the tags are held apart, so a tag
-/// named like a key is just a name while the dialog is open. Saved, it is read back as the
-/// group, which only leaves out more. The kept tags are not saved: they last while the dialog
-/// is open, for its copy, so a group ticked in a later dialog leaves out all of it.
+/// What Copy for Sharing leaves out, as the user ticked it. A tag of a group left out whole is left
+/// out also when it was not seen before, so a new GPS field cannot slip through. Keeping one tag
+/// leaves the group left out for that reason. The dialog starts with the choice made last time,
+/// kept in `config::sharing_path` one word to a line: a group by its key, a tag by its name. The
+/// groups and the tags are held apart, so a tag named like a key is just a name while the dialog is
+/// open. Saved, it is read back as the group, which only leaves out more.
 #[derive(Clone, Default, PartialEq, Debug)]
 pub(crate) struct LeftOut {
-    /// The names of the tags left out on their own.
+    /// On their own.
     tags_left_out: BTreeSet<String>,
-    /// Whether each group, in the order of `Group::ALL`, is left out whole.
+    /// Whole, in the order of `Group::ALL`.
     groups_left_out: [bool; 8],
-    /// The tags kept although a group of theirs is left out whole. They are never saved.
+    /// Although a group of theirs is left out whole. They are never saved: they last while the
+    /// dialog is open, for its copy, so a group ticked in a later dialog leaves out all of it.
     kept_tags: BTreeSet<String>,
-    /// Whether each group, in the order of `Group::ALL`, has a tag left out or is left out
-    /// whole. A block (`BLOCKS`) goes with any group it can hold that has. It is counted again
-    /// after every change of the tags or groups left out.
+    /// In the order of `Group::ALL`: the group has a tag left out or is left out whole. A block
+    /// goes with any group it can hold that has. It is counted again after every change of the tags
+    /// or groups left out.
     has_left_out: [bool; 8],
-    /// Whether the copies are given neutral names instead of the originals' file names, which
-    /// can hold the date (`PXL_20231004_142355.jpg`).
+    /// The copies are given neutral names instead of the originals', which can hold the date
+    /// (`PXL_20231004_142355.jpg`).
     is_file_name_left_out: bool,
-    /// The words read from the file that are written like a group's key ("group:…") but name
-    /// no group that this Glimt knows, such as one that a later 1.x adds. Each is still left
-    /// out as a tag of that name and written back, but counts for no group. Read as a tag of
-    /// every group, it made every group have a tag left out, and so every block left out.
+    /// The words read from the file that are written like a group's key ("group:…") but name no
+    /// group that this Glimt knows, such as one that a later 1.x adds. Each is left out as a tag of
+    /// that name and written back, but counts for no group. As a tag of every group, it would leave
+    /// every block out.
     later_keys: BTreeSet<String>,
 }
 
 impl LeftOut {
-    /// Reads a choice from the text of its file, one word to a line: a group's key or a tag's
-    /// name. A tag stored by its number is read under the name it has now
-    /// (`exif::shared_tag_name_now`). A word written like a group's key that names no group
-    /// this Glimt knows is kept, but counts for no group (`later_keys`). A tag's name is read
-    /// as it is written, with a space at either end, as a PNG keyword can have one. When it has
-    /// one, the name without it is left out too, so that a line edited by hand leaves out no
-    /// less than it did when lines were trimmed.
+    /// `text` is one word to a line: a group's key or a tag's name. A tag stored by its number is
+    /// read under the name it has now (`exif::shared_tag_name_now`). A tag's name is read as it is
+    /// written, with a space at either end, as a PNG keyword can have one. When it has one, the
+    /// name without it is left out too, so that a line edited by hand leaves out no less.
     pub(crate) fn parse(text: &str) -> LeftOut {
         let mut left_out = LeftOut::default();
         let words = (text.lines()).flat_map(|line| [line, line.trim()]);
@@ -1140,7 +1118,7 @@ impl LeftOut {
         left_out
     }
 
-    /// Counts again which groups have a tag left out (`has_left_out`).
+    /// For `has_left_out`.
     fn count_groups(&mut self) {
         self.has_left_out = self.groups_left_out;
         for tag in self.tags_left_out.difference(&self.later_keys) {
@@ -1150,10 +1128,10 @@ impl LeftOut {
         }
     }
 
-    /// The text of the choice's file, one word to a line: the keys of the groups left out
-    /// whole and `FILE_NAME_KEY` when the file names are, then the names of the tags left out.
-    /// The kept tags are not in it, nor is a name with a line break, whose second line would be
-    /// read as another word.
+    /// For the choice's file, one word to a line: the keys of the groups left out whole and
+    /// `FILE_NAME_KEY` when the file names are, then the names of the tags left out. The kept tags
+    /// are not in it, nor is a name with a line break, whose second line would be read as another
+    /// word.
     pub(crate) fn text(&self) -> String {
         let groups = (Group::ALL.iter()).filter(|g| self.is_group_left_out(**g));
         let name = self.is_file_name_left_out.then_some(FILE_NAME_KEY);
@@ -1164,11 +1142,10 @@ impl LeftOut {
             .collect()
     }
 
-    /// Whether the tag `tag` is left out: by its name or by any of its groups left out whole,
-    /// unless it is kept on its own (`kept_tags`), or as a block that can hold a tag of a
-    /// group that has one left out (`BLOCKS`). A PNG keyword named like a group word is left
-    /// out also by a later group word of its keyword (`later_keys`), as a choice saved by Glimt
-    /// 0.98 or older named the keyword so.
+    /// By its name or by any of its groups left out whole, unless it is kept on its own, or as a
+    /// block that can hold a tag of a group that has one left out. A PNG keyword named like a group
+    /// word is left out also by a later group word of its keyword (`later_keys`), as a choice saved
+    /// by Glimt 0.98 or older named the keyword so.
     pub(crate) fn is_left_out(&self, tag: &str) -> bool {
         let saved_as_its_keyword = (tag.strip_prefix(PNG_TEXT_LIKE_A_GROUP_WORD))
             .is_some_and(|keyword| self.later_keys.contains(keyword));
@@ -1179,13 +1156,13 @@ impl LeftOut {
             || (block_groups(tag).iter()).any(|g| self.has_left_out[*g as usize])
     }
 
-    /// Whether the whole group `group` is left out.
+    /// Whole.
     pub(crate) fn is_group_left_out(&self, group: Group) -> bool {
         self.groups_left_out[group as usize]
     }
 
-    /// Leaves the tag `tag` out, or keeps it. A tag of a group left out whole is kept in
-    /// `kept_tags`, and the group stays left out for every other tag.
+    /// A tag kept out of a group left out whole goes into `kept_tags`, and the group stays left out
+    /// for every other tag.
     pub(crate) fn set_tag(&mut self, tag: &str, left_out: bool) {
         // A tag ticked or unticked in the dialog is a tag, whatever the file said of its name.
         self.later_keys.remove(tag);
@@ -1207,8 +1184,8 @@ impl LeftOut {
         self.count_groups();
     }
 
-    /// Leaves the whole group `group` out, also the tags of it that were kept on their own, or
-    /// keeps every tag the dialog lists under it (`Group::lists`).
+    /// Leaves the whole group out, also the tags of it that were kept on their own, or keeps every
+    /// tag the dialog lists under it (`Group::lists`).
     pub(crate) fn set_group(&mut self, group: Group, left_out: bool) {
         self.groups_left_out[group as usize] = left_out;
         if left_out {
@@ -1220,26 +1197,25 @@ impl LeftOut {
         self.count_groups();
     }
 
-    /// Whether the copies are given neutral names instead of the originals' file names.
+    /// The copies are given neutral names.
     pub(crate) fn is_file_name_left_out(&self) -> bool {
         self.is_file_name_left_out
     }
 
-    /// Gives the copies neutral names, or keeps the originals' file names.
     pub(crate) fn set_file_name(&mut self, left_out: bool) {
         self.is_file_name_left_out = left_out;
     }
 
-    /// Leaves every tag and the file names out. The orientation, the colour profile and an HDR
-    /// photo's gain map are still kept, as they are not tags of the choice. An iPhone's gain map
-    /// also keeps the HDR headroom and gain of the maker note (`exif::apple_hdr_maker_note`).
+    /// The file names too. The orientation, the colour profile and an HDR photo's gain map are
+    /// still kept, as they are not tags of the choice. An iPhone's gain map also keeps the HDR
+    /// headroom and gain of the maker note (`exif::apple_hdr_maker_note`).
     pub(crate) fn remove_all(&mut self) {
         Group::ALL.iter().for_each(|g| self.set_group(*g, true));
         self.is_file_name_left_out = true;
     }
 
-    /// Returns the tags of `found` that a copy keeps: those not left out. A tag that is not in
-    /// `found`, which the dialog did not show, is never kept.
+    /// Those of `found` that a copy keeps. A tag that is not in `found`, which the dialog did not
+    /// show, is never kept.
     pub(crate) fn kept(&self, found: &[String]) -> HashSet<String> {
         (found.iter())
             .filter(|t| !self.is_left_out(t))
@@ -1248,10 +1224,9 @@ impl LeftOut {
     }
 }
 
-/// A resource of a Photoshop block: its ID, its whole bytes and its data.
+/// Its ID, its whole bytes and its data.
 type PhotoshopResource<'a> = (u16, &'a [u8], &'a [u8]);
 
-/// The container a file walked is in.
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Container {
     Jpeg,
@@ -1259,18 +1234,18 @@ enum Container {
     WebP,
 }
 
-/// A part of the file walked, carried into the copy as it is unless its tag is left out. A part
-/// without a tag is image data or decides how the image looks, and every copy has it.
+/// Of the file walked, carried into the copy as it is unless its tag is left out. A part without a
+/// tag is image data or decides how the image looks, and every copy has it.
 struct Part<'a> {
     bytes: Cow<'a, [u8]>,
-    /// Where the part starts in the file walked.
+    /// In the file walked.
     from: usize,
     tag: Option<String>,
 }
 
-/// A file walked for a copy for sharing: its parts in order, how many of the first ones go
-/// before the new EXIF and XMP, the EXIF block and the XMP inside it, and the properties its
-/// IPTC IIM gives.
+/// A file walked for a copy for sharing: its parts in order, how many of the first ones go before
+/// the new EXIF and XMP, the EXIF block and the XMP inside it, and the properties its IPTC IIM
+/// gives.
 struct Walked<'a> {
     container: Container,
     parts: Vec<Part<'a>>,
@@ -1280,7 +1255,7 @@ struct Walked<'a> {
     iim: Properties,
     /// Where a JPEG's main image ends and what follows it starts, when anything does.
     image_end: Option<usize>,
-    /// The HDR gain map among the images after a JPEG's main one, when it has one.
+    /// Among the images after a JPEG's main one.
     gain_map: Option<Box<GainMap<'a>>>,
 }
 
@@ -1298,9 +1273,8 @@ impl<'a> Walked<'a> {
         }
     }
 
-    /// Adds the bytes `from..to` of `data` as a part with the tag `tag`, or none. The tag's
-    /// control characters are replaced (`without_control_characters`), as a chunk's name or
-    /// keyword is any bytes, and the tag is saved in the choice (`LeftOut`), one to a line.
+    /// The bytes `from..to` of `data`. The tag's control characters are replaced, as a chunk's name
+    /// or keyword is any bytes, and the tag is saved in the choice (`LeftOut`), one to a line.
     fn add(&mut self, data: &'a [u8], from: usize, to: usize, tag: Option<&str>) {
         self.parts.push(Part {
             bytes: Cow::Borrowed(&data[from..to]),
@@ -1310,21 +1284,19 @@ impl<'a> Walked<'a> {
     }
 }
 
-/// The HDR gain map of a JPEG (Ultra HDR, ISO 21496-1's or an iPhone's), walked as a JPEG of its
-/// own, and the attributes of the main image's and its entries in the MPF index. A copy that
-/// leaves out the images after the main one keeps it, without its metadata, as it decides how
-/// the image looks on an HDR screen (`gain_map_copy`).
+/// Of Ultra HDR, ISO 21496-1 or an iPhone, walked as a JPEG of its own, and the attributes of the
+/// main image's and its entries in the MPF index. A copy that leaves out the images after the main
+/// one keeps it, without its metadata, as it decides how the image looks on an HDR screen.
 struct GainMap<'a> {
     image: Walked<'a>,
     attributes: [u32; 2],
-    /// Whether it is an iPhone's, whose brightness is in the main image's maker note.
+    /// An iPhone's, whose brightness is in the main image's maker note.
     is_apple: bool,
 }
 
-/// Returns the names of the tags of `path` that a copy for sharing can keep or leave out,
-/// sorted, each once: those of its EXIF, its XMP, its sidecar and its IPTC, and its other parts
-/// with a tag. Returns `None` for a file that is not a JPEG, PNG or WebP, and an error for one
-/// that cannot be read or is damaged.
+/// Those that a copy for sharing can keep or leave out, sorted, each once: of the EXIF, the XMP,
+/// the sidecar and the IPTC, and the other parts with a tag. `None` for a file that is not a JPEG,
+/// PNG or WebP, and an error for one that cannot be read or is damaged.
 pub(crate) fn tags_of(path: &Path) -> Result<Option<Vec<String>>, ShownText> {
     let read = read_without_image_data(path).map_err(|e| ShownText::of_error(&e))?;
     let Some(data) = read else {
@@ -1340,11 +1312,10 @@ pub(crate) fn tags_of(path: &Path) -> Result<Option<Vec<String>>, ShownText> {
     })
 }
 
-/// Returns the names of the single tags and parts that the file of the last choice can hold:
-/// those of the EXIF tags (`exif::every_shared_tag_name`), those of the parts, and one name of
-/// each form that a part without a name of its own gets, from a JPEG, a PNG and a WebP walked.
-/// src/frozen-1.0.txt pins them, because a name changed would turn a tag that the user left out
-/// into one kept, and no one would see it.
+/// The single tags and parts that the file of the last choice can hold: those of the EXIF tags,
+/// those of the parts, and one name of each form that a part without a name of its own gets, from a
+/// JPEG, a PNG and a WebP walked. src/frozen-1.0.txt pins them, because a name changed would turn a
+/// tag that the user left out into one kept, and no one would see it.
 #[cfg(test)]
 pub(crate) fn names_of_single_tags() -> Vec<String> {
     use crate::metadata::exif::{EXIF_THUMBNAIL, every_shared_tag_name};
@@ -1378,18 +1349,17 @@ pub(crate) fn names_of_single_tags() -> Vec<String> {
     names
 }
 
-/// Makes the copy for sharing of `path` that keeps the tags `kept`, besides what every copy
-/// keeps. Returns `None` for a file that is not a JPEG, PNG or WebP, and an error for one that
-/// cannot be read or is damaged.
+/// Keeps the tags `kept`, besides what every copy keeps. `None` for a file that is not a JPEG, PNG
+/// or WebP, and an error for one that cannot be read or is damaged.
 pub(crate) fn copy(path: &Path, kept: &HashSet<String>) -> Result<Option<Vec<u8>>, ShownText> {
     // A video of a gigabyte is another format, told by its first bytes, not a file too large.
     let head = read_head(path, 12).map_err(|e| ShownText::of_error(&e))?;
     if container_of(&head).is_none() {
         return Ok(None);
     }
-    // The file counts in the decodes' budget while its copy is made, as the copies of a
-    // selection are made in a job of their own. It is read once, and its metadata is read
-    // from that read too (`shared_metadata`), never from the file again.
+    // The file counts in the decodes' budget while its copy is made, as the copies of a selection
+    // are made in a job of their own. It is read once, and its metadata is read from that read too
+    // (`shared_metadata`), never from the file again.
     let _job = crate::images::decode::start_decode_job();
     let source = &Source::read(path).map_err(|e| ShownText::of_error(&e))?;
     let keeps = |tag: &str| kept.contains(tag);
@@ -1422,9 +1392,9 @@ pub(crate) fn copy(path: &Path, kept: &HashSet<String>) -> Result<Option<Vec<u8>
     .transpose()
 }
 
-/// Walks `data`, read of `file`, reads what it may keep of its metadata, and gives both to
-/// `then`. The EXIF block is the one found in the walk, so the file is not read again for it.
-/// Returns `None` for a file that is not a JPEG, PNG or WebP.
+/// Walks `data`, read of `file`, and gives it to `then` with what it may keep of its metadata. The
+/// EXIF block is the one found in the walk, so the file is not read again for it. `None` for a file
+/// that is not a JPEG, PNG or WebP.
 fn with_walked<'a, T>(
     file: impl ImageBytes<'a>,
     data: &[u8],
@@ -1438,8 +1408,7 @@ fn with_walked<'a, T>(
     Ok(Some(then(&walked, metadata)))
 }
 
-/// Returns the container that the first bytes `head` of a file say it is in, or `None` when
-/// they are not those of a JPEG, PNG or WebP.
+/// By the first bytes `head` of a file. `None` when they are not those of a JPEG, PNG or WebP.
 fn container_of(head: &[u8]) -> Option<Container> {
     if head.starts_with(&[0xff, 0xd8]) {
         Some(Container::Jpeg)
@@ -1452,8 +1421,8 @@ fn container_of(head: &[u8]) -> Option<Container> {
     }
 }
 
-/// Walks `data` as the container its first bytes say. Returns `None` when it is not a JPEG,
-/// PNG or WebP, and an error when it is one that is damaged.
+/// As the container its first bytes say. `None` when it is not a JPEG, PNG or WebP, and an error
+/// when it is one that is damaged.
 fn walk(data: &[u8]) -> Result<Option<Walked<'_>>, ShownText> {
     let walked = match container_of(data) {
         Some(Container::Jpeg) => walk_jpeg(data),
@@ -1466,11 +1435,10 @@ fn walk(data: &[u8]) -> Result<Option<Walked<'_>>, ShownText> {
         .ok_or(ShownText::untranslated("damaged or cut off"))
 }
 
-/// Reads what `tags_of` walks of `path`: the file without its image data, in a few small reads.
-/// A JPEG is read up to its first scan (`jpeg_without_scans`), and a PNG's and a WebP's chunks
-/// of image data are skipped (`chunks_without_image_data`). The walkers read what is left as
-/// they read the whole file. Returns `None` when the file's first bytes are not those of a
-/// JPEG, PNG or WebP, so a video is not read at all.
+/// For `tags_of`, in a few small reads, so that thousands of photos are listed in seconds. A JPEG
+/// is read up to its first scan, and a PNG's and a WebP's chunks of image data are skipped. The
+/// walkers read what is left as they read the whole file. `None` when the file's first bytes are
+/// not those of a JPEG, PNG or WebP, so a video is not read at all.
 fn read_without_image_data(path: &Path) -> std::io::Result<Option<Vec<u8>>> {
     use std::io::Read;
     let (mut file, metadata) = open_regular_with_metadata(path)?;
@@ -1489,10 +1457,10 @@ fn read_without_image_data(path: &Path) -> std::io::Result<Option<Vec<u8>>> {
     }
 }
 
-/// Reads the JPEG `file` of `size` bytes up to its first scan, from its first `first_read` bytes
-/// on (a quarter of a MB for a file) and more only when its segments are longer. An end of
-/// image (EOI) stands for the scans, and one byte more after it when the file does not end in
-/// one, so the walk sees that something follows the image. A file read whole is given as it is.
+/// From its first `first_read` bytes on (a quarter of a MB for a file) and more only when its
+/// segments are longer. An end of image (EOI) stands for the scans, and one byte more after it when
+/// the file does not end in one, so the walk sees that something follows the image. A file read
+/// whole is given as it is.
 /// shortcut: what follows the first scan is not read, so a comment between the scans of a
 /// progressive JPEG is not listed, and a copy leaves it out; read the scans too if one matters.
 fn jpeg_without_scans(
@@ -1524,11 +1492,11 @@ fn jpeg_without_scans(
     }
 }
 
-/// Reads a PNG's or a WebP's chunks from `file`, after its first 12 bytes `head`, without those
-/// of image data. Each of those stands as an empty chunk, and its data is skipped with a seek.
-/// A PNG is read up to its end (IEND), a WebP up to the end its RIFF header gives, and both at
-/// most to the file's size `size`. Returns an error when what is read would be larger than
-/// `limit` bytes, which is what a decode reads (`MAX_DECODE_BYTES`) except in the tests.
+/// Of a PNG or WebP, after its first 12 bytes `head`. Each chunk of image data stands as an empty
+/// one, and its data is skipped with a seek. A PNG is read up to its end (IEND), a WebP up to the
+/// end its RIFF header gives, and both at most to the file's size `size`. Returns an error when
+/// what is read would be larger than `limit` bytes, which is what a decode reads
+/// (`MAX_DECODE_BYTES`) except in the tests.
 fn chunks_without_image_data(
     file: impl std::io::Read + std::io::Seek,
     head: [u8; 12],
@@ -1564,9 +1532,9 @@ fn chunks_without_image_data(
             true => matches!(name, b"IDAT" | b"fdAT"),
             false => matches!(name, b"VP8 " | b"VP8L" | b"ALPH" | b"ANMF"),
         };
-        // What is read of the chunk after its header: a PNG's CRC of an image chunk, which
-        // stands as an empty one, or the whole of another chunk. Each counts, so a flood of
-        // empty image chunks is as limited as metadata is.
+        // What is read of the chunk after its header: a PNG's CRC of an image chunk, which stands
+        // as an empty one, or the whole of another chunk. Each counts, so a flood of empty image
+        // chunks is as limited as metadata is.
         let kept = match is_image {
             true => u64::from(is_png) * 4,
             false => whole.min(end - at - 8),
@@ -1599,19 +1567,17 @@ fn chunks_without_image_data(
     Ok(out)
 }
 
-/// Walks a JPEG (`walk_jpeg_segments`) and finds its HDR gain map (`gain_map`). Returns `None`
-/// when a segment's length runs past the file.
+/// With its HDR gain map. `None` when a segment's length runs past the file.
 fn walk_jpeg(data: &[u8]) -> Option<Walked<'_>> {
     let mut walked = walk_jpeg_segments(data)?;
     walked.gain_map = gain_map(data, &walked).map(Box::new);
     Some(walked)
 }
 
-/// Returns the HDR gain map of the JPEG `data`, walked as `walked`: the first image after the
-/// main one that its MPF index names and that is marked as a gain map, by a top-level property
-/// of its XMP (one in Ultra HDR's `GAIN_MAP_NAMESPACE`, or Apple's `APPLE_GAIN_MAP_VERSION`)
-/// or by an APP2 segment of ISO 21496-1 (`ISO_GAIN_MAP_NAME`). Returns `None` when it has none,
-/// or when the index or that image cannot be read.
+/// The first image after the main one that the MPF index names and that is marked as a gain map, by
+/// a top-level property of its XMP (one in Ultra HDR's `GAIN_MAP_NAMESPACE`, or Apple's
+/// `APPLE_GAIN_MAP_VERSION`) or by an APP2 segment of ISO 21496-1. `None` when there is none, or
+/// when the index or that image cannot be read.
 fn gain_map<'a>(data: &'a [u8], walked: &Walked) -> Option<GainMap<'a>> {
     let is_index = |p: &&Part| p.tag.as_deref() == Some(MPF) && p.bytes.get(4..8) == Some(b"MPF\0");
     let index = walked.parts.iter().find(is_index)?;
@@ -1621,9 +1587,9 @@ fn gain_map<'a>(data: &'a [u8], walked: &Walked) -> Option<GainMap<'a>> {
     let image_end = walked.image_end?;
     images_after(data, &entries, tiff_header, image_end).find_map(|(attribute, bytes)| {
         let image = walk_jpeg_segments(bytes)?;
-        // Each is decided by a property at the top of the gain map's XMP, never by its
-        // namespace found anywhere in the packet, such as in a comment or in xmpMM:Pantry. A
-        // packet that is not UTF-8 has none.
+        // Each is decided by a property at the top of the gain map's XMP, never by its namespace
+        // found anywhere in the packet, such as in a comment or in xmpMM:Pantry. A packet that is
+        // not UTF-8 has none.
         let properties = (image.xmp).map(|x| {
             crate::metadata::xmp_packet::Packet::from_bytes(x.to_vec())
                 .properties()
@@ -1647,10 +1613,10 @@ fn gain_map<'a>(data: &'a [u8], walked: &Walked) -> Option<GainMap<'a>> {
     })
 }
 
-/// Returns the JPEGs after the main image `data[..image_end]` that the MPF index `entries`
-/// names, whose offsets count from `tiff_header`, each with its attribute. Together they are no
-/// longer than `data`, so a crafted index that names one large region thousands of times is
-/// walked no further than the file is long, and the copy's Stop is not kept waiting.
+/// The JPEGs after the main image `data[..image_end]` that the MPF index `entries` names, whose
+/// offsets count from `tiff_header`, each with its attribute. Together they are no longer than
+/// `data`, so a crafted index that names one large region thousands of times is walked no further
+/// than the file is long, and the copy's Stop is not kept waiting.
 fn images_after<'a>(
     data: &'a [u8],
     entries: &[[u32; 3]],
@@ -1669,11 +1635,10 @@ fn images_after<'a>(
     })
 }
 
-/// Walks a JPEG: each segment up to the end of its image (EOI), each scan with its data, and
-/// what follows the image. Bytes between segments that are no marker, which some phones and
-/// editors write, are skipped to the next marker as decoders skip them, and are not copied.
-/// Returns `None` when a segment's length runs past the file, or after `MAX_JPEG_SEGMENTS`
-/// segments.
+/// Each segment up to the end of the image (EOI), each scan with its data, and what follows the
+/// image. Bytes between segments that are no marker, which some phones and editors write, are
+/// skipped to the next marker as decoders skip them, and are not copied. `None` when a segment's
+/// length runs past the file, or after `MAX_JPEG_SEGMENTS` segments.
 fn walk_jpeg_segments(data: &[u8]) -> Option<Walked<'_>> {
     let mut walked = Walked::new(Container::Jpeg);
     walked.add(data, 0, 2, None);
@@ -1733,9 +1698,9 @@ fn walk_jpeg_segments(data: &[u8]) -> Option<Walked<'_>> {
     Some(walked)
 }
 
-/// Returns where the entropy-coded data of a scan that starts at `at` ends: at the next marker
-/// that is not a stuffed 0xff (0xff00), a restart marker (RSTn) or a fill byte, or at the end
-/// of `data` for a file cut off in it.
+/// Where the entropy-coded data of a scan that starts at `at` ends: at the next marker that is not
+/// a stuffed 0xff (0xff00), a restart marker (RSTn) or a fill byte, or at the end of `data` for a
+/// file cut off in it.
 fn entropy_end(data: &[u8], mut at: usize) -> usize {
     while let Some(i) = data
         .get(at..)
@@ -1752,16 +1717,16 @@ fn entropy_end(data: &[u8], mut at: usize) -> usize {
     data.len()
 }
 
-/// Adds the JPEG segment `data[at..end]` to `walked`: kept, under a tag, read for its XMP or
-/// IPTC IIM, or left out because the copy writes it new.
+/// `data[at..end]` is kept, under a tag, read for its XMP or IPTC IIM, or left out because the copy
+/// writes it new.
 fn add_jpeg_segment<'a>(walked: &mut Walked<'a>, data: &'a [u8], at: usize, end: usize) {
     let (marker, body) = (data[at + 1], &data[at + 4..end]);
     let tag = match marker {
         0xe0 if body.starts_with(b"JFIF\0") => return add_jfif(walked, data, at, end),
         0xe0 if body.starts_with(b"JFXX\0") => Some(JFIF_THUMBNAIL.to_owned()),
-        // The EXIF and XMP are written new of what is kept. Extended XMP, the rest of a packet
-        // too long for one segment, is not carried.
-        // shortcut: Extended XMP (Google's depth maps) is left out; carry it if users ask.
+        // The EXIF and XMP are written new of what is kept.
+        // shortcut: Extended XMP, the rest of a packet too long for one segment (Google's depth
+        // maps), is left out; carry it if users ask.
         0xe1 if body.starts_with(b"Exif\0\0") => {
             walked.exif.get_or_insert(&body[6..]);
             return;
@@ -1773,14 +1738,14 @@ fn add_jpeg_segment<'a>(walked: &mut Walked<'a>, data: &'a [u8], at: usize, end:
         0xe1 if body.starts_with(crate::metadata::exif::EXTENDED_XMP) => return,
         0xe2 if body.starts_with(b"ICC_PROFILE\0") || body.starts_with(ISO_GAIN_MAP_NAME) => None,
         0xe2 if body.starts_with(b"MPF\0") => Some(MPF.to_owned()),
-        // Content credentials (C2PA) hash the file's other bytes, which every copy changes,
-        // so they would call the copy tampered with. They are never carried.
+        // Content credentials (C2PA) hash the file's other bytes, which every copy changes, so they
+        // would call the copy tampered with. They are never carried.
         0xeb if body.starts_with(b"JP") => return,
         0xed if body.starts_with(PHOTOSHOP_NAME) => {
             return add_photoshop(walked, &body[PHOTOSHOP_NAME.len()..], at);
         }
-        // Adobe's colour transform decides how the image looks. Every copy keeps its 12
-        // bytes and no more, as what follows them would be carried with no tag to leave out.
+        // Adobe's colour transform decides how the image looks. Every copy keeps its 12 bytes and
+        // no more, as what follows them would be carried with no tag to leave out.
         0xee if body.starts_with(b"Adobe") => {
             let header = &body[..body.len().min(12)];
             return walked.parts.push(Part {
@@ -1791,10 +1756,10 @@ fn add_jpeg_segment<'a>(walked: &mut Walked<'a>, data: &'a [u8], at: usize, end:
         }
         0xfe => Some(JPEG_COMMENT.to_owned()),
         0xe0..=0xef => Some(format!("JPEG APP{}", marker - 0xe0)),
-        // What a decoder needs: the frame (SOFn), the Huffman, arithmetic and quantisation
-        // tables (DHT, DAC, DQT), the restart interval (DRI), the number of lines (DNL), which
-        // gives the height when the frame says 0, and hierarchical JPEG's DHP and EXP. A tagged
-        // marker after the first scan is never listed, so it would go from every copy.
+        // What a decoder needs: the frame (SOFn), the Huffman, arithmetic and quantisation tables
+        // (DHT, DAC, DQT), the restart interval (DRI), the number of lines (DNL), which gives the
+        // height when the frame says 0, and hierarchical JPEG's DHP and EXP. A tagged marker after
+        // the first scan is never listed, so it would go from every copy.
         0xc0..=0xc7 | 0xc9..=0xcf | 0xdb..=0xdf => {
             return walked.parts.push(Part {
                 bytes: tables_only(data, at, end, end),
@@ -1808,10 +1773,9 @@ fn add_jpeg_segment<'a>(walked: &mut Walked<'a>, data: &'a [u8], at: usize, end:
     walked.add(data, at, end, tag.as_deref());
 }
 
-/// Returns the JPEG segment `data[at..end]`, a frame, scan header or tables that every copy
-/// keeps, cut to what its tables describe, and followed by `data[end..to]` (a scan's data).
-/// Bytes after the tables, inside the segment's length, are left out, as they would be carried
-/// with no tag to leave out.
+/// The segment `data[at..end]`, a frame, scan header or tables that every copy keeps, cut to what
+/// its tables describe, and followed by `data[end..to]` (a scan's data). Bytes after the tables,
+/// inside the segment's length, would be carried with no tag to leave out.
 fn tables_only(data: &[u8], at: usize, end: usize, to: usize) -> Cow<'_, [u8]> {
     let (marker, body) = (data[at + 1], &data[at + 4..end]);
     let described = tables_length(marker, body);
@@ -1827,9 +1791,9 @@ fn tables_only(data: &[u8], at: usize, end: usize, to: usize) -> Cow<'_, [u8]> {
     }
 }
 
-/// Returns how many bytes of `body`, the contents of a JPEG segment with `marker`, its tables
-/// describe, by ITU T.81 (B.2 and B.3), and at most `body.len()`. A table that does not fit
-/// whole, or whose kind no decoder knows, is no table, and it and what follows are not counted.
+/// How many bytes of `body`, the contents of a JPEG segment with `marker`, its tables describe, by
+/// ITU T.81 (B.2 and B.3), and at most `body.len()`. A table that does not fit whole, or whose kind
+/// no decoder knows, is no table, and it and what follows are not counted.
 fn tables_length(marker: u8, body: &[u8]) -> usize {
     let at = |i: usize| body.get(i).copied().map_or(0, usize::from);
     let fixed = match marker {
@@ -1845,7 +1809,7 @@ fn tables_length(marker: u8, body: &[u8]) -> usize {
     if let Some(fixed) = fixed {
         return fixed.min(body.len());
     }
-    // Returns the length of the table that starts at `i`, or `None` for no table.
+    // Of the table that starts at `i`, or `None` for no table.
     let table = |i: usize| match marker {
         // DQT: a byte of precision and number, and 64 values of one or two bytes.
         0xdb => (at(i) >> 4 <= 1).then(|| 1 + 64 * (1 + (at(i) >> 4))),
@@ -1867,10 +1831,10 @@ fn tables_length(marker: u8, body: &[u8]) -> usize {
     length
 }
 
-/// Adds a JPEG's JFIF segment `data[at..end]` to `walked`. Its header decides how the image is
-/// shown, so every copy has it, but without the thumbnail it may hold (its width and height not
-/// 0). That thumbnail moves into a JFXX segment of its own under `JFIF_THUMBNAIL`, at 3 bytes a
-/// pixel (extension code 0x13), so it can be left out as the other previews can.
+/// The JFIF header decides how the image is shown, so every copy has it, but without the thumbnail
+/// it may hold (its width and height not 0). That thumbnail moves into a JFXX segment of its own
+/// under `JFIF_THUMBNAIL`, at 3 bytes a pixel (extension code 0x13), so it can be left out as the
+/// other previews can.
 fn add_jfif<'a>(walked: &mut Walked<'a>, data: &'a [u8], at: usize, end: usize) {
     let body = &data[at + 4..end];
     let Some(header) = body.get(..14) else {
@@ -1893,9 +1857,9 @@ fn add_jfif<'a>(walked: &mut Walked<'a>, data: &'a [u8], at: usize, end: usize) 
     }
 }
 
-/// Reads the Photoshop resources `resources` of a JPEG's APP13 segment at `at`: its IPTC IIM
-/// into `walked`'s properties, and the resources a copy may keep into a new segment under
-/// `PHOTOSHOP_RESOURCES`. A segment whose resources cannot be read is left out whole.
+/// The resources of a JPEG's APP13 segment at `at`: its IPTC IIM goes into `walked`'s properties,
+/// and the resources a copy may keep into a new segment under `PHOTOSHOP_RESOURCES`. A segment
+/// whose resources cannot be read is left out whole.
 fn add_photoshop(walked: &mut Walked, resources: &[u8], at: usize) {
     let Some(list) = photoshop_resources(resources) else {
         return;
@@ -1926,8 +1890,7 @@ fn add_photoshop(walked: &mut Walked, resources: &[u8], at: usize) {
     });
 }
 
-/// Returns the groups whose tags the block `tag` can hold (`BLOCKS`, `UNKNOWN_BLOCKS`). Returns
-/// none when it is a single tag.
+/// Those whose tags the block `tag` can hold. None when it is a single tag.
 fn block_groups(tag: &str) -> &'static [Group] {
     if let Some(&(_, groups)) = BLOCKS.iter().find(|(name, _)| *name == tag) {
         groups
@@ -1938,25 +1901,23 @@ fn block_groups(tag: &str) -> &'static [Group] {
     }
 }
 
-/// Returns the name of the tag `tag` as EXIF names it, without the prefix of its XMP spelling
-/// (`EXIF_IN_XMP`), so exif:ImageTitle and exifEX:ImageTitle are matched as ImageTitle.
+/// Without the prefix of its XMP spelling (`EXIF_IN_XMP`), so exif:ImageTitle and exifEX:ImageTitle
+/// are matched as ImageTitle.
 fn local_name(tag: &str) -> &str {
     (EXIF_IN_XMP.iter())
         .find_map(|prefix| tag.strip_prefix(prefix))
         .unwrap_or(tag)
 }
 
-/// Whether the tag `tag` is known to say nothing beyond the groups its words give: by its name
-/// (`KNOWN_NAMES`, and EXIF's GPS tags, named or not), or as a block (`BLOCKS`,
-/// `UNKNOWN_BLOCKS`), which goes with the groups it can hold anyway. No namespace is known
-/// whole, because any namespace can hold a blob of other tags under a name of its own.
+/// To say nothing beyond the groups its words give: by its name (`KNOWN_NAMES`, and EXIF's GPS
+/// tags, named or not), or as a block, which goes with the groups it can hold anyway. No namespace
+/// is known whole, because any namespace can hold a blob of other tags under a name of its own.
 pub(crate) fn is_known(tag: &str) -> bool {
     let local = local_name(tag);
     KNOWN_NAMES.contains(&local) || local.starts_with("GPS") || !block_groups(tag).is_empty()
 }
 
-/// Returns the resources of a Photoshop block, each as (its ID, its whole bytes, its data).
-/// Returns `None` when one of them does not read as a resource or runs past the block.
+/// `None` when one of them does not read as a resource or runs past the block.
 fn photoshop_resources(block: &[u8]) -> Option<Vec<PhotoshopResource<'_>>> {
     let (mut out, mut at) = (Vec::new(), 0);
     while at < block.len() {
@@ -1976,9 +1937,8 @@ fn photoshop_resources(block: &[u8]) -> Option<Vec<PhotoshopResource<'_>>> {
     Some(out)
 }
 
-/// Reads the IPTC IIM datasets `iim` into the XMP properties of the same meaning
-/// (`IIM_IN_XMP`). The text is UTF-8, or else Latin-1, as older programs wrote it. Reading stops
-/// at what does not read as a dataset.
+/// The XMP properties of the same meaning (`IIM_IN_XMP`). The text is UTF-8, or else Latin-1, as
+/// older programs wrote it. Reading stops at what does not read as a dataset.
 fn iim_properties(iim: &[u8]) -> Properties {
     let mut values: Vec<(&str, char, Vec<String>)> = Vec::new();
     let mut at = 0;
@@ -2023,9 +1983,8 @@ fn iim_properties(iim: &[u8]) -> Properties {
     }
 }
 
-/// Returns the XMP element of the property `name` in the form `form` (as in `IIM_IN_XMP`) with
-/// the texts `texts`. A text in languages and a plain text take the first text only. IIM's date
-/// (CCYYMMDD) is written as XMP's (CCYY-MM-DD).
+/// In the form `form` (as in `IIM_IN_XMP`). A text in languages and a plain text take the first
+/// text only. IIM's date (CCYYMMDD) is written as XMP's (CCYY-MM-DD).
 fn iim_element(name: &str, form: char, texts: Vec<String>) -> String {
     use crate::metadata::xmp::escape;
     let first = texts.first().map_or("", String::as_str);
@@ -2051,8 +2010,8 @@ fn iim_element(name: &str, form: char, texts: Vec<String>) -> String {
     }
 }
 
-/// Walks a PNG: each chunk up to its end (IEND). What follows IEND is left out. Returns `None`
-/// when a chunk runs past the file or the first is not the header (IHDR).
+/// What follows IEND is left out. `None` when a chunk runs past the file or the first is not the
+/// header (IHDR).
 fn walk_png(data: &[u8]) -> Option<Walked<'_>> {
     let mut walked = Walked::new(Container::Png);
     walked.add(data, 0, 8, None);
@@ -2089,14 +2048,12 @@ fn walk_png(data: &[u8]) -> Option<Walked<'_>> {
     (walked.parts.len() >= 2).then_some(walked)
 }
 
-/// Returns the tag of a PNG's text chunk `name` with the contents `body`: its keyword, or
-/// `RAW_PROFILES` for a raw profile kept. A keyword that starts like a group word ("group:x")
-/// is named with `PNG_TEXT_LIKE_A_GROUP_WORD` before it. Before, it was named "group:x", which
-/// the saved choice read back as a group word, and a later group word leaves out no block.
-/// Returns `None` for a chunk the copy writes new or never carries: the XMP, read into
-/// `walked`, and the raw profiles of `REWRITTEN_PROFILES`.
-/// shortcut: an XMP chunk that is compressed is not read, so its properties are not carried;
-/// unpack it if a program is found that writes one.
+/// A PNG text chunk's keyword, or `RAW_PROFILES` for a raw profile kept. A keyword that starts like
+/// a group word ("group:x") is named with `PNG_TEXT_LIKE_A_GROUP_WORD` before it, as the saved
+/// choice would read it back as a group word. `None` for a chunk the copy writes new or never
+/// carries: the XMP, read into `walked`, and the raw profiles of `REWRITTEN_PROFILES`.
+/// shortcut: an XMP chunk that is compressed is not read, so its properties are not carried; unpack
+/// it if a program is found that writes one.
 fn png_text_tag<'a>(
     walked: &mut Walked<'a>,
     name: &[u8],
@@ -2131,9 +2088,8 @@ fn png_text_tag<'a>(
     }
 }
 
-/// Walks a WebP: each chunk of its RIFF file, up to the end its RIFF header gives. What follows
-/// that end is not part of the image and is not copied. Returns `None` when a chunk runs past
-/// the file.
+/// Up to the end its RIFF header gives. What follows that end is not part of the image and is not
+/// copied. `None` when a chunk runs past the file.
 fn walk_webp(data: &[u8]) -> Option<Walked<'_>> {
     let mut walked = Walked::new(Container::WebP);
     walked.add(data, 0, 12, None);
@@ -2167,9 +2123,9 @@ fn walk_webp(data: &[u8]) -> Option<Walked<'_>> {
     Some(walked)
 }
 
-/// Makes the copy of the file `walked`: its parts that `keeps` keeps, with the new EXIF block
-/// `exif` and XMP packet `xmp` where the container has them. A JPEG's gain map copied on its own
-/// (`gain_map_copy`), `gain_map`, follows the main image, with a new MPF index of the two.
+/// The copy: the parts of `walked` that `keeps` keeps, with the new EXIF block and XMP packet where
+/// the container has them. A JPEG's gain map copied on its own (`gain_map_copy`) follows the main
+/// image, with a new MPF index of the two.
 fn assembled(
     walked: &Walked,
     keeps: &dyn Fn(&str) -> bool,
@@ -2192,13 +2148,13 @@ fn assembled(
                 }
                 out.extend(jpeg_segment(0xe1, &[b"Exif\0\0", &exif[..]].concat()));
             }
-            // shortcut: a packet too long for one segment is left out, which Extended XMP
-            // would hold; write that if users keep such long packets.
+            // shortcut: a packet too long for one segment is left out, which Extended XMP would
+            // hold; write that if users keep such long packets.
             if let Some(xmp) = xmp.filter(|x| 2 + XMP_NAME.len() + x.len() <= 0xffff) {
                 out.extend(jpeg_segment(0xe1, &[XMP_NAME, &xmp[..]].concat()));
             }
-            // The index is written once the main image's size is known, in a segment of the
-            // same size.
+            // The index is written once the main image's size is known, in a segment of the same
+            // size.
             let index_at = gain_map.is_some().then(|| {
                 out.extend(mpf_segment([0; 2], 0, 0, 0));
                 out.len() - MPF_SEGMENT_SIZE
@@ -2235,9 +2191,9 @@ fn assembled(
     Ok(out)
 }
 
-/// Adds the JPEG parts `rest` to `out`. An MPF segment kept gets the offsets of the images
-/// after the main one moved by as much as the bytes between the segment and those images
-/// changed, as they are copied as they are. `image_end` is where they started in the file.
+/// Adds `rest` to `out`. An MPF segment kept gets the offsets of the images after the main one
+/// moved by as much as the bytes between the segment and those images changed, as they are copied
+/// as they are. `image_end` is where they started in the file.
 fn jpeg_rest(out: &mut Vec<u8>, rest: &[&Part], image_end: Option<usize>) {
     // (where its contents start in `out`, and did in the file, and their length).
     let mut mpf = None;
@@ -2262,20 +2218,19 @@ fn jpeg_rest(out: &mut Vec<u8>, rest: &[&Part], image_end: Option<usize>) {
     }
 }
 
-/// Makes the copy of the gain map `gain_map`: its image data and the parts that decide how it
-/// looks, with only its gain map's XMP (`gain_map_xmp`), and without its EXIF or any other tag.
+/// Its image data and the parts that decide how it looks, with only its gain map's XMP, and without
+/// its EXIF or any other tag.
 fn gain_map_copy(gain_map: &GainMap) -> Result<Vec<u8>, ShownText> {
     let xmp = gain_map.image.xmp.and_then(gain_map_xmp);
     assembled(&gain_map.image, &|_| false, None, xmp, None)
 }
 
-/// Returns a new XMP packet of the gain map properties of the gain map's packet `xmp`
-/// (`GAIN_MAP_PROPERTIES`), or `None` when it has none. A property of one value is written as
-/// an attribute, as readers of gain maps (Android's and Chrome's) look for one there, and a
-/// value for each colour as the element it is. Every property is in one rdf:Description, as
-/// Chrome looks for Apple's two namespaces on the same one. The properties come from
-/// `Packet::properties`, whose walk passes over comments and CDATA (`not_element_length`), so a '<'
-/// left in a value is markup, and that value is written as its element.
+/// A new packet of the gain map properties of `xmp` (`GAIN_MAP_PROPERTIES`), or `None` when it has
+/// none. A property of one value is written as an attribute, as readers of gain maps (Android's and
+/// Chrome's) look for one there, and a value for each colour as the element it is. Every property
+/// is in one rdf:Description, as Chrome looks for Apple's two namespaces on the same one. The walk
+/// of `Packet::properties` passes over comments and CDATA (`not_element_length`), so a '<' left in
+/// a value is markup, and that value is written as its element.
 /// shortcut: an element written with another prefix or with attributes of its own is left out;
 /// write it with its namespace's prefix if a gain map is found that has one.
 fn gain_map_xmp(xmp: &[u8]) -> Option<Vec<u8>> {
@@ -2325,8 +2280,8 @@ fn gain_map_xmp(xmp: &[u8]) -> Option<Vec<u8>> {
     Some(packet.into_bytes())
 }
 
-/// Returns a new `CONTAINER_DIRECTORY` property of a main image followed by a gain map of
-/// `length` bytes, as its element and the namespaces it uses.
+/// For a main image followed by a gain map of `length` bytes. Returns the element and the
+/// namespaces it uses.
 fn container_directory(length: usize) -> (String, crate::metadata::xmp::Namespaces) {
     let item = |attributes: &str| {
         format!(
@@ -2351,36 +2306,33 @@ fn container_directory(length: usize) -> (String, crate::metadata::xmp::Namespac
     (element, crate::metadata::xmp::Namespaces::new(namespaces))
 }
 
-/// Whether the XMP property `name` of a main image describes the images after it: the gain map
-/// (`ULTRA_HDR_PROPERTIES`, `APPLE_GAIN_MAP_PROPERTIES`) or the list of them
-/// (`CONTAINER_DIRECTORY`). They say only how the image looks and where those images are, so
-/// they are no tags, and a copy keeps them while it has the images. Any other property of the
-/// same namespaces is a tag like any other.
+/// The gain map or the list of them (`CONTAINER_DIRECTORY`). They say only how the image looks and
+/// where those images are, so they are no tags, and a copy keeps them while it has the images. Any
+/// other property of the same namespaces is a tag like any other.
 fn is_property_of_images_after(name: &str) -> bool {
     ULTRA_HDR_PROPERTIES.contains(&name)
         || APPLE_GAIN_MAP_PROPERTIES.contains(&name)
         || name == CONTAINER_DIRECTORY
 }
 
-/// Whether the XMP property `name` says that the image is a motion photo, with a video after
-/// it: Google's flags, its version, and where the video's frame of the photo is (GCamera, also
-/// written with the prefix Camera), and the same of the older micro video and of other makers.
-/// A copy without the video must not claim one, so it keeps them only with the video.
+/// `name` says that a video follows the image: Google's flags, its version, and where the video's
+/// frame of the photo is (GCamera, also written with the prefix Camera), and the same of the older
+/// micro video and of other makers. A copy without the video must not claim one, so it keeps them
+/// only with the video.
 fn is_motion_photo_flag(name: &str) -> bool {
     name.contains(":MotionPhoto") || name.contains(":MicroVideo")
 }
 
-/// Returns a new MPF segment, big-endian, whose index names the main image of `main_size`
-/// bytes and the gain map of `gain_map_size` bytes at `offset` from the segment's TIFF header,
-/// with their attributes `attributes`. It is `MPF_SEGMENT_SIZE` bytes long.
+/// Big-endian, `MPF_SEGMENT_SIZE` bytes. Its index names the main image and the gain map at
+/// `offset` from the segment's TIFF header, with their attributes.
 pub(crate) fn mpf_segment(
     attributes: [u32; 2],
     main_size: u32,
     gain_map_size: u32,
     offset: u32,
 ) -> Vec<u8> {
-    // The header and a directory of three entries: the version, the number of images, and the
-    // index of 32 bytes, which follows the directory at 50.
+    // The header and a directory of three entries: the version, the number of images, and the index
+    // of 32 bytes, which follows the directory at 50.
     let mut mpf = b"MPF\0MM\0*\0\0\0\x08\0\x03".to_vec();
     mpf.extend(b"\xb0\0\0\x07\0\0\0\x040100");
     mpf.extend(b"\xb0\x01\0\x04\0\0\0\x01\0\0\0\x02");
@@ -2398,22 +2350,21 @@ pub(crate) fn mpf_segment(
     jpeg_segment(0xe2, &mpf)
 }
 
-/// Returns the JPEG segment of marker `marker` with the contents `body`, which fit in one.
+/// `body` must fit in one segment.
 pub(crate) fn jpeg_segment(marker: u8, body: &[u8]) -> Vec<u8> {
     let len = (2 + body.len()) as u16;
     [&[0xff, marker][..], &len.to_be_bytes(), body].concat()
 }
 
-/// Returns the PNG chunk `name` with the contents `body` and its CRC.
+/// With its length and CRC.
 fn png_chunk(name: &[u8; 4], body: &[u8]) -> Vec<u8> {
     let named = [&name[..], body].concat();
     let crc = crc32(&named).to_be_bytes();
     [&(body.len() as u32).to_be_bytes()[..], &named, &crc].concat()
 }
 
-/// Returns the WebP `webp` with the new EXIF block `exif` and XMP packet `xmp`. Its extended
-/// header's flags for EXIF and XMP are cleared first, as the old ones are not in it, and set
-/// again for those added. Its RIFF size is set to what it holds.
+/// Its extended header's flags for EXIF and XMP are cleared first, as the old ones are not in it,
+/// and set again for those added. Its RIFF size is set to what it holds.
 fn webp_with_metadata(
     mut webp: Vec<u8>,
     exif: Option<Vec<u8>>,
@@ -2447,7 +2398,6 @@ fn webp_with_metadata(
 mod tests {
     use std::collections::HashSet;
 
-    /// The sharing file, damaged in any way, is read without a panic.
     #[test]
     fn survives_broken_sharing_file() {
         for bytes in crate::support::test_support::broken(b"gps\nmaker-notes\nArtist\n0x9003\n") {
@@ -2455,9 +2405,8 @@ mod tests {
         }
     }
 
-    /// A tag left out while it had no name, stored by its number, stays left out after a later
-    /// Glimt names it, and the next save writes its name. Before, the stored number no longer
-    /// matched the tag, and every copy kept it without a word.
+    /// A later Glimt names it, and the next save writes its name. Risk: every copy keeps the tag
+    /// without a word.
     #[test]
     fn a_tag_left_out_by_its_number_stays_left_out_once_named() {
         let stored = "Exif 0x9003\nGPS 0x0002\nExif 0xffff\nExif 0x+abc\n";
@@ -2470,9 +2419,8 @@ mod tests {
         assert!(saved.contains("DateTimeOriginal\n") && !saved.contains("Exif 0x9003"));
     }
 
-    /// The file names are a choice of their own: kept by an older sharing file without the
-    /// word, saved and read back when left out, and left out by Remove All. Before, a copy
-    /// always had the original's name, which can hold the date, also after Remove All.
+    /// Kept by an older sharing file without the word, saved and read back when left out, and left
+    /// out by Remove All. Risk: a copy's name tells the date.
     #[test]
     fn the_file_name_is_a_choice_saved_with_the_groups() {
         let older = super::LeftOut::parse("group:date\ngroup:photographer\n");
@@ -2488,10 +2436,9 @@ mod tests {
         assert!(super::LeftOut::parse(&all.text()).is_file_name_left_out());
     }
 
-    /// A word of the sharing file written like a group's key that this Glimt does not know, as
-    /// a later 1.x may add, is kept and written back, but leaves out no group's blocks. Before,
-    /// it was read as an unknown tag, of every group, so every block was left out of each copy
-    /// while the dialog showed no group ticked.
+    /// A word written like a group's key that this Glimt does not know, as a later 1.x may add, is
+    /// kept and written back. Risk: every block is left out of each copy while the dialog shows no
+    /// group ticked.
     #[test]
     fn a_later_group_word_leaves_out_no_group() {
         let known = super::LeftOut::parse("group:date\n");
@@ -2520,11 +2467,8 @@ mod tests {
         );
     }
 
-    /// An XMP property written with the prefix "group" is named by its namespace, so it is
-    /// never taken for a group word of the saved choice, and leaving it out leaves out the same
-    /// blocks in the dialog and once the choice is saved. Before, it was named "group:x", which
-    /// left out every block in the dialog and none of them once saved.
-    /// Risk: an XMP property named like a group word leaves out blocks the dialog did not.
+    /// An XMP property written with the prefix "group" is named by its namespace. Risk: it leaves
+    /// out blocks the dialog did not.
     #[test]
     fn an_xmp_tag_named_like_a_group_word_stays_a_tag() {
         let xmp = "<rdf:Description xmlns:group='urn:g' group:x='1'><group:y>2</group:y>\
@@ -2547,9 +2491,8 @@ mod tests {
         }
     }
 
-    /// The EXIF block of the tests, big-endian: Make "Canon", orientation 6, a body serial
-    /// number in the Exif directory and a map datum in the GPS directory, each a text that is
-    /// found nowhere else.
+    /// Big-endian: Make "Canon", orientation 6, a body serial number in the Exif directory and a
+    /// map datum in the GPS directory, each a text that is found nowhere else.
     fn exif_block() -> Vec<u8> {
         let entry = |d: &mut Vec<u8>, tag: u16, kind: u16, count: u32, value: u32| {
             d.extend(tag.to_be_bytes());
@@ -2579,8 +2522,7 @@ mod tests {
         d
     }
 
-    /// The XMP packet inside the test files: a latitude, and a keyword with an altitude
-    /// planted inside its list.
+    /// Inside the test files: a latitude, and a keyword with an altitude planted inside its list.
     const XMP: &str = "<x:xmpmeta xmlns:x=\"adobe:ns:meta/\"><rdf:RDF \
         xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\"><rdf:Description \
         rdf:about=\"\" xmlns:exif=\"http://ns.adobe.com/exif/1.0/\" \
@@ -2589,7 +2531,7 @@ mod tests {
         exif:GPSAltitude=\"Alt-Secret\"/></rdf:li></rdf:Bag></dc:subject>\
         </rdf:Description></rdf:RDF></x:xmpmeta>";
 
-    /// The sidecar of the test files: an alt text written in Glimt for publishing.
+    /// An alt text written in Glimt for publishing.
     const SIDECAR: &str = "<x:xmpmeta xmlns:x=\"adobe:ns:meta/\"><rdf:RDF \
         xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\"><rdf:Description \
         rdf:about=\"\" xmlns:Iptc4xmpCore=\"http://iptc.org/std/Iptc4xmpCore/1.0/xmlns/\">\
@@ -2597,7 +2539,7 @@ mod tests {
         </rdf:li></rdf:Alt></Iptc4xmpCore:AltTextAccessibility></rdf:Description></rdf:RDF>\
         </x:xmpmeta>";
 
-    /// The texts a copy that leaves out the place and the serial number must not hold.
+    /// By a copy without the place and the serial number.
     const LEFT_OUT: [&[u8]; 5] = [
         b"WGS-84-SECRET",
         b"59,55.123N",
@@ -2606,10 +2548,10 @@ mod tests {
         b"Oslo-Secret",
     ];
 
-    /// The texts it must still hold: the make, the keyword and the alt text of the sidecar.
+    /// By the same copy: the make, the keyword and the alt text of the sidecar.
     const KEPT: [&[u8]; 3] = [b"Canon", b"harbour", b"A boat"];
 
-    /// A picture of 16×16 with a gradient, so its pixels differ.
+    /// With a gradient, so its pixels differ.
     fn picture() -> image::RgbImage {
         image::RgbImage::from_fn(16, 16, |x, y| image::Rgb([x as u8 * 16, y as u8 * 16, 99]))
     }
@@ -2635,8 +2577,8 @@ mod tests {
         super::copy(&path, &left_out.kept(&found)).unwrap().unwrap()
     }
 
-    /// Checks the copy `copy` of `original`: no text left out is anywhere in it, every text kept
-    /// is, and it decodes to the same pixels.
+    /// No text left out is anywhere in the copy, every text kept is, and it decodes to the same
+    /// pixels.
     fn check(original: &[u8], copy: &[u8]) {
         let has = |text: &[u8]| copy.windows(text.len()).any(|w| w == text);
         // The original holds them, so their absence in the copy says something.
@@ -2660,9 +2602,9 @@ mod tests {
         assert!(pixels(original) == pixels(copy));
     }
 
-    /// A JPEG copy keeps its image data byte for byte: everything from the first scan to the
-    /// end. The place (in EXIF, XMP and IPTC) and the serial number are gone, and the make, the
-    /// keyword, the sidecar's alt text, the orientation and the IPTC creator are kept.
+    /// Byte for byte from the first scan to the end. The place (in EXIF, XMP and IPTC) and the
+    /// serial number are gone, and the make, the keyword, the sidecar's alt text, the orientation
+    /// and the IPTC creator are kept.
     #[test]
     fn a_jpeg_copy_leaves_out_what_was_chosen() {
         let dir = crate::support::test_support::temp_dir();
@@ -2698,8 +2640,7 @@ mod tests {
         assert!(has(b"Ola Nordmann") && has(b"a note"));
     }
 
-    /// A PNG copy keeps every IDAT chunk byte for byte, and the text chunks kept; the place and
-    /// the serial number are gone from its eXIf and XMP.
+    /// Every IDAT chunk byte for byte, and the text chunks kept.
     #[test]
     fn a_png_copy_leaves_out_what_was_chosen() {
         let dir = crate::support::test_support::temp_dir();
@@ -2729,8 +2670,7 @@ mod tests {
         assert!(copy.windows(4).any(|w| w == b"Kari"));
     }
 
-    /// A WebP copy keeps its image chunk byte for byte; the place and the serial number are gone
-    /// from its EXIF and XMP chunks.
+    /// Its image chunk is kept byte for byte.
     #[test]
     fn a_webp_copy_leaves_out_what_was_chosen() {
         let dir = crate::support::test_support::temp_dir();
@@ -2746,9 +2686,8 @@ mod tests {
         assert!(copy.windows(image_chunk.len()).any(|w| w == image_chunk));
     }
 
-    /// A choice keeps what it says: a group left out whole leaves out a tag never seen before,
-    /// also after one tag of it is kept, and Remove All leaves out every tag. It reads back
-    /// from its text as it was.
+    /// A group left out whole leaves out a tag never seen before, also after one tag of it is kept,
+    /// and Remove All leaves out every tag. The choice reads back from its text as it was.
     #[test]
     fn the_choice_leaves_out_what_was_ticked() {
         let found: Vec<String> = ["GPSLatitude", "GPSAltitude", "Make", "xmp:Rating"]
@@ -2778,9 +2717,8 @@ mod tests {
         assert_eq!(left_out.kept(&found), ["xmp:Rating".to_owned()].into());
     }
 
-    /// Ticking only Place leaves no GPS anywhere in the copy: not in the EXIF of a phone's
-    /// second image (MPF) after the main one, not in a drone's own XMP properties
-    /// (`drone-dji:`), and not in Exif's GPS properties under another prefix (`ns1:`).
+    /// Not in the EXIF of a phone's second image (MPF) after the main one, not in a drone's own XMP
+    /// properties (`drone-dji:`), and not in Exif's GPS properties under another prefix (`ns1:`).
     #[test]
     fn place_alone_leaves_no_gps_anywhere() {
         let dir = crate::support::test_support::temp_dir();
@@ -2834,8 +2772,7 @@ mod tests {
         assert!(pixels(&original) == pixels(&copy));
     }
 
-    /// A block that can hold tags of other groups is left out with any tag of those groups,
-    /// and the names that say where, when or who are in their groups whatever their prefix.
+    /// And the names that say where, when or who are in their groups whatever their prefix.
     #[test]
     fn blocks_go_with_any_group_they_can_carry() {
         use super::Group::{Date, Keywords, Photographer, Place, Software};
@@ -2886,10 +2823,8 @@ mod tests {
         }
     }
 
-    /// Real tags, from exiftool's tables and from what phones, Lightroom and Windows write, are
-    /// left out by the box of each group they say something of, and by no other. A tag that
-    /// says when as well as where, or a file name that holds the date and a path that names the
-    /// user, goes with each of its groups.
+    /// And with no other. The tags are real ones, from exiftool's tables and from what phones,
+    /// Lightroom and Windows write.
     #[test]
     fn each_tag_goes_with_every_group_it_belongs_to() {
         use super::Group::{self, Keywords};
@@ -2985,8 +2920,7 @@ mod tests {
         assert!(wrong.is_empty(), "{wrong:?}");
     }
 
-    /// A tag of two groups that is kept out of one group left out whole stays kept, and the
-    /// other tags of that group are still left out.
+    /// The other tags of the group left out whole are still left out.
     #[test]
     fn a_tag_of_two_groups_can_be_kept() {
         let mut left_out = super::LeftOut::default();
@@ -2997,8 +2931,8 @@ mod tests {
         assert!(left_out.is_left_out("DateTimeOriginal") && !left_out.is_left_out("GPSLatitude"));
     }
 
-    /// A tag that Glimt does not know may say anything, so it goes when any group is ticked,
-    /// stays when nothing is, and stays when it is kept on its own under More tags.
+    /// It may say anything. It stays when nothing is ticked, and when it is kept on its own under
+    /// More tags.
     #[test]
     fn an_unknown_tag_goes_with_any_group() {
         let tag = "madeup:Whatever";
@@ -3011,9 +2945,8 @@ mod tests {
         assert!(!left_out.is_left_out(tag) && left_out.is_left_out("GPSLatitude"));
     }
 
-    /// No namespace is known whole, because any of them can hold a blob of other tags: Google's
-    /// maker notes in GCamera, darktable's develop history and a Lightroom mask's name. Each of
-    /// these goes with any group ticked, while the properties known by name keep their groups.
+    /// Any of them can hold a blob of other tags: Google's maker notes in GCamera, darktable's
+    /// develop history and a Lightroom mask's name.
     #[test]
     fn a_namespace_is_never_known_whole() {
         use super::Group::{self, Camera, Date, Other, Photographer};
@@ -3051,9 +2984,8 @@ mod tests {
         assert!(wrong.is_empty(), "{wrong:?}");
     }
 
-    /// Unticking one tag of a group ticked whole keeps that tag only, for this copy. The saved
-    /// choice has every group ticked, so the next dialog leaves out all of each, also the tag
-    /// kept this time and a GPS field that the next photos have and these did not.
+    /// Only that tag is kept, for this copy. Risk: the next copy keeps it too, or a GPS field that
+    /// the next photos have and these did not.
     #[test]
     fn unticking_one_tag_keeps_its_groups_ticked() {
         use super::Group::{Date, Place};
@@ -3078,8 +3010,7 @@ mod tests {
         assert!(left_out.is_left_out("GPSLatitude"));
     }
 
-    /// A tag kept out of a group ticked whole is never saved: the choice's text holds only the
-    /// group keys and the names of the tags left out.
+    /// The choice's text holds only the group keys and the names of the tags left out.
     #[test]
     fn a_kept_tag_is_not_saved() {
         let mut left_out = super::LeftOut::default();
@@ -3089,8 +3020,7 @@ mod tests {
         assert_eq!(left_out.text(), "group:place\n");
     }
 
-    /// A tag named like a word of the choice is just a name: ticking it beside GPSLatitude
-    /// leaves out both.
+    /// Ticking it beside GPSLatitude leaves out both.
     #[test]
     fn a_tag_named_keep_is_just_a_name() {
         let mut left_out = super::LeftOut::default();
@@ -3101,8 +3031,8 @@ mod tests {
         assert!(saved.is_left_out("GPSLatitude") && saved.is_left_out("keep:GPSLatitude"));
     }
 
-    /// A tag named like a group's key, such as a PNG keyword "group:place", is just a name:
-    /// unticking it under a ticked Place keeps the group ticked, and ticking it ticks no group.
+    /// Such as a PNG keyword "group:place": unticking it under a ticked Place keeps the group
+    /// ticked, and ticking it ticks no group.
     #[test]
     fn a_tag_named_like_a_group_key_is_just_a_name() {
         use super::Group::Place;
@@ -3115,8 +3045,7 @@ mod tests {
         assert!(!left_out.is_group_left_out(Place) && left_out.is_left_out(Place.key()));
     }
 
-    /// A left-out PNG keyword with a space at either end is read back under its own name.
-    /// The lines were trimmed, so the next dialog kept it.
+    /// As a PNG keyword can have. Risk: the next dialog keeps it.
     #[test]
     fn a_name_with_spaces_at_its_ends_is_kept_left_out() {
         let mut left_out = super::LeftOut::default();
@@ -3126,11 +3055,9 @@ mod tests {
         assert!(super::LeftOut::parse("  group:place \n").is_group_left_out(super::Group::Place));
     }
 
-    /// A PNG keyword that starts like a group word is named with "PNG text " before it, so
-    /// leaving it out leaves out the same blocks before and after the choice is saved. A
-    /// choice saved with its keyword alone, as Glimt 0.98 saved it, still leaves it out, and
-    /// unticking it keeps it. Before, it was named "group:x" and read back as a group word.
-    /// Risk: a PNG keyword named like a group word leaves out other blocks once saved.
+    /// It is named with "PNG text " before it. A choice saved with its keyword alone, as Glimt 0.98
+    /// saved it, still leaves it out, and unticking it keeps it. Risk: it leaves out other blocks
+    /// once saved.
     #[test]
     fn a_png_keyword_named_like_a_group_word_stays_a_tag() {
         let dir = crate::support::test_support::temp_dir();
@@ -3164,8 +3091,8 @@ mod tests {
         assert!(!super::LeftOut::parse(&older.text()).is_left_out("PNG text group:x"));
     }
 
-    /// A PNG keyword with a line break is listed without it, so unticking it under a ticked
-    /// Place, or ticking it, adds no word to the saved choice, and GPSLatitude stays left out.
+    /// A PNG keyword is listed without its line break, so unticking it under a ticked Place, or
+    /// ticking it, adds no word to the saved choice. Risk: GPSLatitude is kept.
     #[test]
     fn a_line_break_in_a_name_adds_nothing_to_the_choice() {
         let dir = crate::support::test_support::temp_dir();
@@ -3185,16 +3112,15 @@ mod tests {
         left_out.set_tag(name, true);
         assert_eq!(left_out.text().lines().count(), 2);
         assert!(super::LeftOut::parse(&left_out.text()).is_left_out("GPSLatitude"));
-        // The file's own writer leaves out a name with a line break that reached it some other
-        // way, so its second line adds no group.
+        // The file's own writer leaves out a name with a line break that reached it some other way,
+        // so its second line adds no group.
         let mut other = super::LeftOut::default();
         other.set_tag("x\ngroup:keywords", true);
         assert_eq!(other.text(), "");
     }
 
-    /// Ultra HDR's directory is known by its namespace's URI, and Dynamic Depth's, whose
-    /// Container prefix is bound to another URI, is not taken for it: neither nested in its
-    /// Device:Container, as the Dynamic Depth spec writes it, nor on its own.
+    /// It is known by its namespace's URI. Dynamic Depth's Container prefix is bound to another
+    /// one, both nested in its Device:Container, as its spec writes it, and on its own.
     #[test]
     fn only_ultra_hdrs_directory_is_the_gain_maps() {
         let names = |container: &str, element: &str| {
@@ -3220,8 +3146,7 @@ mod tests {
         }
     }
 
-    /// The contents of an MPF segment, big-endian, that indexes a main image of `primary_size`
-    /// bytes and a gain map of `gain_map_size` bytes at `offset` from its TIFF header.
+    /// The contents of an MPF segment, big-endian, with `offset` from its TIFF header.
     fn mpf(primary_size: u32, gain_map_size: u32, offset: u32) -> Vec<u8> {
         let mut d = b"MPF\0MM\0*\0\0\0\x08\0\x03".to_vec();
         d.extend(b"\xb0\0\0\x07\0\0\0\x040100");
@@ -3239,9 +3164,8 @@ mod tests {
         d
     }
 
-    /// Returns the sizes and offsets of the images that the MPF segment of the JPEG `jpeg`
-    /// indexes, each as (size, where it starts in `jpeg`). The test files' segments are
-    /// big-endian, as `mpf` writes them.
+    /// The images that the MPF segment of `jpeg` indexes, each as (size, where it starts in
+    /// `jpeg`). The test files' segments are big-endian, as `mpf` writes them.
     fn mp_images(jpeg: &[u8]) -> Vec<(usize, usize)> {
         let at = jpeg.windows(4).position(|w| w == b"MPF\0").unwrap() + 4;
         let u16_at = |i: usize| u16::from_be_bytes([jpeg[i], jpeg[i + 1]]) as usize;
@@ -3268,11 +3192,11 @@ mod tests {
         UltraHdr,
         /// Only by ISO 21496-1's APP2 segment, which the main image has too, and by no XMP.
         Iso,
-        /// As an iPhone marks it: by Apple's XMP in the gain map, and by the HDR headroom and
-        /// gain in the main image's maker note (`apple_exif_block`).
+        /// As an iPhone marks it: by Apple's XMP in the gain map, and by the HDR headroom and gain
+        /// in the main image's maker note (`apple_exif_block`).
         Apple,
-        /// Not at all: the second image's XMP names Ultra HDR's namespace only in a comment
-        /// and inside xmpMM:Pantry, with the main XMP of `UltraHdr`.
+        /// Not at all: the second image's XMP names Ultra HDR's namespace only in a comment and
+        /// inside xmpMM:Pantry, with the main XMP of `UltraHdr`.
         NamespaceOnly,
         /// As `UltraHdr`, with Ultra HDR's namespace bound to the prefix gm instead of hdrgm.
         OtherPrefix,
@@ -3280,13 +3204,13 @@ mod tests {
         OtherNamespace,
     }
 
-    /// The maker note of the Apple test file, as an iPhone writes it, big-endian with offsets
-    /// from its own start: a text of its own (tag 8) that no copy may keep, then the HDR
-    /// headroom (33) of 3/2 and the HDR gain (48) of 1/4, as signed rationals.
+    /// As an iPhone writes it, big-endian with offsets from its own start: a text of its own (tag
+    /// 8) that no copy may keep, then the HDR headroom (33) of 3/2 and the HDR gain (48) of 1/4, as
+    /// signed rationals.
     fn apple_maker_note() -> Vec<u8> {
         let mut d = b"Apple iOS\0\0\x01MM".to_vec();
-        // The directory is at 14, with three entries, to 56. The text is at 56, the values at
-        // 72 and 80.
+        // The directory is at 14, with three entries, to 56. The text is at 56, the values at 72
+        // and 80.
         d.extend(3u16.to_be_bytes());
         for (tag, kind, count, at) in [(8u16, 2u16, 16u32, 56u32), (33, 10, 1, 72), (48, 10, 1, 80)]
         {
@@ -3299,12 +3223,11 @@ mod tests {
         d
     }
 
-    /// The HDR headroom of 3/2 and the HDR gain of 1/4 of `apple_maker_note`, one after the
-    /// other.
+    /// The headroom and the gain of `apple_maker_note`, one after the other.
     const APPLE_HDR_VALUES: &[u8] = b"\0\0\0\x03\0\0\0\x02\0\0\0\x01\0\0\0\x04";
 
-    /// The EXIF block of the main image of the Apple test file, big-endian: the iPhone's maker
-    /// note (`apple_maker_note`) in the Exif directory and the test's map datum in the GPS one.
+    /// Of the main image of the Apple test file, big-endian: `apple_maker_note` in the Exif
+    /// directory and the test's map datum in the GPS one.
     fn apple_exif_block() -> Vec<u8> {
         let entry = |d: &mut Vec<u8>, tag: u16, kind: u16, count: u32, value: u32| {
             d.extend(tag.to_be_bytes());
@@ -3332,9 +3255,8 @@ mod tests {
         d
     }
 
-    /// Returns a JPEG with an HDR gain map: a main image of 16×16 and a gain map of 8×8 after
-    /// it, each with an EXIF block that has GPS, indexed by an MPF segment. The gain map is
-    /// marked as `marking` says. Returns the gain map's image data too.
+    /// A main image of 16×16 and a gain map of 8×8 after it, each with an EXIF block that has GPS,
+    /// indexed by an MPF segment. Returns the gain map's image data too.
     fn hdr_jpeg(marking: Marking) -> (Vec<u8>, Vec<u8>) {
         let encode = |size: u32| {
             let mut jpeg = Vec::new();
@@ -3448,9 +3370,8 @@ mod tests {
         (original, gain_map_scans)
     }
 
-    /// A second image whose XMP names Ultra HDR's namespace only in a comment and inside
-    /// xmpMM:Pantry is no gain map, so a copy without its extra images does not carry it.
-    /// Before, a search of the packet for the namespace took it for one.
+    /// It is only in a comment and inside xmpMM:Pantry. Risk: a copy without its extra images
+    /// carries a second image that is no gain map.
     #[test]
     fn a_namespace_named_only_in_passing_marks_no_gain_map() {
         let (original, _) = hdr_jpeg(Marking::NamespaceOnly);
@@ -3460,9 +3381,8 @@ mod tests {
         assert!(super::walk_jpeg(&ultra_hdr).unwrap().gain_map.is_some());
     }
 
-    /// A gain map is known by the namespace its XMP's prefix is bound to, not by the prefix as
-    /// written: Ultra HDR's namespace under the prefix gm marks one, and the prefix hdrgm bound
-    /// to another namespace marks none.
+    /// Ultra HDR's namespace under the prefix gm marks one, and the prefix hdrgm bound to another
+    /// namespace marks none.
     #[test]
     fn a_gain_map_is_known_by_its_namespace_not_its_prefix() {
         let (other_prefix, _) = hdr_jpeg(Marking::OtherPrefix);
@@ -3476,10 +3396,9 @@ mod tests {
         );
     }
 
-    /// An Ultra HDR photo keeps its gain map, the second image that brightens it on an HDR
-    /// screen, when Place is left out: the gain map's image data and its hdrgm XMP stay and its
-    /// EXIF with the GPS goes. The index (MPF) and the main XMP's directory point at the gain
-    /// map where it now is, and its XMP and the main image's hdrgm:Version are no tags.
+    /// When Place is left out, the gain map's image data and its hdrgm XMP stay and its EXIF with
+    /// the GPS goes. The index (MPF) and the main XMP's directory point at the gain map where it
+    /// now is, and its XMP and the main image's hdrgm:Version are no tags.
     #[test]
     fn an_ultra_hdr_gain_map_stays_without_its_metadata() {
         let dir = crate::support::test_support::temp_dir();
@@ -3528,9 +3447,8 @@ mod tests {
         );
     }
 
-    /// A gain map marked only by ISO 21496-1's APP2 segment, without Ultra HDR's XMP, stays as
-    /// Ultra HDR's does: its image data and that segment, without its EXIF, at the place the
-    /// new MPF index names.
+    /// One marked only by ISO 21496-1's APP2 segment, without Ultra HDR's XMP: its image data and
+    /// that segment, at the place the new MPF index names.
     #[test]
     fn an_iso_gain_map_stays_without_its_metadata() {
         let dir = crate::support::test_support::temp_dir();
@@ -3559,10 +3477,9 @@ mod tests {
         assert_eq!(pixels(&copy[gain.1..]).dimensions(), (8, 8));
     }
 
-    /// An iPhone's gain map stays as Ultra HDR's does when Place is left out: its image data
-    /// and Apple's XMP that marks it, without its EXIF or the place in its XMP, at the place
-    /// the new MPF index names. The main image keeps a maker note of only the HDR headroom and
-    /// gain, which readers of Apple's gain maps need, and nothing else of the maker's.
+    /// Its image data and Apple's XMP that marks it, without the place in its XMP. The main image
+    /// keeps a maker note of only the HDR headroom and gain, which readers of Apple's gain maps
+    /// need.
     #[test]
     fn an_iphone_gain_map_stays_without_its_metadata() {
         let dir = crate::support::test_support::temp_dir();
@@ -3623,9 +3540,9 @@ mod tests {
         assert_eq!(apple_tags, ["HDRGainMap:Note"]);
     }
 
-    /// A motion photo copied without its video, as any tag left out leaves out what follows
-    /// the image, does not claim a video: its flags and the directory's item of the video go,
-    /// though Camera is kept. Copied with nothing left out, it keeps all of them.
+    /// Any tag left out leaves out what follows the image. The flags and the directory's item of
+    /// the video go then, though Camera is kept. Copied with nothing left out, the photo keeps all
+    /// of them.
     #[test]
     fn a_motion_photo_without_its_video_says_no_video() {
         let dir = crate::support::test_support::temp_dir();
@@ -3680,9 +3597,8 @@ mod tests {
         }
     }
 
-    /// A thumbnail inside a JPEG's JFIF header is a tag of the preview group: it goes with
-    /// Remove All and leaves the header with no thumbnail, and kept it moves into a JFXX
-    /// segment of its own.
+    /// One inside the JFIF header goes with Remove All and leaves the header with no thumbnail, and
+    /// kept it moves into a JFXX segment of its own.
     #[test]
     fn a_jfif_thumbnail_is_a_preview() {
         let dir = crate::support::test_support::temp_dir();
@@ -3715,9 +3631,8 @@ mod tests {
         assert!(pixels(&original) == pixels(&copy) && pixels(&original) == pixels(&kept));
     }
 
-    /// Remove All keeps what decides how the copy looks, in a JPEG, a PNG and a WebP: the colour
-    /// profile, the EXIF orientation and the XMP orientation. The dialog says they are always
-    /// kept, and before, no test held a file with a profile or an orientation in the XMP.
+    /// As the dialog says, in a JPEG, a PNG and a WebP: the colour profile, the EXIF orientation
+    /// and the XMP orientation.
     #[test]
     fn remove_all_keeps_the_profile_and_the_orientation() {
         use image::{ImageDecoder, ImageEncoder};
@@ -3780,9 +3695,8 @@ mod tests {
         }
     }
 
-    /// Content credentials (C2PA) are never copied, nor listed as a tag, from a JPEG (APP11), a
-    /// PNG (caBX) or a WebP (C2PA): the copy's new bytes would no longer match their hash, and
-    /// a validator would call it tampered with. They go also when nothing is left out.
+    /// Nor listed as a tag, from a JPEG (APP11), a PNG (caBX) or a WebP (C2PA), also when nothing
+    /// is left out. Risk: a validator calls the copy tampered with.
     #[test]
     fn content_credentials_are_never_copied() {
         let dir = crate::support::test_support::temp_dir();
@@ -3824,8 +3738,8 @@ mod tests {
         }
     }
 
-    /// A JPEG with bytes between its segments, as some phones and editors write, and a WebP
-    /// with bytes after its RIFF file are copied as decoders read them, without those bytes.
+    /// As some phones and editors write a JPEG, and a WebP with bytes after its RIFF file. The copy
+    /// is without those bytes.
     #[test]
     fn copies_files_with_bytes_between_their_parts() {
         let dir = crate::support::test_support::temp_dir();
@@ -3852,9 +3766,8 @@ mod tests {
         }
     }
 
-    /// A JPEG marker that a decoder does not need (JPG0 here) is listed as a block that can
-    /// hold any group, and goes with Remove All. An Adobe segment (APP14) keeps only its 12
-    /// bytes in every copy, as text after them has no tag to be left out by.
+    /// JPG0 here, a block that can hold any group. An Adobe segment (APP14) keeps only its 12 bytes
+    /// in every copy, as text after them has no tag to be left out by.
     #[test]
     fn jpeg_markers_a_decoder_does_not_need_are_tags() {
         let dir = crate::support::test_support::temp_dir();
@@ -3881,11 +3794,9 @@ mod tests {
         assert!(pixels(&original) == pixels(&copy) && pixels(&original) == pixels(&kept));
     }
 
-    /// The markers a decoder needs besides the frame and tables, DNL (the height when the frame
-    /// says 0) and hierarchical JPEG's DHP and EXP, are no tags and stay in every copy, also
-    /// after Remove All. Before, they were tagged, and one after the first scan, never listed,
-    /// went from every copy, so a copy of a DNL JPEG had height 0. They are put after the scan
-    /// here, where a DNL is.
+    /// Besides the frame and tables: DNL (the height when the frame says 0) and hierarchical JPEG's
+    /// DHP and EXP, also after Remove All. They are put after the scan here, where a DNL is. Risk:
+    /// a copy of a DNL JPEG has height 0.
     #[test]
     fn markers_a_decoder_needs_stay() {
         let dir = crate::support::test_support::temp_dir();
@@ -3916,8 +3827,7 @@ mod tests {
         }
     }
 
-    /// IPTC text with control characters, which XML cannot hold, is carried into the XMP
-    /// without them, so the packet stays XML and its other properties are read.
+    /// Risk: the packet is no longer XML, and its other properties are lost.
     #[test]
     fn iptc_text_is_carried_without_control_characters() {
         let iim = [&[0x1c, 2, 80, 0, 13][..], b"Ola\x07Nord\x1bmann"].concat();
@@ -3927,8 +3837,8 @@ mod tests {
         assert!(!element.chars().any(|c| c.is_control()), "{element:?}");
     }
 
-    /// Writes a file of `size` bytes at `path` with `parts` at their places and holes between
-    /// them, so a test has a file of hundreds of megabytes that takes no room on the disk.
+    /// A file of `size` bytes at `path` with `parts` at their places and holes between them, so a
+    /// test has a file of hundreds of megabytes that takes no room on the disk.
     fn sparse(path: &std::path::Path, size: u64, parts: &[(u64, &[u8])]) {
         use std::io::{Seek, Write};
         let mut file = std::fs::File::create(path).unwrap();
@@ -3939,8 +3849,7 @@ mod tests {
         }
     }
 
-    /// A video larger than a decode reads is another format, not an error, and its tags are
-    /// not looked for.
+    /// Not an error, and its tags are not looked for.
     #[test]
     fn a_large_video_is_another_format() {
         let dir = crate::support::test_support::temp_dir();
@@ -3950,8 +3859,8 @@ mod tests {
         assert_eq!(super::copy(&path, &HashSet::new()), Ok(None));
     }
 
-    /// The tags of a JPEG, a PNG and a WebP larger than a decode reads are read from their
-    /// metadata alone, also those after the image data, and what follows a JPEG's image.
+    /// Files larger than a decode reads, also the tags after the image data, and what follows a
+    /// JPEG's image.
     #[test]
     fn reads_the_tags_of_large_files_without_their_image_data() {
         let dir = crate::support::test_support::temp_dir();
@@ -4016,9 +3925,8 @@ mod tests {
         }
     }
 
-    /// The walkers of JPEG segments, PNG chunks and WebP chunks, and the copy made of what they
-    /// found, never panic on files broken in thousands of ways. Nor does the reader of
-    /// Photoshop resources and IPTC IIM.
+    /// The walkers, the copy made of what they found, and the reader of Photoshop resources and
+    /// IPTC IIM.
     #[test]
     fn survives_broken_jpeg_png_and_webp() {
         let mut jpeg = Vec::new();
@@ -4071,13 +3979,12 @@ mod tests {
         }
     }
 
-    /// A PNG of empty image chunks without end is read no further than the limit, as each of
-    /// them adds to what is read, so a crafted file of gigabytes cannot fill the memory. The
-    /// test's limit is a MB, not the 512 MB a decode reads, so it runs in milliseconds.
+    /// As each of them adds to what is read. Risk: a crafted file of gigabytes fills the memory.
+    /// The test's limit is a MB, not the 512 MB a decode reads, so it runs in milliseconds.
     #[test]
     fn a_flood_of_empty_image_chunks_is_too_large() {
-        /// A PNG of `size` bytes, read at `at`: its signature and then empty IDAT chunks
-        /// without end, made as they are read.
+        /// A PNG of `size` bytes, read at `at`: its signature and then empty IDAT chunks without
+        /// end, made as they are read.
         struct EmptyChunks {
             at: u64,
             size: u64,
@@ -4117,9 +4024,8 @@ mod tests {
         assert!(read.is_err(), "{} bytes read", read.map_or(0, |r| r.len()));
     }
 
-    /// The readers of a file without its image data, which the list of tags reads, never panic
-    /// on files broken in thousands of ways, nor does the walk of what they read. A JPEG's first
-    /// read is a small one, so its later reads and the look at its end are taken too.
+    /// The readers for the list of tags, and the walk of what they read. A JPEG's first read is a
+    /// small one, so its later reads and the look at its end are taken too.
     #[test]
     fn survives_broken_heads_without_image_data() {
         use super::Container;
@@ -4175,9 +4081,8 @@ mod tests {
         }
     }
 
-    /// Text hidden after the tables inside a frame, a scan header or a table segment, which
-    /// every copy keeps, is left out of the copy, also of one that keeps no tag, and the copy
-    /// decodes to the same pixels. Before, a segment was copied as long as its length said.
+    /// Inside a frame, a scan header or a table segment, which every copy keeps. The copy decodes
+    /// to the same pixels.
     #[test]
     fn text_after_a_segments_tables_is_left_out() {
         let dir = crate::support::test_support::temp_dir();
@@ -4213,8 +4118,7 @@ mod tests {
         assert!(decoded(&clean) == decoded(&copy));
     }
 
-    /// A JPEG of more segments than `MAX_JPEG_SEGMENTS`, tiny ones that a crafted file holds by
-    /// the million, is not walked to its end into a list many times its size.
+    /// Tiny ones that a crafted file holds by the million. Risk: a list many times the file's size.
     #[test]
     fn a_jpeg_of_too_many_segments_is_not_walked() {
         let segments = crate::metadata::exif::MAX_JPEG_SEGMENTS + 10;
@@ -4231,8 +4135,8 @@ mod tests {
         assert!(super::walk_jpeg_segments(&fewer).is_some());
     }
 
-    /// An MPF index that names one large region thousands of times has its images walked no
-    /// further than the file is long. Before, each entry walked the region again, for minutes.
+    /// By an MPF index that names one large region thousands of times. Risk: a file that takes
+    /// minutes.
     #[test]
     fn images_after_the_main_one_are_walked_once_at_most() {
         let mut data = vec![0xff, 0xd8, 0xff, 0xd9];

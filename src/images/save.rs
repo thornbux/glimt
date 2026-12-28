@@ -1,5 +1,5 @@
-//! Saving a turned image. The pixels are turned, the EXIF is kept with orientation 1, and the
-//! XMP is kept, all in the same format. (A lossy WebP gets them back in RIFF chunks.)
+//! Saving a turned image. The pixels are turned, the EXIF is kept with orientation 1, and the XMP
+//! is kept, all in the same format. (A lossy WebP gets them back in RIFF chunks.)
 
 use crate::files::file_io::{
     Checked, FileFingerprint, RenameFailed, StandsAlone, StepOutcome, Stepped, rename_never_over,
@@ -14,10 +14,10 @@ use crate::support::threads::{self, Busy, Unwaited};
 use image::ImageDecoder;
 use std::path::Path;
 
-/// The XMP properties a file written with new pixels drops, because they show or measure the
-/// pixels as they were. A thumbnail (xmp:Thumbnails, its JPEG in xmpGImg:image) of a crop shows
-/// the whole frame, and of a turn the old way up. The pixel sizes are wrong after a crop or a
-/// quarter turn, and readers take the image's own. Old Photoshop wrote "xap" for "xmp".
+/// The XMP properties a file written with new pixels drops, because they show or measure the pixels
+/// as they were. A thumbnail (xmp:Thumbnails, its JPEG in xmpGImg:image) of a crop shows the whole
+/// frame, and of a turn the old way up. The pixel sizes are wrong after a crop or a quarter turn,
+/// and readers take the image's own. Old Photoshop wrote "xap" for "xmp".
 /// shortcut: these prefixes are the ones Adobe's tools write; match by namespace if another
 /// writer's thumbnails are found.
 const DROPPED_XMP: [&str; 8] = [
@@ -33,10 +33,9 @@ const DROPPED_XMP: [&str; 8] = [
 
 /// The XMP properties a copy (`Derived::Copy`) also drops: other programs' edits of the image it
 /// was made from. Lightroom's crop (crs:Crop…) and darktable's history, which holds its crop and
-/// flip, are set on the old frame, so Lightroom or darktable would crop a crop again. darktable
-/// reads Glimt's sidecar names (`name.ext.xmp`). The image itself keeps them when it is turned
-/// (`Derived::Oriented`, `Derived::Turned`): its sidecar may be the only copy of the user's
-/// darktable edits, and both programs keep their own history besides.
+/// flip, are set on the old frame, so they would crop a crop again. darktable reads Glimt's sidecar
+/// names (`name.ext.xmp`). The image itself keeps them when it is turned: its sidecar may be the
+/// only copy of the user's darktable edits.
 /// shortcut: these prefixes are the ones Lightroom and darktable write; match by namespace if
 /// another program's crop is found.
 const DROPPED_FROM_COPIES: [&str; 13] = [
@@ -55,17 +54,16 @@ const DROPPED_FROM_COPIES: [&str; 13] = [
     "darktable:masks_history",
 ];
 
-/// The XMP properties every copy for sharing keeps, also after Remove All, as its EXIF keeps
-/// their tags (`exif::shared_block`): the orientation keeps a photo upright, and the colour
-/// space says which colours its pixels are in.
+/// Every copy for sharing keeps them, also after Remove All, as its EXIF keeps their tags: the
+/// orientation keeps a photo upright, and the colour space says which colours its pixels are in.
 const ALWAYS_SHARED_XMP: [&str; 2] = ["tiff:Orientation", "exif:ColorSpace"];
 
-/// The namespace of Google's camera, whose MicroVideoOffset counts back from a JPEG's end to
-/// its video. Google writes it with the prefix GCamera or Camera.
+/// Its MicroVideoOffset counts back from a JPEG's end to its video. Google writes it with the
+/// prefix GCamera or Camera.
 const GOOGLE_CAMERA: &str = "http://ns.google.com/photos/1.0/camera/";
 
-/// The namespaces of the directories that list what follows a JPEG's main image: Google's
-/// Container (a motion photo, an Ultra HDR gain map) and Dynamic Depth's.
+/// The namespaces of the directories that list what follows a JPEG's main image: Google's Container
+/// (a motion photo, an Ultra HDR gain map) and Dynamic Depth's.
 const CONTAINERS: [&str; 2] = [
     "http://ns.google.com/photos/1.0/container/",
     "http://ns.google.com/photos/dd/1.0/container/",
@@ -83,13 +81,13 @@ const DEPTH_DEVICE: &str = "http://ns.google.com/photos/dd/1.0/device/";
 /// The namespace of XMP's notes, whose HasExtendedXMP names a JPEG's extended XMP.
 const XMP_NOTE: &str = "http://ns.adobe.com/xmp/note/";
 
-/// The largest EXIF block a JPEG holds. Its APP1 segment holds 65,533 bytes, and the encoder
-/// puts six of them, "Exif\0\0", before the block.
+/// The largest EXIF block a JPEG holds. Its APP1 segment holds 65,533 bytes, and the encoder puts
+/// six of them, "Exif\0\0", before the block.
 pub(crate) const MAX_JPEG_EXIF: usize = 65_527;
 
-/// The IDs of the Photoshop resources that a turned PNG drops: the thumbnails of Photoshop 4 and
-/// of 5 and later, which show the frame unturned, and the copies of the EXIF and the XMP, which
-/// hold the old orientation.
+/// The IDs of those that a turned PNG drops: the thumbnails of Photoshop 4 and of 5 and later,
+/// which show the frame unturned, and the copies of the EXIF and the XMP, which hold the old
+/// orientation.
 const DROPPED_PHOTOSHOP_RESOURCES: [u16; 4] = [0x0409, 0x040C, 0x0422, 0x0424];
 
 #[cfg(test)]
@@ -100,45 +98,42 @@ thread_local! {
         const { std::cell::RefCell::new(None) };
 }
 
-/// What writes a sidecar's old text back under its lock, after a step that changed it
-/// (`derive_sidecar`), when the image's rename after the step surely was not done. When the
-/// rename may have been done, it writes nothing and says that the sidecar was changed.
+/// Writes a sidecar's old text back under its lock, when the image's rename after the step that
+/// changed it surely was not done. When the rename may have been done, it writes nothing and says
+/// that the sidecar was changed.
 type SidecarUndo<'a> =
     Box<dyn FnOnce(&crate::metadata::xmp::SidecarLock, RenameFailed) -> Result<(), ShownText> + 'a>;
 
-/// How a copy of an image is made (Edit → Crop, File → Save As). It is made as the view shows
-/// it (turned by `turns` and `mirrored`, by EXIF with `rotate`, and the page `page` of a TIFF),
-/// as a part of it, smaller, and in a format. `App::shown_copy` makes it from the view, for
-/// both.
+/// How a copy of an image is made (Edit → Crop, File → Save As): as the view shows it (turned by
+/// `turns` and `mirrored`, by EXIF with `rotate`, and the page `page` of a TIFF), as a part of it,
+/// smaller, and in a format. `App::shown_copy` makes it from the view, for both.
 #[derive(Clone, PartialEq)]
 pub struct CopyAs {
-    /// The page of a multi-page TIFF shown. It is 0 for any other image.
+    /// Of a multi-page TIFF. It is 0 for any other image.
     pub page: usize,
     pub rotate: bool,
     pub turns: u8,
     pub mirrored: bool,
     /// The part `[x, y, width, height]` of the image as shown.
     pub crop: Option<[u32; 4]>,
-    /// The longest side at most, in pixels. The image is never enlarged.
+    /// At most, in pixels. The image is never enlarged.
     pub long_side: Option<u32>,
-    /// The format. `None` means as the original, which is JPEG, PNG or WebP (lossy as it was),
-    /// and otherwise PNG.
+    /// `None` means as the original, which is JPEG, PNG or WebP (lossy as it was), and otherwise
+    /// PNG.
     pub format: Option<Format>,
     pub jpeg_quality: u8,
     pub webp_quality: u8,
     /// Without the EXIF block (camera, date, place), the XMP and the sidecar.
     pub strip: bool,
-    /// The fingerprint of the file whose picture the view decoded and showed, or `None` when it
-    /// is not known. A copy is made only while the file under the name is still that one, so a
-    /// file that has taken the name since is not copied in its place.
+    /// The fingerprint of the file whose picture the view decoded and showed, or `None` when it is
+    /// not known. A copy is made only while the file under the name is still that one.
     pub(crate) read: Option<FileFingerprint>,
 }
 
 impl CopyAs {
-    /// Looks whether the file at `path` is still the one whose picture was shown. Returns the
-    /// error to tell when another file has taken its name or it was written since. A copy or a
-    /// frame is made only of what was read before this look, as a file that takes the name after
-    /// it would else give its part (#198).
+    /// The error tells that another file has taken the name at `path` or that it was written since.
+    /// A copy or a frame is made only of what was read before this look, as a file that takes the
+    /// name after it would else give its part (#198).
     pub fn is_still_the_file_shown(&self, path: &Path) -> Result<(), ShownText> {
         let Some(read) = self.read else {
             return Ok(());
@@ -158,25 +153,23 @@ impl CopyAs {
     }
 }
 
-/// A copy of an image made in memory (`copy_bytes`), or a frame of it (`frame_png`), to be saved
-/// as a file (`save_copy_with_sidecar`): its bytes, and the sidecar of the image it was made
-/// from, which is none when stripped and for a frame. Every part of a copy was read before the
-/// one look that found the image still the one shown (`CopyAs::is_still_the_file_shown`), so no
-/// part is of a file that took the name after that look (#198).
+/// A copy of an image made in memory (`copy_bytes`), or a frame of it (`frame_png`), to be saved as
+/// a file (`save_copy_with_sidecar`): its bytes, and the sidecar of the image it was made from,
+/// which is none when stripped and for a frame. Every part of it was read before the one look that
+/// found the image still the one shown (`CopyAs::is_still_the_file_shown`).
 pub struct MadeCopy {
     pub bytes: Vec<u8>,
     sidecar: Option<Vec<u8>>,
 }
 
 impl MadeCopy {
-    /// The copy `bytes` with the sidecar `sidecar`, in a test.
     #[cfg(test)]
     pub(crate) fn in_a_test(bytes: Vec<u8>, sidecar: Option<Vec<u8>>) -> MadeCopy {
         MadeCopy { bytes, sidecar }
     }
 }
 
-/// A format a copy is saved in.
+/// For a copy.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Format {
     Jpeg,
@@ -186,7 +179,7 @@ pub enum Format {
 }
 
 impl Format {
-    /// The extension of its files.
+    /// Of the format's files.
     pub fn ext(self) -> &'static str {
         match self {
             Format::Jpeg => "jpg",
@@ -210,7 +203,7 @@ impl Format {
     }
 }
 
-/// How an image is written, as a PNG, a WebP (lossy or not) or a JPEG of a quality.
+/// As a PNG, a WebP (lossy or not) or a JPEG of a quality.
 #[derive(Clone, Copy)]
 enum Encoding {
     Png,
@@ -218,55 +211,52 @@ enum Encoding {
     Jpeg(u8),
 }
 
-/// The EXIF block (camera, date, place) and XMP of `path`, for pixels written as the view
-/// showed them. Their orientation is set upright, also with Auto Rotate off, where the view did
-/// not turn them by it, because otherwise other programs would turn them again. The flag says
-/// whether the written pixels lie a quarter turn from the stored ones, so that a PNG's DPI
-/// across and down is swapped (`png_with_chunks`).
+/// The EXIF block and XMP for pixels written as the view showed them. Their orientation is set
+/// upright, also with Auto Rotate off, where the view did not turn them by it, because otherwise
+/// other programs would turn them again. The flag says whether the written pixels lie a quarter
+/// turn from the stored ones, so that a PNG's DPI across and down is swapped (`png_with_chunks`).
 type Metadata = (Option<Vec<u8>>, Option<Vec<u8>>, bool);
 
-/// What tells one file or folder from every other, as `disk_identity` gives it: its device and
-/// inode, or its real path where the file system gives every file inode 0.
+/// What tells one file or folder from every other: its device and inode, or its real path where the
+/// file system gives every file inode 0.
 pub(crate) type DiskIdentity = Result<(u64, u64), std::path::PathBuf>;
 
-/// A file opened by a name: its key and its (size, modification time in seconds and
-/// nanoseconds), by which `same_named` tells two names one file.
+/// A file opened by a name: its key and its (size, modification time in seconds and nanoseconds),
+/// by which `same_named` tells two names one file.
 type Named = (DiskIdentity, (u64, i64, i64));
 
 /// How a file Glimt writes came from the image it was made from, which decides what it keeps of
 /// that image's metadata. Every writer of such a file goes through `derived_metadata`,
-/// `derived_xmp` and `png_with_chunks`, the one place that says it. The keywords, comment, alt
-/// text, stars, camera, date and place are kept in every case.
+/// `derived_xmp` and `png_with_chunks`. The keywords, comment, alt text, stars, camera, date and
+/// place are kept in every case.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub(crate) enum Derived {
-    /// The same pixels with another orientation, as a JPEG's turn is saved. Only the
-    /// orientation changes.
+    /// The same pixels with another orientation, as a JPEG's turn is saved. Only the orientation
+    /// changes.
     Oriented(u8),
     /// The image's own pixels written anew as the view showed them: a PNG or WebP turned. The
-    /// orientation is 1, and what showed or measured the old pixels is dropped (`DROPPED_XMP`,
-    /// a PNG's old copies of its EXIF and XMP, which it gets anew, and in EXIF the thumbnail,
-    /// with the pixel sizes set anew). A PNG's Photoshop resources are kept without their
-    /// thumbnail. Other programs' edits of the image stay, as they do on a JPEG's turn.
+    /// orientation is 1, and what showed or measured the old pixels is dropped (`DROPPED_XMP`, a
+    /// PNG's old copies of its EXIF and XMP, which it gets anew, and in EXIF the thumbnail, with
+    /// the pixel sizes set anew). A PNG's Photoshop resources are kept without their thumbnail.
+    /// Other programs' edits of the image stay, as they do on a JPEG's turn.
     Turned,
     /// A new file made from the image: a crop or a copy (Save As). It drops what `Turned` drops,
     /// and other programs' edits of the image it came from (`DROPPED_FROM_COPIES`).
     Copy,
     /// A copy for sharing (`images::shared_copy`): the image's own data byte for byte, with only
-    /// the metadata the user keeps. `shared_metadata` reads what it may keep, and
-    /// `SharedMetadata::written` makes the new EXIF block and XMP packet of what it keeps.
+    /// the metadata the user keeps (`SharedMetadata::written`).
     Shared,
 }
 
-/// What a copy for sharing (`Derived::Shared`) may keep of an image's metadata: its EXIF block,
-/// and the XMP properties of the image, of its sidecar and of its IPTC IIM, merged.
+/// What a copy for sharing may keep of an image's metadata: its EXIF block, and the XMP properties
+/// of the image, of its sidecar and of its IPTC IIM, merged.
 pub(crate) struct SharedMetadata {
     exif: Option<Vec<u8>>,
     xmp: crate::metadata::xmp::Properties,
 }
 
 impl SharedMetadata {
-    /// Returns the names of the tags a copy for sharing may keep or leave out: the EXIF block's
-    /// (`exif::shared_tag_names`) and the XMP properties'. The orientation and the colour space
+    /// Of the tags a copy for sharing may keep or leave out. The orientation and the colour space
     /// are not among them, as every copy keeps them.
     pub(crate) fn tag_names(&self) -> Vec<String> {
         let exif = self.exif.as_deref().map(exif::shared_tag_names);
@@ -276,8 +266,7 @@ impl SharedMetadata {
         exif.unwrap_or_default().into_iter().chain(xmp).collect()
     }
 
-    /// Puts the element `element` in place of the XMP property `name`, with the namespaces
-    /// `namespaces` that bind its prefixes, when there is such a property.
+    /// When there is such a property. `namespaces` bind the prefixes of `element`.
     pub(crate) fn replace_property(
         &mut self,
         name: &str,
@@ -289,14 +278,13 @@ impl SharedMetadata {
         }
     }
 
-    /// Returns the new EXIF block (`exif::shared_block`) and XMP packet of a copy that keeps
-    /// the tags `keeps` keeps, and always the orientation and the colour space. With
-    /// `keeps_hdr_headroom`, a copy that leaves out an iPhone's maker note keeps its HDR
-    /// headroom and gain, which its gain map needs. Each is `None` when nothing of it is kept.
-    /// A property kept keeps only its own value (`xmp_packet::with_own_value_only`): a known tag
-    /// written inside it goes unless `keeps` keeps that tag, and so does any tag of the image's
-    /// own that is left out. The fields of a structure, such as a face region's name, are no
-    /// known tags and stay with it.
+    /// The new EXIF block and XMP packet of a copy that keeps the tags `keeps` keeps, and always
+    /// the orientation and the colour space. With `keeps_hdr_headroom`, a copy that leaves out an
+    /// iPhone's maker note keeps its HDR headroom and gain, which its gain map needs. Each is
+    /// `None` when nothing of it is kept. A property kept keeps only its own value
+    /// (`xmp_packet::with_own_value_only`): a known tag written inside it goes unless `keeps` keeps
+    /// that tag, and so does any tag of the image's own that is left out. The fields of a
+    /// structure, such as a face region's name, are no known tags and stay with it.
     pub(crate) fn written(
         &self,
         keeps: &dyn Fn(&str) -> bool,
@@ -323,14 +311,13 @@ impl SharedMetadata {
     }
 }
 
-/// Saves the view's rotation in a PNG or WebP, which have no orientation field to set. The
-/// pixels are turned, and the file is written again with its ICC profile, EXIF block and XMP
-/// (keywords, comment, and alt text other programs wrote into it). PNG and lossless WebP keep
-/// every pixel. A lossy WebP is encoded again by ffmpeg at `webp_quality`, and gets its ICC
-/// profile, EXIF block and XMP back afterwards. The new file replaces the old in one rename.
-/// shortcut: a PNG with a palette or of 1, 2 or 4-bit grey is written in 8-bit RGB(A) or grey,
-/// as the image crate writes neither, so its file grows; write it with the png crate if that
-/// is reported.
+/// For a PNG or WebP, which have no orientation field to set. The pixels are turned, and the file
+/// is written again with its ICC profile, EXIF block and XMP. PNG and lossless WebP keep every
+/// pixel. A lossy WebP is encoded again by ffmpeg at `webp_quality`. The new file replaces the old
+/// in one rename.
+/// shortcut: a PNG with a palette or of 1, 2 or 4-bit grey is written in 8-bit RGB(A) or grey, as
+/// the image crate writes neither, so its file grows; write it with the png crate if that is
+/// reported.
 pub fn save_rotated(
     path: &Path,
     rotate: bool,
@@ -353,11 +340,10 @@ pub fn save_rotated(
     replace_with_sidecar(path, named, read, out, Derived::Turned)
 }
 
-/// The PNG or WebP at `path` turned as `save_rotated` turns it, encoded with its metadata. The
-/// file is read once (`Source`), and every step takes what it needs from that read. A file that
-/// cannot be read, also one too large to be read whole, is refused with its name, because the
-/// turn writes it anew and would lose what it could not read. The read is given back to the
-/// budget before `replace_with_sidecar` waits for the sidecar's lock.
+/// The file is read once (`Source`), and every step takes what it needs from that read. A file that
+/// cannot be read, also one too large to be read whole, is refused with its name, because the turn
+/// writes it anew and would lose what it could not read. The read is given back to the budget
+/// before `replace_with_sidecar` waits for the sidecar's lock.
 fn turned_file(
     path: &Path,
     rotate: bool,
@@ -397,12 +383,11 @@ fn turned_file(
 
 /// Replaces the image at `real` with `out` and makes the sidecar of `named`, the name the list
 /// shows, say what the new image does (`how`). The sidecar is changed only once the file is
-/// writable and still there and `out` is on disk beside it. Before, the sidecar was changed
-/// first, so a read-only image or a full disk left a sidecar that said the image was turned.
-/// The rename after it can still fail (a file held open on a share), and then the sidecar's old
-/// text is written back. This is the one way an image and its sidecar are written again
-/// together, for a JPEG's orientation and a PNG or WebP turned. `read` is the fingerprint of
-/// the image that `out` was made from (`file_io::replace_existing`).
+/// writable and still there and `out` is on disk beside it, so that a read-only image or a full
+/// disk leaves no sidecar that says the image was turned. The rename after it can still fail (a
+/// file held open on a share), and then the sidecar's old text is written back. This is the one way
+/// an image and its sidecar are written again together. `read` is the fingerprint of the image that
+/// `out` was made from.
 pub(crate) fn replace_with_sidecar(
     real: &Path,
     named: &Path,
@@ -411,9 +396,9 @@ pub(crate) fn replace_with_sidecar(
     how: Derived,
 ) -> Result<(), ShownText> {
     // The fingerprint finds a copier that wrote on after the read, but not one that paused
-    // meanwhile. The file's own end shows that it is not all there yet.
-    // The file counts in the decodes' budget while it is looked at. The job ends before the
-    // sidecar's lock is taken, so that the budget is never held while a lock is waited for.
+    // meanwhile. The file's own end shows that it is not all there yet. The file counts in the
+    // decodes' budget while it is looked at. The job ends before the sidecar's lock is taken, so
+    // that the budget is never held while a lock is waited for.
     {
         let _job = crate::images::decode::start_decode_job();
         let bytes =
@@ -426,9 +411,9 @@ pub(crate) fn replace_with_sidecar(
     replace_with_sidecar_locked(real, named, read, out, step)
 }
 
-/// Returns whether a file last changed at `modified` (seconds and nanoseconds since 1970, as a
-/// fingerprint holds it) was changed within the last minute, or less than a minute ahead of
-/// this computer's clock (a share's clock may run ahead). A file still being copied in was.
+/// Within the last minute, or less than a minute ahead of this computer's clock (a share's clock
+/// may run ahead). `modified` is in seconds and nanoseconds since 1970, as a fingerprint holds it.
+/// A file still being copied in was.
 fn changed_lately(modified: (i64, i64)) -> bool {
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -436,10 +421,9 @@ fn changed_lately(modified: (i64, i64)) -> bool {
     (now - modified.0).abs() < 60
 }
 
-/// Returns why the JPEG, PNG or WebP `data` is not turned when it `looks_cut_short`, and `None`
-/// when it does not. A JPEG whose image data is not reached may be damaged before it, as well
-/// as still being copied, so it is not called the one. `changed_lately` says whether the file
-/// was changed in the last minute.
+/// For a JPEG, PNG or WebP that `looks_cut_short`, and otherwise `None`. A JPEG whose image data is
+/// not reached may be damaged before it, as well as still being copied, so it is not called the
+/// one.
 fn why_cut_short(data: &[u8], changed_lately: bool) -> Option<ShownText> {
     if !looks_cut_short(data, changed_lately) {
         return None;
@@ -452,16 +436,14 @@ fn why_cut_short(data: &[u8], changed_lately: bool) -> Option<ShownText> {
     ))
 }
 
-/// Returns whether the JPEG, PNG or WebP `data` ends before its own end shows. That is a JPEG
-/// with no end marker (FF D9) after its image data, or shorter than its own lengths say of what
-/// follows that image (`jpeg_trailer_is_cut`), a PNG without its IEND chunk or with a chunk
-/// longer than the file, or a WebP shorter than its RIFF header says. A file that is still being
-/// copied in looks so.
+/// It ends before its own end shows, as a file that is still being copied in: a JPEG with no end
+/// marker (FF D9) after its image data, or shorter than its own lengths say of what follows that
+/// image (`jpeg_trailer_is_cut`), a PNG without its IEND chunk or with a chunk longer than the
+/// file, or a WebP shorter than its RIFF header says.
 ///
-/// The lengths of what follows a JPEG's image are counted only when the file `changed_lately`.
-/// They are the file's own words, and an editor may leave them wrong. So an older file whose
-/// lengths do not add up is turned, and it keeps what follows its image byte for byte. Before,
-/// such a file was refused for good, as if it were still being copied.
+/// The lengths of what follows a JPEG's image are counted only when the file `changed_lately`. They
+/// are the file's own words, and an editor may leave them wrong. So an older file whose lengths do
+/// not add up is turned, and it keeps what follows its image byte for byte.
 fn looks_cut_short(data: &[u8], changed_lately: bool) -> bool {
     if data.starts_with(&[0xff, 0xd8]) {
         // Inside the image data, a 0xff byte is always followed by 0 or a restart marker.
@@ -493,14 +475,13 @@ fn looks_cut_short(data: &[u8], changed_lately: bool) -> bool {
     false
 }
 
-/// Returns whether what follows the main image of the JPEG `data`, which ends at `image_end`, is
-/// shorter than the file's own lengths say: the images that its MPF index names (a camera's
-/// second image, a gain map), the items of its XMP directories (`appended_items_length`), or
-/// the video at the end that `GCamera:MicroVideoOffset` counts back to (a phone's motion
-/// photo). An offset of 0 means that the photo has no video. The XMP is read in the main packet
-/// and in the extended one (`jpeg_xmp_packets`). The first end marker is only the main image's
-/// end, so a copy that paused in the video passed before and was written back without the rest.
-/// Data that none of them names is no matter.
+/// What follows the main image, which ends at `image_end`, is shorter than the file's own lengths
+/// say: the images that its MPF index names (a camera's second image, a gain map), the items of its
+/// XMP directories (`appended_items_length`), or the video at the end that
+/// `GCamera:MicroVideoOffset` counts back to (a phone's motion photo). An offset of 0 means that
+/// the photo has no video. The first end marker is only the main image's end, so a copy that paused
+/// in the video would otherwise pass and be written back without the rest. Data that none of them
+/// names is no matter.
 fn jpeg_trailer_is_cut(data: &[u8], image_end: usize) -> bool {
     if image_end >= data.len() {
         return false;
@@ -514,16 +495,16 @@ fn jpeg_trailer_is_cut(data: &[u8], image_end: usize) -> bool {
             .max()
     });
     let packets = jpeg_xmp_packets(data);
-    // The Dynamic Depth spec lets a namespace be declared in either packet, so the
-    // declarations of both count for a prefix that is bound to nothing where it is written
+    // The Dynamic Depth spec lets a namespace be declared in either packet, so the declarations of
+    // both count for a prefix that is bound to nothing where it is written
     // (`TopLevelProperty::is_in`).
     let declared: std::collections::HashSet<(&str, &str)> = (packets.iter())
         .flat_map(|xmp| xmp.namespace_declarations_with_default())
         .collect();
     let (mut items_length, mut offset) = (0, None);
     for xmp in &packets {
-        // Only the photo's own properties count, not those of another document inside one,
-        // such as a placed image in xmpMM:Pantry.
+        // Only the photo's own properties count, not those of another document inside one, such as
+        // a placed image in xmpMM:Pantry.
         let properties = xmp.top_level_properties();
         // A directory in each packet describes the same bytes, as two in one packet do.
         items_length = appended_items_length(xmp, &properties, &declared).max(items_length);
@@ -546,19 +527,17 @@ fn jpeg_trailer_is_cut(data: &[u8], image_end: usize) -> bool {
         || length < image_end as u64 + items_length
 }
 
-/// Returns the XMP packets of the JPEG `data`: its main packet, and the extended packet that
-/// the main one names in xmpNote:HasExtendedXMP (`exif::jpeg_extended_xmp`), or an empty one
-/// when it names none. The Dynamic Depth spec says that "If the Device element is more than 64K
-/// (true of most Dynamic Depth files), the rules of XMP force the Device and its children out
-/// of the main XMP section and into the extended section", and Android's writer always puts
-/// it there.
+/// The main packet, and the extended packet that the main one names in xmpNote:HasExtendedXMP, or
+/// an empty one when it names none. The Dynamic Depth spec says that "If the Device element is more
+/// than 64K (true of most Dynamic Depth files), the rules of XMP force the Device and its children
+/// out of the main XMP section and into the extended section", and Android's writer always puts it
+/// there.
 ///
-/// The extended packet is empty too when it does not join, as when a tool dropped a part of it,
-/// or when it is longer than `exif::MAX_EXTENDED_XMP`, which no camera writes.
-/// This is read only once the image data and its end marker are found, and every part of the
-/// extended XMP comes before the image data, so a copy still coming in has them all. A part
-/// missing is a writer's doing, then, not a copy cut short. Before, such a whole file was
-/// refused as if it were still being copied.
+/// The extended packet is empty too when it does not join, as when a tool dropped a part of it, or
+/// when it is longer than `exif::MAX_EXTENDED_XMP`, which no camera writes. This is read only once
+/// the image data and its end marker are found, and every part of the extended XMP comes before the
+/// image data, so a copy still coming in has them all. A part missing is a writer's doing, then,
+/// not a copy cut short.
 fn jpeg_xmp_packets(data: &[u8]) -> [Packet; 2] {
     let main = exif::jpeg_segment_with(data, 0xe1, b"http://ns.adobe.com/xap/1.0/\0");
     let main = main.map_or_else(String::new, |(_, body)| {
@@ -582,25 +561,21 @@ fn jpeg_xmp_packets(data: &[u8]) -> [Packet; 2] {
     [main, Packet::from_bytes(extended.into_bytes())]
 }
 
-/// Returns the length of what a JPEG's XMP `xmp` says follows its main image, from the
-/// directories among its top-level `properties`. Google's Container:Directory lists a motion
-/// photo's video and an Ultra HDR photo's gain map, and Dynamic Depth's Device:Container (a
-/// Pixel's portrait photo, Android's depth photo) holds a directory of its own of the depth
-/// images. The names are read by their namespaces in `declared`
-/// (`xmp_packet::is_in_namespace`), not by their prefixes, as ExifTool 12.87 and later write
-/// GContainer and GItem.
+/// The length of what a JPEG's XMP says follows its main image, from the directories among its
+/// top-level `properties`. Google's Container:Directory lists a motion photo's video and an Ultra
+/// HDR photo's gain map, and Dynamic Depth's Device:Container (a Pixel's portrait photo, Android's
+/// depth photo) holds a directory of its own of the depth images. The names are read by their
+/// namespaces in `declared`, not by their prefixes, as ExifTool 12.87 and later write GContainer
+/// and GItem.
 ///
-/// Each directory describes the same bytes after the main image. The Ultra HDR, Motion Photo
-/// and Dynamic Depth specs each say that "Media items must be located in the container file in
-/// the same order as the media item elements in the directory and must be tightly packed".
-/// Dynamic Depth adds that an item's place is found "by summing the Length's of the preceding
-/// secondary item resources to the length of the primary image encoding plus Padding if
-/// specified", where the Padding is the first item's. So a directory's length is its first
-/// item's Padding and the Length and Padding of each item after it. A photo with both
-/// directories names its depth images in each, so the longest directory is the length, not the
-/// sum. Before, the two were added up, and a whole portrait photo that had both was taken for
-/// one still being copied. The first item's Padding was not counted either, so a copy cut in
-/// that many last bytes was turned.
+/// Each directory describes the same bytes after the main image. The Ultra HDR, Motion Photo and
+/// Dynamic Depth specs each say that "Media items must be located in the container file in the same
+/// order as the media item elements in the directory and must be tightly packed". Dynamic Depth
+/// adds that an item's place is found "by summing the Length's of the preceding secondary item
+/// resources to the length of the primary image encoding plus Padding if specified", where the
+/// Padding is the first item's. So a directory's length is its first item's Padding and the Length
+/// and Padding of each item after it. A photo with both directories names its depth images in each,
+/// so the longest directory is the length, not the sum.
 fn appended_items_length(
     xmp: &Packet,
     properties: &[TopLevelProperty],
@@ -622,8 +597,8 @@ fn appended_items_length(
             crate::metadata::xmp_packet::is_in_namespace(name, declared, &CONTAINERS, "Item")
         };
         let items = xmp.structure_items(directory, is_item);
-        // The items are read in every form XMP writes them in, also as the elements that
-        // ExifTool writes. The first item is the main image, whose own Length is not counted.
+        // The items are read in every form XMP writes them in, also as the elements that ExifTool
+        // writes. The first item is the main image, whose own Length is not counted.
         let first = items.first().and_then(|first| field(first, "Padding"));
         let mut length = first.unwrap_or(0);
         for fields in items.iter().skip(1) {
@@ -636,8 +611,7 @@ fn appended_items_length(
     longest
 }
 
-/// Returns the number that an XMP value `value` starts with, after its blanks, or `None` when
-/// it starts with no digit.
+/// After its blanks, or `None` when `value` starts with no digit.
 fn leading_number(value: &str) -> Option<u64> {
     let value = value.trim_start();
     let digits = value
@@ -647,12 +621,10 @@ fn leading_number(value: &str) -> Option<u64> {
 }
 
 /// Replaces the image at `real` with `out` after `step` changed the sidecar of `named`. The
-/// sidecar's lock (`xmp::lock_sidecar`) is held from the step until the image has its new name. A
-/// move in another window holds the same lock, so it moves the image and its sidecar together, both
-/// before the step or both after the image is replaced. Before, the lock was let go after the step,
-/// and a rename in that moment took the changed sidecar to the new name while the image, found
-/// gone, was left as it was. `step` returns how to write the sidecar's old text back, which runs
-/// when the image's rename surely was not done.
+/// sidecar's lock is held from the step until the image has its new name. A move in another window
+/// holds the same lock, so it moves the image and its sidecar together, both before the step or
+/// both after the image is replaced. `step` returns how to write the sidecar's old text back, which
+/// runs when the image's rename surely was not done.
 fn replace_with_sidecar_locked<'a>(
     real: &Path,
     named: &'a Path,
@@ -681,10 +653,8 @@ fn replace_with_sidecar_locked<'a>(
     Ok(())
 }
 
-/// The copy of `path` that `how` asks for, encoded, with the sidecar of `path` unless stripped,
-/// and its format. It has its profile, and unless stripped its EXIF (upright) and XMP. JPEG and a
-/// lossy WebP are at their quality (the WebP through ffmpeg), and PNG and lossless WebP are
-/// without loss.
+/// The copy of `path` that `how` asks for, encoded, with the sidecar of `path` unless stripped, and
+/// its format. It has its profile, and unless stripped its EXIF (upright) and XMP.
 pub fn copy_bytes(path: &Path, how: &CopyAs) -> Result<(MadeCopy, Format), ShownText> {
     // The file read counts in the decodes' budget until the copy is made.
     let _job = start_decode_job();
@@ -692,8 +662,8 @@ pub fn copy_bytes(path: &Path, how: &CopyAs) -> Result<(MadeCopy, Format), Shown
         Some(source) => copy_from(&source, Some(&source), how),
         None => copy_from(path, None, how),
     }?;
-    // A sidecar that cannot be read leaves no copy, and one that is a link counts as none,
-    // because what it points to (a private key) is not the photo's.
+    // A sidecar that cannot be read leaves no copy, and one that is a link counts as none, because
+    // what it points to (a private key) is not the photo's.
     let sidecar = match how.strip {
         true => None,
         false => crate::metadata::xmp::own_sidecar(path).map_err(|e| {
@@ -701,17 +671,16 @@ pub fn copy_bytes(path: &Path, how: &CopyAs) -> Result<(MadeCopy, Format), Shown
             crate::untranslated!("{name}: {e}", name = escaped_name(&side), e)
         })?,
     };
-    // The file is looked at once, after every read of it and of its sidecar, so a file that
-    // took the name before a read or during one is refused, and nothing is read after the look.
-    // A file too large to be read whole is read twice, for its pixels and for its metadata.
+    // The file is looked at once, after every read of it and of its sidecar, so a file that took
+    // the name before a read or during one is refused, and nothing is read after the look. A file
+    // too large to be read whole is read twice, for its pixels and for its metadata.
     how.is_still_the_file_shown(path)?;
     Ok((MadeCopy { bytes, sidecar }, format))
 }
 
-/// Reads the file at `path` that a copy is made of, once (`Source`). Returns `None` for a file
-/// too large to be read whole, such as a large scan, whose copy is read from the file. Returns
-/// an error that names it when it could not be read, so that no copy is made without its
-/// metadata.
+/// Once. `None` for a file too large to be read whole, such as a large scan, whose copy is read
+/// from the file. An error that names the file when it could not be read, so that no copy is made
+/// without its metadata.
 fn source_of_copy(path: &Path) -> Result<Option<Source>, ShownText> {
     match Source::read(path) {
         Ok(source) => Ok(Some(source)),
@@ -720,9 +689,9 @@ fn source_of_copy(path: &Path) -> Result<Option<Source>, ShownText> {
     }
 }
 
-/// `copy_bytes` of `file`, whose PNG chunks are taken from `source`, the same file read.
-/// Without a source, for a file too large to be read whole, the metadata is read from the file
-/// as the panel reads it, and a PNG's chunks after its pixels are not kept.
+/// `copy_bytes` of `file`, whose PNG chunks are taken from `source`, the same file read. Without a
+/// source, for a file too large to be read whole, the metadata is read from the file as the panel
+/// reads it, and a PNG's chunks after its pixels are not kept.
 fn copy_from<'a>(
     file: impl ImageBytes<'a>,
     source: Option<&Source>,
@@ -740,8 +709,8 @@ fn copy_from<'a>(
     };
     let (img, icc) = pixels(file, how)?;
     let size = (img.width(), img.height());
-    // A PNG's other chunks hold as they were, because a DPI is no different for a part. They
-    // are dropped when stripped, because the text chunks may say where and by whom.
+    // A PNG's other chunks hold as they were, because a DPI is no different for a part. They are
+    // dropped when stripped, because the text chunks may say where and by whom.
     let source = source.filter(|_| !how.strip);
     let (exif, xmp, quarter) = match how.strip {
         true => (None, None, false),
@@ -760,10 +729,10 @@ fn copy_from<'a>(
     Ok((out, format))
 }
 
-/// The pixels of `file` as `how` asks for them, with its ICC profile. That is the page shown,
-/// turned as shown, the part, and smaller. Every copy of the shown image starts from these,
-/// whether it is saved or put on the clipboard. The caller looks at the file after its last read
-/// of it (`CopyAs::is_still_the_file_shown`).
+/// As `how` asks for them, with the ICC profile: the page shown, turned as shown, the part, and
+/// smaller. Every copy of the shown image starts from these, whether it is saved or put on the
+/// clipboard. The caller looks at the file after its last read of it
+/// (`CopyAs::is_still_the_file_shown`).
 fn pixels<'a>(
     file: impl ImageBytes<'a>,
     how: &CopyAs,
@@ -782,10 +751,9 @@ fn pixels<'a>(
     Ok((img, icc))
 }
 
-/// A frame or page `img`, in sRGB, as the PNG that Save This Frame and Export Frames write.
-/// It is turned as the view showed it (`how`), as Save As turns its copy. Before, a frame
-/// saved from a turned view came out unturned. It goes through `encode` as every copy does, so
-/// a 32-bit float page is written in 16 bits.
+/// A frame or page `img`, in sRGB, as the PNG that Save This Frame and Export Frames write. It is
+/// turned as the view showed it (`how`), as Save As turns its copy. It goes through `encode` as
+/// every copy does, so a 32-bit float page is written in 16 bits.
 pub fn frame_png(img: image::DynamicImage, how: &CopyAs) -> Result<MadeCopy, ShownText> {
     let img = turned(img, how.turns, how.mirrored);
     let bytes = encode(None, img, None, None, None, Encoding::Png, false, 0)?;
@@ -795,8 +763,7 @@ pub fn frame_png(img: image::DynamicImage, how: &CopyAs) -> Result<MadeCopy, Sho
     })
 }
 
-/// The image as `how` shows it, in sRGB, for Edit → Copy Image. That copied the image
-/// unturned, and only its first page.
+/// In sRGB, for Edit → Copy Image.
 pub fn shown_image(path: &Path, how: &CopyAs) -> Result<image::DynamicImage, ShownText> {
     let (img, icc) = pixels(path, how)?;
     // The file is looked at after it was read, so a file that took the name before the read or
@@ -805,8 +772,7 @@ pub fn shown_image(path: &Path, how: &CopyAs) -> Result<image::DynamicImage, Sho
     Ok(crate::images::colour::to_srgb(img, icc.as_deref()))
 }
 
-/// Shrinks `img` so its longest side is `long` at most, by Lanczos3, which is sharp, for a copy
-/// kept.
+/// At most `long` pixels, by Lanczos3, which is sharp, for a copy kept.
 fn shrink_to_long_side(
     img: image::DynamicImage,
     long: u32,
@@ -827,20 +793,19 @@ fn shrink_to_long_side(
     Ok(small)
 }
 
-/// Returns the name of `path` without its extension, as its bytes, with `more` after it, as a
-/// copy's name beside it. A name that is not UTF-8 is kept as it is, not made "caf\u{FFFD}".
+/// The name of `path` without its extension, as its bytes, with `more` after it, as a copy's name
+/// beside it. A name that is not UTF-8 is kept as it is, not made "caf\u{FFFD}".
 pub(crate) fn stem_with_suffix(path: &Path, more: &str) -> std::ffi::OsString {
     let mut name = path.file_stem().unwrap_or_default().to_owned();
     name.push(more);
     name
 }
 
-/// Saves the part `how.crop` of the image as a new file beside it, "NAME-cropped.EXT" or
-/// "NAME-cropped-2.EXT" …, never over another file, nor at a name whose sidecar is there, nor at
-/// a name of `held_at_start`, which a job log cut short holds for the marks of a photo that it
-/// moved or deleted (`FileOperations::names_held_at_start`). The crop takes the marks of its
-/// image, which would replace those. Its sidecar is copied too. Returns the new file, and when
-/// its sidecar could not be written, why (`save_copy_with_sidecar`).
+/// The part `how.crop` of the image as a new file beside it, "NAME-cropped.EXT" or
+/// "NAME-cropped-2.EXT" …, never over another file, nor at a name whose sidecar is there, nor at a
+/// name of `held_at_start`, which a job log cut short holds for the marks of a photo that it moved
+/// or deleted. The crop takes the marks of its image, which would replace those. Its sidecar is
+/// copied too. Returns the new file, and when its sidecar could not be written, why.
 pub fn save_cropped(
     path: &Path,
     how: &CopyAs,
@@ -873,19 +838,18 @@ pub fn save_cropped(
     unreachable!()
 }
 
-/// Saves `copy`, a copy of an image, as `new`. It goes over a file there only when `replace` is
-/// that file's fingerprint, taken when the file dialog asked about it, and only while the file
-/// there is still that one. The copy gets the sidecar read with it, or none when it has none. A
-/// sidecar at `new`'s name belongs to the replaced file, and its keywords and comment are not
-/// the copy's. So it is set aside before the copy takes the name, put back when the rename surely
-/// failed, and removed after it. When a share cannot tell whether the rename was done, the error
-/// names where it was set aside. The copy's is made new,
-/// never written through a link there, which a downloaded folder may have pointed at any file of
-/// the user's (~/.bashrc). A name without a file but with a sidecar is not free: that sidecar
-/// was left without its image, and may be the only copy of its keywords. A copy whose sidecar is
-/// to be written is refused before it takes its name when the sidecar's name is too long. This
-/// is the one way a copy is saved, for Crop, Save As and Save This Frame. Returns, when the copy
-/// was saved but its sidecar could not be written, why, as the copy is there all the same.
+/// The one way a copy is saved, for Crop, Save As and Save This Frame. It goes over a file there
+/// only when `replace` is that file's fingerprint, taken when the file dialog asked about it, and
+/// only while the file there is still that one. A sidecar at `new`'s name belongs to the replaced
+/// file, and its keywords and comment are not the copy's. So it is set aside before the copy takes
+/// the name, put back when the rename surely failed, and removed after it. When a share cannot tell
+/// whether the rename was done, the error names where it was set aside. The copy's sidecar is made
+/// new, never written through a link there, which a downloaded folder may have pointed at any file
+/// of the user's (~/.bashrc). A name without a file but with a sidecar is not free: that sidecar
+/// was left without its image, and may be the only copy of its keywords. A copy whose sidecar is to
+/// be written is refused before it takes its name when the sidecar's name is too long. Returns,
+/// when the copy was saved but its sidecar could not be written, why, as the copy is there all the
+/// same.
 pub(crate) fn save_copy_with_sidecar(
     copy: &MadeCopy,
     new: &Path,
@@ -893,29 +857,29 @@ pub(crate) fn save_copy_with_sidecar(
 ) -> std::io::Result<Option<ShownText>> {
     use std::io::Write;
     // The lock of the copy's sidecar is held, as every writer of a sidecar holds it. A keyword
-    // written to the replaced file from another window then waits, rather than landing between
-    // the old sidecar's removal and the new one's creation. The image is written beside its name
-    // before the lock is taken, because that is the slow part on a share, and other sidecars with
-    // the same sidecar lock number would wait for it. The lock is taken before the image takes
-    // its name and is held until the copy's sidecar is in place.
+    // written to the replaced file from another window then waits, rather than landing between the
+    // old sidecar's removal and the new one's creation. The image is written beside its name before
+    // the lock is taken, because that is the slow part on a share, and other sidecars with the same
+    // sidecar lock number would wait for it. The lock is taken before the image takes its name and
+    // is held until the copy's sidecar is in place.
     let mut lock = None;
     let (out, source) = (&copy.bytes, copy.sidecar.clone());
     let side = crate::metadata::xmp::sidecar(new);
     let named =
         |e: std::io::Error| std::io::Error::new(e.kind(), format!("{}: {e}", escaped_name(&side)));
-    // No sidecar can be at a name too long for its file system, and a copy without one needs
-    // none. A copy that needs one is refused before it takes its name.
+    // No sidecar can be at a name too long for its file system, and a copy without one needs none.
+    // A copy that needs one is refused before it takes its name.
     let needs_no_sidecar_there =
         |e: &crate::files::file_io::StepError| e.is_name_too_long() && source.is_none();
     // A copy that took its name is saved, also when its folder's sync failed after that. Its
     // sidecar is still written and the replaced file's put away, and the sync is told.
     let not_on_disk = match replace {
-        // The replaced file's sidecar is set aside after the image is written beside it and
-        // before the image takes the name, and put back when the rename surely failed (a file
-        // held open on a share). A failed write leaves the file and its sidecar, and a sidecar
-        // that cannot be set aside leaves the file, never with the copy's pixels under its own
-        // keywords and stars. A link there is set aside itself, not the file it points to.
-        // Another file put at the name since the dialog asked is left alone.
+        // The replaced file's sidecar is set aside after the image is written beside it and before
+        // the image takes the name, and put back when the rename surely failed (a file held open on
+        // a share). A failed write leaves the file and its sidecar, and a sidecar that cannot be
+        // set aside leaves the file, never with the copy's pixels under its own keywords and stars.
+        // A link there is set aside itself, not the file it points to. Another file put at the name
+        // since the dialog asked is left alone.
         Some(asked_about) => {
             let aside = crate::files::file_io::tmp_path(&side);
             let (mut aside_log, mut set_aside_at) = (None, None);
@@ -930,8 +894,8 @@ pub(crate) fn save_copy_with_sidecar(
                     if crate::files::file_io::is_surely_dir(&side) {
                         return Err(named(std::io::Error::from_raw_os_error(libc::EISDIR)));
                     }
-                    // A kill before the sidecar is back or removed would leave it hidden for
-                    // good, so it is written down first, as a delete for good does.
+                    // A kill before the sidecar is back or removed would leave it hidden for good,
+                    // so it is written down first, as a delete for good does.
                     aside_log = log_set_aside(new, &side, &aside);
                     let found = crate::metadata::xmp::sidecar_found(still_the_file);
                     let set_aside =
@@ -951,8 +915,8 @@ pub(crate) fn save_copy_with_sidecar(
                                     renamed.stands_alone(StandsAlone::TakenBack);
                                     Ok(())
                                 }
-                                // A way back that may have been done is told as one not done,
-                                // with the hidden name, where the user looks first.
+                                // A way back that may have been done is told as one not done, with
+                                // the hidden name, where the user looks first.
                                 StepOutcome::NotDone(e) | StepOutcome::MaybeDone(e) => {
                                     let e = crate::untranslated!(
                                         "{name}: {e}",
@@ -976,12 +940,12 @@ pub(crate) fn save_copy_with_sidecar(
             let not_on_disk = crate::files::file_io::named_but_not_on_disk(replaced)?;
             // The replaced file's sidecar, which this save set aside.
             if let Some(made) = &set_aside_at {
-                // Not told: the replaced file's sidecar left under a hidden name takes no
-                // file's place, and the copy is saved.
+                // Not told: the replaced file's sidecar left under a hidden name takes no file's
+                // place, and the copy is saved.
                 let _ = crate::files::file_io::remove_checked(Checked::put_aside(made));
             }
-            // A Save As that fails drops its log instead, which stays for the next start: it
-            // gives the sidecar back when the replaced file is still there as it was.
+            // A Save As that fails drops its log instead, which stays for the next start: it gives
+            // the sidecar back when the replaced file is still there as it was.
             if let Some(log) = aside_log {
                 log.remove_unless_kept();
             }
@@ -1000,11 +964,10 @@ pub(crate) fn save_copy_with_sidecar(
     Ok(sidecar_failed)
 }
 
-/// Writes `out` as the new file `new`, a name that no file has, never over one made meanwhile.
-/// The lock of its sidecar is taken into `lock` just before the copy takes its name, and a
-/// sidecar there refuses it, as one that is not to be written (`has_source` false) would else
-/// stay with the copy (`xmp::check_no_sidecar`). Returns the error of the folder's sync when the
-/// copy took its name but may not be on disk with it (`named_but_not_on_disk`).
+/// Never over a file made meanwhile. The lock of its sidecar is taken into `lock` just before the
+/// copy takes its name, and a sidecar there refuses it, as one that is not to be written
+/// (`has_source` false) would else stay with the copy. Returns the error of the folder's sync when
+/// the copy took its name but may not be on disk with it.
 fn write_new_copy(
     new: &Path,
     out: &[u8],
@@ -1020,8 +983,8 @@ fn write_new_copy(
         |tmp| {
             let sidecar_lock = lock.insert(crate::metadata::xmp::lock_sidecar(new));
             crate::metadata::xmp::check_no_sidecar(new, has_source, sidecar_lock)?;
-            // Glimt's own: the copy under its temporary name, given its name never over a file.
-            // One that may have taken it is told as a failed save, as `write_beside` tells it.
+            // Glimt's own: the copy under its temporary name, given its name never over a file. One
+            // that may have taken it is told as a failed save, as `write_beside` tells it.
             match rename_never_over(tmp, new).outcome() {
                 StepOutcome::Done(renamed) => {
                     renamed.stands_alone(StandsAlone::SyncedByWriteBeside);
@@ -1034,10 +997,9 @@ fn write_new_copy(
     crate::files::file_io::named_but_not_on_disk(written)
 }
 
-/// Returns what Save As tells when it is not known whether the copy took the name of the file
-/// it replaces. Nothing is moved on a guess: the marks and stars of that file stay at the name,
-/// and its sidecar `side`, when it was set aside (`is_set_aside`), stays at the hidden name
-/// `aside`.
+/// For when it is not known whether the copy took the name of the file it replaces. Nothing is
+/// moved on a guess: the marks and stars of that file stay at the name, and its sidecar `side`,
+/// when it was set aside, stays at the hidden name `aside`.
 fn left_as_it_is(is_set_aside: bool, aside: &Path, side: &Path) -> std::io::Error {
     let marks = marks_left_at_the_name();
     std::io::Error::other(match is_set_aside {
@@ -1056,22 +1018,22 @@ fn left_as_it_is(is_set_aside: bool, aside: &Path, side: &Path) -> std::io::Erro
     })
 }
 
-/// Returns what Save As tells when it is not known whether the copy took the name of the file
-/// it replaces, whose marks and stars are then left at that name.
+/// For when it is not known whether the copy took the name of the file it replaces, whose marks and
+/// stars are then left at that name.
 fn marks_left_at_the_name() -> crate::support::format::ShownText {
     tr(
         "it is not known whether the copy took the name, so the marks and stars of the file there were left at the name; if the copy took it, they are not the copy's",
     )
 }
 
-/// Writes down in a delete's log, before it is done, that Save As sets `side`, the sidecar of
-/// the file at `new` that it replaces, aside under the hidden name `aside`. The next start
-/// gives it back when Glimt was killed while the file there is still as the log knew it
-/// (`journal::put_right_a_delete`). Returns the log, held and locked until the sidecar is back
-/// or removed, also when a write of it failed, which is told, as the Save As goes on without
-/// its record as a delete does: a log made before its write failed stays locked, so that no
-/// other window's start reads it meanwhile. Returns `None` when no sidecar is surely at `side`,
-/// as nothing is set aside then. A look that failed counts the sidecar as there.
+/// Writes down in a delete's log, before it is done, that Save As sets `side`, the sidecar of the
+/// file at `new` that it replaces, aside under the hidden name `aside`. The next start gives it
+/// back when Glimt was killed while the file there is still as the log knew it
+/// (`journal::put_right_a_delete`). Returns the log, held and locked until the sidecar is back or
+/// removed, also when a write of it failed, which is told, as the Save As goes on without its
+/// record as a delete does: a log made before its write failed stays locked, so that no other
+/// window's start reads it meanwhile. `None` when no sidecar is surely at `side`, as nothing is set
+/// aside then. A look that failed counts the sidecar as there.
 fn log_set_aside(
     new: &Path,
     side: &Path,
@@ -1095,10 +1057,9 @@ fn log_set_aside(
     Some(log)
 }
 
-/// Writes `xmp`, the sidecar of the image a copy is made from, as `side`, the sidecar of the
-/// copy `new`, which has its name now. A copy or a sidecar whose folder's sync failed
-/// (`not_on_disk`) is there, and the sync is told. Returns why the sidecar could not be written,
-/// which is told with the copy saved.
+/// Writes `xmp` as `side`, the sidecar of the copy `new`, which has its name now. A copy or a
+/// sidecar whose folder's sync failed (`not_on_disk`) is there, and the sync is told. Returns why
+/// the sidecar could not be written, which is told with the copy saved.
 fn write_copys_sidecar(
     new: &Path,
     side: &Path,
@@ -1131,16 +1092,13 @@ fn write_copys_sidecar(
     sidecar_failed
 }
 
-/// Returns the sidecar that Save As set aside, `side`, the sidecar of the file it replaces, at the
-/// hidden name `aside`, from `set_aside`, the result of that rename. Returns `None` for a sidecar
-/// not there, which is no sidecar set aside, and for one that `needs_no_sidecar_there` says no
-/// sidecar can be at. Returns the error to tell otherwise. Whether the rename may have been done is
-/// judged where the step was made (`Stepped`), after `rename_never_over` judged it by the names
-/// (`done_after_all`): then the user is told both names. NotFound counts as no sidecar only when
-/// the rename surely did nothing, as a share that resent the rename answers ENOENT for a rename
-/// that it did. Before, a NotFound was judged here by looks at the two names, and a hidden name
-/// that a share's cache showed empty counted as no sidecar, which was then removed with the hidden
-/// name after the save.
+/// What came of setting `side`, the sidecar of the file Save As replaces, aside at the hidden name
+/// `aside`, from `set_aside`, the result of that rename. `None` for a sidecar not there, and for
+/// one that `needs_no_sidecar_there` says no sidecar can be at. Whether the rename may have been
+/// done is judged where the step was made (`Stepped`), after `rename_never_over` judged it by the
+/// names: then the user is told both names. NotFound counts as no sidecar only when the rename
+/// surely did nothing, as a share that resent the rename answers ENOENT for a rename that it did,
+/// and its cache can show the hidden name empty.
 fn is_set_aside(
     set_aside: Stepped<crate::files::file_io::PutAside>,
     side: &Path,
@@ -1152,9 +1110,9 @@ fn is_set_aside(
         StepOutcome::NotDone(e) | StepOutcome::MaybeDone(e) if needs_no_sidecar_there(&e) => {
             Ok(None)
         }
-        // A share may have set the sidecar aside and lost its answer, which
-        // `rename_never_over` could not tell from the names. Nothing is put back on a guess, so
-        // the user is told both of its names.
+        // A share may have set the sidecar aside and lost its answer, which `rename_never_over`
+        // could not tell from the names. Nothing is put back on a guess, so the user is told both
+        // of its names.
         StepOutcome::MaybeDone(e) => Err(may_be_set_aside(e, side, aside)),
         // The rename surely did nothing, and nothing is at the sidecar's name.
         StepOutcome::NotDone(e) if e.found_nothing() => Ok(None),
@@ -1165,9 +1123,9 @@ fn is_set_aside(
     }
 }
 
-/// Returns the error of Save As when setting `side`, the sidecar of the file it replaces, aside
-/// at the hidden name `aside` failed with `e`, which may mean that it was set aside all the
-/// same (a share that lost its answer). It names both names, as nothing puts it back on a guess.
+/// For when setting `side` aside at the hidden name `aside` failed with `e`, which may mean that it
+/// was set aside all the same (a share that lost its answer). It names both names, as nothing puts
+/// it back on a guess.
 fn may_be_set_aside(
     e: crate::files::file_io::StepError,
     side: &Path,
@@ -1181,9 +1139,8 @@ fn may_be_set_aside(
     ))
 }
 
-/// Returns what the window tells of the copy `new` saved: that it was saved, or, when its
-/// sidecar `sidecar_failed` could not be written, a failed write that names the copy too, as
-/// it is there all the same.
+/// That the copy `new` was saved, or, when its sidecar could not be written (`sidecar_failed`), a
+/// failed write that names the copy too, as it is there all the same.
 pub(crate) fn told_saved(
     new: &Path,
     sidecar_failed: Option<ShownText>,
@@ -1197,11 +1154,10 @@ pub(crate) fn told_saved(
     }
 }
 
-/// Whether `a` and `b` are names of one file, also through a link or a hard link. A copy is
-/// never saved over the image it is made from (Save As, Save This Frame), and Rename Many's
-/// repair tells a step done from one not done by it. Returns `Ok(false)` when either name is
-/// not there, and an error when a look fails otherwise, because a share that drops for a moment
-/// says nothing about whether the names are one file.
+/// Names of one file, also through a link or a hard link. A copy is never saved over the image it
+/// is made from (Save As, Save This Frame), and Rename Many's repair tells a step done from one not
+/// done by it. `Ok(false)` when either name is not there, and an error when a look fails otherwise,
+/// because a share that drops for a moment says nothing about whether the names are one file.
 pub(crate) fn same_file(a: &Path, b: &Path) -> std::io::Result<bool> {
     use std::os::unix::fs::MetadataExt;
     let named = |p: &Path| match look_in_same_file(p) {
@@ -1218,7 +1174,7 @@ pub(crate) fn same_file(a: &Path, b: &Path) -> std::io::Result<bool> {
     })
 }
 
-/// Looks at `p` for `same_file`. In a test, the simulated share may fail this look alone
+/// In a test, the simulated share may fail this look alone
 /// (`SimulatedShare::fails_the_look_of_same_file`).
 fn look_in_same_file(p: &Path) -> std::io::Result<std::fs::Metadata> {
     #[cfg(test)]
@@ -1229,14 +1185,13 @@ fn look_in_same_file(p: &Path) -> std::io::Result<std::fs::Metadata> {
     crate::files::file_io::look_through(p).metadata()
 }
 
-/// Returns whether `a` and `b` are names of one file, as `same_file` says, but by opening each
-/// name rather than looking it up. On a share, a look may be answered from the cache, which
-/// still shows a name that the server removed when its answer was lost. An open asks the server
-/// (NFS's close-to-open, SMB, SFTP). A name that cannot be opened counts as not there. The file
-/// must have more than one link too: a file of one link has no second name, and on a file
-/// system that ignores case, `a` and `b` may be its one name spelt two ways, whose removal as a
-/// second name would remove the file. Only `file_io::same_file_by_opening` asks it, which makes
-/// the proof that removes a second name.
+/// As `same_file`, but by opening each name rather than looking it up. On a share, a look may be
+/// answered from the cache, which still shows a name that the server removed when its answer was
+/// lost. An open asks the server (NFS's close-to-open, SMB, SFTP). A name that cannot be opened
+/// counts as not there. The file must have more than one link too: a file of one link has no second
+/// name, and on a file system that ignores case, `a` and `b` may be its one name spelt two ways,
+/// whose removal as a second name would remove the file. Only `file_io::same_file_by_opening` asks
+/// it, which makes the proof that removes a second name.
 pub(crate) fn are_one_file_by_opening(a: &Path, b: &Path) -> bool {
     let (Some((x, links)), Some((y, _))) = (opened(a), opened(b)) else {
         return false;
@@ -1244,9 +1199,7 @@ pub(crate) fn are_one_file_by_opening(a: &Path, b: &Path) -> bool {
     links > 1 && same_named(x, y)
 }
 
-/// Opens the file at `p` and returns its key and its (size, modification time in seconds and
-/// nanoseconds), for `same_named`, with its number of links. Returns `None` when it cannot be
-/// opened.
+/// For `same_named`, with the file's number of links. `None` when it cannot be opened.
 fn opened(p: &Path) -> Option<(Named, u64)> {
     use std::os::unix::fs::MetadataExt;
     // In a test, the name opens where the simulated share's look finds it.
@@ -1257,12 +1210,11 @@ fn opened(p: &Path) -> Option<(Named, u64)> {
     Some(((disk_identity_from_metadata(p, &m), at), m.nlink()))
 }
 
-/// Whether two names, each by its key and its (size, modification time in seconds and
-/// nanoseconds), are of one file. One file has one size and time under every name. The size
-/// and time are compared too because NFSv3 with `nohide` and overlayfs without `xino` can give
-/// two files the same device and inode, and Rename Many's repair removes a name that it takes
-/// for a second name of the same file. Where the file system gives no inode, two names that
-/// differ only in case are one file when the file system ignores case (`case_folded`).
+/// One file has one size and time under every name. They are compared too because NFSv3 with
+/// `nohide` and overlayfs without `xino` can give two files the same device and inode, and Rename
+/// Many's repair removes a name that it takes for a second name of the same file. Where the file
+/// system gives no inode, two names that differ only in case are one file when the file system
+/// ignores case (`case_folded`).
 fn same_named((id_a, at_a): Named, (id_b, at_b): Named) -> bool {
     at_a == at_b
         && match (id_a, id_b) {
@@ -1272,11 +1224,10 @@ fn same_named((id_a, at_a): Named, (id_b, at_b): Named) -> bool {
 }
 
 /// Whether `a` and `b`, two names of files that are there, in one folder and differing only in
-/// case, reach one file because the file system ignores case. A file system that keeps case
-/// lists both names, since both are there. One that ignores case lists the file once, under
-/// the name it was made with, so at least one of the two is missing from the listing. Save As
-/// `a.JPG` to `a.jpg` on sshfs with `-o use_ino` from a Mac would otherwise write over the
-/// image with its own copy.
+/// case, reach one file because the file system ignores case. A file system that keeps case lists
+/// both names. One that ignores case lists the file once, under the name it was made with, so at
+/// least one of the two is missing from the listing. Save As `a.JPG` to `a.jpg` on sshfs with `-o
+/// use_ino` from a Mac would otherwise write over the image with its own copy.
 /// shortcut: the folder is listed whole, which is done only without inodes and for names that
 /// differ only in case. Names that differ in Unicode normalization (which APFS ignores) are still
 /// taken for two files; fold that too if such a share is met.
@@ -1294,30 +1245,27 @@ fn case_folded(a: &Path, b: &Path) -> bool {
     !(listed.contains(x) && listed.contains(y))
 }
 
-/// Returns whether `a` and `b` are two spellings of one name in one folder that a file system
-/// ignoring case takes for one: names that differ, and are the same in small letters
-/// (`fold_key`).
+/// Two spellings of one name in one folder that a file system ignoring case takes for one: names
+/// that differ, and are the same in small letters (`fold_key`).
 pub(crate) fn names_fold_together(a: &Path, b: &Path) -> bool {
     a.file_name() != b.file_name() && fold_key(a).is_some_and(|key| Some(key) == fold_key(b))
 }
 
-/// Returns what the name `path` folds to: its folder and its name in small letters, or `None`
-/// when it has no name. Names with the same key fold together (`names_fold_together`), and this
-/// is the one rule Glimt folds names by. A name that is not UTF-8 folds by its lossy spelling,
-/// as a FAT card mounted with an iso8859-1 charset gives (#383), so that two such names may
-/// fold together where the disk does not fold them. That is safe, as a fold only sends a pair
-/// to its folder's listing or refuses it. This is only Rust's lowercase: a disk may fold more
-/// (rclone also folds Unicode normalization and by Go's `EqualFold`), so a fold decides only
-/// which names go to their folder's listing, and the plain rename trusts it only for ASCII
-/// names (`file_io::is_free_for_a_plain_rename`).
+/// Its folder and its name in small letters, or `None` when it has no name. This is the one rule
+/// Glimt folds names by. A name that is not UTF-8 folds by its lossy spelling, as a FAT card
+/// mounted with an iso8859-1 charset gives (#383), so that two such names may fold together where
+/// the disk does not fold them. That is safe, as a fold only sends a pair to its folder's listing
+/// or refuses it. This is only Rust's lowercase: a disk may fold more (rclone also folds Unicode
+/// normalization and by Go's `EqualFold`), so a fold decides only which names go to their folder's
+/// listing, and the plain rename trusts it only for ASCII names
+/// (`file_io::is_free_for_a_plain_rename`).
 pub(crate) fn fold_key(path: &Path) -> Option<(Option<&Path>, String)> {
     let name = path.file_name()?.to_string_lossy();
     Some((path.parent(), name.to_lowercase()))
 }
 
-/// Returns what tells the file or folder at `path` from every other (`DiskIdentity`). Every
-/// comparison of two files or folders by who they are goes through it. Returns `None` when the
-/// file cannot be looked up.
+/// Every comparison of two files or folders by who they are goes through it. `None` when the file
+/// cannot be looked up.
 pub(crate) fn disk_identity(path: &Path) -> Option<DiskIdentity> {
     Some(disk_identity_from_metadata(
         path,
@@ -1325,30 +1273,28 @@ pub(crate) fn disk_identity(path: &Path) -> Option<DiskIdentity> {
     ))
 }
 
-/// Returns the id of `path` from its metadata `meta`, which the caller looked up itself, for
-/// example without following a link. The inode is read here and in no other place, so no
-/// comparison can take inode 0 for one file (clippy.toml refuses the inode elsewhere).
+/// For a caller that looked `meta` up itself, for example without following a link. The inode is
+/// read here and in no other place, so no comparison can take inode 0 for one file (clippy.toml
+/// refuses the inode elsewhere).
 pub(crate) fn disk_identity_from_metadata(path: &Path, meta: &std::fs::Metadata) -> DiskIdentity {
     use std::os::unix::fs::MetadataExt;
     #[allow(clippy::disallowed_methods)] // the one place an inode tells files apart
     disk_identity_from_inode(path, (meta.dev(), meta.ino()))
 }
 
-/// Returns the identity of the file that the folder entry `entry` names: the inode the entry
-/// gives with the name, so no file is looked at. Returns `None` for inode 0. A listing of
-/// 500,000 files cannot look at each file, so the inode is read here as well as in
-/// `disk_identity_from_metadata`, and in no other place.
+/// The inode the folder entry gives with the name, so no file is looked at, as a listing of 500,000
+/// files cannot look at each. `None` for inode 0. Besides `disk_identity_from_metadata`, the inode
+/// is read in no other place.
 pub(crate) fn identity_of_entry(entry: &std::fs::DirEntry) -> crate::files::file_io::Identity {
     use std::os::unix::fs::DirEntryExt;
     #[allow(clippy::disallowed_methods)] // a folder entry's inode, which costs no look at the file
     std::num::NonZeroU64::new(entry.ino())
 }
 
-/// Returns the id of `path` from its device and inode, `id`. The pair is the same however the
-/// file is reached, through a link, a hard link or a bind mount, where its real path differs.
-/// But sshfs with `-o use_ino` and some other mounts give every file inode 0, so the pair
-/// would make all their files one, and the real path tells them apart instead. A test gives
-/// such ids through this function.
+/// The pair `id` is the same however the file is reached, through a link, a hard link or a bind
+/// mount, where its real path differs. But sshfs with `-o use_ino` and some other mounts give every
+/// file inode 0, so the pair would make all their files one, and the real path tells them apart
+/// instead. A test gives such ids through this function.
 pub(crate) fn disk_identity_from_inode(path: &Path, id: (u64, u64)) -> DiskIdentity {
     match id.1 {
         0 => Err(crate::model::listing::real_dir(path)),
@@ -1356,10 +1302,10 @@ pub(crate) fn disk_identity_from_inode(path: &Path, id: (u64, u64)) -> DiskIdent
     }
 }
 
-/// File → Save As. It saves the copy `how` asks for as `to`, which the file dialog let replace
-/// the file there whose fingerprint was `at_pick`. When the extension is made the format's, it
-/// is never saved over a file the dialog did not ask about, and never over the image itself.
-/// Returns the file saved, and when its sidecar could not be written, why.
+/// File → Save As. The file dialog let the copy replace the file at `to` whose fingerprint was
+/// `at_pick`. When the extension is made the format's, it is never saved over a file the dialog did
+/// not ask about, and never over the image itself. Returns the file saved, and when its sidecar
+/// could not be written, why.
 pub fn save_as(
     path: &Path,
     how: &CopyAs,
@@ -1392,12 +1338,10 @@ pub fn save_as(
     Ok((to, sidecar_failed))
 }
 
-/// Whether `file` is animated. An animation is refused, because only the first frame would be
-/// written back. It asks by what the file is, because it is read by its content. An animated
-/// GIF named a.png is still animated, and a JPEG named so is not. Returns an error when the file
-/// could not be read, which the pixels' read would meet too. Before, it was taken for a file
-/// that is not animated, so an animation read again after a share's answer came back was
-/// turned, and its own file written anew with its first frame only.
+/// An animation is refused, because only the first frame would be written back. It asks by what the
+/// file is, because it is read by its content. An animated GIF named a.png is still animated, and a
+/// JPEG named so is not. An error when the file could not be read, so that an animation is not
+/// taken for a still image and its own file written anew with its first frame only.
 fn animated<'a>(file: impl ImageBytes<'a>) -> Result<bool, ShownText> {
     let format = file.image_format().map_err(|e| ShownText::of_error(&e))?;
     let open = || file.open_reader().map_err(|e| ShownText::of_error(&e));
@@ -1413,14 +1357,12 @@ fn animated<'a>(file: impl ImageBytes<'a>) -> Result<bool, ShownText> {
     })
 }
 
-/// Reads the EXIF block and XMP of `file` and makes them what a file of new pixels of `size`
-/// keeps of them, as the image turned or as a copy (`how`). The pixels are the stored ones
-/// turned upright by EXIF with Auto Rotate (`rotate`) and then `turns` quarters by the view.
-/// Both writers take the quarter flag from here, because a copy once passed none, and a PNG
-/// copied a quarter turned kept its DPI across and down unswapped. `file` is the file read once
-/// (`Source`), from which no read fails, or for a copy of a file too large to be read whole,
-/// its path, read as the panel reads it. Returns an error that names the file when its metadata
-/// could not be read, so that no file is written without it.
+/// The EXIF block and XMP that a file of new pixels of `size` keeps of `file`, as the image turned
+/// or as a copy (`how`). The pixels are the stored ones turned upright by EXIF with Auto Rotate
+/// (`rotate`) and then `turns` quarters by the view. Both writers take the quarter flag from here.
+/// `file` is the file read once (`Source`), from which no read fails, or for a copy of a file too
+/// large to be read whole, its path, read as the panel reads it. Returns an error that names the
+/// file when its metadata could not be read, so that no file is written without it.
 fn derived_metadata<'a>(
     file: impl ImageBytes<'a>,
     rotate: bool,
@@ -1429,8 +1371,8 @@ fn derived_metadata<'a>(
     how: Derived,
 ) -> Result<Metadata, ShownText> {
     let path = file.path();
-    // The EXIF block comes from the panel's reader, also for the formats the image crate
-    // cannot open.
+    // The EXIF block comes from the panel's reader, also for the formats the image crate cannot
+    // open.
     let mut exif = exif::derived(file, how).map_err(|e| metadata_not_read(path, e))?;
     let is_raw = has_ext(path, crate::images::raw::EXTS);
     let (mut decoder, format) = match file.image_reader() {
@@ -1439,13 +1381,13 @@ fn derived_metadata<'a>(
             match reader.into_decoder() {
                 Ok(decoder) => (Some(decoder), format),
                 Err(e) if is_failed_read(&e, is_raw) => return Err(metadata_not_read(path, e)),
-                // A format the image crate does not decode, such as a HEIC or an SVG, has no
-                // XMP that Glimt reads.
+                // A format the image crate does not decode, such as a HEIC or an SVG, has no XMP
+                // that Glimt reads.
                 Err(_) => (None, format),
             }
         }
-        // A file too large to be read whole (a JPEG, or one of no format the image crate
-        // knows, such as a PSB that an added format reads) has no XMP that it could give.
+        // A file too large to be read whole (a JPEG, or one of no format the image crate knows,
+        // such as a PSB that an added format reads) has no XMP that it could give.
         Err(e) if e.kind() == std::io::ErrorKind::FileTooLarge => (None, None),
         Err(e) => return Err(metadata_not_read(path, e)),
     };
@@ -1462,20 +1404,19 @@ fn derived_metadata<'a>(
     };
     let mut xmp = match read {
         Ok(xmp) => xmp,
-        // A RAW's pixels come from its preview, and the image crate reads it as a TIFF at best,
-        // so what that read cannot make out is no failure of its metadata.
+        // A RAW's pixels come from its preview, and the image crate reads it as a TIFF at best, so
+        // what that read cannot make out is no failure of its metadata.
         Err(e) if is_raw && !is_failed_read(&e, is_raw) => None,
         Err(e) => return Err(metadata_not_read(path, e)),
     };
     // A PNG's EXIF and XMP that the decoder does not read, after the pixels, compressed or in
-    // ImageMagick's raw profiles, are read here, by the reader of every chunk the PNG written
-    // may drop (`png_with_chunks`). Their orientation was not shown, so `stored` is read
-    // without it.
+    // ImageMagick's raw profiles, are read here, by the reader of every chunk the PNG written may
+    // drop (`png_with_chunks`). Their orientation was not shown, so `stored` is read without it.
     if has_ext(path, &["png"]) && (xmp.is_none() || exif.is_none()) {
         let found = match file.all_bytes() {
             Ok(bytes) => exif::png_metadata(&bytes),
-            // A copy of a PNG too large to be read whole has no chunks after its pixels that
-            // it could keep. A turn reads its file whole first, and refuses one too large.
+            // A copy of a PNG too large to be read whole has no chunks after its pixels that it
+            // could keep. A turn reads its file whole first, and refuses one too large.
             Err(e) if e.kind() == std::io::ErrorKind::FileTooLarge && how != Derived::Turned => {
                 Default::default()
             }
@@ -1494,13 +1435,12 @@ fn derived_metadata<'a>(
     Ok((exif, xmp, (turns % 2 == 1) != stored_quarter))
 }
 
-/// Returns whether `e`, an error of the image crate's read of a file's metadata, means that the
-/// file could not be read, so that a copy or turn made without its metadata is refused, and a
-/// sidecar is not started without the image's own XMP (`xmp::read_embedded`). An I/O
-/// error does, such as a share that stopped answering, and so does a limit of the reader, as
-/// the metadata may be there all the same. The end of a RAW's file met early does not, nor a
-/// limit met in a RAW, because the image crate reads a RAW as a TIFF, whose offsets a RAW need
-/// not keep.
+/// `e`, an error of the image crate's read of a file's metadata, means that the file could not be
+/// read, so that a copy or turn made without its metadata is refused, and a sidecar is not started
+/// without the image's own XMP (`xmp::read_embedded`). An I/O error does, and so does a limit of
+/// the reader, as the metadata may be there all the same. The end of a RAW's file met early does
+/// not, nor a limit met in a RAW, because the image crate reads a RAW as a TIFF, whose offsets a
+/// RAW need not keep.
 pub(crate) fn is_failed_read(e: &image::ImageError, is_raw: bool) -> bool {
     match e {
         image::ImageError::IoError(e) => !(is_raw && e.kind() == std::io::ErrorKind::UnexpectedEof),
@@ -1509,9 +1449,8 @@ pub(crate) fn is_failed_read(e: &image::ImageError, is_raw: bool) -> bool {
     }
 }
 
-/// Returns why a file derived from `path` is not written: its metadata could not be read
-/// (`e`), and a copy or turned image without it would lose the photo's keywords, comment and
-/// stars as if it had none.
+/// Without its metadata, a copy or turned image would lose the photo's keywords, comment and stars
+/// as if it had none.
 fn metadata_not_read(path: &Path, e: impl crate::support::format::Shown) -> ShownText {
     crate::tf!(
         "the metadata of {name} could not be read, and the image is not written without it: {e}",
@@ -1520,9 +1459,8 @@ fn metadata_not_read(path: &Path, e: impl crate::support::format::Shown) -> Show
     )
 }
 
-/// Makes the XMP packet `xmp` what a file derived from its image as `how` says keeps of it,
-/// whether it was inside the image or in its sidecar. Its orientation is set, for new pixels
-/// the properties of `DROPPED_XMP` are left out, and for a copy those of `DROPPED_FROM_COPIES`.
+/// What a file derived from its image as `how` says keeps of the XMP packet `xmp`, whether it was
+/// inside the image or in its sidecar.
 pub(crate) fn derived_xmp(xmp: &Packet, how: Derived) -> Packet {
     match how {
         Derived::Oriented(value) => xmp.with_orientation(value),
@@ -1540,12 +1478,12 @@ pub(crate) fn derived_xmp(xmp: &Packet, how: Derived) -> Packet {
     }
 }
 
-/// Reads what a copy for sharing of `path` may keep of its metadata. That is the EXIF block
-/// `embedded_exif` that the walk of the image found, and the XMP properties of `embedded`, the
-/// packet inside the image, of its sidecar and of `iim`, the properties its IPTC IIM gives. A
-/// property of the sidecar, which Glimt writes, wins over one of the same name inside the image,
-/// and IIM only adds what neither has. Returns an error when the sidecar is there but cannot be
-/// read, as a copy of the image without it would leave out the alt text the user wrote for it.
+/// What a copy for sharing may keep: the EXIF block `embedded_exif` that the walk of the image
+/// found, and the XMP properties of `embedded`, the packet inside the image, of its sidecar and of
+/// `iim`, the properties its IPTC IIM gives. A property of the sidecar, which Glimt writes, wins
+/// over one of the same name inside the image, and IIM only adds what neither has. Returns an error
+/// when the sidecar is there but cannot be read, as a copy of the image without it would leave out
+/// the alt text the user wrote for it.
 pub(crate) fn shared_metadata<'a>(
     file: impl ImageBytes<'a>,
     embedded_exif: Option<&[u8]>,
@@ -1578,15 +1516,13 @@ pub(crate) fn shared_metadata<'a>(
     })
 }
 
-/// Makes the sidecar of `path`, whose image is being written anew as `how` says, say what the
-/// image will. Otherwise a program that reads the sidecar first (digiKam) turns the photo back
-/// by its old orientation. It is called after the new image is written whole and before it
-/// takes the name (`replace_with_sidecar`): a sidecar that cannot be written then leaves the
-/// image as it was, and a failed image write leaves the sidecar. Only a sidecar of its own,
-/// readable as text and with something to change, is written, under its lock `lock`. A link or
-/// one that cannot be read is left alone, as the panel leaves it. The sidecar is the one of the
-/// name the list shows, which is the one Glimt's panel reads, also for a link to a photo.
-/// Returns what writes the sidecar's old text back, for when the image's rename fails.
+/// Makes the sidecar of `path`, whose image is being written anew as `how` says, say what the image
+/// will. Otherwise a program that reads the sidecar first (digiKam) turns the photo back by its old
+/// orientation. It is called after the new image is written whole and before it takes the name
+/// (`replace_with_sidecar`): a sidecar that cannot be written then leaves the image as it was, and
+/// a failed image write leaves the sidecar. A link or a sidecar that cannot be read as text is left
+/// alone, as the panel leaves it. The sidecar is the one of the name the list shows, also for a
+/// link to a photo. Returns what writes the sidecar's old text back.
 fn derive_sidecar<'a>(
     lock: &crate::metadata::xmp::SidecarLock,
     path: &'a Path,
@@ -1616,8 +1552,7 @@ fn derive_sidecar<'a>(
     }))
 }
 
-/// `img` turned as the view turns it, mirrored first and then turned clockwise `turns`
-/// quarters.
+/// As the view turns it, mirrored first and then turned clockwise `turns` quarters.
 fn turned(img: image::DynamicImage, turns: u8, mirrored: bool) -> image::DynamicImage {
     let img = if mirrored { img.fliph() } else { img };
     match turns % 4 {
@@ -1628,13 +1563,11 @@ fn turned(img: image::DynamicImage, turns: u8, mirrored: bool) -> image::Dynamic
     }
 }
 
-/// `img` encoded as `encoding` with the profile, EXIF and XMP. A PNG keeps the other chunks of
-/// `source`, the PNG it was made of, read once (`quarter` says it was turned a quarter since).
-/// It takes no path, so it cannot read the file again and take a failed read for a PNG without
-/// them. It is encoded in memory, because an
-/// encoder that owns its file flushes it on drop, where a full disk would go unnoticed and a
-/// cut-off file would replace the photo. The pixels and the profile are made to fit `encoding`
-/// first (`writable_pixels`), so every derived file is written from pixels its format holds.
+/// With the profile, EXIF and XMP. A PNG keeps the other chunks of `source`, the PNG it was made
+/// of, read once (`quarter` says it was turned a quarter since). It takes no path, so it cannot
+/// read the file again and take a failed read for a PNG without them. It is encoded in memory,
+/// because an encoder that owns its file flushes it on drop, where a full disk would go unnoticed
+/// and a cut-off file would replace the photo.
 #[allow(clippy::too_many_arguments)] // what a derived file is made of, each told apart
 fn encode(
     source: Option<&Source>,
@@ -1650,9 +1583,8 @@ fn encode(
     let (img, icc) = writable_pixels(img, icc, encoding);
     let (width, height) = (img.width(), img.height());
     if let Encoding::WebP(true) = encoding {
-        // ffmpeg drops the profile, so it is put back. The pixels are never converted to sRGB
-        // here: that followed the view's colour settings, so with colour management off a
-        // Display P3 file lost its profile and kept its P3 pixels.
+        // ffmpeg drops the profile, so it is put back. The pixels are never converted to sRGB here,
+        // as that follows the view's colour settings.
         let mut webp = lossy_webp(&img, webp_quality)?;
         if let Some(icc) = &icc {
             webp = webp_with_chunk(&webp, b"ICCP", icc, width, height)?;
@@ -1710,9 +1642,9 @@ fn encode(
         }
     };
     written.map_err(|e| ShownText::of_error(&e))?;
-    // The rest of what the PNG said of itself is kept: its text (a comment, an AI tool's
-    // prompt), its DPI and its gamma. Otherwise a 300 dpi scan prints at 72 after a turn. It is
-    // only taken from a PNG.
+    // The rest of what the PNG said of itself is kept: its text (a comment, an AI tool's prompt),
+    // its DPI and its gamma. Otherwise a 300 dpi scan prints at 72 after a turn. It is only taken
+    // from a PNG.
     if let Encoding::Png = encoding
         && let Some(old) = source.filter(|source| has_ext(source.path(), &["png"]))
     {
@@ -1728,12 +1660,9 @@ fn encode(
     Ok(out)
 }
 
-/// Makes `img` pixels that `encoding` writes, and keeps `icc` only where it describes them. A JPEG
-/// holds 8-bit grey or RGB, a WebP 8-bit RGB or RGBA, and a PNG no floats, so a 32-bit float
-/// TIFF is written in 16 bits. Before, a PNG copy of such a TIFF failed. A profile is kept only
-/// when it fits the pixels (`colour::profile_fits`). Before, a grey JPEG's Gray profile went
-/// with RGB pixels, and a CMYK JPEG's profile with the RGB it is decoded to, so other programs
-/// showed the copy in wrong colours.
+/// Pixels that `encoding` writes, and `icc` only where it describes them (`colour::profile_fits`),
+/// so that other programs do not show the copy in wrong colours. A JPEG holds 8-bit grey or RGB, a
+/// WebP 8-bit RGB or RGBA, and a PNG no floats, so a 32-bit float TIFF is written in 16 bits.
 fn writable_pixels(
     img: image::DynamicImage,
     icc: Option<Vec<u8>>,
@@ -1757,17 +1686,16 @@ fn writable_pixels(
     (img, icc)
 }
 
-/// Puts `xmp` into `jpeg` in an APP1 segment of Adobe's name, right after the start (SOI).
-/// An XMP packet too long for one segment is left out, so a copy from a PNG or TIFF with a long
-/// editing history is still made.
+/// In an APP1 segment of Adobe's name, right after the start (SOI). An XMP packet too long for one
+/// segment is left out, so a copy from a PNG or TIFF with a long editing history is still made.
 fn jpeg_with_xmp(jpeg: &[u8], xmp: &[u8]) -> Result<Vec<u8>, ShownText> {
     const NAME: &[u8] = b"http://ns.adobe.com/xap/1.0/\0";
     let len = 2 + NAME.len() + xmp.len();
     if !jpeg.starts_with(&[0xFF, 0xD8]) {
         return Err(ShownText::untranslated("not a JPEG file"));
     }
-    // shortcut: Extended XMP over several segments is not written; write it if a copy that
-    // keeps such a packet is ever asked for.
+    // shortcut: Extended XMP over several segments is not written; write it if a copy that keeps
+    // such a packet is ever asked for.
     if len > 0xFFFF {
         return Ok(jpeg.to_vec());
     }
@@ -1780,8 +1708,8 @@ fn jpeg_with_xmp(jpeg: &[u8], xmp: &[u8]) -> Result<Vec<u8>, ShownText> {
     Ok(out)
 }
 
-/// `png` with `xmp` in an iTXt chunk named as Adobe's XMP spec says, right after the header
-/// (IHDR), where readers that stop at the pixels find it too.
+/// In an iTXt chunk named as Adobe's XMP spec says, right after the header (IHDR), where readers
+/// that stop at the pixels find it too.
 fn png_with_xmp(png: &[u8], xmp: &[u8]) -> Result<Vec<u8>, ShownText> {
     let mut chunk = b"iTXt".to_vec();
     // Keyword, no compression, no language, no translated keyword, then the text.
@@ -1790,8 +1718,7 @@ fn png_with_xmp(png: &[u8], xmp: &[u8]) -> Result<Vec<u8>, ShownText> {
     png_with_chunk_after_header(png, &chunk)
 }
 
-/// Returns `png` with the chunk `chunk` (its name and data) right after the header (IHDR), with
-/// its length and CRC.
+/// `chunk` is its name and data; the length and CRC are added here.
 fn png_with_chunk_after_header(png: &[u8], chunk: &[u8]) -> Result<Vec<u8>, ShownText> {
     // The 8-byte signature comes first, then IHDR, with its length 13, its name, 13 bytes and a
     // CRC.
@@ -1807,13 +1734,11 @@ fn png_with_chunk_after_header(png: &[u8], chunk: &[u8]) -> Result<Vec<u8>, Show
     Ok(out)
 }
 
-/// Puts the Photoshop resources ("Raw profile type 8bim") of the PNG `old` into the turned
-/// PNG `new`, without their thumbnail and old orientation (`DROPPED_PHOTOSHOP_RESOURCES`). They
-/// hold the IPTC caption, copyright and keywords that ImageMagick writes there. `png_with_chunks`
-/// drops them from every file written with new pixels, because the thumbnail shows the whole
-/// frame, so a crop or copy keeps none of them. Resources whose data is broken stay dropped, as
-/// before. They are taken from the file read once, which the turn refuses when it cannot read
-/// it (`turned_file`), so no failed read is taken for a PNG without them.
+/// Puts the Photoshop resources ("Raw profile type 8bim") of the PNG `old` into the turned PNG
+/// `new`, without `DROPPED_PHOTOSHOP_RESOURCES`. They hold the IPTC caption, copyright and keywords
+/// that ImageMagick writes there. `png_with_chunks` drops them from every file written with new
+/// pixels, because the thumbnail shows the whole frame, so a crop or copy keeps none of them.
+/// Resources whose data is broken stay dropped.
 fn png_with_photoshop_resources(new: &[u8], old: &Source) -> Result<Vec<u8>, ShownText> {
     let resources = (exif::png_metadata(old).photoshop_resources)
         .and_then(|bytes| without_dropped_photoshop_resources(&bytes));
@@ -1829,10 +1754,9 @@ fn png_with_photoshop_resources(new: &[u8], old: &Source) -> Result<Vec<u8>, Sho
     png_with_chunk_after_header(new, &chunk)
 }
 
-/// Returns Photoshop's image resources `bytes` without the thumbnails and the copies of the EXIF
-/// and XMP (`DROPPED_PHOTOSHOP_RESOURCES`). Each resource is a signature, an ID, a name of even
-/// length and its data, padded to even. Returns `None` when a resource runs past the end, so
-/// that resources that cannot be read are never kept with a thumbnail inside.
+/// Each resource is a signature, an ID, a name of even length and its data, padded to even. `None`
+/// when a resource runs past the end, so that resources that cannot be read are never kept with a
+/// thumbnail inside.
 fn without_dropped_photoshop_resources(bytes: &[u8]) -> Option<Vec<u8>> {
     let (mut kept, mut at) = (Vec::new(), 0);
     while at < bytes.len() {
@@ -1854,14 +1778,13 @@ fn without_dropped_photoshop_resources(bytes: &[u8]) -> Option<Vec<u8>> {
     Some(kept)
 }
 
-/// The PNG `new` with the chunks of `old` that still hold for its pixels put after its header.
-/// They are text, physical size, time, colour space and the HDR colour chunks (cICP, mDCV,
-/// cLLI, in both spellings), which hold for the same pixel values. The profile is
-/// not taken, because it is written anew from the decoder's reading of it, which the PNG allows
-/// only before the pixels, nor what depends on how the pixels are stored (palette,
-/// transparency, bit depth). A chunk of EXIF, XMP or Photoshop resources
+/// The PNG `new` with the chunks of `old` that still hold for its pixels put after its header:
+/// text, physical size, time, colour space and the HDR colour chunks (cICP, mDCV, cLLI, in both
+/// spellings). The profile is not taken, because it is written anew from the decoder's reading of
+/// it, which the PNG allows only before the pixels, nor what depends on how the pixels are stored
+/// (palette, transparency, bit depth). A chunk of EXIF, XMP or Photoshop resources
 /// (`exif::png_metadata_kind`) is dropped only when `carries` says the new file holds that kind
-/// anew, and it is kept otherwise.
+/// anew.
 fn png_with_chunks(
     new: &[u8],
     old: &[u8],
@@ -1905,7 +1828,7 @@ fn png_with_chunks(
     [&new[..end], &kept, &new[end..]].concat()
 }
 
-/// The CRC that PNG chunks end with (ISO 3309), bit by bit. It runs once for each saved image.
+/// As PNG chunks end with (ISO 3309), bit by bit. It runs once for each saved image.
 pub(crate) fn crc32(bytes: &[u8]) -> u32 {
     let mut crc = !0u32;
     for &b in bytes {
@@ -1917,8 +1840,7 @@ pub(crate) fn crc32(bytes: &[u8]) -> u32 {
     !crc
 }
 
-/// Whether a WebP file is lossless (a VP8L image) or lossy (VP8). Returns `None` if neither is
-/// found.
+/// A VP8L image, or a lossy one (VP8). `None` if neither is found.
 pub fn webp_lossless<'a>(file: impl ImageBytes<'a>) -> Option<bool> {
     use std::io::{Read, Seek, SeekFrom};
     let mut file = file.open_reader().ok()?;
@@ -1927,8 +1849,7 @@ pub fn webp_lossless<'a>(file: impl ImageBytes<'a>) -> Option<bool> {
     if &head[..4] != b"RIFF" || &head[8..] != b"WEBP" {
         return None;
     }
-    // The chunks come after the header. An extended file has VP8X, ICCP, ALPH … before the
-    // image.
+    // The chunks come after the header. An extended file has VP8X, ICCP, ALPH … before the image.
     let mut chunk = [0; 8];
     while file.read_exact(&mut chunk).is_ok() {
         match &chunk[..4] {
@@ -1943,9 +1864,8 @@ pub fn webp_lossless<'a>(file: impl ImageBytes<'a>) -> Option<bool> {
     None
 }
 
-/// `img` as a lossy WebP of `quality`, encoded by ffmpeg in memory, because the `image` crate
-/// writes only lossless ones. Its errors are read beside it, and it is stopped after
-/// `external::PROGRAM_TIME_LIMIT`.
+/// Encoded by ffmpeg in memory, because the `image` crate writes only lossless ones. Its errors are
+/// read beside it, and it is stopped after `external::PROGRAM_TIME_LIMIT`.
 pub fn lossy_webp(img: &image::DynamicImage, quality: u8) -> Result<Vec<u8>, ShownText> {
     use std::io::Write;
     let mut png = Vec::new();
@@ -1967,8 +1887,8 @@ pub fn lossy_webp(img: &image::DynamicImage, quality: u8) -> Result<Vec<u8>, Sho
         .stdin(std::process::Stdio::piped())
         .spawn()
         .map_err(|e| crate::tf!("a lossy WebP needs ffmpeg to be saved: {e}", e))?;
-    // The image is written in a thread of its own while its output is read, so neither pipe
-    // fills and stops it.
+    // The image is written in a thread of its own while its output is read, so neither pipe fills
+    // and stops it.
     let mut stdin = child.stdin.take();
     let feed = threads::spawn(Busy::NoPointer(Unwaited::CallerWaits), move || {
         drop(stdin.as_mut().map(|i| i.write_all(&png)))
@@ -1988,9 +1908,9 @@ pub fn lossy_webp(img: &image::DynamicImage, quality: u8) -> Result<Vec<u8>, Sho
     }
 }
 
-/// `webp` with an ICCP, EXIF or XMP chunk (`name`), and its flag set in the extended format's
-/// VP8X header, which is made for a simple file. The format puts the ICC profile before the
-/// image's data and EXIF and XMP at the end, EXIF before XMP.
+/// An ICCP, EXIF or XMP chunk (`name`), and its flag set in the extended format's VP8X header,
+/// which is made for a simple file. The format puts the ICC profile before the image's data and
+/// EXIF and XMP at the end, EXIF before XMP.
 pub fn webp_with_chunk(
     webp: &[u8],
     name: &[u8; 4],
@@ -2044,9 +1964,8 @@ pub fn webp_with_chunk(
 
 #[cfg(test)]
 mod tests {
-    /// A copy of the shown image is made only of the file whose picture was shown. A file that
-    /// has taken its name since (a sync tool, another window's Rename Many) is not copied,
-    /// cropped or saved with the part and the marks meant for the other.
+    /// Risk: a file that has taken its name since (a sync tool, another window's Rename Many) is
+    /// copied, cropped or saved with the part and the marks meant for the other.
     #[test]
     fn a_copy_is_made_only_of_the_file_shown() {
         let dir = crate::support::test_support::temp_dir();
@@ -2077,7 +1996,7 @@ mod tests {
         assert!(!dir.join("a-cropped.png").exists());
     }
 
-    /// An XMP packet too long for one APP1 segment is left out of a JPEG, not a failed save.
+    /// One too long for one APP1 segment is left out, not a failed save.
     #[test]
     fn a_jpeg_without_an_xmp_too_long() {
         let jpeg = [0xFF, 0xD8, 0xFF, 0xD9];
@@ -2087,8 +2006,7 @@ mod tests {
         assert!(super::jpeg_with_xmp(b"GIF89a", b"<x/>").is_err());
     }
 
-    /// A damaged PNG or WebP given a chunk is refused or carried on as far as it goes, with no
-    /// panic. A damaged JPEG, PNG or WebP is looked at for its end with no panic.
+    /// Or a damaged JPEG, PNG or WebP looked at for its end.
     #[test]
     fn survives_broken_files_given_a_chunk() {
         let mut png = Vec::new();
@@ -2153,7 +2071,7 @@ mod tests {
         }
     }
 
-    /// A PNG chunk named `name` holding `data`, with its length and CRC.
+    /// With its length and CRC.
     fn png_chunk(name: &[u8], data: &[u8]) -> Vec<u8> {
         let mut c = (data.len() as u32).to_be_bytes().to_vec();
         let body = [name, data].concat();
@@ -2162,7 +2080,6 @@ mod tests {
         c
     }
 
-    /// A PNG of `width` by `height` black pixels.
     fn black_png(width: u32, height: u32) -> Vec<u8> {
         let mut png = Vec::new();
         image::RgbImage::new(width, height)
@@ -2171,8 +2088,7 @@ mod tests {
         png
     }
 
-    /// A turned image with another name (a hard link) is saved, and the window is told once
-    /// that the other name keeps the old image. A file with one name is saved without that note.
+    /// The window is told once. A file with one name is saved without that note.
     #[test]
     fn tells_that_a_hard_link_keeps_the_old_image() {
         let dir = crate::support::test_support::temp_dir();
@@ -2192,8 +2108,8 @@ mod tests {
         );
         super::save_rotated(&alone, false, 1, false, 90).unwrap();
         assert_eq!(noted(), None);
-        // A save that fails after the file was found writable (a GIF is not turned) gives no
-        // note, as the other names were not left behind.
+        // A save that fails after the file was found writable (a GIF is not turned) gives no note,
+        // as the other names were not left behind.
         let (gif, gif_link) = (dir.join("g.gif"), dir.join("h.gif"));
         std::fs::write(&gif, "GIF89a").unwrap();
         std::fs::hard_link(&gif, &gif_link).unwrap();
@@ -2201,8 +2117,7 @@ mod tests {
         assert_eq!(noted(), None);
     }
 
-    /// A turned PNG keeps its extended attributes, where KDE's Dolphin keeps its tags. Before,
-    /// the new file had none, so a turn in Glimt lost them without a word.
+    /// KDE's Dolphin keeps its tags there. Risk: a turn in Glimt loses them without a word.
     #[test]
     fn a_turned_image_keeps_its_extended_attributes() {
         use crate::support::test_support::{attribute, set_attribute};
@@ -2218,7 +2133,7 @@ mod tests {
         }
     }
 
-    /// A PNG turned keeps its text and DPI, and nothing tied to how the old pixels were stored.
+    /// Its text and DPI, and nothing tied to how the old pixels were stored.
     #[test]
     fn keeps_png_chunks() {
         use image::ImageEncoder;
@@ -2243,8 +2158,8 @@ mod tests {
         assert!(!has(b"tRNS") && !has(b"iTXt") && !has(b"zTXt"));
         let dec = image::codecs::png::PngDecoder::new(std::io::Cursor::new(&out)).unwrap();
         assert_eq!(image::ImageDecoder::dimensions(&dec), (2, 2));
-        // Turned a quarter (a 2×3 picture now), pHYs across and down are swapped, and its CRC
-        // is right.
+        // Turned a quarter (a 2×3 picture now), pHYs across and down are swapped, and its CRC is
+        // right.
         let mut tall = Vec::new();
         image::codecs::png::PngEncoder::new(&mut tall)
             .write_image(&[0; 2 * 3 * 3], 2, 3, image::ExtendedColorType::Rgb8)
@@ -2262,9 +2177,7 @@ mod tests {
         image::codecs::png::PngDecoder::new(std::io::Cursor::new(&out)).unwrap();
     }
 
-    /// A PNG of 204×98 dpi written a quarter turned, in place or as a copy, has its DPI across
-    /// and down swapped, so it prints as it did. Before, a copy kept them as they were and
-    /// printed stretched, because only the turn in place passed the flag.
+    /// In place or as a copy, so a scan of 204×98 dpi prints as it did.
     #[test]
     fn a_quarter_turn_swaps_the_dpi_of_every_png_written() {
         let dir = crate::support::test_support::temp_dir();
@@ -2318,8 +2231,7 @@ mod tests {
         assert_eq!(dpi(&file), swapped);
     }
 
-    /// A JPEG is written also when its EXIF block is larger than an APP1 segment holds, without
-    /// the block, and a block that fits is kept. A RAW's EXIF can be that large.
+    /// Larger than an APP1 segment holds, as a RAW's EXIF can be. A block that fits is kept.
     #[test]
     fn a_jpeg_is_written_without_an_exif_block_too_large() {
         use crate::support::test_support::CANON_EXIF;
@@ -2342,8 +2254,7 @@ mod tests {
         assert_eq!(exif_of(large), None);
     }
 
-    /// A derived file is written from pixels its format holds: a float image as a 16-bit PNG,
-    /// and grey as a grey JPEG. Before, a PNG of a 32-bit float TIFF failed to be written.
+    /// A float image as a 16-bit PNG, and grey as a grey JPEG.
     #[test]
     fn a_derived_file_has_pixels_its_format_holds() {
         use image::ImageDecoder;
@@ -2375,10 +2286,8 @@ mod tests {
         );
     }
 
-    /// A derived file has the image's profile only where it describes the pixels written: a
-    /// Gray profile with grey pixels, an RGB one with RGB pixels, and a CMYK one with neither.
-    /// Before, a grey JPEG copied as a WebP, or a CMYK JPEG decoded to RGB, kept a profile of
-    /// other pixels, which other programs showed in wrong colours.
+    /// A Gray profile with grey pixels, an RGB one with RGB pixels, and a CMYK one with neither.
+    /// Risk: other programs show the file in wrong colours.
     #[test]
     fn a_derived_file_has_a_profile_only_for_its_pixels() {
         use image::ImageDecoder;
@@ -2421,8 +2330,7 @@ mod tests {
         assert_eq!(profile(grey(), &rgb, WebP(false)), Some(rgb.clone()));
     }
 
-    /// A turned PNG given the chunks of a broken one keeps what it can read of them, without a
-    /// panic or a loop.
+    /// A turned PNG given the chunks of a broken one keeps what it can read of them.
     #[test]
     fn survives_broken_png_chunks() {
         let (tall, mut old) = (black_png(2, 3), black_png(3, 2));
@@ -2432,8 +2340,7 @@ mod tests {
         }
     }
 
-    /// A PNG with a palette and transparency keeps every pixel when it is turned, as the manual
-    /// says, though it is written in full colour.
+    /// As the manual says, though it is written in full colour.
     #[test]
     fn a_turned_palette_png_keeps_its_pixels() {
         let dir = crate::support::test_support::temp_dir();
@@ -2454,7 +2361,7 @@ mod tests {
         assert_eq!(before.get_pixel(1, 0).0, [0, 255, 0, 128]);
     }
 
-    /// A Photoshop image resource of the kind `id` holding `data`, with an empty name.
+    /// Of the kind `id`, with an empty name.
     fn photoshop_resource(id: u16, data: &[u8]) -> Vec<u8> {
         let mut resource = [&b"8BIM"[..], &id.to_be_bytes(), &[0, 0]].concat();
         resource.extend((data.len() as u32).to_be_bytes());
@@ -2465,10 +2372,8 @@ mod tests {
         resource
     }
 
-    /// A PNG turned in place keeps its Photoshop resources, where ImageMagick keeps the IPTC
-    /// caption and copyright, without the thumbnail among them. Before, a turn dropped them all,
-    /// as a crop does (`a_crop_keeps_no_picture_of_the_whole_frame`). The resources' copies of
-    /// the EXIF and XMP go too, because they hold the old orientation.
+    /// ImageMagick keeps the IPTC caption and copyright there. The resources' copies of the EXIF
+    /// and XMP go too, because they hold the old orientation.
     #[test]
     fn a_turned_png_keeps_its_photoshop_resources_without_the_thumbnail() {
         let dir = crate::support::test_support::temp_dir();
@@ -2492,10 +2397,8 @@ mod tests {
         assert_eq!(kept, photoshop_resource(0x0404, b"COPYRIGHT"));
     }
 
-    /// A turn of a PNG whose file cannot be read, so neither for its pixels nor for its
-    /// Photoshop resources, is refused with its name. Before, a failed read of the resources was
-    /// taken for a PNG without them, and the turn wrote the photo's own file anew without its
-    /// IPTC caption, copyright and keywords, untold.
+    /// With the file's name. Risk: the turn writes the photo's own file anew without its IPTC
+    /// caption, copyright and keywords, untold.
     #[test]
     fn a_turn_is_refused_when_its_photoshop_resources_cannot_be_read() {
         let dir = crate::support::test_support::temp_dir();
@@ -2504,9 +2407,8 @@ mod tests {
         assert!(refused.contains("gone.png"), "{refused}");
     }
 
-    /// A file that says it is a PNG but whose decoder cannot be made is not taken for a still
-    /// image. Before, such a failure counted as "not animated", so an animation whose read
-    /// failed once was turned and written anew with its first frame only.
+    /// Risk: an animation whose read failed once is turned and written anew with its first frame
+    /// only.
     #[test]
     fn a_png_whose_decoder_cannot_be_made_is_not_called_still() {
         let dir = crate::support::test_support::temp_dir();
@@ -2519,10 +2421,8 @@ mod tests {
         assert!(animated.is_err(), "{animated:?}");
     }
 
-    /// A turn and a copy read their file once, and every step takes what it needs from that
-    /// read (`Source`). Before, each step read the file again, so a share that failed one later
-    /// read made that step's part none, untold: a turned PNG lost its text and DPI (`encode`),
-    /// and a turned WebP its colour profile (`load_unturned`).
+    /// Every step takes what it needs from that read (`Source`). Risk: a share that fails one later
+    /// read loses that step's part untold: a PNG's text and DPI, or a WebP's colour profile.
     #[test]
     fn a_turn_or_a_copy_reads_its_file_once() {
         use crate::images::decode::OPENS;
@@ -2551,7 +2451,6 @@ mod tests {
         assert!(counted.iter().all(|(.., n)| *n == 1), "{counted:?}");
     }
 
-    /// Photoshop resources broken in thousands of ways are read without a panic or a loop.
     #[test]
     fn survives_broken_photoshop_resources() {
         let resources = [
@@ -2564,8 +2463,7 @@ mod tests {
         }
     }
 
-    /// WebP files broken in thousands of ways are told lossless, lossy or neither without a
-    /// panic or a loop.
+    /// They are told lossless, lossy or neither.
     #[test]
     fn survives_broken_webp() {
         use image::ImageEncoder;
@@ -2581,8 +2479,8 @@ mod tests {
         }
     }
 
-    /// The new bytes replace the image with its permissions. A failed replace leaves no
-    /// temporary file, and the old one as it was.
+    /// With the permissions of the old one. A failed replace leaves no temporary file, and the old
+    /// one as it was.
     #[test]
     fn replaces_images_whole() {
         use std::os::unix::fs::PermissionsExt;
@@ -2617,9 +2515,8 @@ mod tests {
         assert_eq!(super::webp_lossless(&file), None);
     }
 
-    /// A PNG turned keeps its XMP and EXIF when they come after the pixels, where ExifTool adds
-    /// XMP. Before, the decoder read neither, and the turned PNG dropped both chunks, so the
-    /// keywords were lost from the user's own file.
+    /// ExifTool adds XMP there, and the decoder does not read it. Risk: the keywords are lost from
+    /// the user's own file.
     #[test]
     fn a_turned_png_keeps_the_metadata_after_its_pixels() {
         use image::ImageDecoder;
@@ -2654,10 +2551,9 @@ mod tests {
         assert!(rows.contains(&("Camera", "Canon".to_string())), "{rows:?}");
     }
 
-    /// A PNG turned keeps the XMP and EXIF that sit only in a chunk the turn drops: ImageMagick's
-    /// raw XMP profile, XMP compressed after the pixels, and a raw EXIF profile after them.
-    /// Before, the turn dropped each of these chunks without reading it, so the keywords or the
-    /// camera and date were lost from the user's own file.
+    /// XMP and EXIF that sit only there: ImageMagick's raw XMP profile, XMP compressed after the
+    /// pixels, and a raw EXIF profile after them. Risk: the keywords or the camera and date are
+    /// lost from the user's own file.
     #[test]
     fn a_turned_png_keeps_metadata_in_every_chunk_it_drops() {
         use crate::support::test_support::{CANON_EXIF, png_with_texts, raw_profile_text};
@@ -2708,12 +2604,10 @@ mod tests {
         assert!(lost.is_empty(), "lost: {lost:?}");
     }
 
-    /// Every chunk of what is said about a PNG that a PNG written with new pixels drops, when the
-    /// new file carries every kind of metadata, is one that `exif::png_metadata` reads back, and
-    /// none is dropped when the new file carries none. The chunks are every text chunk of
-    /// `PNG_METADATA_TEXT` and others, eXIf, and the colour and size chunks that hold for the
-    /// same pixel values. A list of dropped chunks kept apart from the reader once dropped XMP
-    /// and EXIF that nothing read, and the HDR colour chunks were dropped as well.
+    /// By `exif::png_metadata`, when the new file carries every kind of metadata, and none is
+    /// dropped when it carries none. The chunks are every text chunk of `PNG_METADATA_TEXT` and
+    /// others, eXIf, and the colour and size chunks that hold for the same pixel values. Risk: a
+    /// list of dropped chunks kept apart from the reader drops XMP and EXIF that nothing read.
     #[test]
     fn a_png_chunk_is_dropped_only_when_it_is_read_back() {
         use crate::support::test_support::{CANON_EXIF, raw_profile_text};
@@ -2775,8 +2669,8 @@ mod tests {
         }
     }
 
-    /// A PNG turned upright by its EXIF orientation and then a quarter turn keeps its EXIF,
-    /// with an upright orientation, and its XMP.
+    /// Turned upright by its EXIF orientation and then a quarter turn. The EXIF is kept with an
+    /// upright orientation, and so is the XMP.
     #[test]
     fn saves_rotated_png_with_exif() {
         use image::{ImageDecoder, ImageEncoder};
@@ -2841,9 +2735,8 @@ mod tests {
         assert_eq!(image::image_dimensions(&file).unwrap(), (2, 4));
     }
 
-    /// An image is saved as the view showed it, also with a mirroring orientation. It is turned
-    /// by it with Auto Rotate on, as it is without, and in both cases has an upright
-    /// orientation after.
+    /// Also with a mirroring orientation: turned by it with Auto Rotate on, and as it is without.
+    /// In both cases it has an upright orientation after.
     #[test]
     fn saves_rotated_as_seen() {
         use image::{ImageDecoder, ImageEncoder};
@@ -2902,8 +2795,8 @@ mod tests {
         assert_eq!(with[20], 0x18);
         let dec = image::codecs::webp::WebPDecoder::new(std::io::Cursor::new(with)).unwrap();
         assert!(dec.color_type().has_alpha());
-        // An ICC profile goes before the image's data, also after EXIF was added, and is read
-        // back. A turned lossy WebP lost it, as ffmpeg drops it.
+        // An ICC profile goes before the image's data, also after EXIF was added, and is read back.
+        // ffmpeg drops the one of a lossy WebP.
         let icc = moxcms::ColorProfile::new_display_p3().encode().unwrap();
         let with = super::webp_with_chunk(&webp, b"EXIF", exif, 5, 3).unwrap();
         let with = super::webp_with_chunk(&with, b"ICCP", &icc, 5, 3).unwrap();
@@ -2922,8 +2815,8 @@ mod tests {
         assert_eq!(super::crc32(b"IEND"), 0xae42_6082);
     }
 
-    /// A part is saved as a new JPEG beside the image, as the view shows it, with its XMP. A
-    /// second is never saved over the first, and the image itself is untouched.
+    /// A new JPEG beside the image, as the view shows it, with its XMP. A second is never saved
+    /// over the first, and the image itself is untouched.
     #[test]
     fn saves_a_cropped_copy() {
         use image::ImageDecoder;
@@ -2979,10 +2872,9 @@ mod tests {
         assert!(super::save_cropped(&file, &how(0, [8, 0, 9, 8]), &Default::default()).is_err());
     }
 
-    /// A PNG whose EXIF is only in the text chunk exiv2 (digiKam, GIMP) and older ImageMagick
-    /// write keeps it when turned in place and when cropped: in an eXIf chunk, upright, and
-    /// without the old text chunk, which other programs would read the old way up. Before, the
-    /// chunk was dropped and nothing took its EXIF over, so the date taken and camera were lost.
+    /// As exiv2 (digiKam, GIMP) and older ImageMagick write it, when turned in place and when
+    /// cropped: in an eXIf chunk, upright, and without the old text chunk, which other programs
+    /// would read the old way up.
     #[test]
     fn png_exif_in_text_is_kept() {
         use crate::support::test_support::{CANON_EXIF, png_with_raw_profile};
@@ -3026,9 +2918,8 @@ mod tests {
         );
     }
 
-    /// A copy of a HEIC or RAW photo takes the EXIF the panel shows, which the image crate
-    /// cannot read from them, as a bare TIFF block cut to what its directories name. Before, a
-    /// copy of such a photo had no EXIF, and a RAW's whole 1 MB head would not fit a JPEG.
+    /// The EXIF the panel shows, which the image crate cannot read from them, as a bare TIFF block
+    /// cut to what its directories name, as a RAW's whole 1 MB head would not fit a JPEG.
     #[test]
     fn a_copy_of_a_heic_or_raw_keeps_its_exif() {
         use crate::support::test_support::CANON_EXIF;
@@ -3063,10 +2954,9 @@ mod tests {
         }
     }
 
-    /// A copy or turn of a photo whose EXIF cannot be read, as when a share stops answering
-    /// between the read of the pixels and that of the metadata, is refused with the photo's
-    /// name. Before, the failed read was taken for a photo without EXIF, and the copy was
-    /// written without its camera, date and place, untold.
+    /// As when a share stops answering between the read of the pixels and that of the metadata. A
+    /// turn too, and the refusal names the photo. Risk: the copy is written without its camera,
+    /// date and place, untold.
     #[test]
     fn a_copy_is_refused_when_its_exif_cannot_be_read() {
         let dir = crate::support::test_support::temp_dir();
@@ -3079,10 +2969,8 @@ mod tests {
         }
     }
 
-    /// A RAW's metadata read through the image crate that fails as a read of the file, as on a
-    /// share that dropped after the preview was read, refuses the copy. Before, every failure
-    /// of a RAW's read was taken for no XMP, and the copy lost the keywords in the file. What the
-    /// image crate cannot make out of a RAW, as a TIFF, is still none.
+    /// As on a share that dropped after the preview was read. What the image crate cannot make out
+    /// of a RAW, as a TIFF, is no metadata. Risk: the copy loses the keywords in the file.
     #[test]
     fn a_raw_whose_file_cannot_be_read_is_not_copied_without_its_metadata() {
         let io = |kind| image::ImageError::IoError(std::io::Error::from(kind));
@@ -3109,11 +2997,8 @@ mod tests {
         assert!(!super::is_failed_read(&limits, true));
     }
 
-    /// A copy of a TIFF too large to be read whole, such as a large scan, keeps the XMP at its
-    /// start (its keywords), read from the file as Glimt 0.99 read it. Before, such a copy was
-    /// made without its metadata, untold. Its XMP is longer than a 32nd of its pixels' bytes, as
-    /// a Photoshop file's history can be, which the image crate's read refused, and the copy
-    /// with it.
+    /// Such as a large scan, with its XMP at its start. It is longer here than a 32nd of its
+    /// pixels' bytes, as a Photoshop file's history can be, which the image crate's read refuses.
     #[test]
     fn a_copy_of_a_tiff_too_large_to_be_read_whole_keeps_its_xmp() {
         let dir = crate::support::test_support::temp_dir();
@@ -3166,10 +3051,9 @@ mod tests {
         assert!(kept.iter().all(|(_, k)| *k == Ok(true)), "{kept:?}");
     }
 
-    /// The keywords of a TIFF or DNG whose first image is raw sensor data (CFA), which the tiff
-    /// crate does not decode, are shown, and a copy keeps them, and so are those of an ORF or RW2,
-    /// whose headers differ from a TIFF's. Before, its XMP was read as none, so a keyword edit
-    /// started a sidecar that hid the file's own keywords.
+    /// The tiff crate does not decode CFA. The keywords are shown, and a copy keeps them, and so
+    /// are those of an ORF or RW2, whose headers differ from a TIFF's. Risk: a keyword edit starts
+    /// a sidecar that hides the file's own keywords.
     #[test]
     fn a_tiff_whose_first_image_is_raw_sensor_data_keeps_its_xmp() {
         let dir = crate::support::test_support::temp_dir();
@@ -3218,9 +3102,8 @@ mod tests {
         }
     }
 
-    /// A copy of a file too large to be read whole, of a format the image crate does not know
-    /// (a PSB that an added format reads), has no metadata it could keep, and is made. Before,
-    /// the refusal by its size was taken for a failed read, and Save As and Crop refused it.
+    /// One of a format the image crate does not know (a PSB that an added format reads) has no
+    /// metadata a copy could keep. Risk: Save As and Crop refuse it.
     #[test]
     fn a_file_too_large_to_be_read_whole_is_copied_without_metadata() {
         let dir = crate::support::test_support::temp_dir();
@@ -3235,10 +3118,9 @@ mod tests {
         assert!(exif.is_none() && xmp.is_none());
     }
 
-    /// A photo whose XMP cannot be read (here compressed, with its data broken) is neither turned
-    /// nor copied, and its file is left as it was. Before, the failed read was taken for a photo
-    /// without XMP, so a turn wrote the photo's own file anew without its keywords, comment and
-    /// stars, untold. A copy with its metadata stripped reads none, and is still made.
+    /// Here it is compressed, with its data broken. A copy with its metadata stripped reads none,
+    /// and is still made. Risk: a turn writes the photo's own file anew without its keywords,
+    /// comment and stars, untold.
     #[test]
     fn a_photo_whose_xmp_cannot_be_read_is_not_written_without_it() {
         let dir = crate::support::test_support::temp_dir();
@@ -3260,10 +3142,8 @@ mod tests {
             .unwrap();
     }
 
-    /// A PNG turned keeps its whole EXIF block, also what lies past the values its directories
-    /// name, and an Exif directory named by a pointer of type IFD (13), as libtiff writes it.
-    /// Before, the turned file got the block cut as for a copy, which lost both, and with them
-    /// the date the photo was taken.
+    /// Also what lies past the values its directories name, and an Exif directory named by a
+    /// pointer of type IFD (13), as libtiff writes it. Risk: the date the photo was taken is lost.
     #[test]
     fn a_turned_png_keeps_its_whole_exif() {
         use crate::support::test_support::CANON_EXIF;
@@ -3287,9 +3167,9 @@ mod tests {
         assert_eq!(upright, Some(image::metadata::Orientation::NoTransforms));
     }
 
-    /// A WebP whose EXIF chunk starts with "Exif\0\0", as some programs write it, gives a
-    /// JPEG or PNG copy an EXIF block that starts with its TIFF header. Before, a JPEG copy had
-    /// the header twice and a PNG copy an eXIf chunk no program reads.
+    /// The chunk starts with "Exif\0\0", as some programs write it. The copy's block starts with
+    /// its TIFF header. Risk: a JPEG copy has the header twice, and a PNG copy an eXIf chunk no
+    /// program reads.
     #[test]
     fn a_copy_of_a_webp_with_an_exif_header_has_one() {
         use crate::support::test_support::CANON_EXIF;
@@ -3332,8 +3212,7 @@ mod tests {
         }
     }
 
-    /// Save As saves smaller and in another format, with its extension made the format's and
-    /// the metadata kept or left out, and never over the image itself.
+    /// With its extension made the format's and the metadata kept or left out.
     #[test]
     fn saves_as_another_format_and_size() {
         use image::{ImageDecoder, ImageEncoder};
@@ -3409,8 +3288,7 @@ mod tests {
         assert_eq!(image::image_dimensions(&file).unwrap(), (400, 200));
     }
 
-    /// Save As refuses when the look at whether the chosen name is the image itself fails.
-    /// Before, the failure was taken for another file, and the image was written over.
+    /// Whether the chosen name is the image itself. Risk: the image is written over.
     #[test]
     fn save_as_refuses_when_the_look_at_the_name_fails() {
         use crate::files::file_io::fingerprint;
@@ -3440,8 +3318,8 @@ mod tests {
         assert_eq!(std::fs::read(&a).unwrap(), before);
     }
 
-    /// Save As replaces only the file the chooser let it replace. A file put at a name that was
-    /// free at the pick, or put in the place of the file picked, stays as it is.
+    /// A file put at a name that was free at the pick, or put in the place of the file picked,
+    /// stays as it is.
     #[test]
     fn saves_as_only_over_the_file_picked() {
         use crate::files::file_io::fingerprint;
@@ -3474,8 +3352,7 @@ mod tests {
         assert_eq!(image::image_dimensions(&b).unwrap(), (4, 4));
     }
 
-    /// A crop of a file whose name is not UTF-8 keeps that name's bytes. "caf\xe9.png" became
-    /// "caf\u{FFFD}-cropped.png", a name the user never chose.
+    /// Risk: "caf\xe9.png" becomes "caf\u{FFFD}-cropped.png", a name the user never chose.
     #[test]
     fn a_crop_keeps_a_name_that_is_not_utf8() {
         use std::os::unix::ffi::{OsStrExt, OsStringExt};
@@ -3506,8 +3383,8 @@ mod tests {
         );
     }
 
-    /// An XMP packet as Photoshop or Bridge writes one, with keywords, a thumbnail of the whole
-    /// frame, the pixel sizes as attributes and an orientation.
+    /// As Photoshop or Bridge writes it, with keywords, a thumbnail of the whole frame, the pixel
+    /// sizes as attributes and an orientation.
     const BRIDGE_XMP: &str = "<x:xmpmeta xmlns:x=\"adobe:ns:meta/\"><rdf:RDF>\
         <rdf:Description tiff:Orientation=\"6\" tiff:ImageWidth=\"8\" \
         exif:PixelYDimension='8'><dc:subject><rdf:Bag><rdf:li>beach</rdf:li></rdf:Bag>\
@@ -3515,11 +3392,10 @@ mod tests {
         <xmpGImg:image>/9j/WHOLEFRAME</xmpGImg:image></rdf:li></rdf:Alt></xmp:Thumbnails>\
         <xap:Thumbnails/></rdf:Description></rdf:RDF></x:xmpmeta>";
 
-    /// A crop keeps no picture of the whole frame: not in its XMP (xmp:Thumbnails), nor in its
-    /// sidecar's, nor in a PNG's Photoshop resources ("Raw profile type 8bim"). It keeps the
-    /// keywords and a PNG's comment, and its sidecar's orientation is upright as its pixels.
-    /// The XMP's thumbnail was copied as it was, so a face cropped out and shared still had
-    /// the whole photo inside.
+    /// Not in its XMP (xmp:Thumbnails), nor in its sidecar's, nor in a PNG's Photoshop resources
+    /// ("Raw profile type 8bim"). It keeps the keywords and a PNG's comment, and its sidecar's
+    /// orientation is upright as its pixels. Risk: a face cropped out and shared still has the
+    /// whole photo inside.
     #[test]
     fn a_crop_keeps_no_picture_of_the_whole_frame() {
         let dir = crate::support::test_support::temp_dir();
@@ -3561,10 +3437,8 @@ mod tests {
         assert!(has(&side, "tiff:Orientation=\"1\""));
     }
 
-    /// A turn saved sets the orientation in the photo's sidecar too, so digiKam, which reads
-    /// the sidecar first, shows it turned as Glimt does. A JPEG's sidecar gets the new EXIF
-    /// orientation, and a PNG turned in its pixels gets 1 and loses the old thumbnail. Before,
-    /// only the XMP inside a JPEG was set, and the sidecar turned the photo back.
+    /// A JPEG's sidecar gets the new EXIF orientation, and a PNG turned in its pixels gets 1 and
+    /// loses the old thumbnail. Risk: digiKam, which reads the sidecar first, turns the photo back.
     #[test]
     fn a_turn_saved_sets_its_sidecar() {
         let dir = crate::support::test_support::temp_dir();
@@ -3588,9 +3462,8 @@ mod tests {
         assert!(!has(&png, "WHOLEFRAME") && has(&png, "<rdf:li>beach</rdf:li>"));
     }
 
-    /// A turn saved to a read-only JPEG or PNG is refused, and its sidecar is left byte for
-    /// byte as it was. Before, the sidecar was changed before the image was refused, so it said
-    /// the JPEG was turned, and the PNG's lost its thumbnail and pixel sizes for good.
+    /// Byte for byte, for a read-only JPEG or PNG. Risk: the sidecar says the JPEG was turned, and
+    /// the PNG's loses its thumbnail and pixel sizes for good.
     #[test]
     fn a_refused_turn_leaves_its_sidecar() {
         use std::os::unix::fs::PermissionsExt;
@@ -3613,10 +3486,8 @@ mod tests {
         }
     }
 
-    /// A turn saved whose rename surely fails after its sidecar was set (a file held open on a
-    /// share, EBUSY) leaves the image and its sidecar byte for byte as they were. Before, the
-    /// JPEG's sidecar said it was turned while the JPEG was not, and the PNG's lost its
-    /// thumbnail.
+    /// Byte for byte, and the image too, when the rename surely fails after the sidecar was set (a
+    /// file held open on a share, EBUSY).
     #[test]
     fn a_turn_whose_rename_fails_leaves_its_sidecar() {
         let dir = crate::support::test_support::temp_dir();
@@ -3647,10 +3518,9 @@ mod tests {
         );
     }
 
-    /// Save As over a file whose rename surely fails (a file held open on a share, EBUSY, or
-    /// another user's file in a folder with the sticky bit, EPERM) leaves that file and its
-    /// sidecar as they were, with nothing hidden left beside them. Before, the sidecar was
-    /// removed before the rename, and lost for good.
+    /// When it surely fails (a file held open on a share, EBUSY, or another user's file in a folder
+    /// with the sticky bit, EPERM), with nothing hidden left beside the file. Risk: the sidecar is
+    /// lost for good.
     #[test]
     fn a_save_as_whose_rename_fails_keeps_the_sidecar() {
         use crate::files::file_io::fingerprint;
@@ -3679,10 +3549,8 @@ mod tests {
         }
     }
 
-    /// Save As over a file on a share that renamed the copy over it and lost its answer (EIO)
-    /// is saved: the copy has its own sidecar, and the replaced file's is not left hidden.
-    /// Before, the copy was told as not saved, without its sidecar, and the replaced file's
-    /// sidecar stayed under a hidden name.
+    /// A share renamed the copy over the file and lost its answer (EIO). The copy has its own
+    /// sidecar, and the replaced file's is not left hidden.
     #[test]
     fn a_save_as_whose_rename_lost_its_answer_is_saved() {
         use crate::files::file_io::fingerprint;
@@ -3708,11 +3576,9 @@ mod tests {
         );
     }
 
-    /// Save As whose set-aside of the replaced file's sidecar was done on a share that lost its
-    /// answer, while the look at the sidecar's name fails too, leaves the file and names both the
-    /// sidecar and the hidden name it may be at. Before, the error named only the sidecar
-    /// ("b.png.xmp: Input/output error"), and the sidecar stayed hidden under a name no message
-    /// gave.
+    /// The share lost its answer, and the look at the sidecar's name fails too. The error names
+    /// both the sidecar and the hidden name it may be at. Risk: the sidecar stays hidden under a
+    /// name no message gave.
     #[test]
     fn a_save_as_whose_sidecar_set_aside_lost_its_answer_names_where_it_is() {
         use crate::files::file_io::fingerprint;
@@ -3740,15 +3606,13 @@ mod tests {
         assert!(told.contains(&side.display().to_string()), "{told}");
     }
 
-    /// Save As and a turn whose rename failed with an error that may mean it was done (EIO)
-    /// put nothing back: the replaced file's sidecar stays aside and is named, and the turned
-    /// image's sidecar keeps its new orientation, which the error says. This holds for a share
-    /// that lost its answer with the new version still beside the name, and for rclone or s3fs
-    /// on S3, which rename by a copy whose delete can fail, also when the copy has the replaced
-    /// file's size and time, as a turn written twice in one second has on a mount that keeps
-    /// whole seconds. Before, a name that still opened as the file that was there counted as a
-    /// rename not done, so the copy got the replaced file's keywords and stars, and the turned
-    /// image got its old orientation back in its sidecar.
+    /// An error that may mean the rename was done (EIO): the replaced file's sidecar stays aside
+    /// and is named, and the turned image's sidecar keeps its new orientation, which the error
+    /// says. This holds for a share that lost its answer with the new version still beside the
+    /// name, and for rclone or s3fs on S3, which rename by a copy whose delete can fail, also when
+    /// the copy has the replaced file's size and time, as a turn written twice in one second has on
+    /// a mount that keeps whole seconds. Risk: the copy gets the replaced file's keywords and
+    /// stars, and the turned image its old orientation in its sidecar.
     #[test]
     fn a_rename_that_may_have_been_done_puts_nothing_back() {
         use crate::files::file_io::fingerprint;
@@ -3808,11 +3672,9 @@ mod tests {
         }
     }
 
-    /// Save As over a file whose sidecar it set aside, when it is not known whether the copy
-    /// took the name, leaves a delete's log by which the next start gives the sidecar back to
-    /// the file, still there as it was. A kill between the set-aside and the image's rename
-    /// leaves the same log. Before, nothing was written down, and the sidecar stayed under its
-    /// hidden name for good.
+    /// When it is not known whether the copy took the name, the file still there as it was. A kill
+    /// between the set-aside and the image's rename leaves the same log. Risk: the sidecar stays
+    /// under its hidden name for good.
     #[test]
     fn the_next_start_gives_back_a_sidecar_save_as_left_aside() {
         use crate::files::file_io::fingerprint;
@@ -3841,9 +3703,7 @@ mod tests {
         );
     }
 
-    /// Save As over a file, when it is not known whether the copy took the name, says that the
-    /// marks and stars of the file there were left at the name, with a sidecar set aside and
-    /// without one. Before, it spoke only of the sidecar, and without one it told nothing.
+    /// With a sidecar set aside and without one.
     #[test]
     fn a_save_as_of_unknown_result_tells_where_the_marks_stay() {
         use crate::files::file_io::fingerprint;
@@ -3866,9 +3726,8 @@ mod tests {
         }
     }
 
-    /// Save As to a name where only a sidecar is, left without its image, is refused with that
-    /// sidecar's path and what to do about it, and a look at it that fails says so. Before,
-    /// both said only "…/b.png.xmp: entity already exists" or the look's error.
+    /// A name where only a sidecar is, left without its image: the refusal gives that sidecar's
+    /// path and what to do about it, and a look at it that fails says so.
     #[test]
     fn a_save_as_refused_for_a_leftover_sidecar_says_why() {
         let dir = crate::support::test_support::temp_dir();
@@ -3897,10 +3756,9 @@ mod tests {
         );
     }
 
-    /// A copy whose sidecar cannot be made after the copy took its name (here a look at the
-    /// sidecar's name fails, as on a share that dropped for a moment) is saved all the same, and
-    /// told as saved without its sidecar. Before, it was told as not saved, so the folder was not
-    /// read again and the copy did not get the original's marks.
+    /// The sidecar cannot be made after the copy took its name (here a look at its name fails, as
+    /// on a share that dropped for a moment). Risk: the folder is not read again, and the copy does
+    /// not get the original's marks.
     #[test]
     fn a_copy_saved_without_its_sidecar_is_told_as_saved() {
         use crate::files::file_io::fingerprint;
@@ -3925,11 +3783,9 @@ mod tests {
         ));
     }
 
-    /// A copy whose own name fits but whose sidecar's name is too long (ENAMETOOLONG) is
-    /// refused before it takes its name when it would have a sidecar, and saved without one
-    /// when stripped. A photo whose own sidecar's name is too long has none, and its copy is
-    /// saved. Before, the crop was told as failed while it was saved without its sidecar, a new
-    /// copy on each try, and a copy of such a photo was refused.
+    /// Its own name fits but its sidecar's is too long (ENAMETOOLONG): it is refused before it
+    /// takes its name when it would have a sidecar, and saved without one when stripped. A photo
+    /// whose own sidecar's name is too long has none, and its copy is saved.
     #[test]
     fn a_copy_near_the_name_length_limit_is_whole_or_not_made() {
         let dir = crate::support::test_support::temp_dir();
@@ -3960,9 +3816,7 @@ mod tests {
         assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 5);
     }
 
-    /// Save As without metadata replaces a file whose sidecar's name would be too long, as such
-    /// a file has no sidecar to set aside. Before, the look before setting the sidecar aside
-    /// lost its error number, ENAMETOOLONG was no longer known, and the save was refused.
+    /// Without metadata, as such a file has no sidecar to set aside.
     #[test]
     fn save_as_replaces_a_file_whose_sidecar_name_is_too_long() {
         use crate::files::file_io::fingerprint;
@@ -3978,8 +3832,7 @@ mod tests {
         assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 2);
     }
 
-    /// The copy of the whole image in `format` (`None` for the original's), with its metadata
-    /// unless `strip`.
+    /// Of the whole image in `format` (`None` for the original's).
     fn copy_as(format: Option<super::Format>, strip: bool) -> super::CopyAs {
         super::CopyAs {
             read: None,
@@ -3996,11 +3849,10 @@ mod tests {
         }
     }
 
-    /// A JPEG, PNG or WebP whose end is not there yet, as one still being copied in, is not
-    /// turned, and it is left byte for byte. Before, a JPEG was turned from the part copied so
-    /// far, and the copier then wrote the rest into the file taken away, so the photo was left
-    /// cut off at its name. The PNG and WebP decoders refuse such a file too, and the end is
-    /// checked for them all the same.
+    /// One whose end is not there yet, as one still being copied in, is left byte for byte. Risk:
+    /// the copier writes the rest into the file taken away, and the photo is left cut off at its
+    /// name. The PNG and WebP decoders refuse such a file too, and the end is checked for them all
+    /// the same.
     #[test]
     fn a_file_cut_short_is_not_turned() {
         let dir = crate::support::test_support::temp_dir();
@@ -4014,8 +3866,8 @@ mod tests {
         let (jpeg, jpeg_bytes) = whole("a.jpg", image::ImageFormat::Jpeg);
         let (png, png_bytes) = whole("b.png", image::ImageFormat::Png);
         let (webp, webp_bytes) = whole("c.webp", image::ImageFormat::WebP);
-        // The JPEG without its end marker, the PNG without its IEND chunk, and the WebP
-        // without its last byte.
+        // The JPEG without its end marker, the PNG without its IEND chunk, and the WebP without its
+        // last byte.
         let cut = [
             (&jpeg, &jpeg_bytes[..jpeg_bytes.len() - 2]),
             (&png, &png_bytes[..png_bytes.len() - 12]),
@@ -4042,9 +3894,8 @@ mod tests {
         crate::metadata::exif::write_orientation(&jpeg, 1, false, true).unwrap();
     }
 
-    /// A JPEG whose image data is not reached is called incomplete or damaged, not still being
-    /// copied, as a wrong segment length before it looks the same. One cut in its image data is
-    /// still being copied.
+    /// Not still being copied, as a wrong segment length before the image data looks the same. One
+    /// cut in its image data is still being copied.
     #[test]
     fn a_jpeg_without_image_data_is_called_damaged() {
         let mut jpeg = Vec::new();
@@ -4065,9 +3916,8 @@ mod tests {
         assert_eq!(super::why_cut_short(&jpeg, true), None);
     }
 
-    /// A camera's MPF JPEG or a phone's motion photo whose copy paused after the main image is
-    /// not turned, and it is left byte for byte. Before, the main image's end marker passed it,
-    /// and the second image or the video was cut off.
+    /// A camera's MPF JPEG or a phone's motion photo whose copy paused there is left byte for byte.
+    /// Risk: the main image's end marker passes it, and the second image or the video is cut off.
     #[test]
     fn a_jpeg_cut_after_its_main_image_is_not_turned() {
         use crate::images::shared_copy::{jpeg_segment, mpf_segment};
@@ -4079,8 +3929,8 @@ mod tests {
             )
             .unwrap();
         let second = main.clone();
-        // The MPF segment goes after SOI, so its TIFF header is at 10 and the main image is
-        // 90 bytes longer.
+        // The MPF segment goes after SOI, so its TIFF header is at 10 and the main image is 90
+        // bytes longer.
         let main_size = (main.len() + 90) as u32;
         let mpf = mpf_segment(
             [0x030000, 0],
@@ -4125,8 +3975,7 @@ mod tests {
         ));
         // ExifTool writes each item's fields as elements when it rewrites the XMP, as when it
         // geotags a photo. These are a Pixel's and a Samsung's motion photo as ExifTool before
-        // 12.87 leaves them. Before, their lengths were read as 0, and a copy cut in the video
-        // was turned.
+        // 12.87 leaves them.
         let pixel = with_xmp(format!(
             "<rdf:Description rdf:about=''>\n <GCamera:MotionPhoto>1</GCamera:MotionPhoto>\n \
              <Container:Directory>\n  <rdf:Seq>\n   <rdf:li rdf:parseType='Resource'>\n    \
@@ -4166,7 +4015,7 @@ mod tests {
         ));
         // ExifTool 12.87 and later write Google's Container with the prefix GContainer. This is
         // ExifTool 13.50's packet of a Pixel's motion photo that it geotagged, with its padding
-        // left out. Before, its lengths were read as 0.
+        // left out.
         let exiftool_13 = with_packet(format!(
             "<?xpacket begin='\u{feff}' id='W5M0MpCehiHzreSzNTczkc9d'?>\n\
              <x:xmpmeta xmlns:x='adobe:ns:meta/' x:xmptk='Image::ExifTool 13.50'>\n\
@@ -4210,11 +4059,11 @@ mod tests {
              </GContainer:Item></rdf:li></rdf:Seq></GContainer:Directory></rdf:Description>",
             video.len()
         ));
-        // Dynamic Depth (a Pixel's portrait photo, Android's depth photo) nests its directory
-        // in Device:Container, in namespaces of its own, and appends its depth images without
-        // MPF. A Pixel's portrait photo names the same depth image and its confidence map in
-        // Google's Container too, and both directories start right after the main image. Before,
-        // the two directories were added up, and this whole photo was taken for a cut one.
+        // Dynamic Depth (a Pixel's portrait photo, Android's depth photo) nests its directory in
+        // Device:Container, in namespaces of its own, and appends its depth images without MPF. A
+        // Pixel's portrait photo names the same depth image and its confidence map in Google's
+        // Container too, and both directories start right after the main image, so they are not
+        // added up.
         let (depth, confidence) = (100, video.len() - 100);
         let items = |container: &str, item: &str| {
             format!(
@@ -4238,8 +4087,7 @@ mod tests {
             items("GContainer", "GItem"),
             items("Container", "Item")
         ));
-        // The first item's Padding lies between the main image and the next item. Before, it
-        // was not counted, and a copy cut in that many last bytes was turned.
+        // The first item's Padding lies between the main image and the next item.
         let padded = with_trailer(
             format!(
                 "<rdf:Description xmlns:Container='http://ns.google.com/photos/1.0/container/' \
@@ -4253,8 +4101,7 @@ mod tests {
             ),
             &[&[0; 60][..], &video].concat(),
         );
-        // RDF/XML may write the directory and its items in default namespaces, without
-        // prefixes. Before, such names were in no namespace, and a cut copy was turned.
+        // RDF/XML may write the directory and its items in default namespaces, without prefixes.
         let default_namespace = with_packet(format!(
             "<rdf:Description><Directory \
              xmlns='http://ns.google.com/photos/1.0/container/'><rdf:Seq>\
@@ -4289,9 +4136,8 @@ mod tests {
             assert!(!super::looks_cut_short(whole, true));
             assert!(super::looks_cut_short(&whole[..whole.len() - 10], true));
         }
-        // The lengths of another document inside a property, here a placed image's in
-        // xmpMM:Pantry, are not the photo's. Before, they were read as its own, and the photo
-        // was taken for one still being copied.
+        // The lengths of another document inside a property, here a placed image's in xmpMM:Pantry,
+        // are not the photo's.
         let pantry = with_xmp(format!(
             "<rdf:Description><xmpMM:Pantry><rdf:Bag><rdf:li><rdf:Description \
              GCamera:MicroVideoOffset=\"99999\">{}</rdf:Description></rdf:li></rdf:Bag>\
@@ -4315,10 +4161,9 @@ mod tests {
         assert_eq!(std::fs::read(&file).unwrap(), cut);
     }
 
-    /// A depth photo whose Dynamic Depth directory is in its extended XMP, where Android's writer
-    /// always puts it, is not turned while its depth images are cut. Before, only the main packet
-    /// was read, and such a photo counted as whole however short it was. A whole photo whose
-    /// extended XMP lacks a part is turned, as no copy still coming in lacks one.
+    /// Android's writer always puts it there. The photo is not turned while its depth images are
+    /// cut. A whole photo whose extended XMP lacks a part is turned, as no copy still coming in
+    /// lacks one.
     #[test]
     fn a_depth_photo_with_its_directory_in_the_extended_xmp_is_read() {
         use crate::images::shared_copy::jpeg_segment;
@@ -4398,9 +4243,9 @@ mod tests {
             &whole[..whole.len() - confidence.len()],
             true
         ));
-        // A whole file whose extended XMP lacks a part, as a tool may leave it, is read by its
-        // main packet alone, which names no directory. Its image data comes after every part,
-        // so a copy still coming in never lacks one.
+        // A whole file whose extended XMP lacks a part, as a tool may leave it, is read by its main
+        // packet alone, which names no directory. Its image data comes after every part, so a copy
+        // still coming in never lacks one.
         assert!(!super::looks_cut_short(&file(&[part(0, first)]), true));
         assert!(!super::looks_cut_short(
             &file(&[part(first.len(), second)]),
@@ -4408,11 +4253,10 @@ mod tests {
         ));
     }
 
-    /// A crafted extended XMP as long as `MAX_EXTENDED_XMP`, of Descriptions that each declare a
-    /// prefix and have a property that the check of what follows the image looks up, is read in
-    /// a fraction of a second. One a byte longer is not read: the main packet is read alone.
-    /// Before, each name was compared with every declaration, about 10^11 comparisons for this
-    /// packet, which took nine minutes, and a packet as long as the file was read.
+    /// As long as `MAX_EXTENDED_XMP`, of Descriptions that each declare a prefix and have a
+    /// property that the check of what follows the image looks up. One a byte longer is not read:
+    /// the main packet is read alone. Risk: each name compared with every declaration is about
+    /// 10^11 comparisons, nine minutes.
     #[test]
     fn a_crafted_extended_xmp_is_read_in_bounded_time() {
         use crate::images::shared_copy::jpeg_segment;
@@ -4464,10 +4308,10 @@ mod tests {
         ));
     }
 
-    /// A JPEG whose own lengths of what follows its image are wrong, as an editor may leave
-    /// them, is turned once it has not changed for a minute, and it keeps what follows its
-    /// image. A `GCamera:MicroVideoOffset` of 0, which means no video, is never counted. Before,
-    /// both were refused for good as if they were still being copied.
+    /// Lengths that are wrong, as an editor may leave them: once it has not changed for a minute,
+    /// the JPEG is turned and keeps what follows its image. A `GCamera:MicroVideoOffset` of 0,
+    /// which means no video, is never counted. Risk: the photo is refused for good as if it were
+    /// still being copied.
     #[test]
     fn a_jpeg_with_stale_trailer_lengths_is_turned_once_it_rests() {
         use crate::images::shared_copy::jpeg_segment;
@@ -4514,9 +4358,9 @@ mod tests {
         assert!(std::fs::read(&file).unwrap().ends_with(&trailer));
     }
 
-    /// A copy drops Lightroom's crop and darktable's history, which were set on the old frame,
-    /// and keeps the rest of the develop settings. Before, a crop of a photo cropped in Lightroom
-    /// or darktable was cropped again there. The image itself keeps them when it is turned.
+    /// Lightroom's crop and darktable's history were set on the old frame. The rest of the develop
+    /// settings stays. Risk: a crop of a photo cropped in Lightroom or darktable is cropped again
+    /// there.
     #[test]
     fn a_copy_drops_other_programs_crop_and_the_image_keeps_it() {
         let xmp = b"<rdf:Description crs:Exposure2012=\"+0.50\" crs:HasCrop=\"True\" \
@@ -4536,16 +4380,14 @@ mod tests {
             );
         }
         assert!(has(&copy, "crs:Exposure2012=\"+0.50\""));
-        // The image's own edits stay when it is turned, a JPEG by its orientation and a PNG or
-        // WebP by its pixels. A turned PNG lost the whole darktable history of its sidecar.
+        // The image's own edits stay when it is turned, a JPEG by its orientation and a PNG or WebP
+        // by its pixels.
         for how in [super::Derived::Oriented(6), super::Derived::Turned] {
             let turned = super::derived_xmp(&packet, how).into_bytes();
             assert!(has(&turned, "crs:CropTop") && has(&turned, "darktable:operation=\"crop\""));
         }
     }
 
-    /// XMP packets broken in thousands of ways are made a derived file's without a panic or a
-    /// loop.
     #[test]
     fn survives_broken_xmp_derived() {
         for bytes in crate::support::test_support::broken(BRIDGE_XMP.as_bytes()) {
@@ -4556,10 +4398,8 @@ mod tests {
         }
     }
 
-    /// A copy gets the sidecar of what it was made from, or none. It never gets the one of a
-    /// file it replaced (b's keywords showed on a copy saved over b.png, also on one saved
-    /// without metadata), nor one left at its name. A copy of a TIFF has the page shown, not the
-    /// first.
+    /// The sidecar of what it was made from, or none: never the one of a file it replaced, nor one
+    /// left at its name. A copy of a TIFF has the page shown, not the first.
     #[test]
     fn a_copy_has_its_own_sidecar_and_page() {
         use tiff::encoder::{TiffEncoder, colortype};
@@ -4619,9 +4459,8 @@ mod tests {
         );
         assert_eq!(std::fs::read(&b).unwrap(), before);
         std::fs::remove_dir(side(&b)).unwrap();
-        // A sidecar left at the crop's name without its image keeps the name taken, as it may
-        // be the only copy of an earlier crop's keywords. Before, the crop took the name and
-        // removed that sidecar.
+        // A sidecar left at the crop's name without its image keeps the name taken, as it may be
+        // the only copy of an earlier crop's keywords.
         let cropped = dir.join("a-cropped.png");
         std::fs::write(side(&cropped), "left").unwrap();
         let part = super::CopyAs {
@@ -4659,7 +4498,7 @@ mod tests {
         );
         assert_eq!(text(&fourth).as_deref(), Some("a's"));
         // A free name that a job log cut short holds is passed over, as the marks it keeps there
-        // for a photo moved away would be replaced by the crop's (R4-1).
+        // for a photo moved away would be replaced by the crop's.
         let held_at_start = std::collections::HashSet::from([dir.join("a-cropped-5.png")]);
         let sixth = dir.join("a-cropped-6.png");
         assert_eq!(
@@ -4705,8 +4544,7 @@ mod tests {
             (img.dimensions(), img.get_pixel(0, 0).0),
             ((6, 2), [0, 0, 255])
         );
-        // Copy Image takes the same, page 2, turned a quarter as shown. (It copied page 1,
-        // unturned.)
+        // Copy Image takes the same, page 2, turned a quarter as shown.
         let turned = super::CopyAs {
             turns: 1,
             ..how(1, false)
@@ -4718,11 +4556,9 @@ mod tests {
         );
     }
 
-    /// A set-aside of the replaced file's sidecar that answers ENOENT on a share, which a share
-    /// that resent a rename it did answers, names both names, also while nothing shows at the
-    /// hidden name, as a share's cache may show it empty. A sidecar that is not there counts as
-    /// none. Before, the hidden name's look decided, and a sidecar hidden behind a cached look
-    /// counted as none and was removed with the hidden name after the save.
+    /// A share that resent a rename it did answers ENOENT, also while nothing shows at the hidden
+    /// name, as a share's cache may show it empty. A sidecar that is not there counts as none.
+    /// Risk: the hidden sidecar counts as none and is removed after the save.
     #[test]
     fn a_set_aside_that_answered_not_found_on_a_share_names_both_names() {
         let dir = crate::support::test_support::temp_dir();
@@ -4749,8 +4585,7 @@ mod tests {
         assert!(no_sidecar.unwrap().is_none());
     }
 
-    /// A copy whose folder's sync fails after it took its name is saved: it gets its sidecar,
-    /// and the failed sync is told. Before, it was told as not saved, without its sidecar.
+    /// It took its name before that, so it gets its sidecar, and the failed sync is told.
     #[test]
     fn a_copy_whose_folder_sync_failed_is_saved_with_its_sidecar() {
         use crate::files::file_io::take_saves_failed;
@@ -4772,9 +4607,8 @@ mod tests {
         assert_eq!(take_saves_failed().len(), 1);
     }
 
-    /// A copy takes the sidecar of the photo whose pixels it took, also when another photo took
-    /// the name and the sidecar right after the look at the photo. Risk (#198): the sidecar was
-    /// read after the look, so the copy got the other photo's keywords.
+    /// Another photo took the name and the sidecar right after the look at the photo. Risk: the
+    /// copy gets the other photo's keywords (#198).
     #[test]
     fn a_copy_takes_no_sidecar_of_a_file_put_at_the_name_after_its_look() {
         let dir = crate::support::test_support::temp_dir();
@@ -4788,8 +4622,8 @@ mod tests {
             read: crate::files::file_io::fingerprint(&a),
             ..copy_as(None, false)
         };
-        // Another program swaps the photos and their sidecars right after the look. The share
-        // fails the test when the look never came.
+        // Another program swaps the photos and their sidecars right after the look. The share fails
+        // the test when the look never came.
         let share = crate::support::test_support::SimulatedShare::over(&dir);
         let swapped = [(a.clone(), b.clone()), (side(&a), side(&b))];
         share.after_the_look_at_the_file_shown(&a, move || {
@@ -4807,11 +4641,9 @@ mod tests {
         assert_eq!(std::fs::read_to_string(side(&c)).unwrap(), "a's");
     }
 
-    /// A copy waits while the lock of its sidecar is held, as a keyword written from another
-    /// window holds it. Without the wait, that keyword's sidecar could land between the old
-    /// sidecar's removal and the copy's, and the copy failed after its image was written. The
-    /// image itself is written beside its name meanwhile, so a slow share does not hold the lock
-    /// for the whole write.
+    /// As a keyword written from another window holds it. Risk: that keyword's sidecar lands
+    /// between the old sidecar's removal and the copy's. The image itself is written beside its
+    /// name meanwhile, so a slow share does not hold the lock for the whole write.
     #[test]
     fn a_copy_waits_for_its_sidecar_lock() {
         let dir = crate::support::test_support::temp_dir();
@@ -4847,8 +4679,7 @@ mod tests {
         assert_eq!(std::fs::read(&b).unwrap(), b"x");
     }
 
-    /// When "a.png" and "a.webp" are saved turned at the same time, each keeps its own pixels
-    /// and format.
+    /// "a.png" and "a.webp", saved turned at the same time, each keep their own pixels and format.
     #[test]
     fn saves_same_names_at_once() {
         let dir = crate::support::test_support::temp_dir();
@@ -4880,9 +4711,9 @@ mod tests {
         assert_eq!(pixel(&webp), ((800, 1200), image::Rgb([0, 0, 255])));
     }
 
-    /// On a file system that gives every file inode 0 (sshfs with `-o use_ino`), two files are
-    /// still told apart, and a link to a file is still that file. Told apart by device and inode
-    /// alone, Find Duplicates kept one file of the whole folder, and the tree walk one folder.
+    /// Where every file has inode 0 (sshfs with `-o use_ino`), and a link to a file is still that
+    /// file. Risk: Find Duplicates takes a whole folder for one file, and the tree walk stops at
+    /// one folder.
     #[test]
     fn files_without_unique_inodes_are_told_apart() {
         let dir = crate::support::test_support::temp_dir();
@@ -4898,16 +4729,14 @@ mod tests {
             super::disk_identity_from_inode(&b, (1, 7))
         );
         assert!(super::same_file(&a, &link).unwrap() && !super::same_file(&a, &b).unwrap());
-        // Only a name that is not there answers "not the same". A look that fails otherwise
-        // (here ENOTDIR) is no answer, so Save As refuses rather than write over the image.
+        // Only a name that is not there answers "not the same". A look that fails otherwise (here
+        // ENOTDIR) is no answer, so Save As refuses rather than write over the image.
         assert!(!super::same_file(&a, &dir.join("none.jpg")).unwrap());
         assert!(super::same_file(&a, &a.join("x.jpg")).is_err());
     }
 
-    /// Two files that a file system gives the same device and inode (NFSv3 with `nohide`,
-    /// overlayfs without `xino`) are still two files when their size or time differs. Before,
-    /// Rename Many's repair took such a file for a second name of the one it renamed and
-    /// removed it.
+    /// NFSv3 with `nohide` and overlayfs without `xino` give two files the same device and inode.
+    /// Risk: Rename Many's repair takes one for a second name of the other and removes it.
     #[test]
     fn files_sharing_an_inode_by_mistake_are_told_apart() {
         let (one, other) = ((3, 1_700_000_000, 5), (4, 1_700_000_000, 5));
@@ -4916,8 +4745,8 @@ mod tests {
         assert!(!super::same_named((Ok((1, 7)), one), (Ok((1, 8)), one)));
     }
 
-    /// Without inodes, two names that differ only in case are one file where the folder lists
-    /// only one of them (a server that ignores case), and two where it lists both.
+    /// Without inodes, where the folder lists only one of the names (a server that ignores case),
+    /// and two where it lists both.
     #[test]
     fn names_differing_in_case_are_one_file_where_case_is_ignored() {
         let dir = crate::support::test_support::temp_dir();
@@ -4931,10 +4760,9 @@ mod tests {
         assert!(!same());
     }
 
-    /// A move in another window that comes during a turn's sidecar step waits until the image
-    /// has its new name, so the turned image and its changed sidecar move together. Before, the
-    /// sidecar's lock was let go after the step: the move took the changed sidecar along, and
-    /// the image, found gone, was not turned.
+    /// In another window, during a turn's sidecar step, so the turned image and its changed sidecar
+    /// move together. Risk: the move takes the changed sidecar along, and the image, found gone, is
+    /// not turned.
     #[test]
     fn a_move_during_the_sidecar_step_waits_for_the_image() {
         use crate::metadata::xmp::{lock_sidecar, sidecar, update_locked_sidecar};

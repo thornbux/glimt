@@ -1,6 +1,5 @@
-//! Optional video support (`cargo build --features video`): a frame from the video is shown
-//! as a preview, decoded by the `ffmpeg` program (`ffmpeg_frame`), so Glimt itself links no
-//! video codecs.
+//! Optional video support (`cargo build --features video`): a frame is shown as a preview, decoded
+//! by the `ffmpeg` program, so Glimt itself links no video codecs.
 
 use crate::images::decode::{DecodeError, DecodeFailure};
 use std::path::Path;
@@ -10,9 +9,9 @@ pub const EXTS: &[&str] = &[
     "m2ts",
 ];
 
-/// A frame one second in (the very first one is often black), or the first frame for
-/// shorter videos, no larger than `max` if given, and then the video's real size. ffmpeg
-/// applies the rotation stored in the video.
+/// One second in (the very first frame is often black), or the first frame of shorter videos, no
+/// larger than `max` if given, and then the video's real size. ffmpeg applies the rotation stored
+/// in the video.
 pub fn preview(
     path: &Path,
     max: Option<[u32; 2]>,

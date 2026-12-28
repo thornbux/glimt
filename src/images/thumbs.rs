@@ -1,6 +1,6 @@
-//! Thumbnails for the file list, shared with other programs through the freedesktop thumbnail
-//! cache (`~/.cache/thumbnails/normal`, or `large` for big thumbnails). Existing thumbnails are
-//! always read; new ones are written there only when "Save thumbnails" is on.
+//! Thumbnails for the file list, shared with other programs through the freedesktop thumbnail cache
+//! (`~/.cache/thumbnails/normal`, or `large` for big thumbnails). Existing thumbnails are always
+//! read; new ones are written there only when "Save thumbnails" is on.
 
 use crate::files::file_io::{is_surely_dir, is_surely_file, is_surely_gone};
 use crate::support::format::ShownText;
@@ -8,22 +8,21 @@ use crate::support::threads::lock_even_if_poisoned;
 use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
 
-/// The freedesktop sizes: "normal" at most 128×128 pixels, "large" 256×256.
+/// The freedesktop sizes, in pixels a side.
 const SIZES: [(u32, &str); 2] = [(128, "normal"), (256, "large")];
 
-/// Markers of files no thumbnail could be made of, as the spec says: tried again by a new
-/// version, or when the file changes.
+/// Markers of files no thumbnail could be made of, as the spec says: tried again by a new version,
+/// or when the file changes.
 const FAILED_DIR: &str = concat!("fail/glimt-", env!("CARGO_PKG_VERSION"));
 
-/// Whether a removal of the thumbnails of deleted files runs, so that a second click waits for
-/// it rather than start a second walk over the cache.
+/// A second click then waits for the removal that runs, rather than start a second walk over the
+/// cache.
 static REMOVING_ORPHANS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 /// The files whose thumbnail ran out of time once since Glimt started (`should_mark_failed`).
 static TIMED_OUT_ONCE: std::sync::Mutex<std::collections::BTreeSet<PathBuf>> =
     std::sync::Mutex::new(std::collections::BTreeSet::new());
 
-/// The removal of orphaned thumbnails that runs. Dropped, also by a panic in the walk, it lets
-/// the next removal start. Before, a panic left every later click ignored.
+/// Dropped, also by a panic in the walk, it lets the next removal start.
 struct RemovingOrphans;
 
 impl Drop for RemovingOrphans {
@@ -32,7 +31,7 @@ impl Drop for RemovingOrphans {
     }
 }
 
-/// The thumbnail of `path`: from the cache if it is newer than the file, else made from the image.
+/// From the cache if it is newer than the file, else made from the image.
 pub fn thumbnail(
     path: &Path,
     rotate: bool,
@@ -68,12 +67,11 @@ fn thumbnail_in(
     let file = cache.as_ref().map(|c| cache_file(c, folder, &uri));
     let failed = cache.as_ref().map(|c| cache_file(c, FAILED_DIR, &uri));
     if let (Some(file), Some(failed), Some(stamp)) = (&file, &failed, stamp) {
-        // The shared cache holds thumbnails turned upright, so with Auto Rotate off it is not
-        // read: the list would show turned what the image shows as stored. Whether a file can
-        // be read at all does not depend on it.
+        // The shared cache holds thumbnails turned upright, so with Auto Rotate off it is not read:
+        // the list would show turned what the image shows as stored. Whether a file can be read at
+        // all does not depend on it.
         // shortcut: with Auto Rotate off, every thumbnail is made again; read the cache for the
-        // images without an EXIF turn, which needs each format's orientation, if that is ever
-        // slow.
+        // images without an EXIF turn, which needs each format's orientation, if that is ever slow.
         if rotate && let Some(img) = read_cached(file, stamp, size) {
             return Ok(img);
         }
@@ -82,23 +80,23 @@ fn thumbnail_in(
         }
     }
     // A JPEG at 1/8 while decoding: under 1 MB for a 12 MP photo instead of 38. A decoder that
-    // panics on the file fails here, inside, so the failure is marked like any other and the
-    // file is not decoded again at every visit.
+    // panics on the file fails here, inside, so the failure is marked like any other and the file
+    // is not decoded again at every visit.
     let made = crate::images::decode::catch_panic_as_decode_error(|| {
         let (img, icc, _) = crate::images::decode::decode_shrunk(path, [size, size], rotate)?;
         Ok(crate::images::colour::to_srgb(img, icc.as_deref()).into_rgba8())
     });
-    // The spec forbids thumbnails of the thumbnails themselves. Others show them as made, so
-    // one not turned upright by EXIF (Auto Rotate off) is not shared; the failure mark, Glimt's
-    // own, is.
+    // The spec forbids thumbnails of the thumbnails themselves. Others show them as made, so one
+    // not turned upright by EXIF (Auto Rotate off) is not shared; the failure mark, Glimt's own,
+    // is.
     if save
         && let (Some(cache), Some(file), Some(failed), Some(stamp)) =
             (&cache, &file, &failed, stamp)
         && !path.starts_with(cache)
     {
         match &made {
-            // Not told: a thumbnail not saved to the shared cache is made again next time,
-            // and a cache that cannot be written would otherwise be told at every image.
+            // Not told: a thumbnail not saved to the shared cache is made again next time, and a
+            // cache that cannot be written would otherwise be told at every image.
             Ok(img) if rotate => drop(write_thumbnail(file, img, &uri, stamp)),
             Ok(_) => {}
             // Not told: the failure mark is made again next time, as the thumbnail above is.
@@ -123,12 +121,10 @@ fn cache_file(cache: &Path, folder: &str, uri: &str) -> PathBuf {
     cache.join(folder).join(name + ".png")
 }
 
-/// Returns the cached thumbnail in `file` if it was made from the file as it is now, by its
-/// modification time in seconds and its size, `stamp`. The thumbnail's Thumb::MTime must be
-/// that time. Its Thumb::Size, which the spec leaves optional, must be that size when it is
-/// there, so a thumbnail another program wrote without it is still used.
-/// A thumbnail larger than `max_side` on a side is not used: one of 8000×8000 that another
-/// program wrote in the shared cache would take 256 MB for each cell of the list.
+/// `None` unless it was made from the file as it is now, by its modification time in seconds and
+/// its size. Thumb::Size, which the spec leaves optional, counts only when it is there. A thumbnail
+/// larger than `max_side` on a side is not used: one of 8000×8000 that another program wrote in the
+/// shared cache would take 256 MB for each cell of the list.
 fn read_cached(file: &Path, (mtime, size): (u64, u64), max_side: u32) -> Option<image::RgbaImage> {
     let bytes = crate::images::decode::DecodeInput::read(file).ok()?;
     let reader = png::Decoder::new(std::io::Cursor::new(&bytes[..]))
@@ -148,9 +144,8 @@ fn read_cached(file: &Path, (mtime, size): (u64, u64), max_side: u32) -> Option<
         .map(|i| i.into_rgba8())
 }
 
-/// Writes a thumbnail as the spec says: PNG with Thumb::URI, Thumb::MTime and Thumb::Size of
-/// `stamp` (the time and size), mode 600, and renamed into place so other programs never read a
-/// half-written file.
+/// As the spec says: PNG with Thumb::URI, Thumb::MTime and Thumb::Size, mode 600, and renamed into
+/// place so other programs never read a half-written file.
 fn write_thumbnail(
     file: &Path,
     img: &image::RgbaImage,
@@ -169,8 +164,8 @@ fn write_thumbnail(
         crate::files::file_io::instance_tag(),
         std::thread::current().id()
     ));
-    // Encoded in memory first: the encoder writes its last chunk when it is dropped, where a
-    // full disk would go unnoticed and a cut-off PNG land in the cache other programs share.
+    // Encoded in memory first: the encoder writes its last chunk when it is dropped, where a full
+    // disk would go unnoticed and a cut-off PNG land in the cache other programs share.
     let mut png = Vec::new();
     let mut enc = png::Encoder::new(&mut png, img.width(), img.height());
     enc.set_color(png::ColorType::Rgba);
@@ -186,8 +181,8 @@ fn write_thumbnail(
     })();
     encoded.map_err(std::io::Error::other)?;
     // As every file Glimt writes: made new beside it, never through a link planted at its name;
-    // private, as the shared cache's spec asks.
-    // Without a folder sync, as a thumbnail lost in a power cut is made again.
+    // private, as the shared cache's spec asks. Without a folder sync, as a thumbnail lost in a
+    // power cut is made again.
     crate::files::file_io::write_beside_without_folder_sync(
         &tmp,
         file,
@@ -204,16 +199,14 @@ fn write_thumbnail(
     )
 }
 
-/// The shared cache. A Flatpak points XDG_CACHE_HOME to a folder of its own; the shared one is
-/// the host's.
+/// A Flatpak points XDG_CACHE_HOME to a folder of its own; the shared cache is the host's.
 fn cache_dir() -> Option<std::path::PathBuf> {
     crate::files::config::host_xdg_dir("XDG_CACHE_HOME", ".cache", "thumbnails")
 }
 
-/// Removes the cached thumbnails of files that are gone, and returns (removed, looked at). A
-/// thumbnail is removed only when the file's folder is still there, so thumbnails of a disk that is
-/// not plugged in are kept. Returns `None` when another removal runs, which a share that stopped
-/// answering may hold for ever.
+/// Returns (removed, looked at). A thumbnail is removed only when the file's folder is still there,
+/// so thumbnails of a disk that is not plugged in are kept. `None` when another removal runs, which
+/// a share that stopped answering may hold for ever.
 pub fn remove_orphaned_thumbnails(
     awaited: &crate::model::listing::ImagesAwaited,
 ) -> Option<(usize, usize)> {
@@ -226,10 +219,9 @@ pub fn remove_orphaned_thumbnails(
     Some(cache_dir().map_or((0, 0), removed))
 }
 
-/// `remove_orphaned_thumbnails` in the thumbnail cache `cache`. Older Glimts' folders of failure
-/// markers are of no use to this one, so each of them goes whole and counts as one removed.
-/// Each look at a thumbnail's file on a share waits for the images `awaited` first
-/// (`ReadsFirst::before_work_nobody_waits_for`), as the files may be the slideshow's.
+/// Older Glimts' folders of failure markers go whole, and each counts as one removed. Each look at
+/// a thumbnail's file on a share waits for the images `awaited` first, as the files may be the
+/// slideshow's.
 fn remove_orphaned_thumbnails_in(
     cache: &Path,
     awaited: &crate::model::listing::ImagesAwaited,
@@ -279,7 +271,7 @@ fn remove_orphaned_thumbnails_in(
     (removed, seen)
 }
 
-/// The file a cached thumbnail was made from, from its Thumb::URI (file:// only).
+/// From its Thumb::URI (file:// only).
 fn thumb_source(thumb: &Path) -> Option<PathBuf> {
     use std::os::unix::ffi::OsStringExt;
     let file = std::io::BufReader::new(crate::images::decode::open_regular(thumb).ok()?);
@@ -294,9 +286,8 @@ fn thumb_source(thumb: &Path) -> Option<PathBuf> {
     Some(PathBuf::from(std::ffi::OsString::from_vec(bytes)))
 }
 
-/// Percent-encode a path as GLib's g_filename_to_uri does, so the cache names match other
-/// programs'. The bytes left as they are are those of GLib's `acceptable` table that are safe in
-/// a path. Before, `;` was left too, where GLib writes `%3B`.
+/// Percent-encoded as GLib's g_filename_to_uri does, so the cache names match other programs'. The
+/// bytes left as they are are those of GLib's `acceptable` table that are safe in a path.
 pub(crate) fn uri_path(path: &Path) -> String {
     path.as_os_str()
         .as_encoded_bytes()
@@ -312,8 +303,8 @@ pub(crate) fn uri_path(path: &Path) -> String {
         .collect()
 }
 
-/// MD5 (RFC 1321), only for the names of cache files: those the freedesktop spec prescribes, and
-/// the saved file lists' (`saved_list`).
+/// RFC 1321, only for the names of cache files: those the freedesktop spec prescribes, and the
+/// saved file lists' (`saved_list`).
 pub(crate) fn md5(data: &[u8]) -> [u8; 16] {
     const S: [u32; 4 * 4] = [7, 12, 17, 22, 5, 9, 14, 20, 4, 11, 16, 23, 6, 10, 15, 21];
     let k: [u32; 64] =
@@ -353,18 +344,14 @@ pub(crate) fn md5(data: &[u8]) -> [u8; 16] {
     out
 }
 
-/// Returns whether a file whose decode failed for `why` is marked as having no thumbnail. Not
-/// when the failure says nothing about the file: ffmpeg or an added format not there, which may
-/// be installed later, or a file that could not be read (a share or a stick away for a
-/// moment). Others are marked, or tried again on every visit (2,000 TypeScript sources named
-/// .ts, which are video endings too, would start ffmpeg 4,000 times).
+/// Whether a file whose decode failed for `why` is marked as having no thumbnail. Not when the
+/// failure says nothing about the file: a program not there, which may be installed later, or a
+/// share away for a moment. Others are marked, or tried again on every visit (2,000 TypeScript
+/// sources named .ts, which are video endings too, would start ffmpeg 4,000 times).
 ///
 /// A file whose program was ended by the time limit is marked the second time only, because the
 /// first time may have been a share that woke slowly. A file made to stall the program would
 /// otherwise cost a worker the whole limit at every visit.
-/// What a failure says about the file is set where the decode failed (`decode::DecodeError`),
-/// the reason Check Images follows too. A file larger than Glimt decodes is marked, as it
-/// fails again.
 fn should_mark_failed(path: &Path, why: crate::images::decode::DecodeFailure) -> bool {
     use crate::images::decode::DecodeFailure;
     match why {
@@ -381,13 +368,10 @@ fn should_mark_failed(path: &Path, why: crate::images::decode::DecodeFailure) ->
 mod tests {
     use std::time::UNIX_EPOCH;
 
-    /// Cleaning the shared thumbnail cache removes the thumbnail of a file that is gone from a
-    /// folder still there, and keeps the one of a file there and those of a folder not there
-    /// (a disk not plugged in), and the one of a file that cannot be looked at (a link that
-    /// leads to itself stands for a share that answers with an error): it deletes in a cache
-    /// file managers share.
-    /// A second removal of the thumbnails of deleted files waits for the one that runs, which a
-    /// share that stopped answering may hold. Before, each click started another walk.
+    /// The cache is shared with file managers, so what it deletes is checked too: the thumbnail of
+    /// a file that is gone from a folder still there, and not one of a file there, of a folder not
+    /// there (a disk not plugged in), or of a file that cannot be looked at (a link that leads to
+    /// itself stands for a share that answers with an error).
     #[test]
     fn a_second_removal_of_orphans_waits_for_the_first() {
         use std::sync::atomic::Ordering;
@@ -395,8 +379,8 @@ mod tests {
         let second = super::remove_orphaned_thumbnails(&Default::default());
         super::REMOVING_ORPHANS.store(false, Ordering::Release);
         assert_eq!(second, None);
-        // A removal cut short by a panic lets the next one start. Before, the flag stayed set
-        // and every later click was ignored. One test, as both use the one flag.
+        // A removal cut short by a panic lets the next one start. One test, as both use the one
+        // flag.
         let cut_short = std::panic::catch_unwind(|| {
             super::REMOVING_ORPHANS.store(true, Ordering::Release);
             let _running = super::RemovingOrphans;
@@ -455,15 +439,14 @@ mod tests {
         assert!(!super::should_mark_failed(jpg, NotOfTheFile));
         assert!(super::should_mark_failed(jpg, OfTheFile));
         assert!(super::should_mark_failed(jpg, TooLarge));
-        // One that ran out of time is tried once more, as a share may have woken slowly, and
-        // marked when it runs out of time again.
+        // One that ran out of time is tried once more, as a share may have woken slowly, and marked
+        // when it runs out of time again.
         let slow = std::path::Path::new("/glimt-test-timed-out-twice.mp4");
         assert!(!super::should_mark_failed(slow, TimedOut));
         assert!(super::should_mark_failed(slow, TimedOut));
     }
 
-    /// Thumbnails broken in thousands of ways, as the shared cache may hold them: their source
-    /// read without a panic.
+    /// As the shared cache may hold them.
     #[test]
     fn survives_broken_thumbnails() {
         let mut png = Vec::new();
@@ -501,7 +484,7 @@ mod tests {
         assert_eq!(hex(&[b'a'; 64]), "014842d480b571495a4a0363793f7367");
     }
 
-    /// A link planted where the thumbnail's temporary file goes empties nothing it points to.
+    /// Risk: what the link points to is emptied.
     #[test]
     fn a_planted_link_at_the_temporary_name_is_not_followed() {
         let dir = crate::support::test_support::temp_dir();
@@ -519,8 +502,7 @@ mod tests {
         assert!(file.is_file() && !tmp.exists());
     }
 
-    /// A thumbnail is written and read back. Its folder is not synced, as a thumbnail lost in
-    /// a power cut is made again.
+    /// Its folder is not synced, as a thumbnail lost in a power cut is made again.
     #[test]
     fn writes_and_reads_cache() {
         let dir = crate::support::test_support::temp_dir();
@@ -563,9 +545,8 @@ mod tests {
         assert_eq!(super::thumb_source(&named), Some("/a b/æ.jpg".into()));
     }
 
-    /// A photo put at another's name in the same second gets its own thumbnail, not the other's.
-    /// The cache told files by their name and their time in whole seconds, so after Rename Many
-    /// renumbered a burst, the list showed a frame that was gone.
+    /// The time is in whole seconds. Risk: after Rename Many renumbers a burst, the list shows a
+    /// frame that is gone.
     #[test]
     fn a_file_of_the_same_second_at_the_name_gets_its_own_thumbnail() {
         let dir = crate::support::test_support::temp_dir();
@@ -585,8 +566,7 @@ mod tests {
         assert_eq!(thumb().unwrap().get_pixel(0, 0).0, [0, 0, 255, 255]);
     }
 
-    /// A file no thumbnail can be made of gets a marker, and is not decoded again until it
-    /// changes.
+    /// It is not decoded again until it changes.
     #[test]
     fn marks_failed_files() {
         let dir = crate::support::test_support::temp_dir();
@@ -602,8 +582,8 @@ mod tests {
         assert_eq!(make().unwrap_err(), "no thumbnail could be made before");
     }
 
-    /// Every printable ASCII byte is escaped as GLib's g_filename_to_uri escapes it, so the
-    /// thumbnail's name is the one GNOME and KDE give the same file.
+    /// Every printable ASCII byte, so the thumbnail's name is the one GNOME and KDE give the same
+    /// file.
     #[test]
     fn escapes_a_path_as_glib_does() {
         let printable: String = (b' '..=b'~').map(char::from).collect();

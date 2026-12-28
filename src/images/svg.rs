@@ -1,7 +1,7 @@
-//! SVG and SVGZ through resvg (feature `svg`), with limits on what a file may make it do: the
-//! text unpacked, the pictures it links to, and entities that grow into gigabytes. resvg draws
-//! in a child process of Glimt's own program, which has a limit of memory and time, because
-//! what resvg allocates and how long it takes are set by the file, not by Glimt.
+//! SVG and SVGZ through resvg (feature `svg`), with limits on what a file may make it do: the text
+//! unpacked, the pictures it links to, and entities that grow into gigabytes. resvg draws in a
+//! child process of Glimt's own program, which has a limit of memory and time, because what resvg
+//! allocates and how long it takes are set by the file, not by Glimt.
 
 use crate::files::external::Ended;
 use crate::images::decode::{DECODE_BUDGET, DecodeError, DecodeFailure, read_limited};
@@ -10,55 +10,50 @@ use crate::support::threads::lock_even_if_poisoned;
 use crate::support::threads::{self, Busy, Unwaited};
 use std::path::Path;
 
-/// The environment variable that makes Glimt draw the SVG it names for the Glimt that started
-/// it, write the picture on its output and end, instead of opening a window.
+/// The environment variable that makes Glimt draw the SVG it names for the Glimt that started it,
+/// write the picture on its output and end, instead of opening a window.
 pub const DRAW_SVG: &str = "GLIMT_DRAW_SVG";
 
-/// The environment variable with the box that the SVG of `DRAW_SVG` is drawn to fit, as
-/// "WIDTH HEIGHT". Without it, the SVG is drawn at its own size.
+/// The box that the SVG of `DRAW_SVG` is drawn to fit, as "WIDTH HEIGHT". Without it, the SVG is
+/// drawn at its own size.
 const DRAW_SVG_BOX: &str = "GLIMT_DRAW_SVG_BOX";
 
-/// The memory a drawing child may take besides four times its picture (`child_memory`). It
-/// holds the program itself (about 80 MB), the parsed SVG with the bytes of the pictures it
-/// links to (`LINKED_BYTES`), and one linked picture while it is decoded, which takes up to two
-/// and a half times its pixels (`LINKED_PICTURE_BYTES`). Before, it was 256 MB, and an SVG with
-/// an embedded photo of 24 megapixels was not shown.
+/// Besides four times its picture (`child_memory`), for the program itself (about 80 MB), the
+/// parsed SVG with the bytes of the pictures it links to (`LINKED_BYTES`), and one linked picture
+/// while it is decoded, which takes up to two and a half times its pixels (`LINKED_PICTURE_BYTES`).
 const CHILD_MEMORY_BESIDES_PICTURE: u64 = 512 << 20;
 
-/// The bytes of linked and embedded pictures that one SVG may read. usvg keeps all of them in
-/// its tree while the SVG is drawn.
+/// For all the linked and embedded pictures of one SVG. usvg keeps all of them in its tree while
+/// the SVG is drawn.
 const LINKED_BYTES: u64 = 96 << 20;
 
-/// The decoded bytes that one linked or embedded picture may have, 32 megapixels. resvg decodes
-/// the pictures one at a time while it draws, so only the largest counts against the child's
-/// memory.
+/// The decoded bytes that one linked or embedded picture may have, 32 megapixels. resvg decodes the
+/// pictures one at a time while it draws, so only the largest counts against the child's memory.
 const LINKED_PICTURE_BYTES: u64 = 128 << 20;
 
-/// The processor time a drawing child may take, in seconds: as long as Glimt waits for it
-/// (`PROGRAM_TIME_LIMIT`). The tests' children get less, so the test of it is short. The
-/// largest drawing of the tests takes about a second on a fast computer, and a slow runner
-/// with every test at once may take several times as long, so they get ten.
+/// Of processor time: as long as Glimt waits for the child. The tests' children get less, so the
+/// test of it is short. The largest drawing of the tests takes about a second on a fast computer,
+/// and a slow runner with every test at once may take several times as long, so they get ten.
 #[cfg(not(test))]
 const CHILD_SECONDS: u64 = crate::files::external::PROGRAM_TIME_LIMIT.as_secs();
 #[cfg(test)]
 const CHILD_SECONDS: u64 = 10;
 
-/// The longest side a drawing has, in pixels, because an SVG may claim any size.
+/// In pixels, because an SVG may claim any size.
 const LONGEST_SIDE: u32 = 8192;
 
-/// The mark in front of the picture on a drawing child's output.
+/// In front of the picture on a drawing child's output.
 const PICTURE_MARK: &[u8] = b"GLIMT-SVG-PICTURE";
 
-/// The mark in front of the reason on a drawing child's output, when it has no picture. The
-/// digit of what the reason says about the file (`digit_of_reason`) follows it, then the cause.
+/// In front of the reason on a drawing child's output, when it has no picture. The digit of what
+/// the reason says about the file (`digit_of_reason`) follows it, then the cause.
 const ERROR_MARK: &[u8] = b"GLIMT-SVG-ERROR";
 
-/// The mark a drawing child writes on its errors when its limit of processor time ends it.
+/// On a drawing child's errors, when its limit of processor time ends it.
 const OUT_OF_TIME_MARK: &str = "GLIMT-SVG-OUT-OF-TIME";
 
-/// The arguments a drawing child is started with, besides `DRAW_SVG`. Glimt's own program needs
-/// none. In the tests, the program is the test binary, and these make it run only the test
-/// `draws_for_the_parent`, which draws as Glimt's own child does.
+/// Besides `DRAW_SVG`. Glimt's own program needs none. In the tests, the program is the test
+/// binary, and these make it run only the test `draws_for_the_parent`.
 #[cfg(not(test))]
 const CHILD_ARGS: &[&str] = &[];
 #[cfg(test)]
@@ -69,16 +64,15 @@ const CHILD_ARGS: &[&str] = &[
     "--quiet",
 ];
 
-/// usvg's own ways to fetch the pictures an SVG shows, with Glimt's limits first. A linked
-/// picture is taken only if it is a file under 64 MB (not /dev/zero or a pipe) in the SVG's
-/// folder or below it, and no picture whose header claims more than `LINKED_PICTURE_BYTES`
-/// decoded, so that what is taken fits in the drawing child's memory.
+/// usvg's own ways to fetch the pictures an SVG shows, with Glimt's limits first. A linked picture
+/// is taken only if it is a file under 64 MB (not /dev/zero or a pipe) in the SVG's folder or below
+/// it, and no picture whose header claims more than `LINKED_PICTURE_BYTES` decoded.
 fn svg_images() -> resvg::usvg::ImageHrefResolver<'static> {
     use resvg::usvg::ImageHrefResolver as R;
-    // One SVG may have at most 1 GB of decoded pictures, and `LINKED_BYTES` of them read. A
-    // small SVG may name the same picture a thousand times, and resvg keeps each copy read and
-    // decodes each again. A plain picture of 8000×8000 is 250 KB on disk but 256 MB decoded. A
-    // picture that is refused counts for nothing.
+    // One SVG may have at most 1 GB of decoded pictures, and `LINKED_BYTES` of them read: a small
+    // SVG may name the same picture a thousand times, and resvg keeps each copy read and decodes
+    // each again. A plain picture of 8000×8000 is 250 KB on disk but 256 MB decoded. A picture that
+    // is refused counts for nothing.
     let spent = std::sync::Arc::new(std::sync::Mutex::new((0u64, 0u64)));
     let fits = move |data: &[u8]| {
         let reader = image::ImageReader::new(std::io::Cursor::new(data)).with_guessed_format();
@@ -87,8 +81,8 @@ fn svg_images() -> resvg::usvg::ImageHrefResolver<'static> {
                 bytes if bytes > LINKED_PICTURE_BYTES => return false,
                 bytes => bytes,
             },
-            // Data that image does not read as a picture, such as an SVG, goes to usvg, which
-            // reads it with these limits. But usvg unpacks a gzipped one (svgz) without a limit.
+            // Data that image does not read as a picture, such as an SVG, goes to usvg, which reads
+            // it with these limits. But usvg unpacks a gzipped one (svgz) without a limit.
             None if data.starts_with(&[0x1f, 0x8b]) => return false,
             None if entities_too_large(data) => return false,
             None => data.len() as u64,
@@ -113,30 +107,28 @@ fn svg_images() -> resvg::usvg::ImageHrefResolver<'static> {
                 .flatten()
         }),
         resolve_string: Box::new(move |href, opts| {
-            // A picture is taken only from the SVG's own folder and below, as a browser
-            // takes none for an SVG shown as an image. One from ~/Downloads could otherwise
-            // show a picture from anywhere in the home folder, which a copy or a print then
-            // passes on, and a path under /net would mount a share.
+            // As a browser takes no linked picture at all for an SVG shown as an image. One from
+            // ~/Downloads could otherwise show a picture from anywhere in the home folder, which a
+            // copy or a print then passes on, and a path under /net would mount a share.
             let file = file_below(opts.resources_dir.as_deref()?, Path::new(href))?;
             // A folder or a pipe at the name is refused by `read_limited` below.
             let meta = crate::files::file_io::look_through(&file).metadata().ok()?;
             if meta.len() > 64 << 20 {
                 return None;
             }
-            // The bytes checked are the bytes decoded. usvg's own string resolver would open
-            // the file again, and a file swapped in between would get past the limits. As
-            // "text/plain", usvg tells the format by the bytes, as it does for a data URL.
+            // The bytes checked are the bytes decoded. usvg's own string resolver would open the
+            // file again, and a file swapped in between would get past the limits. As "text/plain",
+            // usvg tells the format by the bytes, as it does for a data URL.
             let bytes = read_limited(&file).ok().filter(|b| fits_too(b))?;
             data_too("text/plain", std::sync::Arc::new(bytes), opts)
         }),
     }
 }
 
-/// Returns `relative` joined to `folder` when it names a file in the folder or below it, with
-/// no `..`, no whole path and no link on the way. Returns `None` otherwise. A link may lead out
-/// of the folder, as an archive keeps links. Each part is looked at with `symlink_metadata`,
-/// which follows no link, so a link to a share under /net does not mount it. Before, the path
-/// was made real first, which mounted the share before the picture was refused.
+/// `None` unless it names a file in `folder` or below it, with no `..`, no whole path and no link
+/// on the way. A link may lead out of the folder, as an archive keeps links. Each part is looked at
+/// with `symlink_metadata`, which follows no link, so a link to a share under /net does not mount
+/// it.
 // shortcut: a part swapped for a link after this check is followed by the read; open each part
 // beneath the folder (openat2 with RESOLVE_BENEATH) if that race matters.
 fn file_below(folder: &Path, relative: &Path) -> Option<std::path::PathBuf> {
@@ -160,16 +152,15 @@ fn file_below(folder: &Path, relative: &Path) -> Option<std::path::PathBuf> {
     Some(path)
 }
 
-/// Whether the entities an SVG defines may grow its text past 64 MB once usvg expands them.
-/// 100 KB of a long entity used through a short one is gigabytes, which aborts the process.
-/// The bound assumes every & is a reference to the longest entity, which may hold up to 256 of
-/// them. An SVG with a few short ones (Illustrator's namespaces) passes.
+/// Whether the entities an SVG defines may grow its text past 64 MB once usvg expands them. 100 KB
+/// of a long entity used through a short one is gigabytes, which aborts the process. The bound
+/// assumes every & is a reference to the longest entity, which may hold up to 256 of them. An SVG
+/// with a few short ones (Illustrator's namespaces) passes.
 ///
-/// The DTD's structure is not read, because a reader that differs from roxmltree's can be led
-/// past an entity (by a `]` or a quote in another declaration, or a DOCTYPE in a comment).
-/// Instead each `<!ENTITY` anywhere is measured. Its value is the first quoted text after it,
-/// before any `<`, because a name cannot hold a quote. An entity in a comment counts too, which
-/// only overestimates.
+/// The DTD's structure is not read, because a reader that differs from roxmltree's can be led past
+/// an entity (by a `]` or a quote in another declaration, or a DOCTYPE in a comment). Instead each
+/// `<!ENTITY` anywhere is measured. Its value is the first quoted text after it, before any `<`,
+/// because a name cannot hold a quote. An entity in a comment counts too, which only overestimates.
 fn entities_too_large(data: &[u8]) -> bool {
     let (mut longest, mut nested) = (0u64, false);
     let mut rest = data;
@@ -191,7 +182,7 @@ fn entities_too_large(data: &[u8]) -> bool {
     longest > 0 && grown.saturating_mul(if nested { 256 } else { 1 }) > 64 << 20
 }
 
-/// Gzipped `data` unpacked, or an error once it would be larger than `limit` bytes.
+/// An error once it would be larger than `limit` bytes.
 fn gunzip(data: &[u8], limit: u64) -> Result<Vec<u8>, DecodeError> {
     use std::io::Read;
     let mut out = Vec::new();
@@ -207,10 +198,10 @@ fn gunzip(data: &[u8], limit: u64) -> Result<Vec<u8>, DecodeError> {
     }
 }
 
-/// Draws an SVG fitted in `max`, or else at its own size but at least 2048 pixels on the longer
-/// side, so that it stays sharp when fitted to the window. Returns the picture, and with `max`
-/// also the size it has without `max`, which the view counts as its own. It is drawn in a
-/// child process (`draw_in_child`), which is ended after `PROGRAM_TIME_LIMIT`.
+/// Fitted in `max`, or else at its own size but at least 2048 pixels on the longer side, so that it
+/// stays sharp when fitted to the window. Returns the picture, and with `max` also the size it has
+/// without `max`, which the view counts as its own. It is drawn in a child process, which is ended
+/// after `PROGRAM_TIME_LIMIT`.
 pub fn load(
     path: &Path,
     max: Option<[u32; 2]>,
@@ -218,24 +209,23 @@ pub fn load(
     draw_in_child(path, max, crate::files::external::PROGRAM_TIME_LIMIT)
 }
 
-/// Draws an SVG as `load` does, in a child process of Glimt's own program that may take
-/// `child_memory` and is ended after `limit`. The child is `/proc/self/exe`, which is this
-/// program also when its file has been replaced by an update since it started.
+/// Draws an SVG as `load` does. The child is `/proc/self/exe`, which is this program also when its
+/// file has been replaced by an update since it started.
 fn draw_in_child(
     path: &Path,
     max: Option<[u32; 2]>,
     limit: std::time::Duration,
 ) -> Result<(image::DynamicImage, Option<[usize; 2]>), DecodeError> {
     let picture = largest_picture(max);
-    // What the child may take, and the picture as read here, count against the decodes'
-    // shared budget while it draws.
+    // What the child may take, and the picture as read here, count against the decodes' shared
+    // budget while it draws.
     let _reserved = crate::images::decode::reserve_from_budget(child_memory(max) + picture)?;
     draw_in_child_outside_budget(path, max, limit, system_font_list())
 }
 
-/// Draws an SVG as `draw_in_child` does, without taking its memory from the decodes' budget
-/// first, with the fonts of `fonts` (`font_list`). The tests that draw at the largest size call
-/// it, so that they do not hold the budget that the other tests' decodes wait for.
+/// Without taking its memory from the decodes' budget first, for the tests that draw at the largest
+/// size, so that they do not hold the budget that the other tests' decodes wait for. `fonts` is a
+/// `font_list`.
 fn draw_in_child_outside_budget(
     path: &Path,
     max: Option<[u32; 2]>,
@@ -250,9 +240,9 @@ fn draw_in_child_outside_budget(
     read_child_answer(out, &errors, ended)
 }
 
-/// Starts a drawing child as `draw_in_child_outside_budget` does, and waits for it. Returns
-/// what it wrote on its output, `None` when that was more than the largest picture, what it
-/// wrote on its errors, and how it ended, or the error when it could not be started.
+/// Waits for it. Returns what it wrote on its output, `None` when that was more than the largest
+/// picture, what it wrote on its errors, and how it ended, or the error when it could not be
+/// started.
 fn run_drawing_child(
     path: &Path,
     max: Option<[u32; 2]>,
@@ -270,8 +260,8 @@ fn run_drawing_child(
     let mut child = command
         .spawn()
         .map_err(|e| DecodeError::with_reason_of(&e, crate::untranslated!("SVG: {e}", e)))?;
-    // The fonts are written from a thread of their own, so a child that stops reading them
-    // cannot hold this one before the time limit starts.
+    // The fonts are written from a thread of their own, so a child that stops reading them cannot
+    // hold this one before the time limit starts.
     if let Some(mut input) = child.stdin.take() {
         threads::spawn(Busy::NoPointer(Unwaited::CallerWaits), move || {
             input.write_all(fonts)
@@ -286,9 +276,8 @@ fn run_drawing_child(
     ))
 }
 
-/// Returns the system's fonts as `font_list` writes them, read once for every drawing child.
-/// Before, each child of an SVG with text read the fonts itself, which takes tens of
-/// milliseconds for each thumbnail of a folder of diagrams.
+/// Read once for every drawing child, as reading the fonts takes tens of milliseconds, for each
+/// thumbnail of a folder of diagrams.
 fn system_font_list() -> &'static [u8] {
     static FONTS: std::sync::OnceLock<Vec<u8>> = std::sync::OnceLock::new();
     FONTS.get_or_init(|| {
@@ -298,10 +287,10 @@ fn system_font_list() -> &'static [u8] {
     })
 }
 
-/// Returns the faces of `fonts` that are files, one line each with tabs between the fields:
-/// the face's number in its file, weight, style, stretch, whether it is monospaced, its
-/// PostScript name, its file and its families. `fonts_from_list` reads it back. A face whose
-/// names hold a tab or a line break is left out.
+/// The faces that are files, one line each with tabs between the fields: the face's number in its
+/// file, weight, style, stretch, whether it is monospaced, its PostScript name, its file and its
+/// families. `fonts_from_list` reads it back. A face whose names hold a tab or a line break is left
+/// out.
 fn font_list(fonts: &resvg::usvg::fontdb::Database) -> Vec<u8> {
     use resvg::usvg::fontdb::{Source, Style};
     let mut list = String::new();
@@ -332,8 +321,8 @@ fn font_list(fonts: &resvg::usvg::fontdb::Database) -> Vec<u8> {
     list.into_bytes()
 }
 
-/// Returns the fonts of a list that `font_list` wrote, without reading the font files. A line
-/// that is not such a face is left out.
+/// Reads back what `font_list` wrote, without reading the font files. A line that is not such a
+/// face is left out.
 fn fonts_from_list(list: &[u8]) -> resvg::usvg::fontdb::Database {
     use resvg::usvg::fontdb::{FaceInfo, ID, Language, Source, Stretch, Style, Weight};
     const STRETCHES: [Stretch; 9] = [
@@ -387,32 +376,29 @@ fn fonts_from_list(list: &[u8]) -> resvg::usvg::fontdb::Database {
     fonts
 }
 
-/// Returns the bytes of the largest picture that an SVG drawn to fit `max` can have: the box,
-/// or the longest side squared without a box, with a pixel more on each side where the size is
-/// rounded up.
+/// In bytes, for an SVG drawn to fit `max`: the box, or the longest side squared without a box,
+/// with a pixel more on each side where the size is rounded up.
 fn largest_picture(max: Option<[u32; 2]>) -> u64 {
     let side = |s: u32| u64::from(s.min(LONGEST_SIDE)) + 1;
     let [w, h] = max.unwrap_or([LONGEST_SIDE; 2]);
     side(w) * side(h) * 4
 }
 
-/// Returns the memory that a drawing child may take for an SVG drawn to fit `max`. resvg draws
-/// each group with opacity, a filter, a mask or a clip into a layer of its own, and a clip
-/// takes another picture and a mask besides. One such group over the whole SVG then needs
-/// about three and a quarter pictures, and the child gets four. Nested groups each keep their
-/// layer while the inner ones are drawn, so a file of 1 KB could otherwise take gigabytes, and
-/// the system would end Glimt for it. Patterns, filters and a `<use>` repeated a million times
-/// are more ways to the same end. A child that needs more is ended, and the window only tells
-/// why. Before, every child got 512 MB, which a large SVG with one clip group needs more than.
+/// resvg draws each group with opacity, a filter, a mask or a clip into a layer of its own, and a
+/// clip takes another picture and a mask besides. One such group over the whole SVG then needs
+/// about three and a quarter pictures, and the child gets four. Nested groups each keep their layer
+/// while the inner ones are drawn, so a file of 1 KB could otherwise take gigabytes, and the system
+/// would end Glimt for it. Patterns, filters and a `<use>` repeated a million times are more ways
+/// to the same end.
 fn child_memory(max: Option<[u32; 2]>) -> u64 {
     let picture = largest_picture(max);
     (4 * picture + CHILD_MEMORY_BESIDES_PICTURE).min(DECODE_BUDGET - picture)
 }
 
-/// Returns the picture that a drawing child wrote on its output `out`, with its own size, or
-/// the reason the child gave. When it wrote neither, returns why it ended: as `ended` says,
-/// or as it wrote on its `errors`. The marks are looked for in the first 4 KB, because in the
-/// tests the child's output starts with what the test binary itself says.
+/// The picture that a drawing child wrote on `out`, with its own size, or the reason the child
+/// gave. When it wrote neither, why it ended: as `ended` says, or as it wrote on its `errors`. The
+/// marks are looked for in the first 4 KB, because in the tests the child's output starts with what
+/// the test binary itself says.
 fn read_child_answer(
     mut out: Vec<u8>,
     errors: &str,
@@ -485,9 +471,8 @@ fn read_child_answer(
     Ok((img.into(), own))
 }
 
-/// Draws the SVG at `path` (from `DRAW_SVG`) for the Glimt that started this process, under the
-/// limit of `child_memory`, and writes the picture, or why there is none, on the output.
-/// Returns the exit code.
+/// For the Glimt that started this process, under the limit of `child_memory`. Writes the picture,
+/// or why there is none, on the output. Returns the exit code.
 pub fn draw_for_parent(path: &std::ffi::OsStr) -> i32 {
     use std::io::{Read, Write};
     let max = std::env::var(DRAW_SVG_BOX).ok().and_then(|text| {
@@ -495,8 +480,8 @@ pub fn draw_for_parent(path: &std::ffi::OsStr) -> i32 {
         Some([w.parse().ok()?, h.parse().ok()?])
     });
     limit_this_process(child_memory(max));
-    // The parent's list of fonts (`font_list`), read whole before anything is written, so the
-    // parent never waits to write it while this waits to write the picture.
+    // The parent's list of fonts, read whole before anything is written, so the parent never waits
+    // to write it while this waits to write the picture.
     let mut fonts = Vec::new();
     #[allow(clippy::disallowed_methods)] // bounded by take
     let _ = std::io::stdin().take(64 << 20).read_to_end(&mut fonts);
@@ -518,11 +503,9 @@ pub fn draw_for_parent(path: &std::ffi::OsStr) -> i32 {
     i32::from(written.and_then(|()| out.flush()).is_err())
 }
 
-/// Limits this process's memory (its address space) to `bytes`, so that an allocation past it
-/// fails and ends the process. Core dumps are turned off too, so such an end leaves no file.
-/// Its processor time is limited to `CHILD_SECONDS`, and it ends with the Glimt that started
-/// it. Before, a child went on drawing for minutes after Glimt quit or was killed, because only
-/// Glimt's watchdog ended it.
+/// Its address space, so that an allocation past `bytes` fails and ends the process. Core dumps are
+/// turned off too, so such an end leaves no file. Its processor time is limited to `CHILD_SECONDS`,
+/// and it ends with the Glimt that started it, whose watchdog could no longer end it.
 fn limit_this_process(bytes: u64) {
     let limit = |max: u64| libc::rlimit {
         rlim_cur: max,
@@ -536,22 +519,21 @@ fn limit_this_process(bytes: u64) {
     };
     let on_limit = on_processor_time_limit as extern "C" fn(libc::c_int);
     #[allow(unsafe_code)]
-    // SAFETY: setrlimit only reads the limit it is given, and it changes only this process.
-    // The handler calls only write and _exit, which a signal handler may call. PR_SET_PDEATHSIG
-    // takes a signal number and changes only this process.
+    // SAFETY: setrlimit only reads the limit it is given, and it changes only this process. The
+    // handler calls only write and _exit, which a signal handler may call. PR_SET_PDEATHSIG takes a
+    // signal number and changes only this process.
     unsafe {
         libc::setrlimit(libc::RLIMIT_AS, &limit(bytes));
         libc::setrlimit(libc::RLIMIT_CORE, &limit(0));
         libc::signal(libc::SIGXCPU, on_limit as libc::sighandler_t);
         libc::setrlimit(libc::RLIMIT_CPU, &processor_time);
-        // shortcut: a parent that ended before this line is not noticed, and the processor
-        // limit ends the child then; compare getppid with the parent's number if that matters.
+        // shortcut: a parent that ended before this line is not noticed, and the processor limit
+        // ends the child then; compare getppid with the parent's number if that matters.
         libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL as libc::c_ulong);
     }
 }
 
-/// Ends a drawing child that reached its limit of processor time, with the mark the parent
-/// reads as a time limit (`OUT_OF_TIME_MARK`) on its errors.
+/// With the mark the parent reads as a time limit on its errors.
 extern "C" fn on_processor_time_limit(_signal: libc::c_int) {
     let text = OUT_OF_TIME_MARK.as_bytes();
     #[allow(unsafe_code)]
@@ -562,8 +544,7 @@ extern "C" fn on_processor_time_limit(_signal: libc::c_int) {
     }
 }
 
-/// Draws an SVG with resvg in this process, as `load` describes. Only a drawing child calls it
-/// (`draw_for_parent`), under its limit of memory.
+/// In this process, as `load` describes. Only a drawing child calls it, under its limit of memory.
 fn draw(
     path: &Path,
     max: Option<[u32; 2]>,
@@ -577,8 +558,7 @@ fn draw(
     // usvg unpacks a .svgz without a limit, and 10 MB of zeros would be 10 GB.
     if data.starts_with(&[0x1f, 0x8b]) {
         data = gunzip(&data, 64 << 20)?;
-        // A file gzipped twice is refused, because usvg would unpack the inner one without a
-        // limit.
+        // A file gzipped twice is refused, because usvg would unpack the inner one without a limit.
         if data.starts_with(&[0x1f, 0x8b]) {
             let cause = ShownText::untranslated("SVG gzipped twice");
             return Err(DecodeError::new(DecodeFailure::OfTheFile, cause));
@@ -588,10 +568,9 @@ fn draw(
         let cause = ShownText::untranslated("SVG whose entities would grow too large");
         return Err(DecodeError::new(DecodeFailure::TooLarge, cause));
     }
-    // The fonts come from the parent's list, which it read once. A font file is read only when
-    // text is drawn with it.
-    // shortcut: they are taken only for an SVG with a text element, so text in an SVG that this
-    // one links to as a picture is not drawn; take them always if such files turn up.
+    // A font file is read only when text is drawn with it.
+    // shortcut: they are taken only for an SVG with a text element, so text in an SVG that this one
+    // links to as a picture is not drawn; take them always if such files turn up.
     let mut fonts = usvg::fontdb::Database::new();
     if data.windows(5).any(|w| w == b"<text" || w == b":text") {
         fonts = fonts_from_list(font_list);
@@ -604,13 +583,12 @@ fn draw(
     };
     let tree = usvg::Tree::from_data(&data, &options).map_err(|e| DecodeError::of_error(&e))?;
     let size = tree.size();
-    // The longer side has at most `LONGEST_SIDE` pixels, because the pixmap is 4 bytes per
-    // pixel (60000×60000 would be 14 GB).
+    // The pixmap is 4 bytes per pixel (60000×60000 would be 14 GB).
     let longest = LONGEST_SIDE as f32;
     let longer = size.width().max(size.height());
     let own = (2048.0 / longer).max(1.0).min(longest / longer);
-    // It is drawn at the size it is shown, not at 2048 and shrunk, because an SVG of a few
-    // bytes may claim 100000×100000, which would be 256 MB for each image read ahead.
+    // It is drawn at the size it is shown, not at 2048 and shrunk, because an SVG of a few bytes
+    // may claim 100000×100000, which would be 256 MB for each image read ahead.
     let scale = match max {
         Some([w, h]) => (w as f32 / size.width()).min(h as f32 / size.height()),
         None => own,
@@ -631,8 +609,8 @@ fn draw(
         tiny_skia::Transform::from_scale(scale, scale),
         &mut pixmap.as_mut(),
     );
-    // tiny-skia keeps premultiplied alpha, and image wants it straight. It is changed in
-    // place, so the picture is not held twice.
+    // tiny-skia keeps premultiplied alpha, and image wants it straight. It is changed in place, so
+    // the picture is not held twice.
     let mut rgba = pixmap.take();
     for p in rgba.as_chunks_mut::<4>().0 {
         let a = u16::from(p[3]);
@@ -649,8 +627,8 @@ fn draw(
     Ok((img, own_size))
 }
 
-/// Returns the digit by which a drawing child tells its parent what the reason it has no
-/// picture says about the file, after `ERROR_MARK`.
+/// By which a drawing child tells its parent what the reason says about the file, after
+/// `ERROR_MARK`.
 fn digit_of_reason(why: DecodeFailure) -> u8 {
     match why {
         DecodeFailure::OfTheFile => b'0',
@@ -664,8 +642,8 @@ fn digit_of_reason(why: DecodeFailure) -> u8 {
 mod tests {
     use std::time::{Duration, Instant};
 
-    /// This is not a test of its own. The tests' `load` starts the test binary as its drawing
-    /// child, which runs only this, and it draws there as Glimt's own child does.
+    /// Not a test of its own. The tests' `load` starts the test binary as its drawing child, which
+    /// runs only this, and it draws there as Glimt's own child does.
     #[test]
     fn draws_for_the_parent() {
         if let Some(path) = std::env::var_os(super::DRAW_SVG) {
@@ -673,11 +651,10 @@ mod tests {
         }
     }
 
-    /// An SVG of 40 nested groups with opacity around a huge rectangle would make resvg keep 40
-    /// layers of 25 times the canvas, 8 GB for a window of 1920×1080, and one whose `<use>`
-    /// repeats a group 100,000 times would take minutes. Both are refused in seconds, by the
-    /// child's limits, and the test process (as Glimt) goes on. An SVG with a few such groups
-    /// is still drawn.
+    /// 40 nested groups with opacity around a huge rectangle would make resvg keep 40 layers of 25
+    /// times the canvas, 8 GB for a window of 1920×1080, and a `<use>` that repeats a group 100,000
+    /// times would take minutes. The child's limits refuse both in seconds. An SVG with a few such
+    /// groups is still drawn.
     #[test]
     fn refuses_an_svg_that_takes_too_much_memory_or_time() {
         let dir = crate::support::test_support::temp_dir();
@@ -718,12 +695,10 @@ mod tests {
                 started.elapsed()
             );
         }
-        // The child's own limit of processor time ends it too, when its parent would wait
-        // longer, as it would not wait at all once it is gone. That limit writes its mark on
-        // the child's errors, and the parent's watchdog does not end the child. The parent's
-        // limit only stops a hang: a loaded machine that gives the child a small share of the
-        // processor makes the child take longer, but nowhere near ten minutes. Before, the test
-        // told the two limits apart by the time taken, which a loaded machine stretched past it.
+        // The child's own limit of processor time ends it too, when its parent would wait longer.
+        // That limit writes its mark on the child's errors, and the parent's watchdog does not end
+        // the child. The parent's limit only stops a hang: a loaded machine that gives the child a
+        // small share of the processor makes the child take longer, but nowhere near ten minutes.
         let file = dir.join("repeated.svg");
         let fonts = super::system_font_list();
         let hang = Duration::from_secs(600);
@@ -753,10 +728,9 @@ mod tests {
         assert!((60..=68).contains(&a), "{a}");
     }
 
-    /// An SVG whose references loop is drawn at once, without the part that loops. With resvg
-    /// 0.49, a loop of xlink:href among gradients that leaves out the first one kept the child
-    /// busy until its time limit (resvg #1191), and clip paths that clip each other ended it
-    /// with a stack overflow (resvg #1194). A downloaded SVG could do either.
+    /// Without the part that loops. With resvg 0.49, a loop of xlink:href among gradients that
+    /// leaves out the first one kept the child busy until its time limit (resvg #1191), and clip
+    /// paths that clip each other ended it with a stack overflow (resvg #1194).
     #[test]
     fn draws_an_svg_whose_references_loop() {
         let dir = crate::support::test_support::temp_dir();
@@ -767,8 +741,8 @@ mod tests {
                  {body}</svg>"
             )
         };
-        // The gradient drawn links to "a", which links to "b", which links back to "a". It has
-        // two stops, as one stop would make it a plain colour that needs nothing from the links.
+        // The gradient drawn links to "a", which links to "b", which links back to "a". It has two
+        // stops, as one stop would make it a plain colour that needs nothing from the links.
         let gradients = svg("<linearGradient id=\"a\" xlink:href=\"#b\"/>\
              <linearGradient id=\"b\" xlink:href=\"#a\"/>\
              <linearGradient id=\"c\" xlink:href=\"#a\">\
@@ -796,9 +770,8 @@ mod tests {
         }
     }
 
-    /// An SVG with a clip group and an opacity group over the whole of it is drawn at the
-    /// largest size, as a zoom to 100 % or Save As asks for. Before, the child had 512 MB
-    /// whatever the size, and a clip group at 8192 pixels needs some 830 MB.
+    /// With a clip group and an opacity group over the whole of it, as a zoom to 100 % or Save As
+    /// asks for. At 8192 pixels a clip group needs some 830 MB.
     #[test]
     fn draws_a_clipped_svg_at_the_largest_size() {
         let dir = crate::support::test_support::temp_dir();
@@ -826,14 +799,13 @@ mod tests {
         assert_eq!((img.width(), img.height()), (8000, 6000));
     }
 
-    /// An SVG that links a photo of 6000×4000 is drawn with the photo, for a thumbnail and for
-    /// the window. Before, the child had 256 MB besides its picture, less than the photo takes
-    /// while it is decoded, and the SVG was not shown.
+    /// Of 6000×4000, for a thumbnail and for the window. Risk: the child's memory is less than the
+    /// photo takes while it is decoded, and the SVG is not shown.
     #[test]
     fn draws_an_svg_that_links_a_photo() {
         let dir = crate::support::test_support::temp_dir();
-        // Noise in the lower four bits, so the PNG is some 40 MB, under the 64 MB a linked
-        // file may have, as a photo's is.
+        // Noise in the lower four bits, so the PNG is some 40 MB, under the 64 MB a linked file may
+        // have, as a photo's is.
         let noise: Vec<u8> = (0..6000 * 4000 * 3u32)
             .map(|i| 128 + (i.wrapping_mul(2654435761) >> 28) as u8)
             .collect();
@@ -854,9 +826,8 @@ mod tests {
         }
     }
 
-    /// A drawing child draws text with the fonts of the list its parent gives it, and reads no
-    /// fonts of the system itself: with an empty list it draws no text, and with Inter's face
-    /// on the list it draws in Inter. Before, each child read the system's fonts again.
+    /// It reads no fonts of the system itself: with an empty list it draws no text, and with
+    /// Inter's face on the list it draws in Inter.
     #[test]
     fn a_drawing_child_takes_its_fonts_from_the_parent() {
         let dir = crate::support::test_support::temp_dir();
@@ -882,7 +853,6 @@ mod tests {
         assert!(inked(Vec::leak(list)) > 1000);
     }
 
-    /// A list of fonts broken in thousands of ways is read without a panic.
     #[test]
     fn survives_broken_font_lists() {
         let list = b"0\t400\t0\t5\t0\tInter-Regular\t/usr/share/fonts/Inter.ttf\tInter\tInter UI\n";
@@ -891,10 +861,9 @@ mod tests {
         }
     }
 
-    /// What a drawing child wrote is read as its picture, its reason or its end, also after
-    /// other text in front, and a picture cut short is an error rather than a wrong image. The
-    /// reason keeps what it says about the file, which the child tells by a digit and never by
-    /// its words.
+    /// Also after other text in front, and a picture cut short is an error rather than a wrong
+    /// image. The child tells what the reason says about the file by a digit and never by its
+    /// words.
     #[test]
     fn reads_what_a_drawing_child_wrote() {
         use super::Ended::{Failed, TimedOut, Well};
@@ -930,8 +899,7 @@ mod tests {
         assert_eq!(why.why, DecodeFailure::TimedOut, "{why}");
     }
 
-    /// A .svgz is unpacked only up to the limit, so a few KB of gzipped zeros cannot take
-    /// gigabytes.
+    /// Risk: a few KB of gzipped zeros take gigabytes.
     #[test]
     fn unpacks_svgz_within_a_limit() {
         use std::io::Write;
@@ -953,8 +921,8 @@ mod tests {
         );
     }
 
-    /// An SVG that points at /dev/zero, or at a picture claiming 100,000×100,000 pixels, is
-    /// drawn without them, at once.
+    /// One that points at /dev/zero, or at a picture claiming 100,000×100,000 pixels, is drawn
+    /// without them, at once.
     #[test]
     fn svg_pictures_have_limits() {
         let dir = crate::support::test_support::temp_dir();
@@ -980,8 +948,8 @@ mod tests {
         // For a thumbnail, at the thumbnail's size.
         let (thumb, _) = super::load(&svg, Some([128, 128])).unwrap();
         assert_eq!((thumb.width(), thumb.height()), (128, 128));
-        // One picture of 4 MB decoded is named again and again, and it is taken until a budget
-        // is spent.
+        // One picture of 4 MB decoded is named again and again, and it is taken until a budget is
+        // spent.
         let noise: Vec<u8> = (0..1024 * 1024 * 4u32)
             .map(|i| (i.wrapping_mul(2654435761) >> 24) as u8)
             .collect();
@@ -999,12 +967,12 @@ mod tests {
         let taken = (0..300)
             .filter(|_| (resolver.resolve_string)("big.png", &opts).is_some())
             .count();
-        // As many are taken as fit in both budgets, 1 GB decoded and 256 MB read.
+        // As many are taken as fit in both budgets, `LINKED_BYTES` read and 1 GB decoded.
         let size = std::fs::metadata(dir.join("big.png")).unwrap().len();
         let both = ((1u64 << 30) / (1024 * 1024 * 4)).min(super::LINKED_BYTES / size);
         assert_eq!(taken as u64, both);
-        // A JPEG and an SVG linked by file are still drawn, told by their bytes from what was
-        // read and checked, whatever their names say.
+        // A JPEG and an SVG linked by file are still drawn, told by their bytes from what was read
+        // and checked, whatever their names say.
         let fresh = super::svg_images();
         image::RgbImage::new(4, 4).save(dir.join("p.jpg")).unwrap();
         std::fs::copy(dir.join("p.jpg"), dir.join("p.dat")).unwrap();
@@ -1036,9 +1004,9 @@ mod tests {
         assert!(!from_inner("../p.jpg"));
         assert!(!from_inner(&dir.join("p.jpg").to_string_lossy()));
         assert!(!from_inner(&dir.join("in/q.jpg").to_string_lossy()));
-        // Nor through a link in the folder, to a folder or to a file, also one that stays
-        // inside, because the link is not followed to see where it leads. A link to a share
-        // would mount it. A real subfolder is taken.
+        // Nor through a link in the folder, to a folder or to a file, also one that stays inside,
+        // because the link is not followed to see where it leads. A link to a share would mount it.
+        // A real subfolder is taken.
         std::os::unix::fs::symlink(&dir, dir.join("in/out")).unwrap();
         std::os::unix::fs::symlink(dir.join("p.jpg"), dir.join("in/p.jpg")).unwrap();
         std::os::unix::fs::symlink(dir.join("in/q.jpg"), dir.join("in/r.jpg")).unwrap();
@@ -1050,16 +1018,15 @@ mod tests {
         assert!(from_inner("real/s.jpg") && from_inner("./real/./s.jpg"));
     }
 
-    /// An SVG whose entities would grow to gigabytes is refused before usvg expands them. One
-    /// with a few short entities, as Illustrator writes, is drawn.
+    /// Before usvg expands them. One with a few short entities, as Illustrator writes, is drawn.
     #[test]
     fn refuses_an_svg_of_growing_entities() {
         let dir = crate::support::test_support::temp_dir();
         let bomb = svg_bomb();
         let file = dir.join("bomb.svg");
         std::fs::write(&file, &bomb).unwrap();
-        // The check refuses it, before usvg does. It is not refused by usvg after expanding it,
-        // nor by a timing that a busy machine running every test at once can miss.
+        // The check refuses it, before usvg does. It is not refused by usvg after expanding it, nor
+        // by a timing that a busy machine running every test at once can miss.
         let why = super::load(&file, None).err().unwrap();
         assert_eq!(why.cause, "SVG whose entities would grow too large");
         assert_eq!(why.why, crate::images::decode::DecodeFailure::TooLarge);
@@ -1068,8 +1035,8 @@ mod tests {
         let file = dir.join("fine.svg");
         std::fs::write(&file, fine).unwrap();
         assert!(super::load(&file, None).is_ok());
-        // A quote hidden in a comment, a processing instruction or an attribute default before
-        // the long entity does not stop it from being measured.
+        // A quote hidden in a comment, a processing instruction or an attribute default before the
+        // long entity does not stop it from being measured.
         let hides = [
             "<!-- <!ENTITY z ' -->",
             "<?x <!ENTITY z ' ?>",
@@ -1079,9 +1046,8 @@ mod tests {
             let hidden = bomb.replacen("<!ENTITY b \"", &format!("{hide}<!ENTITY b \"'"), 1);
             assert!(super::entities_too_large(hidden.as_bytes()), "{hide}");
         }
-        // These are read otherwise than roxmltree reads the DTD: a DOCTYPE in a comment before
-        // it, a > in its SYSTEM literal, and a ] or a quote in another declaration around the
-        // entities.
+        // These are read otherwise than roxmltree reads the DTD: a DOCTYPE in a comment before it,
+        // a > in its SYSTEM literal, and a ] or a quote in another declaration around the entities.
         let around = [
             (
                 "<?xml version=\"1.0\"?>",
@@ -1097,8 +1063,6 @@ mod tests {
         }
     }
 
-    /// The start of an SVG of growing entities, broken in thousands of ways, is measured
-    /// without a panic or a loop.
     #[test]
     fn survives_broken_svg_entities() {
         for broken in crate::support::test_support::broken(&svg_bomb().as_bytes()[..400]) {
@@ -1106,7 +1070,7 @@ mod tests {
         }
     }
 
-    /// An SVG whose entities would grow to gigabytes when expanded.
+    /// Its entities would grow to gigabytes when expanded.
     fn svg_bomb() -> String {
         let long = "x".repeat(100_000);
         format!(
@@ -1117,7 +1081,7 @@ mod tests {
         )
     }
 
-    /// CRC-32 as PNG chunks have it.
+    /// As PNG chunks have it.
     fn crc32(data: &[u8]) -> u32 {
         let mut crc = !0u32;
         for &b in data {
@@ -1133,8 +1097,8 @@ mod tests {
         !crc
     }
 
-    /// An SVG that claims a huge size is drawn at the size it is shown, not at 8192 pixels and
-    /// shrunk, and its own size is still told. Its alpha is straight, so red stays red.
+    /// Not at 8192 pixels and shrunk, and its own size is still told. Its alpha is straight, so red
+    /// stays red.
     #[test]
     fn draws_a_huge_svg_at_the_size_shown() {
         let dir = crate::support::test_support::temp_dir();

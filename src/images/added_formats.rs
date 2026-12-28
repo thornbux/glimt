@@ -28,48 +28,44 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
-/// The default of the setting `added_format_memory_mb`, 4 GiB. The image a program writes is at
-/// most `MAX_DECODE_BYTES`, and the rest is room for an interpreter and its libraries, such as
-/// Python with NumPy, or Java.
+/// For the setting `added_format_memory_mb`, 4 GiB. The image a program writes is at most
+/// `MAX_DECODE_BYTES`, and the rest is room for an interpreter and its libraries, such as Python
+/// with NumPy, or Java.
 pub const DEFAULT_MEMORY_MB: usize = 4096;
 
 /// The most memory (address space) in MB that an added format's program, and each program it
-/// starts, may take, from the setting `added_format_memory_mb`. Without a limit, a small
-/// downloaded file whose header claims a huge picture made a script take gigabytes.
+/// starts, may take. Without a limit, a small downloaded file whose header claims a huge picture
+/// makes a script take gigabytes.
 static MEMORY_LIMIT_MB: AtomicUsize = AtomicUsize::new(DEFAULT_MEMORY_MB);
 
-/// The shell script that starts an added format's program under the memory limit in its first
-/// argument, in MB. The program and its arguments follow. The limit is also given to the program
-/// in `GLIMT_FORMAT_MEMORY_MB`, so that a program such as Java can keep its heap under it. When
-/// the limit cannot be set, the program does not run, and the shell's error is told.
+/// Starts an added format's program under the memory limit in its first argument, in MB. The
+/// program and its arguments follow. `GLIMT_FORMAT_MEMORY_MB` lets a program such as Java keep its
+/// heap under it. When the limit cannot be set, the program does not run, and the shell's error is
+/// told.
 const LIMITED_PROGRAM: &str = "export GLIMT_FORMAT_MEMORY_MB=\"$1\"; \
                                ulimit -v \"$(($1 * 1024))\" || exit 1; shift; exec \"$@\"";
 
-/// A format added by a desktop file, and the program that reads it.
 pub struct AddedFormat {
     pub name: String,
-    /// The endings it takes, with their dot and in lower case: ".jp2", ".nii.gz".
+    /// With their dot and in lower case: ".jp2", ".nii.gz".
     exts: Vec<String>,
     exec: Vec<crate::features::tools::CommandWord>,
-    /// The folder of the desktop file: a program there is found without being on the PATH.
+    /// Of the desktop file: a program there is found without being on the PATH.
     dir: PathBuf,
 }
 
 impl AddedFormat {
-    /// Returns whether a file named `name` (in lower case) is of this format: by the end of the
-    /// name, so an ending of two parts (".nii.gz") is found too.
+    /// `name` is in lower case. By its end, so an ending of two parts (".nii.gz") is found too.
     fn handles_name(&self, name: &str) -> bool {
         (self.exts.iter()).any(|e| name.ends_with(e.as_str()) && name != e)
     }
 
-    /// The image the command writes for `path`.
     pub fn decode(&self, path: &Path) -> Result<image::DynamicImage, DecodeError> {
         let memory_mb = MEMORY_LIMIT_MB.load(Ordering::Relaxed);
         self.run(path, crate::files::external::PROGRAM_TIME_LIMIT, memory_mb)
     }
 
-    /// Runs the command for `path` for at most `limit`, with at most `memory_mb` MB of memory,
-    /// and returns the image it wrote.
+    /// For at most `limit`, with at most `memory_mb` MB of memory.
     fn run(
         &self,
         path: &Path,
@@ -87,20 +83,18 @@ impl AddedFormat {
             true => program,
             false => local,
         };
-        // The image it writes stays in memory while its pixels are decoded, so it is taken from
-        // the decodes' budget as it is written (`DecodeInput::grow_to`). Before, the most it
-        // may write was taken before it started and held for its whole run, up to 30 seconds,
-        // so three programs that made thumbnails or read ahead made the shown image wait. Then
-        // it was taken only once the program had ended, and what it wrote meanwhile lay
-        // outside the budget. The program's own memory still does.
-        // shortcut: the program writes the whole picture also for a thumbnail, so it may write
-        // the most for each; tell it the size shown (a new %-code or variable, which freezes)
-        // if a folder of an added format takes too much memory for its thumbnails.
+        // The image it writes stays in memory while its pixels are decoded, so it is taken from the
+        // decodes' budget as it is written (`DecodeInput::grow_to`): taken before the start, the
+        // most it may write would be held for its whole run, and three programs would make the
+        // shown image wait. The program's own memory lies outside the budget.
+        // shortcut: the program writes the whole picture also for a thumbnail, so it may write the
+        // most for each; tell it the size shown (a new %-code or variable, which freezes) if a
+        // folder of an added format takes too much memory for its thumbnails.
         let max = crate::images::decode::MAX_DECODE_BYTES + 64;
-        // The shell sets the memory limit and then becomes the program, which inherits it, as
-        // does what the program starts. The limit, the program and the file are arguments,
-        // never part of the script's text. In a Flatpak the shell runs on the host through
-        // flatpak-spawn, so the limit holds for the program there too.
+        // The shell sets the memory limit and then becomes the program, which inherits it, as does
+        // what the program starts. The limit, the program and the file are arguments, never part of
+        // the script's text. In a Flatpak the shell runs on the host through flatpak-spawn, so the
+        // limit holds for the program there too.
         let name = escaped_name(&self.name);
         let program_name = escaped_name(&program);
         let mut child = crate::files::external::stoppable_host_command("sh")
@@ -143,19 +137,17 @@ impl AddedFormat {
         crate::images::decode::from_memory(&image).map_err(named)
     }
 
-    /// Returns the command's words for the file at `path`: `%f` is the path, also inside a
-    /// word without quotes, and `%%` is a `%`, as `tools::filled_in` fills a tool's. Another
-    /// code stays as it is.
+    /// `%f` is the path, also inside a word without quotes, and `%%` is a `%`, as
+    /// `tools::filled_in` fills a tool's. Another code stays as it is.
     fn arguments(&self, path: &Path) -> Vec<std::ffi::OsString> {
         let filled = |w| crate::features::tools::filled_in(w, &["f"], path);
         self.exec.iter().map(filled).collect()
     }
 }
 
-/// Returns the installed formats, read once, in the order of their files' names without
-/// ".desktop". When two take the same ending, the one first by name does, so dicom.desktop comes
-/// before dicom-imagemagick.desktop. A desktop file in the user's folder hides one of the same
-/// name in the system's. New ones are seen after a restart, as tools are.
+/// Read once, in the order of their files' names without ".desktop". When two take the same ending,
+/// the one first by name does, so dicom.desktop comes before dicom-imagemagick.desktop. A desktop
+/// file in the user's folder hides one of the same name in the system's.
 pub fn installed_formats() -> &'static [AddedFormat] {
     static ALL: std::sync::OnceLock<Vec<AddedFormat>> = std::sync::OnceLock::new();
     ALL.get_or_init(|| {
@@ -170,19 +162,16 @@ pub fn installed_formats() -> &'static [AddedFormat] {
     })
 }
 
-/// Makes `mb` megabytes the most memory an added format's program may take, from the setting
-/// `added_format_memory_mb`, at start and when it changes in Preferences.
+/// From the setting `added_format_memory_mb`, at start and when it changes in Preferences.
 pub fn set_memory_limit(mb: usize) {
     #[cfg(test)]
     crate::support::test_support::shared_setting_set(MEMORY_LIMIT_MB.load(Ordering::Relaxed) != mb);
     MEMORY_LIMIT_MB.store(mb, Ordering::Relaxed);
 }
 
-/// Returns the failure of the added format `name`, whose program ended as `ended`, with the
-/// error output `err`, and wrote no image. Its reason is set here, from how the program ended
-/// and from its own words (`ran_out_of_memory`, `decode::told_by_program`), never from the
-/// cause, which is told in the user's language. A program that the time limit ended did not
-/// end in time, whatever it wrote before, as in Glimt 0.111.
+/// `err` is the error output of a program that wrote no image. The reason is set from how the
+/// program ended and from its own words, never from the cause, which is told in the user's
+/// language. A program that the time limit ended did not end in time, whatever it wrote before.
 fn failure_of_program(name: &ShownText, err: &str, ended: Ended, memory_mb: usize) -> DecodeError {
     let error = crate::files::external::last_line(err, ShownText::untranslated("no image"));
     let (why, error) = match ended {
@@ -206,9 +195,8 @@ fn failure_of_program(name: &ShownText, err: &str, ended: Ended, memory_mb: usiz
     DecodeError::new(why, crate::untranslated!("{name}: {error}", name, error))
 }
 
-/// Returns whether the error output `err` of a program that failed says that it ran out of
-/// memory: an allocation that failed (C's "Cannot allocate memory", Python's MemoryError, C++'s
-/// bad_alloc), or Java or a loader that could not reserve or map its space under the limit.
+/// An allocation that failed (C's "Cannot allocate memory", Python's MemoryError, C++'s bad_alloc),
+/// or Java or a loader that could not reserve or map its space under the limit.
 fn ran_out_of_memory(err: &str) -> bool {
     let err = err.to_lowercase();
     ["memory", "alloc", "reserve", "failed to map"]
@@ -216,10 +204,10 @@ fn ran_out_of_memory(err: &str) -> bool {
         .any(|word| err.contains(word))
 }
 
-/// The added format of a desktop file. Returns `None` without a name, extensions, or %f in its
-/// command (also inside a word without quotes, as ImageMagick's %f[0] for a file's first frame).
+/// `None` without a name, extensions, or %f in its command (also inside a word without quotes, as
+/// ImageMagick's %f[0] for a file's first frame).
 fn parse(text: &str, dir: &Path) -> Option<AddedFormat> {
-    // Any other header is not checked, as before.
+    // Any other header is not checked.
     if has_old_header(text) {
         return None;
     }
@@ -242,15 +230,14 @@ fn parse(text: &str, dir: &Path) -> Option<AddedFormat> {
     })
 }
 
-/// Whether the desktop file `text` starts, after comments and blank lines, with the group
-/// header that added formats had before 0.76.0, which is no longer read. Glimt tells such a
-/// file at start and in `glimt --check-config` (`tools::old_desktop_files`).
+/// The group header, after comments and blank lines, that added formats had before 0.76.0, which is
+/// no longer read. Glimt tells such a file (`tools::old_desktop_files`).
 pub fn has_old_header(text: &str) -> bool {
     let header = (text.lines()).find(|l| !(l.trim().is_empty() || l.starts_with('#')));
     header.map(str::trim) == Some("[Glimt Decoder]")
 }
 
-/// The added format of `path`, by its extension, unless Glimt reads that format itself.
+/// By its extension, unless Glimt reads that format itself.
 pub fn for_path(path: &Path) -> Option<&'static AddedFormat> {
     // No added formats, as for most: no work for each file of a folder of 500,000.
     if installed_formats().is_empty() {
@@ -269,9 +256,8 @@ mod tests {
     use std::path::Path;
     use std::time::Duration;
 
-    /// A format's desktop file read, a program run on a file of its format and its image taken;
-    /// one that takes too long stopped, also when it ignores TERM; a file without %f or
-    /// extensions left out.
+    /// One that takes too long is stopped, also when it ignores TERM, and a file without %f or
+    /// extensions is left out.
     #[test]
     fn decodes_through_a_program() {
         let dir = crate::support::test_support::temp_dir();
@@ -300,8 +286,7 @@ mod tests {
         let img = cat.decode(&file).unwrap();
         assert_eq!((img.width(), img.height()), (6, 3));
         // What it wrote was taken from the decodes' budget, as that stays in memory beside the
-        // pixels, and no more than that. Before 0.86, only the pixels were. In the first
-        // version of 0.86, the most a program may write was, for its whole run.
+        // pixels, and no more than that.
         let written = std::fs::metadata(&file).unwrap().len();
         let held = crate::images::decode::held_by_this_job().unwrap();
         assert!(held >= written + 6 * 3 * 3 && held < 1 << 20, "{held}");
@@ -310,7 +295,6 @@ mod tests {
         let empty = super::parse("Name=Empty\nExtensions=xyz\nExec=true %f", &dir).unwrap();
         assert!(empty.decode(&file).unwrap_err().cause.starts_with("Empty"));
         // What it wrote before the time limit ended it changes nothing, also a word of memory.
-        // Before, such a program was taken to have run out of memory, and was too large.
         let slow = "Name=Slow\nExtensions=xyz\nExec=sh -c \"echo reserve memory >&2; sleep 30\" %f";
         let slow = super::parse(slow, &dir).unwrap();
         let start = std::time::Instant::now();
@@ -339,9 +323,8 @@ mod tests {
         let start = std::time::Instant::now();
         assert!(left.run(&file, Duration::from_millis(300), 4096).is_err());
         assert!(start.elapsed() < Duration::from_secs(5));
-        // Its memory is limited, and that of what it starts. Before, it had no limit, and a
-        // script took gigabytes for a small file whose header claimed a huge picture.
-        // The limit is the setting's, also told to it in GLIMT_FORMAT_MEMORY_MB.
+        // Its memory is limited, and that of what it starts. The limit is the setting's, also told
+        // to it in GLIMT_FORMAT_MEMORY_MB.
         let limit = "Name=Limit\nExtensions=xyz\n\
                      Exec=sh -c \"echo $(ulimit -v) $GLIMT_FORMAT_MEMORY_MB >&2; exit 1\" %f";
         let limit = super::parse(limit, &dir).unwrap();
@@ -363,8 +346,8 @@ mod tests {
              x: Cannot allocate memory"
         );
         assert_eq!(error.why, crate::images::decode::DecodeFailure::TooLarge);
-        // A %f inside a quoted word, a shell script here, stays as it is. Before, the file's
-        // name was put into the script's text, and a downloaded x$(cmd).xyz ran cmd.
+        // A %f inside a quoted word, a shell script here, stays as it is. Risk: a downloaded
+        // x$(cmd).xyz runs cmd.
         let quoted = "Name=Quoted\nExtensions=xyz\nExec=sh -c \": %f; exit 1\" %f";
         let quoted = super::parse(quoted, &dir).unwrap();
         let injected = dir.join("x$(echo injected >&2).xyz");
@@ -376,9 +359,8 @@ mod tests {
         assert!(super::parse("Name=No ext\nExec=cat %f", Path::new("/")).is_none());
     }
 
-    /// While an added format's program runs for a thumbnail or an image read ahead, the shown
-    /// image takes the whole budget at once. Before, each run held 512 MB of the budget until
-    /// its program ended, up to 30 seconds, and the shown image waited behind it.
+    /// For a thumbnail or an image read ahead. Risk: the shown image waits up to 30 seconds behind
+    /// it.
     #[test]
     fn a_running_program_holds_none_of_the_budget() {
         let dir = crate::support::test_support::temp_dir();
@@ -407,9 +389,8 @@ mod tests {
         assert!(waited < Duration::from_secs(1), "waited {waited:?}");
     }
 
-    /// What an added format's program writes counts in the decodes' budget while the program
-    /// still runs. Before, it counted only once the program had ended, and meanwhile each
-    /// decoding thread could hold up to 512 MB outside the budget.
+    /// While the program still runs. Risk: each decoding thread holds up to 512 MB outside the
+    /// budget.
     #[test]
     fn a_running_programs_output_counts_in_the_budget() {
         let dir = crate::support::test_support::temp_dir();
@@ -430,10 +411,8 @@ mod tests {
         assert!(free <= total - 3_000_000, "{} bytes counted", total - free);
     }
 
-    /// A format whose program is not installed, or whose script lacks a module, fails with an
-    /// error that says nothing about the file. Before, the shell's "exec: convert: not found"
-    /// was taken for a broken file, and Check Images listed every such file as broken. The
-    /// reason is set from the program's own words, not from the cause told to the user.
+    /// The shell's "exec: convert: not found" is read from the program's own words, not from the
+    /// cause told to the user. Risk: Check Images lists every file of the format as broken.
     #[test]
     fn a_missing_program_or_module_is_not_the_files_fault() {
         use crate::images::decode::DecodeFailure::{NotOfTheFile, OfTheFile};
@@ -461,7 +440,6 @@ mod tests {
         assert_eq!(error.unwrap_err().why, OfTheFile);
     }
 
-    /// A format's desktop files broken in thousands of ways: read without a panic.
     #[test]
     fn survives_broken_format_files() {
         let seed = b"[Glimt Format]\nName=JPEG 2000\nExtensions=jp2;j2k\n\
@@ -471,10 +449,9 @@ mod tests {
         }
     }
 
-    /// The desktop file of an added format is frozen in 1.x: Name, Extensions (separated by ;,
-    /// the dot optional, endings of two parts) and Exec, with %f for the file, also inside a
-    /// word, and %% for a %, under [Glimt Format] as the examples write it. The header of
-    /// before 0.76.0, [Glimt Decoder], is not read.
+    /// Frozen in 1.x: Name, Extensions (separated by ;, the dot optional, endings of two parts) and
+    /// Exec, with %f for the file, also inside a word, and %% for a %, under [Glimt Format] as the
+    /// examples write it. The header of before 0.76.0, [Glimt Decoder], is not read.
     #[test]
     fn a_formats_desktop_keys_and_codes_are_kept() {
         let dir = Path::new("/formats");
@@ -488,8 +465,8 @@ mod tests {
             ["conv", "/p/a.b[0]", "100%"].map(std::ffi::OsString::from)
         );
         assert!(super::parse(&format!("[Glimt Decoder]\n{entry}"), dir).is_none());
-        // A `%%` is read before the `f` after it, so `%%f` is the text "%f", and a command
-        // with no `%f` but that one is no format.
+        // A `%%` is read before the `f` after it, so `%%f` is the text "%f", and a command with no
+        // `%f` but that one is no format.
         let text = "[Glimt Format]\nName=T\nExtensions=a\nExec=conv %f x%%f\n";
         let words = super::parse(text, dir)
             .unwrap()
