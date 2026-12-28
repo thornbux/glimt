@@ -1634,7 +1634,9 @@ impl crate::App {
                     clicked_pane = self.filmstrip(ui, ui.max_rect()).or(clicked_pane);
                 }
                 let zoom_above_bottom = fullscreen.then(|| self.filmstrip_height());
-                later = (self.image_buttons(ui, ui.max_rect(), zoom_above_bottom)).or(later);
+                let notice = self.notice_card(ui, area).map(|(card, _)| card);
+                later =
+                    (self.image_buttons(ui, ui.max_rect(), zoom_above_bottom, notice)).or(later);
                 self.paint_notice(ui, area);
                 self.paint_window_id(ui, ui.max_rect());
             });
@@ -1967,24 +1969,15 @@ impl crate::App {
     pub(crate) fn paint_notice(&self, ui: &egui::Ui, area: egui::Rect) {
         #[cfg(feature = "accessibility")]
         crate::ui::accessibility::speak_notice(ui, area, &self.notice);
-        let messages = self.notice.messages();
-        if messages.is_empty() {
+        let Some((card, galley)) = self.notice_card(ui, area) else {
             return;
-        }
-        let is_error = messages.iter().any(NoticeMessage::is_error);
-        let width = notice_text_width(area.width(), is_error);
-        let galley = ui.painter().layout_job(notice_layout(messages, width));
+        };
+        let is_error = self.notice.messages().iter().any(NoticeMessage::is_error);
         let sign = if is_error { NOTICE_SIGN } else { 0.0 };
-        let chrome = egui::vec2(
-            NOTICE_STRIPE + 2.0 * NOTICE_PADDING + sign,
-            2.0 * NOTICE_PADDING,
-        );
-        let size = galley.size() + chrome;
-        let at = area.center_bottom() - egui::vec2(size.x / 2.0, 16.0 + size.y);
-        let card = egui::Rect::from_min_size(at, size);
+        let at = card.min;
         let painter = ui.painter();
         painter.rect_filled(card, 8.0, NOTICE_CARD);
-        let stripe = egui::Rect::from_min_size(at, egui::vec2(NOTICE_STRIPE, size.y));
+        let stripe = egui::Rect::from_min_size(at, egui::vec2(NOTICE_STRIPE, card.height()));
         let left_corners = egui::CornerRadius {
             nw: 8,
             sw: 8,
@@ -1999,6 +1992,29 @@ impl crate::App {
             painter.show_text(text_at, egui::Align2::LEFT_TOP, warning, font, colour);
         }
         painter.galley(text_at + egui::vec2(sign, 0.0), galley, NOTICE_HEADING);
+    }
+
+    /// Where the notice's card lies in `area`, and its text. `None` without a notice.
+    fn notice_card(
+        &self,
+        ui: &egui::Ui,
+        area: egui::Rect,
+    ) -> Option<(egui::Rect, std::sync::Arc<egui::Galley>)> {
+        let messages = self.notice.messages();
+        if messages.is_empty() {
+            return None;
+        }
+        let is_error = messages.iter().any(NoticeMessage::is_error);
+        let width = notice_text_width(area.width(), is_error);
+        let galley = ui.painter().layout_job(notice_layout(messages, width));
+        let sign = if is_error { NOTICE_SIGN } else { 0.0 };
+        let chrome = egui::vec2(
+            NOTICE_STRIPE + 2.0 * NOTICE_PADDING + sign,
+            2.0 * NOTICE_PADDING,
+        );
+        let size = galley.size() + chrome;
+        let at = area.center_bottom() - egui::vec2(size.x / 2.0, 16.0 + size.y);
+        Some((egui::Rect::from_min_size(at, size), galley))
     }
 
     /// Paints the window's ID large while `--remote identify` asks for it. A frame is asked for at
