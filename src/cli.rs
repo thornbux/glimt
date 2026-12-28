@@ -10,7 +10,8 @@ use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
 /// In place of the standard ones, which panic when the reader has closed the pipe, as in
-/// `glimt --action-list | head -1`.
+/// `glimt --action-list | head -1`. That is passed over. Any other failed write, as to a full disk,
+/// is told and ends Glimt with 1.
 macro_rules! print {
     ($($text:tt)*) => {{
         match std::io::Write::write_fmt(&mut std::io::stdout(), format_args!($($text)*)) {
