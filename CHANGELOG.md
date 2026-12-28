@@ -11,6 +11,12 @@ and versions follow [Semantic Versioning](https://semver.org/).
   read_xmp_stars reads them. A settings file with the old name keeps its choice, and the next save
   writes the new name.
 
+### Fixed
+
+- A crop or another saved copy of a photo from some old Minolta cameras no longer holds the
+  camera's preview of the whole photo in its EXIF. That preview starts with a wrong byte, so Glimt
+  did not see it. Copies made before keep it.
+
 ## [0.142.0] - 2026-12-28
 
 ### Added
