@@ -223,8 +223,20 @@ mod tests {
         let dir = temp_dir();
         let file = dir.join("a.cr3");
         std::fs::write(&file, a_cr3()).unwrap();
-        let date = crate::metadata::exif::date(&file, false);
-        assert_eq!(date.as_deref(), Some("2021:05:12 12:21:21"));
+        // Also where its boxes come after the first part read.
+        let mut late = a_cr3();
+        let free = [
+            &(2_u32 << 20).to_be_bytes()[..],
+            b"free",
+            &vec![0; (2 << 20) - 8],
+        ]
+        .concat();
+        late.splice(16..16, free);
+        std::fs::write(dir.join("late.cr3"), late).unwrap();
+        for name in ["a.cr3", "late.cr3"] {
+            let date = crate::metadata::exif::date(&dir.join(name), false);
+            assert_eq!(date.as_deref(), Some("2021:05:12 12:21:21"), "{name}");
+        }
         let (whole, _) = decode::load_icc(file.as_path(), true).unwrap();
         assert_eq!((whole.width(), whole.height()), (8, 16));
         let (scaled, ..) = decode::decode_shrunk(&file, [4, 8], true).unwrap();
