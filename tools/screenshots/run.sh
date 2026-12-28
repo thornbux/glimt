@@ -13,7 +13,8 @@ mkdir -p "$work/new" "$work/out"
 git archive "$new" | tar -xm -C "$work/new"
 # The tests of NEW as committed, not the working tree's, so a run checks that commit only.
 cp "$work/new/tools/release-tests/tests.sh" "$work/new/tools/screenshots/shots.sh" "$work/"
-docker run --rm --shm-size=1g -e SHOTS=1 -v "$work:/t" \
+# /home/you holds the pictures, as the tests run without the right to make a folder in /home.
+docker run --rm --shm-size=1g --tmpfs /home/you:mode=1777 -e SHOTS=1 -v "$work:/t" \
     -v glimt-target:/work-target -v glimt-cargo:/usr/local/cargo/registry \
     rust:1 bash /t/tests.sh
 # The shots are at scale 2, and as full-colour PNGs they took 4-6 MB each (100 MB in all), which

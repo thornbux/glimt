@@ -17,8 +17,12 @@ click_text() {
     esac
 }
 
+# As tests.sh's, without the buttons over the image: they show for two seconds after the pointer
+# moved, so by chance in one shot and not in the next.
+config() { printf '%s\n' image_buttons=false "$@" >$XDG_CONFIG_HOME/glimt/config; }
+
 echo "-- screenshots"
-P=/tmp/glimt-demo/Pictures
+P=/home/you/Pictures
 # The generated pictures, with their EXIF, from the commit the screenshots are made of.
 bash /t/new/tools/screenshots/pictures.sh $P/Summer || { echo "FAIL making the pictures"; exit 1; }
 printf 'Places|Norway|Lofoten\nPlaces|Norway|Senja\nSeasons|Summer\nSeasons|Autumn\nNature|Mountains\nNature|Sea\n' \
@@ -33,7 +37,7 @@ cat >$P/Summer/fjord_sunrise.jpg.xmp <<XMP
  </rdf:Description></rdf:RDF></x:xmpmeta>
 XMP
 # A Lightroom catalog made on a Mac, of the same pictures.
-sqlite3 /tmp/glimt-demo/Lightroom.lrcat <<SQL
+sqlite3 /home/you/Lightroom.lrcat <<SQL
 CREATE TABLE AgLibraryRootFolder (id_local INTEGER PRIMARY KEY, absolutePath);
 CREATE TABLE AgLibraryFolder (id_local INTEGER PRIMARY KEY, rootFolder, pathFromRoot);
 CREATE TABLE AgLibraryFile (id_local INTEGER PRIMARY KEY, folder, baseName, extension);
@@ -68,7 +72,8 @@ cshot() {
     rm -f /t/out/$1-next.png
 }
 
-config print_per_page=4
+# A5, as the names on a contact sheet have one size and so are larger on a small sheet.
+config print_per_page=4 print_paper=A5
 start $P/Summer/fjord_sunrise.jpg
 sleep 3
 cshot main
@@ -106,7 +111,7 @@ click 120 284; xdotool type sun; sleep 2; cshot fuzzy-search; key ctrl+a; key Ba
 answer /tmp/sheet.pdf
 key ctrl+a; key ctrl+p; sleep 1; key Return
 for i in $(seq 60); do [ -s /tmp/sheet.pdf ] && sleep 2 && break; sleep 1; done
-pdftoppm -png -r 100 -f 1 -l 1 -singlefile /tmp/sheet.pdf /t/out/contact-sheet
+pdftoppm -png -r 142 -f 1 -l 1 -singlefile /tmp/sheet.pdf /t/out/contact-sheet
 quit
 
 # Other stars in Glimt than in the catalog, for the import to ask about.
@@ -114,11 +119,11 @@ mkdir -p $XDG_DATA_HOME/glimt
 printf '0\t3\t%s\n' $P/Summer/fjord_sunrise.jpg >$XDG_DATA_HOME/glimt/marks
 start $P/Summer/fjord_sunrise.jpg
 sleep 3
-answer /tmp/glimt-demo/Lightroom.lrcat
+answer /home/you/Lightroom.lrcat
 # By the texts, as tests.sh does: a fixed place missed the menu item once File grew, and a
 # click beside the dialog's field closed it.
 menu File "Import Lightroom Catalog…"; sleep 3
-menu /Volumes/Photos/; xdotool type /tmp/glimt-demo/Pictures/; sleep 1
+menu /Volumes/Photos/; xdotool type /home/you/Pictures/; sleep 1
 menu Next; sleep 2
 move 700 650; sleep 1
 cshot lightroom-import
