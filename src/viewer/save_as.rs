@@ -344,13 +344,13 @@ mod tests {
     /// refused.
     #[test]
     fn the_shown_copy_is_made_only_of_the_file_shown() {
-        use crate::support::test_support::{app_on, contract_folder, run_background_until};
+        use crate::support::test_support::{app_on, contract_folder, wait_until};
         let dir = contract_folder();
         let (mut app, ctx) = app_on(&dir);
         app.refill_preload();
         let shown = app.list.shown();
         let decoded = |app: &crate::App| app.list.loaded_images().contains_key(&shown);
-        assert!(run_background_until(&mut app, &ctx, decoded));
+        wait_until(&mut app, &ctx, decoded);
         let path = app.path(shown);
         assert!(save::shown_image(&path, &app.shown_copy()).is_ok());
         let other = dir.join("other.png");
@@ -362,13 +362,13 @@ mod tests {
     /// A click on Save… while the format is still looked up is kept.
     #[test]
     fn save_waits_for_the_original_format() {
-        use crate::support::test_support::{app_on, contract_folder, run_background_until};
+        use crate::support::test_support::{app_on, contract_folder, wait_until};
         let dir = contract_folder();
         let (mut app, ctx) = app_on(&dir);
         app.refill_preload();
         let shown = app.list.shown();
         let decoded = |app: &crate::App| app.list.loaded_images().contains_key(&shown);
-        assert!(run_background_until(&mut app, &ctx, decoded));
+        wait_until(&mut app, &ctx, decoded);
         app.start_save_as(&ctx);
         let mut dialog = app.save_as.take().unwrap();
         dialog.choice.format = None;
@@ -382,7 +382,7 @@ mod tests {
     /// why.
     #[test]
     fn saves_only_the_image_picked() {
-        use crate::support::test_support::{app_on, contract_folder, run_background_until};
+        use crate::support::test_support::{app_on, contract_folder, wait_until};
         let dir = contract_folder();
         let a = dir.join("a.png");
         let picked = (a.clone(), file_io::fingerprint(&a).unwrap());
@@ -392,8 +392,9 @@ mod tests {
         let (mut app, ctx) = app_on(&dir);
         let (how, to) = (app.shown_copy(), dir.join("copy.png"));
         app.save_as_to(&ctx, picked, how, (to.clone(), None));
-        assert!(run_background_until(&mut app, &ctx, |app| !app.working()
-            && app.notice.text().is_some()));
+        wait_until(&mut app, &ctx, |app| {
+            !app.working() && app.notice.text().is_some()
+        });
         assert!(!to.exists());
         let told = app.notice.text().unwrap_or_default().to_owned();
         assert!(told.contains("changed"), "{told}");
@@ -403,10 +404,10 @@ mod tests {
     /// does not answer while it runs.
     #[test]
     fn the_format_look_up_keeps_the_busy_pointer() {
-        use crate::support::test_support::{app_on, contract_folder, run_background_until};
+        use crate::support::test_support::{app_on, contract_folder, wait_until};
         let dir = contract_folder();
         let (mut app, ctx) = app_on(&dir);
-        assert!(run_background_until(&mut app, &ctx, |app| !app.working()));
+        wait_until(&mut app, &ctx, |app| !app.working());
         app.start_save_as(&ctx);
         // The answer comes in a moment, and the dialog, not drawn here, never takes it.
         std::thread::sleep(std::time::Duration::from_millis(100));

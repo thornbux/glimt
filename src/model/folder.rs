@@ -2747,7 +2747,7 @@ mod tests {
         TempDir, app_starting_on, exif_with_every_row, open_now, saved_lists_held, temp_dir,
         test_config,
     };
-    use crate::support::test_support::{app_on, contract_folder, run_background_until};
+    use crate::support::test_support::{app_on, contract_folder, run_background_until, wait_until};
     use eframe::egui;
     use std::ffi::OsStr;
     use std::io;
@@ -2767,9 +2767,7 @@ mod tests {
             std::fs::write(dir.join(name), name).unwrap();
         }
         let (mut app, ctx) = app_on(&dir);
-        assert!(run_background_until(&mut app, &ctx, |a| !a
-            .folder
-            .is_listing()));
+        wait_until(&mut app, &ctx, |a| !a.folder.is_listing());
         let listing = |names: &[&str]| -> Vec<crate::model::listing::ListedName> {
             let id = |n: &str| file_io::identity_of(&dir.join(n));
             names.iter().map(|n| (n.into(), id(n))).collect()
@@ -2795,9 +2793,7 @@ mod tests {
             std::fs::write(dir.join(name), name).unwrap();
         }
         let (mut app, ctx) = app_on(&dir);
-        assert!(run_background_until(&mut app, &ctx, |a| !a
-            .folder
-            .is_listing()));
+        wait_until(&mut app, &ctx, |a| !a.folder.is_listing());
         let listing = |names: &[&str]| -> Vec<crate::model::listing::ListedName> {
             let id = |n: &str| file_io::identity_of(&dir.join(n));
             names.iter().map(|n| (n.into(), id(n))).collect()
@@ -2861,7 +2857,7 @@ mod tests {
                     .iter()
                     .all(|i| app.list.loaded_images().contains_key(i))
         };
-        assert!(run_background_until(&mut app, &ctx, decoded));
+        wait_until(&mut app, &ctx, decoded);
     }
 
     #[test]
@@ -2871,9 +2867,7 @@ mod tests {
             std::fs::write(dir.join(name), name).unwrap();
         }
         let (mut app, ctx) = app_on(&dir);
-        assert!(run_background_until(&mut app, &ctx, |a| !a
-            .folder
-            .is_listing()));
+        wait_until(&mut app, &ctx, |a| !a.folder.is_listing());
         let part = || vec![("a.png".into(), file_io::identity_of(&dir.join("a.png")))];
         // The first part of a tree, into a list still empty.
         app.replace_files(&ctx, Vec::new(), None);
@@ -2925,7 +2919,7 @@ mod tests {
         .unwrap();
         let has_c =
             |app: &crate::App| (app.list.files().iter()).any(|f| Path::new(f).ends_with("c.png"));
-        assert!(run_background_until(&mut app, &ctx, has_c));
+        wait_until(&mut app, &ctx, has_c);
     }
 
     /// A change in a folder that is not shown lists nothing.
@@ -2943,11 +2937,11 @@ mod tests {
         // A part shows the files before its listing ends, which is counted only then.
         let count =
             |n| move |app: &crate::App| app.list.files().len() == n && !app.folder.is_listing();
-        assert!(run_background_until(&mut app, &ctx, count(2)));
+        wait_until(&mut app, &ctx, count(2));
         // The watcher reads the folders' times when it starts, which is to be before the change.
         thread::sleep(std::time::Duration::from_millis(100));
         image::RgbImage::new(2, 2).save(y.join("b.png")).unwrap();
-        assert!(run_background_until(&mut app, &ctx, count(3)));
+        wait_until(&mut app, &ctx, count(3));
         let listings_before = app.folder.last_listed();
         image::RgbImage::new(2, 2).save(z.join("b.png")).unwrap();
         // The watcher looks once a second.
@@ -3040,17 +3034,13 @@ mod tests {
         std::os::unix::fs::symlink(dir.join("loop"), dir.join("loop")).unwrap();
         let unread = dir.join("loop").join("photos");
         app.open(&ctx, unread.clone());
-        assert!(run_background_until(&mut app, &ctx, |a| !a
-            .folder
-            .is_listing()));
+        wait_until(&mut app, &ctx, |a| !a.folder.is_listing());
         let told = app.notice.text().unwrap_or_default().to_owned();
         let start = format!("Could not open {}\n", unread.display());
         assert!(told.starts_with(&start), "{told}");
         // A refresh that fails keeps the list and the selection.
         open_now(&mut app, &ctx, dir.clone());
-        assert!(run_background_until(&mut app, &ctx, |a| !a
-            .folder
-            .is_listing()));
+        wait_until(&mut app, &ctx, |a| !a.folder.is_listing());
         app.set_selection(&ctx, [0, 1].into());
         assert!(!app.folder.watched.is_empty());
         let generation = app.folder.watcher_generation.clone();
@@ -3126,13 +3116,11 @@ mod tests {
             read_in: std::time::Duration::ZERO,
         };
         tx.send(listed).unwrap();
-        use crate::support::test_support::run_background_until;
-        assert!(run_background_until(&mut app, &ctx, |a| !a.working()));
+        use crate::support::test_support::wait_until;
+        wait_until(&mut app, &ctx, |a| !a.working());
         app.poll_background(&ctx);
         app.refresh(&ctx);
-        assert!(run_background_until(&mut app, &ctx, |_| dir
-            .join("a.jpg.xmp")
-            .exists()));
+        wait_until(&mut app, &ctx, |_| dir.join("a.jpg.xmp").exists());
     }
 
     /// Risk: one part that cannot be read fails the whole listing, and a collection holds every
@@ -3153,7 +3141,7 @@ mod tests {
         let folders = ["a", "b", "loop"].map(|f| real.join(f)).to_vec();
         app.open_folders_found(&ctx, folders);
         let listed = |app: &mut crate::App| {
-            assert!(run_background_until(app, &ctx, |a| !a.folder.is_listing()));
+            wait_until(app, &ctx, |a| !a.folder.is_listing());
         };
         listed(&mut app);
         let in_root = |f: &str| real.join(f).strip_prefix("/").unwrap().to_owned();
@@ -3195,9 +3183,7 @@ mod tests {
         let dir = crate::model::listing::real_dir(&dir);
         app.folder.subfolders_this_session = true;
         open_now(&mut app, &ctx, dir.clone());
-        assert!(run_background_until(&mut app, &ctx, |a| !a
-            .folder
-            .is_listing()));
+        wait_until(&mut app, &ctx, |a| !a.folder.is_listing());
         assert_eq!(app.list.files(), ["a.png", "sub/b.png"]);
         assert!(
             app.folder
@@ -3216,9 +3202,7 @@ mod tests {
         assert!(!watched.contains(&dir.join("sub")) && watched.contains(&dir.join("sub2")));
         std::fs::rename(dir.join("sub2"), dir.join("sub")).unwrap();
         app.start_listing(&ctx);
-        assert!(run_background_until(&mut app, &ctx, |a| !a
-            .folder
-            .is_listing()));
+        wait_until(&mut app, &ctx, |a| !a.folder.is_listing());
         assert_eq!(app.list.files(), ["a.png", "sub/b.png"]);
         let (last_listed, listed_as) = (app.folder.last_listed(), app.folder.listed_as.clone());
         // The watcher saw sub change, and it cannot be read.
@@ -3272,9 +3256,7 @@ mod tests {
         let dir = crate::model::listing::real_dir(&dir);
         app.folder.subfolders_this_session = true;
         open_now(&mut app, &ctx, dir.clone());
-        assert!(run_background_until(&mut app, &ctx, |a| !a
-            .folder
-            .is_listing()));
+        wait_until(&mut app, &ctx, |a| !a.folder.is_listing());
         assert_eq!(app.list.files(), ["a.png", "sub/b.png"]);
         app.set_selection(&ctx, [0, 1].into());
         let a_and_c = || vec![("a.png".into(), None), ("c.png".into(), None)];
@@ -3325,9 +3307,7 @@ mod tests {
         // By size, the file kept keeps its own size, and goes between a.png and c.png.
         app.config.sort = crate::model::listing::Sort::Size;
         app.start_listing(&ctx);
-        assert!(run_background_until(&mut app, &ctx, |a| !a
-            .folder
-            .is_listing()));
+        wait_until(&mut app, &ctx, |a| !a.folder.is_listing());
         assert_eq!(app.list.files(), ["a.png", "sub/b.png"]);
         let b_key = app.list.rows().key(1).cloned();
         let a_size = std::fs::metadata(dir.join("a.png")).unwrap().len();
@@ -3343,9 +3323,7 @@ mod tests {
         // in it too.
         app.config.sort = crate::model::listing::Sort::ExifOriginal;
         app.start_listing(&ctx);
-        assert!(run_background_until(&mut app, &ctx, |a| !a
-            .folder
-            .is_listing()));
+        wait_until(&mut app, &ctx, |a| !a.folder.is_listing());
         assert_eq!(app.list.files(), ["a.png", "sub/b.png"]);
         app.set_selection(&ctx, [0, 1].into());
         let only_a = vec![("a.png".into(), None)];
@@ -3371,7 +3349,7 @@ mod tests {
         let (mut app, ctx) = app_on(&dir);
         let dir = crate::model::listing::real_dir(&dir);
         let listed = |app: &mut crate::App| {
-            assert!(run_background_until(app, &ctx, |a| !a.folder.is_listing()));
+            wait_until(app, &ctx, |a| !a.folder.is_listing());
         };
         // A listing with the setting on saves the list, only the user's.
         app.set_remember_file_lists(true);
@@ -3424,9 +3402,9 @@ mod tests {
             ..test_config()
         };
         let (mut started, ctx) = app_starting_on(&dir, config);
-        assert!(run_background_until(&mut started, &ctx, |a| {
+        wait_until(&mut started, &ctx, |a| {
             !a.folder.is_listing() && !a.folder.is_looking_up()
-        }));
+        });
         for _ in 0..5 {
             started.poll_background(&ctx);
         }
@@ -3496,11 +3474,11 @@ mod tests {
         // A part shows the files before its listing ends, which is counted only then.
         let count =
             |n| move |app: &crate::App| app.list.files().len() == n && !app.folder.is_listing();
-        assert!(run_background_until(&mut app, &ctx, count(1)));
+        wait_until(&mut app, &ctx, count(1));
         // The folders' times are read with the listing, which is to be before the change.
         thread::sleep(std::time::Duration::from_millis(100));
         image::RgbImage::new(2, 2).save(sub.join("b.png")).unwrap();
-        assert!(run_background_until(&mut app, &ctx, count(2)));
+        wait_until(&mut app, &ctx, count(2));
         let listings_before = app.folder.last_listed();
         image::RgbImage::new(2, 2)
             .save(outside.join("c.png"))
@@ -3531,7 +3509,7 @@ mod tests {
             thread::sleep(std::time::Duration::from_millis(100));
         }
         let listed = |app: &crate::App| app.folder.last_listed() > before;
-        assert!(run_background_until(&mut app, &ctx, listed));
+        wait_until(&mut app, &ctx, listed);
         assert!(!run_background_until(&mut app, &ctx, |app| app
             .folder
             .is_listing()));
@@ -3553,7 +3531,7 @@ mod tests {
         app.start_listing(&ctx);
         let last_listed = |app: &crate::App| app.folder.last_listed();
         let before = last_listed(&app);
-        assert!(run_background_until(&mut app, &ctx, |app| last_listed(app) > before));
+        wait_until(&mut app, &ctx, |app| last_listed(app) > before);
         let names = |app: &crate::App| -> Vec<String> {
             let files = app.list.files().iter();
             files.map(|f| f.to_string_lossy().into_owned()).collect()
@@ -3579,7 +3557,7 @@ mod tests {
         app.folder.changed_tx.send(changed).unwrap();
         app.folder.rest_until = std::time::Instant::now();
         let before = last_listed(&app);
-        assert!(run_background_until(&mut app, &ctx, |app| last_listed(app) > before));
+        wait_until(&mut app, &ctx, |app| last_listed(app) > before);
         assert_eq!(
             names(&app),
             ["a.png", "s1/b.png", "s2/e.png", "s2/new/f.png"]
@@ -3593,7 +3571,7 @@ mod tests {
         app.folder.changed_tx.send(vec![dir.clone()]).unwrap();
         app.folder.rest_until = std::time::Instant::now();
         let before = last_listed(&app);
-        assert!(run_background_until(&mut app, &ctx, |app| last_listed(app) > before));
+        wait_until(&mut app, &ctx, |app| last_listed(app) > before);
         assert_eq!(names(&app), ["a.png", "s2/e.png", "s2/new/f.png"]);
     }
 
@@ -3679,9 +3657,7 @@ mod tests {
         app.config.auto_refresh = false;
         app.folder.include_subfolders(true);
         app.start_listing(&ctx);
-        assert!(run_background_until(&mut app, &ctx, |a| !a
-            .folder
-            .is_listing()));
+        wait_until(&mut app, &ctx, |a| !a.folder.is_listing());
         silence_the_watcher(&app);
         assert_list_holds_the_tree(&app, "as opened");
         (dir, app, ctx)
@@ -3740,16 +3716,14 @@ mod tests {
             }
             app.config.sort = sort;
             app.start_listing(&ctx);
-            assert!(run_background_until(&mut app, &ctx, |a| !a
-                .folder
-                .is_listing()));
+            wait_until(&mut app, &ctx, |a| !a.folder.is_listing());
             silence_the_watcher(&app);
             assert_eq!(app.list.files(), ["s1/a.png", "s1/b.png", "s2/c.png"]);
             let decode = |app: &mut crate::App, i: usize| {
                 app.list.forget_loaded_images();
                 app.request_decode(i, false);
                 let is_decoded = |a: &crate::App| a.list.loaded_images().contains_key(&i);
-                assert!(run_background_until(app, &ctx, is_decoded));
+                wait_until(app, &ctx, is_decoded);
             };
             // Nothing is read for them by itself, as Auto refresh is off (`tree_shown`).
             let nothing = ListingReads::default();
@@ -3789,7 +3763,7 @@ mod tests {
     fn subfolders_read_again_sum_the_folder_anew() {
         let (dir, mut app, ctx) = tree_shown(&["s1/a.png", "s2/b.png"], &[]);
         let total = |a: &crate::App| a.status_bar.folder_total();
-        assert!(run_background_until(&mut app, &ctx, |a| total(a).is_some()));
+        wait_until(&mut app, &ctx, |a| total(a).is_some());
         let mut want = total(&app).unwrap();
         let mut add = |name: &str| {
             want += std::fs::copy(dir.join("s1/a.png"), dir.join(name)).unwrap();
@@ -3797,14 +3771,14 @@ mod tests {
         };
         let sum = add("s1/c.png");
         read_changes(&mut app, &ctx, vec![dir.join("s1"), dir.join("s2")]);
-        assert!(run_background_until(&mut app, &ctx, |a| total(a) == Some(sum)));
+        wait_until(&mut app, &ctx, |a| total(a) == Some(sum));
         let sum = add("s1/d.png");
         read_changes(&mut app, &ctx, vec![dir.join("s1")]);
-        assert!(run_background_until(&mut app, &ctx, |a| total(a) == Some(sum)));
+        wait_until(&mut app, &ctx, |a| total(a) == Some(sum));
         let sum = add("s2/e.png");
         let asked = super::ListingReads::Folders([dir.join("s2")].into());
         assert!(app.folder.read_again(asked).is_some());
-        assert!(run_background_until(&mut app, &ctx, |a| total(a) == Some(sum)));
+        wait_until(&mut app, &ctx, |a| total(a) == Some(sum));
     }
 
     /// Risk: a photo written every second into a large tree leaves the size unknown for good, and
@@ -3814,10 +3788,7 @@ mod tests {
         let clock = crate::support::threads::TestClock::on_this_thread();
         let second = std::time::Duration::from_secs(1);
         let (dir, mut app, ctx) = tree_shown(&["s1/a.png", "s2/b.png"], &[]);
-        assert!(run_background_until(&mut app, &ctx, |a| a
-            .status_bar
-            .folder_total()
-            .is_some()));
+        wait_until(&mut app, &ctx, |a| a.status_bar.folder_total().is_some());
         let mut want = app.status_bar.folder_total().unwrap();
         // The sum under way is the test's, and takes ten changes.
         let (sums, rx) = mpsc::channel();
@@ -3847,9 +3818,9 @@ mod tests {
         }
         clock.advance(second);
         let want = change(&mut app, 49);
-        assert!(run_background_until(&mut app, &ctx, |a| {
+        wait_until(&mut app, &ctx, |a| {
             !a.status_bar.is_summing_the_folder() && a.status_bar.folder_total() == Some(want)
-        }));
+        });
     }
 
     /// Risk: a sum beside the read misses a file written after the sum passed its folder and before
@@ -3860,9 +3831,9 @@ mod tests {
         let _clock = crate::support::threads::TestClock::on_this_thread();
         let (dir, mut app, ctx) = tree_shown(&["s1/a.png", "s2/b.png"], &[]);
         app.config.auto_refresh = false;
-        assert!(run_background_until(&mut app, &ctx, |a| {
+        wait_until(&mut app, &ctx, |a| {
             !a.folder.is_listing() && a.status_bar.folder_total().is_some()
-        }));
+        });
         let mut want = app.status_bar.folder_total().unwrap();
         for is_summing_already in [false, true] {
             let new = dir.join(format!("s1/{is_summing_already}.png"));
@@ -3882,15 +3853,13 @@ mod tests {
             assert!(app.folder.is_listing());
             assert!(!app.status_bar.is_summing_the_folder(), "beside the read");
             // Looked at in the frame that takes the read, as the sum may be done by the next one.
-            assert!(run_background_until(&mut app, &ctx, |a| {
+            wait_until(&mut app, &ctx, |a| {
                 let is_read = !a.folder.is_listing();
                 let is_summing = a.status_bar.is_summing_the_folder();
                 assert!(!is_read || is_summing, "not after the read");
                 is_read
-            }));
-            assert!(run_background_until(&mut app, &ctx, |a| {
-                !a.status_bar.is_summing_the_folder()
-            }));
+            });
+            wait_until(&mut app, &ctx, |a| !a.status_bar.is_summing_the_folder());
             assert_eq!(app.status_bar.folder_total(), Some(want));
         }
     }
@@ -3906,9 +3875,9 @@ mod tests {
         // Only what the operations ask for is read.
         app.config.auto_refresh = false;
         let ends = |app: &mut crate::App, want: u64| {
-            assert!(run_background_until(app, &ctx, |a| {
+            wait_until(app, &ctx, |a| {
                 !a.status_bar.is_summing_the_folder() && a.status_bar.folder_total() == Some(want)
-            }));
+            });
         };
         let (a, away) = (dir.join("s1/a.png"), dir.with_extension("away"));
         let one = std::fs::metadata(&a).unwrap().len();
@@ -3947,9 +3916,9 @@ mod tests {
             std::fs::rename(&away, &a).unwrap();
             let undone = super::ListingReads::folders_of([&a]);
             assert!(app.folder.read_again(undone).is_some());
-            assert!(run_background_until(&mut app, &ctx, |a| {
+            wait_until(&mut app, &ctx, |a| {
                 !a.folder.is_listing() && !a.folder.wants_relist()
-            }));
+            });
             sums.send(one).unwrap();
             drop(sums);
             ends(&mut app, 2 * one);
@@ -3996,7 +3965,7 @@ mod tests {
             file_io::Transfer::Move,
         );
         ends(&mut app, &ctx, 2 * one);
-        assert!(run_background_until(&mut app, &ctx, |a| !a.working()));
+        wait_until(&mut app, &ctx, |a| !a.working());
         std::fs::copy(away.join("a.png"), dir.join("s1/a.png")).unwrap();
         let list = dir.join("list.gqv");
         let (a, b) = (dir.join("s1/a.png"), dir.join("s2/b.png"));
@@ -4014,9 +3983,9 @@ mod tests {
             assert!(told_of_before.send(one).is_err(), "taken off the next list");
             let job = app.start_job_of("Deleting", 1, JobWrites::TheFiles, vec![a.clone()]);
             app.start_listing(&ctx);
-            assert!(run_background_until(&mut app, &ctx, |a| {
+            wait_until(&mut app, &ctx, |a| {
                 !a.folder.is_listing() && !a.status_bar.is_summing_the_folder()
-            }));
+            });
             // The file goes, and leaves the list, after the read's sum counted it.
             std::fs::rename(&a, away.join("a.png")).unwrap();
             let at = app
@@ -4119,9 +4088,7 @@ mod tests {
         let (dir, mut app, ctx) = tree_shown(&files, &[]);
         app.config.sort = crate::model::listing::Sort::ExifOriginal;
         app.sort_changed(&ctx);
-        assert!(run_background_until(&mut app, &ctx, |a| !a
-            .folder
-            .is_listing()));
+        wait_until(&mut app, &ctx, |a| !a.folder.is_listing());
         assert_eq!(app.list.files(), files);
         let exif = exif_with_every_row();
         let mut jpeg = vec![0xff, 0xd8, 0xff, 0xe1];
@@ -4246,9 +4213,7 @@ mod tests {
             (app.config.sort, app.config.sort_ascending) = (order.0, order.1);
             app.config.sort_case_sensitive = order.2;
             app.sort_changed(&ctx);
-            assert!(run_background_until(&mut app, &ctx, |a| !a
-                .folder
-                .is_listing()));
+            wait_until(&mut app, &ctx, |a| !a.folder.is_listing());
             let mut random = Seeded::new(seed);
             let mut whole = 0;
             for step in 0..25 {
@@ -4474,28 +4439,28 @@ mod tests {
         app.start_listing(&ctx);
         let last_listed = |app: &crate::App| app.folder.last_listed();
         let before = last_listed(&app);
-        assert!(run_background_until(&mut app, &ctx, |a| last_listed(a) > before));
+        wait_until(&mut app, &ctx, |a| last_listed(a) > before);
         (app.folder.watcher_generation).fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         assert_eq!(app.list.files(), ["s2/a.png", "s2/b.png"]);
         let identity = app.list.identity(0);
         assert!(identity.is_some(), "the listing gave no identity");
         app.refill_preload();
         let size = |a: &crate::App| a.list.loaded_images().get(&0).map(|s| s.original_size);
-        assert!(run_background_until(&mut app, &ctx, |a| size(a) == Some([4, 4])));
+        wait_until(&mut app, &ctx, |a| size(a) == Some([4, 4]));
         for (from, to) in [("a.png", "c.png"), ("b.png", "a.png"), ("c.png", "b.png")] {
             std::fs::rename(dir.join("s2").join(from), dir.join("s2").join(to)).unwrap();
         }
         app.folder.changed_tx.send(vec![dir.join("s2")]).unwrap();
         app.folder.rest_until = std::time::Instant::now();
         let before = last_listed(&app);
-        assert!(run_background_until(&mut app, &ctx, |a| last_listed(a) > before));
+        wait_until(&mut app, &ctx, |a| last_listed(a) > before);
         assert_ne!(
             app.list.identity(0),
             identity,
             "s2/a.png keeps the old file's identity"
         );
         assert_ne!(size(&app), Some([4, 4]), "s2/a.png shows the photo it held");
-        assert!(run_background_until(&mut app, &ctx, |a| size(a) == Some([6, 6])));
+        wait_until(&mut app, &ctx, |a| size(a) == Some([6, 6]));
     }
 
     /// Risk: a new image in a subfolder never comes into the list.
@@ -4509,9 +4474,7 @@ mod tests {
         let (mut app, ctx) = app_on(&dir);
         app.folder.include_subfolders(true);
         app.start_listing(&ctx);
-        assert!(run_background_until(&mut app, &ctx, |a| !a
-            .folder
-            .is_listing()));
+        wait_until(&mut app, &ctx, |a| !a.folder.is_listing());
         (app.folder.watcher_generation).fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         image::RgbImage::new(2, 2)
             .save(dir.join("s/b.png"))
@@ -4571,7 +4534,7 @@ mod tests {
         tx.send(listed).unwrap();
         app.folder.listing_rx = Receiving::of(rx);
         let listed = |app: &crate::App| app.folder.last_listed() > before;
-        assert!(run_background_until(&mut app, &ctx, listed));
+        wait_until(&mut app, &ctx, listed);
         let rest = app.folder.rest_until.saturating_duration_since(clock.now());
         assert_eq!(rest, Duration::ZERO);
     }
@@ -4723,14 +4686,14 @@ mod tests {
         assert!(before.is_some(), "the listing gave no identity");
         app.refill_preload();
         let size = |a: &crate::App| a.list.loaded_images().get(&0).map(|s| s.original_size);
-        assert!(run_background_until(&mut app, &ctx, |a| size(a) == Some([4, 4])));
+        wait_until(&mut app, &ctx, |a| size(a) == Some([4, 4]));
         for (from, to) in [("a.png", "c.png"), ("b.png", "a.png"), ("c.png", "b.png")] {
             std::fs::rename(dir.join(from), dir.join(to)).unwrap();
         }
         app.start_listing(&ctx);
-        assert!(run_background_until(&mut app, &ctx, |a| a.list.identity(0) != before));
+        wait_until(&mut app, &ctx, |a| a.list.identity(0) != before);
         assert_ne!(size(&app), Some([4, 4]), "a.png shows the photo it held");
-        assert!(run_background_until(&mut app, &ctx, |a| size(a) == Some([6, 6])));
+        wait_until(&mut app, &ctx, |a| size(a) == Some([6, 6]));
     }
 
     #[test]
@@ -4740,11 +4703,7 @@ mod tests {
             image::RgbImage::new(4, 4).save(dir.join(name)).unwrap();
         }
         let (mut app, ctx) = app_on(&dir);
-        assert!(run_background_until(&mut app, &ctx, |a| a
-            .list
-            .files()
-            .len()
-            == 5));
+        wait_until(&mut app, &ctx, |a| a.list.files().len() == 5);
         app.config.layout = "2x1".into();
         app.config.slideshow_one_image_at_a_time = "2x1".into();
         app.start_slideshow(&ctx);
@@ -4766,11 +4725,7 @@ mod tests {
             image::RgbImage::new(4, 4).save(dir.join(name)).unwrap();
         }
         let (mut app, ctx) = app_on(&dir);
-        assert!(run_background_until(&mut app, &ctx, |a| a
-            .list
-            .files()
-            .len()
-            == 3));
+        wait_until(&mut app, &ctx, |a| a.list.files().len() == 3);
         app.set_selection(&ctx, [0, 1].into());
         app.search.set_query("b.png");
         app.update_search(&ctx);
@@ -4790,9 +4745,7 @@ mod tests {
     fn the_parts_of_a_tree_keep_the_sizes_read() {
         let dir = temp_dir();
         let (mut app, ctx) = app_on(&dir);
-        assert!(run_background_until(&mut app, &ctx, |a| !a
-            .folder
-            .is_listing()));
+        wait_until(&mut app, &ctx, |a| !a.folder.is_listing());
         let listed = |names: &[&str]| names.iter().map(|f| ((*f).into(), None)).collect();
         let known = |app: &crate::App| {
             app.list
@@ -4827,9 +4780,7 @@ mod tests {
         let (mut app, ctx) = app_on(&dir);
         app.folder.include_subfolders(true);
         app.start_listing(&ctx);
-        assert!(run_background_until(&mut app, &ctx, |a| !a
-            .folder
-            .is_listing()));
+        wait_until(&mut app, &ctx, |a| !a.folder.is_listing());
         assert_eq!(app.list.files(), ["sub/a.png"]);
         assert!(app.folder.part_taken_in.load(super::Ordering::Relaxed) > 0);
     }
@@ -4869,9 +4820,7 @@ mod tests {
             "every image of the part, once, in the sort order"
         );
         app.show_file(&ctx, 2);
-        assert!(run_background_until(&mut app, &ctx, |a| !a
-            .folder
-            .is_listing()));
+        wait_until(&mut app, &ctx, |a| !a.folder.is_listing());
         assert_eq!(app.list.files(), all);
         assert_eq!(app.list.shown(), 2, "the image shown");
         assert!(app.slideshow.is_running());
@@ -4989,9 +4938,7 @@ mod tests {
             all[..2].iter().map(|n| vec![n.clone()]).collect();
         assert_eq!(parts_names, one_each, "each part the images new to it");
         assert_eq!(app.list.files(), all, "every image once, in the sort order");
-        assert!(run_background_until(&mut app, &ctx, |a| !a
-            .folder
-            .is_listing()));
+        wait_until(&mut app, &ctx, |a| !a.folder.is_listing());
         assert_eq!(app.list.files(), all);
     }
 
@@ -5038,7 +4985,7 @@ mod tests {
         let both = |a: &crate::App, x, y| {
             a.list.loaded_images().contains_key(&x) && a.list.loaded_images().contains_key(&y)
         };
-        assert!(run_background_until(&mut app, &ctx, |a| both(a, 5, 9)));
+        wait_until(&mut app, &ctx, |a| both(a, 5, 9));
         app.remove_indices(&ctx, &[0]);
         assert_eq!((app.list.shown(), app.compared_image()), (4, Some(8)));
         assert!(both(&app, 4, 8));
@@ -5064,10 +5011,9 @@ mod tests {
         std::fs::write(&file, format!("#GQview collection\n\"{}\"\n", a.display())).unwrap();
         let (mut app, ctx) = app_on(&dir);
         open_now(&mut app, &ctx, file);
-        assert!(run_background_until(&mut app, &ctx, |a| !a
-            .folder
-            .is_listing()
-            && !a.list.files().is_empty()));
+        wait_until(&mut app, &ctx, |a| {
+            !a.folder.is_listing() && !a.list.files().is_empty()
+        });
         app.search.set_query("apple");
         app.update_search(&ctx);
         assert_eq!(app.list.matches().map(<[usize]>::len), Some(1));
@@ -5085,9 +5031,7 @@ mod tests {
             image::RgbImage::new(4, 4).save(dir.join(name)).unwrap();
         }
         let (mut app, ctx) = app_on(&dir);
-        assert!(run_background_until(&mut app, &ctx, |a| !a
-            .folder
-            .is_listing()));
+        wait_until(&mut app, &ctx, |a| !a.folder.is_listing());
         let version = app.list.version();
         open_now(&mut app, &ctx, dir.join("b.png"));
         assert_eq!((app.list.shown(), app.list.version()), (1, version));
@@ -5115,16 +5059,12 @@ mod tests {
         assert_eq!(names(&app), ["a.png", "b.png"]);
         app.start_listing(&ctx);
         app.run(&ctx, crate::ui::actions::Action::MoveLast);
-        assert!(run_background_until(&mut app, &ctx, |app| !app
-            .folder
-            .is_listing()));
+        wait_until(&mut app, &ctx, |app| !app.folder.is_listing());
         assert_eq!(names(&app), ["b.png", "a.png"]);
         app.start_listing(&ctx);
         let targets = app.targets().unwrap();
         app.remove_from_collection(&ctx, targets);
-        assert!(run_background_until(&mut app, &ctx, |app| !app
-            .folder
-            .is_listing()));
+        wait_until(&mut app, &ctx, |app| !app.folder.is_listing());
         assert_eq!(names(&app), ["b.png"]);
     }
 
@@ -5142,11 +5082,7 @@ mod tests {
         let (mut app, ctx) = app_on(&dir);
         app.open_folders(&ctx, vec![dir.join("link"), dir.join("b/x.png")]);
         app.receive_looked_up(&ctx, std::time::Duration::from_secs(5));
-        assert!(run_background_until(&mut app, &ctx, |a| a
-            .list
-            .files()
-            .len()
-            == 2));
+        wait_until(&mut app, &ctx, |a| a.list.files().len() == 2);
         let real = dir.canonicalize().unwrap();
         let want: Vec<std::path::PathBuf> = vec![real.join("a/x.png"), real.join("b/x.png")];
         let mut got: Vec<std::path::PathBuf> = (0..2).map(|i| app.path(i)).collect();
@@ -5176,9 +5112,7 @@ mod tests {
             app.folder.subfolders_this_session = subfolders;
             app.open_folders(&ctx, vec![real.join("b"), real.join("a")]);
             app.receive_looked_up(&ctx, std::time::Duration::from_secs(5));
-            assert!(run_background_until(&mut app, &ctx, |a| !a
-                .folder
-                .is_listing()));
+            wait_until(&mut app, &ctx, |a| !a.folder.is_listing());
             let mut want: Vec<OsString> = match subfolders {
                 true => vec!["a/3.png", "a/s/4.png", "b/1.png", "b/s/2.png"],
                 false => vec!["a/3.png", "b/1.png"],
@@ -5190,9 +5124,7 @@ mod tests {
             // Descending, the other way round.
             app.config.sort_ascending = false;
             app.sort_changed(&ctx);
-            assert!(run_background_until(&mut app, &ctx, |a| !a
-                .folder
-                .is_listing()));
+            wait_until(&mut app, &ctx, |a| !a.folder.is_listing());
             want.reverse();
             assert_eq!(
                 app.list.files(),
@@ -5212,18 +5144,13 @@ mod tests {
         // Renamed on disk, the refresh reads, and only then the rename is reported.
         std::fs::rename(&a, &c).unwrap();
         app.start_listing(&ctx);
-        assert!(run_background_until(&mut app, &ctx, |app| app
-            .folder
-            .listing_rx
-            .is_none()));
+        wait_until(&mut app, &ctx, |app| app.folder.listing_rx.is_none());
         app.follow_moved_paths(vec![(a, c)], file_io::Transfer::Move);
         let has_c =
             |app: &crate::App| (app.list.files().iter()).any(|f| Path::new(f).ends_with("c.png"));
-        assert!(run_background_until(&mut app, &ctx, |app| app
-            .folder
-            .listing_rx
-            .is_none()
-            && has_c(app)));
+        wait_until(&mut app, &ctx, |app| {
+            app.folder.listing_rx.is_none() && has_c(app)
+        });
         assert!(std::fs::read_to_string(&gqv).unwrap().contains("c.png"));
     }
 
@@ -5237,10 +5164,7 @@ mod tests {
         let (mut app, ctx) = app_on(&dir);
         app.config.sort = crate::model::listing::Sort::ExifOriginal;
         app.start_listing(&ctx);
-        assert!(run_background_until(&mut app, &ctx, |app| app
-            .folder
-            .listing_rx
-            .is_none()));
+        wait_until(&mut app, &ctx, |app| app.folder.listing_rx.is_none());
         assert!(app.folder.listed_as.is_some());
         app.run(&ctx, crate::ui::actions::Action::Refresh);
         assert!(app.folder.listed_as.is_none());
@@ -5253,15 +5177,11 @@ mod tests {
         image::RgbImage::new(4, 4).save(dir.join("a.png")).unwrap();
         let (mut app, ctx) = app_on(&dir);
         let shown = app.list.shown();
-        assert!(run_background_until(&mut app, &ctx, |a| a
-            .list
-            .loaded_images()
-            .contains_key(&shown)));
+        wait_until(&mut app, &ctx, |a| {
+            a.list.loaded_images().contains_key(&shown)
+        });
         app.run(&ctx, crate::ui::actions::Action::Refresh);
-        assert!(run_background_until(&mut app, &ctx, |a| a
-            .folder
-            .listing_rx
-            .is_none()));
+        wait_until(&mut app, &ctx, |a| a.folder.listing_rx.is_none());
         let asked = |a: &crate::App| {
             a.list.loaded_images().contains_key(&shown)
                 || a.list.decodes_pending().keys().any(|k| k.0 == shown)
@@ -5280,9 +5200,7 @@ mod tests {
         let (mut app, ctx) = app_on(&dir);
         // d.png below must not be read by the folder watcher, after a stall of more than 1 s.
         app.config.auto_refresh = false;
-        assert!(run_background_until(&mut app, &ctx, |a| !a
-            .folder
-            .is_listing()));
+        wait_until(&mut app, &ctx, |a| !a.folder.is_listing());
         app.set_remember_file_lists(true);
         app.list.select([0, 2].into());
         app.list.set_shown(1);
@@ -5290,9 +5208,7 @@ mod tests {
         image::RgbImage::new(2, 2).save(dir.join("d.png")).unwrap();
         app.config.sort_ascending = false;
         app.sort_changed(&ctx);
-        assert!(run_background_until(&mut app, &ctx, |a| !a
-            .folder
-            .is_listing()));
+        wait_until(&mut app, &ctx, |a| !a.folder.is_listing());
         assert_eq!(app.list.files(), ["c.png", "b.png", "a.png"]);
         assert_eq!(app.folder.last_listed(), whole);
         assert_eq!(app.list.files()[app.list.shown()], "b.png");
@@ -5301,11 +5217,11 @@ mod tests {
         let order = (c.sort, c.sort_ascending, c.sort_case_sensitive);
         let real = crate::model::listing::real_dir(&dir);
         let key = crate::model::saved_list::ListKey::of(&real, false, app.shown_types(), order);
-        assert!(run_background_until(&mut app, &ctx, |_| {
+        wait_until(&mut app, &ctx, |_| {
             file_io::wait_for_queued_writes();
             let rows = crate::model::saved_list::read(&key);
             rows.is_some_and(|r| r.files() == ["c.png", "b.png", "a.png"])
-        }));
+        });
         app.set_remember_file_lists(false);
         file_io::wait_for_queued_writes();
     }
@@ -5324,17 +5240,13 @@ mod tests {
         let (mut app, ctx) = app_on(&dir);
         // d.png below must not be read by the folder watcher, after a stall of more than 1 s.
         app.config.auto_refresh = false;
-        assert!(run_background_until(&mut app, &ctx, |a| !a
-            .folder
-            .is_listing()));
+        wait_until(&mut app, &ctx, |a| !a.folder.is_listing());
         let whole = app.folder.last_listed();
         image::RgbImage::new(2, 2).save(dir.join("d.png")).unwrap();
         FILES_LOOKED_AT.set(0);
         app.config.sort = Sort::Size;
         app.sort_changed(&ctx);
-        assert!(run_background_until(&mut app, &ctx, |a| !a
-            .folder
-            .is_listing()));
+        wait_until(&mut app, &ctx, |a| !a.folder.is_listing());
         assert_eq!(FILES_LOOKED_AT.get(), 0, "a look on the window's thread");
         assert_eq!(app.list.files(), ["b.png", "c.png", "a.png"]);
         assert_eq!(app.folder.last_listed(), whole);
@@ -5351,9 +5263,7 @@ mod tests {
         let (mut app, ctx) = app_on(&dir);
         // d.png below must not be read by the folder watcher, after a stall of more than 1 s.
         app.config.auto_refresh = false;
-        assert!(run_background_until(&mut app, &ctx, |a| !a
-            .folder
-            .is_listing()));
+        wait_until(&mut app, &ctx, |a| !a.folder.is_listing());
         let whole = app.folder.last_listed();
         image::RgbImage::new(2, 2).save(dir.join("d.png")).unwrap();
         app.config.sort_ascending = false;
@@ -5361,9 +5271,7 @@ mod tests {
         app.config.sort_case_sensitive = !app.config.sort_case_sensitive;
         app.sort_changed(&ctx);
         assert!(app.folder.listing_rx.is_none(), "a listing started");
-        assert!(run_background_until(&mut app, &ctx, |a| !a
-            .folder
-            .is_listing()));
+        wait_until(&mut app, &ctx, |a| !a.folder.is_listing());
         assert_eq!(app.list.files(), ["c.png", "b.png", "a.png"]);
         assert_eq!(app.folder.last_listed(), whole);
     }
@@ -5382,9 +5290,7 @@ mod tests {
         let dir = crate::model::listing::real_dir(&dir);
         app.folder.subfolders_this_session = true;
         open_now(&mut app, &ctx, dir.clone());
-        assert!(run_background_until(&mut app, &ctx, |a| !a
-            .folder
-            .is_listing()));
+        wait_until(&mut app, &ctx, |a| !a.folder.is_listing());
         let read = |app: &crate::App| app.folder.listed_as.as_ref().map(|l| l.1);
         assert_eq!(read(&app), Some(ListRead::Whole));
         // The listing that follows cannot read sub, as a share that dropped for a moment.
@@ -5404,9 +5310,7 @@ mod tests {
         assert_eq!(read(&app), Some(ListRead::PartsLeftOut));
         app.config.sort_ascending = false;
         app.sort_changed(&ctx);
-        assert!(run_background_until(&mut app, &ctx, |a| !a
-            .folder
-            .is_listing()));
+        wait_until(&mut app, &ctx, |a| !a.folder.is_listing());
         assert_eq!(app.list.files(), ["sub/b.png", "a.png"]);
         // The sort's thread saves after its answer and cannot be waited for, so what the save is
         // decided from is checked.
@@ -5430,9 +5334,7 @@ mod tests {
         let dir = crate::model::listing::real_dir(&dir);
         app.folder.subfolders_this_session = true;
         open_now(&mut app, &ctx, dir.clone());
-        assert!(run_background_until(&mut app, &ctx, |a| !a
-            .folder
-            .is_listing()));
+        wait_until(&mut app, &ctx, |a| !a.folder.is_listing());
         // The listing that follows cannot read y, as a share that dropped for a moment.
         let (tx, rx) = mpsc::channel();
         app.folder.hold_listing(rx);
@@ -5457,9 +5359,7 @@ mod tests {
             .unwrap();
         std::fs::copy(dir.join("x/b.png"), dir.join("y/c.png")).unwrap();
         app.start_listing_of(&ctx, super::ListingReads::Folders([dir.join("x")].into()));
-        assert!(run_background_until(&mut app, &ctx, |a| !a
-            .folder
-            .is_listing()));
+        wait_until(&mut app, &ctx, |a| !a.folder.is_listing());
         // y is not watched, so it was tried again with x, and can be read again.
         assert_eq!(
             app.list.files(),
@@ -5478,15 +5378,11 @@ mod tests {
             image::RgbImage::new(2, 2).save(dir.join(name)).unwrap();
         }
         let (mut app, ctx) = app_on(&dir);
-        assert!(run_background_until(&mut app, &ctx, |a| !a
-            .folder
-            .is_listing()));
+        wait_until(&mut app, &ctx, |a| !a.folder.is_listing());
         app.config.sort_ascending = false;
         app.sort_changed(&ctx);
         app.files_changed(&ctx, &[dir.join("a.png")]);
-        assert!(run_background_until(&mut app, &ctx, |a| !a
-            .folder
-            .is_listing()));
+        wait_until(&mut app, &ctx, |a| !a.folder.is_listing());
         assert_eq!(app.list.files(), ["b.png", "a.png"]);
         let forgotten = app.list.identity_in_the_list(1);
         assert!(matches!(forgotten, IdentityInTheList::ForgottenUntilListed));
@@ -5507,10 +5403,7 @@ mod tests {
         app.config.sort_case_sensitive = true;
         app.folder.sort_collection = true;
         app.start_listing(&ctx);
-        assert!(run_background_until(&mut app, &ctx, |a| a
-            .folder
-            .listing_rx
-            .is_none()));
+        wait_until(&mut app, &ctx, |a| a.folder.listing_rx.is_none());
         let names: Vec<String> = (app.list.files().iter())
             .map(|f| {
                 Path::new(f)
@@ -5546,9 +5439,7 @@ mod tests {
         app.config.sort = crate::model::listing::Sort::Name;
         app.sort_changed(&ctx);
         open_now(&mut app, &ctx, second.clone());
-        assert!(run_background_until(&mut app, &ctx, |a| !a
-            .folder
-            .is_listing()));
+        wait_until(&mut app, &ctx, |a| !a.folder.is_listing());
         assert_eq!(std::fs::read_to_string(&second).unwrap(), before);
         let names: Vec<&OsStr> = (app.list.files().iter())
             .map(|f| Path::new(f).file_name().unwrap())
@@ -5648,9 +5539,7 @@ mod tests {
         let (mut app, ctx) = app_on(&dir);
         open_now(&mut app, &ctx, dir.join("c.gqv"));
         app.show_file(&ctx, 1);
-        assert!(run_background_until(&mut app, &ctx, |a| !a
-            .folder
-            .is_listing()));
+        wait_until(&mut app, &ctx, |a| !a.folder.is_listing());
         assert_eq!(app.list.shown(), 1);
         let real = dir.canonicalize().unwrap().join("real/b.png");
         assert_eq!(app.path(1), real);
@@ -5669,7 +5558,7 @@ mod tests {
         app.open(&ctx, dir.join("link"));
         assert!(app.folder.dir() == a && app.folder.is_listing());
         let b = dir.join("b").canonicalize().unwrap();
-        assert!(run_background_until(&mut app, &ctx, |app| app.folder.dir() == b));
+        wait_until(&mut app, &ctx, |app| app.folder.dir() == b);
     }
 
     /// Opening another place takes the notice away.
@@ -5764,10 +5653,7 @@ mod tests {
             .into()
         });
         assert!(app.notice.text().is_none());
-        assert!(run_background_until(&mut app, &ctx, |a| a
-            .notice
-            .text()
-            .is_some()));
+        wait_until(&mut app, &ctx, |a| a.notice.text().is_some());
         let told = format!("{} is gone", gone.display());
         assert_eq!(app.notice.text(), Some(told.as_str()));
         assert!(app.folder.recent.is_empty() && app.folder.back.is_empty());
@@ -5845,7 +5731,7 @@ mod tests {
         let visit = |app: &mut crate::App, path: std::path::PathBuf| {
             app.visit(&ctx, path);
             app.receive_looked_up(&ctx, std::time::Duration::from_secs(5));
-            assert!(run_background_until(app, &ctx, |a| !a.folder.is_listing()));
+            wait_until(app, &ctx, |a| !a.folder.is_listing());
         };
         app.zoom.one_to_one();
         visit(&mut app, dir.join("a/x.png"));
@@ -5870,10 +5756,9 @@ mod tests {
         let (mut app, ctx) = app_on(&dir);
         app.folder.subfolders_this_session = true;
         open_now(&mut app, &ctx, dir.clone());
-        assert!(run_background_until(&mut app, &ctx, |a| !a
-            .folder
-            .is_listing()
-            && a.status_bar.folder_total().is_some()));
+        wait_until(&mut app, &ctx, |a| {
+            !a.folder.is_listing() && a.status_bar.folder_total().is_some()
+        });
         assert_eq!(app.list.files(), ["a.png", "sub/b.png"]);
         assert_eq!(app.status_bar.folder_total(), Some(NOT_COUNTED_ON_A_SHARE));
         // A delete looks at no file for its size, also while the folder is still read (#433).
@@ -5931,10 +5816,9 @@ mod tests {
         let (mut app, ctx) = app_on(&dir);
         app.folder.subfolders_this_session = true;
         open_now(&mut app, &ctx, dir.clone());
-        assert!(run_background_until(&mut app, &ctx, |a| !a
-            .folder
-            .is_listing()
-            && a.status_bar.folder_total().is_some()));
+        wait_until(&mut app, &ctx, |a| {
+            !a.folder.is_listing() && a.status_bar.folder_total().is_some()
+        });
         assert_eq!(app.list.files(), ["a.png", "nas/b.png"]);
         assert_eq!(app.status_bar.folder_total(), Some(NOT_COUNTED_ON_A_SHARE));
         let (places, paths) = (app.folder.places(), [dir.join("a.png")]);
@@ -5971,9 +5855,7 @@ mod tests {
         test_mount(&dir.join("nas"), Some("cifs"));
         let (mut app, ctx) = app_on(&dir);
         open_now(&mut app, &ctx, collection);
-        assert!(run_background_until(&mut app, &ctx, |a| !a
-            .folder
-            .is_listing()));
+        wait_until(&mut app, &ctx, |a| !a.folder.is_listing());
         assert!(app.folder.collection().is_some());
         app.folder.include_subfolders(true);
         assert!(!app.folder.walks_subfolders());
@@ -6064,9 +5946,7 @@ mod tests {
         (c.sort, c.sort_ascending, c.sort_case_sensitive) = order;
         // The folder's own images, in that order, and then its tree.
         app.start_listing(&ctx);
-        assert!(run_background_until(&mut app, &ctx, |a| !a
-            .folder
-            .is_listing()));
+        wait_until(&mut app, &ctx, |a| !a.folder.is_listing());
         assert_eq!(app.list.files(), ["y.png", "x.png"].map(OsString::from));
         app.folder.include_subfolders(true);
         app.start_listing(&ctx);
@@ -6122,9 +6002,7 @@ mod tests {
         app.config.list_raw = true;
         app.folder.include_subfolders(true);
         app.start_listing(&ctx);
-        assert!(run_background_until(&mut app, &ctx, |a| !a
-            .folder
-            .is_listing()));
+        wait_until(&mut app, &ctx, |a| !a.folder.is_listing());
         let names = |names: &[&str]| -> Vec<OsString> { names.iter().map(Into::into).collect() };
         let all = names(&[".b.png", ".h/c.png", "a.png", "s/d.png", "s/e.raf"]);
         assert_eq!(app.list.files(), all);
@@ -6138,9 +6016,7 @@ mod tests {
         app.config.list_raw = false;
         app.leave_out_names_not_shown(&ctx);
         assert_eq!(app.list.files(), names(&["a.png", "s/d.png"]));
-        assert!(run_background_until(&mut app, &ctx, |a| !a
-            .folder
-            .is_listing()));
+        wait_until(&mut app, &ctx, |a| !a.folder.is_listing());
     }
 
     /// A hundred looks wait at most `WALK_WAITS_FOR_IMAGES_AT_MOST` in all, so the walk never stops
@@ -6157,9 +6033,7 @@ mod tests {
         app.folder.include_subfolders(true);
         // The list in Date order, whose parts go in by the files' dates.
         app.start_listing(&ctx);
-        assert!(run_background_until(&mut app, &ctx, |a| !a
-            .folder
-            .is_listing()));
+        wait_until(&mut app, &ctx, |a| !a.folder.is_listing());
         // A part of 40 new images, found in a folder after the walk's wait before it.
         let part_of = |fed: &mut FedListing, from: usize| {
             fed.so_far = (0..from + 40)
@@ -6222,9 +6096,7 @@ mod tests {
         app.config.sort = crate::model::listing::Sort::Modified;
         app.folder.include_subfolders(true);
         app.start_listing(&ctx);
-        assert!(run_background_until(&mut app, &ctx, |a| !a
-            .folder
-            .is_listing()));
+        wait_until(&mut app, &ctx, |a| !a.folder.is_listing());
         crate::files::new_names::test_mount(&dir, Some("cifs"));
         let awaited = app.decoding.images_awaited().clone();
         let names = |prefix: &str, n: usize| -> Vec<super::ListedName> {
@@ -6270,7 +6142,7 @@ mod tests {
         image::RgbImage::new(2, 2).save(dir.join("b.png")).unwrap();
         let (mut app, ctx) = app_on(&dir);
         app.config.auto_refresh = false;
-        assert!(run_background_until(&mut app, &ctx, |a| !a.working()));
+        wait_until(&mut app, &ctx, |a| !a.working());
         // A decode is on its way and its answer has not come (none is sent here).
         app.list.forget_loaded_image(0);
         let job = (u64::MAX, dir.join("b.png"), [2, 2]);
@@ -6279,7 +6151,7 @@ mod tests {
         app.rename_in_list(&ctx, vec![(0, "c.png".into())]);
         // A finished rename reads the folder again, as `finish_rename_many` does.
         app.start_listing(&ctx);
-        assert!(run_background_until(&mut app, &ctx, |a| !a.working()));
+        wait_until(&mut app, &ctx, |a| !a.working());
         let loaded = app.list.loaded_images().get(&0).map(|s| s.path.clone());
         assert_eq!(loaded, Some(dir.join("c.png")));
     }
@@ -6298,9 +6170,7 @@ mod tests {
             let c = &mut app.config;
             (c.sort, c.sort_ascending, c.sort_case_sensitive) = order;
             app.start_listing(&ctx);
-            assert!(run_background_until(&mut app, &ctx, |a| !a
-                .folder
-                .is_listing()));
+            wait_until(&mut app, &ctx, |a| !a.folder.is_listing());
             // The tree is read a folder at a time, and the folder m is not read yet.
             app.folder.include_subfolders(true);
             app.start_listing(&ctx);
@@ -6696,7 +6566,7 @@ mod tests {
             app.folder.reads_tree_in_parts(),
             "several folders read whole, without parts, so --slideshow waits: {at}"
         );
-        assert!(run_background_until(app, ctx, |a| !a.folder.is_listing()));
+        wait_until(app, ctx, |a| !a.folder.is_listing());
         assert!(
             app.slideshow.is_running(),
             "--slideshow did not start: {at}"
@@ -6770,7 +6640,7 @@ mod tests {
         app.slideshow = crate::viewer::slideshow::Slideshow::new(true);
         app.open_folders(ctx, both.clone());
         app.receive_looked_up(ctx, std::time::Duration::from_secs(5));
-        assert!(run_background_until(app, ctx, |a| !a.folder.is_listing()));
+        wait_until(app, ctx, |a| !a.folder.is_listing());
         assert!(
             app.slideshow.is_running(),
             "--slideshow did not start: {at}"
@@ -6788,7 +6658,7 @@ mod tests {
             app.show_file(ctx, i);
             let stopped_on = app.list.files().get(i).cloned();
             app.stop_slideshow(ctx);
-            assert!(run_background_until(app, ctx, |a| !a.folder.is_listing()));
+            wait_until(app, ctx, |a| !a.folder.is_listing());
             let list: HashSet<OsString> = app.list.files().iter().cloned().collect();
             assert_eq!(list, want, "the folders' own images after a stop: {at}");
             let now = app.list.files().get(app.list.shown()).cloned();

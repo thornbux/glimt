@@ -1573,6 +1573,16 @@ pub(crate) fn run_background_until(
     run_background_until_woken(app, ctx, done, std::time::Duration::from_millis(20))
 }
 
+/// `run_background_until`, and the test fails at its caller when `done` never held.
+#[track_caller]
+pub(crate) fn wait_until(
+    app: &mut crate::App,
+    ctx: &eframe::egui::Context,
+    done: impl Fn(&crate::App) -> bool,
+) {
+    assert!(run_background_until(app, ctx, done), "not done in time");
+}
+
 /// Waiting `at_most` between its looks when no thread asks for a frame.
 fn run_background_until_woken(
     app: &mut crate::App,

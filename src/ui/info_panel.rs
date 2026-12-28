@@ -1042,7 +1042,7 @@ mod tests {
         SimulatedShare, assert_panel_slides, contract_folder, draw_until_answered, open_now,
         saved_lists_held, temp_dir, unlisted, unlisted_with,
     };
-    use crate::support::test_support::{app_on, run_background_until};
+    use crate::support::test_support::{app_on, run_background_until, wait_until};
     use std::fs;
     use std::path::Path;
     use std::slice;
@@ -1101,7 +1101,7 @@ mod tests {
         assert!(shown(&app));
         let written =
             |_: &crate::App| crate::metadata::xmp::read(&dir.join("a.png")).keywords == ["beach"];
-        assert!(run_background_until(&mut app, &ctx, written));
+        wait_until(&mut app, &ctx, written);
         assert!(shown(&app));
     }
 
@@ -1415,7 +1415,7 @@ mod tests {
             fs::rename(side(from), side(to)).unwrap();
         }
         app.start_listing(&ctx);
-        assert!(run_background_until(&mut app, &ctx, |a| a.list.identity(0) != before));
+        wait_until(&mut app, &ctx, |a| a.list.identity(0) != before);
         let read_again = (0..500).any(|_| {
             app.request_and_take_exif(&ctx);
             thread::sleep(Duration::from_millis(10));
@@ -1451,7 +1451,7 @@ mod tests {
         );
         app.info_panel.metadata_edit.as_mut().unwrap().comment = "Red".into();
         let comment = |p: &std::path::Path| crate::metadata::xmp::read(p).comment;
-        assert!(run_background_until(&mut app, &ctx, |_| comment(&b) == "Red"));
+        wait_until(&mut app, &ctx, |_| comment(&b) == "Red");
         assert_eq!(comment(&a), "");
     }
 
@@ -1465,9 +1465,7 @@ mod tests {
             image::RgbImage::new(4, 4).save(p).unwrap();
         }
         let (mut app, ctx) = app_on(&dir);
-        assert!(run_background_until(&mut app, &ctx, |a| !a
-            .folder
-            .is_listing()));
+        wait_until(&mut app, &ctx, |a| !a.folder.is_listing());
         app.show_file(&ctx, 0);
         read_panel(&mut app, &ctx);
         // A long sidecar job of another file holds the one sidecar thread, so the save of the edit
@@ -1515,9 +1513,7 @@ mod tests {
         crate::metadata::xmp::add_keywords(&file, &["Oslo".into()]).unwrap();
         app.info_panel.metadata_edit.as_mut().unwrap().keywords = "beach".into();
         app.save_metadata_edit(&ctx);
-        assert!(run_background_until(&mut app, &ctx, |a| {
-            !a.file_operations.is_writing_sidecars()
-        }));
+        wait_until(&mut app, &ctx, |a| !a.file_operations.is_writing_sidecars());
         assert_eq!(
             crate::metadata::xmp::read(&file).keywords,
             ["Oslo", "beach"]
@@ -1545,9 +1541,7 @@ mod tests {
         let file = dir.join("a.png");
         app.set_remember_file_lists(true);
         app.refresh(&ctx);
-        assert!(run_background_until(&mut app, &ctx, |a| !a
-            .folder
-            .is_listing()));
+        wait_until(&mut app, &ctx, |a| !a.folder.is_listing());
         let c = &app.config;
         let order = (c.sort, c.sort_ascending, c.sort_case_sensitive);
         let key = crate::model::saved_list::ListKey::of(&dir, false, app.shown_types(), order);
@@ -1571,20 +1565,16 @@ mod tests {
             read_panel(app, &ctx);
         };
         let sidecars_written = |app: &mut crate::App| {
-            assert!(run_background_until(app, &ctx, |a| {
-                !a.file_operations.is_writing_sidecars()
-            }));
+            wait_until(app, &ctx, |a| !a.file_operations.is_writing_sidecars());
         };
         // The listing ends, the keyword is typed, another folder opens, and the edit is saved.
         show_saved_rows(&mut app);
-        assert!(run_background_until(&mut app, &ctx, |a| {
+        wait_until(&mut app, &ctx, |a| {
             !a.folder.is_listing() && !a.list.has_unchecked_entries()
-        }));
+        });
         app.info_panel.metadata_edit.as_mut().unwrap().keywords = "beach".into();
         open_now(&mut app, &ctx, other.clone());
-        assert!(run_background_until(&mut app, &ctx, |a| !a
-            .folder
-            .is_listing()));
+        wait_until(&mut app, &ctx, |a| !a.folder.is_listing());
         app.request_and_take_exif(&ctx);
         sidecars_written(&mut app);
         assert_eq!(crate::metadata::xmp::read(&file).keywords, ["beach"]);
@@ -1626,9 +1616,7 @@ mod tests {
         let before = app.folder.last_listed();
         app.info_panel.metadata_edit.as_mut().unwrap().keywords = "beach".into();
         app.save_metadata_edit(&ctx);
-        assert!(run_background_until(&mut app, &ctx, |a| {
-            !a.file_operations.is_writing_sidecars()
-        }));
+        wait_until(&mut app, &ctx, |a| !a.file_operations.is_writing_sidecars());
         assert!(fs::symlink_metadata(crate::metadata::xmp::sidecar(&a)).is_err());
         let refused = |a: &crate::App| a.folder.last_listed() > before;
         assert!(
@@ -1663,9 +1651,7 @@ mod tests {
         image::RgbImage::new(2, 2).save(&a).unwrap();
         app.info_panel.metadata_edit.as_mut().unwrap().keywords = "beach".into();
         app.save_metadata_edit(&ctx);
-        assert!(run_background_until(&mut app, &ctx, |a| {
-            !a.file_operations.is_writing_sidecars()
-        }));
+        wait_until(&mut app, &ctx, |a| !a.file_operations.is_writing_sidecars());
         assert!(fs::symlink_metadata(crate::metadata::xmp::sidecar(&a)).is_err());
     }
 
@@ -1693,9 +1679,9 @@ mod tests {
         image::RgbImage::new(2, 2).save(&a).unwrap();
         app.info_panel.metadata_edit.as_mut().unwrap().keywords = "beach".into();
         app.save_metadata_edit(&ctx);
-        assert!(run_background_until(&mut app, &ctx, |a| {
+        wait_until(&mut app, &ctx, |a| {
             !a.file_operations.is_writing_sidecars() && !a.folder.is_listing()
-        }));
+        });
         assert!(fs::symlink_metadata(crate::metadata::xmp::sidecar(&a)).is_err());
         for d in [&dir, &start] {
             fs::remove_dir_all(d).unwrap();
@@ -1728,9 +1714,9 @@ mod tests {
         fs::rename(dir.join("copy.png"), &a).unwrap();
         app.info_panel.metadata_edit.as_mut().unwrap().keywords = "beach".into();
         app.save_metadata_edit(&ctx);
-        assert!(run_background_until(&mut app, &ctx, |a| {
+        wait_until(&mut app, &ctx, |a| {
             !a.file_operations.is_writing_sidecars() && !a.folder.is_listing()
-        }));
+        });
         assert_eq!(crate::metadata::xmp::read(&a).keywords, ["beach"]);
         for d in [&dir, &start] {
             fs::remove_dir_all(d).unwrap();
@@ -1752,9 +1738,7 @@ mod tests {
         crate::metadata::xmp::write_alt_text(&file, &elsewhere).unwrap();
         app.info_panel.metadata_edit.as_mut().unwrap().alt_text = "Pier".into();
         app.save_metadata_edit(&ctx);
-        assert!(run_background_until(&mut app, &ctx, |a| {
-            !a.file_operations.is_writing_sidecars()
-        }));
+        wait_until(&mut app, &ctx, |a| !a.file_operations.is_writing_sidecars());
         let alt_text = crate::metadata::xmp::read_all(&file).2;
         assert_eq!(alt_text.text, "Pier");
         assert_eq!(alt_text.extended_description, "Two children on a pier");
@@ -1791,11 +1775,7 @@ mod tests {
         image::RgbImage::new(4, 4).save(&file).unwrap();
         image::RgbImage::new(4, 4).save(dir.join("b.png")).unwrap();
         let (mut app, ctx) = app_on(&dir);
-        assert!(crate::support::test_support::run_background_until(
-            &mut app,
-            &ctx,
-            |a| !a.folder.is_listing()
-        ));
+        crate::support::test_support::wait_until(&mut app, &ctx, |a| !a.folder.is_listing());
         app.show_file(&ctx, 0);
         read_panel(&mut app, &ctx);
         // A long sidecar job of another file holds the one sidecar thread until `other` is dropped,
@@ -1825,9 +1805,7 @@ mod tests {
         assert!(!enabled, "the waiting panel's fields can be edited");
         drop(other);
         let written = |a: &crate::App| !a.file_operations.is_writing_sidecars();
-        assert!(crate::support::test_support::run_background_until(
-            &mut app, &ctx, written
-        ));
+        crate::support::test_support::wait_until(&mut app, &ctx, written);
         app.request_and_take_exif(&ctx);
         assert!(app.info_panel.reread_after_write.is_none());
         read_panel(&mut app, &ctx);
@@ -1860,11 +1838,7 @@ mod tests {
         image::RgbImage::new(4, 4).save(&a).unwrap();
         image::RgbImage::new(4, 4).save(&b).unwrap();
         let (mut app, ctx) = app_on(&dir);
-        assert!(crate::support::test_support::run_background_until(
-            &mut app,
-            &ctx,
-            |a| !a.folder.is_listing()
-        ));
+        crate::support::test_support::wait_until(&mut app, &ctx, |a| !a.folder.is_listing());
         app.show_file(&ctx, 0);
         read_panel(&mut app, &ctx);
         let other = app
@@ -1908,9 +1882,7 @@ mod tests {
         image::RgbImage::new(4, 4).save(&a).unwrap();
         image::RgbImage::new(4, 4).save(&b).unwrap();
         let (mut app, ctx) = app_on(&dir);
-        assert!(run_background_until(&mut app, &ctx, |a| !a
-            .folder
-            .is_listing()));
+        wait_until(&mut app, &ctx, |a| !a.folder.is_listing());
         // A stand-in for the reader, whose answers the test sends.
         let (answers, rx) = mpsc::channel();
         app.info_panel.exif_answers = rx;
@@ -1943,7 +1915,7 @@ mod tests {
         app.save_metadata_edit(&ctx);
         drop(writing);
         let written = |a: &crate::App| !a.file_operations.is_writing_sidecars();
-        assert!(run_background_until(&mut app, &ctx, written));
+        wait_until(&mut app, &ctx, written);
         assert_eq!(crate::metadata::xmp::read(&a).keywords, ["sea"]);
         assert_eq!(app.window.failed_writes_told(), 0);
     }

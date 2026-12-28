@@ -684,7 +684,7 @@ impl crate::App {
 #[cfg(test)]
 mod tests {
     use crate::support::test_support::{TempDir, temp_dir};
-    use crate::support::test_support::{app_on, run_background_until};
+    use crate::support::test_support::{app_on, run_background_until, wait_until};
     use std::collections::HashSet;
     use std::ffi::OsString;
     use std::time::{Duration, Instant};
@@ -723,10 +723,7 @@ mod tests {
         app.folder.include_subfolders(true);
         app.start_listing(&ctx);
         let listings = app.folder.last_listed();
-        assert!(run_background_until(&mut app, &ctx, |app| app
-            .folder
-            .last_listed()
-            > listings));
+        wait_until(&mut app, &ctx, |app| app.folder.last_listed() > listings);
         assert_eq!(app.list.files().len(), 3);
         app.start_slideshow(&ctx);
         assert!(!app.folder.is_listing(), "the tree was read again");
@@ -756,9 +753,7 @@ mod tests {
         // The first slide would come at once, while the tree is read.
         app.slideshow.shown_at = Some(Instant::now());
         let mut seen = vec![shown(&app)];
-        assert!(run_background_until(&mut app, &ctx, |a| !a
-            .folder
-            .is_listing()));
+        wait_until(&mut app, &ctx, |a| !a.folder.is_listing());
         let mut sorted = app.list.files().to_vec();
         sorted.sort();
         assert_eq!(app.list.files(), sorted, "the list in its sort order");
@@ -794,9 +789,7 @@ mod tests {
             app.config.slideshow_delay = 3600;
             app.start_slideshow(&ctx);
             app.slideshow.shown_at = Some(Instant::now());
-            assert!(run_background_until(&mut app, &ctx, |a| !a
-                .folder
-                .is_listing()));
+            wait_until(&mut app, &ctx, |a| !a.folder.is_listing());
             let name: OsString = if in_sub { "sub/c.png" } else { "b.png" }.into();
             let at = app.list.files().iter().position(|f| *f == name).unwrap();
             app.show_file(&ctx, at);
@@ -807,9 +800,7 @@ mod tests {
                 "the image shown, in a subfolder: {in_sub}"
             );
             assert!(app.panel.scrolls_to_shown(), "scrolled to it");
-            assert!(run_background_until(&mut app, &ctx, |a| !a
-                .folder
-                .is_listing()));
+            wait_until(&mut app, &ctx, |a| !a.folder.is_listing());
             let list: Vec<OsString> = match in_sub {
                 true => ["a.png", "b.png", "sub/c.png"].map(Into::into).to_vec(),
                 false => ["a.png", "b.png"].map(Into::into).to_vec(),
@@ -888,9 +879,7 @@ mod tests {
             !app.slideshow.is_running(),
             "ended once every image listed was shown, without waiting for the walk"
         );
-        assert!(run_background_until(&mut app, &ctx, |a| !a
-            .folder
-            .is_listing()));
+        wait_until(&mut app, &ctx, |a| !a.folder.is_listing());
         assert_eq!(app.list.files(), sorted, "the sort order");
     }
 

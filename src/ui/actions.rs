@@ -2031,7 +2031,7 @@ mod tests {
     /// and panics.
     #[test]
     fn every_view_draws_after_the_last_file_goes() {
-        use crate::support::test_support::{app_on, run_background_until};
+        use crate::support::test_support::{app_on, wait_until};
         const OPENS_A_VIEW: &[Action] = &[
             Action::Projector,
             Action::ImageAreaGrid,
@@ -2063,19 +2063,13 @@ mod tests {
             };
             // Crop and Save As start from the image decoded for the view, which a frame asks for.
             frame(&mut app);
-            assert!(run_background_until(&mut app, &ctx, |app| !app
-                .list
-                .loaded_images()
-                .is_empty()));
+            wait_until(&mut app, &ctx, |app| !app.list.loaded_images().is_empty());
             app.run(&ctx, action);
             frame(&mut app);
             fs::remove_dir_all(&dir).unwrap();
             fs::create_dir_all(&dir).unwrap();
             app.run(&ctx, Action::Refresh);
-            assert!(run_background_until(&mut app, &ctx, |app| app
-                .list
-                .files()
-                .is_empty()));
+            wait_until(&mut app, &ctx, |app| app.list.files().is_empty());
             frame(&mut app);
             frame(&mut app);
         }
@@ -2605,9 +2599,7 @@ mod tests {
         }
         let (mut app, ctx) = crate::support::test_support::app_on(&dir);
         let listed = |a: &crate::App| !a.list.files().is_empty();
-        assert!(crate::support::test_support::run_background_until(
-            &mut app, &ctx, listed
-        ));
+        crate::support::test_support::wait_until(&mut app, &ctx, listed);
         let space = |app: &crate::App| {
             let key = egui::Event::Key {
                 key: egui::Key::Space,
@@ -2703,9 +2695,7 @@ mod tests {
         }
         let (mut app, ctx) = crate::support::test_support::app_on(&dir);
         let listed = |a: &crate::App| a.list.files().len() == 4;
-        assert!(crate::support::test_support::run_background_until(
-            &mut app, &ctx, listed
-        ));
+        crate::support::test_support::wait_until(&mut app, &ctx, listed);
         let mut press = |key: egui::Key| {
             let event = egui::Event::Key {
                 key,

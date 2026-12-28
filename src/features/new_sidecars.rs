@@ -238,7 +238,7 @@ fn images_for_new_sidecars(
 #[cfg(test)]
 mod tests {
     use crate::metadata::xmp;
-    use crate::support::test_support::{app_on, run_background_until, temp_dir};
+    use crate::support::test_support::{app_on, temp_dir, wait_until};
     use std::fs;
 
     /// Not for an image that has a sidecar, one in a subfolder or one that holds nothing. A refresh
@@ -258,18 +258,16 @@ mod tests {
         app.config.auto_refresh = false;
         app.folder.include_subfolders(true);
         app.start_listing(&ctx);
-        assert!(run_background_until(&mut app, &ctx, |a| !a
-            .folder
-            .is_listing()));
+        wait_until(&mut app, &ctx, |a| !a.folder.is_listing());
         let looks = |app: &mut crate::App| {
-            assert!(run_background_until(app, &ctx, |a| !a.working() && !a.thumbs.is_making_any()));
+            wait_until(app, &ctx, |a| !a.working() && !a.thumbs.is_making_any());
             // The look, and then the writes, begin and end within these.
-            assert!(run_background_until(app, &ctx, |a| {
+            wait_until(app, &ctx, |a| {
                 let new = a.dialogs.new_sidecars_seen();
                 let is_done = new.looked_in.is_some() && new.found_rx.is_none();
                 (!a.config.new_sidecars || (is_done && new.found.is_empty()))
                     && a.file_operations.jobs().is_empty()
-            }));
+            });
         };
         looks(&mut app);
         let made = dir.join("a.jpg.xmp");
@@ -297,9 +295,7 @@ mod tests {
 
         fs::remove_file(&made).unwrap();
         app.start_listing(&ctx);
-        assert!(run_background_until(&mut app, &ctx, |a| !a
-            .folder
-            .is_listing()));
+        wait_until(&mut app, &ctx, |a| !a.folder.is_listing());
         looks(&mut app);
         assert!(!made.exists(), "a refresh made it again");
     }
@@ -317,7 +313,7 @@ mod tests {
         let (mut app, ctx) = app_on(&dir);
         app.config.new_sidecars = true;
         app.dialogs.new_sidecars().looked_in = Some(app.folder.dir().to_path_buf());
-        assert!(run_background_until(&mut app, &ctx, |a| !a.working()));
+        wait_until(&mut app, &ctx, |a| !a.working());
         #[cfg(feature = "marks")]
         {
             let c = app.listed_file(2);
@@ -335,10 +331,10 @@ mod tests {
         fs::remove_file(dir.join("b.jpg")).unwrap();
         drop(lock);
         let failed = app.window.failed_writes_told();
-        assert!(run_background_until(&mut app, &ctx, |a| {
+        wait_until(&mut app, &ctx, |a| {
             let new = a.dialogs.new_sidecars_seen();
             new.found.is_empty() && new.in_work.0.is_empty() && a.file_operations.jobs().is_empty()
-        }));
+        });
         let there = |name: &str| dir.join(name).exists();
         assert!(there("a.jpg.xmp") && !there("b.jpg.xmp") && there("c.jpg.xmp"));
         assert_eq!(app.window.failed_writes_told(), failed);
@@ -387,19 +383,19 @@ mod tests {
             let lock = xmp::lock_sidecar(&dir.join("d.jpg"));
             app.dialogs.new_sidecars().found = files.clone();
             let has_begun = |a: &crate::App| !a.file_operations.jobs().is_empty();
-            assert!(run_background_until(&mut app, &ctx, has_begun));
+            wait_until(&mut app, &ctx, has_begun);
             assert_eq!(app.dialogs.new_sidecars_seen().found.len(), 3);
             app.file_operations.stop_jobs();
             if is_other_work_next {
                 app.put_off_new_sidecars();
             }
             drop(lock);
-            assert!(run_background_until(&mut app, &ctx, is_done));
+            wait_until(&mut app, &ctx, is_done);
             assert!(made() <= 1, "{} made after the Stop", made());
         }
 
         app.dialogs.new_sidecars().found = files;
-        assert!(run_background_until(&mut app, &ctx, is_done));
+        wait_until(&mut app, &ctx, is_done);
         assert_eq!(made(), 5);
         let told = app.notice.text().unwrap_or_default();
         assert!(told.contains('5'), "{told}");

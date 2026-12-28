@@ -1215,7 +1215,7 @@ mod tests {
 
     #[test]
     fn a_collection_trashed_after_its_question_leaves_another_file_alone() {
-        use crate::support::test_support::{app_on, run_background_until};
+        use crate::support::test_support::{app_on, wait_until};
         let dir = temp_dir();
         let gqv = dir.join("trip.gqv");
         std::fs::write(&gqv, "#GQview collection\n").unwrap();
@@ -1225,7 +1225,7 @@ mod tests {
         std::fs::write(&gqv, "#GQview collection\n\"/another\"\n").unwrap();
         let (mut app, ctx) = app_on(&dir);
         app.trash_collection(&ctx, picked);
-        assert!(run_background_until(&mut app, &ctx, |app| !app.working()));
+        wait_until(&mut app, &ctx, |app| !app.working());
         assert!(std::fs::read_to_string(&gqv).unwrap().contains("another"));
     }
 
@@ -1277,11 +1277,7 @@ mod tests {
         crate::support::test_support::open_now(&mut app, &ctx, home.clone());
         app.act_on_prompt_answer(&ctx, crate::ui::dialogs::Prompt::RenameCollection, "summer");
         let summer = dir.join("summer.gqv");
-        assert!(crate::support::test_support::run_background_until(
-            &mut app,
-            &ctx,
-            |_| summer.is_file()
-        ));
+        crate::support::test_support::wait_until(&mut app, &ctx, |_| summer.is_file());
         assert!(!trip.exists() && home.is_file());
         assert_eq!(app.folder.collection(), Some(home.as_path()));
     }
@@ -1326,11 +1322,9 @@ mod tests {
         drop(release);
         assert!(waited < Duration::from_secs(1), "the window waited");
         let summer = dir.join("summer.gqv");
-        assert!(crate::support::test_support::run_background_until(
-            &mut app,
-            &ctx,
-            |app| app.folder.collection() == Some(summer.as_path())
-        ));
+        crate::support::test_support::wait_until(&mut app, &ctx, |app| {
+            app.folder.collection() == Some(summer.as_path())
+        });
     }
 
     #[test]
@@ -1339,19 +1333,13 @@ mod tests {
         let a = dir.join("a.png");
         image::RgbImage::new(2, 2).save(&a).unwrap();
         let (mut app, ctx) = crate::support::test_support::app_on(&dir);
-        assert!(crate::support::test_support::run_background_until(
-            &mut app,
-            &ctx,
-            |a| !a.folder.is_listing()
-        ));
+        crate::support::test_support::wait_until(&mut app, &ctx, |a| !a.folder.is_listing());
         let file = dir.join("trip.gqv");
         std::fs::write(&file, b"").unwrap();
         let targets = app.targets().unwrap();
         app.add_to_collection(&ctx, targets, super::CollectionAddedTo::Saved(file.clone()));
         let told = |app: &crate::App| app.notice.text().is_some_and(|n| n.contains("trip"));
-        assert!(crate::support::test_support::run_background_until(
-            &mut app, &ctx, told
-        ));
+        crate::support::test_support::wait_until(&mut app, &ctx, told);
         assert_eq!(super::load(&file).unwrap(), [a]);
     }
 
@@ -1362,11 +1350,7 @@ mod tests {
         let a = dir.join("a.png");
         image::RgbImage::new(2, 2).save(&a).unwrap();
         let (mut app, ctx) = crate::support::test_support::app_on(&dir);
-        assert!(crate::support::test_support::run_background_until(
-            &mut app,
-            &ctx,
-            |a| !a.folder.is_listing()
-        ));
+        crate::support::test_support::wait_until(&mut app, &ctx, |a| !a.folder.is_listing());
         let file = dir.join("trip.gqv");
         std::fs::write(&file, b"").unwrap();
         let held = threads::HeldStarts::on_this_thread();
@@ -1375,11 +1359,7 @@ mod tests {
         let is_free = app.are_free_to_change(slice::from_ref(&a));
         drop(held);
         assert!(!is_free, "a.png was free to change while its add ran");
-        assert!(crate::support::test_support::run_background_until(
-            &mut app,
-            &ctx,
-            |app| !app.working()
-        ));
+        crate::support::test_support::wait_until(&mut app, &ctx, |app| !app.working());
         assert_eq!(super::load(&file).unwrap(), slice::from_ref(&a));
         assert!(app.are_free_to_change(slice::from_ref(&a)));
     }
@@ -1389,14 +1369,12 @@ mod tests {
     #[test]
     fn an_add_waits_only_for_what_moves_its_files() {
         use crate::files::jobs::JobWrites;
-        use crate::support::test_support::run_background_until;
+        use crate::support::test_support::{run_background_until, wait_until};
         let dir = temp_dir();
         let a = dir.join("a.png");
         image::RgbImage::new(2, 2).save(&a).unwrap();
         let (mut app, ctx) = crate::support::test_support::app_on(&dir);
-        assert!(run_background_until(&mut app, &ctx, |a| !a
-            .folder
-            .is_listing()));
+        wait_until(&mut app, &ctx, |a| !a.folder.is_listing());
         let (file, other) = (dir.join("trip.gqv"), dir.join("other.gqv"));
         std::fs::write(&file, b"").unwrap();
         std::fs::write(&other, b"").unwrap();
@@ -1424,7 +1402,7 @@ mod tests {
         assert!(added, "refused: {:?}", app.notice.text());
         drop((copying, keywords));
         app.list.set_unchecked_entries(false);
-        assert!(run_background_until(&mut app, &ctx, |app| !app.working()));
+        wait_until(&mut app, &ctx, |app| !app.working());
         assert_eq!(super::load(&other).unwrap(), slice::from_ref(&a));
         // A Move of a.png takes its name away, so the add is refused.
         let moving = app.start_job_of("Moving", 1, JobWrites::TheFiles, vec![a.clone()]);
@@ -1432,7 +1410,7 @@ mod tests {
         std::fs::write(&file, b"").unwrap();
         let targets = app.targets().unwrap();
         app.add_to_collection(&ctx, targets, super::CollectionAddedTo::Saved(file.clone()));
-        assert!(run_background_until(&mut app, &ctx, |app| !app.working()));
+        wait_until(&mut app, &ctx, |app| !app.working());
         assert!(super::load(&file).unwrap().is_empty());
         assert!(
             app.notice
@@ -1459,12 +1437,12 @@ mod tests {
                 .is_some_and(|t| t.contains("Still working"))
         );
         go.send(()).unwrap();
-        assert!(run_background_until(&mut app, &ctx, |app| !app.working()));
+        wait_until(&mut app, &ctx, |app| !app.working());
         let targets = app.targets().unwrap();
         app.add_to_collection(&ctx, targets, super::CollectionAddedTo::Saved(file.clone()));
-        assert!(run_background_until(&mut app, &ctx, |_| {
+        wait_until(&mut app, &ctx, |_| {
             super::load(&file).is_ok_and(|entries| entries == slice::from_ref(&a))
-        }));
+        });
     }
 
     /// Risk: it is counted as added and then left out of the file without a word.
@@ -1480,9 +1458,7 @@ mod tests {
         let targets = app.targets().unwrap();
         app.add_to_collection(&ctx, targets, super::CollectionAddedTo::Saved(file.clone()));
         let told = |app: &crate::App| app.notice.text().is_some_and(|n| n.contains("trip"));
-        assert!(crate::support::test_support::run_background_until(
-            &mut app, &ctx, told
-        ));
+        crate::support::test_support::wait_until(&mut app, &ctx, told);
         let notice = app.notice.text().unwrap();
         assert!(
             notice.contains("1 added") && notice.contains("line break"),
@@ -1883,7 +1859,7 @@ mod tests {
     /// Risk: Delete acts on a file that the list no longer names.
     #[test]
     fn a_plain_list_read_again_shows_its_files_change_and_keeps_the_windows() {
-        use crate::support::test_support::{app_on, run_background_until};
+        use crate::support::test_support::{app_on, wait_until};
         use crate::ui::actions::Action;
         let dir = temp_dir();
         for name in ["a.png", "b.png", "c.png", "d.png"] {
@@ -1905,7 +1881,7 @@ mod tests {
         };
         let refresh = |app: &mut crate::App| {
             app.run(&ctx, Action::Refresh);
-            assert!(run_background_until(app, &ctx, |a| !a.folder.is_listing()));
+            wait_until(app, &ctx, |a| !a.folder.is_listing());
         };
         assert_eq!(names(&app), ["a.png", "b.png", "c.png"]);
         // The window takes b out, and moves c first.
@@ -1930,7 +1906,7 @@ mod tests {
     /// photos.
     #[test]
     fn the_changes_to_a_plain_list_go_with_the_list() {
-        use crate::support::test_support::{open_now, run_background_until};
+        use crate::support::test_support::{open_now, wait_until};
         let dir = temp_dir();
         for name in ["a.png", "b.png", "c.png"] {
             image::RgbImage::new(2, 2).save(dir.join(name)).unwrap();
@@ -1949,9 +1925,7 @@ mod tests {
             assert!(kept.order.is_none() && kept.put_in.is_empty());
         }
         open_now(&mut app, &ctx, dir.clone());
-        assert!(run_background_until(&mut app, &ctx, |a| !a
-            .folder
-            .is_listing()));
+        wait_until(&mut app, &ctx, |a| !a.folder.is_listing());
         file_io::wait_for_queued_writes();
         assert!(!super::lock_even_if_poisoned(&super::WINDOW_LISTS).contains_key(&list));
     }
@@ -2092,7 +2066,7 @@ mod tests {
     /// read back from the real path name another folder.
     #[test]
     fn a_list_saved_through_a_link_reads_back_by_either_path() {
-        use crate::support::test_support::run_background_until;
+        use crate::support::test_support::wait_until;
         let dir = temp_dir();
         let photos = dir.join("data/photos");
         std::fs::create_dir_all(photos.join("trip")).unwrap();
@@ -2107,7 +2081,7 @@ mod tests {
         let through_link = dir.join("link/lists/l.txt");
         let list = super::PickedListName::picked(through_link.clone(), None).unwrap();
         app.save_list(&ctx, images.to_vec(), list);
-        assert!(run_background_until(&mut app, &ctx, |app| !app.working()));
+        wait_until(&mut app, &ctx, |app| !app.working());
         let text = std::fs::read_to_string(&through_link).unwrap();
         assert!(text.ends_with("\nb.png\n"), "{text}");
         assert_eq!(super::entries_by_real_path(&through_link).unwrap(), images);

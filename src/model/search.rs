@@ -1239,9 +1239,7 @@ pub fn exif_index(
 #[cfg(test)]
 mod tests {
     use crate::support::test_support::app_on;
-    use crate::support::test_support::{
-        broken, exif_with_every_row, run_background_until, temp_dir,
-    };
+    use crate::support::test_support::{broken, exif_with_every_row, temp_dir, wait_until};
     use crate::support::threads;
     use crate::ui::actions::Action;
     use std::fs;
@@ -1347,7 +1345,7 @@ mod tests {
         assert!(app.targets().is_none());
         assert_eq!(typed(&mut app, &["exif:canon", ""]), [0, 1].into());
         let read = |a: &crate::App| a.search.has_exif_index();
-        assert!(run_background_until(&mut app, &ctx, read));
+        wait_until(&mut app, &ctx, read);
     }
 
     /// Risk: a reading of the EXIF index that dies is started again in every frame.
@@ -1370,7 +1368,7 @@ mod tests {
         app.update_search(&ctx);
         assert!(app.search.reads_index());
         let read = |a: &crate::App| a.search.has_exif_index();
-        assert!(run_background_until(&mut app, &ctx, read));
+        wait_until(&mut app, &ctx, read);
     }
 
     /// Risk: `-exif:canon` shows the Canon photos while the index is read.
@@ -1393,7 +1391,7 @@ mod tests {
             assert_eq!(shown(&mut app, query), Some(Vec::new()), "{query}");
         }
         let read = |a: &crate::App| a.search.has_exif_index();
-        assert!(run_background_until(&mut app, &ctx, read));
+        wait_until(&mut app, &ctx, read);
         assert_eq!(shown(&mut app, "-exif:canon"), Some(vec![0, 1]));
         // A name the index has not read yet is not known either.
         let super::ExifIndex::Read(texts) = &mut app.search.exif_index else {
@@ -1742,7 +1740,7 @@ mod tests {
             app.search.set_query(query);
             app.update_search(&ctx);
             let read = |a: &crate::App| a.search.has_exif_index() && !a.search.reads_index();
-            assert!(run_background_until(&mut app, &ctx, read));
+            wait_until(&mut app, &ctx, read);
             app.update_search(&ctx);
             (
                 app.list.matches().map(<[usize]>::to_vec),

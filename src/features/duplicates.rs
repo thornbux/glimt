@@ -1342,7 +1342,7 @@ mod tests {
         [PathBuf; 2],
         TempDir,
     ) {
-        use crate::support::test_support::{app_on, contract_folder, run_background_until};
+        use crate::support::test_support::{app_on, contract_folder, wait_until};
         let whole = contract_folder();
         let dir = whole.join("copies");
         fs::create_dir_all(&dir).unwrap();
@@ -1350,9 +1350,7 @@ mod tests {
         image::RgbImage::new(3, 3).save(&a).unwrap();
         fs::copy(&a, &b).unwrap();
         let (mut app, ctx) = app_on(&dir);
-        assert!(run_background_until(&mut app, &ctx, |a| !a
-            .folder
-            .is_listing()));
+        wait_until(&mut app, &ctx, |a| !a.folder.is_listing());
         let progress = super::Progress::default();
         let paths = vec![a.clone(), b.clone()];
         let (groups, seen) = super::find(paths, super::By::Checksum, false, false, &progress);
@@ -1366,7 +1364,7 @@ mod tests {
     /// one click deletes thousands of files that nothing brings back (#422).
     #[test]
     fn the_permanent_button_always_asks() {
-        use crate::support::test_support::run_background_until;
+        use crate::support::test_support::wait_until;
         let (mut app, ctx, found, [a, b], _dir) = copies_found();
         app.config.confirm_delete = false;
         app.find_duplicates = Some(found);
@@ -1385,7 +1383,7 @@ mod tests {
         };
         let _ = ctx.run_ui(input, |ui| app.confirm_delete_dialog(ui.ctx()));
         assert!(!app.modal_open(), "Enter did not answer");
-        assert!(run_background_until(&mut app, &ctx, |app| !app.working()));
+        wait_until(&mut app, &ctx, |app| !app.working());
         assert!(a.exists() && !b.exists());
         let result = (app.find_duplicates.as_ref()).and_then(|f| f.result.as_ref());
         let result = result.map(|t| t.to_string());
@@ -1395,7 +1393,7 @@ mod tests {
         );
         app.request_delete(&ctx, Removal::ForGood);
         assert!(!app.modal_open(), "Shift+Delete asks");
-        assert!(run_background_until(&mut app, &ctx, |app| !app.working()));
+        wait_until(&mut app, &ctx, |app| !app.working());
         assert!(!a.exists());
     }
 
@@ -1446,7 +1444,7 @@ mod tests {
     /// kept beside it. Risk: an edited photo, or the last copy of an original, is deleted (#422).
     #[test]
     fn both_buttons_leave_a_changed_copy_alone() {
-        use crate::support::test_support::run_background_until;
+        use crate::support::test_support::wait_until;
         // (the case, the file changed, whether before the click, its new bytes or deleted)
         let changes = [
             ("kept-before", 0, true, Some("edited")),
@@ -1479,7 +1477,7 @@ mod tests {
                 let (targets, picked) = app.asked_targets().unwrap();
                 app.delete_now(&ctx, removal, targets, picked);
             }
-            assert!(run_background_until(&mut app, &ctx, |app| !app.working()));
+            wait_until(&mut app, &ctx, |app| !app.working());
             let told = app.notice.text().unwrap_or_default();
             assert!(files[1].exists(), "{removal:?}, {case}: {told}");
             assert!(told.contains("b.png") && told.contains("changed"), "{told}");
@@ -1539,15 +1537,15 @@ mod tests {
     /// unchecked file as the search saw it. Risk: the last copy of an original is deleted for good.
     #[test]
     fn a_copy_the_trash_refused_stays_when_its_original_was_edited() {
-        use crate::support::test_support::{SimulatedShare, app_on, run_background_until};
+        use crate::support::test_support::{
+            SimulatedShare, app_on, run_background_until, wait_until,
+        };
         let dir = temp_dir();
         let (a, b) = (dir.join("a.png"), dir.join("b.png"));
         image::RgbImage::new(3, 3).save(&a).unwrap();
         fs::copy(&a, &b).unwrap();
         let (mut app, ctx) = app_on(&dir);
-        assert!(run_background_until(&mut app, &ctx, |a| !a
-            .folder
-            .is_listing()));
+        wait_until(&mut app, &ctx, |a| !a.folder.is_listing());
         let progress = super::Progress::default();
         let paths = vec![a.clone(), b.clone()];
         let (groups, seen) = super::find(paths, super::By::Checksum, false, false, &progress);
@@ -1571,7 +1569,7 @@ mod tests {
         let (found, picked) = app.asked_targets().unwrap();
         app.notice.clear();
         app.delete_now(&ctx, Removal::ForGood, found, picked);
-        assert!(run_background_until(&mut app, &ctx, |app| !app.working()));
+        wait_until(&mut app, &ctx, |app| !app.working());
         assert!(b.exists(), "the copy was deleted for good");
         let told = app.notice.text().unwrap_or_default();
         assert!(told.contains("another file of its group"), "{told}");
@@ -1649,7 +1647,7 @@ mod tests {
     /// Risk: the report of a job leaves out what the result is told from.
     #[test]
     fn a_delete_and_its_undo_reach_the_result() {
-        use crate::support::test_support::{app_on, run_background_until};
+        use crate::support::test_support::{app_on, wait_until};
         let dir = temp_dir();
         let pid = std::process::id();
         let (a, b) = (
@@ -1659,9 +1657,7 @@ mod tests {
         image::RgbImage::new(3, 3).save(&a).unwrap();
         fs::copy(&a, &b).unwrap();
         let (mut app, ctx) = app_on(&dir);
-        assert!(run_background_until(&mut app, &ctx, |a| !a
-            .folder
-            .is_listing()));
+        wait_until(&mut app, &ctx, |a| !a.folder.is_listing());
         let progress = super::Progress::default();
         let (groups, seen) = super::find(
             vec![a.clone(), b.clone()],
@@ -1680,13 +1676,13 @@ mod tests {
             let window = app.find_duplicates.as_ref().unwrap();
             window.result.as_ref().map(|t| t.to_string())
         };
-        assert!(run_background_until(&mut app, &ctx, |app| !app.working()));
+        wait_until(&mut app, &ctx, |app| !app.working());
         assert_eq!(
             result(&app).as_deref(),
             Some("1 file moved to the trash. No duplicates left.")
         );
         app.undo(&ctx);
-        assert!(run_background_until(&mut app, &ctx, |app| !app.working() && b.exists()));
+        wait_until(&mut app, &ctx, |app| !app.working() && b.exists());
         assert_eq!(result(&app), None);
     }
 
@@ -1720,9 +1716,7 @@ mod tests {
     /// Risk: a Stop in the window also ends a copy started elsewhere (#427).
     #[test]
     fn the_window_stops_only_its_own_delete() {
-        use crate::support::test_support::{
-            click_at, middle_of, run_background_until, texts_drawn,
-        };
+        use crate::support::test_support::{click_at, middle_of, texts_drawn, wait_until};
         let (mut app, ctx, found, [_, b], _dir) = copies_found();
         let copies = crate::files::jobs::JobWrites::Copies;
         let copying = app.start_job_of("Copying", 3, copies, Vec::new()).unwrap();
@@ -1747,7 +1741,7 @@ mod tests {
         middle_of(&draw(&mut app, Vec::new()), "Stopping…");
         assert!(!copying.was_stopped());
         drop((lock, stop, copying));
-        assert!(run_background_until(&mut app, &ctx, |app| !app.working()));
+        wait_until(&mut app, &ctx, |app| !app.working());
     }
 
     /// Risk: groups by name, size, dimensions or likeness hold different images, and two clicks

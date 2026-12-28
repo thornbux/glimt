@@ -2627,7 +2627,7 @@ mod tests {
     /// one sidecar at once (#171).
     #[test]
     fn each_sidecar_job_looks_its_folders_up_again() {
-        use crate::support::test_support::{app_on, run_background_until, unlisted_with};
+        use crate::support::test_support::{app_on, unlisted_with, wait_until};
         let dir = temp_dir();
         let dir = listing::real_dir(&dir);
         let photo = dir.join("a.jpg");
@@ -2658,7 +2658,7 @@ mod tests {
         new_names::test_mount(&dir, Some("ext4"));
         lock_in_a_job(&mut app);
         let first = hashes.recv_timeout(wait);
-        assert!(run_background_until(&mut app, &ctx, done));
+        wait_until(&mut app, &ctx, done);
         // At the same device and inode, and its sidecars are locked by their real paths.
         new_names::test_mount(&dir, Some("vfat"));
         lock_in_a_job(&mut app);
@@ -2671,7 +2671,7 @@ mod tests {
             fresh_on_fat,
             "the second job took another lock"
         );
-        assert!(run_background_until(&mut app, &ctx, done));
+        wait_until(&mut app, &ctx, done);
     }
 
     /// For a holder whose lock file could be made, and the other way round, because neither goes by

@@ -2713,7 +2713,7 @@ mod tests {
         SimulatedShare, TempDir, app_starting_on, open_now, temp_dir, test_config, unlisted,
         unlisted_with,
     };
-    use crate::support::test_support::{app_on, contract_folder, run_background_until};
+    use crate::support::test_support::{app_on, contract_folder, run_background_until, wait_until};
     use crate::support::threads::{Told, lock_even_if_poisoned};
     use crate::ui::actions;
     use std::collections::{BTreeSet, HashSet};
@@ -2749,9 +2749,9 @@ mod tests {
             move |p, ()| fs::write(edited(p), "").map_err(|e| format::ShownText::of_error(&e)),
             |_, _| None,
         );
-        assert!(run_background_until(&mut app, &ctx, |app| {
+        wait_until(&mut app, &ctx, |app| {
             !app.list.has_unchecked_entries() && !app.file_operations.is_writing_sidecars()
-        }));
+        });
         assert!(fs::symlink_metadata(edited(&dir.join("a.png"))).is_ok());
         assert!(fs::symlink_metadata(edited(&dir.join("sub"))).is_err());
     }
@@ -2786,9 +2786,9 @@ mod tests {
             move |p, ()| fs::write(edited(p), "").map_err(|e| format::ShownText::of_error(&e)),
             |_, _| None,
         );
-        assert!(run_background_until(&mut app, &ctx, |app| {
+        wait_until(&mut app, &ctx, |app| {
             !app.list.has_unchecked_entries() && !app.file_operations.is_writing_sidecars()
-        }));
+        });
         assert!(fs::symlink_metadata(edited(&entry)).is_err());
         assert_eq!(app.window.failed_writes_told(), 1);
     }
@@ -2822,9 +2822,9 @@ mod tests {
         let dir = contract_folder();
         let (mut app, ctx) = edit_an_unchecked_collection(&dir);
         open_now(&mut app, &ctx, dir.clone());
-        assert!(run_background_until(&mut app, &ctx, |app| {
+        wait_until(&mut app, &ctx, |app| {
             !app.folder.is_listing() && !app.file_operations.is_writing_sidecars()
-        }));
+        });
         assert!(fs::symlink_metadata(dir.join("a.png.edited")).is_err());
         assert_eq!(app.window.failed_writes_told(), 1);
     }
@@ -2855,9 +2855,9 @@ mod tests {
             app.send_waiting_sidecar_writes(&ctx, Some(&renamed))
                 .is_none()
         );
-        assert!(run_background_until(&mut app, &ctx, |app| {
+        wait_until(&mut app, &ctx, |app| {
             !app.folder.is_listing() && !app.file_operations.is_writing_sidecars()
-        }));
+        });
         assert!(fs::symlink_metadata(dir.join("sub2.edited")).is_err());
         assert!(fs::symlink_metadata(dir.join("a.png.edited")).is_ok());
     }
@@ -2868,7 +2868,7 @@ mod tests {
     fn an_edit_that_waited_for_a_rename_does_not_wait_for_the_next_list() {
         let dir = contract_folder();
         let (mut app, ctx) = app_on(&dir);
-        assert!(run_background_until(&mut app, &ctx, |app| !app.working()));
+        wait_until(&mut app, &ctx, |app| !app.working());
         let i = (app.list.files().iter().position(|n| n == "a.png")).unwrap();
         app.file_operations.renaming = Some(super::RenameJob {
             folder: dir.clone(),
@@ -2896,9 +2896,9 @@ mod tests {
             app.file_operations.sidecar_writes_waiting.is_empty(),
             "the edit waits for the collection's listing"
         );
-        assert!(run_background_until(&mut app, &ctx, |app| {
+        wait_until(&mut app, &ctx, |app| {
             !app.folder.is_listing() && !app.file_operations.is_writing_sidecars()
-        }));
+        });
         assert!(fs::symlink_metadata(dir.join("a.png.edited")).is_ok());
         assert_eq!(app.window.failed_writes_told(), 0);
     }
@@ -2951,7 +2951,7 @@ mod tests {
         app.file_operations
             .ask_again_about_cut_short(vec![plan], String::new());
         let found = |a: &crate::App| a.file_operations.cut_short_rx.is_none();
-        assert!(run_background_until(&mut app, &ctx, found));
+        wait_until(&mut app, &ctx, found);
         assert_eq!(app.file_operations.cut_short().len(), 1);
     }
 
@@ -3093,11 +3093,7 @@ mod tests {
         let dir = temp_dir();
         crate::metadata::xmp::jpeg_holding(&dir.join("a.jpg"), "/>");
         let (mut app, ctx) = crate::support::test_support::app_on(&dir);
-        assert!(crate::support::test_support::run_background_until(
-            &mut app,
-            &ctx,
-            |a| !a.working()
-        ));
+        crate::support::test_support::wait_until(&mut app, &ctx, |a| !a.working());
         let lock = crate::metadata::xmp::lock_sidecar(&dir.join("a.jpg"));
         let picked = app.picked_targets(&[0], None);
         let file = app.listed_file(0);
@@ -3105,11 +3101,9 @@ mod tests {
         thread::sleep(Duration::from_millis(100));
         fs::write(dir.join("a.jpg.xmp"), "new").unwrap();
         drop(lock);
-        assert!(crate::support::test_support::run_background_until(
-            &mut app,
-            &ctx,
-            |a| { a.file_operations.jobs().is_empty() && !a.file_operations.is_renaming() }
-        ));
+        crate::support::test_support::wait_until(&mut app, &ctx, |a| {
+            a.file_operations.jobs().is_empty() && !a.file_operations.is_renaming()
+        });
         assert!(dir.join("b.jpg").exists() && dir.join("b.jpg.xmp").exists());
     }
 
@@ -3211,7 +3205,7 @@ mod tests {
         // has ended.
         let copied = dir.join("sub/a.png");
         let over = |app: &crate::App| copied.exists() && !app.working();
-        assert!(run_background_until(&mut app, &ctx, over));
+        wait_until(&mut app, &ctx, over);
     }
 
     /// Its entries are not yet checked to be files then. Risk: a folder named in the list is moved
@@ -3233,9 +3227,7 @@ mod tests {
             None,
         );
         assert!(app.notice.text().is_some() && app.list.files().len() == 2);
-        assert!(run_background_until(&mut app, &ctx, |a| !a
-            .folder
-            .is_listing()));
+        wait_until(&mut app, &ctx, |a| !a.folder.is_listing());
         assert_eq!(app.list.files().len(), 1);
     }
 
@@ -3280,7 +3272,7 @@ mod tests {
         }
         let (mut app, ctx) = app_on(&d);
         let listed = |a: &crate::App| a.list.files().len() == 2;
-        assert!(run_background_until(&mut app, &ctx, listed));
+        wait_until(&mut app, &ctx, listed);
         let files = vec![d.join("a.png"), d.join("12:30.png")];
         let card = d.join("media/CARD").canonicalize().unwrap();
         new_names::test_mount(&card, Some("vfat"));
@@ -3299,11 +3291,9 @@ mod tests {
             );
             // Refused before the files left the list, so the view stays where it was.
             assert!(listed(&app), "the refused files left the list");
-            assert!(run_background_until(&mut app, &ctx, |a| a
-                .notice
-                .text()
-                .is_some()
-                && !a.working()));
+            wait_until(&mut app, &ctx, |a| {
+                a.notice.text().is_some() && !a.working()
+            });
             let told = app.notice.text().unwrap_or_default().to_owned();
             assert!(
                 told.contains("\"12:30.png\"") && told.contains("vfat"),
@@ -3311,7 +3301,7 @@ mod tests {
             );
             assert!(!card.join("a.png").exists() && !card.join("12:30.png").exists());
             assert!(d.join("a.png").exists());
-            assert!(run_background_until(&mut app, &ctx, listed));
+            wait_until(&mut app, &ctx, listed);
         }
         for (to, file_system, copy) in [
             ("media/CARD/..", "vfat", "media/12:30.png"),
@@ -3323,7 +3313,7 @@ mod tests {
                 d.join(to),
                 Copy,
             );
-            assert!(run_background_until(&mut app, &ctx, |a| !a.working()));
+            wait_until(&mut app, &ctx, |a| !a.working());
             assert!(d.join(copy).exists(), "{to}: {:?}", app.notice.text());
         }
         new_names::test_mount(&card, None);
@@ -3354,27 +3344,26 @@ mod tests {
             names.sort();
             names
         };
-        assert!(run_background_until(&mut app, &ctx, |a| names(a) == ["a.png", "b.png"]));
+        wait_until(&mut app, &ctx, |a| names(a) == ["a.png", "b.png"]);
         app.transfer(
             crate::files::file_io::PickedFiles::new(vec![tree.join("a.png")]),
             tree.join("in"),
             super::Transfer::Move,
         );
-        assert!(run_background_until(&mut app, &ctx, |a| !a.working()
-            && names(a) == ["b.png", "inner/a.png"]));
+        wait_until(&mut app, &ctx, |a| {
+            !a.working() && names(a) == ["b.png", "inner/a.png"]
+        });
         app.transfer(
             crate::files::file_io::PickedFiles::new(vec![tree.join("b.png")]),
             tree.join("out"),
             super::Transfer::Move,
         );
-        assert!(run_background_until(&mut app, &ctx, |a| !a.working()
-            && names(a) == ["inner/a.png"]));
+        wait_until(&mut app, &ctx, |a| {
+            !a.working() && names(a) == ["inner/a.png"]
+        });
         assert!(d.join("beside/b.png").exists());
         app.refresh(&ctx);
-        assert!(run_background_until(&mut app, &ctx, |a| !a
-            .folder
-            .is_listing()
-            && !a.working()));
+        wait_until(&mut app, &ctx, |a| !a.folder.is_listing() && !a.working());
         assert_eq!(names(&app), ["inner/a.png"]);
     }
 
@@ -3389,7 +3378,7 @@ mod tests {
         app.rename_folder(&ctx, "12:30");
         // The file system is looked at in the rename's thread, not in the window's.
         let told = |a: &crate::App| !a.working() && a.notice.text().is_some();
-        assert!(run_background_until(&mut app, &ctx, told));
+        wait_until(&mut app, &ctx, told);
         new_names::test_mount(&d, None);
         let told = app.notice.text().unwrap_or_default().to_owned();
         assert!(
@@ -3406,16 +3395,12 @@ mod tests {
         let d = temp_dir();
         image::RgbImage::new(2, 2).save(d.join("a.png")).unwrap();
         let (mut app, ctx) = app_on(&d);
-        assert!(run_background_until(&mut app, &ctx, |a| a
-            .list
-            .files()
-            .len()
-            == 1));
+        wait_until(&mut app, &ctx, |a| a.list.files().len() == 1);
         let rename = |app: &mut crate::App| {
             let picked = crate::files::file_io::PickedFiles::new(vec![d.join("a.png")]);
             let listed = vec![app.listed_file(0)];
             app.rename_in_background(&ctx, listed, vec![d.join("12:30.png")], picked);
-            assert!(run_background_until(app, &ctx, |a| !a.working()));
+            wait_until(app, &ctx, |a| !a.working());
         };
         new_names::test_mount(&d, Some("vfat"));
         app.notice.clear();
@@ -3440,16 +3425,12 @@ mod tests {
         let (old, new) = (d.join("12:30.png"), d.join("a.png"));
         image::RgbImage::new(2, 2).save(&old).unwrap();
         let (mut app, ctx) = app_on(&d);
-        assert!(run_background_until(&mut app, &ctx, |a| a
-            .list
-            .files()
-            .len()
-            == 1));
+        wait_until(&mut app, &ctx, |a| a.list.files().len() == 1);
         let picked = crate::files::file_io::PickedFiles::new(vec![old.clone()]);
         let listed = vec![app.listed_file(0)];
         app.rename_in_background(&ctx, listed, vec![new.clone()], picked);
         let kept = |a: &crate::App| !a.working() && a.file_operations.undo.is_some();
-        assert!(run_background_until(&mut app, &ctx, kept));
+        wait_until(&mut app, &ctx, kept);
         // The card refuses the old name.
         new_names::test_mount(&d, Some("vfat"));
         app.undo(&ctx);
@@ -3459,11 +3440,11 @@ mod tests {
         // A turn of the file is saved while the look runs.
         app.undo(&ctx);
         app.file_operations.saving.insert(new.clone());
-        assert!(run_background_until(&mut app, &ctx, kept));
+        wait_until(&mut app, &ctx, kept);
         assert!(app.notice.text().is_some_and(|t| t.contains("rotation")));
         app.file_operations.saving.clear();
         app.undo(&ctx);
-        assert!(run_background_until(&mut app, &ctx, |a| !a.working()));
+        wait_until(&mut app, &ctx, |a| !a.working());
         assert!(old.exists() && !new.exists());
     }
 
@@ -3476,11 +3457,7 @@ mod tests {
             image::RgbImage::new(2, 2).save(d.join(name)).unwrap();
         }
         let (mut app, ctx) = app_on(&d);
-        assert!(run_background_until(&mut app, &ctx, |a| a
-            .list
-            .files()
-            .len()
-            == 2));
+        wait_until(&mut app, &ctx, |a| a.list.files().len() == 2);
         app.run(&ctx, actions::Action::SelectAll);
         let targets = app.targets().unwrap();
         app.start_rename(&ctx, targets);
@@ -3491,7 +3468,7 @@ mod tests {
         app.remove_indices(&ctx, &[0]);
         let rename = crate::ui::dialogs::Prompt::Rename;
         app.act_on_prompt_answer(&ctx, rename, "holiday.png");
-        assert!(run_background_until(&mut app, &ctx, |a| !a.working()));
+        wait_until(&mut app, &ctx, |a| !a.working());
         assert!(d.join("b.png").exists() && !d.join("holiday.png").exists());
     }
 
@@ -3504,11 +3481,7 @@ mod tests {
             image::RgbImage::new(2, 2).save(d.join(name)).unwrap();
         }
         let (mut app, ctx) = app_on(&d);
-        assert!(run_background_until(&mut app, &ctx, |a| a
-            .list
-            .files()
-            .len()
-            == 2));
+        wait_until(&mut app, &ctx, |a| a.list.files().len() == 2);
         let b = (app.list.files().iter())
             .position(|f| f == "b.png")
             .unwrap();
@@ -3517,11 +3490,9 @@ mod tests {
         let targets = app.targets().unwrap();
         app.start_rename(&ctx, targets);
         app.act_on_prompt_answer(&ctx, crate::ui::dialogs::Prompt::Rename, nfc);
-        assert!(run_background_until(&mut app, &ctx, |a| !a.working()));
+        wait_until(&mut app, &ctx, |a| !a.working());
         assert_eq!(app.list.files().len(), 2, "{:?}", app.list.files());
-        assert!(run_background_until(&mut app, &ctx, |a| !a
-            .folder
-            .is_listing()));
+        wait_until(&mut app, &ctx, |a| !a.folder.is_listing());
         assert!(d.join(nfc).exists() && d.join(nfd).exists());
         assert_eq!(app.list.files().len(), 2, "{:?}", app.list.files());
     }
@@ -3577,10 +3548,9 @@ mod tests {
         let from = vec![first.listed_file(0), first.listed_file(1)];
         let picked = crate::files::file_io::PickedFiles::listed(from.clone());
         first.rename_in_background(&first_ctx, from, vec![b.clone(), a.clone()], picked);
-        assert!(run_background_until(&mut first, &first_ctx, |app| app
-            .file_operations
-            .renaming
-            .is_none()));
+        wait_until(&mut first, &first_ctx, |app| {
+            app.file_operations.renaming.is_none()
+        });
         let size_of = |p: &std::path::Path| image::image_dimensions(p).unwrap();
         assert_eq!(size_of(&a), (6, 6), "the names were not swapped");
         let idle = |app: &crate::App| {
@@ -3592,9 +3562,9 @@ mod tests {
             targets,
             vec!["meant for the first photo".into()],
         );
-        assert!(run_background_until(&mut keyword, &keyword_ctx, |app| !app
-            .file_operations
-            .is_writing_sidecars()));
+        wait_until(&mut keyword, &keyword_ctx, |app| {
+            !app.file_operations.is_writing_sidecars()
+        });
         assert!(
             crate::metadata::xmp::read(&a).keywords.is_empty(),
             "a keyword landed"
@@ -3602,10 +3572,9 @@ mod tests {
         let from = vec![rename.listed_file(0)];
         let picked = crate::files::file_io::PickedFiles::listed(from.clone());
         rename.rename_in_background(&rename_ctx, from, vec![c.clone()], picked);
-        assert!(run_background_until(&mut rename, &rename_ctx, |app| app
-            .file_operations
-            .renaming
-            .is_none()));
+        wait_until(&mut rename, &rename_ctx, |app| {
+            app.file_operations.renaming.is_none()
+        });
         assert!(!c.exists(), "the other photo was renamed");
         delete.delete_targets(
             &delete_ctx,
@@ -3613,7 +3582,7 @@ mod tests {
             Targets::at(vec![0]),
             None,
         );
-        assert!(run_background_until(&mut delete, &delete_ctx, idle));
+        wait_until(&mut delete, &delete_ctx, idle);
         assert!(a.exists() && b.exists(), "the other photo was deleted");
         drop(first);
     }
@@ -4738,11 +4707,12 @@ mod tests {
                 );
             }
             go.send(()).unwrap();
-            assert!(run_background_until(&mut app, &ctx, |app| app
-                .file_operations
-                .held_back_files
-                .iter()
-                .all(|(t, _)| Arc::strong_count(t) == 1)));
+            wait_until(&mut app, &ctx, |app| {
+                app.file_operations
+                    .held_back_files
+                    .iter()
+                    .all(|(t, _)| Arc::strong_count(t) == 1)
+            });
             // Then it runs, and what follows the file comes along.
             app.notice.clear();
             op(&mut app, &ctx, &d);
@@ -6008,12 +5978,12 @@ mod tests {
         let (mut app, ctx) = app_on(&d);
         app.delete_targets(&ctx, super::Removal::ForGood, Targets::at(vec![0]), None);
         let gone = |app: &crate::App| !app.working() && !d.join("a.png").exists();
-        assert!(run_background_until(&mut app, &ctx, gone));
+        wait_until(&mut app, &ctx, gone);
         assert_eq!(app.window.failed_writes_told(), 0, "a log of no sidecar");
         // b.png, first now, has a sidecar, which needs the log.
         app.delete_targets(&ctx, super::Removal::ForGood, Targets::at(vec![0]), None);
         let told = |app: &crate::App| !app.working() && app.window.failed_writes_told() > 0;
-        assert!(run_background_until(&mut app, &ctx, told));
+        wait_until(&mut app, &ctx, told);
         assert!(!d.join("b.png").exists(), "deleted without its log");
         assert_eq!(app.window.failed_writes_told(), 1);
     }
@@ -6032,7 +6002,7 @@ mod tests {
         );
         assert!(!app.are_free_to_change(&[d.join("a.png")]));
         let moved = |app: &crate::App| !app.working() && d.join("sub/a.png").exists();
-        assert!(run_background_until(&mut app, &ctx, moved));
+        wait_until(&mut app, &ctx, moved);
         assert!(app.are_free_to_change(&[d.join("sub/a.png")]));
     }
 
@@ -6098,7 +6068,7 @@ mod tests {
                 .iter()
                 .all(|f| d.join("g-frames-3").join(f).exists())
         };
-        assert!(run_background_until(&mut app, &ctx, saved));
+        wait_until(&mut app, &ctx, saved);
         assert!(!d.join("nowhere").exists());
         assert!(!d.join("g-frames-2").exists(), "a held name was taken");
     }
@@ -6121,7 +6091,7 @@ mod tests {
         let how = app.shown_copy();
         let out = d.join("frame.png");
         app.export_frames(&ctx, gif, Some(1), (out.clone(), None), how);
-        assert!(run_background_until(&mut app, &ctx, |_| out.exists()));
+        wait_until(&mut app, &ctx, |_| out.exists());
         assert_eq!(image::image_dimensions(&out).unwrap(), (2, 4));
     }
 
@@ -6148,7 +6118,7 @@ mod tests {
             }
         });
         app.export_frames(&ctx, a.clone(), None, (d.clone(), None), how);
-        assert!(run_background_until(&mut app, &ctx, |app| !app.working()));
+        wait_until(&mut app, &ctx, |app| !app.working());
         drop(share);
         assert!(fs::symlink_metadata(d.join("a-frames").join("a-001.png")).is_err());
         assert_eq!(app.window.failed_writes_told(), 1);
@@ -6202,7 +6172,7 @@ mod tests {
                 .iter()
                 .all(|f| d.join("f-frames").join(f).exists())
         };
-        assert!(run_background_until(&mut app, &ctx, saved));
+        wait_until(&mut app, &ctx, saved);
     }
 
     /// A sidecar that cannot be deleted (here a folder) waits under a hidden name, told, and a
@@ -6330,7 +6300,7 @@ mod tests {
         let how = app.shown_copy();
         app.export_frames(&ctx, gif, None, (d.clone(), None), how);
         app.file_operations.stop_jobs();
-        assert!(run_background_until(&mut app, &ctx, |app| !app.working()));
+        wait_until(&mut app, &ctx, |app| !app.working());
         assert_eq!(app.window.failed_writes_told(), 0);
         assert!(app.notice.text().unwrap_or_default().contains("Stopped"));
         // Rename Many, stopped before its first step, puts every name back.
@@ -6339,7 +6309,7 @@ mod tests {
         let picked = crate::files::file_io::PickedFiles::listed(vec![listed.clone()]);
         app.rename_in_background(&ctx, vec![listed], vec![d.join("c.png")], picked);
         app.file_operations.stop_jobs();
-        assert!(run_background_until(&mut app, &ctx, |app| !app.working()));
+        wait_until(&mut app, &ctx, |app| !app.working());
         assert_eq!(app.window.failed_writes_told(), 0);
         assert!(app.notice.text().unwrap_or_default().contains("stopped"));
         assert!(d.join("a.png").exists() && !d.join("c.png").exists());
@@ -6380,7 +6350,7 @@ mod tests {
         let to = dir.join("to");
         app.back_up(&ctx, to.clone());
         assert_eq!(app.file_operations.jobs()[2].state(), Running(Hidden));
-        assert!(run_background_until(&mut app, &ctx, |app| !app.working()));
+        wait_until(&mut app, &ctx, |app| !app.working());
         let _ = fs::remove_dir_all(to);
         drop((deleting, copying));
         app.file_operations.drop_ended_jobs();
@@ -6629,7 +6599,7 @@ mod tests {
         )]));
         open_now(&mut app, &ctx, empty.clone());
         app.undo(&ctx);
-        assert!(run_background_until(&mut app, &ctx, |a| !a.working()));
+        wait_until(&mut app, &ctx, |a| !a.working());
     }
 
     /// The window starts the next operation on them once no work runs. Risk: that operation is
@@ -6669,7 +6639,7 @@ mod tests {
         let not_saved = |app: &crate::App| {
             (app.notice.text()).is_some_and(|t| t.starts_with("Could not save the orientation"))
         };
-        assert!(run_background_until(&mut app, &ctx, not_saved));
+        wait_until(&mut app, &ctx, not_saved);
         assert!(!a.exists());
     }
 
@@ -6682,10 +6652,9 @@ mod tests {
         image::RgbImage::new(4, 2).save(&a).unwrap();
         let (mut app, ctx) = app_on(&dir);
         app.refill_preload();
-        assert!(run_background_until(&mut app, &ctx, |app| app
-            .list
-            .loaded_images()
-            .contains_key(&0)));
+        wait_until(&mut app, &ctx, |app| {
+            app.list.loaded_images().contains_key(&0)
+        });
         // Another photo takes the name, outside the folder so no listing sees it first.
         image::RgbImage::new(8, 2).save(&other).unwrap();
         fs::rename(&other, &a).unwrap();
@@ -6695,7 +6664,7 @@ mod tests {
         let not_saved = |app: &crate::App| {
             (app.notice.text()).is_some_and(|t| t.starts_with("Could not save the orientation"))
         };
-        assert!(run_background_until(&mut app, &ctx, not_saved));
+        wait_until(&mut app, &ctx, not_saved);
         assert_eq!(
             image::image_dimensions(&a).unwrap(),
             (8, 2),
@@ -6845,11 +6814,9 @@ mod tests {
                     dir.join("b.png")
                 }
             };
-            assert!(run_background_until(&mut app, &ctx, |app| app
-                .file_operations
-                .undo
-                .is_some()
-                && !app.working()));
+            wait_until(&mut app, &ctx, |app| {
+                app.file_operations.undo.is_some() && !app.working()
+            });
             if saved_first {
                 fs::copy(&now, dir.join("turned")).unwrap();
                 fs::rename(dir.join("turned"), &now).unwrap();
@@ -6858,7 +6825,7 @@ mod tests {
             replace(&now, in_place);
             app.notice.clear();
             app.undo(&ctx);
-            assert!(run_background_until(&mut app, &ctx, |app| !app.working() && refused(app)));
+            wait_until(&mut app, &ctx, |app| !app.working() && refused(app));
             assert!(
                 !a.exists(),
                 "{kind}, in place {in_place}: the other file was put back as a.png"
@@ -6916,8 +6883,9 @@ mod tests {
                 sub.clone(),
                 super::Transfer::Move,
             );
-            assert!(run_background_until(&mut app, &ctx, |app| !app.working()
-                && app.file_operations.undo.is_some()));
+            wait_until(&mut app, &ctx, |app| {
+                !app.working() && app.file_operations.undo.is_some()
+            });
             // The job waits for a.png's sidecar lock, so it is still running at the Ctrl+Z.
             let lock = crate::metadata::xmp::lock_sidecar(&a);
             if is_rename {
@@ -6945,9 +6913,9 @@ mod tests {
                 Some(super::Undo::Trash(_)) => !is_rename && !app.working(),
                 _ => false,
             };
-            assert!(run_background_until(&mut app, &ctx, is_done));
+            wait_until(&mut app, &ctx, is_done);
             app.undo(&ctx);
-            assert!(run_background_until(&mut app, &ctx, |app| !app.working() && a.exists()));
+            wait_until(&mut app, &ctx, |app| !app.working() && a.exists());
             assert!(!b.exists());
         }
     }
@@ -6965,22 +6933,21 @@ mod tests {
             vec![b.clone()],
             crate::files::file_io::PickedFiles::new(vec![a.clone()]),
         );
-        assert!(run_background_until(&mut app, &ctx, |app| app
-            .file_operations
-            .undo
-            .is_some()
-            && !app.working()));
+        wait_until(&mut app, &ctx, |app| {
+            app.file_operations.undo.is_some() && !app.working()
+        });
         fs::write(&a, b"another").unwrap();
         app.undo(&ctx);
-        assert!(run_background_until(&mut app, &ctx, |app| !app.working()
-            && app.notice.text().is_some()));
+        wait_until(&mut app, &ctx, |app| {
+            !app.working() && app.notice.text().is_some()
+        });
         assert!(
             b.exists() && app.file_operations.undo.is_some(),
             "the Undo was lost"
         );
         fs::remove_file(&a).unwrap();
         app.undo(&ctx);
-        assert!(run_background_until(&mut app, &ctx, |app| !app.working() && a.exists()));
+        wait_until(&mut app, &ctx, |app| !app.working() && a.exists());
         assert!(!b.exists() && app.file_operations.undo.is_none());
     }
 
@@ -6999,17 +6966,15 @@ mod tests {
             dir.join("sub"),
             super::Transfer::Move,
         );
-        assert!(run_background_until(&mut app, &ctx, |app| app
-            .file_operations
-            .undo
-            .is_some()
-            && !app.working()));
+        wait_until(&mut app, &ctx, |app| {
+            app.file_operations.undo.is_some() && !app.working()
+        });
         // A file manager replaces sub/a.png with another file, written beside it first.
         let moved = dir.join("sub/a.png");
         fs::write(dir.join("sub/new"), b"another").unwrap();
         fs::rename(dir.join("sub/new"), &moved).unwrap();
         app.undo(&ctx);
-        assert!(run_background_until(&mut app, &ctx, |app| !app.working() && b.exists()));
+        wait_until(&mut app, &ctx, |app| !app.working() && b.exists());
         assert!(!a.exists(), "the other file was moved back as a.png");
         assert_eq!(fs::read(&moved).unwrap(), b"another");
         // A file Glimt itself wrote anew there (a turn saved) is still the one to move back.
@@ -7018,13 +6983,13 @@ mod tests {
             dir.join("sub"),
             super::Transfer::Move,
         );
-        assert!(run_background_until(&mut app, &ctx, |app| !b.exists() && !app.working()));
+        wait_until(&mut app, &ctx, |app| !b.exists() && !app.working());
         let saved = dir.join("sub/b.png");
         fs::copy(&saved, dir.join("sub/new")).unwrap();
         fs::rename(dir.join("sub/new"), &saved).unwrap();
         app.written_anew(slice::from_ref(&saved));
         app.undo(&ctx);
-        assert!(run_background_until(&mut app, &ctx, |app| !app.working() && b.exists()));
+        wait_until(&mut app, &ctx, |app| !app.working() && b.exists());
     }
 
     /// By Move To and Copy To, and the user is told: another window swapped the names of two photos
@@ -7046,11 +7011,9 @@ mod tests {
             fs::rename(dir.join("t"), &b).unwrap();
             app.notice.clear();
             app.transfer(at_pick, dir.join("sub"), transfer);
-            assert!(run_background_until(&mut app, &ctx, |app| app
-                .notice
-                .text()
-                .is_some()
-                && !app.working()));
+            wait_until(&mut app, &ctx, |app| {
+                app.notice.text().is_some() && !app.working()
+            });
             let told = app.notice.text().unwrap_or_default().to_owned();
             assert!(told.contains("changed"), "{told}");
             assert!(!dir.join("sub/a.png").exists(), "the other photo went");
@@ -7059,7 +7022,7 @@ mod tests {
         // A file that is still the one picked goes.
         let at_pick = crate::files::file_io::PickedFiles::new(vec![a.clone()]);
         app.transfer(at_pick, dir.join("sub"), super::Transfer::Move);
-        assert!(run_background_until(&mut app, &ctx, |app| !a.exists() && !app.working()));
+        wait_until(&mut app, &ctx, |app| !a.exists() && !app.working());
         assert!(dir.join("sub/a.png").exists());
     }
 
@@ -7079,20 +7042,18 @@ mod tests {
             dir.join("sub"),
             super::Transfer::Move,
         );
-        assert!(run_background_until(&mut app, &ctx, |app| app
-            .file_operations
-            .undo
-            .is_some()
-            && !app.working()));
+        wait_until(&mut app, &ctx, |app| {
+            app.file_operations.undo.is_some() && !app.working()
+        });
         fs::write(&a, b"another").unwrap();
         app.undo(&ctx);
-        assert!(run_background_until(&mut app, &ctx, |app| !app.working()
-            && b.exists()
-            && app.file_operations.undo.is_some()));
+        wait_until(&mut app, &ctx, |app| {
+            !app.working() && b.exists() && app.file_operations.undo.is_some()
+        });
         assert!(dir.join("sub/a.png").exists());
         fs::remove_file(&a).unwrap();
         app.undo(&ctx);
-        assert!(run_background_until(&mut app, &ctx, |app| !app.working() && a.exists()));
+        wait_until(&mut app, &ctx, |app| !app.working() && a.exists());
         assert!(!dir.join("sub/a.png").exists() && app.file_operations.undo.is_none());
     }
 
@@ -7124,11 +7085,9 @@ mod tests {
             dir.join("sub"),
             super::Transfer::Move,
         );
-        assert!(run_background_until(&mut app, &ctx, |app| app
-            .file_operations
-            .undo
-            .is_some()
-            && !app.working()));
+        wait_until(&mut app, &ctx, |app| {
+            app.file_operations.undo.is_some() && !app.working()
+        });
         // A copy with the same size and time in its place stands for the inode that changed.
         let moved = dir.join("sub/a.png");
         let time = fs::metadata(&moved).unwrap().modified().unwrap();
@@ -7140,7 +7099,7 @@ mod tests {
         copy.set_modified(time).unwrap();
         fs::rename(dir.join("sub/new"), &moved).unwrap();
         app.undo(&ctx);
-        assert!(run_background_until(&mut app, &ctx, |app| !app.working() && a.exists()));
+        wait_until(&mut app, &ctx, |app| !app.working() && a.exists());
     }
 
     /// Some file systems give every file inode 0 (sshfs with `-o use_ino`). Risk: any file at the
@@ -7190,18 +7149,16 @@ mod tests {
             dir.join("real/sub"),
             super::Transfer::Move,
         );
-        assert!(run_background_until(&mut app, &ctx, |app| app
-            .file_operations
-            .undo
-            .is_some()
-            && !app.working()));
+        wait_until(&mut app, &ctx, |app| {
+            app.file_operations.undo.is_some() && !app.working()
+        });
         // The turn is saved as a new file put in the old one's place, under the link's name.
         let saved = dir.join("link/sub/a.png");
         fs::copy(&saved, dir.join("real/sub/new")).unwrap();
         fs::rename(dir.join("real/sub/new"), &saved).unwrap();
         app.written_anew(slice::from_ref(&saved));
         app.undo(&ctx);
-        assert!(run_background_until(&mut app, &ctx, |app| !app.working() && a.exists()));
+        wait_until(&mut app, &ctx, |app| !app.working() && a.exists());
     }
 
     /// By Save As: that image is not the file that was moved.
@@ -7217,11 +7174,9 @@ mod tests {
             dir.join("sub"),
             super::Transfer::Move,
         );
-        assert!(run_background_until(&mut app, &ctx, |app| app
-            .file_operations
-            .undo
-            .is_some()
-            && !app.working()));
+        wait_until(&mut app, &ctx, |app| {
+            app.file_operations.undo.is_some() && !app.working()
+        });
         // Save As writes another image beside sub/a.png and renames it over, then tells so.
         let moved = dir.join("sub/a.png");
         image::RgbImage::new(3, 3)
@@ -7237,7 +7192,7 @@ mod tests {
         app.undo(&ctx);
         let refused =
             |app: &crate::App| (app.notice.text()).is_some_and(|n| n.contains("Undo failed"));
-        assert!(run_background_until(&mut app, &ctx, |app| !app.working() && refused(app)));
+        wait_until(&mut app, &ctx, |app| !app.working() && refused(app));
         assert!(!a.exists(), "the other image was moved back as a.png");
         assert!(moved.exists());
     }
@@ -7293,7 +7248,7 @@ mod tests {
         app.folder.include_subfolders(true);
         app.start_listing(&ctx);
         let is_still = |a: &crate::App| !a.folder.is_listing() && !a.folder.wants_relist();
-        assert!(run_background_until(&mut app, &ctx, is_still));
+        wait_until(&mut app, &ctx, is_still);
         let a = app.folder.dir().join("s1/a.png");
         let picked_as = crate::files::file_io::fingerprint(&a).unwrap();
         app.file_operations.deleting.insert("s1/a.png".into());
@@ -7310,7 +7265,7 @@ mod tests {
         };
         app.file_operations.report_tx.send(refused).unwrap();
         app.receive_operation_report(&ctx);
-        assert!(run_background_until(&mut app, &ctx, |app| app.modal_open()));
+        wait_until(&mut app, &ctx, |app| app.modal_open());
         let found = app.asked_targets().map(|(found, _)| found.to_vec());
         assert_eq!(found, Some(vec![0]));
     }
@@ -7332,7 +7287,7 @@ mod tests {
         app.start_listing(&ctx);
         let is_still =
             |a: &crate::App| !a.working() && !a.folder.is_listing() && !a.folder.wants_relist();
-        assert!(run_background_until(&mut app, &ctx, is_still));
+        wait_until(&mut app, &ctx, is_still);
         let dir = app.folder.dir().to_path_buf();
         let mut number = 0;
         // Does `operation` and returns the subfolders that were read again for it.
@@ -7351,7 +7306,7 @@ mod tests {
             }
             operation(&mut app);
             app.poll_background(&ctx);
-            assert!(run_background_until(&mut app, &ctx, is_still));
+            wait_until(&mut app, &ctx, is_still);
             let listed = |sub: &&str| app.list.files().iter().any(|f| **f == *unseen(sub));
             ["s1", "s2", "s3"].into_iter().filter(listed).collect()
         };
@@ -7440,7 +7395,7 @@ mod tests {
         app.folder.include_subfolders(true);
         app.start_listing(&ctx);
         let is_still = |a: &crate::App| !a.folder.is_listing() && !a.folder.wants_relist();
-        assert!(run_background_until(&mut app, &ctx, is_still));
+        wait_until(&mut app, &ctx, is_still);
         let dir = app.folder.dir().to_path_buf();
         let a = dir.join("s1/a.png");
         // Tells that s2 changed, and returns whether the next frames read it.
@@ -7451,7 +7406,7 @@ mod tests {
                 app.folder.is_listing()
             })
         };
-        let ends = |app: &mut crate::App| assert!(run_background_until(app, &ctx, is_still));
+        let ends = |app: &mut crate::App| wait_until(app, &ctx, is_still);
         for (writes, file, held) in [
             (JobWrites::TheFiles, a.clone(), true),
             (JobWrites::NewFiles, dir.join("s1/f.png"), false),
@@ -7586,9 +7541,7 @@ mod tests {
             image::RgbImage::new(2, 2).save(dir.join(name)).unwrap();
         }
         let (mut app, ctx) = app_on(&dir);
-        assert!(run_background_until(&mut app, &ctx, |app| !app
-            .folder
-            .is_listing()));
+        wait_until(&mut app, &ctx, |app| !app.folder.is_listing());
         let b = dir.join("b.png");
         let share = SimulatedShare::over(&dir);
         share.fails_after_step(&b, &[&b], libc::EIO);
@@ -7739,10 +7692,7 @@ mod tests {
             ])
         };
         app.file_operations.report_tx.send(elsewhere).unwrap();
-        assert!(run_background_until(&mut app, &ctx, |app| app
-            .notice
-            .text()
-            .is_some()));
+        wait_until(&mut app, &ctx, |app| app.notice.text().is_some());
         assert!(!app.modal_open());
         let told = app.notice.text().unwrap().to_owned();
         assert!(told.contains("2 files (fuse.rclone)"), "{told}");
@@ -7763,7 +7713,7 @@ mod tests {
             .report_tx
             .send(refused(vec![dir.join("a.png")]))
             .unwrap();
-        assert!(run_background_until(&mut app, &ctx, |app| app.modal_open()));
+        wait_until(&mut app, &ctx, |app| app.modal_open());
         let asked: Vec<_> = app.dialogs.asked_files().iter().map(|f| f.name()).collect();
         assert_eq!(asked, ["a.png"]);
         let (found, picked) = app.asked_targets().unwrap();
@@ -7828,10 +7778,7 @@ mod tests {
         }));
         app.undo(&ctx);
         assert!(app.file_operations.undo.is_none());
-        assert!(run_background_until(&mut app, &ctx, |a| a
-            .file_operations
-            .undo
-            .is_some()));
+        wait_until(&mut app, &ctx, |a| a.file_operations.undo.is_some());
         let Some(super::Undo::Trash(trash_move)) = &app.file_operations.undo else {
             panic!("the Undo was lost");
         };
@@ -7878,17 +7825,18 @@ mod tests {
             Targets::at(vec![at.unwrap()]),
             None,
         );
-        assert!(run_background_until(&mut app, &ctx, |app| over(app)
-            && app.file_operations.undo.is_some()));
+        wait_until(&mut app, &ctx, |app| {
+            over(app) && app.file_operations.undo.is_some()
+        });
         assert!(!a.exists());
         writes_done();
         assert_eq!(logs(), 0, "the trash kept a log");
         assert_eq!(stars(&app, &a), 0);
         // Its Undo.
         app.undo(&ctx);
-        assert!(run_background_until(&mut app, &ctx, |app| over(app)
-            && a.exists()
-            && app.file_operations.undo.is_none()));
+        wait_until(&mut app, &ctx, |app| {
+            over(app) && a.exists() && app.file_operations.undo.is_none()
+        });
         writes_done();
         assert_eq!(logs(), 0, "the Undo kept a log");
         assert_eq!(stars(&app, &a), marked);
@@ -7897,7 +7845,7 @@ mod tests {
         // Rename Folder, with a marked file inside.
         app.dialogs.act_on_folder(d.join("sub"));
         app.rename_folder(&ctx, "renamed");
-        assert!(run_background_until(&mut app, &ctx, |app| over(app) && renamed.exists()));
+        wait_until(&mut app, &ctx, |app| over(app) && renamed.exists());
         writes_done();
         assert!(jobs.is_file(), "a log was made");
         assert_eq!((stars(&app, &renamed), stars(&app, &inside)), (marked, 0));
@@ -7935,11 +7883,9 @@ mod tests {
         thread::sleep(Duration::from_millis(300));
         assert!(!a.exists(), "the file came back before its marks");
         app.file_operations.stop_jobs();
-        assert!(run_background_until(&mut app, &ctx, |app| app
-            .file_operations
-            .undo
-            .is_some()
-            && !app.working()));
+        wait_until(&mut app, &ctx, |app| {
+            app.file_operations.undo.is_some() && !app.working()
+        });
         assert!(!a.exists());
         let Some(super::Undo::Trash(trash_move)) = &app.file_operations.undo else {
             panic!("the Undo was lost");
@@ -7954,11 +7900,11 @@ mod tests {
         let lock = crate::files::file_io::lock_beside(&collection).unwrap();
         let lock = crate::files::file_io::open_and_lock(&lock).unwrap();
         app.undo(&ctx);
-        assert!(run_background_until(&mut app, &ctx, |_| a.exists()));
+        wait_until(&mut app, &ctx, |_| a.exists());
         let undo = &app.file_operations.jobs()[0];
         assert_eq!(undo.state(), super::JobState::Finishing);
         drop(lock);
-        assert!(run_background_until(&mut app, &ctx, |app| !app.working()));
+        wait_until(&mut app, &ctx, |app| !app.working());
         assert!(app.file_operations.undo.is_none());
     }
 
@@ -8002,14 +7948,11 @@ mod tests {
             |p, tag| crate::metadata::xmp::add_tags(p, slice::from_ref(tag)),
             |_, _| None,
         );
-        assert!(run_background_until(&mut app, &ctx, |app| app
-            .file_operations
-            .renaming
-            .is_none()));
+        wait_until(&mut app, &ctx, |app| app.file_operations.renaming.is_none());
         drop(go);
-        assert!(run_background_until(&mut app, &ctx, |app| !app
-            .file_operations
-            .is_writing_sidecars()));
+        wait_until(&mut app, &ctx, |app| {
+            !app.file_operations.is_writing_sidecars()
+        });
         let red = |p: &std::path::Path| image::open(p).unwrap().to_rgb8().get_pixel(0, 0)[0] == 255;
         assert!(red(&b), "the names were not swapped");
         let keywords = |p: &std::path::Path| crate::metadata::xmp::read(p).keywords;
@@ -8064,9 +8007,9 @@ mod tests {
             |_, _| None,
         );
         other.join().unwrap();
-        assert!(run_background_until(&mut app, &ctx, |app| !app
-            .file_operations
-            .is_writing_sidecars()));
+        wait_until(&mut app, &ctx, |app| {
+            !app.file_operations.is_writing_sidecars()
+        });
         let keywords = |p: &std::path::Path| crate::metadata::xmp::read(p).keywords;
         assert!(keywords(&a).is_empty(), "the keyword is on the other photo");
         assert!(keywords(&b).is_empty());
@@ -8090,10 +8033,7 @@ mod tests {
         let other = swap_in_another_window(&a, &b);
         app.rename_in_background(&ctx, vec![listed], vec![c.clone()], picked);
         other.join().unwrap();
-        assert!(run_background_until(&mut app, &ctx, |app| app
-            .file_operations
-            .renaming
-            .is_none()));
+        wait_until(&mut app, &ctx, |app| app.file_operations.renaming.is_none());
         assert!(!c.exists(), "the other photo was renamed");
         assert_eq!(image::image_dimensions(&a).unwrap(), (3, 3));
     }
@@ -8106,7 +8046,7 @@ mod tests {
         let d = contract_folder();
         let (a, r) = (d.join("a.png"), d.join("r.png"));
         let (mut app, ctx) = app_on(&d);
-        assert!(run_background_until(&mut app, &ctx, |app| !app.working()));
+        wait_until(&mut app, &ctx, |app| !app.working());
         assert!(app.is_file(app.list.shown(), &a));
         let before = app.list.files().to_vec();
         app.file_operations.renaming = Some(super::RenameJob {
@@ -8131,7 +8071,7 @@ mod tests {
         assert!(app.is_file(app.list.shown(), &a), "{:?}", shown(&app));
         let job = app.file_operations.renaming.take().unwrap();
         app.finish_rename_many(&ctx, job, renamed_whole());
-        assert!(run_background_until(&mut app, &ctx, |app| !app.working()));
+        wait_until(&mut app, &ctx, |app| !app.working());
         assert!(app.is_file(app.list.shown(), &r), "{:?}", shown(&app));
     }
 
@@ -8172,7 +8112,7 @@ mod tests {
         let d = contract_folder();
         let (a, r) = (d.join("a.png"), d.join("r.png"));
         let (mut app, ctx) = app_on(&d);
-        assert!(run_background_until(&mut app, &ctx, |app| !app.working()));
+        wait_until(&mut app, &ctx, |app| !app.working());
         assert!(app.is_file(app.list.shown(), &a));
         let job = super::RenameJob {
             folder: d.clone(),
@@ -8186,7 +8126,7 @@ mod tests {
         app.list.note_names_changed();
         fs::rename(&a, &r).unwrap();
         app.finish_rename_many(&ctx, job, renamed_whole());
-        assert!(run_background_until(&mut app, &ctx, |app| !app.working()));
+        wait_until(&mut app, &ctx, |app| !app.working());
         let shown = app.list.files().get(app.list.shown()).cloned();
         assert!(app.is_file(app.list.shown(), &r), "{shown:?}");
     }
@@ -8217,7 +8157,7 @@ mod tests {
             rate(&mut app, &c, 4);
             fs::remove_file(&c).unwrap();
             rate(&mut app, &a, 2);
-            assert!(run_background_until(&mut app, &ctx, |app| !app.working()));
+            wait_until(&mut app, &ctx, |app| !app.working());
             let (from, to) = (vec![a.clone()], vec![c.clone()]);
             let marks_at_new_names = app.marks_at_new_names(&from, &to);
             assert_eq!(marks_at_new_names.get(&c), Some(&(0, 4)));
@@ -8246,7 +8186,7 @@ mod tests {
                 ..renamed_whole()
             };
             app.finish_rename_many(&ctx, job, outcome);
-            assert!(run_background_until(&mut app, &ctx, |app| !app.working()));
+            wait_until(&mut app, &ctx, |app| !app.working());
             let case = (went, marked_meanwhile);
             assert_eq!(
                 (stars(&app, &a), stars(&app, &c)),
@@ -8267,7 +8207,7 @@ mod tests {
         let dir = contract_folder();
         let (a, b, plans) = (dir.join("a.png"), dir.join("b.png"), dir.join("plans"));
         let (mut app, ctx) = app_on(&dir);
-        assert!(run_background_until(&mut app, &ctx, |app| !app.working()));
+        wait_until(&mut app, &ctx, |app| !app.working());
         for (photo, n) in [(&a, 1), (&b, 2)] {
             let file = unlisted(slice::from_ref(photo));
             app.marks.rate(&file, n);
@@ -8363,7 +8303,7 @@ mod tests {
         let dir = contract_folder();
         let (a, b, plans) = (dir.join("a.png"), dir.join("b.png"), dir.join("plans"));
         let (mut app, ctx) = app_on(&dir);
-        assert!(run_background_until(&mut app, &ctx, |app| !app.working()));
+        wait_until(&mut app, &ctx, |app| !app.working());
         for (photo, n) in [(&a, 1), (&b, 2)] {
             let file = unlisted(slice::from_ref(photo));
             app.marks.rate(&file, n);
@@ -8412,7 +8352,7 @@ mod tests {
         };
         app.finish_rename_many(&ctx, renamed, outcome);
         let told = |app: &crate::App| !app.working() && app.window.failed_writes_told() > 0;
-        assert!(run_background_until(&mut app, &ctx, told));
+        wait_until(&mut app, &ctx, told);
         assert!(plan_path.exists(), "the plan went without its record");
         let entries = collections::load(&saved).unwrap();
         assert!(
@@ -8428,7 +8368,7 @@ mod tests {
         let added_to = collections::CollectionAddedTo::Saved(saved.clone());
         let targets = app.targets().unwrap();
         app.add_to_collection(&ctx, targets, added_to);
-        assert!(run_background_until(&mut app, &ctx, |app| !app.working()));
+        wait_until(&mut app, &ctx, |app| !app.working());
         let entries = collections::load(&saved).unwrap();
         assert!(!entries.contains(&a), "added at a held name: {entries:?}");
         // The plan as a kill leaves it, no longer locked by this window.
@@ -8439,7 +8379,7 @@ mod tests {
         assert_eq!(found.len(), 1);
         app.follow_renames_done(found);
         let is_followed = |app: &crate::App| !app.working() && !plan_path.exists();
-        assert!(run_background_until(&mut app, &ctx, is_followed));
+        wait_until(&mut app, &ctx, is_followed);
         let entries = collections::load(&saved).unwrap();
         fs::remove_file(&saved).unwrap();
         assert_eq!((stars(&app, &a), stars(&app, &b)), (2, 1));
@@ -8494,10 +8434,9 @@ mod tests {
             plan: None,
         };
         app.finish_rename_many(&ctx, job, outcome);
-        assert!(run_background_until(&mut app, &ctx, |app| !app
-            .file_operations
-            .is_writing_sidecars()
-            && !app.working()));
+        wait_until(&mut app, &ctx, |app| {
+            !app.file_operations.is_writing_sidecars() && !app.working()
+        });
         assert!(crate::metadata::xmp::read(&a).keywords.is_empty());
         let notice = app.notice.text().unwrap_or_default();
         assert!(
@@ -8534,9 +8473,9 @@ mod tests {
         );
         app.file_operations.stop_jobs();
         drop(go);
-        assert!(run_background_until(&mut app, &ctx, |app| !app
-            .file_operations
-            .is_writing_sidecars()));
+        wait_until(&mut app, &ctx, |app| {
+            !app.file_operations.is_writing_sidecars()
+        });
         assert_eq!(crate::metadata::xmp::read(&a).keywords, ["Oslo"]);
     }
 
@@ -8555,7 +8494,7 @@ mod tests {
                 thread::sleep(Duration::from_millis(300));
                 assert!(file.exists(), "{} gone while held", file.display());
                 drop(lock);
-                assert!(run_background_until(app, &ctx, |app| idle(app) && !file.exists()));
+                wait_until(app, &ctx, |app| idle(app) && !file.exists());
             };
         let (a, b) = (d.join("a.png"), d.join("b.png"));
         waits(&mut app, &a, &|app| {
@@ -8577,10 +8516,9 @@ mod tests {
         });
         assert!(c.exists() && d.join("c.png.xmp").exists());
         // The rename's plan holds c.png until it goes, which the busy pointer shows.
-        assert!(run_background_until(&mut app, &ctx, |app| !app
-            .folder
-            .is_listing()
-            && !app.working()));
+        wait_until(&mut app, &ctx, |app| {
+            !app.folder.is_listing() && !app.working()
+        });
         waits(&mut app, &c, &|app| {
             let at = (app.list.files().iter())
                 .position(|f| f == "c.png")
@@ -8610,9 +8548,7 @@ mod tests {
             fs::write(crate::metadata::xmp::sidecar(p), "keywords").unwrap();
         }
         app.start_listing(&ctx);
-        assert!(run_background_until(&mut app, &ctx, |app| !app
-            .folder
-            .is_listing()));
+        wait_until(&mut app, &ctx, |app| !app.folder.is_listing());
         let all: Vec<usize> = (app.list.files().iter().enumerate())
             .filter(|(_, f)| names.iter().any(|n| f.as_os_str() == n.as_str()))
             .map(|(k, _)| k)
@@ -8628,8 +8564,9 @@ mod tests {
         assert!(held_up.iter().all(|p| p.exists()));
         assert!(crate::metadata::xmp::sidecar(&y).exists());
         drop(lock);
-        assert!(run_background_until(&mut app, &ctx, |app| idle(app)
-            && paths.iter().all(|p| !p.exists())));
+        wait_until(&mut app, &ctx, |app| {
+            idle(app) && paths.iter().all(|p| !p.exists())
+        });
         assert!(
             !crate::metadata::xmp::sidecar(&x).exists()
                 && !crate::metadata::xmp::sidecar(&y).exists()
@@ -8642,12 +8579,12 @@ mod tests {
         let dir = contract_folder();
         let (mut app, ctx) = app_on(&dir);
         let shown = |a: &crate::App| a.list.loaded_images().contains_key(&a.list.shown());
-        assert!(run_background_until(&mut app, &ctx, |a| !a.working() && shown(a)));
+        wait_until(&mut app, &ctx, |a| !a.working() && shown(a));
         let path = app.path(app.list.shown());
         app.forget_names(slice::from_ref(&path));
         assert!(!shown(&app));
         app.start_listing(&ctx);
-        assert!(run_background_until(&mut app, &ctx, |a| !a.working() && shown(a)));
+        wait_until(&mut app, &ctx, |a| !a.working() && shown(a));
     }
 
     /// Risk: a file of that name later is shown with the old one's size or Check Images' mark.
@@ -8655,7 +8592,7 @@ mod tests {
     fn a_name_moved_or_gone_forgets_what_was_kept_of_it() {
         let dir = contract_folder();
         let (mut app, ctx) = app_on(&dir);
-        assert!(run_background_until(&mut app, &ctx, |a| !a.working()));
+        wait_until(&mut app, &ctx, |a| !a.working());
         for name in ["a.png", "b.png", "c.png"] {
             app.list.remember_size_and_date(name.into(), (1, 1));
             app.broken_files.insert(name.into());
@@ -8693,13 +8630,11 @@ mod tests {
         // A folder by the sidecar's name cannot be removed as a file.
         fs::create_dir(crate::metadata::xmp::sidecar(&a)).unwrap();
         let (mut app, ctx) = app_on(&dir);
-        assert!(run_background_until(&mut app, &ctx, |a| !a
-            .folder
-            .is_listing()));
+        wait_until(&mut app, &ctx, |a| !a.folder.is_listing());
         app.notice.clear();
         app.delete_targets(&ctx, super::Removal::ForGood, Targets::at(vec![0]), None);
         let told = |app: &crate::App| (app.notice.text()).is_some_and(|n| n.contains("a.png.xmp"));
-        assert!(run_background_until(&mut app, &ctx, told));
+        wait_until(&mut app, &ctx, told);
         assert!(!a.exists());
     }
 
@@ -8714,7 +8649,7 @@ mod tests {
         let (mut app, ctx) = app_on(&dir);
         app.delete_targets(&ctx, super::Removal::ForGood, Targets::at(vec![0]), None);
         let gone = |p: &std::path::Path| fs::symlink_metadata(p).is_err();
-        assert!(run_background_until(&mut app, &ctx, |_| gone(&a) && gone(&side)));
+        wait_until(&mut app, &ctx, |_| gone(&a) && gone(&side));
     }
 
     /// In the window's thread. The moved file it is, reached through a link, still takes its new
@@ -8756,9 +8691,7 @@ mod tests {
         let side = crate::metadata::xmp::sidecar(&a);
         fs::write(&side, "a's").unwrap();
         let (mut app, ctx) = app_on(&dir);
-        assert!(run_background_until(&mut app, &ctx, |a| !a
-            .folder
-            .is_listing()));
+        wait_until(&mut app, &ctx, |a| !a.folder.is_listing());
         let share = SimulatedShare::over(&dir);
         share.fails(&a, libc::EIO);
         app.delete_targets(&ctx, super::Removal::ForGood, Targets::at(vec![0]), None);
@@ -8802,10 +8735,7 @@ mod tests {
             app.file_operations.saving.is_empty() && app.notice.text().is_some(),
             "saved while renaming"
         );
-        assert!(run_background_until(&mut app, &ctx, |app| app
-            .file_operations
-            .renaming
-            .is_none()));
+        wait_until(&mut app, &ctx, |app| app.file_operations.renaming.is_none());
     }
 
     /// The list and the tree show it.
@@ -8813,9 +8743,7 @@ mod tests {
     fn makes_a_new_folder_in_the_background() {
         let d = contract_folder();
         let (mut app, ctx) = app_on(&d);
-        assert!(run_background_until(&mut app, &ctx, |a| !a
-            .folder
-            .is_listing()));
+        wait_until(&mut app, &ctx, |a| !a.folder.is_listing());
         app.run(&ctx, actions::Action::NewFolder);
         // Another folder opened while the dialog is open, by a script, say, does not change where
         // the new folder is made.
@@ -8824,17 +8752,14 @@ mod tests {
         open_now(&mut app, &ctx, other.clone());
         app.act_on_prompt_answer(&ctx, crate::ui::dialogs::Prompt::NewFolder, "trip");
         open_now(&mut app, &ctx, d.clone());
-        assert!(run_background_until(&mut app, &ctx, |a| {
+        wait_until(&mut app, &ctx, |a| {
             !a.folder.is_listing() && a.folder.subdirs().iter().any(|s| s.ends_with("trip"))
-        }));
+        });
         assert!(d.join("trip").is_dir() && !other.join("trip").exists());
         // When the folder is there already, a notice says so, and nothing else is made.
         app.run(&ctx, actions::Action::NewFolder);
         app.act_on_prompt_answer(&ctx, crate::ui::dialogs::Prompt::NewFolder, "trip");
-        assert!(run_background_until(&mut app, &ctx, |a| a
-            .notice
-            .text()
-            .is_some()));
+        wait_until(&mut app, &ctx, |a| a.notice.text().is_some());
     }
 
     /// Through the one report of what happened on disk. Risk: an `exif:` search never reads a
@@ -8929,21 +8854,23 @@ mod tests {
             vec![d.join("c.png")],
             crate::files::file_io::PickedFiles::new(vec![d.join("a.png")]),
         );
-        assert!(run_background_until(&mut app, &ctx, |app| idle(app)
-            && entries(&gqv).contains("c.png")
-            && !entries(&gqv).contains("a.png")));
+        wait_until(&mut app, &ctx, |app| {
+            idle(app) && entries(&gqv).contains("c.png") && !entries(&gqv).contains("a.png")
+        });
         app.transfer(
             crate::files::file_io::PickedFiles::new(vec![d.join("c.png")]),
             d.join("sub"),
             super::Transfer::Move,
         );
-        assert!(run_background_until(&mut app, &ctx, |app| idle(app)
-            && entries(&gqv).contains("sub/c.png")));
+        wait_until(&mut app, &ctx, |app| {
+            idle(app) && entries(&gqv).contains("sub/c.png")
+        });
         // When a folder is renamed in the background, its images in the collection follow.
         app.dialogs.act_on_folder(d.join("sub"));
         app.rename_folder(&ctx, "moved");
-        assert!(run_background_until(&mut app, &ctx, |app| idle(app)
-            && entries(&gqv).contains("moved/c.png")));
+        wait_until(&mut app, &ctx, |app| {
+            idle(app) && entries(&gqv).contains("moved/c.png")
+        });
         assert!(d.join("moved/c.png").exists());
         let b = app
             .list
@@ -8952,7 +8879,7 @@ mod tests {
             .position(|f| std::path::Path::new(f).ends_with("b.png"))
             .unwrap();
         app.delete_targets(&ctx, super::Removal::ForGood, Targets::at(vec![b]), None);
-        assert!(run_background_until(&mut app, &ctx, |_| !entries(&gqv).contains("b.png")));
+        wait_until(&mut app, &ctx, |_| !entries(&gqv).contains("b.png"));
     }
 
     /// Also one that is not open, as in Geeqie. The open one is changed once, and not again with
@@ -8985,8 +8912,9 @@ mod tests {
                 vec![b.clone(), a.clone()],
                 crate::files::file_io::PickedFiles::new(vec![a.clone(), b.clone()]),
             );
-            assert!(run_background_until(&mut app, &ctx, |app| idle(app)
-                && sidecar_of_a().is_ok_and(|s| s != before)));
+            wait_until(&mut app, &ctx, |app| {
+                idle(app) && sidecar_of_a().is_ok_and(|s| s != before)
+            });
             crate::files::file_io::flush();
             let swapped = match before.as_str() {
                 "a" => ["b.png", "a.png"],
@@ -9032,51 +8960,32 @@ mod tests {
             targets,
             crate::files::file_io::PickedFiles::new(picked),
         );
-        assert!(run_background_until(&mut app, &ctx, |app| has(
-            app,
-            &["x1.png", "x2.png"]
-        )));
+        wait_until(&mut app, &ctx, |app| has(app, &["x1.png", "x2.png"]));
         app.undo(&ctx);
-        assert!(run_background_until(&mut app, &ctx, |app| has(
-            app,
-            &["a.png", "b.png"]
-        )));
+        wait_until(&mut app, &ctx, |app| has(app, &["a.png", "b.png"]));
         app.transfer(
             crate::files::file_io::PickedFiles::new(vec![d.join("a.png")]),
             d.join("sub"),
             super::Transfer::Move,
         );
-        assert!(run_background_until(&mut app, &ctx, |app| has(
-            app,
-            &["sub/a.png", "b.png"]
-        ) && app
-            .file_operations
-            .undo
-            .is_some()));
+        wait_until(&mut app, &ctx, |app| {
+            has(app, &["sub/a.png", "b.png"]) && app.file_operations.undo.is_some()
+        });
         app.undo(&ctx);
         // The list is read again after the Undo, so the file is looked for once it is in it.
         let at = |app: &crate::App| {
             (0..app.list.files().len()).find(|&i| app.path(i) == d.join("a.png"))
         };
-        assert!(run_background_until(&mut app, &ctx, |app| has(
-            app,
-            &["a.png", "b.png"]
-        ) && at(app)
-            .is_some()));
+        wait_until(&mut app, &ctx, |app| {
+            has(app, &["a.png", "b.png"]) && at(app).is_some()
+        });
         let a = at(&app).unwrap();
         app.delete_targets(&ctx, super::Removal::Trash, Targets::at(vec![a]), None);
-        assert!(run_background_until(&mut app, &ctx, |app| has(
-            app,
-            &["b.png"]
-        ) && app
-            .file_operations
-            .undo
-            .is_some()));
+        wait_until(&mut app, &ctx, |app| {
+            has(app, &["b.png"]) && app.file_operations.undo.is_some()
+        });
         app.undo(&ctx);
-        assert!(run_background_until(&mut app, &ctx, |app| has(
-            app,
-            &["a.png", "b.png"]
-        )));
+        wait_until(&mut app, &ctx, |app| has(app, &["a.png", "b.png"]));
         // A folder moved to the trash takes the entries of its files along, and its Undo puts them
         // back in their places.
         app.transfer(
@@ -9084,24 +8993,14 @@ mod tests {
             d.join("sub"),
             super::Transfer::Move,
         );
-        assert!(run_background_until(&mut app, &ctx, |app| has(
-            app,
-            &["sub/a.png", "b.png"]
-        )));
+        wait_until(&mut app, &ctx, |app| has(app, &["sub/a.png", "b.png"]));
         app.dialogs.act_on_folder(d.join("sub"));
         app.trash_folder(&ctx);
-        assert!(run_background_until(&mut app, &ctx, |app| has(
-            app,
-            &["b.png"]
-        ) && matches!(
-            app.file_operations.undo,
-            Some(super::Undo::Trash(_))
-        )));
+        wait_until(&mut app, &ctx, |app| {
+            has(app, &["b.png"]) && matches!(app.file_operations.undo, Some(super::Undo::Trash(_)))
+        });
         app.undo(&ctx);
-        assert!(run_background_until(&mut app, &ctx, |app| has(
-            app,
-            &["sub/a.png", "b.png"]
-        )));
+        wait_until(&mut app, &ctx, |app| has(app, &["sub/a.png", "b.png"]));
         empty_trash_of(&d);
     }
 
@@ -9131,11 +9030,7 @@ mod tests {
         let (photo, renamed) = (d.join("a.png"), d.join("b.png"));
         image::RgbImage::new(2, 2).save(&photo).unwrap();
         let (mut app, ctx) = app_on(&d);
-        assert!(run_background_until(&mut app, &ctx, |a| a
-            .list
-            .files()
-            .len()
-            == 1));
+        wait_until(&mut app, &ctx, |a| a.list.files().len() == 1);
         // A start freed every name once its search had found no log.
         assert!(app.are_free_to_change(slice::from_ref(&photo)));
         // The start's thread holds the names of a job log it read, from a share to here, while it
@@ -9146,7 +9041,7 @@ mod tests {
         let picked = crate::files::file_io::PickedFiles::new(vec![photo.clone()]);
         let listed = vec![app.listed_file(0)];
         app.rename_in_background(&ctx, listed, vec![renamed.clone()], picked);
-        assert!(run_background_until(&mut app, &ctx, |a| !a.working()));
+        wait_until(&mut app, &ctx, |a| !a.working());
         assert!(photo.exists() && !renamed.exists());
         assert!(
             app.notice
@@ -9194,11 +9089,7 @@ mod tests {
         let (old_folder, day) = (d.join("trip"), d.join("day"));
         fs::create_dir(&day).unwrap();
         let (mut app, ctx) = app_on(&d);
-        assert!(run_background_until(&mut app, &ctx, |a| a
-            .list
-            .files()
-            .len()
-            == 2));
+        wait_until(&mut app, &ctx, |a| a.list.files().len() == 2);
         assert!(app.are_free_to_change(slice::from_ref(&old_name)));
         // The photo left its stars at its old name.
         #[cfg(feature = "marks")]
@@ -9217,20 +9108,20 @@ mod tests {
         app.receive_operation_report(&ctx);
         let picked = crate::files::file_io::PickedFiles::new(vec![photo.clone()]);
         app.transfer(picked, d.join("sub"), super::Transfer::Copy);
-        assert!(run_background_until(&mut app, &ctx, |a| !a.working()));
+        wait_until(&mut app, &ctx, |a| !a.working());
         assert!(!old_name.exists(), "copied to a held name");
         assert!(app.notice.text().is_some_and(|t| t.contains("later start")));
         assert_eq!(stars(&app, &old_name), kept_stars);
         app.notice.clear();
         app.dialogs.act_on_folder(day.clone());
         app.rename_folder(&ctx, "trip");
-        assert!(run_background_until(&mut app, &ctx, |a| !a.working()));
+        wait_until(&mut app, &ctx, |a| !a.working());
         assert!(!old_folder.exists(), "a folder renamed to a held name");
         assert!(app.notice.text().is_some_and(|t| t.contains("later start")));
         app.notice.clear();
         app.run(&ctx, actions::Action::NewFolder);
         app.act_on_prompt_answer(&ctx, crate::ui::dialogs::Prompt::NewFolder, "trip");
-        assert!(run_background_until(&mut app, &ctx, |a| !a.working()));
+        wait_until(&mut app, &ctx, |a| !a.working());
         assert!(!old_folder.exists(), "a new folder made at a held name");
         assert!(app.notice.text().is_some_and(|t| t.contains("later start")));
     }
@@ -9282,22 +9173,17 @@ mod tests {
         let dir = folder_with(&["a.png", "b.png"]);
         let a = dir.join("a.png");
         let (mut app, ctx) = app_on(&dir);
-        assert!(run_background_until(&mut app, &ctx, |app| app
-            .list
-            .files()
-            .len()
-            == 2
-            && !app.working()));
+        wait_until(&mut app, &ctx, |app| {
+            app.list.files().len() == 2 && !app.working()
+        });
         lock_even_if_poisoned(&crate::support::threads::BREAKING_FILES).push(a.clone());
         let read_before = app.folder.last_listed();
         let listed = app.listed_file(0);
         let picked = crate::files::file_io::PickedFiles::listed(vec![listed.clone()]);
         app.rename_in_background(&ctx, vec![listed], vec![dir.join("r.png")], picked);
-        assert!(run_background_until(&mut app, &ctx, |app| app
-            .file_operations
-            .renaming
-            .is_none()
-            && !app.working()));
+        wait_until(&mut app, &ctx, |app| {
+            app.file_operations.renaming.is_none() && !app.working()
+        });
         // The control: the rename broke, so no report read the folder again.
         assert!(
             a.exists() && !dir.join("r.png").exists(),
@@ -9319,10 +9205,9 @@ mod tests {
         let (mut app, ctx) = app_on(&dir);
         app.delete_targets(&ctx, super::Removal::ForGood, Targets::at(vec![0, 1]), None);
         assert!(matches!(told_to(&app), Some(Told::FailedWrite(_))));
-        assert!(run_background_until(&mut app, &ctx, |app| app
-            .file_operations
-            .deleting
-            .is_empty()));
+        wait_until(&mut app, &ctx, |app| {
+            app.file_operations.deleting.is_empty()
+        });
         assert!(a.exists());
         lock_even_if_poisoned(&crate::support::threads::BREAKING_FILES).retain(|p| *p != a);
     }
@@ -9344,10 +9229,7 @@ mod tests {
         );
         assert!(matches!(told_to(&app), Some(Told::FailedWrite(_))));
         assert!(a.exists() && sub.join("b.png").exists() && !b.exists());
-        assert!(run_background_until(&mut app, &ctx, |app| app
-            .file_operations
-            .undo
-            .is_some()));
+        wait_until(&mut app, &ctx, |app| app.file_operations.undo.is_some());
         lock_even_if_poisoned(&crate::support::threads::BREAKING_FILES).retain(|p| *p != a);
     }
 
@@ -9432,10 +9314,7 @@ mod tests {
             crate::files::file_io::PickedFiles::new(vec![a.clone()]),
         );
         assert!(matches!(told_to(&app), Some(Told::FailedWrite(_))));
-        assert!(run_background_until(&mut app, &ctx, |app| app
-            .file_operations
-            .renaming
-            .is_none()));
+        wait_until(&mut app, &ctx, |app| app.file_operations.renaming.is_none());
         assert!(a.exists());
         lock_even_if_poisoned(&crate::support::threads::BREAKING_FILES).retain(|p| *p != a);
     }
@@ -9468,7 +9347,7 @@ mod tests {
             app.dialogs.confirm_delete(asked, removal);
             let (targets, picked) = app.asked_targets().unwrap();
             app.delete_now(&ctx, removal, targets, picked);
-            assert!(run_background_until(&mut app, &ctx, |app| !app.working()));
+            wait_until(&mut app, &ctx, |app| !app.working());
             assert_eq!(image::image_dimensions(dir.join("a.png")).unwrap(), (3, 3));
             assert!(dir.join("b.png").exists());
             let told = app.notice.text().unwrap_or_default().to_owned();
@@ -9489,8 +9368,9 @@ mod tests {
             let asked = super::Asked::new(app.opened_folder_hash(), vec![a], None, picked);
             app.dialogs.ask_about(asked, prompt, "a.png".into());
             app.act_on_prompt_answer(&ctx, prompt, if many { "x#" } else { "c.png" });
-            assert!(run_background_until(&mut app, &ctx, |app| !app.working()
-                && app.file_operations.renaming.is_none()));
+            wait_until(&mut app, &ctx, |app| {
+                !app.working() && app.file_operations.renaming.is_none()
+            });
             assert_eq!(image::image_dimensions(dir.join("a.png")).unwrap(), (3, 3));
             assert!(!dir.join("c.png").exists() && !dir.join("x1.png").exists());
             let told = app.notice.text().unwrap_or_default().to_owned();
@@ -9521,7 +9401,7 @@ mod tests {
                 true => app.trash_folder(&ctx),
                 false => app.rename_folder(&ctx, "renamed"),
             }
-            assert!(run_background_until(&mut app, &ctx, |app| !app.working()));
+            wait_until(&mut app, &ctx, |app| !app.working());
             assert!(sub.is_dir() && dir.join("old").is_dir());
             assert!(!dir.join("renamed").exists());
             let told = app.notice.text().unwrap_or_default().to_owned();

@@ -2653,12 +2653,12 @@ mod tests {
     /// Risk: a choice for one run is saved, and every later start lists a whole tree.
     #[test]
     fn the_menu_includes_subfolders_for_this_session_only() {
-        use crate::support::test_support::{app_on, run_background_until};
+        use crate::support::test_support::{app_on, wait_until};
         let d = small_tree();
         let (mut app, ctx) = app_on(&d);
         assert!(!app.folder.subfolders_this_session());
         app.run(&ctx, crate::ui::actions::Action::Subfolders);
-        assert!(run_background_until(&mut app, &ctx, lists_both));
+        wait_until(&mut app, &ctx, lists_both);
         assert!(app.folder.subfolders_this_session() && !app.config.include_subfolders);
         app.remote_command(&ctx, "subfolders off").unwrap();
         app.remote_command(&ctx, "subfolders on").unwrap();
@@ -2668,19 +2668,19 @@ mod tests {
     /// Risk: the setting changes but the list does not follow it until the next start.
     #[test]
     fn preferences_include_subfolders_now_and_at_each_start() {
-        use crate::support::test_support::{app_on, app_starting_on, run_background_until};
+        use crate::support::test_support::{app_on, app_starting_on, wait_until};
         let d = small_tree();
         let (mut app, ctx) = app_on(&d);
         app.set_subfolders_at_start(&ctx, true);
         assert!(app.config.include_subfolders && app.folder.subfolders_this_session());
-        assert!(run_background_until(&mut app, &ctx, lists_both));
+        wait_until(&mut app, &ctx, lists_both);
         let config = crate::files::config::Config {
             include_subfolders: true,
             ..test_config()
         };
         let (mut app, ctx) = app_starting_on(&d, config);
         assert!(app.folder.subfolders_this_session());
-        assert!(run_background_until(&mut app, &ctx, lists_both));
+        wait_until(&mut app, &ctx, lists_both);
     }
 
     /// Risk: the line goes out in the middle of a listing, or pulses for a user who asked for less
@@ -2709,7 +2709,7 @@ mod tests {
     /// user who asked for less motion while the slow desktop answers.
     #[test]
     fn the_activity_line_shows_only_while_a_folder_is_read() {
-        use crate::support::test_support::{app_on, contract_folder, run_background_until};
+        use crate::support::test_support::{app_on, contract_folder, wait_until};
         use crate::ui::theme::Motion;
         let dir = contract_folder();
         let (mut app, ctx) = app_on(&dir);
@@ -2723,9 +2723,7 @@ mod tests {
         app.config.activity_line = false;
         assert_eq!(app.activity_line_strength(0.0), None);
         app.config.activity_line = true;
-        assert!(run_background_until(&mut app, &ctx, |a| !a
-            .folder
-            .is_listing()));
+        wait_until(&mut app, &ctx, |a| !a.folder.is_listing());
         assert_eq!(app.activity_line_strength(0.0), None);
     }
 
@@ -3050,9 +3048,7 @@ mod tests {
         }
         let (mut app, ctx) = crate::support::test_support::app_on(&dir);
         let listed = |a: &crate::App| a.list.files().len() == 4;
-        assert!(crate::support::test_support::run_background_until(
-            &mut app, &ctx, listed
-        ));
+        crate::support::test_support::wait_until(&mut app, &ctx, listed);
         let frame = |app: &mut crate::App| {
             drop(ctx.run_ui(Default::default(), |ui| app.frame_ui(ui)));
         };
@@ -3086,9 +3082,7 @@ mod tests {
         }
         let (mut app, ctx) = crate::support::test_support::app_on(&dir);
         let listed = |a: &crate::App| a.list.files().len() == 4;
-        assert!(crate::support::test_support::run_background_until(
-            &mut app, &ctx, listed
-        ));
+        crate::support::test_support::wait_until(&mut app, &ctx, listed);
         let frame = |app: &mut crate::App| {
             drop(ctx.run_ui(Default::default(), |ui| app.frame_ui(ui)));
         };
@@ -3122,9 +3116,7 @@ mod tests {
         }
         let (mut app, ctx) = crate::support::test_support::app_on(&dir);
         let listed = |a: &crate::App| a.list.files().len() == 4;
-        assert!(crate::support::test_support::run_background_until(
-            &mut app, &ctx, listed
-        ));
+        crate::support::test_support::wait_until(&mut app, &ctx, listed);
         let frame = |app: &mut crate::App, events| texts_drawn(&ctx, events, |ui| app.frame_ui(ui));
         app.show_file(&ctx, 3);
         frame(&mut app, Vec::new());
@@ -3315,14 +3307,14 @@ mod tests {
     /// Risk: a share that stopped answering holds the window's thread for ever.
     #[test]
     fn sizes_and_dates_come_from_the_background() {
-        use crate::support::test_support::{app_on, run_background_until};
+        use crate::support::test_support::{app_on, wait_until};
         let dir = temp_dir();
         image::RgbImage::new(4, 4).save(dir.join("a.png")).unwrap();
         let size = fs::metadata(dir.join("a.png")).unwrap().len();
         let (mut app, ctx) = app_on(&dir);
         assert_eq!(app.file_details(0), None);
         let known = |a: &crate::App| a.list.sizes_and_dates().values().any(Option::is_some);
-        assert!(run_background_until(&mut app, &ctx, known));
+        wait_until(&mut app, &ctx, known);
         assert_eq!(app.file_details(0).map(|d| d.0), Some(size));
     }
 

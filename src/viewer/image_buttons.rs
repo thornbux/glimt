@@ -121,7 +121,7 @@ impl crate::App {
 
 #[cfg(test)]
 mod tests {
-    use crate::support::test_support::{app_on, click_at, run_background_until, temp_dir};
+    use crate::support::test_support::{app_on, click_at, temp_dir, wait_until};
     use crate::ui::actions::Action;
     use eframe::egui::{
         Event, Pos2, RawInput, Rect, Shape, ViewportCommand, ViewportId, pos2, vec2,
@@ -136,7 +136,7 @@ mod tests {
             image::RgbImage::new(40, 30).save(dir.join(name)).unwrap();
         }
         let (mut app, ctx) = app_on(&dir);
-        assert!(run_background_until(&mut app, &ctx, |a| !a.working()));
+        wait_until(&mut app, &ctx, |a| !a.working());
         // Returns the buttons drawn at `time`, and whether the frame toggled full screen.
         let draw = |app: &mut crate::App, time: f64, fullscreen: bool, events: Vec<Event>| {
             let input = RawInput {

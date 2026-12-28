@@ -811,7 +811,7 @@ fn write_imported(path: &Path, (stars, keywords): &(u8, Vec<String>)) -> Result<
 mod tests {
     use crate::files::external;
     use crate::model::collections;
-    use crate::support::test_support::{app_on, broken, run_background_until, temp_dir};
+    use crate::support::test_support::{app_on, broken, temp_dir, wait_until};
     use crate::support::threads;
     use eframe::egui;
     use std::fs;
@@ -1136,9 +1136,7 @@ mod tests {
             })
             .unwrap();
         assert!(imported.contains("still being written"), "{imported}");
-        assert!(run_background_until(&mut app, &ctx, |a| !a
-            .file_operations
-            .is_writing_sidecars()));
+        wait_until(&mut app, &ctx, |a| !a.file_operations.is_writing_sidecars());
     }
 
     /// Risk: the entry added names another photo or none (#359).
@@ -1163,7 +1161,7 @@ mod tests {
         assert!(app.import_lightroom(&ctx, plan()).is_err());
         drop(moving);
         assert!(app.import_lightroom(&ctx, plan()).is_ok());
-        assert!(run_background_until(&mut app, &ctx, |a| !a.working()));
+        wait_until(&mut app, &ctx, |a| !a.working());
         let made = collections::collections_dir().unwrap();
         fs::remove_file(made.join(format!("{name}.gqv"))).unwrap();
     }
@@ -1195,7 +1193,7 @@ mod tests {
             !is_free,
             "a.png was free to change while the import appended it"
         );
-        assert!(run_background_until(&mut app, &ctx, |a| !a.working()));
+        wait_until(&mut app, &ctx, |a| !a.working());
         assert!(app.are_free_to_change(slice::from_ref(&png)));
         let made = collections::collections_dir().unwrap();
         fs::remove_file(made.join(format!("{name}.gqv"))).unwrap();

@@ -2622,7 +2622,7 @@ mod tests {
     use crate::images::decode;
     use crate::model::listing;
     use crate::support::test_support::app_on;
-    use crate::support::test_support::{run_background_until, temp_dir};
+    use crate::support::test_support::{temp_dir, wait_until};
     use crate::support::threads;
     use std::fs;
     use std::thread;
@@ -2901,7 +2901,7 @@ mod tests {
         let (mut app, ctx) = app_on(&dir);
         app.refill_preload();
         let shown = |app: &crate::App| app.list.loaded_images().contains_key(&0);
-        assert!(run_background_until(&mut app, &ctx, shown));
+        wait_until(&mut app, &ctx, shown);
         app.request_decode(0, true);
         let largest = app.decoding.max_side;
         let asked = app.list.decodes_pending().get(&(0, true)).map(|job| job.2);
@@ -2918,17 +2918,17 @@ mod tests {
         }
         let (mut app, ctx) = app_on(&dir);
         let loaded = |a: &crate::App| a.list.loaded_images().contains_key(&0);
-        assert!(run_background_until(&mut app, &ctx, loaded));
+        wait_until(&mut app, &ctx, loaded);
         fs::rename(dir.join("a.png"), dir.join("a.away")).unwrap();
         app.request_decode(0, true);
         let answered = |a: &crate::App| !a.list.decodes_pending().contains_key(&(0, true));
-        assert!(run_background_until(&mut app, &ctx, answered));
+        wait_until(&mut app, &ctx, answered);
         fs::rename(dir.join("a.away"), dir.join("a.png")).unwrap();
         app.request_decode(0, true);
         assert!(!app.list.decodes_pending().contains_key(&(0, true)));
         app.list.forget_loaded_image(0);
         app.request_decode(0, false);
-        assert!(run_background_until(&mut app, &ctx, loaded));
+        wait_until(&mut app, &ctx, loaded);
         assert!(!app.list.decode_errors().contains_key(&0));
     }
 

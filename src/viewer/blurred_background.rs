@@ -160,7 +160,7 @@ pub(crate) fn small_blurred(img: &egui::ColorImage) -> egui::ColorImage {
 
 #[cfg(test)]
 mod tests {
-    use crate::support::test_support::{app_on, run_background_until, temp_dir};
+    use crate::support::test_support::{app_on, temp_dir, wait_until};
     use eframe::egui::{self, Color32, ColorImage, RawInput, Rect, Shape, TextureId, pos2};
 
     const AREA: Rect = Rect::from_min_max(pos2(0.0, 0.0), pos2(800.0, 600.0));
@@ -221,7 +221,7 @@ mod tests {
             .unwrap();
         std::fs::write(dir.join("g.mp4"), "").unwrap();
         let (mut app, ctx) = app_on(&dir);
-        assert!(run_background_until(&mut app, &ctx, |a| !a.working()));
+        wait_until(&mut app, &ctx, |a| !a.working());
         let copy_of = |app: &crate::App, k: usize| app.list.loaded_images()[&k].blurred.id();
         let drawn = |app: &mut crate::App, id| {
             drawn(&ctx, id, |ui| app.image_area(&ctx, ui, false, true)).map(|d| d.0)
@@ -250,7 +250,7 @@ mod tests {
             assert_eq!(drawn(&mut app, first), None, "behind a video");
         }
         app.show_file(&ctx, 1);
-        assert!(run_background_until(&mut app, &ctx, |a| !a.working()));
+        wait_until(&mut app, &ctx, |a| !a.working());
         let transparent = copy_of(&app, 1);
         assert_eq!(drawn(&mut app, transparent), None, "a transparent image");
     }

@@ -324,15 +324,12 @@ mod tests {
     #[cfg(feature = "marks")]
     #[test]
     fn a_crop_gets_the_stars_of_its_image() {
-        use crate::support::test_support::{app_on, run_background_until};
+        use crate::support::test_support::{app_on, wait_until};
         let dir = temp_dir();
         let a = dir.join("a.png");
         image::RgbImage::new(8, 8).save(&a).unwrap();
         let (mut app, ctx) = app_on(&dir);
-        assert!(run_background_until(&mut app, &ctx, |a| a
-            .list
-            .loaded_images()
-            .contains_key(&0)));
+        wait_until(&mut app, &ctx, |a| a.list.loaded_images().contains_key(&0));
         app.marks.rate(
             &crate::support::test_support::unlisted(std::slice::from_ref(&a)),
             4,
@@ -346,11 +343,7 @@ mod tests {
         }
         app.save_crop(&ctx);
         let new = dir.join("a-cropped.png");
-        assert!(run_background_until(&mut app, &ctx, |app| app
-            .marks
-            .get(&new)
-            .1
-            == 4));
+        wait_until(&mut app, &ctx, |app| app.marks.get(&new).1 == 4);
         assert_eq!(app.marks.get(&a).1, 4);
     }
 }

@@ -751,7 +751,7 @@ extern "C" fn on_termination_signal(_signal: libc::c_int) {
 #[cfg(test)]
 mod tests {
     use crate::files::file_io;
-    use crate::support::test_support::{app_on, contract_folder, run_background_until};
+    use crate::support::test_support::{app_on, contract_folder, wait_until};
     use crate::support::test_support::{open_now, temp_dir};
     use crate::support::threads;
     use std::fs;
@@ -830,7 +830,7 @@ mod tests {
     fn hides_the_pointer_only_when_nothing_goes_on() {
         let dir = contract_folder();
         let (mut app, ctx) = app_on(&dir);
-        assert!(run_background_until(&mut app, &ctx, |a| !a.working()));
+        wait_until(&mut app, &ctx, |a| !a.working());
         app.config.hide_pointer = true;
         assert!(app.pointer_hides(true));
         assert!(!app.pointer_hides(false));
@@ -839,7 +839,7 @@ mod tests {
         drop(job);
         app.start_listing(&ctx);
         assert!(app.folder.is_listing() && !app.pointer_hides(true));
-        assert!(run_background_until(&mut app, &ctx, |a| a.pointer_hides(true)));
+        wait_until(&mut app, &ctx, |a| a.pointer_hides(true));
         app.preferences.show();
         assert!(!app.pointer_hides(true));
         app.preferences = Default::default();
@@ -913,7 +913,7 @@ mod tests {
         close(&mut app);
         assert!(app.file_operations.is_saving(&a));
         drop(held);
-        assert!(run_background_until(&mut app, &ctx, over));
+        wait_until(&mut app, &ctx, over);
     }
 
     /// Risk: the save fails before the close looks whether files are written, and the failure is
@@ -989,7 +989,7 @@ mod tests {
             let _ = close_pass(&mut app, &ctx, true);
             assert!(app.window.waits_at_exit() || user_closes == 2);
             let over = |app: &crate::App| !app.file_operations.is_saving(&a);
-            assert!(run_background_until(&mut app, &ctx, over));
+            wait_until(&mut app, &ctx, over);
         }
     }
 

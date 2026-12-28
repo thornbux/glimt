@@ -140,7 +140,7 @@ pub(crate) fn stars_held(path: &Path) -> Option<u8> {
 #[cfg(test)]
 mod tests {
     use crate::metadata::marks;
-    use crate::support::test_support::{app_on, run_background_until};
+    use crate::support::test_support::{app_on, wait_until};
     use crate::support::test_support::{temp_dir, unlisted};
     use crate::ui::actions::Action;
     use std::fs;
@@ -167,13 +167,13 @@ mod tests {
                 app.mark_text(i);
             }
             let read = |a: &crate::App| a.marks.seen_in_files().known.values().all(Option::is_some);
-            assert!(run_background_until(app, &ctx, read));
+            wait_until(app, &ctx, read);
             (0..3).map(|i| app.mark_text(i).to_string()).collect()
         };
         let found = |app: &mut crate::App, query: &str| {
             app.search.set_query(query);
             app.update_search(&ctx);
-            assert!(run_background_until(app, &ctx, |a| !a.search.reads_index()));
+            wait_until(app, &ctx, |a| !a.search.reads_index());
             app.list.matches().unwrap().to_vec()
         };
         assert_eq!(shown(&mut app), ["", "★", ""]);
@@ -203,18 +203,18 @@ mod tests {
         fs::copy(&paths[2], dir.join("d.png")).unwrap();
         app.start_listing(&ctx);
         let is_there = |a: &crate::App| a.list.files().len() == 4 && !a.folder.is_listing();
-        assert!(run_background_until(&mut app, &ctx, is_there));
+        wait_until(&mut app, &ctx, is_there);
         assert_eq!(shown(&mut app), ["", "★", "★★"]);
         // The file that came is unknown to the search until it is read.
         let follows = |a: &crate::App| a.list.matches().is_some_and(|m| *m == [1, 2]);
-        assert!(run_background_until(&mut app, &ctx, follows));
+        wait_until(&mut app, &ctx, follows);
         // So does a search on when a sidecar comes and the list stays, for a row not on screen.
         found(&mut app, "-stars:1");
         marks::write_xmp(&dir.join("d.png"), 5).unwrap();
         app.start_listing(&ctx);
-        assert!(run_background_until(&mut app, &ctx, |a| {
+        wait_until(&mut app, &ctx, |a| {
             !a.folder.is_listing() && !a.search.reads_index()
-        }));
+        });
         assert_eq!(
             app.list.matches().unwrap(),
             [0],
@@ -233,7 +233,7 @@ mod tests {
         marks::write_xmp(&dir.join("e.png"), 3).unwrap();
         app.start_listing(&ctx);
         let is_found = |a: &crate::App| a.list.matches().is_some_and(|m| *m == [2, 3, 4]);
-        assert!(run_background_until(&mut app, &ctx, is_found));
+        wait_until(&mut app, &ctx, is_found);
 
         app.set_read_xmp_stars(&ctx, false);
         assert_eq!(found(&mut app, "stars:1"), [1]);

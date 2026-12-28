@@ -512,7 +512,7 @@ fn position_of(row: Option<usize>, total: usize, separator: &'static str) -> Sho
 mod tests {
     use crate::files::file_ops;
     use crate::support::test_support::app_on;
-    use crate::support::test_support::{contract_folder, open_now, run_background_until, temp_dir};
+    use crate::support::test_support::{contract_folder, open_now, temp_dir, wait_until};
     use crate::ui::actions;
     use std::fs;
 
@@ -526,10 +526,9 @@ mod tests {
         open_now(&mut app, &ctx, dir.join("show.m3u"));
         assert!(app.list.has_unchecked_entries());
         assert!(app.listed_file(0).check().is_err());
-        assert!(run_background_until(&mut app, &ctx, |a| !a
-            .list
-            .has_unchecked_entries()
-            && !a.folder.is_listing()));
+        wait_until(&mut app, &ctx, |a| {
+            !a.list.has_unchecked_entries() && !a.folder.is_listing()
+        });
         assert!(app.listed_file(0).check().is_ok());
     }
 
@@ -655,9 +654,7 @@ mod tests {
             fs::write(dir.join(name), name).unwrap();
         }
         let (mut app, ctx) = app_on(&dir);
-        assert!(run_background_until(&mut app, &ctx, |a| !a
-            .folder
-            .is_listing()));
+        wait_until(&mut app, &ctx, |a| !a.folder.is_listing());
         let listed = |names: [&str; 3]| {
             let identity = |n: &str| crate::files::file_io::identity_of(&dir.join(n));
             names

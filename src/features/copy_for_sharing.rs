@@ -619,7 +619,7 @@ mod tests {
     /// in its place.
     #[test]
     fn copies_only_the_images_picked() {
-        use crate::support::test_support::{app_on, contract_folder, run_background_until};
+        use crate::support::test_support::{app_on, contract_folder, wait_until};
         let dir = contract_folder();
         let a = dir.join("a.png");
         let picked = (a.clone(), file_io::fingerprint(&a).unwrap());
@@ -633,8 +633,9 @@ mod tests {
             Default::default(),
             super::Naming::Own,
         );
-        assert!(run_background_until(&mut app, &ctx, |app| !app.working()
-            && app.notice.text().is_some()));
+        wait_until(&mut app, &ctx, |app| {
+            !app.working() && app.notice.text().is_some()
+        });
         assert!(!dir.join("sub/a.png").exists());
         let told = app.notice.text().unwrap_or_default().to_owned();
         assert!(told.contains("changed"), "{told}");

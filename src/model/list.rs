@@ -1018,14 +1018,10 @@ mod tests {
     /// Risk: pan view reads a place past the end of the shorter list, and the window crashes.
     #[test]
     fn pan_view_after_files_left_the_list_does_not_crash() {
-        use crate::support::test_support::{app_on, contract_folder, run_background_until};
+        use crate::support::test_support::{app_on, contract_folder, wait_until};
         let dir = contract_folder();
         let (mut app, ctx) = app_on(&dir);
-        assert!(run_background_until(&mut app, &ctx, |app| app
-            .list
-            .files()
-            .len()
-            == 2));
+        wait_until(&mut app, &ctx, |app| app.list.files().len() == 2);
         app.list.note_pan_thumb(1);
         app.remove_indices(&ctx, &[0]);
         app.pan_view(&ctx);
