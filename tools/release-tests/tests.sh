@@ -1924,7 +1924,7 @@ r, w = os.pipe()
 os.close(r)
 print(subprocess.run([sys.argv[1], "--action-list"], stdout=w, stderr=subprocess.DEVNULL).returncode)' \
         $BIN >$d/unread
-    $BIN --action-list >/dev/full 2>/dev/null; full=$?
+    $BIN --action-list >/dev/full 2>/dev/null; on_full=$?
     lines=$(grep -c . $d/list)
     names=$(cut -f1 $d/list | sort -u | grep -c .)
     labelled=$(grep -cP '^[A-Za-z0-9]+\t.+$' $d/list)
@@ -1932,7 +1932,7 @@ print(subprocess.run([sys.argv[1], "--action-list"], stdout=w, stderr=subprocess
     start $d/a.png
     remote run "$first" >/dev/null 2>&1; ran=$?
     quit
-    got="$status $([ "$lines" -gt 50 ] && [ "$lines" = "$names" ] && [ "$lines" = "$labelled" ] && echo whole) $ran $(cat $d/unread) $full"
+    got="$status $([ "$lines" -gt 50 ] && [ "$lines" = "$names" ] && [ "$lines" = "$labelled" ] && echo whole) $ran $(cat $d/unread) $on_full"
     if [ $v = new ]; then expect "exit 0, every line a name once with a label, the first one run, exit 0 unread, 1 on a full disk" "$got" "0 whole 0 0 1"
     else note "old: $got"; fi
 done
