@@ -387,8 +387,8 @@ jobs:
           flatpak install --user -y --noninteractive --bundle glimt-*.flatpak
           dbus-run-session -- tools/package-smoke.sh flatpak run --nosocket=wayland \
               --nosocket=fallback-x11 --socket=x11 io.github.thornbux.Glimt
-      - if: ${{ !inputs.dry_run }}
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      # Of a dry run too, for the checks by hand (docs/RELEASING.md) before the tag.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: flatpak
           path: glimt-*-x86_64.flatpak
