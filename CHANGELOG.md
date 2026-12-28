@@ -5,6 +5,32 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed
+
+- A crop or another copy made of a camera RAW no longer holds the whole photo in its EXIF. **Crops
+  that an earlier version made of Panasonic (RW2) and Nikon (NEF) files do**: make them again before
+  you share them, or remove their EXIF. Copies of other files are not affected.
+- A JPEG made from a RAW whose EXIF is too large for one, as Nikon's, keeps the camera, the date and
+  the rest, without the camera maker's own data. It lost all of it. Other programs also read the EXIF
+  in a copy of an Olympus (ORF) or Panasonic RAW.
+- A crop, or a turned or mirrored copy, no longer has the faces and names that the image's XMP marks,
+  as they point at the old frame, nor a panorama's measures. No copy says it has a video or an HDR
+  gain map that it does not have.
+- A search with a term that cannot be read, such as `-stars:3-5` or `-re:[`, finds nothing and says
+  why. It showed every file. `stars:0` finds every file.
+- F5 also reads the keywords, comments and dates again that `exif:` and `date:` search.
+- A menu opened with the keyboard, by a screen reader or by a tap stays open until something is
+  chosen in it.
+- Copying to a disk whose files belong to another user, such as a memory card mounted without `uid=`,
+  works, and so does saving a sidecar there again.
+- A photo that another program saved anew is also shown in a collection, and with "Refresh the folder
+  when files change" off.
+- Copy Files no longer holds the window while a slow share answers, and says when files were gone.
+
+### Changed
+
+- The help names a limit: the EXIF of a TIFF and of a Canon CR3 is not read.
+
 ## [0.139.0] - 2026-12-28
 
 ### Changed
