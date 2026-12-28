@@ -5,6 +5,11 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed
+
+- Nothing in how Glimt works. The comments in its source code were gone through and cut by a quarter,
+  so that they say why the code does what it does.
+
 ## [0.137.0] - 2026-12-28
 
 ### Added

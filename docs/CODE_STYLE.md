@@ -42,8 +42,8 @@ Small modules keep `#[cfg(test)] mod tests` at their end.
 
 Comments say why, or what a reader cannot see from the code, and nothing else. Code without a
 comment is the normal case. They are written for someone new to the code, in plain English prose:
-short whole sentences, one thought to a sentence, no punctuation in place of "because", "when" and
-"so". All of them were gone through in 0.138, so a comment that breaks these rules is a new one.
+short sentences, one thought to a sentence, no punctuation in place of "because", "when" and "so".
+All of them were gone through in 0.138, so a comment that breaks these rules is a new one.
 
 Not written:
 
@@ -70,9 +70,11 @@ but this:
 /// search reads only these files again, not the whole folder.
 ```
 
-The doc comment of a function starts with what the function does. When its name does not make
-the result plain, a sentence starting with "Returns" says what it gives back, and when it gives
-back `None`. Comments fit 100 columns (`source_rules::comments_fit_the_width`).
+A doc comment goes on from its item's name and does not say it again: over `check_free`,
+"`AlreadyExists` when something is there, a link too". It says what `None`, `false` or an error
+means where the name and the type leave that open. The doc comment of a test is one line with the
+risk it covers ("Risk: …"), when its name does not say it. Comments fit 100 columns
+(`source_rules::comments_fit_the_width`).
 
 A doc comment is written where the signature leaves something out: a contract, an error case, a side
 effect, a decided limit.
