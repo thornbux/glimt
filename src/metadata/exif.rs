@@ -71,8 +71,9 @@ const IFD: u16 = 13;
 /// Panasonic RAW holds (0x002e and 0x0127, exiftool's JpgFromRaw). A copy has pixels of its own, so
 /// its block drops them, and `DNG_FIELDS` with them.
 const PIXEL_FIELDS: [u16; 25] = [
-    0x002e, 0x0127, 0x00fe, 0x00ff, 0x0100, 0x0101, 0x0102, 0x0103, 0x0106, 0x0111, 0x0115, 0x0116, 0x0117, 0x0118,
-    0x0119, 0x011c, 0x0142, 0x0143, 0x0144, 0x0145, 0x014a, 0x0152, 0x0153, 0x0201, 0x0202,
+    0x002e, 0x0127, 0x00fe, 0x00ff, 0x0100, 0x0101, 0x0102, 0x0103, 0x0106, 0x0111, 0x0115, 0x0116,
+    0x0117, 0x0118, 0x0119, 0x011c, 0x0142, 0x0143, 0x0144, 0x0145, 0x014a, 0x0152, 0x0153, 0x0201,
+    0x0202,
 ];
 
 /// They describe a RAW's pixels and how to develop them.
@@ -1193,10 +1194,10 @@ fn derived_block(raw: &[u8]) -> Option<Vec<u8>> {
     Some(block)
 }
 
-/// Zeroes what may be a picture in a block whose directories and values lie at `kept`: all that lies
-/// between them, such as an uncompressed thumbnail or the photo itself, and each JPEG in a value,
-/// such as the preview in a Nikon's maker note. That one goes to the last end marker in the value,
-/// as it may hold a thumbnail with an end of its own.
+/// Zeroes what may be a picture in a block whose directories and values lie at `kept`: all that
+/// lies between them, such as an uncompressed thumbnail or the photo itself, and each JPEG in a
+/// value, such as the preview in a Nikon's maker note. That one goes to the last end marker in the
+/// value, as it may hold a thumbnail with an end of its own.
 fn clear_pictures(block: &mut [u8], mut kept: Vec<std::ops::Range<usize>>) {
     kept.sort_by_key(|part| part.start);
     // Those that overlap as one, so that a broken block's bytes are read once.
@@ -2415,8 +2416,9 @@ mod tests {
         // A JPEG with a thumbnail in it, each with its end.
         let jpeg = b"\xff\xd8\xff\xe1\xff\xd8\xff\xaa\xff\xd9whole\xff\xd9";
         let len = jpeg.len() as u32;
-        // An RW2's header. IFD0 at 8 with the preview at 62, the make and the Exif directory, pixels
-        // that no field kept names, and then the Exif directory with a maker note around a JPEG.
+        // An RW2's header. IFD0 at 8 with the preview at 62, the make and the Exif directory,
+        // pixels that no field kept names, and then the Exif directory with a maker note around a
+        // JPEG.
         let mut d = b"IIU\0\x08\0\0\0".to_vec();
         let (make_at, exif_at) = (62 + len, 62 + len + 10 + len);
         d.extend(4u16.to_le_bytes());

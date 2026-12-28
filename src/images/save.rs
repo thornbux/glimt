@@ -2238,9 +2238,9 @@ mod tests {
         assert_eq!(dpi(&file), swapped);
     }
 
-    /// Larger than an APP1 segment holds, as a RAW's EXIF can be. A block that fits is kept, and one
-    /// too large by its maker note goes without that note. Risk: a JPEG saved from a Nikon RAW has
-    /// no camera, date or copyright.
+    /// Larger than an APP1 segment holds, as a RAW's EXIF can be. A block that fits is kept, and
+    /// one too large by its maker note goes without that note. Risk: a JPEG saved from a Nikon RAW
+    /// has no camera, date or copyright.
     #[test]
     fn a_jpeg_is_written_without_an_exif_block_too_large() {
         use crate::support::test_support::CANON_EXIF;
