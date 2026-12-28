@@ -1,5 +1,5 @@
-//! Find Duplicates, as in Geeqie: groups of images that are the same file, have the same name,
-//! size or dimensions, or look alike. Runs over the images of the list in background threads.
+//! Find Duplicates, as in Geeqie: groups of images that are the same file, have the same name, size
+//! or dimensions, or look alike.
 
 use crate::files::delete_plan::{DeleteEnded, NotDeleted, RanTo, came_back};
 use crate::files::file_io::{AsSeen, FileFingerprint, fingerprint, fingerprint_of_file_read};
@@ -32,25 +32,24 @@ pub const ALL: [(By, &str); 7] = [
     (By::Similar(85), "Similarity (low, 85%)"),
 ];
 
-/// The size that the window of Find Duplicates opens in, inside its frame.
+/// Inside its frame, as it opens.
 const WINDOW_SIZE: [f32; 2] = [620.0, 480.0];
 
-/// Side of the small picture two pictures are compared by.
+/// Of the small picture two pictures are compared by.
 const SIGNATURE_SIDE: u32 = 16;
 
 #[derive(Clone, Copy, PartialEq)]
 pub enum By {
-    /// The same content, by checksum (only files of the same size are read).
+    /// The same content (only files of the same size are read).
     Checksum,
     Name,
     Size,
     Dimensions,
-    /// Looking alike, at least this many percent.
+    /// At least this many percent.
     Similar(u8),
 }
 
-/// A pass of a search, which counts its files from 0 to its own total. `steps` says which
-/// passes each way to compare makes.
+/// A pass of a search, which counts its files from 0 to its own total.
 #[derive(Clone, Copy, PartialEq, Debug, Default)]
 enum Step {
     /// The same file reached twice, found by its disk identity. Every search starts with it.
@@ -69,7 +68,7 @@ enum Step {
 }
 
 impl Step {
-    /// What the window says while this pass runs.
+    /// While this pass runs.
     fn label(self, done: usize, total: usize) -> ShownText {
         let (done, total) = (thousands(done), thousands(total));
         match self {
@@ -93,12 +92,12 @@ impl Step {
     }
 }
 
-/// How far a search is, and a way to stop it.
+/// And a way to stop the search.
 #[derive(Default)]
 pub struct Progress {
     pub done: AtomicUsize,
     pub total: AtomicUsize,
-    /// The pass running.
+    /// The one running.
     step: std::sync::Mutex<Step>,
     /// A bit for each `Step` begun.
     begun: AtomicU32,
@@ -106,8 +105,8 @@ pub struct Progress {
 }
 
 impl Progress {
-    /// Starts the pass `step` of `total` files. This is the one place where a pass begins, so
-    /// that the pass shown and its count always belong together.
+    /// The one place where a pass begins, so that the pass shown and its count always belong
+    /// together.
     fn begin(&self, step: Step, total: usize) {
         self.total.store(total, Ordering::Relaxed);
         self.done.store(0, Ordering::Relaxed);
@@ -116,10 +115,9 @@ impl Progress {
     }
 }
 
-/// A picture to compare.
 struct Picture {
     mean: f32,
-    /// Its place in the list.
+    /// In the list.
     at: usize,
     /// The means of its four bands and of its 16 rows.
     bands: [f32; 4],
@@ -127,64 +125,56 @@ struct Picture {
     signature: Vec<u8>,
 }
 
-/// The groups that a search found, with the size of each file in them and the fingerprint it
-/// had when the search saw it (`Seen`).
+/// With the size of each file in the groups and the fingerprint it had when the search saw it.
 type FoundGroups = (Vec<Vec<PathBuf>>, HashMap<PathBuf, u64>, Seen);
 
-/// What each file of the groups was when the search saw it, or `None` for one that it could not
-/// look at. A delete leaves out a file that is no longer so, as it may no longer be what the
-/// search found.
+/// `None` for a file that the search could not look at. A delete leaves out a file that is no
+/// longer as it was, as it may no longer be what the search found.
 type Seen = HashMap<PathBuf, Option<SeenAs>>;
 
-/// A group's checked files, and its unchecked ones with their fingerprints as the search saw
-/// them (`FindDuplicates::kept_beside_checked`). An unchecked file has `None` when the search
-/// has no fingerprint of it.
+/// A group's checked files, and its unchecked ones with their fingerprints as the search saw them,
+/// `None` when the search has none.
 type CheckedAndKept = (Vec<PathBuf>, crate::files::file_io::KeptBeside);
 
-/// The fingerprints a file of the groups had when the search saw it. The two differ only for a
-/// link: the trash takes the link itself, and the bytes compared are those of the file the link
-/// points to.
+/// The two differ only for a link: the trash takes the link itself, and the bytes compared are
+/// those of the file the link points to.
 #[derive(Clone, Copy)]
 pub(crate) struct SeenAs {
-    /// The fingerprint of the name, which a checked file is trashed by.
+    /// A checked file is trashed by it.
     name: FileFingerprint,
-    /// The fingerprint of the file whose bytes were read, which an unchecked file is looked at by.
+    /// Of the file whose bytes were read, which an unchecked file is looked at by.
     read: FileFingerprint,
 }
 
-/// The Find Duplicates window: what to compare by, the search running and its results.
 pub(crate) struct FindDuplicates {
     by: duplicates::By,
     progress: Arc<duplicates::Progress>,
     groups_rx: Receiving<(FoundGroups, Working)>,
     groups: Vec<Vec<PathBuf>>,
-    /// (group, file) of each row: the file `usize::MAX` for the group's heading.
+    /// (group, file): the file `usize::MAX` for the group's heading.
     rows: Vec<(usize, usize)>,
     checked: HashSet<PathBuf>,
-    /// Images searched, for the line above the results.
+    /// For the line above the results.
     searched: usize,
-    /// The size of each file in the groups, looked at with the search in its thread, because
-    /// the window's thread does not wait for the disk.
+    /// Looked at with the search in its thread, because the window's thread does not wait for the
+    /// disk.
     sizes: HashMap<PathBuf, u64>,
-    /// The fingerprints of each file in the groups as the search saw it.
     seen: Seen,
-    /// What the groups shown were found by. Only Checksum finds copies; the other ways group
-    /// images that may differ, so trashing their files asks first.
+    /// What the groups shown were found by. Only Checksum finds copies; the other ways group images
+    /// that may differ, so trashing their files asks first.
     found_by: duplicates::By,
-    /// The removal of the checked files that the window warns about, as they may be different
-    /// images, while it waits for Move to Trash Anyway or Delete Permanently Anyway.
+    /// The removal that the window warns about, as the checked files may be different images, while
+    /// it waits for Move to Trash Anyway or Delete Permanently Anyway.
     warning_before: Option<Removal>,
     /// How the last delete of files that the search found went, until the next search, the next
     /// such delete, or an Undo that brings one of them back.
     result: Option<ShownText>,
-    /// The last delete of files that the search found. It is no longer among the jobs once it
-    /// has ended.
+    /// The last such delete. It is no longer among the jobs once it has ended.
     delete: Weak<Job>,
 }
 
 impl FindDuplicates {
-    /// Each group with a checked file and a file left unchecked: its checked files, and the
-    /// unchecked ones with their fingerprints as the search saw them. An unchecked file whose
+    /// Each group with a checked file and a file left unchecked. An unchecked file whose
     /// fingerprint the search could not take stays in, so that the look counts it as changed.
     fn kept_beside_checked(&self) -> Vec<CheckedAndKept> {
         let groups = self.groups.iter().map(|group| {
@@ -205,8 +195,8 @@ impl FindDuplicates {
             .collect()
     }
 
-    /// Returns the line that tells of how many groups no file is left, as every one of them is
-    /// checked and goes, or `None` when each group keeps one. Only Checksum's groups are of copies.
+    /// Tells of how many groups every file is checked and goes, `None` when each group keeps one.
+    /// Only Checksum's groups are of copies.
     fn none_left(&self) -> Option<ShownText> {
         // A file that the search could not look at is left alone.
         let goes = |p| self.checked.contains(p) && self.seen.get(p).is_some_and(Option::is_some);
@@ -220,17 +210,16 @@ impl FindDuplicates {
         })
     }
 
-    /// Shows the delete `job` in the window when any of `paths` was found by the search.
+    /// When any of `paths` was found by the search.
     pub(crate) fn follow_delete(&mut self, paths: &[PathBuf], job: &Arc<Job>) {
         if paths.iter().any(|p| self.seen.contains_key(p)) {
             self.delete = Arc::downgrade(job);
         }
     }
 
-    /// The groups found: their count, the buttons (`buttons`), and the list, where a click on a
-    /// name sets `show`. Returns the removal of the checked files that was asked for, one of
-    /// those `offered`. While a file job runs (`busy`) the buttons are off, as the groups are put
-    /// right when it ends.
+    /// A click on a name sets `show`. Returns the removal of the checked files that was asked for,
+    /// one of those `offered`. While a file job runs (`busy`) the buttons are off, as the groups
+    /// are put right when it ends.
     fn results(
         &mut self,
         ui: &mut egui::Ui,
@@ -305,9 +294,7 @@ impl FindDuplicates {
         asked
     }
 
-    /// The buttons that check and uncheck files, and in a row of their own, as they are too wide
-    /// for one, those that remove the checked files, one for each removal `offered`. Returns
-    /// the removal whose button was clicked.
+    /// In two rows, as they are too wide for one. Returns the removal whose button was clicked.
     fn buttons(&mut self, ui: &mut egui::Ui, offered: &[Removal]) -> Option<Removal> {
         use crate::ui::menus::{button, destructive_button};
         ui.horizontal(|ui| {
@@ -338,8 +325,7 @@ impl FindDuplicates {
         clicked
     }
 
-    /// The warning before `removal` that the checked files may be different images. Returns
-    /// `removal` when the user goes on with it.
+    /// The checked files may be different images. Returns `removal` when the user goes on with it.
     fn warning(&mut self, ui: &mut egui::Ui, removal: Removal) -> Option<Removal> {
         ui.show_label(tf!(
             "These groups were found by {by}, so the checked files may be different images, not copies.",
@@ -377,37 +363,34 @@ impl FindDuplicates {
         }
     }
 
-    /// Whether the window offers to check all but the first file of each group. It does only
-    /// for groups of identical files, because in the other ways a group's files may be
+    /// Only for groups of identical files, because in the other ways a group's files may be
     /// different images.
     fn offers_check_all_but_first(&self) -> bool {
         self.found_by == By::Checksum
     }
 
-    /// Answers a click on the button of `removal`. Returns whether the checked files may go now,
-    /// which they may only when they are copies; otherwise the window warns first.
+    /// Answers a click on the button of `removal`. The checked files may go at once only when they
+    /// are copies; otherwise the window warns first.
     fn may_go_without_warning(&mut self, removal: Removal) -> bool {
         self.warning_before = (self.found_by != By::Checksum).then_some(removal);
         self.warning_before.is_none()
     }
 
-    /// Stops the search and leaves it at once. A file being read on a stalled share holds its
-    /// thread, which then finishes on its own, and nobody waits for its answer.
+    /// At once: a file being read on a stalled share holds its thread, which then finishes on its
+    /// own.
     fn stop(&mut self) {
         self.progress.is_cancelled.store(true, Ordering::Relaxed);
         self.groups_rx = Receiving::none();
         self.searched = 0;
     }
 
-    /// Follows the report of a file operation: takes the files that went out of the groups, and
-    /// keeps how a delete (`ended`) of the search's files went. The files that were asked for are
-    /// `requested`, those that surely went `gone`, and `back` those that an Undo put back from the
-    /// trash. A file with nothing at its name leaves the groups too, as it is no copy any more.
-    ///
-    /// The result is in numbers of the search's files alone, whatever else the delete was asked
-    /// for. The search's files are those of `seen`, which keeps the files that left the groups, so
-    /// that a file refused by the trash is still known when it is deleted for good, though its
-    /// group fell to one.
+    /// Takes the files that went out of the groups, and keeps how a delete (`ended`) of the
+    /// search's files went. The files that were asked for are `requested`, those that surely went
+    /// `gone`, and `back` those that an Undo put back from the trash. A file with nothing at its
+    /// name leaves the groups too.
+    /// The result is in numbers of the search's files alone, those of `seen`, which keeps the files
+    /// that left the groups, so that a file refused by the trash is still known when it is deleted
+    /// for good.
     pub(crate) fn follow_report(
         &mut self,
         requested: &[PathBuf],
@@ -449,10 +432,9 @@ impl FindDuplicates {
 
     /// Takes the files `gone`, and those in the folders `gone`, out of the groups, and drops each
     /// group left with one file. This is the one place that changes the groups shown, and
-    /// afterwards only files in them are checked, as a file in no row cannot be unchecked and has
-    /// no kept file to look at. A group that lost its last unchecked file is unchecked, as its
-    /// checked files were picked to go beside that one. A group checked in full stays so. A
-    /// warning with nothing left to act on goes.
+    /// afterwards only files in them are checked. A group that lost its last unchecked file is
+    /// unchecked, as its checked files were picked to go beside that one. A group checked in full
+    /// stays so.
     fn remove(&mut self, gone: &HashSet<&Path>) {
         for group in &mut self.groups {
             let had_a_kept_file = group.iter().any(|p| !self.checked.contains(p));
@@ -478,8 +460,6 @@ impl FindDuplicates {
 }
 
 impl crate::App {
-    /// The Find Duplicates window: compares the images of the list in the background, and
-    /// lists the groups found; checked files can go to the trash or be deleted for good.
     pub(crate) fn duplicates_window(&mut self, ctx: &egui::Context) {
         let Some(mut find_duplicates) = self.find_duplicates.take() else {
             return;
@@ -580,8 +560,8 @@ impl crate::App {
         }
     }
 
-    /// Draws the window's own `delete`, with a bar and Stop, until the groups are put right at its
-    /// end. While any other job runs, it says that the window's buttons wait.
+    /// The window's own `delete`, with a bar and Stop, until the groups are put right at its end.
+    /// While any other job runs, it says that the window's buttons wait.
     fn file_job_lines(&self, ctx: &egui::Context, ui: &mut egui::Ui, delete: &Weak<Job>) {
         let is_own = |job: &Arc<Job>| std::ptr::eq(Arc::as_ptr(job), delete.as_ptr());
         let jobs = self.file_operations.jobs();
@@ -599,8 +579,7 @@ impl crate::App {
         }
     }
 
-    /// Find: the images of the list compared by `find_duplicates.by` in the background, with
-    /// the busy pointer until the window has the groups.
+    /// In the background, with the busy pointer until the window has the groups.
     fn start_find(&mut self, ctx: &egui::Context, find_duplicates: &mut FindDuplicates) {
         let paths: Vec<PathBuf> = (0..self.list.files().len()).map(|i| self.path(i)).collect();
         let (sender, rx) = answer_channel(&self.busy);
@@ -629,14 +608,11 @@ impl crate::App {
         });
     }
 
-    /// Removes the checked files of the list, to the trash or for good as `removal` says, through
-    /// the usual delete. The trash asks first as the settings say, and a delete for good always
-    /// does, as it takes many files at once that nothing brings back. A file that is no longer as
-    /// the search saw it (`Seen`) is left out and told, as one edited since may no longer be a
-    /// copy. So are the checked files of a group whose unchecked file is no longer as seen, as an
-    /// edit of that one may have made it the last copy of the original. Both are looked at in the
-    /// delete's thread, just before each file goes (`PickedFingerprints::still_the_one_picked`), so
-    /// an edit made while the question is open counts too.
+    /// Through the usual delete. A delete for good always asks first. A file that is no longer as
+    /// the search saw it (`Seen`) is left out and told, and so are the checked files of a group
+    /// whose unchecked file is no longer as seen, as an edit of that one may have made them the
+    /// last copies of the original. Both are looked at in the delete's thread, just before each
+    /// file goes, so an edit made while the question is open counts too.
     fn delete_checked(&mut self, ctx: &egui::Context, removal: Removal) {
         let Some(find_duplicates) = &self.find_duplicates else {
             return;
@@ -655,8 +631,8 @@ impl crate::App {
         let checked_rows: std::collections::BTreeSet<usize> = (0..self.list.files().len())
             .filter(|&i| checked.contains(&self.path(i)))
             .collect();
-        // Only when the list still has every checked file, as the delete would otherwise take
-        // too few, or none and say nothing (another folder opened since the search).
+        // Only when the list still has every checked file, as the delete would otherwise take too
+        // few, or none and say nothing (another folder opened since the search).
         if checked_rows.len() != checked.len() {
             return self
                 .notice
@@ -677,8 +653,7 @@ impl crate::App {
     }
 }
 
-/// Returns the removals that the window has a button for: both, or the delete for good alone when
-/// Preferences has "Use no trash at all" on (`delete_to_trash` off).
+/// Both, or the delete for good alone when Preferences has "Use no trash at all" on.
 fn removals_offered(delete_to_trash: bool) -> &'static [Removal] {
     match delete_to_trash {
         true => &[Removal::Trash, Removal::ForGood],
@@ -686,9 +661,7 @@ fn removals_offered(delete_to_trash: bool) -> &'static [Removal] {
     }
 }
 
-/// Returns the text of how a delete, `ended`, of `requested` files went, of which `gone` surely
-/// went and the others are as `not_deleted` says. Each number comes from what the delete judged
-/// of each file, not from its count of files handled.
+/// Each number comes from what the delete judged of each file, not from its count of files handled.
 fn delete_result(
     ended: &DeleteEnded,
     (requested, gone): (usize, usize),
@@ -731,17 +704,15 @@ fn delete_result(
     ShownText::join(sentences.iter().flatten(), &ShownText::untranslated(" "))
 }
 
-/// Returns the fingerprints of the name `path` and of the file read through it, or `None` when
-/// either look failed. It waits for the disk.
+/// `None` when a look failed. It waits for the disk.
 fn seen_as(path: &Path) -> Option<SeenAs> {
     let name = fingerprint(path)?;
     let read = fingerprint_of_file_read(path)?;
     Some(SeenAs { name, read })
 }
 
-/// Groups of two or more of `paths` that match `by`, largest groups first, with the fingerprint
-/// of each file in them as the search saw it. `rotate` and `save` are passed on to the
-/// thumbnails used for similarity.
+/// Groups of two or more of `paths` that match `by`, largest groups first. `rotate` and `save` are
+/// passed on to the thumbnails used for similarity.
 pub(crate) fn find(
     paths: Vec<PathBuf>,
     by: By,
@@ -753,8 +724,8 @@ pub(crate) fn find(
     // after it was compared is not taken for a copy. The other ways look at the files found.
     let mut read_as: Option<Seen> = None;
     // The same file reached twice, by a link to it, through a linked folder or through a bind
-    // mount, would be its own "duplicate", and checked and trashed the only copy would go: each
-    // file once. Hard links of one file are one file too, since trashing one frees nothing.
+    // mount, would be its own "duplicate", and checked and trashed the only copy would go. Hard
+    // links of one file are one file too, since trashing one frees nothing.
     let ids = on_all_cores(
         &paths,
         progress,
@@ -789,9 +760,8 @@ pub(crate) fn find(
             let sums = on_all_cores(&candidates, progress, Step::Checksums, |path| {
                 checksum(path, progress)
             });
-            // The hash only finds them: the files of a group are compared byte by byte, as two
-            // that differ could share a 64-bit hash, and these are offered for the trash.
-            // A second reading of each file: counted in the progress, and stopped by Cancel.
+            // The hash only finds them: the files of a group are compared byte by byte, as two that
+            // differ could share a 64-bit hash, and these are offered for the trash.
             let found = groups(candidates, sums);
             progress.begin(Step::Bytes, found.iter().map(Vec::len).sum());
             (found.into_iter())
@@ -835,8 +805,8 @@ pub(crate) fn find(
     (groups, seen)
 }
 
-/// The passes a search by `by` makes, in order. `find` begins each of them, also one with
-/// nothing to do, and the window draws a box for each.
+/// In order. `find` begins each of them, also one with nothing to do, and the window draws a box
+/// for each.
 fn steps(by: By) -> &'static [Step] {
     match by {
         By::Name => &[Step::Identity],
@@ -853,16 +823,16 @@ fn steps(by: By) -> &'static [Step] {
     }
 }
 
-/// The name of the way `by` to compare, in English as `ALL` has it.
+/// In English as `ALL` has it.
 fn label_of(by: By) -> &'static str {
     ALL.iter().find(|a| a.0 == by).map_or("", |a| a.1)
 }
 
-/// A box for each pass of a search by `by`: green when done, outlined when running, empty
-/// when still to come. Then the running pass and its count.
+/// Green when done, outlined when running, empty when still to come. Then the running pass and its
+/// count.
 fn step_boxes(ui: &mut egui::Ui, by: By, progress: &Progress) {
-    // egui's visuals have no colour for "done", so the green is fixed, one for each kind of
-    // theme. Each stands out at least 3:1 against the window of the dark and the light themes.
+    // egui's visuals have no colour for "done", so the green is fixed, one for each kind of theme.
+    // Each stands out at least 3:1 against the window of the dark and the light themes.
     const GREEN_ON_DARK: egui::Color32 = egui::Color32::from_rgb(0x4c, 0xaf, 0x50);
     const GREEN_ON_LIGHT: egui::Color32 = egui::Color32::from_rgb(0x2e, 0x7d, 0x32);
     let running = *threads::lock_even_if_poisoned(&progress.step);
@@ -905,7 +875,7 @@ fn size(path: &Path) -> Option<u64> {
         .map(|m| m.len())
 }
 
-/// The paths with the same key, in groups of two or more (`None`: left out).
+/// Of two or more (`None`: left out).
 fn groups<K: std::hash::Hash + Eq>(paths: Vec<PathBuf>, keys: Vec<Option<K>>) -> Vec<Vec<PathBuf>> {
     let mut by_key: HashMap<K, Vec<PathBuf>> = HashMap::new();
     for (path, key) in paths.into_iter().zip(keys) {
@@ -916,7 +886,6 @@ fn groups<K: std::hash::Hash + Eq>(paths: Vec<PathBuf>, keys: Vec<Option<K>>) ->
     by_key.into_values().filter(|g| g.len() > 1).collect()
 }
 
-/// Runs `f` on every path, on all cores, as the pass `step` counted in `progress`. Returns
 /// `None` for all once cancelled.
 fn on_all_cores<T: Send>(
     paths: &[PathBuf],
@@ -934,8 +903,8 @@ fn on_all_cores<T: Send>(
             if i >= paths.len() || progress.is_cancelled.load(Ordering::Relaxed) {
                 return out;
             }
-            // A file that breaks its reader is left out alone, not the worker's whole share of
-            // the list with it.
+            // A file that breaks its reader is left out alone, not the worker's whole share of the
+            // list with it.
             let found = crate::support::threads::catch_panic(|| f(&paths[i]));
             out.push((i, found.flatten()));
             progress.done.fetch_add(1, Ordering::Relaxed);
@@ -953,8 +922,8 @@ fn on_all_cores<T: Send>(
     all
 }
 
-/// `group` split into the files whose bytes are the same, groups of one left out.
-/// Counted in `progress` file by file, and stopped by its Cancel: one group may hold thousands.
+/// Groups of one are left out. Counted in `progress` file by file, and stopped by its Cancel: one
+/// group may hold thousands.
 fn same_contents(group: Vec<PathBuf>, progress: &Progress) -> Vec<Vec<PathBuf>> {
     let mut alike: Vec<Vec<PathBuf>> = Vec::new();
     for path in group {
@@ -974,8 +943,8 @@ fn same_contents(group: Vec<PathBuf>, progress: &Progress) -> Vec<Vec<PathBuf>> 
     alike
 }
 
-/// Whether files `a` and `b` hold the same bytes; not when one cannot be read. The answer is
-/// false once `p` is cancelled, which is looked at between the reads of a large file.
+/// Not when one cannot be read. False once the search is cancelled, which is looked at between the
+/// reads of a large file.
 fn same_bytes(a: &Path, b: &Path, progress: &Progress) -> bool {
     let (Ok(mut a), Ok(mut b)) = (
         crate::images::decode::open_regular(a),
@@ -1000,8 +969,8 @@ fn same_bytes(a: &Path, b: &Path, progress: &Progress) -> bool {
     }
 }
 
-/// A 64-bit hash of the whole file. Returns `None` once `p` is cancelled, which is looked at
-/// between the reads of a large file.
+/// Of the whole file. `None` once the search is cancelled, which is looked at between the reads of
+/// a large file.
 fn checksum(path: &Path, progress: &Progress) -> Option<u64> {
     let mut file = crate::images::decode::open_regular(path).ok()?;
     let mut hasher = std::hash::DefaultHasher::new();
@@ -1042,19 +1011,18 @@ fn bands(s: &[u8]) -> [f32; 4] {
     part_means(s)
 }
 
-/// The sum of the differences of two lists of part means.
+/// The sum of the differences.
 fn difference(a: &[f32], b: &[f32]) -> f32 {
     a.iter().zip(b).map(|(x, y)| (x - y).abs()).sum()
 }
 
-/// How alike two signatures are, 0–100: 100 less the mean difference of their values.
+/// 0–100: 100 less the mean difference of their values.
 fn likeness(a: &[u8], b: &[u8]) -> f32 {
     let diff: u32 = a.iter().zip(b).map(|(&x, &y)| x.abs_diff(y) as u32).sum();
     100.0 - diff as f32 * 100.0 / (255.0 * a.len() as f32)
 }
 
-/// Whether two signatures are at least `percent` alike, as `likeness` says; given up on, a row
-/// at a time, once they differ too much.
+/// Given up on, a row at a time, once they differ too much.
 fn are_alike(a: &[u8], b: &[u8], percent: u8) -> bool {
     let most = ((100 - percent) as u32 * 255 * a.len() as u32) / 100;
     let mut diff = 0;
@@ -1071,15 +1039,13 @@ fn are_alike(a: &[u8], b: &[u8], percent: u8) -> bool {
     likeness(a, b) >= percent as f32
 }
 
-/// Groups of pictures at least `percent` alike, each around its first picture as in Geeqie,
-/// so a chain of small changes does not make one long group. Pictures are taken in order of
-/// mean value, and each is compared only with those whose mean is close enough to match at
-/// all: pictures `percent` alike differ by at most that much in mean too, so none are missed.
-/// Within that, the means of the four bands and then of the 16 rows rule out most pairs before
-/// all 768 values are compared: their differences add up to at most 4 and 16 times as much.
-/// The pairs left are still about n × n / 50 (100,000 photos: 86 s on one thread), so a block of
-/// pictures finds its matches on all cores, and the groups are then made in order from them,
-/// as one thread would make them.
+/// Groups of pictures at least `percent` alike, each around its first picture as in Geeqie, so a
+/// chain of small changes does not make one long group. Pictures are taken in order of mean value,
+/// and each is compared only with those whose mean is close enough to match at all, so none are
+/// missed. Within that, the means of the four bands and then of the 16 rows rule out most pairs:
+/// their differences add up to at most 4 and 16 times as much. The pairs left are still about n × n
+/// / 50 (100,000 photos: 86 s on one thread), so a block of pictures finds its matches on all
+/// cores, and the groups are then made in order from them, as one thread would make them.
 fn similar(
     paths: Vec<PathBuf>,
     signatures: Vec<Option<Vec<u8>>>,
@@ -1123,8 +1089,8 @@ fn similar(
     let mut grouped = vec![false; pictures.len()];
     let mut found = Vec::new();
     let threads = crate::support::threads::background_threads();
-    // Small while many match (thousands of copies of one picture), so the matches kept for a
-    // block stay few; up to 512 pictures once they match few.
+    // Small while many match (thousands of copies of one picture), so the matches kept for a block
+    // stay few; up to 512 pictures once they match few.
     let (mut k, mut block) = (0, 1);
     while k < pictures.len() {
         if progress.is_cancelled.load(Ordering::Relaxed) {
@@ -1153,13 +1119,11 @@ fn similar(
         .collect()
 }
 
-/// Groups the pictures `ks` of one block (in order, from low to high) as one thread would,
-/// from their matches found on `threads` at once, and adds the groups to `found`. Returns how
-/// many matches were kept at once. A part's matches count even when its first picture went to
-/// a group before it, as they were kept all the same, and the next block is chosen by them.
-/// A picture that `block_matches` left out, as one before it in its part found it, needs its own
-/// matches when another group took that picture. It is then found again on all cores, with
-/// the pictures left out after it, rather than on this thread while the others wait.
+/// Groups the pictures `ks` of one block (in order) as one thread would, from their matches found
+/// on `threads` at once. Returns how many matches were kept at once, by which the next block is
+/// chosen, those of a picture that went to a group before it among them. A picture that
+/// `block_matches` left out needs its own matches when another group took the picture that found
+/// it. It is then found again on all cores, with the pictures left out after it.
 fn group_block(
     ks: &[usize],
     threads: usize,
@@ -1204,9 +1168,8 @@ fn group_block(
     matches_kept
 }
 
-/// `matches` of each of `ks` (in order, from low to high), on `threads` at once; `None` for one
-/// that a picture before it in the same part found, which then takes it. Without that, a block
-/// of 512 that met 50,000 copies of one picture kept every copy 512 times over.
+/// `None` for a picture that one before it in the same part found, which then takes it. Without
+/// that, a block of 512 that met 50,000 copies of one picture kept every copy 512 times over.
 fn block_matches(
     ks: &[usize],
     threads: usize,
@@ -1231,9 +1194,7 @@ fn block_matches(
 mod tests {
     use super::{DeleteEnded, NotDeleted, RanTo, Removal};
     use crate::support::threads::lock_even_if_poisoned;
-    /// Move to Trash with a checked file that the search hides trashes nothing, says why, and
-    /// leaves the selection as it was. It said the checked files were no longer in the list,
-    /// and the user's selection was gone.
+    /// It says why, and the user's selection stays as it was.
     #[test]
     fn checked_files_the_search_hides_are_not_trashed() {
         let dir = crate::support::test_support::temp_dir();
@@ -1255,9 +1216,8 @@ mod tests {
         assert!(!app.asking_about_selection());
     }
 
-    /// Move to Trash with checked files that the list no longer has (another folder opened
-    /// since the search) trashes nothing, says so, and leaves the selection as it was.
-    /// Risk: the click does nothing and says nothing, or clears the user's selection.
+    /// Another folder was opened since the search. Risk: the click does nothing and says nothing,
+    /// or clears the user's selection.
     #[test]
     fn checked_files_no_longer_listed_are_told() {
         let dir = crate::support::test_support::temp_dir();
@@ -1278,10 +1238,8 @@ mod tests {
         assert!(!app.asking_about_selection());
     }
 
-    /// A group whose unchecked file the search has no fingerprint of keeps its checked files,
-    /// as nothing can tell that the unchecked one is still a copy (F1-2 of round 3 of the review
-    /// before 1.0). Before, that file was left out of the look, and with no other unchecked
-    /// file the group's checked ones went to the trash unlooked at.
+    /// Nothing can tell that the unchecked file is still a copy. Risk: the checked ones go to the
+    /// trash unlooked at.
     #[test]
     fn a_group_whose_unchecked_file_has_no_fingerprint_is_not_trashed() {
         let (a, b) = (
@@ -1297,9 +1255,7 @@ mod tests {
     }
 
     /// The look at an unchecked file that is a link looks at the file the link points to, whose
-    /// bytes the search compared, so an edit of that file keeps the checked copy (F1-1 of round 3
-    /// of the review before 1.0). Before, it looked at the link itself, which an edit of its
-    /// target leaves as it was, and the copy, now the only one of the original, was trashed.
+    /// bytes the search compared. Risk: the copy, now the only one of the original, is trashed.
     #[test]
     fn a_copy_whose_original_behind_a_link_was_edited_is_not_trashed() {
         let dir = crate::support::test_support::temp_dir();
@@ -1324,10 +1280,9 @@ mod tests {
         assert!(!crate::files::file_io::are_as_seen(&groups[0].1));
     }
 
-    /// Find Duplicates tells how a delete of its files went by what the delete judged of each,
-    /// not by how many files it handled.
-    /// Risk: the user cannot tell whether every duplicate is gone (#421), or is told so when a
-    /// file is still there.
+    /// By what the delete judged of each file, not by how many files it handled. Risk: the user
+    /// cannot tell whether every duplicate is gone (#421), or is told so when a file is still
+    /// there.
     #[test]
     fn the_result_tells_how_a_delete_went() {
         use crate::files::delete_plan::NotDeleted::{
@@ -1401,9 +1356,8 @@ mod tests {
         (app, ctx, found, [a, b], whole)
     }
 
-    /// Delete permanently in Find Duplicates asks also with "Confirm permanent file delete" off,
-    /// while Shift+Delete then asks nothing, and the answer deletes the checked copy for good.
-    /// Risk: one click deletes thousands of files that nothing brings back (#422).
+    /// Also with "Confirm permanent file delete" off, while Shift+Delete then asks nothing. Risk:
+    /// one click deletes thousands of files that nothing brings back (#422).
     #[test]
     fn the_permanent_button_always_asks() {
         use crate::support::test_support::run_background_until;
@@ -1439,11 +1393,8 @@ mod tests {
         assert!(!a.exists());
     }
 
-    /// A file that is gone takes with it the checks that its group was made for: those of a group
-    /// left with one file, which is shown no more, and those of a group whose last unchecked file
-    /// it was. A group checked in full keeps its checks, as after a refusal of some of its files.
     /// Risk: the permanent button deletes a file that is in no row, or every copy of an original,
-    /// though the user kept one (round 1 of the audit of 0.127.0).
+    /// though the user kept one.
     #[test]
     fn a_file_gone_unchecks_what_was_kept_beside_it() {
         let paths = |names: &str| -> Vec<PathBuf> {
@@ -1485,11 +1436,8 @@ mod tests {
         assert_eq!(window.warning_before, None);
     }
 
-    /// Both buttons leave the checked copy alone, and say so, when it was edited since the search,
-    /// before the click or while the question was open, and when the file kept beside it was, or
-    /// was deleted while the question was open. Move to Trash asks nothing in the cases of a
-    /// change before the click.
-    /// Risk: an edited photo, or the last copy of an original, is deleted (#422).
+    /// Edited since the search, before the click or while the question was open, itself or the file
+    /// kept beside it. Risk: an edited photo, or the last copy of an original, is deleted (#422).
     #[test]
     fn both_buttons_leave_a_changed_copy_alone() {
         use crate::support::test_support::run_background_until;
@@ -1534,8 +1482,6 @@ mod tests {
         }
     }
 
-    /// With "Use no trash at all" on, the window offers the delete for good alone, and a warning
-    /// open for the trash goes. With the trash in use it offers both.
     /// Risk: Find Duplicates fills a trash that the user turned off.
     #[test]
     fn no_trash_button_without_a_trash() {
@@ -1555,8 +1501,7 @@ mod tests {
         }
     }
 
-    /// Both rows of buttons fit in the window as it opens, in every language and with a
-    /// five-digit count, so that it does not open wider than it is meant to.
+    /// With a five-digit count, so that the window does not open wider than it is meant to.
     #[test]
     fn the_buttons_fit_the_window_in_every_language() {
         use crate::support::lang;
@@ -1584,10 +1529,8 @@ mod tests {
         assert!(wide.is_empty(), "too wide: {wide:?}");
     }
 
-    /// The question that comes after the trash refused a checked copy, as on a network share,
-    /// carries the unchecked file as the search saw it, so that an edit of it while that question
-    /// is open keeps the copy.
-    /// Risk: the last copy of an original is deleted for good.
+    /// The question that comes after the trash refused, as on a network share, carries the
+    /// unchecked file as the search saw it. Risk: the last copy of an original is deleted for good.
     #[test]
     fn a_copy_the_trash_refused_stays_when_its_original_was_edited() {
         use crate::support::test_support::{SimulatedShare, app_on, run_background_until};
@@ -1629,10 +1572,9 @@ mod tests {
         drop(share);
     }
 
-    /// The result follows the reports of deletes of the files that the search found, whoever
-    /// started them, and no other. Each step here is one report after the one before it.
-    /// Risk: an old result stays beside a newer delete or an Undo, or "No duplicates left." is
-    /// told while a group is left.
+    /// Whoever started them, and no other. Each step here is one report after the one before it.
+    /// Risk: an old result stays beside a newer delete or an Undo, or "No duplicates left." is told
+    /// while a group is left.
     #[test]
     fn the_result_follows_the_deletes_of_the_searchs_files() {
         use crate::files::delete_plan::NotDeleted::{MayBeThere, NothingAtItsName};
@@ -1698,8 +1640,6 @@ mod tests {
         assert_eq!(window.groups, [[p("c"), p("d")]]);
     }
 
-    /// A Move to Trash of checked files, and its Undo, reach the result in the window through
-    /// the job's own reports.
     /// Risk: the report of a job leaves out what the result is told from.
     #[test]
     fn a_delete_and_its_undo_reach_the_result() {
@@ -1744,7 +1684,6 @@ mod tests {
         assert_eq!(result(&app), None);
     }
 
-    /// The question before a delete for good says of how many groups no file is left.
     /// Risk: every copy of a photo is deleted for good without a word that none stays.
     #[test]
     fn the_question_tells_of_groups_with_no_file_left() {
@@ -1772,8 +1711,6 @@ mod tests {
         std::fs::remove_dir_all(a.parent().and_then(Path::parent).unwrap()).unwrap();
     }
 
-    /// The window shows its own delete, whose Stop leaves a copy beside it alone, and only says
-    /// that its buttons wait for the copy.
     /// Risk: a Stop in the window also ends a copy started elsewhere (#427).
     #[test]
     fn the_window_stops_only_its_own_delete() {
@@ -1807,9 +1744,8 @@ mod tests {
         assert!(run_background_until(&mut app, &ctx, |app| !app.working()));
     }
 
-    /// Only groups of identical files offer to check all but the first, and go at once.
-    /// Groups by name, size, dimensions or likeness hold different images, and two clicks
-    /// sent hundreds of them to the trash without a word when confirming was off.
+    /// Risk: groups by name, size, dimensions or likeness hold different images, and two clicks
+    /// send hundreds of them to the trash.
     #[test]
     fn only_copies_go_without_a_warning() {
         use super::By;
@@ -1832,8 +1768,7 @@ mod tests {
         }
     }
 
-    /// One file that breaks its reader is left out alone; every other file keeps its result,
-    /// and the count of files done still reaches the total.
+    /// Every other file keeps its result, and the count of files done still reaches the total.
     #[test]
     fn a_broken_file_costs_only_itself() {
         let paths: Vec<std::path::PathBuf> = (0..40).map(|i| format!("/p/{i}").into()).collect();
@@ -1849,7 +1784,6 @@ mod tests {
         assert!(got[7].is_none() && got[8].is_some());
     }
 
-    /// Files of one hash are grouped only when their bytes are the same.
     #[test]
     fn compares_the_bytes() {
         let dir = crate::support::test_support::temp_dir();
@@ -1863,8 +1797,7 @@ mod tests {
         assert_eq!(groups, [files[..2].to_vec()]);
     }
 
-    /// One file reached by two paths whose real paths differ, through a bind mount or a hard
-    /// link, is no duplicate of itself, so "all but the first" never checks its only copy.
+    /// Through a bind mount or a hard link. Risk: "all but the first" checks its only copy.
     #[test]
     fn one_file_reached_twice_is_one_file() {
         let dir = crate::support::test_support::temp_dir();
@@ -1877,8 +1810,7 @@ mod tests {
         assert_eq!(groups, [vec![files[0].clone(), files[2].clone()]]);
     }
 
-    /// Stop leaves a file being read, and the search, at once: the reads look at Cancel, and
-    /// the window no longer waits for the thread's answer.
+    /// The reads look at Cancel, and the window no longer waits for the thread's answer.
     #[test]
     fn stop_leaves_at_once() {
         let dir = crate::support::test_support::temp_dir();
@@ -1905,10 +1837,9 @@ mod tests {
         assert!(!find_duplicates.groups_rx.is_some() && find_duplicates.searched == 0);
     }
 
-    /// The size beside each file found comes with the groups from the search's thread. Before,
-    /// the window's thread looked at each file as its row was drawn, which a share that stopped
-    /// answering held for ever. The busy pointer shows from the start of the search until the
-    /// window has taken the groups; before, the search ran without it.
+    /// Risk: the window's thread looks at each file as its row is drawn, which a share that stopped
+    /// answering holds for ever. The busy pointer shows from the start of the search until the
+    /// window has taken the groups.
     #[test]
     fn the_sizes_come_with_the_groups() {
         let dir = crate::support::test_support::temp_dir();
@@ -1938,7 +1869,6 @@ mod tests {
 
     use super::*;
 
-    /// The band and row means never rule out a pair that is alike enough.
     #[test]
     fn bands_never_miss_a_match() {
         let mut seed = 1u32;
@@ -1967,9 +1897,7 @@ mod tests {
         }
     }
 
-    /// A block that meets 5,000 copies of one picture keeps them once for each part, not once
-    /// for each picture of the block: a picture found by one before it in its part is not
-    /// compared again.
+    /// A picture found by one before it in its part is not compared again.
     #[test]
     fn a_block_keeps_a_crowd_once_a_part() {
         let ks: Vec<usize> = (0..512).collect();
@@ -1979,8 +1907,8 @@ mod tests {
         assert_eq!(each.len(), 512);
     }
 
-    /// The matches kept for a part count toward the next block's size also when the part's
-    /// first picture went to a group before it: here 4 takes 1,000 that are never replayed.
+    /// Also when the part's first picture went to a group before it: here 4 takes 1,000 that are
+    /// never replayed.
     #[test]
     fn a_block_counts_what_its_parts_held() {
         let ks: Vec<usize> = (0..8).collect();
@@ -1995,8 +1923,7 @@ mod tests {
         assert_eq!(matches_kept, 1001);
     }
 
-    /// Pictures left out of a part, as its first picture found them, are found again on all
-    /// cores when another group takes that first picture, not one at a time on this thread.
+    /// Not one at a time on this thread, when another group takes the picture that found them.
     #[test]
     fn matches_left_out_are_found_again_in_parallel() {
         let ks: Vec<usize> = (0..8).collect();
@@ -2020,8 +1947,7 @@ mod tests {
         assert!(!on.is_empty() && !on.contains(&here), "{on:?}");
     }
 
-    /// Groups made on all cores are those one thread makes comparing every pair, also with
-    /// thousands of copies of one picture and pictures that chain.
+    /// Also with thousands of copies of one picture and pictures that chain.
     #[test]
     fn groups_as_one_thread_makes_them() {
         let mut seed = 5u32;
@@ -2127,8 +2053,8 @@ mod tests {
         }
     }
 
-    /// `find` by similarity over every file in `GLIMT_PHOTOS`, on all threads: the signatures
-    /// made, then read from the thumbnail cache.
+    /// Over every file in `GLIMT_PHOTOS`, on all threads: the signatures made, then read from the
+    /// thumbnail cache.
     #[test]
     #[ignore]
     fn find_similar_at_scale() {
@@ -2170,8 +2096,7 @@ mod tests {
         out
     }
 
-    /// Every search begins each pass that the window draws a box for, and no other, and ends
-    /// in the last of them.
+    /// And no other, and ends in the last of them.
     #[test]
     fn a_search_makes_the_passes_the_window_shows() {
         let dir = crate::support::test_support::temp_dir();

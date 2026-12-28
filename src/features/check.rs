@@ -16,42 +16,37 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, mpsc};
 
-/// Check Images: every image of the list opened in the background, as the viewer would; those
-/// that cannot be are listed, and marked in the file list.
+/// Every image of the list is opened as the viewer would. Those that cannot be are listed, and
+/// marked in the file list.
 pub(crate) struct ImageCheck {
-    /// Files checked, and the threads still at work.
+    /// And the threads still at work.
     done: Arc<AtomicUsize>,
     working: Arc<AtomicUsize>,
     stop: Arc<std::sync::atomic::AtomicBool>,
     total: usize,
-    /// Each file that failed, by its name and identity in the list, why it failed, and its
-    /// fingerprint, taken before it was read.
+    /// By its name and identity in the list, why it failed, and its fingerprint, taken before it
+    /// was read.
     found_rx: Receiving<(FileId, DecodeError, Option<FileFingerprint>)>,
-    /// The broken files found, each with why and its fingerprint before it was read. They are
-    /// found again in the list by their names and identities (`List::places_of`), as a listing
-    /// may have moved them since, and another file may have taken a name.
+    /// With why and the fingerprint before the read. They are found again in the list by their
+    /// names and identities (`List::places_of`), as a listing may have moved them since, and
+    /// another file may have taken a name.
     broken: Vec<(FileId, ShownText, Option<FileFingerprint>)>,
-    /// The broken files that are still as the check read them, which Select Them selects once
-    /// they have been looked at in the background (`start_selecting_broken`).
+    /// The broken files that are still as the check read them, which Select Them selects.
     still_broken: Receiving<(Vec<FileId>, Working)>,
-    /// The files that could not be checked, for a reason that says nothing about the file,
-    /// such as ffmpeg not installed or a share away for a moment, each with why. They are not
-    /// marked broken, as a user who trusts the mark may delete them.
+    /// For a reason that says nothing about the file, such as ffmpeg not installed or a share away
+    /// for a moment. They are not marked broken, as a user who trusts the mark may delete them.
     unchecked: Vec<(FileId, ShownText)>,
 }
 
 impl ImageCheck {
-    /// Stops the check, because its window closed or the list it checks is gone.
+    /// Its window closed or the list it checks is gone.
     pub(crate) fn stop(&self) {
         self.stop.store(true, std::sync::atomic::Ordering::Relaxed);
     }
 }
 
 impl crate::App {
-    // ---- Windows: Check Images ----
-
-    /// The Check Images window: starts the check of every image in the list, shows how far it
-    /// is, and lists the broken ones; a click shows one, Select Them selects them in the list.
+    /// A click shows a broken image, and Select Them selects them in the list.
     pub(crate) fn check_window(&mut self, ctx: &egui::Context) {
         let Some(mut check) = self.check_images.take() else {
             return;
@@ -87,8 +82,8 @@ impl crate::App {
                         done = thousands(done),
                         total = thousands(c.total)
                     );
-                    // The count beside the bar, not on it: no one colour reads on both its
-                    // fill and its track in every theme.
+                    // The count beside the bar, not on it: no one colour reads on both its fill and
+                    // its track in every theme.
                     ui.add(egui::ProgressBar::new(progress).desired_width(260.0));
                     ui.show_label(line);
                     if working > 0 {
@@ -153,8 +148,8 @@ impl crate::App {
         }
     }
 
-    /// Check every image of the list in background threads, as many as the CPU setting allows,
-    /// each taking the next file until all are done or Stop is pressed.
+    /// In background threads, as many as the CPU setting allows, each taking the next file until
+    /// all are done or Stop is pressed.
     pub(crate) fn start_check(&mut self, ctx: &egui::Context) -> ImageCheck {
         self.broken_files.clear();
         let files: Arc<Vec<(FileId, PathBuf)>> = Arc::new(
@@ -198,10 +193,9 @@ impl crate::App {
         check
     }
 
-    /// Takes the failures that the check's threads found: a broken file is listed and marked
-    /// in the file list, and one that could not be checked is only listed. A file too large
-    /// for Glimt may be a good image, and a time limit or a failure that says nothing about
-    /// the file says nothing of its being broken.
+    /// A broken file is listed and marked in the file list, and one that could not be checked is
+    /// only listed: a file too large for Glimt may be a good image, and a time limit says nothing
+    /// of its being broken.
     fn take_found(&mut self, check: &mut ImageCheck) {
         while let Took::Answer((file, why, read_as)) = check.found_rx.next() {
             match why.why {
@@ -216,10 +210,9 @@ impl crate::App {
         }
     }
 
-    /// Select Them: looks in the background which of the broken files are still as the check
-    /// read them, and `select_still_broken` selects those. A file that another program wrote
-    /// anew since, also in place under the same inode (`cp -f`), may be a good photo now, so it
-    /// is neither selected nor marked broken any more.
+    /// Looks in the background which of the broken files are still as the check read them. A file
+    /// that another program wrote anew since, also in place under the same inode (`cp -f`), may be
+    /// a good photo now, so it is neither selected nor marked broken any more.
     fn start_selecting_broken(&mut self, check: &mut ImageCheck) {
         let dir = self.folder.dir().to_path_buf();
         let read: Vec<(FileId, Option<FileFingerprint>)> = (check.broken.iter())
@@ -240,10 +233,8 @@ impl crate::App {
         check.still_broken = Receiving::of(rx);
     }
 
-    /// Selects the broken files that are still as the check read them, once the look of
-    /// `start_selecting_broken` has answered, and forgets the mark of the others. Each is found
-    /// in the list by its name and identity, so a name that another file has taken since the
-    /// look is not selected.
+    /// Once the look of `start_selecting_broken` has answered. Each file is found in the list by
+    /// its name and identity, so a name that another file has taken since the look is not selected.
     fn select_still_broken(&mut self, ctx: &egui::Context, check: &mut ImageCheck) {
         let Took::Answer((unchanged, _working)) = check.still_broken.take() else {
             return;
@@ -263,9 +254,8 @@ impl crate::App {
     }
 }
 
-/// Says what the check found: the files `broken` and those that could not be checked, with
-/// `working` threads still at work after `done` of `total` files. A check that stopped early
-/// says so, and never "None broken.", as Find Duplicates gives no result when it was stopped.
+/// With `working` threads still at work after `done` of `total` files. A check that stopped early
+/// says so, and never "None broken.".
 fn summary(
     [broken, unchecked]: [usize; 2],
     working: usize,
@@ -295,10 +285,8 @@ fn summary(
 
 #[cfg(test)]
 mod tests {
-    /// A file that could not be read, here because the look at it failed as on a share that
-    /// dropped for a moment, is listed as not checked, and neither marked broken nor selected
-    /// by Select Them. A file that is no picture is broken. Before, both were broken, and a
-    /// user who trusted the mark could delete good photos.
+    /// Here because the look at it failed, as on a share that dropped for a moment. Risk: a user
+    /// who trusts the mark deletes good photos.
     #[test]
     fn a_file_that_could_not_be_read_is_not_called_broken() {
         let dir = crate::support::test_support::temp_dir();
@@ -328,11 +316,8 @@ mod tests {
         assert!(app.broken_files.contains(std::ffi::OsStr::new("text.png")));
     }
 
-    /// Select Them selects only the broken files that are still as the check read them. One
-    /// that another program wrote anew in place since (`cp -f`, the same inode) is neither
-    /// selected nor marked broken. Before, the marks were kept by name, and Select Them selected
-    /// the good photo, ready to be deleted (#202).
-    /// Risk: Select Them picks a good photo that took a broken one's name, ready to be deleted.
+    /// Written in place (`cp -f`, the same inode). Risk: Select Them picks a good photo that took a
+    /// broken one's name, ready to be deleted (#202).
     #[test]
     fn select_them_leaves_out_a_file_written_anew_since_the_check() {
         let dir = crate::support::test_support::temp_dir();
@@ -366,8 +351,7 @@ mod tests {
         assert!(!app.broken_files.contains(std::ffi::OsStr::new("b.png")));
     }
 
-    /// A check stopped after 300 of 5,000 files says it stopped, not "None broken.", which it
-    /// once said although most files were never checked.
+    /// Risk: it says "None broken." although most files were never checked.
     #[test]
     fn a_stopped_check_says_it_stopped() {
         assert_eq!(super::summary([0, 0], 0, 5_000, 5_000), "None broken.");

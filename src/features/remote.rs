@@ -1,12 +1,8 @@
-//! Remote control, as with `geeqie --remote`. `glimt --remote next` sends a command to the
-//! Glimt window used last, and `glimt --remote-all quit` sends one to every window. Each Glimt
-//! listens on its own Unix socket in `$XDG_RUNTIME_DIR/glimt`, which only the user can reach,
-//! and the one that gets the focus writes its process ID to `focused` there. A Glimt started
-//! with `--name left` listens as `left` instead, and `glimt --name left --remote next` reaches
-//! only it. In a Flatpak the folder is in the app's own runtime folder, the part of
-//! `$XDG_RUNTIME_DIR` its instances share, and its sidecar locks are in the host's, which
-//! native windows share (`sidecar_locks_runtime_dir`). Both ends are here: `client` sends, and
-//! `listen` receives.
+//! Remote control, as with `geeqie --remote`. `glimt --remote next` sends a command to the Glimt
+//! window used last, and `glimt --remote-all quit` sends one to every window. Each Glimt listens on
+//! its own Unix socket in `$XDG_RUNTIME_DIR/glimt`, which only the user can reach, and the one that
+//! gets the focus writes its ID to `focused` there. A Glimt started with `--name left` listens as
+//! `left` instead of its process ID. Both ends are here: `client` sends, and `listen` receives.
 
 use crate::features::remote;
 use crate::images::decode::{copy_limited, read_line_limited};
@@ -30,7 +26,7 @@ use std::path::Path;
 use std::path::PathBuf;
 use std::sync::mpsc;
 
-/// The commands, for `glimt --help`.
+/// For `glimt --help`.
 pub const COMMANDS: &[(&str, &str)] = &[
     ("next", "Show the next image"),
     ("previous", "Show the previous image"),
@@ -98,56 +94,53 @@ pub const COMMANDS: &[(&str, &str)] = &[
     ),
 ];
 
-/// The options that send a command, to the Glimt used last or to every one.
+/// The option that sends a command to the Glimt used last.
 pub const REMOTE: &str = "--remote";
 pub const REMOTE_ALL: &str = "--remote-all";
 
-/// The exit code of `glimt --remote` when a command cannot be sent: unknown, with the wrong
-/// arguments, a `run` of an action that is not for scripts, more than `MAX_SELECT` files, or a
-/// path that cannot go in the text sent (not UTF-8, or with a line break or carriage return in
-/// it).
+/// The exit code when a command cannot be sent: unknown, with the wrong arguments, a `run` of an
+/// action that is not for scripts, more than `MAX_SELECT` files, or a path that cannot go in the
+/// text sent (not UTF-8, or with a line break or carriage return in it).
 pub const NOT_SENT: i32 = 2;
 
-/// The exit code of `glimt --remote` and `--remote-all` when no Glimt takes the command, or
-/// none of those that took it answers in time. `exit_code` holds the rule that chooses between
-/// this and `NOT_DONE`.
+/// The exit code when no Glimt takes the command, or none of those that took it answers in time.
+/// `exit_code` chooses between this and `NOT_DONE`.
 pub const NOT_TAKEN: i32 = 1;
 
-/// The exit code of `glimt --remote` when a window took the command but did not do it: a `run`
-/// refused while a dialog is open or a text field has the focus, or a command that window does
-/// not know (an older Glimt than the client). With `--remote-all` it is enough that one window
-/// did not do it, or did not answer in time while another one answered.
+/// The exit code when a window took the command but did not do it: a `run` refused while a dialog
+/// is open or a text field has the focus, or a command that window does not know (an older Glimt
+/// than the client). With `--remote-all` it is enough that one window did not do it, or did not
+/// answer in time while another one answered.
 pub const NOT_DONE: i32 = 3;
 
-/// The start of the window's answer to a command it did not do, before the reason. Every other
-/// answer of a command is empty, and that of a query is paths, which start with "/".
+/// Before the reason. Every other answer of a command is empty, and that of a query is paths, which
+/// start with "/".
 const NOT_DONE_ANSWER: &str = "not done: ";
 
-/// The word before a command that `--wait` sends. The window then answers only when the work
-/// that the command started has ended (`answer_awaited_outcomes`). A window older than `--wait`
-/// does not know the line, and does nothing: one of 0.76 or newer answers that it does not
-/// know the command, and one of 0.75 or older answers nothing.
+/// Before a command that `--wait` sends. The window then answers only when the work that the
+/// command started has ended. A window older than `--wait` does not know the line, and does
+/// nothing: one of 0.76 or newer answers that it does not know the command, and one of 0.75 or
+/// older answers nothing.
 const WAIT_WORD: &str = "wait ";
 
-/// The answer to a command sent with `--wait` that was done, with no write failing while its
-/// work ran. It is not empty, because an empty answer is that of a window of 0.75 or older,
-/// which did nothing.
+/// The answer to a command sent with `--wait` that was done, with no write failing while its work
+/// ran. It is not empty, because an empty answer is that of a window of 0.75 or older, which did
+/// nothing.
 const OUTCOME_DONE: &str = "done\n";
 
-/// How long a command sent with `--wait` may take, with the work it started, before the client
-/// is told "no answer". A folder of 500,000 files on a slow share is read within it.
+/// How long a command sent with `--wait` may take, with the work it started. A folder of 500,000
+/// files on a slow share is read within it.
 const OUTCOME_WAIT: std::time::Duration = std::time::Duration::from_secs(60);
 
-/// Why a name cannot be a window's, as `--remote name` prints it.
+/// As `--remote name` prints it.
 const NOT_A_NAME: &str =
     "a name holds letters, digits, - and _, not only digits, and at most 64 bytes";
 
-/// Why a window was not named when its naming panicked (`NameAnswer`), as `--remote name`
-/// prints it.
+/// As `--remote name` prints it when the naming panicked.
 const NAMING_BROKE: &str = "Glimt met an error while it named the window";
 
-/// The keys of `--remote info`'s answer before the EXIF rows, in their order. Scripts read
-/// them, so they stay as they are, and a new one goes at the end, before the EXIF rows.
+/// The keys of `--remote info`'s answer before the EXIF rows, in their order. Scripts read them, so
+/// they stay as they are, and a new one goes at the end.
 const INFO_KEYS: [&str; 13] = [
     "path",
     "file_size",
@@ -167,83 +160,71 @@ const INFO_KEYS: [&str; 13] = [
 /// How long `--remote identify` shows the window's ID.
 pub(crate) const IDENTIFY_TIME: std::time::Duration = std::time::Duration::from_secs(3);
 
-/// The file in the runtime folder that holds the name of the Glimt that had the focus last.
+/// Holds the name of the Glimt that had the focus last.
 pub const FOCUSED_FILE: &str = "focused";
 
-/// The most files `select` and `info` take, because the window finds a select's files in its
-/// own thread. Glimt's client checks it, and the window too (`read_command`), for any other
-/// program that sends on the socket.
+/// The most files `select` and `info` take, because the window finds a select's files in its own
+/// thread. Glimt's client checks it, and the window too, for any other program that sends on the
+/// socket.
 pub const MAX_SELECT: usize = 100_000;
 
-/// What a client is told when its `select` or `info` names more files than `MAX_SELECT`.
 const TOO_MANY_FILES: &str = "more than 100000 files";
 
-/// The longest line of a command other than `select` and `info`, in bytes: room for a path or
-/// a title. Only those two may be as long as their files take, up to `MOST_FILES_LINE`.
+/// In bytes, for a command other than `select` and `info`: room for a path or a title.
 const MOST_LINE: u64 = 64 * 1024;
 
-/// The longest line of a `select` or `info`, in bytes, and the most a client sends for one
-/// command. It holds `MAX_SELECT` files of 670 bytes on average, and one client, of the
-/// `MOST_CLIENTS` served at once, holds no more memory than about twice this.
+/// For a `select` or `info`, in bytes. It holds `MAX_SELECT` files of 670 bytes on average, and one
+/// client holds no more memory than about twice this.
 const MOST_FILES_LINE: u64 = 64 << 20;
 
-/// The longest answer the client reads, in bytes, so that a program on the socket that sends
-/// without end does not fill the memory. It holds the `info` of `MAX_SELECT` files.
+/// In bytes, so that a program on the socket that sends without end does not fill the memory. It
+/// holds the `info` of `MAX_SELECT` files.
 const MOST_ANSWER: u64 = 1 << 30;
 
-/// Why a command whose line was cut off before its line break by the end of the client's time
-/// is not done. The part that came is never run. A line that the client ended by closing its
-/// side is whole, and runs.
+/// A command whose line was cut off by the end of the client's time is never run. A line that the
+/// client ended by closing its side is whole, and runs.
 const CUT_OFF: &str = "the command did not come whole";
 
-/// The most clients served at once, each by a thread of its own. Another waits in the socket's
-/// queue until one is done, or until its time limit tells it "no answer".
+/// Served at once, each by a thread of its own.
 const MOST_CLIENTS: usize = 16;
 
-/// The most clients accepted that wait for a place among `MOST_CLIENTS`. One more waits in the
-/// socket's queue, unaccepted, until one of them is served. Its command is read when it is
-/// served, and one whose time has run out by then is told so (`serve`).
+/// Accepted, and waiting for a place among `MOST_CLIENTS`. One more waits in the socket's queue,
+/// unaccepted.
 const MOST_ACCEPTED_WAITING: usize = 64;
 
-/// The most commands sent with `--wait` whose work is waited for at once. Such a command gives
-/// its client's place among `MOST_CLIENTS` to the next client and takes one of these instead,
-/// because it may wait for its work up to `OUTCOME_WAIT`, and sixteen of them kept every query
-/// out. One more is told at once that it is not done (`TOO_MANY_WAITING`).
+/// The most commands sent with `--wait` whose work is waited for at once. Such a command gives its
+/// client's place among `MOST_CLIENTS` to the next client and takes one of these instead, so that
+/// sixteen of them do not keep every query out. One more is told at once that it is not done.
 const MOST_WAITING: usize = 64;
 
-/// Why a command sent with `--wait` is not done when `MOST_WAITING` others wait already.
+/// `MOST_WAITING` of them.
 const TOO_MANY_WAITING: &str = "too many commands wait for their work";
 
 /// How long a client waits for each part of an answer, and the window for a client's command.
-/// A client that sends nothing, or a window that does not answer, holds up the others no longer
-/// than this. `info` sends each file's record as soon as it is read, so its whole answer may take
-/// as long as its files take, while no one file takes longer than this.
+/// `info` sends each file's record as soon as it is read, so its whole answer may take as long as
+/// its files take.
 const WAIT: std::time::Duration = std::time::Duration::from_secs(10);
 
-/// How long before its client stops waiting the window gives up a command that still waits
-/// (behind a look-up, a listing or a dialog), so that the answer "not done" reaches the client
-/// in time. A command done after its client was told "no answer" would be done twice when the
-/// script tries again.
+/// How long before its client stops waiting the window gives up a command that still waits, so that
+/// the answer "not done" reaches the client in time. A command done after its client was told "no
+/// answer" would be done twice when the script tries again.
 const TIME_TO_ANSWER: std::time::Duration = std::time::Duration::from_secs(1);
 
-/// Why a command that waited is not done when its client's time has run out.
 const TIME_RAN_OUT: &str = "its time ran out while it waited";
 
-/// How long a look for a running Glimt on a socket waits for the connection (`answers`). A Glimt
-/// that runs takes it at once, unless it hangs.
+/// How long a look for a running Glimt on a socket waits for the connection. A Glimt that runs
+/// takes it at once, unless it hangs.
 const PROBE_WAIT: std::time::Duration = std::time::Duration::from_millis(500);
 
-/// How many times a look for a running Glimt on a socket waits `PROBE_WAIT`, each time with a
-/// new connection, before it counts the socket as answered. Under heavy load the thread that
-/// connects may not run within one `PROBE_WAIT`, which says nothing about the socket.
+/// Each with a new connection, before the socket counts as answered. Under heavy load the thread
+/// that connects may not run within one `PROBE_WAIT`, which says nothing about the socket.
 const PROBE_TRIES: u32 = 2;
 
-/// The name from `--name`, set before the window opens, or later by `--remote name` and Window
-/// → Set Window Name….
+/// From `--name`, or later `--remote name` and Window → Set Window Name….
 static GIVEN_NAME: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
 
-/// The ID of the socket this Glimt listens on. It is `socket_id()`, or `NAME.ID` for a window
-/// that shares its --name with one that listens as `NAME` already.
+/// The ID of the socket this Glimt listens on: `socket_id()`, or `NAME.ID` for a window that shares
+/// its --name with one that listens as `NAME` already.
 static LISTENING_AS: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
 
 /// A window took a command but gave no answer in time.
@@ -261,42 +242,39 @@ static LISTENING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool:
 /// The listening socket's file number, -1 when this Glimt does not listen.
 static LISTENER: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(-1);
 
-/// This Glimt's name, found once (`find_instance_id`), because every new thumbnail asks.
+/// Found once (`find_instance_id`), because every new thumbnail asks.
 static INSTANCE_ID: std::sync::OnceLock<String> = std::sync::OnceLock::new();
 
-/// Held while the window's name is changed or its socket made, so that one change waits for
-/// the one before it, each in a thread of its own.
+/// Held while the window's name is changed or its socket made, so that one change waits for the one
+/// before it, each in a thread of its own.
 static NAMING: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
-/// The places of the commands sent with `--wait` whose work is waited for.
 static WAITING_PLACES: WaitingPlaces = WaitingPlaces::new(MOST_WAITING);
 
 /// Clients connected, and queries sent to the window whose answers are not written yet.
 static UNFINISHED_ANSWERS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
-/// Where the window sends a query's answer. It is paths, each ending in a NUL byte, as
-/// `find -print0` writes them, because a file name can hold a line break.
+/// For a query's answer: paths, each ending in a NUL byte, as `find -print0` writes them, because a
+/// file name can hold a line break.
 pub type Reply = mpsc::Sender<Vec<u8>>;
 
-/// A command from a client, as the listener passes it to the window: its line, where its
-/// answer goes, and the time after which the window no longer does it, because its client has
-/// stopped waiting for the answer (`serve` sets it, a moment before the client's time ends).
+/// A command from a client: its line, where its answer goes, and the time after which the window no
+/// longer does it, a moment before its client stops waiting.
 pub type Sent = (String, Option<Reply>, std::time::Instant);
 
-/// Who asked for a new window name, whom its answer goes back to.
+/// Whom the answer goes back to.
 pub(crate) enum NameAskedBy {
     /// Window → Set Window Name…, which tells a refusal in a notice.
     Dialog,
     /// `--remote name`, answered where there is a client to answer.
     Remote(Option<Reply>),
-    /// The window's start, which listens as its --name, or as its name and process ID when
-    /// another window has that name already. The title shows which once it is answered.
+    /// The window's start, which listens as its --name, or as its name and process ID when another
+    /// window has that name already.
     Start,
 }
 
-/// A window name taken or refused in the background (`App::set_window_name`): who asked, and
-/// `Err(None)` for a name that a window cannot take (`can_be_window_name`), `Err(Some(why))`
-/// for one refused for another reason, or `Broke` when the naming panicked.
+/// Who asked, and `Err(None)` for a name that a window cannot take, `Err(Some(why))` for one
+/// refused for another reason, or `Broke` when the naming panicked.
 pub(crate) type NameAnswer = Answered<NameAskedBy, Result<(), Option<ShownText>>>;
 
 /// One of `UNFINISHED_ANSWERS` while it lives.
@@ -315,10 +293,8 @@ impl Drop for UnfinishedAnswer {
     }
 }
 
-/// A client's connection as `serve` reads it: each read waits only for the time left until
-/// `until`, the end of the client's time for its command. So a client that sends a byte now and
-/// then holds its thread no longer than that. Before, the time limit was for each read, and
-/// sixteen such clients held every thread for as long as they liked.
+/// Each read waits only for the time left until `until`, the end of the client's time for its
+/// command, so a client that sends a byte now and then holds its thread no longer than that.
 struct ReadBefore {
     stream: UnixStream,
     until: std::time::Instant,
@@ -337,8 +313,8 @@ impl std::io::Read for ReadBefore {
     }
 }
 
-/// A client's place among those served at once (`serve_clients`), given back when it is dropped,
-/// and when the client was accepted.
+/// A client's place among those served at once, given back when it is dropped, and when the client
+/// was accepted.
 struct ClientPlace {
     free: mpsc::Sender<()>,
     accepted: std::time::Instant,
@@ -350,7 +326,7 @@ impl Drop for ClientPlace {
     }
 }
 
-/// The places of the commands sent with `--wait`, of which at most `most` are taken at once.
+/// For the commands sent with `--wait`, at most `most` at once.
 struct WaitingPlaces {
     taken: std::sync::atomic::AtomicUsize,
     most: usize,
@@ -364,7 +340,7 @@ impl WaitingPlaces {
         }
     }
 
-    /// Takes a place. Returns `None` when all of them are taken.
+    /// `None` when all places are taken.
     fn take(&self) -> Option<WaitingPlace<'_>> {
         // Taken first, and given back as it is dropped when it was one too many, so that two
         // clients at once never both take the last place.
@@ -374,7 +350,7 @@ impl WaitingPlaces {
     }
 }
 
-/// A place of `WaitingPlaces`, given back when it is dropped.
+/// Given back when it is dropped.
 struct WaitingPlace<'a>(&'a WaitingPlaces);
 
 impl Drop for WaitingPlace<'_> {
@@ -383,52 +359,47 @@ impl Drop for WaitingPlace<'_> {
     }
 }
 
-/// A command sent with `--wait`, whose answer waits until the work it started has ended: the
-/// folder it opens is read, the answers of its threads are taken, and its writes are done.
+/// A command sent with `--wait`, whose answer waits until the work it started has ended.
 struct AwaitedOutcome {
-    /// The answer of the command itself, as without `--wait`.
+    /// As without `--wait`.
     command_answer: mpsc::Receiver<Vec<u8>>,
-    /// Whether the command answered that it was done, so that only its work is waited for.
+    /// Only its work is waited for then.
     was_done: bool,
-    /// Whether the command closes the window. Its outcome is told as the window closes, after
-    /// the last writes, or when a write fails and keeps the window open.
+    /// Its outcome is told as the window closes, after the last writes, or when a write fails and
+    /// keeps the window open.
     closes_the_window: bool,
-    /// Where the outcome goes, to the client.
+    /// To the client.
     reply: Reply,
-    /// How many failed writes the window had told when the command came. A write that fails
-    /// after that, while the work runs, makes the command not done.
+    /// How many failed writes the window had told when the command came. One that fails after that,
+    /// while the work runs, makes the command not done.
     failed_writes_before: u64,
-    /// When the client has stopped waiting, and the outcome is dropped.
+    /// The client has then stopped waiting, and the outcome is dropped.
     until: std::time::Instant,
 }
 
-/// Commands from --remote, the selects that wait until the list is read, and how long the
-/// window's ID shows.
 pub(crate) struct Listener {
-    /// Commands from `glimt --remote`.
     rx: mpsc::Receiver<Sent>,
-    /// The sender of `rx`, for a window that starts to listen when it is given a name.
+    /// For a window that starts to listen when it is given a name.
     tx: mpsc::Sender<Sent>,
-    /// The commands that came while the place to open was looked up, a `--remote select` that
-    /// came while the folder was read or while Delete or Rename asked, and the commands after
-    /// it that may open another folder or come after one that may. They are done in the order
-    /// they came (`must_wait`), unless their time runs out first.
+    /// The commands that came while the place to open was looked up, a select that came while the
+    /// folder was read or while Delete or Rename asked, and those after it that may open another
+    /// folder (`must_wait`). They are done in the order they came, unless their time runs out
+    /// first.
     waiting_commands: Vec<Sent>,
-    /// The time until which `--remote identify` shows the window's ID over the image.
+    /// `--remote identify` shows the window's ID over the image until then.
     identify_until: Option<std::time::Instant>,
-    /// The window listens for `--remote` also without a name (`listens`).
+    /// See `listens`.
     listens_without_name: bool,
-    /// The names given to the window, taken or refused in the background, because the socket
-    /// is renamed for them.
+    /// In the background, because the socket is renamed for a name.
     name_sender: KeptAnswerSender<NameAnswer>,
     name_answers: Receiving<(NameAnswer, Working)>,
-    /// The commands sent with `--wait` that were taken, until their outcome is answered.
+    /// The commands sent with `--wait` that were taken.
     awaiting_outcome: Vec<AwaitedOutcome>,
 }
 
 impl Listener {
-    /// Listens for `--remote` when the window does without a name (`listens_without_name`), or
-    /// when it was started with --name. The socket is made in the background, as a name is.
+    /// Listens when the window does without a name, or when it was started with --name. The socket
+    /// is made in the background.
     pub(crate) fn new(
         ctx: &egui::Context,
         busy: &std::sync::Arc<std::sync::atomic::AtomicUsize>,
@@ -439,11 +410,10 @@ impl Listener {
         Self::start(ctx, busy, listens_without_name, start_listening)
     }
 
-    /// Makes the listener, and runs `start_listening` in the background when it is given. Its
-    /// answer comes back as a name's does (`receive_window_name`), because the title shows the
-    /// ID that the window listens as, which is known only once the socket is made. It holds the
-    /// busy pointer until then, as `set_window_name` does, because a command can come once the
-    /// socket listens, and its `--wait` waits for the title's ID.
+    /// Its answer comes back as a name's does, because the title shows the ID that the window
+    /// listens as, which is known only once the socket is made. It holds the busy pointer until
+    /// then, because a command can come once the socket listens, and its `--wait` waits for the
+    /// title's ID.
     fn start(
         ctx: &egui::Context,
         busy: &std::sync::Arc<std::sync::atomic::AtomicUsize>,
@@ -479,13 +449,11 @@ impl Listener {
         }
     }
 
-    /// Whether a command sent with `--wait` waits for its work to end.
     pub(crate) fn awaits_an_outcome(&self) -> bool {
         !self.awaiting_outcome.is_empty()
     }
 
-    /// The time that the window's ID still shows for, after `--remote identify`. It is `None`
-    /// when that time has run out, or when no window was asked to show it.
+    /// `None` when it has run out, or when no window was asked to show its ID.
     pub(crate) fn identify_time_left(&self) -> Option<std::time::Duration> {
         let now = std::time::Instant::now();
         self.identify_until
@@ -494,27 +462,23 @@ impl Listener {
 }
 
 impl crate::App {
-    // ---- Remote control ----
-
-    /// Takes the background work's answers (`receive_answers`), and then the `glimt --remote`
-    /// commands and queries. While the place that an `open` named is
-    /// looked up or mounted, every command but `quit` waits, and a `select` waits too while the
-    /// folder is read or a dialog asks about the selection.
+    /// While the place that an `open` named is looked up or mounted, every command but `quit`
+    /// waits, and a `select` waits too while the folder is read or a dialog asks about the
+    /// selection.
     pub(crate) fn receive_remote(&mut self, ctx: &egui::Context) {
-        // The answers are taken here first, because a hidden window runs no `ui`, which takes
-        // them too. A waiting command and a `--wait` answer wait for them: the place looked up,
-        // the mount, the listing, a report, the window's name.
+        // The background work's answers first, because a hidden window runs no `ui`, which takes
+        // them too, and a waiting command and a `--wait` answer wait for them.
         self.receive_answers(ctx);
-        // A command whose client has stopped waiting is never done, so that a script that
-        // tries again does not get it twice.
+        // A command whose client has stopped waiting is never done, so that a script that tries
+        // again does not get it twice.
         let now = std::time::Instant::now();
         let (late, waiting): (Vec<Sent>, _) = std::mem::take(&mut self.remote.waiting_commands)
             .into_iter()
             .partition(|(_, _, until)| *until <= now);
         self.remote.waiting_commands = waiting;
         answer_not_done(late, TIME_RAN_OUT);
-        // The waiting ones are done in the order they came, until one (an `open`) makes them
-        // wait again. Each gets its own answer, from the list as it was when it was sent.
+        // The waiting ones are done in the order they came, until one (an `open`) makes them wait
+        // again. Each gets its own answer, from the list as it was when it was sent.
         while let Some((command, reply, _)) = self.remote.waiting_commands.first()
             && !self.must_wait(command, reply.is_some())
         {
@@ -528,19 +492,18 @@ impl crate::App {
                 continue;
             }
             let (command, reply) = self.await_outcome(ctx, command, reply);
-            // An `open` replaces a look-up that has not answered, as a click in the folder tree
-            // does, so that a script can leave a share that stopped answering. The commands that
-            // waited for the old place were sent for a place that will not open, so they are
-            // not done.
+            // An `open` replaces a look-up that has not answered, so that a script can leave a
+            // share that stopped answering. The commands that waited were sent for a place that
+            // will not open, so they are not done.
             if is_open(&command) && self.folder.is_opening() {
                 self.cancel_waiting_commands("the place is no longer being opened");
             }
-            // A command behind a waiting one that may open another folder waits its turn,
-            // because it would otherwise act on the list from before that folder.
+            // A command behind a waiting one that may open another folder would otherwise act on
+            // the list from before that folder.
             let behind_an_open =
                 (self.remote.waiting_commands.iter()).any(|(waiting, ..)| may_relist(waiting));
-            // A quit is done at once, ahead of the queue, because it does not read the list, and
-            // a look-up on a share that stopped answering would otherwise hold it for ever.
+            // A quit does not read the list, and a look-up on a share that stopped answering would
+            // otherwise hold it for ever.
             let wait = command.trim() != "quit"
                 && (self.must_wait(&command, reply.is_some())
                     || (!self.remote.waiting_commands.is_empty()
@@ -550,20 +513,19 @@ impl crate::App {
             } else if self.remote.waiting_commands.len() < 64 {
                 self.remote.waiting_commands.push((command, reply, until));
             }
-            // When more than that are waiting, the answer is dropped, and the client is told
-            // "no answer" (serve), so the script tries again.
+            // When more than that are waiting, the answer is dropped, and the client is told "no
+            // answer" (serve), so the script tries again.
         }
-        // A hidden window draws no frame of its own, so it looks again when a waiting
-        // command's time runs out.
+        // A hidden window draws no frame of its own, so it looks again when a waiting command's
+        // time runs out.
         if let Some(first) = self.remote.waiting_commands.iter().map(|c| c.2).min() {
             ctx.request_repaint_after(first.saturating_duration_since(std::time::Instant::now()));
         }
         self.answer_awaited_outcomes(ctx, false);
     }
 
-    /// Takes `command` as it is done: a command sent with `--wait` loses its word, and its
-    /// answer goes to `awaiting_outcome`, which answers the client once the command's work has
-    /// ended. A query, and a command sent without `--wait`, are returned as they came.
+    /// A command sent with `--wait` loses its word, and its answer goes to `awaiting_outcome`. A
+    /// query, and a command sent without `--wait`, are returned as they came.
     fn await_outcome(
         &mut self,
         ctx: &egui::Context,
@@ -578,8 +540,8 @@ impl crate::App {
         }
         // The sidecars that nobody asked for would hold the answer until all are made (#438).
         self.put_off_new_sidecars();
-        // A failed write told before the command came is taken first, so that it does not
-        // count as the command's.
+        // A failed write told before the command came is taken first, so that it does not count as
+        // the command's.
         self.take_saves(ctx);
         let (command_reply, command_answer) = mpsc::channel();
         self.remote.awaiting_outcome.push(AwaitedOutcome {
@@ -593,13 +555,11 @@ impl crate::App {
         (waited.to_owned(), Some(command_reply))
     }
 
-    /// Answers each command sent with `--wait` whose work has ended: with the reason when the
-    /// command was not done or a write failed while its work ran, and with `OUTCOME_DONE`
-    /// otherwise. The work has ended when no place is opened, no folder read, no thread works
-    /// for the window and no file is written, and the window has taken the failed writes. A
-    /// command that closes the window waits for `closing`, which `on_exit` gives after its last
-    /// writes. Another command is not done when the window closes while a place is still opened
-    /// or a folder read, because the folder that an `open` named was then never shown.
+    /// Answers each command sent with `--wait` whose work has ended: no place is opened, no folder
+    /// read, no thread works for the window and no file is written, and the window has taken the
+    /// failed writes. A command that closes the window waits for `closing`, which `on_exit` gives
+    /// after its last writes. Another command is not done when the window closes while a place is
+    /// still opened or a folder read.
     pub(crate) fn answer_awaited_outcomes(&mut self, ctx: &egui::Context, closing: bool) {
         if self.remote.awaiting_outcome.is_empty() {
             return;
@@ -665,31 +625,26 @@ impl crate::App {
         ctx.request_repaint_after(std::time::Duration::from_millis(100));
     }
 
-    /// Whether `command` must wait before it is done. Every command waits while the place to
-    /// open is looked up, because it would act on the list from before that place. A select
-    /// (with a reply, `is_query`) also waits while the folder is read, because its files are
-    /// not all listed yet. It waits as well while a dialog asks about the selection (Delete,
-    /// Rename), which is answered for the files it asked about, not for a selection that a
-    /// script put in their place. An `open` does not wait for the look-up or the mount: it
-    /// replaces them (`receive_remote`).
+    /// Every command waits while the place to open is looked up. A select (with a reply,
+    /// `is_query`) also waits while the folder is read, because its files are not all listed yet,
+    /// and while a dialog asks about the selection, which is answered for the files it asked about.
+    /// An `open` does not wait for the look-up or the mount: it replaces them.
     fn must_wait(&self, command: &str, is_query: bool) -> bool {
         let select = is_query && command.starts_with("select ");
         (self.folder.is_opening() && !is_open(command))
             || (select && (self.folder.is_listing() || self.asking_about_selection()))
     }
 
-    /// Answers each command still waiting at closing, and those sent just before and not yet
-    /// taken from the channel. A select and any other command are answered that they were not
-    /// done, because a closed socket without an answer would read as done, and for a select as
-    /// "all found". A query other than a select is answered as usual (current, selection).
+    /// At closing: those still waiting, and those sent just before and not yet taken from the
+    /// channel. A select and any other command are not done, because a closed socket without an
+    /// answer would read as done, and for a select as "all found".
     pub(crate) fn answer_waiting_selects(&mut self) {
         let sent: Vec<_> = self.remote.rx.try_iter().collect();
         let waiting = std::mem::take(&mut self.remote.waiting_commands);
         let ctx = self.ctx.clone();
         for (command, reply, _) in waiting.into_iter().chain(sent) {
             let Some(reply) = reply else { continue };
-            // A query other than a select is answered as at any other time (`where` too, in the
-            // release tests' build). Any other command is not done as the window closes.
+            // A query other than a select is answered as at any other time.
             match is_query(&command) && !command.starts_with("select ") {
                 true => self.handle_remote(&ctx, &command, Some(reply)),
                 false => {
@@ -699,15 +654,13 @@ impl crate::App {
         }
     }
 
-    /// Answers each waiting command that it was not done, for the reason `why`, and forgets
-    /// them all.
+    /// Each is answered that it was not done, for the reason `why`.
     fn cancel_waiting_commands(&mut self, why: &str) {
         answer_not_done(std::mem::take(&mut self.remote.waiting_commands), why);
     }
 
-    /// One command from `glimt --remote`, with where to send its answer. A query is answered
-    /// with what it asks for, and any other command with nothing when it was done, or with
-    /// `NOT_DONE_ANSWER` and the reason when it was not.
+    /// A query is answered with what it asks for, and any other command with nothing when it was
+    /// done, or with `NOT_DONE_ANSWER` and the reason.
     pub(crate) fn handle_remote(
         &mut self,
         ctx: &egui::Context,
@@ -742,12 +695,8 @@ impl crate::App {
         }
     }
 
-    /// Runs a command from `glimt --remote`. The commands are next, previous, first, last,
-    /// slideshow, random and fullscreen (each with on or off, or without to go to the other),
-    /// subfolders on|off, quit, open PATH, title with this window's own title, or without one
-    /// to have the title in Preferences, and run ACTION with an action of `SCRIPT_ACTIONS`.
-    /// Returns the reason when the command is not done: an action refused (`why_refused`, such
-    /// as a kiosk's), or a command this window does not know, such as one of a newer Glimt.
+    /// Returns the reason when the command is not done: an action refused (`why_refused`, such as a
+    /// kiosk's), or a command this window does not know, such as one of a newer Glimt.
     pub(crate) fn remote_command(
         &mut self,
         ctx: &egui::Context,
@@ -799,11 +748,10 @@ impl crate::App {
                 ctx.request_repaint();
                 None
             }
-            // Not while a dialog asks the user or a text field has the focus, as the keys are
-            // not then either. An action could take the dialog's place (WindowTitle), or take
-            // the focus from the field the user types in (FocusSearch). Only `run` waits, as it
-            // stands for the keys. The named commands (next, open, select, …) are a remote
-            // control's buttons, which must not stop because a field kept the focus.
+            // Not while a dialog asks the user or a text field has the focus, as the keys are not
+            // then either: an action could take the dialog's place or the field's focus. Only `run`
+            // is refused, as it stands for the keys. The named commands are a remote control's
+            // buttons, which must not stop because a field kept the focus.
             _ if command.trim().starts_with("run ")
                 && (self.dialog_open() || ctx.text_edit_focused()) =>
             {
@@ -819,8 +767,8 @@ impl crate::App {
                 None
             }
             other if other.starts_with("open ") => {
-                // The path is taken as it was sent, not trimmed, because a folder's name may end
-                // in a space. A network location is mounted, as on the command line.
+                // The path is taken as it was sent, not trimmed, because a folder's name may end in
+                // a space. A network location is mounted, as on the command line.
                 if let Some(path) = command.trim_start().strip_prefix("open ") {
                     match crate::files::external::network_location(path) {
                         Some(uri) => self.mount(ctx, uri.to_owned()),
@@ -842,9 +790,8 @@ impl crate::App {
         Ok(())
     }
 
-    /// Gives this window the --name `name`, or none when it is empty, in the background,
-    /// because its socket is renamed for it. The title shows it once it is taken
-    /// (`receive_window_name`), and `asked_by` gets the answer then.
+    /// None when `name` is empty. In the background, because the socket is renamed for it. The
+    /// title shows it once it is taken, and `asked_by` gets the answer then.
     pub(crate) fn set_window_name(
         &mut self,
         ctx: &egui::Context,
@@ -860,8 +807,7 @@ impl crate::App {
         });
     }
 
-    /// Takes the names taken or refused in the background: the title shows a name taken, and
-    /// whoever asked is answered.
+    /// The title shows a name taken, and whoever asked is answered.
     pub(crate) fn receive_window_name(&mut self, ctx: &egui::Context) {
         while let Took::Answer((answer, _pointer)) = self.remote.name_answers.next() {
             // A naming that panicked is refused as one the system refused.
@@ -879,8 +825,8 @@ impl crate::App {
                 // A start that could not listen printed why in its thread.
                 (NameAskedBy::Remote(None) | NameAskedBy::Start, _)
                 | (NameAskedBy::Dialog, Ok(())) => {}
-                // The name typed is told in the user's language. The other reasons come from
-                // the system, rarely, and are the English ones that `--remote name` prints too.
+                // The name typed is told in the user's language. The other reasons come from the
+                // system, rarely, and are the English ones that `--remote name` prints too.
                 (NameAskedBy::Dialog, Err(None)) => self.notice.give_error(tr(
                     "Could not name this window: a name holds letters, digits, - and _, not \
                      only digits, and at most 64 bytes",
@@ -892,17 +838,16 @@ impl crate::App {
         }
     }
 
-    /// The answer to `glimt --remote current` or `selection`, the paths, each ending in a NUL
-    /// byte. Nothing else is told, and nothing changes.
-    // shortcut: the paths of a selection are made in the window's thread, which takes some
-    // 10 ms for 500,000 selected; make them in a thread of their own if scripts ask for large
-    // selections often.
+    /// For `current` or `selection`. Nothing changes.
+    // shortcut: the paths of a selection are made in the window's thread, which takes some 10 ms
+    // for 500,000 selected; make them in a thread of their own if scripts ask for large selections
+    // often.
     pub(crate) fn remote_query(&self, command: &str) -> Vec<u8> {
         use std::os::unix::ffi::OsStrExt;
         let files = match command.trim() {
             "current" => vec![self.list.shown()],
-            // When the search hides every selected file, the answer names none of them, and
-            // not the shown image in their place.
+            // When the search hides every selected file, the answer names none of them, and not the
+            // shown image in their place.
             _ => self.targets_without_notice().unwrap_or_default(),
         };
         // One path is made again for each file, as `path` makes it, without a new one each time.
@@ -917,12 +862,10 @@ impl crate::App {
         answer
     }
 
-    /// Answers `glimt --remote info [FILE…]` (the files after a NUL each) with an `info_record`
-    /// of each file, or of the image shown when no file is named. The files are read in a
-    /// thread of their own, which sends the answer. Any readable file may be named, listed or
-    /// not, as nothing is written. The marks and stars are this window's, as its list shows
-    /// them, with the stars a file holds itself (`read_xmp_stars`). Without a file named and no
-    /// image shown, the answer is "not done".
+    /// An `info_record` of each file named (after a NUL each), or of the image shown. The files are
+    /// read in a thread of their own. Any readable file may be named, listed or not, as nothing is
+    /// written. The marks and stars are this window's, with the stars a file holds itself
+    /// (`read_xmp_stars`).
     pub(crate) fn remote_info(&self, command: &str, reply: Reply) {
         let paths: Vec<PathBuf> = match command.strip_prefix("info ") {
             Some(paths) => (paths.split('\0').filter(|p| !p.is_empty()))
@@ -942,12 +885,12 @@ impl crate::App {
         let marks = vec![None; paths.len()];
         #[cfg(feature = "marks")]
         let reads_stars = self.config.read_xmp_stars;
-        // Each record is sent as soon as it is read, so the client's time limit (`WAIT`) holds
-        // for each file and not for all of them. The thread stops when the client is gone.
+        // Each record is sent as soon as it is read, so the client's time limit (`WAIT`) holds for
+        // each file and not for all of them. The thread stops when the client is gone.
         threads::spawn(Busy::NoPointer(Unwaited::AClient), move || {
             for (path, marks) in paths.iter().zip(marks) {
-                // A blank line ends each record, so the answers of several windows
-                // (--remote-all) stay apart too.
+                // A blank line ends each record, so the answers of several windows (--remote-all)
+                // stay apart too.
                 #[cfg(feature = "marks")]
                 let marks = marks.map(|own| {
                     match reads_stars && !crate::metadata::marks::decides_the_stars(own) {
@@ -967,10 +910,9 @@ impl crate::App {
         });
     }
 
-    /// `--remote select PATH…` (the paths after a NUL each). It selects those of the list and
-    /// shows the first. The answer is the paths that are not in the list, each ending in a NUL
-    /// byte. Only the selection changes, and deleting or moving it is left to the user. When
-    /// the search hides one of the files, nothing changes, and the answer is every path.
+    /// The paths come after a NUL each. Selects those of the list and shows the first. The answer
+    /// is the paths that are not in the list. When the search hides one of the files, nothing
+    /// changes, and the answer is every path.
     pub(crate) fn remote_select(&mut self, ctx: &egui::Context, command: &str) -> Vec<u8> {
         let paths = command.strip_prefix("select ").unwrap_or_default();
         let paths: Vec<&str> = paths.split('\0').filter(|p| !p.is_empty()).collect();
@@ -993,8 +935,8 @@ impl crate::App {
             .flat_map(|p| p.bytes().chain([0]))
             .collect();
         if let Some(&first) = found.first() {
-            // When the search hides one of them, none is selected, and the answer names every
-            // path, as at closing.
+            // When the search hides one of them, none is selected, and the answer names every path,
+            // as at closing.
             if self.select_for_action(ctx, found).is_none() {
                 return paths.iter().flat_map(|p| p.bytes().chain([0])).collect();
             }
@@ -1005,14 +947,12 @@ impl crate::App {
     }
 }
 
-/// Returns the window's answer to a command it did not do, with the reason `why`.
 fn not_done_answer(why: &str) -> Vec<u8> {
     format!("{NOT_DONE_ANSWER}{why}\n").into_bytes()
 }
 
-/// Answers each command of `commands` that it was not done, for the reason `why`. A select
-/// is answered so too, never with its paths, which would tell the script that they are not in
-/// the list. Its paths start with "/", so the answer cannot be taken for one of them.
+/// A select is answered so too, never with its paths, which would tell the script that they are not
+/// in the list.
 fn answer_not_done(commands: Vec<Sent>, why: &str) {
     for (_, reply, _) in commands {
         if let Some(reply) = reply {
@@ -1021,19 +961,17 @@ fn answer_not_done(commands: Vec<Sent>, why: &str) {
     }
 }
 
-/// Returns the reason in a window's answer `answer`, or `None` when the answer says that the
-/// command was done, or is a query's.
+/// `None` when the answer says that the command was done, or is a query's.
 fn not_done_reason(answer: &[u8]) -> Option<String> {
     let why = answer.strip_prefix(NOT_DONE_ANSWER.as_bytes())?;
     Some(String::from_utf8_lossy(why).trim_end().to_owned())
 }
 
-/// Returns why a command sent with `--wait` was not done, from the answer `answer`, which is no
-/// `NOT_DONE_ANSWER`, of the window at the socket `path`. Returns `None` for `OUTCOME_DONE`. An
-/// empty answer from a window that has gone, which crashed or was killed while its work ran,
-/// tells that it closed before the outcome. The look waits no longer than `answers` does, for a
-/// window whose queue of clients is full. Any other answer, also an empty one from a window
-/// that still runs, is that of a window older than `--wait`, which did nothing.
+/// Why a command sent with `--wait` was not done, from `answer`, which is no `NOT_DONE_ANSWER`, of
+/// the window at the socket `path`. `None` for `OUTCOME_DONE`. An empty answer from a window that
+/// has gone, which crashed or was killed while its work ran, tells that it closed before the
+/// outcome. Any other answer, also an empty one from a window that still runs, is that of a window
+/// older than `--wait`, which did nothing.
 fn waited_outcome_reason(answer: &[u8], path: &Path) -> Option<String> {
     if answer == OUTCOME_DONE.as_bytes() {
         return None;
@@ -1045,9 +983,7 @@ fn waited_outcome_reason(answer: &[u8], path: &Path) -> Option<String> {
     })
 }
 
-/// Whether `command` is a query, which answers with what it asks for. None of them changes a
-/// file. `select` only selects, and what is done with the selection is the user's to do in the
-/// window.
+/// A query answers with what it asks for. None of them changes a file: `select` only selects.
 fn is_query(command: &str) -> bool {
     matches!(command.trim(), "current" | "selection")
         || is_info(command)
@@ -1055,30 +991,28 @@ fn is_query(command: &str) -> bool {
         || is_where(command)
 }
 
-/// Whether `command` is `where`, which only the release tests' build knows. Any other build
-/// answers it as a command it does not know.
+/// Only the release tests' build knows `where`.
 fn is_where(command: &str) -> bool {
     cfg!(feature = "test-hooks") && command.starts_with("where ")
 }
 
-/// Whether `command` closes the window: `quit`, or `run` of Quit or CloseWindow.
+/// `quit`, or `run` of Quit or CloseWindow.
 fn closes_the_window(command: &str) -> bool {
     let run = command.trim().strip_prefix("run ").map(str::trim);
     let action = run.and_then(Action::for_script);
     command.trim() == "quit" || matches!(action, Some(Action::Quit | Action::CloseWindow))
 }
 
-/// Whether `command` is `info`, alone or with files.
+/// Alone or with files.
 fn is_info(command: &str) -> bool {
     command.trim_end() == "info" || command.starts_with("info ")
 }
 
-/// The answer of `--remote info` for the file at `path`, with its (mark bits, stars) in
-/// `marks`, or `None` when marks are not built in. Its form is frozen, as scripts read it:
-/// one `key<TAB>value` line for each of `info_keys`, always all of them in this order, and an
-/// empty value where the file has none. Each value is `escaped`, so it stays on its line and a
-/// script can undo it. The path is the file's bytes, also when they are not UTF-8, as `current`
-/// gives them. A path that is not a regular file has every value but its path empty.
+/// `marks` is (mark bits, stars), or `None` when marks are not built in. The form is frozen, as
+/// scripts read it: one `key<TAB>value` line for each of `info_keys`, always all of them in this
+/// order, and an empty value where the file has none. Each value is `escaped`. The path is the
+/// file's bytes, also when they are not UTF-8. A path that is not a regular file has every value
+/// but its path empty.
 fn info_record(path: &Path, marks: Option<(u8, u8)>) -> Vec<u8> {
     use std::os::unix::ffi::OsStrExt;
     let is_file = crate::files::file_io::is_surely_file(path);
@@ -1104,12 +1038,11 @@ fn info_record(path: &Path, marks: Option<(u8, u8)>) -> Vec<u8> {
     record
 }
 
-/// The values of `INFO_KEYS` after the path, for the regular file at `path` with the metadata
-/// `file` and the (mark bits, stars) `marks`, and the EXIF rows the info panel shows. The
-/// width and height are as stored, before the orientation turns the image. The format is the
-/// one the file's first bytes tell, or else its extension in lower case. Each value is
-/// `escaped`. Keywords are joined by "; ", and a ";" inside a keyword is written as "\;", so a
-/// script splits them at a "; " that has no backslash before it.
+/// The values of `INFO_KEYS` after the path, and the EXIF rows the info panel shows. The width and
+/// height are as stored, before the orientation turns the image. The format is the one the file's
+/// first bytes tell, or else its extension in lower case. Keywords are joined by "; ", and a ";"
+/// inside a keyword is written as "\;", so a script splits them at a "; " that has no backslash
+/// before it.
 fn info_values(
     path: &Path,
     file: &std::fs::Metadata,
@@ -1153,9 +1086,8 @@ fn info_values(
     (values, exif_rows)
 }
 
-/// Returns the keys of `--remote info`'s lines, in their order: each of `INFO_KEYS`, and then
-/// for each EXIF row "exif." and its field (`exif::FIELDS`), such as "exif.focal_length".
-/// Scripts read them, so src/frozen-1.0.txt pins them (`info_key` lines).
+/// In their order: each of `INFO_KEYS`, and then for each EXIF row "exif." and its field, such as
+/// "exif.focal_length". src/frozen-1.0.txt pins them (`info_key` lines).
 pub(crate) fn info_keys() -> Vec<String> {
     let exif = (crate::metadata::exif::FIELDS.iter()).map(|f| format!("exif.{}", f.0));
     (INFO_KEYS.iter().map(|k| k.to_string()))
@@ -1163,10 +1095,9 @@ pub(crate) fn info_keys() -> Vec<String> {
         .collect()
 }
 
-/// Returns `value` as `--remote info` writes it, so it stays one value on one line and a
-/// script can undo it: a backslash as `\\`, a tab as `\t`, a line feed as `\n`, a carriage
-/// return as `\r`, and each byte of `also` with a backslash before it. Every other byte stays
-/// as it is.
+/// So that the value stays on one line and a script can undo it: a backslash as `\\`, a tab as
+/// `\t`, a line feed as `\n`, a carriage return as `\r`, and each byte of `also` with a backslash
+/// before it.
 fn escaped(value: &[u8], also: &[u8]) -> Vec<u8> {
     let mut out = Vec::with_capacity(value.len());
     for &byte in value {
@@ -1182,9 +1113,9 @@ fn escaped(value: &[u8], also: &[u8]) -> Vec<u8> {
     out
 }
 
-/// Returns how many records of `--remote info` the window had still to send when its answer
-/// `answer` to `command` ended, as when the window closed meanwhile. A blank line ends each
-/// record, and no value holds a line break. It is 0 for any other command.
+/// The records of `--remote info` that the window had still to send when its answer ended, as when
+/// it closed meanwhile. A blank line ends each record, and no value holds a line break. 0 for any
+/// other command.
 fn info_records_missing(command: &str, answer: &[u8]) -> usize {
     if !is_info(command) {
         return 0;
@@ -1197,21 +1128,18 @@ fn info_records_missing(command: &str, answer: &[u8]) -> usize {
     asked.saturating_sub(records)
 }
 
-/// Whether the answer `answer` to `command` ends inside a path. The answers of `current`,
-/// `selection` and `select` are paths that each end in a NUL byte, so such an answer was cut
-/// short, as when the window closed meanwhile.
+/// The answers of `current`, `selection` and `select` are paths that each end in a NUL byte, so an
+/// answer that ends inside one was cut short, as when the window closed meanwhile.
 fn is_cut_in_a_path(command: &str, answer: &[u8]) -> bool {
     let has_paths = matches!(command.trim(), "current" | "selection");
     let has_paths = has_paths || command.starts_with("select ");
     has_paths && answer.last().is_some_and(|&byte| byte != 0)
 }
 
-/// Glimt's runtime folder, which only the user can reach. It holds the sockets, and the sidecar
-/// locks outside a Flatpak (`sidecar_locks_runtime_dir`).
+/// Only the user can reach it. It holds the sockets, and the sidecar locks outside a Flatpak.
 pub(crate) fn runtime_dir() -> Option<PathBuf> {
     // Tests have a runtime folder of their own under their home, as they have for Glimt's other
-    // folders (`config::xdg_dir`). Before, a test made its sockets beside those of the Glimt
-    // that the user ran.
+    // folders (`config::xdg_dir`).
     #[cfg(test)]
     let runtime = crate::files::config::test_home().join("runtime");
     #[cfg(not(test))]
@@ -1220,11 +1148,10 @@ pub(crate) fn runtime_dir() -> Option<PathBuf> {
     own_glimt_folder(glimt_folder_for(&runtime, flatpak_id.as_deref(), |_| false))
 }
 
-/// Glimt's runtime folder for the sidecar locks, which native windows and Flatpak windows share,
-/// so that neither writes over the other's edit of a sidecar. The Flatpak is given the host's
-/// folder, `$XDG_RUNTIME_DIR/glimt`, by its manifest (`--filesystem=xdg-run/glimt:create`), and
-/// takes its locks there where the sandbox shows it, a mount of the host's folder. Elsewhere it
-/// takes them in its own runtime folder, as before, which only its own windows share (#170).
+/// Shared by native windows and Flatpak windows, so that neither writes over the other's edit of a
+/// sidecar. The Flatpak is given the host's folder, `$XDG_RUNTIME_DIR/glimt`, by its manifest
+/// (`--filesystem=xdg-run/glimt:create`), and takes its locks there where the sandbox shows it.
+/// Elsewhere it takes them in its own runtime folder, which only its own windows share (#170).
 pub(crate) fn sidecar_locks_runtime_dir() -> Option<PathBuf> {
     let own = runtime_dir()?;
     let Some(flatpak_id) = std::env::var_os("FLATPAK_ID") else {
@@ -1244,9 +1171,8 @@ pub(crate) fn sidecar_locks_runtime_dir() -> Option<PathBuf> {
     own_glimt_folder(folder)
 }
 
-/// Returns Glimt's folder in the runtime folder `runtime`: the app's own one in a Flatpak of id
-/// `flatpak_id`, where its instances share it, unless `is_shown_from_host` says that the sandbox
-/// shows the host's Glimt folder, which native windows use too.
+/// The app's own one in a Flatpak of id `flatpak_id`, where its instances share it, unless
+/// `is_shown_from_host` says that the sandbox shows the host's Glimt folder.
 fn glimt_folder_for(
     runtime: &std::path::Path,
     flatpak_id: Option<&std::ffi::OsStr>,
@@ -1259,7 +1185,7 @@ fn glimt_folder_for(
     }
 }
 
-/// Returns `dir`, Glimt's runtime folder, when it is this user's own or not there yet.
+/// `None` when it is not this user's own.
 fn own_glimt_folder(dir: PathBuf) -> Option<PathBuf> {
     // A folder of this name may be another user's, where $XDG_RUNTIME_DIR is not private as it
     // should be (/tmp). Its sockets would be theirs to answer, and its locks theirs to hold.
@@ -1270,21 +1196,19 @@ fn own_glimt_folder(dir: PathBuf) -> Option<PathBuf> {
     is_own_or_missing(&dir, uid).then_some(dir)
 }
 
-/// Returns Glimt's own folder in the runtime folder `dir`. Windows of every version must find
-/// each other's sockets and take the same sidecar locks there, so its name is pinned in
-/// src/frozen-1.0.txt.
+/// Windows of every version must find each other's sockets and take the same sidecar locks there,
+/// so its name is pinned in src/frozen-1.0.txt.
 pub(crate) fn glimt_folder_in(dir: &std::path::Path) -> PathBuf {
     dir.join("glimt")
 }
 
-/// Returns `$XDG_RUNTIME_DIR` as given in `set`, or `None` when it is unset, empty or relative.
-/// A relative one would put the sockets and locks in the current folder, and the XDG spec says
-/// to ignore it, as `config::xdg_base` does for the other XDG folders.
+/// `None` when `$XDG_RUNTIME_DIR` is unset, empty or relative. A relative one would put the sockets
+/// and locks in the current folder, and the XDG spec says to ignore it.
 fn runtime_dir_from(set: Option<std::ffi::OsString>) -> Option<PathBuf> {
     set.map(PathBuf::from).filter(|p| p.is_absolute())
 }
 
-/// Whether `dir` is a folder of user `uid`, not a link, or not there yet (made by `listen`).
+/// Not a link. `listen` makes a missing one.
 fn is_own_or_missing(dir: &std::path::Path, uid: u32) -> bool {
     match crate::files::file_io::look_at(dir).metadata() {
         Ok(m) => m.is_dir() && m.uid() == uid,
@@ -1292,9 +1216,8 @@ fn is_own_or_missing(dir: &std::path::Path, uid: u32) -> bool {
     }
 }
 
-/// Finds this Glimt's name (`instance_id`) once. In a Flatpak that reads /.flatpak-info, so
-/// `main` calls it first, before any thread starts and before the window opens, and the window
-/// never reads it.
+/// Once. In a Flatpak that reads /.flatpak-info, so `main` calls it first, before any thread starts
+/// and before the window opens.
 pub fn find_instance_id() {
     INSTANCE_ID.get_or_init(|| {
         let info = (crate::files::external::in_flatpak())
@@ -1304,12 +1227,9 @@ pub fn find_instance_id() {
     });
 }
 
-/// Returns the name of the Glimt with the process ID `pid`, in a Flatpak whose /.flatpak-info
-/// reads `info`. The name goes into the names of files and sockets (`journal::new_name`,
-/// `file_io::instance_tag`, `socket_name`), so the Flatpak's instance ID keeps only letters,
-/// digits, `-` and `_`, and at most 64 of them. Every other character is written as `_`, so
-/// that a `/`, a dot or a control character in a crafted file cannot put a log in another
-/// folder or give it a hidden name.
+/// `info` is the text of a Flatpak's /.flatpak-info. The name goes into the names of files and
+/// sockets, so the Flatpak's instance ID keeps only letters, digits, `-` and `_`, and at most 64 of
+/// them, so that a crafted file cannot put a log in another folder or give it a hidden name.
 fn instance_id_from(info: Option<&str>, pid: u32) -> String {
     let instance = info.and_then(|i| i.lines().find_map(|l| l.strip_prefix("instance-id=")));
     let is_plain = |c: char| c.is_ascii_alphanumeric() || c == '-' || c == '_';
@@ -1321,20 +1241,17 @@ fn instance_id_from(info: Option<&str>, pid: u32) -> String {
     instance.map_or_else(|| pid.to_string(), |i| format!("{}-{pid}", name_part(i)))
 }
 
-/// This Glimt's name. It is its process ID, and in a Flatpak, where every instance can have
-/// the same process ID, the Flatpak instance ID too (a new window from Ctrl+N shares the
-/// instance), as `find_instance_id` found it at start. Without that, as in the tests, it is the
-/// process ID.
+/// Its process ID, and in a Flatpak, where every instance can have the same process ID, the Flatpak
+/// instance ID too (a new window from Ctrl+N shares the instance).
 pub fn instance_id() -> &'static str {
     INSTANCE_ID.get_or_init(|| std::process::id().to_string())
 }
 
-/// Listen as `name` instead of the process ID.
+/// Instead of the process ID.
 pub fn set_name(name: String) {
     keep_given_name(Some(name));
 }
 
-/// Keeps `name` as the name this Glimt was given (`--name`, or `--remote name`), or none.
 pub(crate) fn keep_given_name(name: Option<String>) {
     let mut given = lock_even_if_poisoned(&GIVEN_NAME);
     #[cfg(test)]
@@ -1342,7 +1259,7 @@ pub(crate) fn keep_given_name(name: Option<String>) {
     *given = name;
 }
 
-/// Keeps `id` as the ID this Glimt listens as, or none while it does not listen.
+/// None while this Glimt does not listen.
 pub(crate) fn keep_listening_as(id: Option<String>) {
     let mut listening = lock_even_if_poisoned(&LISTENING_AS);
     #[cfg(test)]
@@ -1350,61 +1267,56 @@ pub(crate) fn keep_listening_as(id: Option<String>) {
     *listening = id;
 }
 
-/// The `--name` given, if any.
 pub fn given_name() -> Option<String> {
     lock_even_if_poisoned(&GIVEN_NAME).clone()
 }
 
-/// Whether `name` is a process ID, which has only digits. With `--name` it reaches the Glimt of
-/// that process ID with `--remote`, but a window never takes it as its own name, because it
-/// could be another Glimt's.
+/// Only digits. With `--name` it reaches the Glimt of that process ID with `--remote`, but a window
+/// never takes it as its own name, because it could be another Glimt's.
 pub fn is_process_id(name: &str) -> bool {
     !name.is_empty() && name.len() <= 10 && name.chars().all(|c| c.is_ascii_digit())
 }
 
-/// Whether `name` cannot be taken for a process ID or a path. It holds letters, digits, - and
-/// _, and is short enough for the socket's path (at most 108 bytes).
+/// Whether `name` cannot be taken for a process ID or a path. It holds letters, digits, - and _,
+/// and is short enough for the socket's path (at most 108 bytes).
 pub fn valid_name(name: &str) -> bool {
     let ok = |c: char| c.is_alphanumeric() || c == '-' || c == '_';
     name.chars().all(ok) && !name.chars().all(|c| c.is_ascii_digit()) && name.len() <= 64
 }
 
-/// Whether a window may take `name` as its own (`rename`): a `valid_name` whose socket fits.
+/// A `valid_name` whose socket fits.
 pub fn can_be_window_name(name: &str) -> bool {
     !name.is_empty() && valid_name(name) && name_fits(name)
 }
 
-/// Whether the socket of `--name name` fits in the bytes a socket's path may have here. In a
-/// Flatpak its folder alone takes some 60.
+/// In the bytes a socket's path may have. In a Flatpak its folder alone takes some 60.
 pub fn name_fits(name: &str) -> bool {
     socket(name).is_none_or(|p| socket_path_fits(&p))
 }
 
-/// Whether a client can connect to a socket at `path`. A longer path can be made, by a link,
-/// but no client reaches the socket by it, because a socket's address holds at most 107 bytes.
+/// A longer path can be made, by a link, but no client reaches the socket by it, because a socket's
+/// address holds at most 107 bytes.
 fn socket_path_fits(path: &Path) -> bool {
     path.as_os_str().len() <= 107
 }
 
-/// Returns whether `command` may read the folder again or open another, so that behind a waiting
-/// select it waits its turn, and the select is answered for the list it was sent to: another
-/// script's open, subfolders, a slideshow with its subfolders, and run, whose ParentFolder,
-/// HomeFolder, Back or Refresh read a folder. Other queries and commands are done at once, as
-/// without it.
+/// Whether `command` may read the folder again or open another, so that behind a waiting select it
+/// waits its turn, and the select is answered for the list it was sent to. `run` may, by
+/// ParentFolder, HomeFolder, Back or Refresh.
 fn may_relist(command: &str) -> bool {
     ["open ", "subfolders", "slideshow", "run "]
         .iter()
         .any(|c| command.trim_start().starts_with(c))
 }
 
-/// Whether `command` is `open`, which replaces a look-up that has not answered.
+/// It replaces a look-up that has not answered.
 fn is_open(command: &str) -> bool {
     command.trim_start().starts_with("open ")
 }
 
-/// Whether `words` is one of `COMMANDS`, with a path where it takes one and none where it does
-/// not. `open` takes one path, and `select` any number of files. A choice in brackets
-/// ([on|off]) may be left out, as may `title`'s words.
+/// With a path where the command takes one and none where it does not. `open` takes one path, and
+/// `select` any number of files. A choice in brackets ([on|off]) may be left out, as may `title`'s
+/// words.
 pub fn is_known_command(words: &[String]) -> bool {
     (COMMANDS.iter()).any(|(c, _)| {
         let mut parts = c.split(' ');
@@ -1412,8 +1324,7 @@ pub fn is_known_command(words: &[String]) -> bool {
             return false;
         }
         match parts.next() {
-            // A choice of words ("on|off") takes one of them, alone. In brackets, it may take
-            // none.
+            // A choice of words ("on|off") takes one of them, alone. In brackets, it may take none.
             Some(choices) if choices.contains('|') => {
                 let optional = choices.starts_with('[');
                 let choices = choices.trim_matches(|c| c == '[' || c == ']');
@@ -1431,22 +1342,19 @@ pub fn is_known_command(words: &[String]) -> bool {
     })
 }
 
-/// Whether a window took a command but gave no answer within `WAIT`.
+/// A window took a command but gave no answer within `WAIT`.
 pub fn timed_out() -> bool {
     TIMED_OUT.load(std::sync::atomic::Ordering::Relaxed)
 }
 
-/// Whether a window answered that it did not do the command.
 fn was_not_done() -> bool {
     WAS_NOT_DONE.load(std::sync::atomic::Ordering::Relaxed)
 }
 
-/// Chooses the exit code of `--remote` and `--remote-all` from what the windows that took the
-/// command did: whether one `answered` in time, whether one `timed_out`, and whether one
-/// answered that it did `not_done` it. A window that did not answer while another one did has
-/// not done the command, as far as the client knows, so that is `NOT_DONE`, and a script that
-/// retries on `NOT_TAKEN` does not do it twice in the windows that did. Returns `None` when no
-/// window said no and none was silent, so the command was done or no Glimt took it.
+/// From what the windows that took the command did. A window that did not answer while another one
+/// did has not done the command, as far as the client knows, so that is `NOT_DONE`, and a script
+/// that retries on `NOT_TAKEN` does not do it twice in the windows that did. `None` when the
+/// command was done or no Glimt took it.
 fn exit_code(answered: bool, timed_out: bool, not_done: bool) -> Option<i32> {
     match (not_done || (answered && timed_out), timed_out) {
         (true, _) => Some(NOT_DONE),
@@ -1455,28 +1363,25 @@ fn exit_code(answered: bool, timed_out: bool, not_done: bool) -> Option<i32> {
     }
 }
 
-/// The ID that this Glimt listens as, which is its --name or else its process ID.
+/// The --name, or else the process ID.
 fn socket_id() -> String {
     given_name().unwrap_or_else(|| instance_id().to_owned())
 }
 
-/// The ID of the socket that this Glimt listens on, which `--remote` reaches this window alone
-/// by. It is `socket_id()` until the socket is bound.
+/// `--remote` reaches this window alone by it. It is `socket_id()` until the socket is bound.
 fn own_socket_id() -> String {
     lock_even_if_poisoned(&LISTENING_AS)
         .clone()
         .unwrap_or_else(socket_id)
 }
 
-/// The IDs that `--name` reaches this window by, as the %id% of the window title and
-/// `--remote identify` show them: its name or process ID, and for a window that shares its name
-/// with another, the name and its own ID, as `left (4242)`.
+/// As the %id% of the window title and `--remote identify` show them: the name or process ID, and
+/// for a window that shares its name with another, the name and its own ID, as `left (4242)`.
 pub fn window_id() -> String {
     shown_id(&own_socket_id())
 }
 
-/// Returns the socket ID `id` as the user reads it: `NAME.ID` as `NAME (ID)`, and any other as
-/// it is.
+/// `NAME.ID` as `NAME (ID)`, and any other as it is.
 fn shown_id(id: &str) -> String {
     match id.split_once('.') {
         Some((name, own)) => format!("{name} ({own})"),
@@ -1484,10 +1389,9 @@ fn shown_id(id: &str) -> String {
     }
 }
 
-/// Whether the socket at `path` is one of the windows that `--name name` reaches: the first
-/// one's `glimt-NAME.sock`, or `glimt-NAME.ID.sock` of a window that shares the name, which its
-/// own ID after the dot reaches too. A name holds no dot, so the part before the first dot is
-/// the name.
+/// Whether `--name name` reaches the socket at `path`: the first window's `glimt-NAME.sock`, or
+/// `glimt-NAME.ID.sock` of a window that shares the name, which its own ID after the dot reaches
+/// too. A name holds no dot.
 fn is_named(path: &std::path::Path, name: &str) -> bool {
     let stem = path.file_stem().and_then(|s| s.to_str());
     let Some(id) = stem.and_then(|s| s.strip_prefix("glimt-")) else {
@@ -1503,20 +1407,18 @@ fn socket(id: &str) -> Option<PathBuf> {
     runtime_dir().map(|d| d.join(socket_name(id)))
 }
 
-/// Returns the name of the socket of the Glimt named `id` (its --name or process ID) in the
-/// runtime folder.
+/// `id` is a --name or process ID.
 pub fn socket_name(id: &str) -> String {
     format!("glimt-{id}.sock")
 }
 
-/// Returns the lock file of the socket at `path`, `glimt-ID.lock`, which a window holds while it
-/// replaces a socket left there or links its own to it (`bind_socket`, `link_socket`). Windows
-/// of every version must take the same one, so its name is pinned in src/frozen-1.0.txt.
+/// `glimt-ID.lock`, which a window holds while it replaces a socket left there or links its own to
+/// it. Windows of every version must take the same one, so its name is pinned in
+/// src/frozen-1.0.txt.
 pub(crate) fn socket_lock(path: &std::path::Path) -> std::path::PathBuf {
     path.with_extension("lock")
 }
 
-/// Send `command` to the socket at `path`, and print what it answers (`print_answer`).
 fn send_and_print_answer(path: &std::path::Path, command: &str) -> bool {
     send_command(path, command).is_some_and(|stream| {
         print_answer(path, read_answer(stream, command), command);
@@ -1524,8 +1426,8 @@ fn send_and_print_answer(path: &std::path::Path, command: &str) -> bool {
     })
 }
 
-/// Sends `command` to the socket at `path`. Returns the connection, which the answer comes on,
-/// or `None` when no Glimt takes the command there.
+/// Returns the connection, which the answer comes on, or `None` when no Glimt takes the command
+/// there.
 fn send_command(path: &std::path::Path, command: &str) -> Option<UnixStream> {
     let mut stream = UnixStream::connect(path).ok()?;
     writeln!(stream, "{command}").ok()?;
@@ -1534,9 +1436,9 @@ fn send_command(path: &std::path::Path, command: &str) -> Option<UnixStream> {
     Some(stream)
 }
 
-/// Sends `command` to each socket of `sockets`, and then prints what each answers, in the same
-/// order. So every window starts the command at once, and a command sent with `--wait` does
-/// not wait for one window's work before the next window gets it. Returns how many took it.
+/// To each first, and then prints what each answers, in the same order, so a command sent with
+/// `--wait` does not wait for one window's work before the next window gets it. Returns how many
+/// took it.
 fn send_to_each(sockets: impl IntoIterator<Item = PathBuf>, command: &str) -> usize {
     let sent: Vec<_> = (sockets.into_iter())
         .filter_map(|path| Some((send_command(&path, command)?, path)))
@@ -1548,11 +1450,9 @@ fn send_to_each(sockets: impl IntoIterator<Item = PathBuf>, command: &str) -> us
     taken
 }
 
-/// Reads the answer to `command` on each connection of `sent`, all at once, each in a thread of
-/// its own, and gives each to `each` with its socket's path, in the order of `sent`. A window
-/// whose answer is not read stops when its socket is full, and the window's time limit for a
-/// write then cuts its answer short. So a long `info` or `selection` from one window would be
-/// cut while the client still read another window's answer.
+/// All at once, each in a thread of its own, as a window whose answer is not read stops when its
+/// socket is full, and its time limit for a write then cuts its answer short. Each answer goes to
+/// `each` with its socket's path, in the order of `sent`.
 fn read_each_answer(
     sent: Vec<(UnixStream, PathBuf)>,
     command: &str,
@@ -1564,7 +1464,6 @@ fn read_each_answer(
     crate::support::threads::at_once(reading, |(answer, path)| each(path, answer));
 }
 
-/// Returns how long the client waits for the window's answer to `command`.
 fn client_limit(command: &str) -> std::time::Duration {
     match command.starts_with(WAIT_WORD) {
         // The window's listener says "no answer" a second after `OUTCOME_WAIT`.
@@ -1573,16 +1472,14 @@ fn client_limit(command: &str) -> std::time::Duration {
     }
 }
 
-/// Reads the window's answer to `command` on `s` until the window closes the connection.
-/// Returns the bytes that came, with the error when the answer did not end within the time
-/// limit or the connection failed.
+/// Until the window closes the connection. Returns the bytes that came, with the error when the
+/// answer did not end within the time limit or the connection failed.
 fn read_answer(s: UnixStream, command: &str) -> (Vec<u8>, std::io::Result<usize>) {
     let _ = s.set_read_timeout(Some(client_limit(command)));
     read_answer_up_to(s, MOST_ANSWER)
 }
 
-/// Reads from `s` until it is closed, but at most `most` bytes. Returns the bytes that came,
-/// with an error when they were more than `most` or the reading failed.
+/// With an error when there were more than `most` bytes or the reading failed.
 fn read_answer_up_to(mut s: UnixStream, most: u64) -> (Vec<u8>, std::io::Result<usize>) {
     let mut answer = Vec::new();
     let read = copy_limited(&mut s, &mut answer, most + 1).and_then(|n| match n > most {
@@ -1595,11 +1492,10 @@ fn read_answer_up_to(mut s: UnixStream, most: u64) -> (Vec<u8>, std::io::Result<
     (answer, read)
 }
 
-/// Prints the answer `answer` that the window at `path` gave to `command` to standard output,
-/// and `read` tells how its reading ended. A command that the window did not do has its reason
-/// printed on standard error instead. A window of 0.75 or older closes without an answer to a
-/// command, which reads as done. An answer that was cut short, as when the window closed
-/// meanwhile, is printed as far as it came and told as not done.
+/// To standard output, or the reason on standard error for a command that the window did not do.
+/// `read` tells how the reading ended. A window of 0.75 or older closes without an answer to a
+/// command, which reads as done. An answer that was cut short is printed as far as it came and told
+/// as not done.
 fn print_answer(
     path: &std::path::Path,
     (answer, read): (Vec<u8>, std::io::Result<usize>),
@@ -1637,9 +1533,8 @@ fn print_answer(
     }
 }
 
-/// The sockets in `dir`, whether or not a Glimt answers on them. A command is sent to these,
-/// without a test of each socket first, which would be a connection of its own, without a
-/// command, to every window.
+/// Whether or not a Glimt answers on them. A test of each socket first would be a connection of its
+/// own, without a command, to every window.
 fn socket_files(dir: Option<PathBuf>) -> Vec<PathBuf> {
     let entries = dir.and_then(|d| std::fs::read_dir(d).ok());
     entries
@@ -1651,11 +1546,9 @@ fn socket_files(dir: Option<PathBuf>) -> Vec<PathBuf> {
         .collect()
 }
 
-/// Whether a Glimt in the runtime folder `dir` answers, one that `--name name` reaches
-/// (`is_named`) when `name` is given. Only those sockets are connected to, so the windows of
-/// other names see no connection. A socket that does not answer is left alone, because a
-/// Glimt that is starting refuses connections between binding its socket and listening on it,
-/// and removing it then would leave that Glimt without remote control.
+/// One that `--name name` reaches when `name` is given: only those sockets are connected to, so the
+/// windows of other names see no connection. A socket that does not answer is left alone, because a
+/// Glimt that is starting refuses connections between binding its socket and listening on it.
 /// shortcut: the socket of a Glimt that crashed stays until the runtime folder is cleared at
 /// logout, and costs one refused connection each time; remove such sockets at start, under
 /// `bind_socket`'s lock, if they ever pile up.
@@ -1664,7 +1557,7 @@ fn is_running(dir: Option<PathBuf>, name: Option<&str>) -> bool {
     sockets.any(|p| name.is_none_or(|name| is_named(&p, name)) && UnixStream::connect(p).is_ok())
 }
 
-/// Sends `command` to the Glimt used last, or else to another one. Returns false if none runs.
+/// Or else to another one. False if none runs.
 pub fn send(command: &str) -> bool {
     let last = runtime_dir()
         .and_then(|d| crate::images::decode::read_text(d.join(FOCUSED_FILE)).ok())
@@ -1677,25 +1570,22 @@ pub fn send(command: &str) -> bool {
         .any(|p| send_and_print_answer(p, command))
 }
 
-/// Sends `command` to every Glimt started with `--name name`, as several windows may share a
-/// name, in the runtime folder `dir`. Returns false if none runs. Only their sockets are
-/// connected to, so the windows of other names see no connection.
+/// To every Glimt started with `--name name`, as several windows may share a name. False if none
+/// runs. Only their sockets are connected to, so the windows of other names see no connection.
 pub fn send_to(dir: Option<PathBuf>, name: &str, command: &str) -> bool {
     let named = socket_files(dir).into_iter().filter(|p| is_named(p, name));
     send_to_each(named, command) > 0
 }
 
-/// Send `command` to every running Glimt. Returns how many got it.
+/// Returns how many got it.
 pub fn send_all(command: &str) -> usize {
     send_to_each(socket_files(runtime_dir()), command)
 }
 
-/// `glimt --remote` and `--remote-all`. It sends `words` (the command and its arguments) to the
-/// Glimt used last, to the one of `start`'s --name, or to every one, and `paths` are `select`'s
-/// files, whole. With `start`'s --wait, a command that is no query is answered only when the
-/// work it started has ended. Returns `None` once the command is done and its answer printed,
-/// or the path to open when `open` finds no Glimt running. It exits with `NOT_SENT` for a
-/// command that cannot be sent, and with what `exit_code` chooses from the windows' answers.
+/// `glimt --remote` and `--remote-all`. `words` are the command and its arguments, and `paths`
+/// `select`'s files, whole. Returns `None` once the command is done and its answer printed, or the
+/// path to open when `open` finds no Glimt running. It exits with `NOT_SENT` for a command that
+/// cannot be sent, and with what `exit_code` chooses from the windows' answers.
 pub fn client(
     words: &[String],
     paths: &[std::ffi::OsString],
@@ -1716,8 +1606,8 @@ pub fn client(
         std::process::exit(NOT_SENT);
     }
     let mut command = words.join(" ");
-    // select and info send whole paths after a NUL each, because names may hold spaces. A line
-    // ends the command.
+    // select and info send whole paths after a NUL each, because names may hold spaces. A line ends
+    // the command.
     if now[0] == "select" || (now[0] == "info" && !paths.is_empty()) {
         if paths.len() > MAX_SELECT {
             eprintln!("glimt: {} takes at most {} files", now[0], MAX_SELECT);
@@ -1740,8 +1630,8 @@ pub fn client(
         }
         command = format!("{} {}", words[0], sent.join("\0"));
     }
-    // A name that is not UTF-8 cannot go in the text sent, and made lossy it would name no
-    // file. With no Glimt to send it to, this one opens it, by its own name.
+    // A name that is not UTF-8 cannot go in the text sent, and made lossy it would name no file.
+    // With no Glimt to send it to, this one opens it, by its own name.
     if now[0] == "open"
         && let Some(path) = paths.iter().find(|p| p.to_str().is_none())
     {
@@ -1760,8 +1650,8 @@ pub fn client(
         command = format!("{} {}", words[0], open_path_sent(&path));
     }
     // A line ends a command at the window, so a line break in a file name would be read as a
-    // command of its own, such as quit. A window older than 0.86 takes a "\r" off the end of
-    // a path, so `open` would open another folder.
+    // command of its own, such as quit. A window older than 0.86 takes a "\r" off the end of a
+    // path, so `open` would open another folder.
     if command.contains('\n') || open_path(&command).is_some_and(|p| !can_be_sent(&p)) {
         eprintln!(
             "glimt: cannot send a line break in a command, or a line break or carriage return in a file name"
@@ -1796,15 +1686,14 @@ pub fn client(
     }
 }
 
-/// Whether the path `path` can be sent to a window: the line break ends a command there, and a
-/// window older than 0.86 takes a "\r" off the end of a line, also off a path's last byte.
+/// The line break ends a command at the window, and a window older than 0.86 takes a "\r" off the
+/// end of a line, also off a path's last byte.
 fn can_be_sent(path: &str) -> bool {
     !path.contains(['\n', '\r'])
 }
 
-/// Returns `path` of `--remote open` as it is sent to a window, or given to a new Glimt: a
-/// network location as it is, to be mounted there, and a path in full, because the window has
-/// another working folder.
+/// A network location as it is, to be mounted at the window, and a path in full, because the window
+/// has another working folder.
 fn open_path_sent(path: &str) -> String {
     if let Some(uri) = crate::files::external::network_location(path) {
         return uri.to_owned();
@@ -1813,8 +1702,8 @@ fn open_path_sent(path: &str) -> String {
     full.to_string_lossy().into_owned()
 }
 
-/// Listens for commands in the background and passes each line to `tx`, with where to answer
-/// for a query. Returns the reason when the window cannot listen.
+/// In the background: each line goes to `tx`, with where to answer. Returns the reason when the
+/// window cannot listen.
 pub fn listen(tx: mpsc::Sender<Sent>, ctx: eframe::egui::Context) -> Result<(), ShownText> {
     let Some(path) = socket(&socket_id()) else {
         return Err(ShownText::untranslated(
@@ -1870,8 +1759,8 @@ pub fn listen(tx: mpsc::Sender<Sent>, ctx: eframe::egui::Context) -> Result<(), 
     Ok(())
 }
 
-/// Returns the name that `command` gives the window, empty to take its name away, or `None`
-/// for another command.
+/// The name that `command` gives the window, empty to take its name away, or `None` for another
+/// command.
 fn name_asked(command: &str) -> Option<&str> {
     match command.trim() {
         "name" => Some(""),
@@ -1879,11 +1768,10 @@ fn name_asked(command: &str) -> Option<&str> {
     }
 }
 
-/// Gives this window the --name `name`, or none, and listens for `--remote` by the rule it
-/// started with (`listens`): one that did not, with remote control off, starts to with a name,
-/// and stops again when the name is taken away. Returns `Err(None)` for a name that a window
-/// cannot take, and the reason when the window cannot listen by it. The window then keeps the
-/// name it had. It renames the socket, so it is called in a thread of its own.
+/// Listens by the rule the window started with (`listens`): one that did not, with remote control
+/// off, starts to with a name, and stops again when the name is taken away. `Err(None)` is a name
+/// that a window cannot take, and otherwise the reason; the window then keeps the name it had. It
+/// renames the socket, so it is called in a thread of its own.
 fn name_this_window(
     name: Option<&str>,
     listens_without_name: bool,
@@ -1911,16 +1799,14 @@ fn name_this_window(
     Ok(())
 }
 
-/// Whether a window listens for `--remote`: when it does without a name (`listens_without_name`,
-/// with remote control on in Preferences at start, or in a kiosk), or when it has a name, as
-/// a name is only of use with remote control. The same rule holds at start and for a name
-/// given or taken away later.
+/// Without a name when remote control was on in Preferences at start, or in a kiosk
+/// (`listens_without_name`), and always with a name, as a name is only of use with remote control.
 fn listens(listens_without_name: bool, has_name: bool) -> bool {
     listens_without_name || has_name
 }
 
-/// Stops listening for `--remote` and forgets the name, for a window that listened only because
-/// it had one. A client that is being answered still gets its answer.
+/// And forgets the name, for a window that listened only because it had one. A client that is being
+/// answered still gets its answer.
 // shortcut: the accept thread keeps waiting on the listener, which no client reaches once its
 // socket is removed, so one thread and socket stay for each name taken away; end the thread if
 // names are taken away often.
@@ -1931,23 +1817,19 @@ fn stop_listening() {
     keep_given_name(None);
 }
 
-/// Takes the clients of `listener`, each served by `serve` in a thread of its own, and at most
-/// `most` at once. A thread for each client means that a client waiting for the window (a
-/// folder of 500,000 files still being read, a dialog open) holds up no other. The window's
-/// answer is waited for as long as it takes, and the client has the one time limit, so there is
-/// one outcome when it runs out: "no answer" and exit 1, never an empty answer taken for "all
-/// found". A client over `most` waits, accepted (up to `MOST_ACCEPTED_WAITING`) and then in the
-/// socket's queue, so clients that never end cannot take a thread each. `serve` is given the
-/// client's place, which it may give back before it ends, as a command sent with `--wait` does.
+/// Each client is served by `serve` in a thread of its own, at most `most` at once, so a client
+/// waiting for the window (a folder of 500,000 files still being read, a dialog open) holds up no
+/// other. A client whose time runs out is told "no answer", never given an empty answer taken for
+/// "all found". `serve` may give the client's place back before it ends, as a command sent with
+/// `--wait` does.
 fn serve_clients(
     listener: UnixListener,
     most: usize,
     serve: impl Fn(UnixStream, ClientPlace) + Clone + Send + 'static,
 ) {
     // Each client is accepted as soon as it connects, so that its time is counted from then
-    // (`ClientPlace::accepted`), also while it waits for a place. Before, a client waited for a
-    // place in the socket's queue, and its time was counted from when a thread took it, so its
-    // command could be done after the client had been told "no answer".
+    // (`ClientPlace::accepted`), also while it waits for a place, and its command is never done
+    // after the client has been told "no answer".
     let (accepted, waiting) = mpsc::sync_channel(MOST_ACCEPTED_WAITING);
     // A command counts as work once the window takes it.
     threads::spawn(Busy::NoPointer(Unwaited::LastsWithTheWindow), move || {
@@ -1957,8 +1839,8 @@ fn serve_clients(
                 std::thread::sleep(std::time::Duration::from_millis(100));
                 continue;
             };
-            // The client is counted from here, before its query is read, so a client that came
-            // just before the socket went is waited for at closing too.
+            // The client is counted from here, before its query is read, so a client that came just
+            // before the socket went is waited for at closing too.
             let client = UnfinishedAnswer::new();
             if accepted
                 .send((stream, std::time::Instant::now(), client))
@@ -1968,9 +1850,9 @@ fn serve_clients(
             }
         }
     });
-    // A free place is a message in this channel: taken before a client is served, and given
-    // back when its thread is done, or earlier by a command sent with `--wait`, which takes a
-    // place of `waiting_places` instead.
+    // A free place is a message in this channel: taken before a client is served, and given back
+    // when its thread is done, or earlier by a command sent with `--wait`, which takes a place of
+    // `waiting_places` instead.
     let (free, places) = mpsc::channel();
     for _ in 0..most {
         let _ = free.send(());
@@ -1988,9 +1870,8 @@ fn serve_clients(
     }
 }
 
-/// Returns how long the client of `line` waits for its answer, as the window counts it, where a
-/// client waits `wait` for a command sent without `--wait`. A command sent with `--wait` is
-/// answered when its work has ended, so it has longer.
+/// As the window counts it, where a client waits `wait` for a command sent without `--wait`. A
+/// command sent with `--wait` is answered when its work has ended, so it has longer.
 fn client_waits(line: &str, wait: std::time::Duration) -> std::time::Duration {
     match line.starts_with(WAIT_WORD) {
         true => OUTCOME_WAIT,
@@ -1998,10 +1879,9 @@ fn client_waits(line: &str, wait: std::time::Duration) -> std::time::Duration {
     }
 }
 
-/// Returns the time by which the window does a command whose reading started at
-/// `read_started` and whose client waits `client_waits`, or else answers it "not done". The
-/// client waits from when it has sent the line, which is after its reading started, so this
-/// comes `TIME_TO_ANSWER` before the client stops waiting.
+/// The time by which the window does a command, or else answers it "not done", `TIME_TO_ANSWER`
+/// before the client stops waiting. The client waits from when it has sent the line, which is after
+/// `read_started`.
 fn time_to_do(
     read_started: std::time::Instant,
     client_waits: std::time::Duration,
@@ -2009,10 +1889,9 @@ fn time_to_do(
     read_started + client_waits.saturating_sub(TIME_TO_ANSWER)
 }
 
-/// One client's commands, each passed to the window, and its answer to a query sent back. The
-/// client has `wait` (`WAIT`) to send each command, and the window a second more to answer it.
-/// A command sent with `--wait` gives the client's `place` back and takes one of
-/// `waiting_places` instead, so that the commands that wait for their work keep no query out.
+/// One client's commands, each passed to the window, and its answers sent back. The client has
+/// `wait` to send each command, and the window a second more to answer it. A command sent with
+/// `--wait` gives the client's `place` back and takes one of `waiting_places` instead.
 fn serve(
     stream: UnixStream,
     place: ClientPlace,
@@ -2028,16 +1907,13 @@ fn serve(
     // A client that does not read its answer holds its thread no longer than this either.
     let _ = stream.set_write_timeout(Some(wait));
     let mut out = stream.try_clone().ok();
-    // A client may send as much as `select` may, and no more, so a client that sends without
-    // end does not fill the memory.
-    // One byte more than a line may have, so that a line over it is told "too long" and not
-    // taken for one that the client ended by closing its side.
+    // One byte more than a line may have, so that a line over it is told "too long" and not taken
+    // for one that the client ended by closing its side.
     let most = MOST_FILES_LINE + 1;
-    // The client's time starts when it has sent its command. A command that was here whole when
-    // the client got its place may have been sent at any time since it was accepted, so its time
-    // is counted from then. A client still sending (a long select, blocked while it waited)
-    // starts its time after now. Before, a client that waited past `wait` for a place was closed
-    // without an answer, which it read as done.
+    // The client's time starts when it has sent its command. A command that was here whole when the
+    // client got its place may have been sent at any time since it was accepted, so its time is
+    // counted from then. A client still sending (a long select, blocked while it waited) starts its
+    // time after now.
     let (came, came_whole) = read_what_came(&stream, most);
     let mut client_started = Some(if came_whole { accepted_at } else { served });
     let until = served + wait;
@@ -2077,8 +1953,7 @@ fn serve(
             }
             drop(place.take());
         }
-        // Every command is answered, a query with what it asks and any other with whether it
-        // was done, so a script knows when its `run` was refused.
+        // Every command is answered, so a script knows when its `run` was refused.
         let (reply, answer) = mpsc::channel();
         // The client is counted until its answer is written, because `stop` waits for that at
         // closing.
@@ -2092,17 +1967,14 @@ fn serve(
             return;
         }
         ctx.request_repaint();
-        // The client gives up after `wait`, so a command that waits longer for a look-up that
-        // does not answer lets its thread and its place among `MOST_CLIENTS` go. The window
-        // has answered "not done" before then, and never does the command after
-        // `time_to_do`.
+        // The client gives up after `wait`, so a command that waits longer for a look-up that does
+        // not answer lets its thread and its place go. The window has answered "not done" before
+        // then, and never does the command after `time_to_do`.
         match answer.recv_timeout(limit) {
             Ok(bytes) => {
-                // `info` sends each file's record as it is read, until it has sent them all.
-                // Each part is written at once, so the client's time limit holds for each part.
-                // A part that does not come in time ends the answer, and the client tells that
-                // records are missing. Before, a file on a share that stopped answering held
-                // the thread for good.
+                // `info` sends each file's record as it is read. Each part is written at once, so
+                // the client's time limit holds for each part. A part that does not come in time
+                // ends the answer, and the client tells that records are missing.
                 let next_part = || comes_in_parts.then(|| answer.recv_timeout(limit).ok());
                 let rest = std::iter::from_fn(|| next_part().flatten());
                 for bytes in std::iter::once(bytes).chain(rest) {
@@ -2121,8 +1993,8 @@ fn serve(
                 return;
             }
             // When the window dropped the answer (too many waiting, or closing), closing the
-            // connection now would make the client read nothing, "all found" or "done". Kept
-            // open until after the client stops waiting, its time limit says "no answer".
+            // connection now would make the client read nothing, "all found" or "done". Kept open
+            // until after the client stops waiting, its time limit says "no answer".
             Err(mpsc::RecvTimeoutError::Disconnected) => {
                 drop(answering);
                 return std::thread::sleep(kept_open);
@@ -2132,9 +2004,8 @@ fn serve(
     }
 }
 
-/// Reads what the client on `stream` has sent so far, without waiting, up to `most` bytes.
-/// Returns it, and whether it holds the first command whole: its line break, or the client's
-/// end.
+/// Without waiting, up to `most` bytes. Returns what came, and whether it holds the first command
+/// whole: its line break, or the client's end.
 fn read_what_came(stream: &UnixStream, most: u64) -> (Vec<u8>, bool) {
     let mut came = Vec::new();
     if stream.set_nonblocking(true).is_err() {
@@ -2154,28 +2025,24 @@ fn read_what_came(stream: &UnixStream, most: u64) -> (Vec<u8>, bool) {
             Err(_) => break,
         }
     }
-    // A stream left non-blocking makes the reads that follow fail at once, which ends the
-    // command as one cut off by its time, and is told.
+    // A stream left non-blocking makes the reads that follow fail at once, which ends the command
+    // as one cut off by its time, and is told.
     let _ = stream.set_nonblocking(false);
     came.truncate(most as usize);
     (came, is_whole)
 }
 
-/// Returns how long `serve` keeps the connection of the command `line` open when the window
-/// dropped its answer, where a client of a command without `--wait` waits `wait`: until after
-/// the client stops waiting (`client_limit`), which is up to 2 s later than `client_waits`
-/// counts. Before, a command sent with `--wait` was closed a second before its client's limit,
-/// which then read an empty answer as "this Glimt does not know --wait".
+/// How long `serve` keeps the connection of the command `line` open when the window dropped its
+/// answer: until after the client stops waiting (`client_limit`), which is up to 2 s later than
+/// `client_waits` counts. Closed before, it would read as "this Glimt does not know --wait".
 fn kept_open_when_dropped(line: &str, wait: std::time::Duration) -> std::time::Duration {
     client_waits(line, wait) + std::time::Duration::from_secs(3)
 }
 
-/// Reads the next command, one line, from `reader`. A `select` or `info` may be as long as its
-/// files take, up to `MOST_FILES_LINE` bytes, and any other command at most `MOST_LINE` bytes,
-/// so a client that sends without a line break holds no more memory than that. A line that the
-/// client ended by closing its side is whole. Returns the reason for a line too long, not UTF-8
-/// or cut off by the time limit before its line break (`CUT_OFF`), which the client is told,
-/// and `None` when the client sent nothing more, at its end or within its time limit.
+/// One line. A `select` or `info` may be as long as its files take, up to `MOST_FILES_LINE` bytes,
+/// and any other command at most `MOST_LINE` bytes. A line that the client ended by closing its
+/// side is whole. Returns the reason, which the client is told, for a line too long, not UTF-8 or
+/// cut off by the time limit before its line break, and `None` when the client sent nothing more.
 fn read_command(reader: &mut impl BufRead) -> Option<Result<String, &'static str>> {
     let mut line = Vec::new();
     let mut read = read_line_limited(&mut *reader, MOST_LINE, &mut line);
@@ -2209,8 +2076,8 @@ fn read_command(reader: &mut impl BufRead) -> Option<Result<String, &'static str
     if ended(&line) {
         line.pop();
     }
-    // A "\r" before the line break is taken off, for a client that ends its lines with
-    // "\r\n", but not from the end of a path, where it is part of the file's name.
+    // A "\r" before the line break is taken off, for a client that ends its lines with "\r\n", but
+    // not from the end of a path, where it is part of the file's name.
     if line.ends_with(b"\r") && !ends_in_a_path(&line[..line.len() - 1]) {
         line.pop();
     }
@@ -2218,8 +2085,7 @@ fn read_command(reader: &mut impl BufRead) -> Option<Result<String, &'static str
     Some(String::from_utf8(line).map_err(|_| "not UTF-8"))
 }
 
-/// Whether `line` ends in a path: it is an `open`, `select` or `info` with files, and its last
-/// byte is not the NUL after a file.
+/// It is an `open`, `select` or `info` with files, and its last byte is not the NUL after a file.
 fn ends_in_a_path(line: &[u8]) -> bool {
     let line = line.trim_ascii_start();
     let line = line.strip_prefix(WAIT_WORD.as_bytes()).unwrap_or(line);
@@ -2228,10 +2094,10 @@ fn ends_in_a_path(line: &[u8]) -> bool {
     takes_paths.any(|w| line.starts_with(w.as_bytes())) && !line.ends_with(b"\0")
 }
 
-/// Makes the folder `dir` of the sockets private to the user, when it is the user's own. The
-/// folder is opened without following a link, and checked and changed through what was opened,
-/// so another user who swaps the name for a link meanwhile (where $XDG_RUNTIME_DIR is a shared
-/// folder such as /tmp) changes nothing of the user's. Returns the reason when it is not done.
+/// When it is the user's own. The folder is opened without following a link, and checked and
+/// changed through what was opened, so another user who swaps the name for a link meanwhile (where
+/// $XDG_RUNTIME_DIR is a shared folder such as /tmp) changes nothing of the user's. Returns the
+/// reason when it is not done.
 fn make_own_folder_private(dir: &Path) -> Result<(), ShownText> {
     use std::os::unix::fs::PermissionsExt;
     let not_own =
@@ -2262,7 +2128,7 @@ fn make_own_folder_private(dir: &Path) -> Result<(), ShownText> {
         .map_err(cannot)
 }
 
-/// Whether `dir` is there and not the user's own folder.
+/// It is there, and not the user's own folder.
 fn is_another_users_dir(dir: &std::path::Path) -> bool {
     let uid = crate::files::file_io::look_through(Path::new("/proc/self"))
         .metadata()
@@ -2270,17 +2136,15 @@ fn is_another_users_dir(dir: &std::path::Path) -> bool {
     uid.is_ok_and(|uid| !is_own_or_missing(dir, uid))
 }
 
-/// Whether this Glimt listens for --remote commands.
 pub fn listening() -> bool {
     LISTENING.load(std::sync::atomic::Ordering::Relaxed)
 }
 
-/// The socket at `path` for this Glimt. A socket left by a Glimt that did not close is replaced,
-/// but not one that a running Glimt (of the same `--name`) answers on. Returns `Err(None)` when
-/// a running Glimt answers on it, and `Err(Some(why))` when it cannot be made.
+/// A socket left by a Glimt that did not close is replaced. `Err(None)` when a running Glimt
+/// answers on it, and `Err(Some(why))` when it cannot be made.
 fn bind_socket(path: &std::path::Path) -> Result<UnixListener, Option<std::io::Error>> {
-    // The socket is bound first, which fails if it is there, so two Glimts of one name started
-    // at once cannot both find it free and then remove each other's.
+    // The socket is bound first, which fails if it is there, so two Glimts of one name started at
+    // once cannot both find it free and then remove each other's.
     let first = match UnixListener::bind(path) {
         Ok(listener) => return Ok(listener),
         Err(e) => e,
@@ -2288,8 +2152,8 @@ fn bind_socket(path: &std::path::Path) -> Result<UnixListener, Option<std::io::E
     if first.kind() != std::io::ErrorKind::AddrInUse {
         return Err(Some(first));
     }
-    // From here only one at a time, because another Glimt of this name could take the left
-    // socket over between our check and our remove, and lose its new one to us.
+    // From here only one at a time, because another Glimt of this name could take the left socket
+    // over between our check and our remove, and lose its new one to us.
     let _lock = crate::files::file_io::open_and_lock(&socket_lock(path)).map_err(Some)?;
     if answers(path) {
         return Err(None);
@@ -2299,10 +2163,10 @@ fn bind_socket(path: &std::path::Path) -> Result<UnixListener, Option<std::io::E
     bind_where_removed(path, removed)
 }
 
-/// Binds this Glimt's socket as `id`, at the path `socket` gives for an ID. A window whose
-/// --name `name` is taken already shares it, on a socket of its own: the name and its process
-/// ID. So does one whose socket of that name cannot be made, as when a socket left there
-/// cannot be removed, and why is printed. Returns the ID and what `bind_socket` gave for it.
+/// At the path `socket` gives for an ID. A window whose `name` is taken already shares it, on a
+/// socket of its own: the name and its process ID. So does one whose socket of that name cannot be
+/// made, as when a socket left there cannot be removed, and why is printed. Returns the ID and what
+/// `bind_socket` gave for it.
 fn bind_or_share(
     id: String,
     name: Option<String>,
@@ -2320,10 +2184,9 @@ fn bind_or_share(
     (shared, bound)
 }
 
-/// Binds the socket at `path` after the socket left there was removed, as `removed` says.
-/// Returns the remove's own error when the left socket stays, because the bind would then fail
-/// as if a running Glimt had the name. Returns `Err(None)` when another window took the name
-/// after the remove.
+/// `removed` is how the remove of the left socket went. Its own error is returned when that socket
+/// stays, because the bind would then fail as if a running Glimt had the name. `Err(None)` when
+/// another window took the name after the remove.
 fn bind_where_removed(
     path: &std::path::Path,
     removed: std::io::Result<()>,
@@ -2333,16 +2196,15 @@ fn bind_where_removed(
     {
         return Err(Some(e));
     }
-    // Another window can take the name between the remove and this bind, as a starting window
-    // binds its socket there without this lock. Its socket then answers, so it counts as taken.
+    // Another window can take the name between the remove and this bind, as a starting window binds
+    // its socket there without this lock. Its socket then answers, so it counts as taken.
     UnixListener::bind(path).map_err(|e| (e.kind() != std::io::ErrorKind::AddrInUse).then_some(e))
 }
 
-/// Gives this Glimt the --name `name`, or no name for `None`, so that `--remote` reaches it by
-/// the new name, or by its process ID, from now on and no longer by the old one. A Glimt that
-/// listens keeps its socket and links it to the new ID before the old ID is removed, so it is
-/// never without remote control. The new name is shared, as at start, when another window has
-/// it already. Returns the reason when the name cannot be taken.
+/// `None` for no name: `--remote` then reaches the window by its process ID. A Glimt that listens
+/// keeps its socket and links it to the new ID before the old ID is removed, so it is never without
+/// remote control. The new name is shared, as at start, when another window has it already. Returns
+/// the reason when the name cannot be taken.
 pub fn rename(name: Option<&str>) -> Result<(), ShownText> {
     if name.is_some_and(|n| !can_be_window_name(n)) {
         return Err(ShownText::untranslated(NOT_A_NAME));
@@ -2362,10 +2224,9 @@ pub fn rename(name: Option<&str>) -> Result<(), ShownText> {
     Ok(())
 }
 
-/// Moves this Glimt's socket in `dir` from the ID `old` to the first of `ids` that is free and
-/// that a client can connect to. The socket is linked to the new ID before the old one is
-/// removed, so the window is never without remote control. The window used last keeps that
-/// place under its new ID. Returns the ID taken, or the reason when none of them can be taken.
+/// From the ID `old` to the first of `ids` that is free and that a client can connect to. The
+/// window used last keeps that place under its new ID. Returns the ID taken, or the reason when
+/// none of them can be taken.
 fn move_socket(dir: &Path, old: &str, ids: &[String]) -> Result<String, ShownText> {
     let from = dir.join(socket_name(old));
     let mut why = ShownText::untranslated("a Glimt of that name and process ID runs already");
@@ -2379,8 +2240,8 @@ fn move_socket(dir: &Path, old: &str, ids: &[String]) -> Result<String, ShownTex
             match link_socket(&from, &to) {
                 Ok(()) => {}
                 Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
-                // A socket left at the name that cannot be removed is told, and the next ID,
-                // the name and the process ID, is tried, as when a window has the name.
+                // A socket left at the name that cannot be removed is told, and the next ID, the
+                // name and the process ID, is tried, as when a window has the name.
                 Err(e) => {
                     eprintln!("Could not listen as {id}: {e}");
                     why = ShownText::of_error(&e);
@@ -2388,8 +2249,8 @@ fn move_socket(dir: &Path, old: &str, ids: &[String]) -> Result<String, ShownTex
                 }
             }
             #[allow(clippy::disallowed_methods)] // Glimt's own: its socket, linked anew
-            // Not told: the window has its new name either way, and the old one reaches it
-            // too until it closes.
+            // Not told: the window has its new name either way, and the old one reaches it too
+            // until it closes.
             let _ = std::fs::remove_file(&from);
         }
         let focused = crate::images::decode::read_text(dir.join(FOCUSED_FILE)).ok();
@@ -2401,11 +2262,9 @@ fn move_socket(dir: &Path, old: &str, ids: &[String]) -> Result<String, ShownTex
     Err(why)
 }
 
-/// Links this Glimt's socket at `from` to `to` as well, never over a socket that a running
-/// Glimt answers on. One left by a Glimt gone is replaced. All of it is done under the lock
-/// that `bind_socket` takes too, also the first link. Made without it, the link could land
-/// between a starting window's look at a left socket and its remove, and that window removed
-/// the new link and took the name.
+/// Never over a socket that a running Glimt answers on. One left by a Glimt gone is replaced. All
+/// of it is done under the lock that `bind_socket` takes too, also the first link, which could
+/// otherwise land between a starting window's look at a left socket and its remove, and be removed.
 fn link_socket(from: &std::path::Path, to: &std::path::Path) -> std::io::Result<()> {
     let _lock = crate::files::file_io::open_and_lock(&socket_lock(to))?;
     #[allow(clippy::disallowed_methods)] // a link to Glimt's own socket, never over a file
@@ -2430,22 +2289,19 @@ fn link_socket(from: &std::path::Path, to: &std::path::Path) -> std::io::Result<
     }
 }
 
-/// Returns whether a running Glimt answers on the socket at `path`. The connection is tried in
-/// a thread of its own, because a connection to a Glimt that hangs with a full queue of clients
-/// waits until that Glimt takes it, and the window that asks must not wait with it. A connection
-/// that has not come after `PROBE_TRIES` waits of `PROBE_WAIT` counts as answered, as only a
-/// running Glimt holds one back that long. Only a refused connection counts as no Glimt
-/// (`is_answered`).
-// shortcut: each try's thread waits as long as the hung Glimt does; give the connection a
-// deadline of its own if hung windows are probed often.
+/// The connection is tried in a thread of its own, because a connection to a Glimt that hangs with
+/// a full queue of clients waits until that Glimt takes it. One that has not come after
+/// `PROBE_TRIES` waits of `PROBE_WAIT` counts as answered, as only a running Glimt holds one back
+/// that long.
+// shortcut: each try's thread waits as long as the hung Glimt does; give the connection a deadline
+// of its own if hung windows are probed often.
 fn answers(path: &Path) -> bool {
     let path = path.to_path_buf();
     connected_in_time(move || is_answered(UnixStream::connect(&path)), PROBE_WAIT)
 }
 
-/// Whether `connected`, a connection to a socket, says that a Glimt may answer on it. Only a
-/// refused connection, or a socket that is gone, says that none does. Any other error may come
-/// from a Glimt that runs, whose socket must not be taken from it.
+/// Only a refused connection, or a socket that is gone, says that no Glimt answers. Any other error
+/// may come from a Glimt that runs, whose socket must not be taken from it.
 fn is_answered(connected: std::io::Result<UnixStream>) -> bool {
     use std::io::ErrorKind::{ConnectionRefused, NotFound};
     match connected {
@@ -2454,9 +2310,9 @@ fn is_answered(connected: std::io::Result<UnixStream>) -> bool {
     }
 }
 
-/// Runs `connect` in a thread of its own and returns what it returns. When it has not returned
-/// after `limit`, it is run again in another thread, and the first answer of either counts.
-/// Returns true when none has come after `PROBE_TRIES` times `limit`, as `answers` says.
+/// Runs `connect` in a thread of its own. When it has not returned after `limit`, it is run again
+/// in another thread, and the first answer of either counts. True when none has come after
+/// `PROBE_TRIES` times `limit`.
 fn connected_in_time(
     connect: impl Fn() -> bool + Clone + Send + 'static,
     limit: std::time::Duration,
@@ -2475,8 +2331,8 @@ fn connected_in_time(
     true
 }
 
-/// Marks that this Glimt got the focus, so `--remote` goes to it from now on, when it listens.
-/// A window that does not listen is never marked, as `--remote` could not reach it.
+/// `--remote` goes to this window from now on. A window that does not listen is never marked, as
+/// `--remote` could not reach it.
 pub fn mark_this_window_focused() {
     if !listening() {
         return;
@@ -2486,31 +2342,28 @@ pub fn mark_this_window_focused() {
     }
 }
 
-/// Writes `id` as the ID of the Glimt that had the focus last, in the runtime folder `dir`.
 fn mark_focused(dir: &Path, id: &str) {
     // The file is written whole and never truncated first, because a `--remote` reading it
-    // meanwhile got an empty name.
+    // meanwhile would get an empty name.
     let path = dir.join(FOCUSED_FILE);
     if let Err(e) = crate::files::file_io::replace_file(&path, id) {
         eprintln!("glimt: {}: {e}", escaped_name(path));
     }
 }
 
-/// Waits, as Glimt closes, for the clients still connected, while `answer` answers the queries
-/// they send meanwhile. `close` removed the socket before the last answers. It is not removed
-/// again here, because a new Glimt of the same name may have it by now.
+/// Waits, as Glimt closes, for the clients still connected, while `answer` answers the queries they
+/// send meanwhile. The socket, which `close` removed, is not removed again here, because a new
+/// Glimt of the same name may have it by now.
 pub fn stop(answer: impl FnMut()) {
     if LISTENING.load(std::sync::atomic::Ordering::Relaxed) {
         wait_answered(answer, std::time::Duration::from_secs(1));
     }
 }
 
-/// Calls `answer` again and again until no client is left or `limit` has passed. So a query
-/// that came after the window last looked is answered too, and an answer is written whole
-/// before the process ends. A client left without one would read an empty answer, which for
-/// select means "all found". That holds also for a client still queued for accept, because it
-/// connected before `close` removed the socket. It must be quiet twice, 10 ms apart, so a client
-/// the accept thread has just taken from the queue is counted.
+/// Until no client is left or `limit` has passed, so that a query that came after the window last
+/// looked is answered too, and an answer is written whole before the process ends: a client left
+/// without one would read an empty answer, "all found". It must be quiet twice, 10 ms apart, so a
+/// client the accept thread has just taken from the queue is counted.
 fn wait_answered(mut answer: impl FnMut(), limit: std::time::Duration) {
     let until = std::time::Instant::now() + limit;
     let busy = || {
@@ -2525,7 +2378,7 @@ fn wait_answered(mut answer: impl FnMut(), limit: std::time::Duration) {
     }
 }
 
-/// Whether a client waits to be accepted on the listening socket `fd` (-1 for none).
+/// To be accepted on the listening socket `fd` (-1 for none).
 fn has_waiting_client(fd: i32) -> bool {
     let mut p = libc::pollfd {
         fd,
@@ -2541,14 +2394,14 @@ fn has_waiting_client(fd: i32) -> bool {
     ready && p.revents & libc::POLLIN != 0
 }
 
-/// Takes no new clients, by removing this Glimt's socket as it closes.
+/// By removing this Glimt's socket as it closes.
 pub fn close() {
     if LISTENING.load(std::sync::atomic::Ordering::Relaxed)
         && let Some(path) = socket(&own_socket_id())
     {
         #[allow(clippy::disallowed_methods)] // Glimt's own: its socket
-        // Not told: the window is closing, and the next Glimt of this name replaces a socket
-        // that nobody answers on, or tells why it cannot (`bind_socket`).
+        // Not told: the window is closing, and the next Glimt of this name replaces a socket that
+        // nobody answers on, or tells why it cannot (`bind_socket`).
         let _ = std::fs::remove_file(path);
     }
 }
@@ -2558,9 +2411,8 @@ mod tests {
     use crate::support::test_support::app_on;
     use eframe::egui;
 
-    /// The exit code keeps each frozen meaning when windows disagree. Before, one window that
-    /// did not answer made the exit 1 ("none answered") though another had done the command,
-    /// so a script that retried did it twice there, and it hid a 3 of another window.
+    /// Risk: one window that did not answer makes the exit 1 ("none answered") though another did
+    /// the command, and a script that retries does it twice there.
     #[test]
     fn the_exit_code_tells_what_the_windows_did() {
         use super::{NOT_DONE, NOT_TAKEN, exit_code};
@@ -2585,8 +2437,7 @@ mod tests {
         );
     }
 
-    /// A URI given to `--remote open` is sent as it is, to be mounted, as `glimt URI` mounts it.
-    /// Before, it was made a path in the working folder, `$PWD/smb:/nas`, which does not exist.
+    /// To be mounted, as `glimt URI` mounts it. Risk: it is made a path in the working folder.
     #[test]
     fn an_open_uri_is_sent_as_it_is() {
         assert_eq!(
@@ -2598,8 +2449,7 @@ mod tests {
         assert_eq!(super::open_path_sent("b.jpg"), here.display().to_string());
     }
 
-    /// A window given `open` with a URI mounts it, as at start, and does not look for a file
-    /// of that name.
+    /// It does not look for a file of that name.
     #[test]
     fn an_open_uri_is_mounted() {
         let dir = crate::support::test_support::temp_dir();
@@ -2608,18 +2458,15 @@ mod tests {
         app.remote_command(&ctx, "open -glimt-test://nas/photos")
             .unwrap();
         assert!(app.folder.is_mounting());
-        // The commands sent after it wait for the mount, as for a look-up. Before, they acted
-        // at once on the list of the folder from before.
+        // The commands sent after it wait for the mount, as for a look-up.
         assert!(app.must_wait("select /a.jpg", true));
         assert!(app.must_wait("next", false));
         assert!(!app.must_wait("open /a.jpg", false));
     }
 
-    /// A Flatpak window takes its sidecar locks in the host's Glimt folder where the sandbox
-    /// shows it, as a native window does, and in its app's own folder only where it does not.
-    /// Before, a Flatpak window and a native window on the same photos never kept each other
-    /// out of a sidecar (#170).
-    /// Risk: a Flatpak and a native window write one sidecar at once, and one loses its edit.
+    /// In the host's Glimt folder where the sandbox shows it, and in its app's own folder only
+    /// where it does not (#170). Risk: a Flatpak and a native window write one sidecar at once, and
+    /// one loses its edit.
     #[test]
     fn a_flatpak_takes_the_sidecar_locks_where_a_native_window_does() {
         let runtime = std::path::Path::new("/run/user/1000");
@@ -2632,7 +2479,7 @@ mod tests {
         assert_eq!(super::glimt_folder_for(runtime, id, |_| false), apps);
     }
 
-    /// An empty or relative $XDG_RUNTIME_DIR is not used, so nothing goes into ./glimt.
+    /// Nothing goes into ./glimt.
     #[test]
     fn a_relative_runtime_dir_is_ignored() {
         let dir = |s: &str| super::runtime_dir_from(Some(s.into()));
@@ -2642,9 +2489,8 @@ mod tests {
         assert_eq!(super::runtime_dir_from(None), None);
     }
 
-    /// A test's runtime folder, where its sockets and their locks go, is under the tests' own
-    /// home, whatever $XDG_RUNTIME_DIR says. Before, a test used the user's own, beside the
-    /// sockets of a Glimt that ran there.
+    /// Under the tests' own home, whatever $XDG_RUNTIME_DIR says. Risk: a test uses the user's own,
+    /// beside the sockets of a Glimt that runs there.
     #[test]
     fn a_tests_runtime_folder_is_its_own() {
         let home = crate::files::config::test_home();
@@ -2657,8 +2503,8 @@ mod tests {
         assert_eq!(super::sidecar_locks_runtime_dir(), dir);
     }
 
-    /// The windows that share a --name are found by their sockets, the first one's and the
-    /// others' with their process IDs, but not those of a longer name or of a process ID.
+    /// The first one's and the others' with their process IDs, but not those of a longer name or of
+    /// a process ID.
     #[test]
     fn a_shared_name_finds_each_window() {
         let named = |file: &str, name: &str| super::is_named(std::path::Path::new(file), name);
@@ -2679,12 +2525,8 @@ mod tests {
         assert_eq!(super::shown_id("left"), "left");
     }
 
-    /// The start's listening is answered to the window as a name is, so that the title shows
-    /// the ID the window listens as: a window that shares its name shows its process ID too.
-    /// Before, the socket was made in the background and the title never learned of it. The
-    /// listening counts as work while the socket is made, because a command can come once it
-    /// listens. Before, it did not, so `--remote … --wait` could answer before the title showed
-    /// the ID (#333).
+    /// So that the title shows the ID the window listens as. The listening counts as work while the
+    /// socket is made. Risk: `--remote … --wait` answers before the title shows the ID (#333).
     #[test]
     fn the_listening_at_start_is_answered_to_the_window() {
         let busy = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
@@ -2718,8 +2560,7 @@ mod tests {
     }
 
     /// Risk: a naming that panics told nowhere: the start's never answered, and the client of
-    /// `--remote name` given the end of its stream rather than a refusal, and Set Window Name…
-    /// told nothing (#395).
+    /// `--remote name` given the end of its stream rather than a refusal (#395).
     #[test]
     fn a_naming_that_panics_is_refused() {
         let busy = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
@@ -2764,8 +2605,7 @@ mod tests {
         assert!(shown.contains(super::NAMING_BROKE), "{shown}");
     }
 
-    /// A window's socket is linked to its new name, so it answers there, but never over the
-    /// socket of a Glimt that answers. One left by a Glimt gone is replaced.
+    /// Never over the socket of a Glimt that answers. One left by a Glimt gone is replaced.
     #[test]
     fn a_new_name_links_the_socket() {
         let dir = crate::support::test_support::temp_dir();
@@ -2786,9 +2626,8 @@ mod tests {
         assert!(std::os::unix::net::UnixStream::connect(&c).is_ok());
     }
 
-    /// A rename's first link to the new name waits for the lock that a starting window holds
-    /// while it looks at a socket left there and removes it. Before, the link was made at once,
-    /// and the starting window removed it and took the name, so the renamed window had none.
+    /// A starting window holds it while it looks at a socket left there and removes it. Risk: it
+    /// removes the new link and takes the name, and the renamed window has none.
     #[test]
     fn a_new_names_first_link_waits_for_the_lock() {
         let dir = crate::support::test_support::temp_dir();
@@ -2810,10 +2649,9 @@ mod tests {
         assert!(std::os::unix::net::UnixStream::connect(&b).is_ok());
     }
 
-    /// A look for a running Glimt on a socket does not wait for a connection that a Glimt that
-    /// hangs with a full queue of clients holds back, and counts it as answered. Before, a
-    /// rename to the name of such a Glimt hung the renamed window too. A connection that takes
-    /// ten seconds stands in for one held back.
+    /// A Glimt that hangs with a full queue of clients holds it back. A connection that takes ten
+    /// seconds stands in for one. Risk: a rename to the name of such a Glimt hangs the renamed
+    /// window too.
     #[test]
     fn a_connection_held_back_counts_as_answered_without_waiting() {
         let slow = || {
@@ -2832,19 +2670,15 @@ mod tests {
         ));
     }
 
-    /// A look whose connection comes late, as when its thread does not run in time under heavy
-    /// load, is waited for once more, so a socket that refuses it counts as left by a Glimt
-    /// gone. Before, one wait decided, and a window took a name's second socket, or had no
-    /// remote control, beside a socket that nobody answered on. Only a refused connection or
-    /// a missing socket counts as no Glimt, never another error.
+    /// As when its thread does not run in time under heavy load, so a socket that refuses it counts
+    /// as left by a Glimt gone. Only a refused connection or a missing socket counts as no Glimt,
+    /// never another error.
     #[test]
     fn a_look_at_a_socket_that_comes_late_is_waited_for_again() {
-        // The first look answers only once the second has started, so after its own time ran
-        // out, however slowly the first thread starts. The second never answers in time. The
-        // one margin left is the second wait: the second thread must start, and the first
-        // answer, within `limit`, 300 ms, or the look counts as answered and the test fails.
-        // Before, the first slept 400 ms against a limit of 300 ms, and a runner under load
-        // that started it 200 ms late failed the test.
+        // The first look answers only once the second has started, so after its own time ran out,
+        // however slowly the first thread starts. The second never answers in time. The one margin
+        // left is the second wait: the second thread must start, and the first answer, within
+        // `limit`, 300 ms, or the look counts as answered and the test fails.
         use std::sync::{Arc, Mutex, mpsc};
         let (release, released) = mpsc::channel::<()>();
         let released = Arc::new(Mutex::new(released));
@@ -2871,8 +2705,7 @@ mod tests {
         assert!(super::is_answered(failed(std::io::ErrorKind::WouldBlock)));
     }
 
-    /// A new name whose socket's path would be too long for a client to connect to is not
-    /// taken, so the window keeps its old socket, and with it remote control.
+    /// Too long for a client to connect to. Risk: the window loses its remote control.
     #[test]
     fn a_name_too_long_for_the_socket_keeps_the_old_one() {
         let base = crate::support::test_support::temp_dir();
@@ -2888,9 +2721,8 @@ mod tests {
         assert!(std::os::unix::net::UnixStream::connect(&old).is_ok());
     }
 
-    /// A rename of a window that listens: its socket answers under the new name and no longer
-    /// under the old one, and the window used last keeps that place. When the name is taken,
-    /// the window shares it under the name and its own ID.
+    /// Its socket no longer answers under the old name, and the window used last keeps that place.
+    /// When the name is taken, the window shares it under the name and its own ID.
     #[test]
     fn a_rename_moves_the_listening_socket() {
         use std::os::unix::net::{UnixListener, UnixStream};
@@ -2920,8 +2752,7 @@ mod tests {
         assert_eq!(std::fs::read_to_string(&focused).unwrap(), "7");
     }
 
-    /// A command sent to a name connects only to the windows of that name, so a window of
-    /// another name sees no connection that sends nothing.
+    /// Risk: a window of another name sees a connection that sends nothing.
     #[test]
     fn a_command_to_a_name_connects_only_to_its_windows() {
         let dir = crate::support::test_support::temp_dir();
@@ -2933,7 +2764,7 @@ mod tests {
         assert_eq!(connections, 0, "the window named right was connected to");
     }
 
-    /// `name` takes one name or none, and a name that --name would refuse is not taken.
+    /// One name or none.
     #[test]
     fn name_takes_only_a_valid_name() {
         let words = |s: &str| s.split(' ').map(String::from).collect::<Vec<_>>();
@@ -2949,8 +2780,7 @@ mod tests {
         assert!(told.contains("at most 64 bytes"), "{told}");
     }
 
-    /// `identify` shows the window's ID for a few seconds and is told as done, and the client
-    /// takes the word alone.
+    /// It is told as done, and the client takes the word alone.
     #[test]
     fn identify_shows_the_id_for_a_while() {
         let dir = crate::support::test_support::temp_dir();
@@ -2964,8 +2794,7 @@ mod tests {
         assert!(!super::is_known_command(&words("identify left")));
     }
 
-    /// `run ACTION` does an action a script may run, as its key would, and nothing for one that
-    /// changes files, such as Delete, so no file goes, and no question is asked.
+    /// As its key would. Risk: a script deletes files, or opens the question for it.
     #[test]
     fn run_does_only_the_actions_for_scripts() {
         let dir = crate::support::test_support::temp_dir();
@@ -3010,10 +2839,8 @@ mod tests {
         assert!(dir.join("c.png").exists());
     }
 
-    /// A script's `run` does nothing while a text field has the focus, as the keys do nothing
-    /// then. Before, `run FocusSearch` or `run Next` from a script took the focus from the
-    /// field the user typed in, or changed what the field was about. The named commands still
-    /// act, as a remote control's buttons.
+    /// As the keys do nothing then. Risk: `run FocusSearch` takes the focus from the field the user
+    /// types in. The named commands still act, as a remote control's buttons.
     #[test]
     fn run_does_nothing_while_a_text_field_has_the_focus() {
         let dir = crate::support::test_support::temp_dir();
@@ -3041,14 +2868,12 @@ mod tests {
         assert_eq!(app.list.shown(), 2);
     }
 
-    /// In a kiosk, `--remote` stays the operator's control. This pins which commands a kiosk
-    /// does and which it refuses, so that neither changes by accident. The commands that move
-    /// through the list, the slideshow and the random order are actions that a kiosk allows.
-    /// Open, subfolders, random on or off, title, identify and quit are done without asking
-    /// `why_refused`. Name and the queries (current, selection, select, info) are answered
-    /// before `remote_command`, so a kiosk does not refuse them either. Turning full screen
-    /// on or off, and a `run` of an action that a kiosk does not allow, are refused. Each
-    /// command of `COMMANDS` is decided here, so a new one must be too.
+    /// Pins which commands a kiosk does and which it refuses. The commands that move through the
+    /// list, the slideshow and the random order are actions that a kiosk allows, and open,
+    /// subfolders, title, identify and quit are done without asking `why_refused`. Name and the
+    /// queries are answered before `remote_command`. Turning full screen on or off, and a `run` of
+    /// an action that a kiosk does not allow, are refused. Each command of `COMMANDS` is decided
+    /// here, so a new one must be too.
     #[test]
     fn a_kiosk_takes_the_operators_commands() {
         let dir = crate::support::test_support::temp_dir();
@@ -3105,9 +2930,8 @@ mod tests {
         }
     }
 
-    /// A `run` that the window refuses is told as not done, with the window's reason. A kiosk
-    /// refuses what is not for browsing, and an action on a file has none to act on in an
-    /// empty list. Before, both were answered as done, so the script exited 0.
+    /// With the window's reason: a kiosk's, or an action on a file in an empty list. Risk: the
+    /// script exits 0.
     #[test]
     fn a_run_refused_is_not_done() {
         let dir = crate::support::test_support::temp_dir();
@@ -3123,8 +2947,7 @@ mod tests {
         assert_eq!(app.list.shown(), 1);
     }
 
-    /// The commands that can change the list wait behind a waiting select, run among them, and the
-    /// others do not.
+    /// `run` among them. The other commands do not.
     #[test]
     fn what_may_change_the_list_waits_behind_a_select() {
         for command in [
@@ -3141,7 +2964,7 @@ mod tests {
         }
     }
 
-    /// Only the commands Glimt knows go out, with a path only where one is taken.
+    /// With a path only where one is taken.
     #[test]
     fn knows_its_commands() {
         let words = |s: &str| s.split(' ').map(String::from).collect::<Vec<_>>();
@@ -3178,8 +3001,7 @@ mod tests {
         assert!(!super::is_known_command(&[]));
     }
 
-    /// The runtime folder is used when it is the user's own folder or not there yet. It is not
-    /// used when it is another user's, a link, or a file.
+    /// Or one not there yet. Not another user's, a link, or a file.
     #[test]
     fn uses_only_its_own_runtime_folder() {
         use std::os::unix::fs::MetadataExt;
@@ -3195,8 +3017,7 @@ mod tests {
         assert!(!super::is_own_or_missing(&dir.join("file"), uid));
     }
 
-    /// At closing, a client that sends its query after the window last answered is answered
-    /// too. The window is asked again until no client is left, not only waited for.
+    /// The window is asked again until no client is left, not only waited for.
     #[test]
     fn answers_a_query_that_comes_while_closing() {
         let mut client = Some(super::UnfinishedAnswer::new());
@@ -3217,8 +3038,8 @@ mod tests {
         assert!(client.is_none());
     }
 
-    /// A client that connected before the socket went, but that the accept thread has not taken
-    /// yet, is seen as waiting, so closing waits for it too.
+    /// It connected before the socket went, but the accept thread has not taken it yet. Closing
+    /// waits for it too.
     #[test]
     fn sees_a_client_queued_for_accept() {
         let dir = crate::support::test_support::temp_dir();
@@ -3235,11 +3056,8 @@ mod tests {
         let _ = std::fs::remove_file(path.with_extension("lock"));
     }
 
-    /// Every command is answered: with nothing when the window did it, and with "not done:"
-    /// and the reason when it did not, as a `run` refused while a dialog is open or a command
-    /// the window does not know. Before, any command but a query was taken as done, so a script
-    /// went on after a refused `run`, and a newer client could not tell that an older window
-    /// did not know its command. The client reads the reason from the answer.
+    /// With nothing when the window did it, and with "not done:" and the reason when it did not.
+    /// Risk: a script goes on after a refused `run`.
     #[test]
     fn a_command_not_done_is_told() {
         use std::io::{Read, Write};
@@ -3286,11 +3104,9 @@ mod tests {
         assert!(super::not_done_reason(&got).is_some(), "{got:?}");
     }
 
-    /// A command sent with `--wait` is answered when the work it started has ended, and not
-    /// done when a write failed meanwhile. A command the window did not do is answered at once,
-    /// as without `--wait`, and a query as without it. A command that closes the window is
-    /// answered as it closes, after its last writes, or at once when a write failed. Before,
-    /// "done" came when the command was taken, and a script never learnt of a failed write.
+    /// Not done when a write failed meanwhile. A command the window did not do is answered at once,
+    /// and a query as without `--wait`. A command that closes the window is answered as it closes,
+    /// after its last writes, or at once when a write failed.
     #[test]
     fn a_command_sent_with_wait_tells_the_outcome_of_its_work() {
         let dir = crate::support::test_support::temp_dir();
@@ -3365,8 +3181,7 @@ mod tests {
         assert_eq!(why.as_deref(), Some("Could not save the state"));
     }
 
-    /// New sidecars that nobody asked for do not hold the answer of a command sent with `--wait`:
-    /// they are put off when it comes, and go on once it is answered (#438).
+    /// They are put off when the command comes, and go on once it is answered (#438).
     #[test]
     fn wait_is_not_held_by_new_sidecars() {
         let dir = crate::support::test_support::temp_dir();
@@ -3399,10 +3214,8 @@ mod tests {
         assert!(made, "not gone on with");
     }
 
-    /// An edit that goes on without its lock (NFS without lockd, a lock planted beside a
-    /// collection) while a `--wait` command waits leaves the command done, and the warning is
-    /// shown as a notice. Before, the warning was told as a failed write, so the command was
-    /// answered "not done" (exit 3) although the edit was made.
+    /// As on NFS without lockd, or with a lock planted beside a collection. The warning is shown as
+    /// a notice. Risk: the command is answered "not done" although the edit was made.
     #[test]
     fn wait_answers_done_after_an_edit_without_its_lock() {
         let dir = crate::support::test_support::temp_dir();
@@ -3439,10 +3252,8 @@ mod tests {
         assert!(shown.starts_with("Could not lock"), "{shown:?}");
     }
 
-    /// A hidden window runs `logic`, which calls `receive_remote`, but no `ui`. An `open` sent
-    /// with `--wait` is still answered once its folder is read, and `name` once the name is
-    /// taken. Before, the listing and the name's answer were taken only in `ui`, so the client
-    /// of a minimized window waited until its time ran out and was told "no answer".
+    /// It runs `logic`, which calls `receive_remote`, but no `ui`. Risk: the client of a minimized
+    /// window is told "no answer".
     #[test]
     fn a_hidden_window_answers_what_waits_for_its_work() {
         let dir = crate::support::test_support::temp_dir();
@@ -3481,19 +3292,18 @@ mod tests {
         assert_eq!(answer.try_recv().unwrap(), Vec::<u8>::new());
     }
 
-    /// A window that closes for another reason while an `open` sent with `--wait` is still
-    /// reading its folder answers that it was not done. Before, it answered "done" for a
-    /// folder that was never shown.
+    /// The window closes for another reason. Risk: it answers "done" for a folder that was never
+    /// shown.
     #[test]
     fn a_close_before_the_folder_is_read_is_not_done() {
         let dir = crate::support::test_support::temp_dir();
         let other = dir.join("other");
         std::fs::create_dir_all(&other).unwrap();
         let (mut app, ctx) = app_on(&dir);
-        // The first listing queued a write (`keep_window_list_of`) in the writer thread that
-        // every test shares. Under the load of the whole test run it was still queued at the
-        // close, which was then rightly told that its writes were not done. So the test waits
-        // for its writes, as a window rests before a script runs.
+        // The first listing queued a write (`keep_window_list_of`) in the writer thread that every
+        // test shares. Under load it could still be queued at the close, which is then rightly told
+        // that its writes were not done. So the test waits for its writes, as a window rests before
+        // a script runs.
         let start = std::time::Instant::now();
         while app.take_saves_and_check_writing(&ctx) {
             assert!(start.elapsed() < std::time::Duration::from_secs(5));
@@ -3514,9 +3324,8 @@ mod tests {
         );
     }
 
-    /// A write in a thread of its own (`threads::told_work`) that breaks while a `--wait`
-    /// command waits makes that command not done: the failure is in the window before the work
-    /// stops counting as writing.
+    /// `threads::told_work` breaks: the failure is in the window before the work stops counting as
+    /// writing.
     #[test]
     fn wait_sees_a_failure_told_by_a_writing_thread() {
         let dir = crate::support::test_support::temp_dir();
@@ -3550,9 +3359,8 @@ mod tests {
         );
     }
 
-    /// The client reads `OUTCOME_DONE` as done, and any other answer to a command sent with
-    /// `--wait` as that of a window older than `--wait`. A window of 0.75 or older answers
-    /// nothing, which without `--wait` counts as done.
+    /// It is that of a window older than `--wait`. A window of 0.75 or older answers nothing, which
+    /// without `--wait` counts as done.
     #[test]
     fn an_answer_without_the_outcome_is_not_done() {
         let dir = crate::support::test_support::temp_dir();
@@ -3562,8 +3370,7 @@ mod tests {
         assert_eq!(reason(super::OUTCOME_DONE.as_bytes(), &running), None);
         let old = reason(b"", &running).unwrap();
         assert!(old.contains("does not know --wait"), "{old}");
-        // A window that crashed while its work ran is told apart from an old one. Before, it
-        // was said not to know --wait.
+        // A window that crashed while its work ran is told apart from an old one.
         let crashed = reason(b"", &gone).unwrap();
         assert!(crashed.contains("closed before"), "{crashed}");
         std::fs::remove_dir_all(dir).unwrap();
@@ -3572,13 +3379,8 @@ mod tests {
     }
 
     /// A command line other than a select is read up to `MOST_LINE` bytes, and a longer one ends
-    /// the client, which is told that it is too long. A select may be as long as its files.
-    /// Before, every line could be as long as the longest select, some 400 MB, and ten clients
-    /// sending without a line break held 4 GB. And a longer line ended without an answer, which
-    /// the client read as done.
-    /// What a client sends on the socket, damaged in any way, is read as commands without a
-    /// panic, and each line read is taken by the window, done or not done, without one either.
-    /// Any program that can reach the socket may send it.
+    /// the client, which is told that it is too long. Any program that can reach the socket may
+    /// send what is here. Risk: a few clients sending without a line break fill the memory.
     #[test]
     fn survives_broken_commands() {
         let seed = b"select /x/a.png\0/x/b.png\nnext\r\nrun Next\nslideshow on\n";
@@ -3588,8 +3390,8 @@ mod tests {
         }
         let dir = crate::support::test_support::temp_dir();
         let (mut app, ctx) = app_on(&dir);
-        // The window acts on each command it takes, so the weekly run's millions are spent on
-        // the socket's reader above, and the window takes the first 20,000 of each.
+        // The window acts on each command it takes, so the weekly run's millions are spent on the
+        // socket's reader above, and the window takes the first 20,000 of each.
         for seed in ["select a.png\0b.png", "run Next", "slideshow on"] {
             for bytes in crate::support::test_support::broken(seed.as_bytes()).take(20_000) {
                 drop(app.remote_command(&ctx, &String::from_utf8_lossy(&bytes)));
@@ -3624,15 +3426,14 @@ mod tests {
         // A line that the client ended by closing its side is whole, and runs.
         assert_eq!(read("next".into()), [Ok("next".into())]);
         assert!(read(String::new()).is_empty());
-        // A select longer than `MOST_FILES_LINE`, also of few files, is refused when it is
-        // read. Before, one line of up to 400 MB was held whole and copied.
+        // A select longer than `MOST_FILES_LINE`, also of few files, is refused when it is read.
         let one_long_path = format!(
             "select /{}\0\n",
             "x".repeat(super::MOST_FILES_LINE as usize)
         );
         assert_eq!(read(one_long_path), [Err("too long")]);
-        // A select or info of more files than `MAX_SELECT` is refused when it is read, from
-        // any program on the socket. Before, only Glimt's own client counted them.
+        // A select or info of more files than `MAX_SELECT` is refused when it is read, from any
+        // program on the socket.
         let files = |n: usize| "/x\0".repeat(n);
         let most = format!("select {}", files(super::MAX_SELECT));
         assert_eq!(read(format!("{most}\n")), [Ok(most)]);
@@ -3642,9 +3443,8 @@ mod tests {
         }
     }
 
-    /// A command that does not come whole within the client's time is told so, and never run.
-    /// Before, the bytes that came were dropped and the connection closed without an answer,
-    /// which the client read as done.
+    /// It is never run. Risk: the connection closes without an answer, which the client reads as
+    /// done.
     #[test]
     fn a_command_that_does_not_come_in_time_is_told_not_done() {
         use std::io::{Read, Write};
@@ -3669,9 +3469,8 @@ mod tests {
         assert!(commands.try_recv().is_err(), "a command cut off was run");
     }
 
-    /// A select longer than `MOST_FILES_LINE` sent on the socket is told "too long" and never
-    /// run, though the most read for a command ends it where a closed side would. Before, it
-    /// was cut at the most and run, a path cut short among its files.
+    /// It is never run, though the most read for a command ends it where a closed side would. Risk:
+    /// a path cut short among its files.
     #[test]
     fn a_select_cut_by_the_most_read_is_told_too_long() {
         use std::io::{Read, Write};
@@ -3706,8 +3505,7 @@ mod tests {
         assert!(commands.try_recv().is_err(), "a select cut short was run");
     }
 
-    /// The client reads no more of an answer than it takes, from a program on the socket that
-    /// sends without end, and tells that the answer was too long.
+    /// And tells that the answer was too long.
     #[test]
     fn the_client_reads_an_answer_up_to_its_most() {
         use std::io::Write;
@@ -3720,10 +3518,7 @@ mod tests {
         assert!(read.is_err());
     }
 
-    /// A connection whose answer the window dropped is kept open until after its client stops
-    /// waiting, so the client says "no answer". Before, a command sent with `--wait` was closed
-    /// a second before its client's limit, and the client said that the window did not know
-    /// `--wait`.
+    /// So that the client says "no answer". Risk: it says that the window does not know `--wait`.
     #[test]
     fn a_dropped_answer_is_kept_open_past_the_clients_limit() {
         for line in ["next", "wait next", "current"] {
@@ -3732,11 +3527,9 @@ mod tests {
         }
     }
 
-    /// A client that waited for a place, longer than its time, while another was served has its
-    /// command passed on with its time counted from when it connected, so the window answers it
-    /// "not done" and never does it after the client gave up. Before #214 its time was counted
-    /// from when a thread took it, and after it the client was closed without an answer, which
-    /// it read as done.
+    /// Its time is counted from when it connected, so the window answers it "not done" (#214).
+    /// Risk: its command is done after it gave up, or it is closed without an answer, which it
+    /// reads as done.
     #[test]
     fn a_client_that_waited_for_a_place_is_not_served_past_its_time() {
         use std::io::Write;
@@ -3779,17 +3572,15 @@ mod tests {
         drop(first_reply);
     }
 
-    /// A line that is not UTF-8 is refused, and the client told so. Before, the window closed
-    /// the connection without an answer, which the client read as done.
+    /// The client is told so.
     #[test]
     fn a_command_line_that_is_not_utf8_is_refused() {
         let mut reader = std::io::Cursor::new(b"open /tmp/\xff\nnext\n".to_vec());
         assert_eq!(super::read_command(&mut reader), Some(Err("not UTF-8")));
     }
 
-    /// The folder of the sockets is made private only through what was opened, never through
-    /// a link. Before, its mode was set through the name first, which follows a link that
-    /// another user swapped in, and the folder was checked only after that.
+    /// The folder is made private only through what was opened. Risk: another user swaps in a link,
+    /// and the mode of what it points to is changed.
     #[test]
     fn a_link_at_the_socket_folder_changes_nothing() {
         use std::os::unix::fs::PermissionsExt;
@@ -3807,9 +3598,8 @@ mod tests {
         assert_eq!(mode & 0o777, 0o700);
     }
 
-    /// A line too long, longer too than the socket's buffer, reaches the client over a real
-    /// socket as "not done: too long". Before, the window closed with the rest unread, and the
-    /// client's write or read failed on the reset, so it exited with "no answer".
+    /// Longer too than the socket's buffer. Risk: the window closes with the rest unread, and the
+    /// client exits with "no answer".
     #[test]
     fn a_line_too_long_is_answered_over_the_socket() {
         use std::io::{Read, Write};
@@ -3829,8 +3619,7 @@ mod tests {
         server.join().unwrap();
     }
 
-    /// At most so many clients are served at once, each by a thread; the next waits until one
-    /// is done. Before, every client that connected got a thread of its own, with no end.
+    /// Each by a thread; the next waits until one is done.
     #[test]
     fn serves_at_most_so_many_clients_at_once() {
         let dir = crate::support::test_support::temp_dir();
@@ -3856,9 +3645,7 @@ mod tests {
         );
     }
 
-    /// A command whose answer does not come in time (it waits for a look-up that never answers)
-    /// is told "no answer", and its client's place is given to the next client. Before, the
-    /// thread waited for ever, and 16 such clients kept every other one out.
+    /// It waits for a look-up that never answers. Risk: 16 such clients keep every other one out.
     #[test]
     fn a_command_not_answered_in_time_frees_its_place() {
         use std::io::{Read, Write};
@@ -3889,10 +3676,7 @@ mod tests {
         drop((first_reply, second_reply));
     }
 
-    /// A command sent with `--wait` gives its client's place to the next client while its work
-    /// is waited for, so a query is answered beside it, and one more than the places for such
-    /// commands is told at once that it is not done. Before, sixteen of them kept every other
-    /// client out for up to a minute, and a plain query said "no answer".
+    /// One more than the places for such commands is told at once that it is not done.
     #[test]
     fn commands_that_wait_for_their_work_keep_no_query_out() {
         use std::io::{Read, Write};
@@ -3937,9 +3721,8 @@ mod tests {
         drop(waiting_reply);
     }
 
-    /// A client that sends its command a byte at a time, each byte within the time limit of one
-    /// read, is let go when the time for the whole command is up. Before, the limit was for each
-    /// read, and sixteen such clients held every thread, so every other --remote got no answer.
+    /// A byte at a time, each within the time limit of one read. Risk: sixteen such clients hold
+    /// every thread.
     #[test]
     fn a_client_that_sends_slowly_is_let_go_in_time() {
         use std::io::Write;
@@ -3967,9 +3750,8 @@ mod tests {
         );
     }
 
-    /// An `info` whose next record does not come in time (a file on a share that stopped
-    /// answering) ends its answer, and its thread is let go. The client then tells that records
-    /// are missing. Before, the thread waited for the record for good.
+    /// As for a file on a share that stopped answering. The client then tells that records are
+    /// missing.
     #[test]
     fn an_info_record_that_does_not_come_lets_its_thread_go() {
         use std::io::{Read, Write};
@@ -4003,8 +3785,7 @@ mod tests {
         drop(reply);
     }
 
-    /// A query whose answer the window drops (too many waiting) is not closed at once, because
-    /// the client would read an empty answer, "all found". It is left to time out, "no answer".
+    /// It is left to time out. Risk: the client reads an empty answer, "all found".
     #[test]
     fn a_dropped_answer_is_no_answer() {
         use std::io::{Read, Write};
@@ -4024,10 +3805,8 @@ mod tests {
         assert!(read.is_err() && got.is_empty(), "{read:?} {got:?}");
     }
 
-    /// A command sent with `--wait` to two windows of one name, or with `--remote-all`, reaches
-    /// both before it waits for either one's work. Before, the second window got it only when
-    /// the first one's work had ended. Each window here answers once the other has the command
-    /// too, or after three seconds, and tells which it was.
+    /// To two windows of one name, or with `--remote-all`. Each window here answers once the other
+    /// has the command too, or after three seconds, and tells which it was.
     #[test]
     fn a_command_that_waits_reaches_every_window_before_it_waits() {
         use std::io::{BufRead, Write};
@@ -4065,13 +3844,10 @@ mod tests {
         }
     }
 
-    /// A query sent to two windows, as `--remote-all selection` does, gets the whole answer of
-    /// the second window, larger than a socket holds, while the first answers only once the
-    /// second has written all of its answer. Before, the client read the second answer only
-    /// after the first, so neither came: the second window's write waited until its time limit
-    /// cut it short, and the first window's own time limit ran out meanwhile. The time limit
-    /// is long, so a slow runner does not cut the answer with the fix, and the test does not
-    /// wait for it then.
+    /// As `--remote-all selection` does. The second window's answer is larger than a socket holds,
+    /// and the first answers only once the second has written all of its. Risk: neither comes, when
+    /// the client reads the second only after the first. The time limit is long, so a slow runner
+    /// does not cut the answer.
     #[test]
     fn a_long_answer_is_read_whole_while_another_window_answers() {
         let dir = crate::support::test_support::temp_dir();
@@ -4099,8 +3875,8 @@ mod tests {
             });
             path
         };
-        // The fast window answers at once, and the slow one when the fast one has written its
-        // whole answer.
+        // The fast window answers at once, and the slow one when the fast one has written its whole
+        // answer.
         let (now, at_once) = std::sync::mpsc::channel();
         drop(now);
         let (fast_done, after_fast) = std::sync::mpsc::channel();
@@ -4130,8 +3906,7 @@ mod tests {
         );
     }
 
-    /// An answer of paths is cut short when it ends inside a path, without the NUL byte that
-    /// ends each, and not when it is empty or ends in one.
+    /// Not when it is empty or ends in the NUL byte that ends each path.
     #[test]
     fn an_answer_that_ends_inside_a_path_is_cut_short() {
         assert!(super::is_cut_in_a_path("selection", b"/a.jpg\0/b.j"));
@@ -4145,9 +3920,8 @@ mod tests {
         assert!(!super::is_cut_in_a_path("next", b"x"));
     }
 
-    /// A socket that does not answer is passed over but left in place. A Glimt between binding
-    /// it and listening refuses connections just as a crashed one's socket does, and removing
-    /// it would leave that Glimt unreachable.
+    /// A Glimt between binding it and listening refuses connections just as a crashed one's socket
+    /// does. Risk: removing it leaves that Glimt unreachable.
     #[test]
     fn a_socket_not_answering_is_left_alone() {
         let dir = crate::support::test_support::temp_dir();
@@ -4165,9 +3939,8 @@ mod tests {
         assert!(quiet.exists());
     }
 
-    /// `open` with a path that cannot be sent finds a running window of a name as every other
-    /// command does (`is_named`): also one that shares the name, and by its own ID. Otherwise
-    /// a new Glimt started and took the name.
+    /// For `open` with a path that cannot be sent: also a window that shares the name, and by its
+    /// own ID. Risk: a new Glimt starts and takes the name.
     #[test]
     fn a_window_of_a_name_is_found_running_by_each_of_its_sockets() {
         let dir = crate::support::test_support::temp_dir();
@@ -4179,7 +3952,7 @@ mod tests {
         assert!(!super::is_running(Some(dir.clone()), Some("right")));
     }
 
-    /// A socket that a Glimt answers on is kept, and one it left behind is taken over.
+    /// One that a Glimt answers on is kept.
     #[test]
     fn claims_only_a_left_socket() {
         let dir = crate::support::test_support::temp_dir();
@@ -4187,8 +3960,8 @@ mod tests {
         let first = super::bind_socket(&path).unwrap();
         assert!(super::bind_socket(&path).is_err_and(|e| e.is_none()));
         drop(first);
-        // A process another test starts holds a copy of the socket until it runs its program,
-        // so it can answer a moment longer.
+        // A process another test starts holds a copy of the socket until it runs its program, so it
+        // can answer a moment longer.
         let taken = (0..50).any(|_| {
             std::thread::sleep(std::time::Duration::from_millis(20));
             super::bind_socket(&path).is_ok()
@@ -4197,9 +3970,7 @@ mod tests {
         std::fs::remove_file(path.with_extension("lock")).unwrap();
     }
 
-    /// A link planted at the lock of a left socket is not followed, so the file it points to is
-    /// neither emptied nor locked, and the left socket is not replaced. Before, the lock was
-    /// opened with `File::create`, which emptied it.
+    /// Risk: the file the link points to is emptied or locked.
     #[test]
     fn the_socket_lock_leaves_a_planted_link_alone() {
         let dir = crate::support::test_support::temp_dir();
@@ -4212,10 +3983,8 @@ mod tests {
         assert_eq!(std::fs::read_to_string(&target).unwrap(), "keep");
     }
 
-    /// A socket that another window takes after a left one was removed and before this window
-    /// binds its own, as by a rename to this name, counts as taken. The window then shares the
-    /// name under its own ID. Before, it had no remote control. A folder stands in for the
-    /// other window's socket.
+    /// Between the remove and this window's own bind. The window then shares the name under its own
+    /// ID. A folder stands in for the other window's socket.
     #[test]
     fn a_socket_taken_while_a_left_one_is_replaced_counts_as_taken() {
         let dir = crate::support::test_support::temp_dir();
@@ -4225,8 +3994,8 @@ mod tests {
         std::fs::remove_dir(path).unwrap();
     }
 
-    /// The Flatpak's instance ID goes into the names of logs and sockets, so a crafted one with
-    /// a `/`, a dot or a control character must not reach them as it is.
+    /// It goes into the names of logs and sockets. Risk: a crafted one with a `/`, a dot or a
+    /// control character.
     #[test]
     fn an_instance_id_is_a_plain_name_part() {
         let info = "[Instance]\ninstance-id=../a/b\u{1}.c\n";
@@ -4238,12 +4007,9 @@ mod tests {
         assert_eq!(super::instance_id_from(Some(&long), 7).len(), 66);
     }
 
-    /// A left socket that cannot be removed is told with the remove's own error, both when the
-    /// window starts and when it is renamed, and the window then shares the name under its
-    /// process ID. Before, the window was told that a Glimt of that name runs already when none
-    /// did. Then, for a time, the window had no remote control at all, and a rename was
-    /// refused. A folder stands in for such a socket, as no user, root neither, can remove it
-    /// as a file.
+    /// With the remove's own error, both when the window starts and when it is renamed, and the
+    /// name is shared under the process ID. A folder stands in for such a socket, as no user, root
+    /// neither, can remove it as a file.
     #[test]
     fn a_left_socket_that_stays_is_told_and_the_name_is_shared() {
         let dir = crate::support::test_support::temp_dir();
@@ -4267,9 +4033,8 @@ mod tests {
         assert!(moved.is_err_and(|why| !why.contains("runs already")));
     }
 
-    /// `--remote selection` answers each selected file's path as `App::path` makes it, also for
-    /// a name in a subfolder (a slideshow with subfolders) and a whole path (a collection), with
-    /// the path made in one buffer rather than anew for each file.
+    /// As `App::path` makes it, also for a name in a subfolder and a whole path (a collection),
+    /// with the path made in one buffer.
     #[test]
     fn the_selection_is_answered_with_each_path() {
         let dir = crate::support::test_support::temp_dir();
@@ -4282,8 +4047,8 @@ mod tests {
         assert_eq!(app.remote_query("selection"), answer.into_bytes());
     }
 
-    /// `--remote select` of a file the search hides selects nothing and answers every path, so
-    /// the script does not take the files as selected. The selection stays as it was.
+    /// It answers every path, so the script does not take the files as selected. The selection
+    /// stays as it was.
     #[test]
     fn a_select_of_a_file_the_search_hides_selects_nothing() {
         let dir = crate::support::test_support::temp_dir();
@@ -4303,9 +4068,8 @@ mod tests {
         assert!(app.notice.text().is_some());
     }
 
-    /// Two `--remote select` waiting while the folder is read each get their answer. The
-    /// second took the first one's place, and the first script got no answer, which it read as
-    /// every file found.
+    /// Risk: the second takes the first one's place, and the first script reads no answer as every
+    /// file found.
     #[test]
     fn waiting_selects_each_get_their_answer() {
         let dir = crate::support::test_support::temp_dir();
@@ -4331,9 +4095,8 @@ mod tests {
         assert!(String::from_utf8_lossy(&got[1]).contains("none.png"));
     }
 
-    /// A command after a waiting select waits its turn, so another script's `open` does not
-    /// run first and leave the select answered for the other folder. When more than 64 are
-    /// waiting, the client is told to try again.
+    /// Risk: another script's `open` runs first, and the select is answered for the other folder.
+    /// When more than 64 are waiting, the client is told to try again.
     #[test]
     fn commands_behind_a_waiting_select_wait_their_turn() {
         let dir = crate::support::test_support::temp_dir();
@@ -4382,14 +4145,13 @@ mod tests {
             answer.try_recv().unwrap().is_empty(),
             "a.png found in its own folder"
         );
-        // The open runs once the select is answered, and its folder is looked up in the
-        // background.
+        // The open runs once the select is answered, and its folder is looked up in the background.
         app.receive_looked_up(&ctx, std::time::Duration::from_secs(5));
         assert_eq!(app.folder.dir(), other);
         app.receive_remote(&ctx);
         assert!(current_after_open.try_recv().is_ok());
-        // Closing with selects still waiting, and one sent just before, tells each that it was
-        // not done. Before, each was answered with its paths, which read as "not in the list".
+        // Closing with selects still waiting, and one sent just before, tells each that it was not
+        // done, not its paths, which read as "not in the list".
         let (reply, closing) = std::sync::mpsc::channel();
         app.remote
             .waiting_commands
@@ -4403,11 +4165,7 @@ mod tests {
         }
     }
 
-    /// Returns a time by which a command sent in a test must be done, far enough off for any
-    /// test.
-    /// `run SelectMark1` with `--wait` is answered only once the marks file read again has come
-    /// back and its files are selected. Before, the read stopped counting as writing as soon as
-    /// it had sent its answer, and the window could answer done before it selected again.
+    /// With `--wait`: once the marks file read again has come back and its files are selected.
     #[cfg(feature = "marks")]
     #[test]
     fn select_mark_with_wait_answers_after_the_marks_read_again() {
@@ -4423,8 +4181,8 @@ mod tests {
         let command = "wait run SelectMark1".to_owned();
         app.remote.tx.send((command, Some(reply), later())).unwrap();
         app.receive_remote(&ctx);
-        // The read has sent its answer and no longer counts as writing, but the window has
-        // not taken it yet.
+        // The read has sent its answer and no longer counts as writing, but the window has not
+        // taken it yet.
         crate::files::file_io::wait_for_queued_writes();
         app.answer_awaited_outcomes(&ctx, false);
         assert!(
@@ -4450,12 +4208,9 @@ mod tests {
         std::time::Instant::now() + super::OUTCOME_WAIT
     }
 
-    /// A command that waits, here behind a look-up that has not answered, is never done once
-    /// its client's time has run out: it is answered "not done", so a script that tries again
-    /// does it once. A command that the window takes only after its time is not done either.
-    /// Before, it stayed in the queue and was done when the look-up ended, after its client
-    /// had been told "no answer". A select is answered "not done" too, not with its paths,
-    /// which would tell the script that the files are not in the list.
+    /// It waits here behind a look-up that has not answered. It is answered "not done", so a script
+    /// that tries again does it once. A command that the window takes only after its time is not
+    /// done either. A select is answered so too, not with its paths.
     #[test]
     fn a_command_is_not_done_after_its_clients_time_runs_out() {
         let dir = crate::support::test_support::temp_dir();
@@ -4496,9 +4251,7 @@ mod tests {
         assert_eq!(app.list.shown(), 0, "a next was done after its time");
     }
 
-    /// The window gives up a waiting command at least a second before its client stops
-    /// waiting, so that the answer "not done" reaches the client, and the command is never done
-    /// after the client was told "no answer".
+    /// At least a second before, so that the answer "not done" reaches the client.
     #[test]
     fn the_window_gives_up_a_command_before_its_client_does() {
         let read_started = std::time::Instant::now();
@@ -4512,10 +4265,9 @@ mod tests {
         }
     }
 
-    /// A "\r" at the end of a path is part of the file's name, and reaches the window with the
-    /// path. Before, `open "/pics/Trip\r"` opened /pics/Trip. A "\r" before the line break of
-    /// any other command, or after the NUL of a select's last file, is still taken off, and
-    /// the client refuses to send a path with one, as an older window takes it off.
+    /// It is part of the file's name. A "\r" before the line break of any other command, or after
+    /// the NUL of a select's last file, is taken off, and the client refuses to send a path with
+    /// one, as an older window takes it off.
     #[test]
     fn a_carriage_return_at_the_end_of_a_path_is_kept() {
         let read = |text: &str| {
@@ -4534,9 +4286,7 @@ mod tests {
         assert!(!super::can_be_sent("/pics/a\nquit"));
     }
 
-    /// `where` is a query only in the release tests' build. Any other build answers it as a
-    /// command it does not know, as the frozen answer is. Before, it answered with the paths
-    /// of the selected files, and the client exited with 0.
+    /// Any other build answers it as a command it does not know.
     #[test]
     fn only_the_release_tests_build_knows_where() {
         assert_eq!(super::is_query("where Next"), cfg!(feature = "test-hooks"));
@@ -4552,7 +4302,7 @@ mod tests {
         }
     }
 
-    /// Serves the one client at `stream`, as the listener does, with a place of its own.
+    /// With a place of its own.
     fn serve_alone(
         stream: super::UnixStream,
         tx: &std::sync::mpsc::Sender<super::Sent>,
@@ -4565,8 +4315,8 @@ mod tests {
         super::serve(stream, place, tx, ctx, super::WAIT, &super::WAITING_PLACES);
     }
 
-    /// Runs `receive_remote` alone, as a hidden window's `logic` does without `ui`, until
-    /// `done` holds, for at most five seconds. Returns whether it held.
+    /// Without `ui`, as a hidden window's `logic` does, until `done` holds, for at most five
+    /// seconds. Returns whether it held.
     fn receive_remote_until(
         app: &mut crate::App,
         ctx: &eframe::egui::Context,
@@ -4583,9 +4333,8 @@ mod tests {
         false
     }
 
-    /// The commands after `open` wait until the place it named is looked up, also in a window
-    /// that runs no `ui`, so they act on that place and not on the list from before it:
-    /// `current` names the file opened, and `run ParentFolder` goes up from its folder.
+    /// Also in a window that runs no `ui`. `current` names the file opened, and `run ParentFolder`
+    /// goes up from its folder.
     #[test]
     fn commands_after_an_open_act_on_the_place_it_opens() {
         let dir = crate::support::test_support::temp_dir();
@@ -4620,8 +4369,7 @@ mod tests {
         );
     }
 
-    /// `slideshow on` after `open`, with subfolders in random order, runs on the folder opened,
-    /// in random order.
+    /// With subfolders, in random order.
     #[test]
     fn a_slideshow_after_an_open_runs_on_the_folder_opened() {
         let dir = crate::support::test_support::temp_dir();
@@ -4644,8 +4392,7 @@ mod tests {
         assert!(app.config.slideshow_random);
     }
 
-    /// A `quit` closes the window at once, while a look-up never answers (a share that stopped
-    /// answering) and a command waits for it.
+    /// Also while a command waits for the look-up.
     #[test]
     fn quit_does_not_wait_for_a_look_up() {
         use eframe::egui::{RawInput, ViewportCommand, ViewportId};
@@ -4662,9 +4409,8 @@ mod tests {
         assert_eq!(app.remote.waiting_commands.len(), 1, "next still waits");
     }
 
-    /// An `open` replaces a look-up that never answers, also while a command waits for it, so a
-    /// script can leave a share that stopped answering. The waiting command is told it was not
-    /// done, and a later one acts on the place opened. Before, the `open` waited behind it.
+    /// So a script can leave a share that stopped answering. The waiting command is told it was not
+    /// done, and a later one acts on the place opened.
     #[test]
     fn an_open_replaces_a_look_up_that_never_answers() {
         let dir = crate::support::test_support::temp_dir();
@@ -4703,7 +4449,7 @@ mod tests {
         assert_eq!(opened.try_recv().unwrap(), b"");
     }
 
-    /// The keys and values of an `info` answer, one pair to a line.
+    /// One pair to a line.
     fn info_lines(answer: &str) -> Vec<(String, String)> {
         (answer.lines().filter(|line| !line.is_empty()))
             .map(|line| line.split_once('\t').unwrap())
@@ -4711,10 +4457,9 @@ mod tests {
             .collect()
     }
 
-    /// `info`'s record of a file with EXIF, keywords, a comment, alt text, marks and stars, in
-    /// its frozen form: every key in its order, a ";" in a keyword as "\;", and a backslash,
-    /// line break or tab in a value as "\\", "\n" or "\t". The values that change with each
-    /// run (the path, the size and the time) are read from the file.
+    /// Every key in its order, a ";" in a keyword as "\;", and a backslash, line break or tab in a
+    /// value as "\\", "\n" or "\t". The values that change with each run (the path, the size and
+    /// the time) are read from the file.
     #[test]
     fn info_prints_a_known_file_in_its_frozen_form() {
         use crate::metadata::xmp;
@@ -4765,8 +4510,7 @@ mod tests {
         );
     }
 
-    /// A file without metadata, and a path that is no file, have every key, in the same order
-    /// as a file with all of them, and an empty value where there is nothing to tell.
+    /// And a path that is no file.
     #[test]
     fn info_of_a_file_without_metadata_has_every_key_empty() {
         let dir = crate::support::test_support::temp_dir();
@@ -4804,9 +4548,8 @@ mod tests {
         );
     }
 
-    /// A value's backslash, tab and line breaks are written so that a script can undo them, a
-    /// ";" too in a keyword, and a path that is not UTF-8 keeps its bytes, as `current` gives
-    /// them.
+    /// A backslash, tab and line breaks, and a ";" in a keyword. A path that is not UTF-8 keeps its
+    /// bytes.
     #[test]
     fn info_escapes_what_a_script_can_undo() {
         use std::os::unix::ffi::OsStrExt;
@@ -4820,9 +4563,8 @@ mod tests {
         assert!(record.starts_with(b"path\t/no/\xff\\tx\\\\.png\nfile_size\t\n"));
     }
 
-    /// `info`'s records go to the client as the window sends them, each at once, so the
-    /// client's time limit holds for each file. The client counts the records it got, and an
-    /// answer cut short, as by a window that closed, is not done.
+    /// So the client's time limit holds for each file. The client counts the records it got, and an
+    /// answer cut short is not done.
     #[test]
     fn info_is_sent_a_record_at_a_time() {
         use std::io::{Read, Write};
@@ -4851,9 +4593,8 @@ mod tests {
         assert_eq!(super::info_records_missing("next", b""), 0);
     }
 
-    /// `info` through the listener: about the image shown, about files named (listed or not)
-    /// with a blank line between them, and "not done" when no image is shown. The client takes
-    /// the word alone or with files.
+    /// About the image shown, about files named (listed or not) with a blank line between them, and
+    /// "not done" when no image is shown.
     #[test]
     fn info_is_answered_through_the_socket() {
         use std::io::{Read, Write};
@@ -4918,9 +4659,8 @@ mod tests {
         assert!(super::is_known_command(&words("info /a.jpg /b.jpg")));
     }
 
-    /// The man page describes each start option and remote command in an entry of its own (the
-    /// line after .TP) before its KEYS, whose EXAMPLES have entries too. So a new one cannot
-    /// ship without its page. `where` is left out, as only the release tests' build has it.
+    /// In an entry of its own (the line after .TP) before its KEYS, whose EXAMPLES have entries
+    /// too. `where` is left out, as only the release tests' build has it.
     #[test]
     fn man_page_names_every_option_and_command() {
         let page = include_str!("../../docs/glimt.1").replace("\\-", "-");
@@ -4942,11 +4682,9 @@ mod tests {
         assert!(missing.is_empty(), "docs/glimt.1 lacks {missing:?}");
     }
 
-    /// The window takes every command of `COMMANDS`, with each of its choices and with and
-    /// without an optional argument, so no command is listed in `glimt --help` and taken only
-    /// by the client. `name` is sent only without one, as a name would start to listen on a
-    /// socket. Where a command's effect is cheap to see, the test checks it too: a query
-    /// answers, `next` moves, `run Next` is done and `title` sets the title.
+    /// With each of its choices and with and without an optional argument. `name` is sent only
+    /// without one, as a name would start to listen on a socket. Where a command's effect is cheap
+    /// to see, the test checks it too.
     #[test]
     fn the_window_takes_every_listed_command() {
         let dir = crate::support::test_support::temp_dir();

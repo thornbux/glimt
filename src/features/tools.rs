@@ -1,9 +1,7 @@
 //! Tools, as Geeqie's plugins: programs in desktop files (`*.desktop`), in the Edit → Tools menu,
-//! run on the selected files. They are read from `glimt/tools` in the XDG data folders
-//! (`~/.local/share/glimt/tools` first).
-//! Geeqie's own plugins are not read: many of them ask a running Geeqie for things with
-//! `geeqie --remote`. The desktop files of added formats are read with the same `desktop_files`
-//! and `desktop_entry_values`.
+//! run on the selected files. They are read from `glimt/tools` in the XDG data folders. Geeqie's
+//! own plugins are not read: many of them ask a running Geeqie for things with `geeqie --remote`.
+//! The desktop files of added formats are read here too.
 
 use crate::support::format::ShownText;
 use crate::support::format::{Piece, escaped_name, pieces};
@@ -15,23 +13,22 @@ use std::path::{Path, PathBuf};
 /// The field codes of a tool's `Exec` that stand for one file, without their `%`.
 const TOOL_FILE_CODES: [&str; 2] = ["f", "u"];
 
-/// The tools running, by name and process ID, for Stop in Edit → Tools: one may be an
-/// editor that stays open for hours, or a script that never ends.
+/// By name and process ID, for Stop in Edit → Tools: one may be an editor that stays open for
+/// hours, or a script that never ends.
 pub type RunningTools = std::sync::Arc<std::sync::Mutex<Vec<(String, u32)>>>;
 
-/// The tools installed, read once in the background as the window opens, because their folders
-/// are in the home folder. Tools added later show after a restart.
+/// Read once in the background as the window opens, because their folders are in the home folder.
+/// Tools added later show after a restart.
 pub(crate) struct InstalledTools {
     tools: Vec<Tool>,
     answer: crate::support::threads::Receiving<Vec<Tool>>,
 }
 
 impl InstalledTools {
-    /// Starts to read the tools in the background.
     pub(crate) fn new(ctx: &eframe::egui::Context) -> Self {
         let (tx, rx) = std::sync::mpsc::channel();
         let ctx = ctx.clone();
-        // The tools are read as the window opens, and shown in the menu when they come.
+        // They show in the menu when they come.
         threads::spawn(Busy::NoPointer(Unwaited::LookUp), move || {
             let _ = tx.send(find());
             ctx.request_repaint();
@@ -42,7 +39,7 @@ impl InstalledTools {
         }
     }
 
-    /// Returns the tools, sorted by name, or none before they are read.
+    /// Sorted by name, or none before they are read.
     pub(crate) fn listed(&mut self) -> &[Tool] {
         if let crate::support::threads::Took::Answer(tools) = self.answer.take() {
             self.tools = tools;
@@ -54,17 +51,17 @@ impl InstalledTools {
 #[derive(Clone)]
 pub struct Tool {
     pub name: String,
-    /// The command line, with %f, %F, %u or %U for the files.
+    /// With %f, %F, %u or %U for the files.
     exec: String,
-    /// The folder of the desktop file: a program there is found without being on the PATH.
+    /// Of the desktop file: a program there is found without being on the PATH.
     dir: PathBuf,
-    /// The MIME types of the files it takes, from the desktop file's MimeType=, such as
-    /// image/x-canon-cr2 or image/*. When the list is empty, the tool takes every file.
+    /// The MIME types from MimeType=, such as image/x-canon-cr2 or image/*. When the list is empty,
+    /// the tool takes every file.
     types: Vec<String>,
 }
 
 impl Tool {
-    /// Returns a tool named `name` that takes every file, for a test.
+    /// It takes every file.
     #[cfg(test)]
     pub(crate) fn in_a_test(name: &str) -> Tool {
         Tool {
@@ -75,14 +72,14 @@ impl Tool {
         }
     }
 
-    /// Returns the tool's name, from its desktop file, as the menu shows it: on one line.
+    /// On one line.
     pub fn shown_name(&self) -> crate::support::format::ShownText {
         crate::support::format::ShownText::from_file_text_on_one_line(&self.name)
     }
 
-    /// Returns whether the tool accepts `path`: every file when its desktop file names no
-    /// MimeType, otherwise a file whose extension has one of those types in the desktop's
-    /// MIME database. A file of a type the database does not know is not accepted then.
+    /// Every file when the desktop file names no MimeType, otherwise a file whose extension has one
+    /// of those types in the desktop's MIME database. A file of a type the database does not know
+    /// is not accepted then.
     pub fn accepts(&self, path: &Path) -> bool {
         if self.types.is_empty() {
             return true;
@@ -97,10 +94,10 @@ impl Tool {
         })
     }
 
-    /// Run the tool on `files` and wait for it: once for each file with %f or %u (also inside
-    /// a word), once for all with %F or %U, and once in `folder` without any. Each run is in
-    /// `running` while it runs; one taken out of it there was stopped, and the runs after it are
-    /// not made. The error output if it failed.
+    /// Waits for the tool: once for each file with %f or %u (also inside a word), once for all with
+    /// %F or %U, and once in `folder` without any. Each run is in `running` while it runs; one
+    /// taken out of it there was stopped, and the runs after it are not made. Returns the error
+    /// output if it failed.
     pub fn run(
         &self,
         files: &[PathBuf],
@@ -120,18 +117,18 @@ impl Tool {
                 return Err(ShownText::untranslated("no command"));
             };
             let local = self.dir.join(&program);
-            // A program beside the desktop file that could not be looked at is run, and its
-            // failure told, rather than another of its name from the PATH.
+            // A program beside the desktop file that could not be looked at is run, and its failure
+            // told, rather than another of its name from the PATH.
             let program = if !crate::files::file_io::is_surely_gone(&local) {
                 local.into()
             } else {
                 program
             };
-            // Its output is not read: a converter writing the image to stdout would else be
-            // kept whole in memory; its errors are. In a process group of its own, so Stop ends
-            // what it started too (in a Flatpak through INT, see `external::stop_process_group`).
-            // Not `stoppable_command`: its --watch-bus would end an editor on the host when the
-            // Flatpak's Glimt closes, with its unsaved work.
+            // Its output is not read: a converter writing the image to stdout would else be kept
+            // whole in memory. In a process group of its own, so Stop ends what it started too (in
+            // a Flatpak through INT, see `external::stop_process_group`). Not `stoppable_command`:
+            // its --watch-bus would end an editor on the host when the Flatpak's Glimt closes, with
+            // its unsaved work.
             use crate::files::external::{host_command, start_users_program};
             use std::os::unix::process::CommandExt;
             let mut child = start_users_program(
@@ -146,9 +143,9 @@ impl Tool {
             .map_err(|e| crate::untranslated!("{name}: {e}", name = escaped_name(&program), e))?;
             let pid = child.id();
             lock_even_if_poisoned(running).push((self.name.clone(), pid));
-            // Its errors are read in a thread of their own, and only the last of them are kept.
-            // A program the tool started in the background (an editor, `xdg-open`) may hold
-            // them open for hours, so the tool is waited for, not the end of its errors.
+            // Only the last of its errors are kept. A program the tool started in the background
+            // (an editor, `xdg-open`) may hold them open for hours, so the tool is waited for, not
+            // the end of its errors.
             let errors = child.stderr.take().map(|e| {
                 let (tx, rx) = std::sync::mpsc::channel();
                 threads::spawn(Busy::NoPointer(Unwaited::CallerWaits), move || {
@@ -180,28 +177,26 @@ impl Tool {
     }
 }
 
-/// A word of a desktop file's Exec line or of the video player's command, without its quotes.
+/// Of a desktop file's Exec line or of the video player's command, without its quotes.
 #[derive(Clone, Debug, PartialEq)]
 pub struct CommandWord {
     pub text: String,
-    /// Whether any of the word was written in "quotes".
+    /// Any of the word was written in "quotes".
     pub is_quoted: bool,
 }
 
 impl CommandWord {
-    /// Returns whether `code` (such as "f" for `%f`) in this word is filled in with a file: it
-    /// is one of `file_codes`, and inside a word only when nothing of the word was quoted. A
-    /// quoted word is often a shell script, as in `sh -c "exiftool %f"`, and a file's name put
-    /// into it would be read as the script's text, so a downloaded `x$(cmd).jpg` would run
-    /// `cmd`. The desktop entry specification does not allow a code inside a quoted word
-    /// either. A quoted word that is only the code, `"%f"`, is still the file, as one argument.
+    /// Whether `code` (such as "f" for `%f`) in this word is filled in with a file: inside a word
+    /// only when nothing of the word was quoted. A quoted word is often a shell script, as in `sh
+    /// -c "exiftool %f"`, and a downloaded `x$(cmd).jpg` put into it would run `cmd`. The desktop
+    /// entry specification does not allow a code inside a quoted word either. A quoted word that is
+    /// only the code, `"%f"`, is still the file, as one argument.
     fn fills(&self, code: &str, file_codes: &[&str]) -> bool {
         file_codes.contains(&code) && (!self.is_quoted || self.text.strip_prefix('%') == Some(code))
     }
 }
 
-/// The tools, sorted by name. A desktop file in the user's folder hides one of the same name
-/// in the system's.
+/// Sorted by name. A desktop file in the user's folder hides one of the same name in the system's.
 pub fn find() -> Vec<Tool> {
     let mut tools: Vec<Tool> = (desktop_files("tools").into_iter())
         .filter_map(|(path, text)| parse(&text, path.parent()?))
@@ -210,17 +205,15 @@ pub fn find() -> Vec<Tool> {
     tools
 }
 
-/// Returns the desktop files in the folder `kind` ("tools" or "formats") of Glimt's folder in
-/// the user's data folder and the system's, with their text. One in the user's hides one of the
-/// same name in the system's.
+/// The desktop files in the folder `kind` ("tools" or "formats") of Glimt's folder in the user's
+/// data folder and the system's, with their text.
 pub fn desktop_files(kind: &str) -> Vec<(PathBuf, String)> {
     let home = crate::files::config::xdg_dir("XDG_DATA_HOME", ".local/share", "glimt");
     let system = system_data_dirs().into_iter().map(|d| d.join("glimt"));
     desktop_files_in(home.into_iter().chain(system), kind)
 }
 
-/// Returns the desktop files in the folder `kind` of each of `glimt_dirs`, with their text. The
-/// first file of a name counts, so an earlier folder of `glimt_dirs` hides a later one.
+/// The first file of a name counts, so an earlier folder of `glimt_dirs` hides a later one.
 fn desktop_files_in(
     glimt_dirs: impl Iterator<Item = PathBuf>,
     kind: &str,
@@ -236,31 +229,29 @@ fn desktop_files_in(
         .collect()
 }
 
-/// The system's data folders, from $XDG_DATA_DIRS, which tools, added formats and the MIME
-/// database are read from after the user's own.
+/// From $XDG_DATA_DIRS. Tools, added formats and the MIME database are read from them after the
+/// user's own.
 fn system_data_dirs() -> Vec<PathBuf> {
     data_dirs_of(std::env::var("XDG_DATA_DIRS").ok())
 }
 
-/// Returns the absolute folders of `value`, the text of $XDG_DATA_DIRS. When it is not set or
-/// is empty, they are /usr/local/share and /usr/share, as the XDG spec says. An empty value
-/// read as no folders lost the system's tools and MIME types.
+/// The absolute folders of $XDG_DATA_DIRS. When it is not set or is empty, they are
+/// /usr/local/share and /usr/share, as the XDG spec says.
 fn data_dirs_of(value: Option<String>) -> Vec<PathBuf> {
     let value = value.filter(|v| !v.is_empty());
     let value = value.as_deref().unwrap_or("/usr/local/share:/usr/share");
     absolute_dirs(value).map(Path::to_path_buf).collect()
 }
 
-/// Returns the folders of a list such as $XDG_DATA_DIRS that are absolute paths. The XDG spec
-/// says to ignore a relative one. An empty entry ("/usr/share:") would otherwise be the current
-/// folder, and a downloaded folder there could hold an added format that runs by itself.
+/// The XDG spec says to ignore a relative path. An empty entry ("/usr/share:") would otherwise be
+/// the current folder, and a downloaded folder there could hold an added format that runs by
+/// itself.
 fn absolute_dirs(list: &str) -> impl Iterator<Item = &Path> {
     list.split(':').map(Path::new).filter(|d| d.is_absolute())
 }
 
-/// The values of a desktop file's first group (a tool's [Desktop Entry] or an added format's
-/// [Glimt Format], whatever its header says), by key. The groups after it, such as a tool's
-/// actions, are not read.
+/// By key, of the first group (a tool's [Desktop Entry] or an added format's [Glimt Format],
+/// whatever its header says). The groups after it, such as a tool's actions, are not read.
 pub fn desktop_entry_values<'a>(text: &'a str) -> impl Fn(&str) -> Option<&'a str> + 'a {
     // Comments and blank lines may come before its header.
     let mut rest = text;
@@ -277,7 +268,7 @@ pub fn desktop_entry_values<'a>(text: &'a str) -> impl Fn(&str) -> Option<&'a st
     }
 }
 
-/// Returns the tool of a desktop file, or `None` if it is hidden or has no command.
+/// `None` if the tool is hidden or has no command.
 fn parse(text: &str, dir: &Path) -> Option<Tool> {
     let value = desktop_entry_values(text);
     if value("Hidden") == Some("true") || value("NoDisplay") == Some("true") {
@@ -295,9 +286,9 @@ fn parse(text: &str, dir: &Path) -> Option<Tool> {
     })
 }
 
-/// The MIME type of each file name extension, lowercase, from shared-mime-info's `mime/globs2`
-/// in the XDG data folders, read once, in the thread of the first tool run. The user's own
-/// folder comes first, as the spec says.
+/// The MIME type of each file name extension, lowercase, from shared-mime-info's `mime/globs2` in
+/// the XDG data folders, read once, in the thread of the first tool run. The user's own folder
+/// comes first, as the spec says.
 fn mime_types() -> &'static HashMap<String, String> {
     static TYPES: std::sync::OnceLock<HashMap<String, String>> = std::sync::OnceLock::new();
     TYPES.get_or_init(|| {
@@ -317,11 +308,10 @@ fn mime_types() -> &'static HashMap<String, String> {
     })
 }
 
-/// The extensions and their MIME types in the text of a globs2 file, whose lines are
-/// `weight:type:glob[:flags]`, the heaviest first, as `*.cr2`. A glob that is more than an
-/// extension, a line that is not of that form, and a case-sensitive glob (flag `cs`) with
-/// capitals, such as C++'s `*.C`, which would take the place of `*.c`, are passed over. Returns
-/// each extension once, lowercase, with the type of its heaviest line.
+/// The lines of a globs2 file are `weight:type:glob[:flags]`, the heaviest first. A glob that is
+/// more than an extension, a line that is not of that form, and a case-sensitive glob (flag `cs`)
+/// with capitals, such as C++'s `*.C`, which would take the place of `*.c`, are passed over.
+/// Returns each extension once, lowercase, with the type of its heaviest line.
 fn globs(text: &str) -> HashMap<String, String> {
     let mut found: HashMap<String, (u32, String)> = HashMap::new();
     for line in text.lines().filter(|l| !l.starts_with('#')) {
@@ -351,8 +341,8 @@ fn globs(text: &str) -> HashMap<String, String> {
         .collect()
 }
 
-/// The words of a desktop file's Exec line or the video player's command: separated by spaces,
-/// "quoted" ones may hold them.
+/// Of a desktop file's Exec line or the video player's command: separated by spaces, "quoted" ones
+/// may hold them.
 pub fn command_words(exec: &str) -> Vec<CommandWord> {
     let new_word = || CommandWord {
         text: String::new(),
@@ -375,10 +365,8 @@ pub fn command_words(exec: &str) -> Vec<CommandWord> {
     out
 }
 
-/// The command line of `words` (a desktop file's Exec) for `files`: %F and %U are the files,
-/// a word with %f or %u in it is given once for each file, filled in by `filled_in`, %% is a %,
-/// and other field codes as words of their own (%i, %c, %k) are left out, as the specification
-/// says.
+/// %F and %U are the files, a word with %f or %u in it is given once for each file, %% is a %, and
+/// other field codes as words of their own (%i, %c, %k) are left out, as the specification says.
 fn arguments(words: &[CommandWord], files: &[PathBuf]) -> Vec<std::ffi::OsString> {
     let mut args = Vec::new();
     for w in words {
@@ -394,16 +382,14 @@ fn arguments(words: &[CommandWord], files: &[PathBuf]) -> Vec<std::ffi::OsString
     args
 }
 
-/// Returns whether `word` of a desktop file's `Exec` holds one of `file_codes` (such as "f" for
-/// `%f`) that is filled in (`CommandWord::fills`), read from left to right
-/// (`format::pieces`), so `%%f` holds none.
+/// Whether `word` holds one of `file_codes` that is filled in (`CommandWord::fills`), read from
+/// left to right, so `%%f` holds none.
 pub fn names_a_file(word: &CommandWord, file_codes: &[&str]) -> bool {
     pieces(&word.text, None).any(|p| matches!(p, Piece::Code(code) if word.fills(code, file_codes)))
 }
 
-/// Returns whether the command `words` gives its program no file because each of `file_codes`
-/// in it is inside a "quoted" word, where it is not filled in (`CommandWord::fills`), as in
-/// `sh -c "convert %f ppm:-"`. In 0.79 an added format filled such a word.
+/// Whether the command gives its program no file because each file code in it is inside a "quoted"
+/// word, where it is not filled in (`CommandWord::fills`), as in `sh -c "convert %f ppm:-"`.
 fn file_code_only_in_quotes(words: &[CommandWord], file_codes: &[&str]) -> bool {
     let not_filled = |w: &CommandWord| {
         pieces(&w.text, None).any(
@@ -413,10 +399,9 @@ fn file_code_only_in_quotes(words: &[CommandWord], file_codes: &[&str]) -> bool 
     words.iter().any(not_filled) && !words.iter().any(|w| names_a_file(w, file_codes))
 }
 
-/// Returns a line for each added format and tool whose desktop file gives its program no file,
-/// because its file code is only inside a "quoted" word (`file_code_only_in_quotes`). Such a
-/// format is not loaded, and such a tool runs without files. Each line names the desktop file
-/// and the form to write instead. Glimt tells them at start, and `glimt --check-config` too.
+/// A line for each added format and tool whose desktop file gives its program no file
+/// (`file_code_only_in_quotes`), with the form to write instead. Such a format is not loaded, and
+/// such a tool runs without files. Glimt tells them at start, and `glimt --check-config` too.
 pub fn desktop_file_problems() -> Vec<crate::support::format::ShownText> {
     let given_no_file = |kind: &str, file_codes: &'static [&'static str]| {
         desktop_files(kind)
@@ -447,10 +432,9 @@ pub fn desktop_file_problems() -> Vec<crate::support::format::ShownText> {
     formats.chain(tools).collect()
 }
 
-/// Returns a line for each desktop file that Glimt no longer reads, as `old_desktop_files_in`
-/// finds them in the user's Glimt folder and in the tools and added formats found. Glimt tells
-/// them at start, as an ordinary notice, and `glimt --check-config` too. Nothing is moved or
-/// removed, as they are the user's.
+/// A line for each desktop file that Glimt no longer reads. Glimt tells them at start, as an
+/// ordinary notice, and `glimt --check-config` too. Nothing is moved or removed, as they are the
+/// user's.
 pub fn old_desktop_files() -> Vec<crate::support::format::ShownText> {
     let home = crate::files::config::xdg_dir("XDG_DATA_HOME", ".local/share", "glimt");
     let mut found = desktop_files("formats");
@@ -458,9 +442,9 @@ pub fn old_desktop_files() -> Vec<crate::support::format::ShownText> {
     old_desktop_files_in(home.as_deref(), &found)
 }
 
-/// Returns a line for each folder of the old names, plugins and decoders, in `glimt_home` that
-/// holds desktop files, which line names the folder to move them to, and a line for each
-/// desktop file of `found` with the header that added formats had before 0.76.0.
+/// A line for each folder of the old names, plugins and decoders, in `glimt_home` that holds
+/// desktop files, and for each desktop file of `found` with the header that added formats had
+/// before 0.76.0.
 fn old_desktop_files_in(
     glimt_home: Option<&Path>,
     found: &[(PathBuf, String)],
@@ -490,10 +474,8 @@ fn old_desktop_files_in(
     folders.chain(headers).collect()
 }
 
-/// Returns `word` of a desktop file's `Exec` with each of `file_codes` in it filled in with
-/// `file`, also inside a word without quotes (`CommandWord::fills`), and `%%` as a `%`, read
-/// from left to right (`format::pieces`). Another code stays as it is. Tools and added formats
-/// both fill their words here, so `--file=%f` means the same in both.
+/// Also inside a word without quotes (`CommandWord::fills`), and `%%` as a `%`, read from left to
+/// right. Another code stays as it is. Tools and added formats both fill their words here.
 pub fn filled_in(word: &CommandWord, file_codes: &[&str], file: &Path) -> std::ffi::OsString {
     let mut arg = std::ffi::OsString::new();
     for piece in pieces(&word.text, None) {
@@ -508,7 +490,6 @@ pub fn filled_in(word: &CommandWord, file_codes: &[&str], file: &Path) -> std::f
 
 #[cfg(test)]
 mod tests {
-    /// A tool's desktop file broken in thousands of ways: no panic.
     #[test]
     fn survives_broken_desktop_files() {
         let seed = b"[Desktop Entry]\nName=Stamp\nExec=stamp %f \"a b\" %%\nType=Application\n";
@@ -520,8 +501,7 @@ mod tests {
         }
     }
 
-    /// A command whose %f is only inside a quoted word, as an added format of 0.79 could have,
-    /// is found, so that the user is told. One that gives the file as a word of its own is not.
+    /// Risk: an added format or a tool gets no file, and the user is not told.
     #[test]
     fn a_file_code_only_in_quotes_is_found() {
         let only_in_quotes =
@@ -545,7 +525,6 @@ mod tests {
         assert!(!only_in_quotes("gimp", tool));
     }
 
-    /// A globs2 file broken in thousands of ways does not make the parser panic.
     #[test]
     fn survives_broken_globs() {
         let seed = b"# comment\n50:image/jpeg:*.jpg\n50:image/x-canon-cr2:*.cr2:cs\n10:a/b:*.x\n";
@@ -554,8 +533,7 @@ mod tests {
         }
     }
 
-    /// A tool with MimeType= takes the files of those types, a type such as image/* all of
-    /// its kind, and one of an unknown type none; without MimeType it takes every file.
+    /// A type such as image/* takes all of its kind, and a file of an unknown type is not taken.
     #[test]
     fn takes_the_types_it_names() {
         let text = "60:image/x-canon-cr2:*.cr2\n50:image/jpeg:*.jpg\n50:image/jpeg:*.jpeg\n\
@@ -585,8 +563,8 @@ mod tests {
         assert!(any.accepts(std::path::Path::new("/x/notes.weird")));
         let images = super::parse("[Desktop Entry]\nName=I\nExec=i\nMimeType=image/*\n", dir);
         let images = images.unwrap();
-        // The database of this computer: a JPEG is an image everywhere it is installed, and
-        // no type is known for a made-up extension.
+        // The database of this computer: a JPEG is an image everywhere it is installed, and no type
+        // is known for a made-up extension.
         if super::mime_types().contains_key("jpg") {
             assert!(images.accepts(std::path::Path::new("/x/a.JPG")));
             assert!(!raw.accepts(std::path::Path::new("/x/a.jpg")));
@@ -627,9 +605,8 @@ mod tests {
         );
     }
 
-    /// A folder of an old name that holds desktop files is told, with the folder to move them
-    /// to, and so is a desktop file with the old header of added formats. An old folder without
-    /// desktop files, and a file with another header, are not. Nothing is moved.
+    /// An old folder without desktop files, and a file with another header, are not told. Nothing
+    /// is moved.
     #[test]
     fn old_folders_and_headers_are_told() {
         let dir = crate::support::test_support::temp_dir();
@@ -656,8 +633,7 @@ mod tests {
         assert!(old_desktop_files_in(None, &found[1..]).is_empty());
     }
 
-    /// A desktop file of the user's hides the system's of the same name. The folders' old
-    /// names, plugins and decoders, are not read.
+    /// The folders' old names, plugins and decoders, are not read.
     #[test]
     fn the_users_folder_hides_the_systems() {
         let dir = crate::support::test_support::temp_dir();
@@ -731,8 +707,8 @@ mod tests {
             failing.unwrap().run(&files, &dir, &RunningTools::default()),
             Err("no".into())
         );
-        // One that leaves a program running in the background with its errors open: done once
-        // the tool itself has ended.
+        // One that leaves a program running in the background with its errors open: done once the
+        // tool itself has ended.
         let helper = "[Desktop Entry]\nName=Helper\nExec=sh -c \"sleep 5 & exit 0\"\n";
         let start = std::time::Instant::now();
         let ran = parse(helper, &dir)
@@ -760,9 +736,8 @@ mod tests {
         assert!(start.elapsed() < std::time::Duration::from_secs(5));
     }
 
-    /// A tool, and an application that Open With or Play Video starts (`run_telling`), note
-    /// that a program starts on the user's files, so that Glimt's own reading of a share gives
-    /// way to it. Before, only Play Video and the default application did.
+    /// A tool, and an application that Open With or Play Video starts, so that Glimt's own reading
+    /// of a share gives way to it.
     #[test]
     fn a_program_started_on_files_is_noted() {
         use crate::model::listing::PROGRAMS_STARTED;
@@ -787,8 +762,8 @@ mod tests {
     }
 
     /// The desktop file of a tool is frozen in 1.x: [Desktop Entry] with Name, Exec, MimeType
-    /// (image/* too), and Hidden or NoDisplay to leave it out, and in Exec %f, %F, %u and %U
-    /// for the files and %% for a %. The other codes of the specification are dropped.
+    /// (image/* too), and Hidden or NoDisplay to leave it out, and in Exec %f, %F, %u and %U for
+    /// the files and %% for a %. The other codes of the specification are dropped.
     #[test]
     fn a_tools_desktop_keys_and_codes_are_kept() {
         use std::ffi::OsString;
@@ -813,8 +788,7 @@ mod tests {
             assert_eq!(words(&format!("x {code}")), all, "{code}");
         }
         assert_eq!(words("x 100%% %i %c %k"), ["x", "100%"].map(OsString::from));
-        // A file code inside a word is filled in too, once for each file, as an added
-        // format's is. Before, the word went to the tool as it was, with no file.
+        // A file code inside a word is filled in too, once for each file, as an added format's is.
         let each = [
             "x",
             "--file=/a.png",
@@ -824,9 +798,8 @@ mod tests {
         ];
         assert_eq!(words("x --file=%f %u[0]"), each.map(OsString::from));
         assert_eq!(words("x a%%f %F%"), ["x", "a%f", "%F%"].map(OsString::from));
-        // A code inside a quoted word stays as it is, as the specification says. Such a word
-        // is often a shell script, and a downloaded file named x$(cmd).jpg would run cmd. A
-        // quoted word that is only the code is still the file, one argument of its own.
+        // A code inside a quoted word stays as it is: a downloaded file named x$(cmd).jpg would run
+        // cmd. A quoted word that is only the code is still the file, one argument of its own.
         let script = ["sh", "-c", "exiftool %f | head 100%", "/a.png", "/b.png"];
         assert_eq!(
             words("sh -c \"exiftool %f | head 100%%\" %F"),

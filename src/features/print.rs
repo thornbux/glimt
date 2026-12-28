@@ -1,7 +1,6 @@
-//! Printing, as Geeqie's File → Print does it. The images go into a PDF, one or more per page,
-//! which CUPS prints (`lp`) or which is saved as a file. The PDF is written here, with the JPEG
-//! of each image and the file name under it in Helvetica, which every PDF reader has. Several
-//! images on a page make a contact sheet, as in Geeqie.
+//! Printing, as Geeqie's File → Print does it. The images go into a PDF, which CUPS prints (`lp`)
+//! or which is saved as a file. The PDF is written here, with the JPEG of each image and the file
+//! name under it in Helvetica, which every PDF reader has.
 
 use crate::files::config::Config;
 use crate::files::file_ops::Names;
@@ -20,9 +19,9 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc;
 
-/// Paper sizes as (the print_paper setting's value, the label the dialog shows, the size in
-/// points of 1/72 inch, portrait). There are office papers, and photo papers in cm. A photo
-/// paper's value has no space and no "×", so that it can be typed in the settings file.
+/// (the print_paper setting's value, the label the dialog shows, the size in points of 1/72 inch,
+/// portrait). A photo paper's value has no space and no "×", so that it can be typed in the
+/// settings file.
 pub const PAPERS: [(&str, &str, [f32; 2]); 7] = [
     ("A4", "A4", [595.28, 841.89]),
     ("Letter", "Letter", [612.0, 792.0]),
@@ -33,8 +32,7 @@ pub const PAPERS: [(&str, &str, [f32; 2]); 7] = [
     ("13x18cm", "13 × 18 cm", [368.5, 510.24]),
 ];
 
-/// The values of print_orientation, which the print dialog writes. Another value turns the
-/// paper by the image, as "auto" does.
+/// The values of print_orientation. Another value turns the paper by the image, as "auto" does.
 pub const ORIENTATIONS: [(&str, Orientation); 3] = [
     ("auto", Orientation::Auto),
     ("portrait", Orientation::Portrait),
@@ -44,13 +42,12 @@ pub const ORIENTATIONS: [(&str, Orientation); 3] = [
 /// Room for the caption below the image, at 9 points.
 const CAPTION_HEIGHT: f32 = 18.0;
 
-/// Room for a line of page text at the top or bottom.
+/// At the top or bottom.
 const PAGE_TEXT_HEIGHT: f32 = 16.0;
 
-/// The pixels per inch printed. More would only make the PDF larger.
+/// More would only make the PDF larger.
 const PPI: f32 = 300.0;
 
-/// Points in a millimetre.
 pub const POINTS_PER_MM: f32 = 72.0 / 25.4;
 
 /// Images per page, and their grid on a portrait page as [columns, rows].
@@ -64,24 +61,23 @@ pub const PER_PAGE: [(usize, [usize; 2]); 7] = [
     (20, [4, 5]),
 ];
 
-/// The printer choice that hands the PDF to the desktop's print dialog (the print portal). It
-/// is the one in the Flatpak, which has no lpstat or lp. It is the English label, kept as the
-/// print_printer setting's value, so it never changes.
+/// Hands the PDF to the desktop's print dialog (the print portal), the one choice in the Flatpak,
+/// which has no lpstat or lp. It is the English label, kept as the print_printer setting's value,
+/// so it never changes.
 pub const SYSTEM_DIALOG: &str = "System print dialog";
 
-/// The printer choice that saves a PDF file instead, kept as the print_printer setting's value.
-/// It has a space, which no CUPS printer's name has, as `SYSTEM_DIALOG` does. An empty value
-/// means that nothing has been chosen yet, and the dialog then chooses CUPS's default printer.
+/// Kept as the print_printer setting's value. It has a space, which no CUPS printer's name has. An
+/// empty value means that nothing has been chosen yet, and the dialog then chooses CUPS's default
+/// printer.
 pub const PDF_FILE: &str = "PDF file";
 
-/// The most images the preview shows, which is the most on one page.
+/// The most on one page.
 const MAX_PREVIEWS: usize = 20;
 
-/// The long side of an image in the preview, in pixels.
+/// The long side, in pixels.
 const PREVIEW_PX: u32 = 256;
 
-/// Which way the paper is turned. It goes by the image (one wide image on a page goes
-/// landscape, and a sheet stays portrait), or always one way.
+/// By the image, one wide image on a page goes landscape, and a sheet stays portrait.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Orientation {
     Auto,
@@ -90,35 +86,32 @@ pub enum Orientation {
 }
 
 impl Orientation {
-    /// Returns the orientation that the print_orientation setting names. An unknown value
-    /// gives `Auto`.
+    /// An unknown value gives `Auto`.
     pub fn from(setting: &str) -> Self {
         (ORIENTATIONS.iter().find(|o| o.0 == setting)).map_or(Self::Auto, |o| o.1)
     }
 }
 
-/// How the images go on the pages.
 #[derive(Clone, Debug)]
 pub struct Layout {
-    /// The paper in points, portrait.
+    /// In points, portrait.
     pub paper: [f32; 2],
-    /// Images on each page (`PER_PAGE`).
+    /// From `PER_PAGE`.
     pub per_page: usize,
     pub orientation: Orientation,
-    /// Around the page, in points.
+    /// In points.
     pub margin: f32,
-    /// The share of the room it has, for one image on a page. 1 fills it, and 0.5 is half as
-    /// wide and high.
+    /// The share of the room it has, for one image on a page: 0.5 is half as wide and high.
     pub scale: f32,
-    /// Each image fills its box, cut to it, instead of fitting in it.
+    /// Each image is cut to its box instead of fitting in it.
     pub fills_cell: bool,
-    /// The text at the top and bottom of every page. %page% and %pages% are its numbers.
+    /// At the top and bottom of every page. %page% and %pages% are its numbers.
     pub header: String,
     pub footer: String,
 }
 
 impl Layout {
-    /// One image a page on `paper`, as large as fits within 10 mm.
+    /// One image a page, as large as fits within 10 mm.
     pub fn new(paper: [f32; 2], per_page: usize) -> Self {
         Layout {
             paper,
@@ -134,28 +127,25 @@ impl Layout {
 }
 
 impl Layout {
-    /// The margin on paper of `size`. It is at most a third of the paper's short side, so there
-    /// is room left.
+    /// At most a third of the paper's short side, so there is room left.
     fn margin_on(&self, [w, h]: [f32; 2]) -> f32 {
         self.margin.clamp(0.0, w.min(h) / 3.0)
     }
 }
 
-/// One page as laid out, in PDF's points from the bottom left. It holds the page's size, the
-/// size of its captions' type, and where each image goes.
+/// In PDF's points from the bottom left.
 #[derive(Debug)]
 pub struct Page {
     pub size: [f32; 2],
     pub type_size: f32,
     pub cells: Vec<Cell>,
-    /// The lines of the page text at the top and the bottom ([x, baseline, width]), in the
-    /// room left for them.
+    /// The lines of the page text at the top and the bottom, as [x, baseline, width].
     pub header: [f32; 3],
     pub footer: [f32; 3],
 }
 
-/// Where one image goes. It is drawn at `image` ([x, y, w, h]) and cut to `clip`, and its
-/// caption is on the line at `caption` ([x, baseline, width]).
+/// One image is drawn at `image` ([x, y, w, h]) and cut to `clip`, and its caption is on the line
+/// at `caption` ([x, baseline, width]).
 #[derive(Debug)]
 pub struct Cell {
     pub image: [f32; 4],
@@ -163,8 +153,7 @@ pub struct Cell {
     pub caption: [f32; 3],
 }
 
-/// A PDF being written. It holds where the writing is, and where each object starts, for the
-/// table at the end.
+/// It holds where each object starts, for the table at the end.
 struct Pdf<W> {
     out: W,
     at: usize,
@@ -187,7 +176,7 @@ impl<W: Write> Pdf<W> {
     }
 }
 
-/// A writer that tells `watchdog` of each write taken. A full pipe holds the write until lp reads.
+/// Tells `watchdog` of each write taken. A full pipe holds the write until lp reads.
 struct WatchdogWriter<'a, W: Write> {
     out: W,
     watchdog: &'a crate::files::external::Watchdog,
@@ -207,29 +196,27 @@ impl<W: Write> Write for WatchdogWriter<'_, W> {
     }
 }
 
-/// Images to print, and how.
 pub(crate) struct PrintJob {
     pub(crate) paths: Vec<PathBuf>,
     layout: Layout,
-    /// The template of the text under each image, if there is one.
+    /// A template.
     caption: Option<String>,
-    /// On both sides of the paper (a printer, not a PDF).
+    /// A printer, not a PDF.
     two_sided: bool,
     rotate: bool,
     copies: u32,
 }
 
-/// Where a print job goes: a printer, or a file with the fingerprint of the file at its name
-/// when it was picked, or `None` when nothing was there.
+/// A file comes with the fingerprint of the file at its name when it was picked, `None` when
+/// nothing was there.
 pub(crate) enum PrintTo {
     Printer(String),
     File(PathBuf, Option<crate::files::file_io::FileFingerprint>),
 }
 
 impl PrintTo {
-    /// Whether this is a file whose name Glimt lists as an image, a RAW file or a video. A PDF
-    /// written there would replace the image, and the image's sidecar and stars would stay on
-    /// the PDF, so such a name is refused before anything is written.
+    /// Whether Glimt lists the file's name. A PDF written over an image would keep the image's
+    /// sidecar and stars, so such a name is refused before anything is written.
     fn is_an_image(&self) -> bool {
         let every = crate::model::listing::Types {
             images: true,
@@ -240,9 +227,8 @@ impl PrintTo {
         self.is_listed_by(|file| crate::model::listing::is_listed(file, every))
     }
 
-    /// Whether this is a file that `listed` lists, and whose name does not end in ".pdf". An
-    /// added format for PDFs makes every PDF listed, but a PDF written over a PDF is what the
-    /// user chose, so such a name is never refused.
+    /// Not a name that ends in ".pdf": an added format for PDFs makes every PDF listed, but a PDF
+    /// written over a PDF is what the user chose.
     fn is_listed_by(&self, listed: impl Fn(&Path) -> bool) -> bool {
         let pdf = |file: &Path| {
             file.extension()
@@ -252,35 +238,31 @@ impl PrintTo {
     }
 }
 
-/// The Print dialog (Ctrl+P).
 pub(crate) struct PrintDialog {
     paths: Vec<PathBuf>,
-    /// The printers and the default, from lpstat in the background. It is `None` until they are
-    /// known.
+    /// And the default, from lpstat in the background, `None` until they are known.
     printers: Option<Vec<String>>,
     printers_rx: Receiving<(Vec<String>, Option<String>)>,
     copies: u32,
-    /// The first page's images, small, for the preview, as they come from the background, with
-    /// their sizes upright as printed (for %dimensions%). `decoded` is set once all have come.
+    /// The first page's images, small, as they come from the background, with their sizes upright
+    /// as printed (for %dimensions%). `decoded` is set once all have come.
     previews: Vec<Option<egui::TextureHandle>>,
     sizes: Vec<Option<[usize; 2]>>,
     preview_rx: Receiving<(usize, [usize; 2], egui::ColorImage)>,
     decoded: bool,
-    /// Their texts, from the template they were made of. They are made again after it changed.
+    /// From the template they were made of. They are made again after it changed.
     captions: Option<(String, Vec<ShownText>)>,
     captions_rx: Receiving<(String, Vec<ShownText>)>,
 }
 
 impl crate::App {
-    /// File → Print. The dialog chooses the printer or a PDF, the paper, and images or contact
-    /// sheets.
     pub(crate) fn print_dialog(&mut self, ctx: &egui::Context) {
         if let Some(mut dialog) = self.print_dialog.take() {
             self.receive_print_answers(ctx, &mut dialog);
             self.ask_captions(ctx, &mut dialog);
             let mut go = false;
-            // Enter in a text field (the page text, the template) ends the typing, not the
-            // dialog, because it would send the job to the printer with every copy.
+            // Enter in a text field (the page text, the template) ends the typing, not the dialog,
+            // because it would send the job to the printer with every copy.
             let enter = self.answers(ctx, egui::Key::Enter);
             let modal = egui::Modal::new(egui::Id::unique("print dialog")).show(ctx, |ui| {
                 crate::ui::menus::framed_buttons(ui);
@@ -316,7 +298,6 @@ impl crate::App {
         }
     }
 
-    /// Takes what the print dialog's threads sent: the printers, the previews and the captions.
     fn receive_print_answers(&mut self, ctx: &egui::Context, dialog: &mut PrintDialog) {
         if let Took::Answer((names, default)) = dialog.printers_rx.take() {
             let c = &mut self.config;
@@ -337,7 +318,7 @@ impl crate::App {
         }
         match dialog.captions_rx.take() {
             Took::Answer(made) => dialog.captions = Some(made),
-            // The names stand in for captions that could not be made. Before, a thread gone was
+            // The names stand in for captions that could not be made, or a thread gone would be
             // asked again at every frame.
             Took::Gone => {
                 dialog.captions = Some((self.config.print_caption_template.clone(), Vec::new()))
@@ -346,8 +327,7 @@ impl crate::App {
         }
     }
 
-    /// Print or Save PDF. It starts the job from the dialog's settings, to the printer or a PDF
-    /// file.
+    /// To the printer or a PDF file.
     fn start_print_job(&mut self, ctx: &egui::Context, dialog: PrintDialog) {
         self.config.save();
         let c = &self.config;
@@ -365,9 +345,8 @@ impl crate::App {
         }
     }
 
-    /// File → Print. It opens the dialog for the selected images, or the shown one. CUPS is
-    /// asked for the printers, and the first page's images are decoded small for the preview,
-    /// in the background.
+    /// CUPS is asked for the printers, and the first page's images are decoded small for the
+    /// preview, in the background.
     pub(crate) fn open_print(&mut self, ctx: &egui::Context, targets: Targets) {
         let (tx, rx) = mpsc::channel();
         let paths: Vec<PathBuf> = targets.iter().map(|&i| self.path(i)).collect();
@@ -389,8 +368,8 @@ impl crate::App {
                 let Some(_turn) = gate.before_work_nobody_waits_for(path, &is_wanted) else {
                     break;
                 };
-                // The preview is in the colours of the print, so a photo with its own profile
-                // looks as on paper.
+                // The preview is in the colours of the print, so a photo with its own profile looks
+                // as on paper.
                 let small = catch_panic_as_error(|| {
                     let (img, icc, size) = decode::decode_shrunk(path, [PREVIEW_PX; 2], rotate)?;
                     Ok((crate::images::colour::to_srgb(img, icc.as_deref()), size))
@@ -418,9 +397,8 @@ impl crate::App {
         });
     }
 
-    /// Asks for the text under the first page's images for the preview. It is made again in
-    /// the background when the template changed, because each reads EXIF and sidecars from
-    /// its file.
+    /// In the background, again when the template changed, because each reads EXIF and sidecars
+    /// from its file.
     fn ask_captions(&self, ctx: &egui::Context, dialog: &mut PrintDialog) {
         let template = &self.config.print_caption_template;
         let current = dialog.captions.as_ref().is_some_and(|c| &c.0 == template);
@@ -455,13 +433,13 @@ impl crate::App {
         dialog.captions_rx = captions_rx;
     }
 
-    /// Print `job` in the background.
+    /// In the background.
     pub(crate) fn print(&mut self, ctx: &egui::Context, job: PrintJob, to: PrintTo) {
         // It counts as writing, as a PDF half made would be lost, its temporary file left beside
         // the one chosen.
         self.run_in_background(ctx, Vec::new(), Names::Kept, move || {
-            // Looked up here, as an added format's folder is read for it, and a home folder on
-            // a share that stopped answering would hold the window.
+            // Looked up here, as an added format's folder is read for it, and a home folder on a
+            // share that stopped answering would hold the window.
             if to.is_an_image() {
                 let text = tr("Not saved over an image: choose a name ending in .pdf");
                 return Some(Told::Error(text.into()));
@@ -469,11 +447,9 @@ impl crate::App {
             let max = print::max_pixels(&job.layout);
             let failed = std::cell::Cell::new(0);
             let pages = job.paths.iter().enumerate().filter_map(|(k, path)| {
-                // As in the viewer, a broken file that makes a decoder panic is a page short,
-                // not a PDF half written and the thread gone.
-                // The image is shrunk before it goes to sRGB, because a 45 MP photo with its own
-                // profile would otherwise need two full-size buffers. A JPEG is decoded at a
-                // fraction when that is enough.
+                // A broken file that makes a decoder panic is a page short, not a PDF half written
+                // and the thread gone. The image is shrunk before it goes to sRGB, because a 45 MP
+                // photo with its own profile would otherwise need two full-size buffers.
                 let img = catch_panic_as_error(|| {
                     let (img, icc, size) = decode::decode_shrunk(path, [max, max], job.rotate)?;
                     Ok((crate::images::colour::to_srgb(img, icc.as_deref()), size))
@@ -486,17 +462,16 @@ impl crate::App {
                     .map(|t| print::caption(t, path, k, job.paths.len(), Some(size)));
                 Some((img, text))
             });
-            // When not one image could be read (HEIC without ffmpeg, say), nothing is sent to
-            // the printer, and the file chosen is not replaced by an empty PDF.
+            // When not one image could be read (HEIC without ffmpeg, say), nothing is sent to the
+            // printer, and the file chosen is not replaced by an empty PDF.
             let mut pages = pages.peekable();
             if pages.peek().is_none() {
                 let text = tr("No image could be read: nothing printed");
                 return Some(Told::Error(text.into()));
             }
-            // The PDF is written as it is made, so only one page is in memory, not the whole
-            // PDF.
-            // shortcut: %pages% is counted from the files picked, so the files that cannot be
-            // read can make it too high; read them all first if the count must be exact.
+            // The PDF is written as it is made, so only one page is in memory.
+            // shortcut: %pages% is counted from the files picked, so the files that cannot be read
+            // can make it too high; read them all first if the count must be exact.
             let total = job.paths.len().div_ceil(job.layout.per_page.max(1));
             let title = format!("Glimt: {}", count(job.paths.len(), "image"));
             let first = pages.peek().map(|(img, _)| [img.width(), img.height()]);
@@ -522,8 +497,8 @@ impl crate::App {
                 PrintTo::Printer(printer) => print::send(printer, job.copies, sides, &title, |w| {
                     print::pdf(pages, &layout, total, w)
                 }),
-                // The PDF is written beside the file first. The file chosen is replaced only by
-                // a whole PDF, after every image was read, because one of them may be the file
+                // The PDF is written beside the file first. The file chosen is replaced only by a
+                // whole PDF, after every image was read, because one of them may be the file
                 // chosen.
                 PrintTo::File(file, at_pick) => {
                     // A link at the name is replaced, not the file it points to, because a
@@ -538,8 +513,7 @@ impl crate::App {
                 }
             };
             let to = chosen.map_or(to, PrintTo::Printer);
-            // The images, and the pages they fill, because a contact sheet holds several on
-            // each.
+            // The images, and the pages they fill, because a contact sheet holds several on each.
             let n = job.paths.len() - failed.get();
             let what = match job.layout.per_page {
                 1 => count(n, "page"),
@@ -562,8 +536,7 @@ impl crate::App {
                 }
             });
             // A PDF file not written is a failed write, which keeps a close that waited for it
-            // open, so the user does not take the PDF for saved. A printer's failure leaves no
-            // file behind.
+            // open. A printer's failure leaves no file behind.
             Some(match (done, failed.get(), &to) {
                 (Ok(msg), 0, _) => Told::Notice(msg),
                 (Ok(msg), f, _) => Told::Error(tf!("{msg}; {f} could not be read", msg, f).into()),
@@ -585,8 +558,8 @@ fn grid(per_page: usize) -> [usize; 2] {
         .map_or([1, 1], |p| p.1)
 }
 
-/// Whether the page for images of `sizes` (pixels) is turned to landscape: always or never by
-/// the orientation chosen, and with Automatic when it holds one wide image.
+/// Always or never by the orientation chosen, and with Automatic when the page holds one wide
+/// image. `sizes` are in pixels.
 fn is_landscape(layout: &Layout, sizes: &[[u32; 2]]) -> bool {
     let wide = sizes.first().is_some_and(|s| s[0] > s[1]);
     match layout.orientation {
@@ -596,7 +569,7 @@ fn is_landscape(layout: &Layout, sizes: &[[u32; 2]]) -> bool {
     }
 }
 
-/// The page for images of `sizes` (pixels), with room for captions if `captions`.
+/// `sizes` are in pixels.
 pub fn lay_out_page(layout: &Layout, sizes: &[[u32; 2]], captions: bool) -> Page {
     let one = layout.per_page == 1;
     let landscape = is_landscape(layout, sizes);
@@ -661,7 +634,7 @@ pub fn lay_out_page(layout: &Layout, sizes: &[[u32; 2]], captions: bool) -> Page
     }
 }
 
-/// The longest side in pixels an image needs on a page of `layout`.
+/// The longest side an image needs on a page.
 pub fn max_pixels(layout: &Layout) -> u32 {
     let [pw, ph] = layout.paper;
     let [cols, rows] = grid(layout.per_page);
@@ -678,11 +651,10 @@ pub fn max_pixels(layout: &Layout) -> u32 {
     (long / 72.0 * PPI * fill) as u32
 }
 
-/// The text under the image at `path`, `k`th of `n`, from `template`. It has the full screen
-/// info's fields, read from the file here as the print job runs, in one line. `size` is the
-/// decoded size, upright, where it is known. The file's header says how the image is stored
-/// (and for a RAW, its thumbnail). A file that breaks a reader gets no caption, and the print
-/// and the other captions go on.
+/// Under the image at `path`, `k`th of `n`, in one line, with the full screen info's fields, read
+/// from the file here. `size` is the decoded size, upright, where it is known: the file's header
+/// says how the image is stored (and for a RAW, its thumbnail). A file that breaks a reader gets no
+/// caption.
 pub fn caption(
     template: &str,
     path: &Path,
@@ -706,7 +678,7 @@ fn caption_of_file(
     crate::support::threads::panic_in_a_test_at(path);
     let name = escaped_file_name(path);
     let (exif, meta) = (std::cell::OnceCell::new(), std::cell::OnceCell::new());
-    // What the file says is shown on the caption's one line, its line breaks as escapes.
+    // The caption is one line, with the text's line breaks as escapes.
     let said = ShownText::from_file_text_on_one_line;
     let text = crate::support::format::fill_template(template, |field| match field {
         "name" => name.clone(),
@@ -745,8 +717,8 @@ fn caption_of_file(
     text.with_line_breaks_as(&ShownText::untranslated(" · "))
 }
 
-/// A caption cut to `width` points of `size` type, with ... at the end. Helvetica is about half
-/// as wide as high.
+/// Cut to `width` points of `size` type, with ... at the end. Helvetica is about half as wide as
+/// high.
 fn fitted(text: &str, width: f32, size: f32) -> String {
     let fits = (width / (size * 0.5)) as usize;
     match text.chars().count() > fits {
@@ -760,7 +732,7 @@ fn fitted(text: &str, width: f32, size: f32) -> String {
     }
 }
 
-/// `text` centred on the line at `x`, `y` and `width`, as PDF text drawing.
+/// As PDF text drawing, on the line at `x`, `y` and `width`.
 fn centred(text: &str, size: f32, [x, y, width]: [f32; 3]) -> String {
     let text = fitted(text, width, size);
     let tw = text.chars().count() as f32 * size * 0.5;
@@ -771,11 +743,9 @@ fn centred(text: &str, size: f32, [x, y, width]: [f32; 3]) -> String {
     )
 }
 
-/// A page text with its numbers filled in, for %page% and %pages%. A `%%` is a `%`, and the
-/// codes are read as in the other templates (`format::pieces`). Any other text between two `%`
-/// stays as it is, so "100% · %page%" still gets its page number. The text is the user's own,
-/// from the settings, and is shown on one line as a file's text is, the same in the preview and
-/// on paper.
+/// With %page% and %pages% filled in. A `%%` is a `%`, as in the other templates, and any other
+/// text between two `%` stays as it is, so "100% · %page%" still gets its page number. The same in
+/// the preview and on paper.
 pub(crate) fn page_text(text: &str, page: usize, pages: usize) -> ShownText {
     use crate::support::format::{Piece, pieces};
     let filled: String = (pieces(text, Some(|name| name == "page" || name == "pages")))
@@ -789,9 +759,7 @@ pub(crate) fn page_text(text: &str, page: usize, pages: usize) -> ShownText {
     ShownText::from_file_text_on_one_line(&filled)
 }
 
-/// Writes a PDF of `pages` pages to `out`, with the images laid out by `layout`, each with its
-/// caption below it if there is one. It is written as it is made, so only one page of images
-/// is ever in memory.
+/// Written to `out` as it is made, so only one page of images is ever in memory.
 pub fn pdf(
     images: impl Iterator<Item = (image::DynamicImage, Option<ShownText>)>,
     layout: &Layout,
@@ -805,8 +773,8 @@ pub fn pdf(
     };
     pdf.put(b"%PDF-1.4\n%\xe2\xe3\xcf\xd3\n")?;
     // The objects by number are 1 for the catalog, 2 for the page tree (written last, when the
-    // pages are counted), and 3 for the font, and then for each page the page, its contents
-    // and its images.
+    // pages are counted), and 3 for the font, and then for each page the page, its contents and its
+    // images.
     pdf.object(1, b"<< /Type /Catalog /Pages 2 0 R >>")?;
     pdf.object(
         3,
@@ -816,9 +784,9 @@ pub fn pdf(
     let (mut kids, mut next) = (Vec::new(), 4);
     loop {
         let (page, contents) = (next, next + 1);
-        // Each image is written as soon as it is decoded, after the page's two numbers: a
-        // printer's watchdog then sees progress while a sheet of videos or RAWs decodes, and
-        // only one decoded image is held at a time. Only the page needs all their sizes.
+        // Each image is written as soon as it is decoded, after the page's two numbers: a printer's
+        // watchdog then sees progress while a sheet of videos or RAWs decodes, and only one decoded
+        // image is held at a time. Only the page needs all their sizes.
         let mut on_page: Vec<([u32; 2], Option<ShownText>)> = Vec::new();
         for (img, caption) in images.by_ref().take(cols * rows) {
             on_page.push(([img.width(), img.height()], caption));
@@ -888,9 +856,8 @@ pub fn pdf(
     pdf.out.flush()
 }
 
-/// An image as a PDF XObject, a JPEG, with transparent parts on white, as they show on paper.
-/// Returns the encoder's error when the JPEG could not be made, so that a page is never printed
-/// blank without a word.
+/// A JPEG, with transparent parts on white, as they show on paper. An encoder's error is returned,
+/// so that a page is never printed blank without a word.
 fn image_object(img: image::DynamicImage) -> std::io::Result<Vec<u8>> {
     let rgba = img.into_rgba8();
     let flat = image::RgbImage::from_fn(rgba.width(), rgba.height(), |x, y| {
@@ -914,8 +881,7 @@ fn image_object(img: image::DynamicImage) -> std::io::Result<Vec<u8>> {
     Ok(stream)
 }
 
-/// `text` as a PDF string in WinAnsi (Latin-1 for the letters most names have). Other letters
-/// become ?.
+/// In WinAnsi (Latin-1 for the letters most names have). Other letters become ?.
 fn pdf_text(text: &str) -> String {
     text.chars()
         .map(|c| match c {
@@ -927,34 +893,29 @@ fn pdf_text(text: &str) -> String {
         .collect()
 }
 
-/// The printers CUPS knows, and its default, from `lpstat`. In the Flatpak it is the desktop's
-/// print dialog.
+/// And the default, from `lpstat`. In the Flatpak it is the desktop's print dialog.
 pub fn printers() -> (Vec<String>, Option<String>) {
     #[cfg(feature = "portals")]
     if crate::files::external::in_flatpak() {
         return (vec![SYSTEM_DIALOG.into()], Some(SYSTEM_DIALOG.into()));
     }
-    // This has the usual limit, because a CUPS server that does not answer would otherwise hold
-    // the dialog.
+    // This has the usual limit, because a CUPS server that does not answer would otherwise hold the
+    // dialog.
     let run = |arg: &str| {
         crate::files::external::short_output_of("lpstat", &[arg], 1 << 16).unwrap_or_default()
     };
     printers_from(&run("-e"), &run("-d"))
 }
 
-/// Reads the printers from `lpstat -e`'s output `names`, one to a line, and the default one
-/// from `lpstat -d`'s `default`, which reads "system default destination: name". Returns the
-/// printers, and the default, or `None` when CUPS has none.
+/// From `lpstat -e`, one to a line, and `lpstat -d`, "system default destination: name".
 fn printers_from(names: &str, default: &str) -> (Vec<String>, Option<String>) {
     let names = names.lines().map(str::to_owned).collect();
     let default = default.rsplit_once(": ").map(|d| d.1.trim().to_owned());
     (names, default)
 }
 
-/// Returns the printer the dialog chooses once CUPS's printers `names` and its default
-/// `default` are known, with `remembered`, the print_printer setting, chosen last. The one
-/// chosen last is kept while it is there, a PDF file among them, and otherwise CUPS's default
-/// is chosen, or a PDF file when there is none.
+/// The one chosen last (`remembered`, the print_printer setting) while it is there, a PDF file
+/// among them, and otherwise CUPS's default, or a PDF file when there is none.
 fn chosen_printer(remembered: &str, names: &[String], default: Option<String>) -> String {
     if remembered == PDF_FILE || names.iter().any(|n| n == remembered) {
         return remembered.to_owned();
@@ -962,14 +923,12 @@ fn chosen_printer(remembered: &str, names: &[String], default: Option<String>) -
     (default.filter(|d| names.contains(d))).unwrap_or_else(|| PDF_FILE.to_owned())
 }
 
-/// Returns whether the printer choice `printer` saves a PDF file. Nothing chosen yet saves one
-/// too, until CUPS's printers are known and `chosen_printer` chooses.
+/// Nothing chosen yet saves a PDF too, until CUPS's printers are known.
 fn saves_pdf(printer: &str) -> bool {
     printer == PDF_FILE || printer.is_empty()
 }
 
-/// `lp`'s options: the printer, copies, title, and both sides of the paper if asked. CUPS
-/// prints one side on a printer that cannot do both.
+/// CUPS prints one side on a printer that cannot do both.
 fn lp_args(printer: &str, copies: u32, sides: Option<&str>, title: &str) -> Vec<String> {
     let mut args: Vec<String> = ["-d", printer, "-n", &copies.to_string(), "-t", title]
         .map(str::to_owned)
@@ -980,9 +939,9 @@ fn lp_args(printer: &str, copies: u32, sides: Option<&str>, title: &str) -> Vec<
     args
 }
 
-/// CUPS's way of printing on both sides for `layout`. Portrait pages turn on the long edge and
-/// landscape ones on the short edge, so the back is the right way up. It holds for every page
-/// only when they all turn one way, which `layout_and_sides` makes sure of.
+/// Portrait pages turn on the long edge and landscape ones on the short edge, so the back is the
+/// right way up. It holds for every page only when they all turn one way, which `layout_and_sides`
+/// makes sure of.
 pub fn sides(layout: &Layout) -> &'static str {
     match layout.orientation {
         Orientation::Landscape => "two-sided-short-edge",
@@ -990,10 +949,9 @@ pub fn sides(layout: &Layout) -> &'static str {
     }
 }
 
-/// Returns the layout of a job and, when it is printed on `two_sided` paper, its `sides`. lp
-/// is told one way to turn the paper for the whole job, so on both sides every page turns as
-/// the first one does, whose image is `first` in size: Automatic becomes Portrait or Landscape
-/// for all of them.
+/// lp is told one way to turn the paper for the whole job, so on both sides every page turns as the
+/// first one does, whose image is `first` in size: Automatic becomes Portrait or Landscape for all
+/// of them.
 pub fn layout_and_sides(
     layout: &Layout,
     two_sided: bool,
@@ -1010,9 +968,8 @@ pub fn layout_and_sides(
     (layout, sides)
 }
 
-/// Sends the PDF that `write` makes to `printer` with `lp`, through its input, so no file is
-/// left behind (and the Flatpak's private /tmp does not matter). Each page lp takes is
-/// progress, and only two minutes without any ends it.
+/// Through `lp`'s input, so no file is left behind (and the Flatpak's private /tmp does not
+/// matter).
 pub fn send(
     printer: &str,
     copies: u32,
@@ -1026,9 +983,9 @@ pub fn send(
         .stdout(std::process::Stdio::null())
         .spawn()
         .map_err(|e| crate::tf!("lp (from CUPS): {e}", e))?;
-    // When a CUPS server does not answer, lp is ended after two minutes without progress, and
-    // the print is told as failed, instead of the busy pointer for ever. A long print is not
-    // ended, because the PDF is made while lp reads it, and each write lp takes feeds the watchdog.
+    // When a CUPS server does not answer, lp is ended after two minutes without progress, and the
+    // print is told as failed. A long print is not ended, because each write lp takes feeds the
+    // watchdog.
     let watchdog = crate::files::external::Watchdog::new(
         child.id(),
         crate::files::external::PROGRAM_TIME_LIMIT * 4,
@@ -1057,7 +1014,6 @@ pub fn send(
     written.map_err(|e| ShownText::of_error(&e))
 }
 
-/// The layout the print settings ask for.
 pub fn layout_from_settings(c: &crate::files::config::Config) -> Layout {
     let paper = (PAPERS.iter())
         .find(|p| p.0 == c.print_paper)
@@ -1074,8 +1030,7 @@ pub fn layout_from_settings(c: &crate::files::config::Config) -> Layout {
     }
 }
 
-/// The first page as it will print, laid out by `lay_out_page` as the PDF is. It shows white paper,
-/// the images (grey until decoded), their text and the page text.
+/// The first page, laid out by `lay_out_page` as the PDF is, with the images grey until decoded.
 fn preview(ui: &mut egui::Ui, dialog: &PrintDialog, c: &crate::files::config::Config) {
     let layout = layout_from_settings(c);
     let n = layout.per_page.min(dialog.paths.len());
@@ -1144,8 +1099,7 @@ fn preview(ui: &mut egui::Ui, dialog: &PrintDialog, c: &crate::files::config::Co
     }
 }
 
-/// The print dialog's settings beside the preview: the printer, paper, orientation, images per
-/// page, size, margin, copies and both sides.
+/// The settings beside the preview.
 fn print_fields(ui: &mut egui::Ui, dialog: &mut PrintDialog, c: &mut Config) {
     let grid = egui::Grid::new("print fields").striped(true);
     grid.show(ui, |ui| {
@@ -1153,7 +1107,7 @@ fn print_fields(ui: &mut egui::Ui, dialog: &mut PrintDialog, c: &mut Config) {
         let shown = |p: &str| match p {
             p if saves_pdf(p) => tr("PDF file"),
             SYSTEM_DIALOG => tr(SYSTEM_DIALOG),
-            // A printer's name, as CUPS gives it.
+            // As CUPS gives it.
             p => ShownText::from_file_text_on_one_line(p),
         };
         egui::ComboBox::from_id_salt("printer")
@@ -1232,7 +1186,7 @@ fn print_fields(ui: &mut egui::Ui, dialog: &mut PrintDialog, c: &mut Config) {
     });
 }
 
-/// The print dialog's texts: under each image, the fill, and the top and bottom of each page.
+/// Under each image, the fill, and the top and bottom of each page.
 fn print_texts(ui: &mut egui::Ui, c: &mut Config) {
     ui.horizontal(|ui| {
         crate::ui::menus::checkbox(ui, &mut c.print_caption, tr("Text under each image:"));
@@ -1268,8 +1222,7 @@ fn print_texts(ui: &mut egui::Ui, c: &mut Config) {
 
 #[cfg(test)]
 mod tests {
-    /// What `lpstat` prints, damaged in any way, is read without a panic. A printer's name
-    /// comes from the CUPS server, which may be another computer's.
+    /// A printer's name comes from the CUPS server, which may be another computer's.
     #[test]
     fn survives_broken_lpstat() {
         let (names, default) = (
@@ -1297,10 +1250,8 @@ mod tests {
         }
     }
 
-    /// A PDF file chosen last stays chosen while CUPS has a printer, and so does a printer
-    /// chosen last. Nothing chosen yet, or a printer that is gone, gives CUPS's default, and a
-    /// PDF file without one. Before, a PDF file was the empty value, which no printer's name
-    /// is, so the dialog chose CUPS's default in its place every time.
+    /// Nothing chosen yet, or a printer that is gone, gives CUPS's default, and a PDF file without
+    /// one.
     #[test]
     fn a_pdf_file_chosen_last_stays_chosen_while_cups_has_a_printer() {
         use super::{PDF_FILE, chosen_printer};
@@ -1317,8 +1268,7 @@ mod tests {
         assert!(super::saves_pdf(PDF_FILE) && super::saves_pdf("") && !super::saves_pdf("Office"));
     }
 
-    /// A page's image that cannot be made a JPEG (wider than JPEG allows) is an error, not an
-    /// empty image. Before, the encoder's error was dropped and the page printed blank.
+    /// One wider than JPEG allows. Risk: the page is printed blank.
     #[test]
     fn an_image_that_cannot_be_encoded_is_an_error() {
         let too_wide = image::DynamicImage::new_rgb8(70_000, 1);
@@ -1327,8 +1277,7 @@ mod tests {
         assert!(super::image_object(small).is_ok());
     }
 
-    /// A margin wider than a third of small paper is held there, and images are decoded for
-    /// the room that leaves, not for less.
+    /// A margin wider than a third of small paper is held there.
     #[test]
     fn decodes_for_the_room_left() {
         use super::{Layout, PAPERS, POINTS_PER_MM, max_pixels};
@@ -1344,7 +1293,6 @@ mod tests {
         assert_eq!(max_pixels(&wide), max_pixels(&third));
     }
 
-    /// Both sides asked of lp only when chosen.
     #[test]
     fn asks_for_both_sides() {
         use super::{Layout, Orientation, PAPERS, lp_args, sides};
@@ -1361,9 +1309,8 @@ mod tests {
         assert_eq!(sides(&Layout::new(PAPERS[0].2, 1)), "two-sided-long-edge");
     }
 
-    /// On both sides of the paper, every page of an Automatic job turns as the first one does,
-    /// so the one `sides` lp is told fits each page. Before, wide photos went on landscape pages
-    /// while lp was told to turn on the long edge, so their backs came out upside down.
+    /// Risk: wide photos go on landscape pages while lp is told to turn on the long edge, and their
+    /// backs come out upside down.
     #[test]
     fn both_sides_turn_every_page_one_way() {
         use super::{Layout, PAPERS, lay_out_page, layout_and_sides};
@@ -1389,17 +1336,15 @@ mod tests {
         assert!(is_landscape(&layout, [40, 20]) && !is_landscape(&layout, [20, 40]));
     }
 
-    /// A page's header and footer take %% for a %, as the other templates, so "100%%page%"
-    /// is not read as a page number after a %.
+    /// "100%%page%" is not read as a page number after a %.
     #[test]
     fn page_text_takes_a_percent_sign() {
         assert_eq!(super::page_text("%page%/%pages%", 2, 3), "2/3");
         assert_eq!(super::page_text("100%% · %%page%", 2, 3), "100% · %page%");
-        // Two codes side by side, which a split on "%%" took for a "%" between two words.
+        // Two codes side by side, which a split on "%%" would take for a "%" between two words.
         assert_eq!(super::page_text("%page%%pages%", 2, 3), "23");
         assert_eq!(super::page_text("%other% 5%", 2, 3), "%other% 5%");
-        // A lone `%` before a code: the page numbers are filled in, as 0.75.0's replace did
-        // wherever there is no `%%`.
+        // A lone `%` before a code: the page numbers are filled in wherever there is no `%%`.
         for text in [
             "Scale 100% · page %page% of %pages%",
             "100% · %page%/%pages%",
@@ -1412,8 +1357,7 @@ mod tests {
         }
     }
 
-    /// Text on every page, with its numbers, gets room made for it, and the image moves down
-    /// from the top line.
+    /// It gets room made for it, and the image moves down from the top line.
     #[test]
     fn writes_page_text() {
         use super::{Layout, PAPERS, lay_out_page};
@@ -1439,8 +1383,7 @@ mod tests {
         assert!(top(&layout) < top(&Layout::new(a4, 1)));
     }
 
-    /// The text under an image comes from the template, with its name, position and size. A field
-    /// it lacks is left out with the words around it, as in the full screen info.
+    /// A field it lacks is left out with the words around it, as in the full screen info.
     #[test]
     fn captions_from_the_template() {
         let dir = crate::support::test_support::temp_dir();
@@ -1461,8 +1404,8 @@ mod tests {
         assert_eq!(turned, "20 × 30");
     }
 
-    /// Filling its box, a wide image is as high as the box and wider, and cut to it in the PDF.
-    /// Fitted, it lies within it.
+    /// A wide image is as high as the box and wider, and cut to it in the PDF. Fitted, it lies
+    /// within it.
     #[test]
     fn fills_the_box() {
         use super::{Layout, PAPERS, lay_out_page};
@@ -1497,8 +1440,7 @@ mod tests {
         assert!(String::from_utf8_lossy(&pdf).contains(" re W n "));
     }
 
-    /// One image on a page at half size is half as wide, in the middle of the page. A sheet
-    /// keeps its images whole.
+    /// In the middle of the page. A sheet keeps its images whole.
     #[test]
     fn scales_one_image() {
         use super::{Layout, PAPERS, lay_out_page};
@@ -1531,8 +1473,7 @@ mod tests {
         assert_eq!(sheet(0.5), sheet(1.0));
     }
 
-    /// The margin around the page. None puts the image at the paper's edge, and 20 mm puts it
-    /// 20 mm in from it.
+    /// None puts the image at the paper's edge.
     #[test]
     fn keeps_the_margin() {
         use super::{Layout, PAPERS, POINTS_PER_MM, lay_out_page};
@@ -1554,8 +1495,8 @@ mod tests {
         assert!((at(20.0)[2] - (a4[0] - 40.0 * POINTS_PER_MM)).abs() < 0.01);
     }
 
-    /// The paper is turned by the setting, and a sheet turned to landscape turns its grid too.
-    /// By the image, a wide one alone goes landscape, and a sheet stays portrait.
+    /// A sheet turned to landscape turns its grid too. By the image, a wide one alone goes
+    /// landscape, and a sheet stays portrait.
     #[test]
     fn turns_the_paper() {
         use super::{Layout, Orientation, PAPERS, lay_out_page};
@@ -1610,8 +1551,7 @@ mod tests {
         }
     }
 
-    /// Print to File over a link writes the PDF under the name chosen and leaves the file the
-    /// link points to as it was.
+    /// The PDF is under the name chosen, and the file the link points to is as it was.
     #[test]
     fn prints_to_a_link_without_following_it() {
         let dir = crate::support::test_support::temp_dir();
@@ -1638,9 +1578,8 @@ mod tests {
         assert!(pdf.is_file());
     }
 
-    /// Print to File replaces only the file the chooser let it replace. A file put at a name
-    /// that was free at the pick, or put in the place of the file picked, while the pages were
-    /// made, stays as it is.
+    /// A file put at a name that was free at the pick, or put in the place of the file picked,
+    /// while the pages were made, stays as it is.
     #[test]
     fn prints_only_over_the_file_picked() {
         let dir = crate::support::test_support::temp_dir();
@@ -1682,7 +1621,6 @@ mod tests {
         );
     }
 
-    /// Print to File under an image's name is refused: the image stays as it was.
     #[test]
     fn prints_never_over_an_image() {
         let dir = crate::support::test_support::temp_dir();
@@ -1704,8 +1642,7 @@ mod tests {
         assert_eq!(std::fs::read(&jpg).unwrap(), before);
     }
 
-    /// A PDF file that could not be written is told as a failed write, which keeps a close that
-    /// waited for it open. Before, it was a plain notice, and the window closed over it.
+    /// Risk: the window closes over the notice.
     #[test]
     fn a_pdf_not_written_is_a_failed_write() {
         let dir = crate::support::test_support::temp_dir();
@@ -1726,9 +1663,7 @@ mod tests {
         assert!(matches!(told, Ok(super::Told::FailedWrite(_))), "{told:?}");
     }
 
-    /// A file that breaks a reader gets no caption, and the print goes on. Before, the panic
-    /// ended the print job with its PDF unwritten and nothing told, and the dialog's preview
-    /// asked for the captions again at every frame.
+    /// Risk: the panic ends the print job with its PDF unwritten and nothing told.
     #[test]
     fn a_file_that_breaks_its_caption_gets_none() {
         let dir = crate::support::test_support::temp_dir();
@@ -1740,8 +1675,7 @@ mod tests {
         assert_eq!(caption, "");
     }
 
-    /// A name ending in ".pdf" is written even when an added format for PDFs lists it, while
-    /// another listed name is still refused.
+    /// When an added format for PDFs lists it. Another listed name is still refused.
     #[test]
     fn prints_over_a_listed_pdf() {
         let to = |name: &str| super::PrintTo::File(std::path::PathBuf::from(name), None);
@@ -1751,8 +1685,7 @@ mod tests {
         assert!(!to("a.jpg").is_listed_by(|_| false));
     }
 
-    /// Five images four to a page make two pages with five images, each with its name, and
-    /// every object is where the table says.
+    /// Every object is where the table says.
     #[test]
     fn writes_a_contact_sheet() {
         let pages = (0..5u8).map(|k| {
@@ -1786,8 +1719,8 @@ mod tests {
         }
     }
 
-    /// Each image of a sheet is written before the next one is decoded, so a printer's
-    /// watchdog sees progress while a page of slow images decodes.
+    /// Before the next one is decoded, so a printer's watchdog sees progress while a page of slow
+    /// images decodes.
     #[test]
     fn writes_each_image_as_it_comes() {
         struct Counted<'a>(&'a std::cell::Cell<usize>);

@@ -16,22 +16,22 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, mpsc};
 
-/// The images that one job makes sidecars for. Each job goes through its images in the window's
-/// thread as it starts, which took 0.4 s with 500,000 of them, and again after each delete.
+/// Each job goes through its images in the window's thread as it starts, which took 0.4 s with
+/// 500,000 of them, and again after each delete.
 const IMAGES_IN_A_JOB: usize = if cfg!(test) { 2 } else { 10_000 };
 
-/// The folder opened last, and the images in it that get a new sidecar.
+/// For the folder opened last.
 pub(crate) struct NewSidecars {
-    /// The folder, once it is looked in, so that a refresh does not look again.
+    /// Once it is looked in, so that a refresh does not look again.
     looked_in: Option<PathBuf>,
     found_rx: Receiving<Vec<ListedFile>>,
-    /// The images found, or put off for other work, until no job runs.
+    /// Or put off for other work, until no job runs.
     found: Vec<ListedFile>,
-    /// The images whose sidecars are being made, and whether that job was put off for other work.
+    /// And whether that job was put off for other work.
     in_work: (Vec<ListedFile>, Arc<AtomicBool>),
-    /// Whether the user stopped the job, which leaves the images still found without sidecars.
+    /// By the user, which leaves the images still found without sidecars.
     was_stopped: Arc<AtomicBool>,
-    /// The sidecars made in the folder by all its jobs.
+    /// In the folder, by all its jobs.
     made: Arc<AtomicUsize>,
 }
 
@@ -49,8 +49,8 @@ impl Default for NewSidecars {
 }
 
 impl NewSidecars {
-    /// Nothing of the folder looked in, which is left. The job in it goes on, and says nothing
-    /// when it is put off. The images after it wait until the folder is opened again.
+    /// For a folder that is left. The job in it goes on, and says nothing when it is put off. The
+    /// images after it wait until the folder is opened again.
     fn left(&mut self) -> Self {
         NewSidecars {
             in_work: (Vec::new(), std::mem::take(&mut self.in_work.1)),
@@ -60,12 +60,11 @@ impl NewSidecars {
 }
 
 impl crate::App {
-    /// Looks in a folder just opened for images that hold what no sidecar has, once the folder,
-    /// the images and the thumbnails on screen are read, and makes a sidecar for each. The images
-    /// of the open folder itself are looked in, not those of its subfolders, and none of a
-    /// collection or of several folders shown together. It is called with every look at the
-    /// background work, and does something once for each folder opened. The folder open when the
-    /// setting is turned on is not looked in.
+    /// Once the folder, the images and the thumbnails on screen are read. The images of the open
+    /// folder itself are looked in, not those of its subfolders, and none of a collection or of
+    /// several folders shown together. It is called with every look at the background work, and
+    /// does something once for each folder opened. The folder open when the setting is turned on is
+    /// not looked in.
     pub(crate) fn make_new_sidecars(&mut self, ctx: &egui::Context) {
         let is_one_folder = self.folder.collection().is_none() && self.folder.folders().is_empty();
         // A `--remote … --wait` is answered once nothing is written, so it would wait for these.
@@ -112,8 +111,8 @@ impl crate::App {
         }
     }
 
-    /// Reads, in the background, the images of the open folder that are of the file types chosen in
-    /// Check Sidecars and have no sidecar.
+    /// In the background: the images of the file types chosen in Check Sidecars that have no
+    /// sidecar.
     // shortcut: the names of all the images are gone through in the window's thread, once for each
     // folder opened; do it over several frames if a folder of 500,000 RAW files is felt.
     fn look_for_new_sidecars(&mut self, ctx: &egui::Context) {
@@ -144,9 +143,8 @@ impl crate::App {
         });
     }
 
-    /// Stops the making of new sidecars, which nobody asked for, for work that somebody did. It
-    /// goes on once no job runs, unless the user has stopped it already. The images done by then
-    /// have their sidecars and are passed over.
+    /// For work that somebody asked for. It goes on once no job runs, unless the user has stopped
+    /// it already. The images done by then have their sidecars and are passed over.
     pub(crate) fn put_off_new_sidecars(&mut self) {
         let is_stopped = self.file_operations.is_making_of_new_sidecars_stopped();
         let new = self.dialogs.new_sidecars();
@@ -160,10 +158,10 @@ impl crate::App {
         self.file_operations.stop_making_new_sidecars();
     }
 
-    /// Makes a sidecar for each of `files`, as a job in the status bar that can be stopped. The
-    /// stars given in Glimt go into it when the setting writes them to sidecars. When it does not,
-    /// an image with stars in Glimt gets no stars, as those inside it are not the user's. The last
-    /// job of the folder tells how many were made in all.
+    /// As a job in the status bar that can be stopped. The stars given in Glimt go into the
+    /// sidecars when the setting writes them there. When it does not, an image with stars in Glimt
+    /// gets no stars, as those inside it are not the user's. The last job of the folder tells how
+    /// many were made in all.
     pub(super) fn write_new_sidecars(&mut self, ctx: &egui::Context, files: Vec<ListedFile>) {
         let stars: Vec<Option<u8>> = (files.iter())
             .map(|file| {
@@ -209,9 +207,9 @@ impl crate::App {
     }
 }
 
-/// Returns those of `files`, all in `dir`, that hold what a sidecar takes and have none, while
-/// `is_wanted`. In a folder on a share, on a memory card or a USB disk, or that cannot be written
-/// to, it returns none and reads none. An image that cannot be read is left out.
+/// Those of `files`, all in `dir`, that hold what a sidecar takes and have none. In a folder on a
+/// share, on a memory card or a USB disk, or that cannot be written to, it reads none. An image
+/// that cannot be read is left out.
 fn images_for_new_sidecars(
     dir: &Path,
     mut files: Vec<ListedFile>,
@@ -241,9 +239,8 @@ fn images_for_new_sidecars(
 mod tests {
     use crate::support::test_support::{app_on, run_background_until, temp_dir};
 
-    /// With the setting on, a folder opened gets new sidecars for the images of the chosen types
-    /// that hold something, and those only: not for one that has a sidecar, one in a subfolder
-    /// or one that holds nothing. A refresh makes none, and with the setting off none are made.
+    /// Not for an image that has a sidecar, one in a subfolder or one that holds nothing. A refresh
+    /// makes none, and with the setting off none are made.
     #[test]
     fn a_folder_opened_gets_new_sidecars() {
         let dir = temp_dir();
@@ -305,9 +302,9 @@ mod tests {
         assert!(!made.exists(), "a refresh made it again");
     }
 
-    /// Making the sidecars nobody asked for refuses no other work, and none is held back by it. It
-    /// stops for that work and goes on afterwards, says nothing of an image that is gone by then,
-    /// and leaves out the stars given in Glimt when they are not to be written to sidecars.
+    /// The making stops for that work and goes on afterwards, says nothing of an image that is gone
+    /// by then, and leaves out the stars given in Glimt when they are not to be written to
+    /// sidecars.
     #[test]
     fn new_sidecars_give_way_to_other_work() {
         let dir = temp_dir();
@@ -359,8 +356,8 @@ mod tests {
         drop(lock);
     }
 
-    /// Many images are taken in jobs of a few. The last of these tells how many sidecars all of
-    /// them made, and a Stop in one of them ends them all.
+    /// The last job tells how many sidecars all of them made, and a Stop in one of them ends them
+    /// all.
     #[test]
     fn many_images_are_taken_a_few_at_a_time() {
         let dir = temp_dir();
@@ -406,8 +403,8 @@ mod tests {
         assert!(told.contains('5'), "{told}");
     }
 
-    /// Nothing is made on a share or in a folder that cannot be written to, nor for an image that
-    /// got a sidecar from another program after the look.
+    /// On a share or in a folder that cannot be written to, nor for an image that got a sidecar
+    /// from another program after the look.
     #[test]
     fn no_sidecar_is_made_where_none_belongs() {
         use super::images_for_new_sidecars;

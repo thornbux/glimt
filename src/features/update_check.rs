@@ -1,6 +1,5 @@
-//! The update check: whether glimt.pario.no names a newer Glimt than this one. It runs once a
-//! day when `check_for_updates` is on, and from Help → Check for Updates… at any time. It only
-//! tells; nothing is downloaded.
+//! The update check: whether glimt.pario.no names a newer Glimt than this one. It only tells;
+//! nothing is downloaded.
 
 use crate::files::external::{open_url, run_limited, stoppable_command};
 use crate::support::format::{Shown, ShownText};
@@ -10,32 +9,31 @@ use crate::tf;
 use eframe::egui;
 use std::time::{Duration, Instant};
 
-/// Where each release names the newest version, as `{"version": "X.Y.Z"}`. Every Glimt that
-/// has the update check reads it, so the website keeps it (docs/FROZEN.md).
+/// `{"version": "X.Y.Z"}`. Every Glimt that has the update check reads it, so the website keeps it
+/// (docs/FROZEN.md).
 const RELEASE_URL: &str = "https://glimt.pario.no/release.json";
 
-/// curl's options for the check. `-q` comes first, because curl reads it only there: it then
-/// reads no ~/.curlrc, whose `-o` would make every check fail and whose `-L` would follow a
-/// redirect. A proxy set only in ~/.curlrc is not used, and one in the environment still is.
+/// `-q` comes first, because curl reads it only there: it then reads no ~/.curlrc, whose `-o` would
+/// make every check fail and whose `-L` would follow a redirect. A proxy set only in ~/.curlrc is
+/// not used, and one in the environment still is.
 const CURL_OPTIONS: [&str; 6] = ["-q", "-fsS", "--proto", "=https", "--max-time", "10"];
 
 /// The page that the status bar's offer opens.
 const DOWNLOAD_URL: &str = "https://glimt.pario.no/download/";
 
-/// How long after the start the first automatic check waits, so that it never slows the
-/// first image.
+/// The first automatic check never slows the first image.
 const FIRST_LOOK_AFTER: Duration = Duration::from_secs(5);
 
 /// How often the window looks whether a new day has come, for a window left open for days.
 const LOOK_AGAIN_AFTER: Duration = Duration::from_secs(3600);
 
-/// A version as three numbers, compared by number, so that 0.118.0 is newer than 0.99.0.
+/// Compared by number, so that 0.118.0 is newer than 0.99.0.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct Version(u64, u64, u64);
 
 impl Version {
-    /// Returns the version that `text` names as exactly X.Y.Z of digits. Returns `None` for
-    /// anything else, a pre-release such as 1.0.0-rc1 among them, which is never offered.
+    /// Exactly X.Y.Z of digits. `None` for anything else, a pre-release such as 1.0.0-rc1 among
+    /// them, which is never offered.
     fn parse(text: &str) -> Option<Self> {
         let mut parts = text.split('.').map(|part| {
             (!part.is_empty() && part.bytes().all(|b| b.is_ascii_digit()))
@@ -61,16 +59,15 @@ impl Shown for Version {
     }
 }
 
-/// What a check found.
 #[derive(Debug, PartialEq)]
 enum Answer {
     Newer(Version),
     UpToDate,
-    /// The check could not be made or its answer not read, for the reason it holds.
+    /// The check could not be made or its answer not read.
     Failed(ShownText),
 }
 
-/// Who started a check, which decides whether its answer is told.
+/// Decides whether the answer is told.
 #[derive(Clone, Copy)]
 enum Asked {
     /// The daily check, which is silent unless it finds a newer version.
@@ -79,11 +76,10 @@ enum Asked {
     ByTheUser,
 }
 
-/// The update check's state in the window.
 pub(crate) struct UpdateCheck {
     asking: Receiving<Answer>,
     asked: Asked,
-    /// The newer version found, offered in the status bar unless it was dismissed.
+    /// Offered in the status bar unless it was dismissed.
     found: Option<Version>,
     /// When the window looks next whether the daily check is due.
     next_look: Instant,
@@ -101,9 +97,8 @@ impl Default for UpdateCheck {
 }
 
 impl crate::App {
-    /// Starts the daily check when it is on and due: a few seconds after the start, and then
-    /// once a day, by the date in `last_update_check`. The date is saved before the check, so
-    /// a check that fails waits until the next day too.
+    /// A few seconds after the start, and then once a day, by the date in `last_update_check`. The
+    /// date is saved before the check, so a check that fails waits until the next day too.
     pub(crate) fn look_for_updates(&mut self, ctx: &egui::Context) {
         let check = &mut self.update_check;
         if !self.config.check_for_updates || check.asking.is_some() {
@@ -123,7 +118,7 @@ impl crate::App {
         }
     }
 
-    /// Help → Check for Updates…, also with the daily check off. Its answer is told.
+    /// Also with the daily check off. Its answer is told.
     pub(crate) fn check_for_updates_now(&mut self, ctx: &egui::Context) {
         self.start_update_check(ctx, Asked::ByTheUser);
     }
@@ -140,8 +135,8 @@ impl crate::App {
         });
     }
 
-    /// Takes the check's answer: a newer version is offered in the status bar, and the answer
-    /// of a check the user asked for is told.
+    /// A newer version is offered in the status bar, and the answer of a check the user asked for
+    /// is told.
     pub(crate) fn receive_update_check(&mut self) {
         let answer = match self.update_check.asking.take() {
             Took::Nothing => return,
@@ -170,14 +165,14 @@ impl crate::App {
         }
     }
 
-    /// Returns the newer version to offer: the one found, unless the user dismissed it.
+    /// The one found, unless the user dismissed it.
     fn update_to_offer(&self) -> Option<Version> {
         let dismissed = &self.config.dismissed_update_version;
         (self.update_check.found).filter(|v| v.to_string() != *dismissed)
     }
 
-    /// The status bar's offer of a newer version: a link to the download page, and Dismiss,
-    /// which hides it until a still newer version is found.
+    /// A link to the download page, and Dismiss, which hides the offer until a still newer version
+    /// is found.
     pub(crate) fn update_offer(&mut self, ui: &mut egui::Ui) {
         let Some(version) = self.update_to_offer() else {
             return;
@@ -194,8 +189,8 @@ impl crate::App {
     }
 }
 
-/// Asks glimt.pario.no for the newest version, with curl, which is in every desktop. It waits
-/// for the network, so it runs in a thread of its own.
+/// With curl, which is in every desktop. It waits for the network, so it runs in a thread of its
+/// own.
 fn ask() -> Answer {
     let mut curl = stoppable_command("curl");
     curl.args(CURL_OPTIONS).arg(RELEASE_URL);
@@ -205,7 +200,7 @@ fn ask() -> Answer {
     }
 }
 
-/// Returns what `json`, the website's release.json, says to a Glimt of version `own`.
+/// What `json`, the website's release.json, says to a Glimt of version `own`.
 fn answer_to(json: &str, own: &str) -> Answer {
     match version_in(json) {
         None => Answer::Failed(tr("the answer could not be read")),
@@ -219,8 +214,8 @@ fn answer_to(json: &str, own: &str) -> Answer {
     }
 }
 
-/// Returns the text of the `"version"` field in `json`, read as the website writes it. Returns
-/// `None` when there is none. It reads only that, so no JSON crate is needed.
+/// The text of the `"version"` field, read as the website writes it. It reads only that, so no JSON
+/// crate is needed.
 fn version_in(json: &str) -> Option<&str> {
     let (_, after) = json.split_once("\"version\"")?;
     let after = after.trim_start().strip_prefix(':')?.trim_start();
@@ -228,7 +223,7 @@ fn version_in(json: &str) -> Option<&str> {
     Some(value)
 }
 
-/// Returns today's date in UTC, as YYYY-MM-DD, which `last_update_check` holds.
+/// In UTC, as YYYY-MM-DD, which `last_update_check` holds.
 fn today() -> String {
     let secs = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -280,7 +275,6 @@ mod tests {
         );
     }
 
-    /// Risk: a broken answer from the server panics the check.
     #[test]
     fn survives_broken_release_json() {
         assert_eq!(version_in(SAMPLE), Some("0.118.0"));
@@ -289,7 +283,7 @@ mod tests {
         }
     }
 
-    /// Risk: a dismissed version is offered again, or a newer one after it is not.
+    /// Or a newer one after it is not.
     #[test]
     fn a_dismissed_version_is_offered_again_only_when_newer() {
         let dir = crate::support::test_support::temp_dir();

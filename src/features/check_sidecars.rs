@@ -16,7 +16,7 @@ use std::sync::{Arc, mpsc};
 /// The RAW types whose metadata Glimt does not read, as they are no TIFFs.
 const RAW_NOT_READ: &[&str] = &["cr3", "raf", "crw", "mrw", "x3f"];
 
-/// The types that are no RAW whose metadata Glimt reads, by extension, each with its name here.
+/// By extension, each with its name here.
 const IMAGES_READ: &[(&str, &str)] = &[
     ("jpg", "JPEG"),
     ("jpeg", "JPEG"),
@@ -29,42 +29,36 @@ const IMAGES_READ: &[(&str, &str)] = &[
     ("gif", "GIF"),
 ];
 
-/// The Check Sidecars window: what to look in, the check and what it found.
 pub(crate) struct CheckSidecars {
     in_selection: bool,
     types: Vec<TypeInList>,
-    /// What `types` was counted of: the files, the search's version, the selected files, and
-    /// when only those are looked in.
+    /// The files, the search's version, the selected files, and when only those are looked in.
     counted_of: Option<(usize, usize, Option<usize>)>,
-    /// The fields to show and write.
+    /// To show and write.
     fields: SidecarFields,
     check: Option<SidecarCheck>,
-    /// Whether the window asks before it writes.
     asks: bool,
-    /// How the write of each file went, by its place in `SidecarCheck::found`.
+    /// By the file's place in `SidecarCheck::found`.
     written_rx: Receiving<(usize, Result<FilledIn, ShownText>)>,
-    /// How many sidecars the last write changed or made.
+    /// By the last write, changed or made.
     written: Option<usize>,
 }
 
-/// A file type among the files looked in.
 pub(super) struct TypeInList {
     name: String,
     files: usize,
-    /// Whether Glimt reads the metadata in such a file.
     pub(super) is_read: bool,
     is_raw: bool,
 }
 
-/// A check that runs or has ended.
 struct SidecarCheck {
     done: Arc<AtomicUsize>,
     stop: Arc<AtomicBool>,
     total: usize,
     found_rx: Receiving<(Vec<Checked>, Working)>,
-    /// The files whose sidecars lack something, in the list's order.
+    /// In the list's order.
     found: Vec<(ListedFile, Lacking)>,
-    /// The files that could not be read or written, each with why.
+    /// That could not be read or written, each with why.
     failed: Vec<(PathBuf, ShownText)>,
     /// How many of `failed`, the first ones, the check could not read.
     unread: usize,
@@ -94,15 +88,15 @@ impl Default for CheckSidecars {
 }
 
 impl CheckSidecars {
-    /// Stops the check, because its window closed or the list it checks is gone.
+    /// Its window closed or the list it checks is gone.
     pub(crate) fn stop(&self) {
         if let Some(check) = &self.check {
             check.stop.store(true, Ordering::Relaxed);
         }
     }
 
-    /// Takes how the writes went. A file written leaves the results, unless it lacks a field
-    /// that was not chosen, and one that failed is listed with why.
+    /// A file written leaves the results, unless it lacks a field that was not chosen, and one that
+    /// failed is listed with why.
     fn take_written(&mut self) {
         let Some(check) = &mut self.check else {
             return;
@@ -138,7 +132,7 @@ impl CheckSidecars {
         }
     }
 
-    /// Draws what to look in and the file types.
+    /// What to look in and the file types.
     fn scope(&mut self, ui: &mut egui::Ui, [listed, selected]: [usize; 2], changed: &mut String) {
         ui.show_label(tr("Look in"));
         let all = tf!("The {count} in the list", count = count(listed, "image"));
@@ -167,8 +161,7 @@ impl CheckSidecars {
         }
     }
 
-    /// Draws the check's progress and what it found. Returns the file clicked, and sets `write`
-    /// when the user said yes to the writing.
+    /// Returns the file clicked, and sets `write` when the user said yes to the writing.
     fn results(&mut self, ui: &mut egui::Ui, busy: bool, write: &mut bool) -> Option<PathBuf> {
         let check = self.check.as_mut()?;
         let (done, is_checking) = (check.done.load(Ordering::Relaxed), check.found_rx.is_some());
@@ -264,7 +257,7 @@ impl CheckSidecars {
 }
 
 impl SidecarCheck {
-    /// Takes what the check found, once it has ended. Returns false when its thread died.
+    /// Once the check has ended. Returns false when its thread died.
     fn take_found(&mut self, fields: SidecarFields) -> bool {
         let checked = match self.found_rx.take() {
             Took::Nothing => return true,
@@ -282,7 +275,7 @@ impl SidecarCheck {
         true
     }
 
-    /// Finds the files that lack one of `fields`, once for each change, and not in each frame.
+    /// Once for each change, and not in each frame.
     fn choose(&mut self, fields: SidecarFields) {
         let chosen: Vec<usize> = (self.found.iter().enumerate())
             .filter(|(_, (_, lacking))| lacking.has_any_of(fields))
@@ -295,7 +288,7 @@ impl SidecarCheck {
         self.left_out = self.found.iter().filter(is_left_out).count();
     }
 
-    /// Draws a row for each file chosen, and for each that failed. Returns the file clicked.
+    /// For each file chosen, and for each that failed. Returns the file clicked.
     fn rows(&self, ui: &mut egui::Ui, fields: SidecarFields) -> Option<PathBuf> {
         let mut clicked = None;
         let height = ui.text_style_height(&egui::TextStyle::Body) + 4.0;
@@ -333,10 +326,7 @@ impl SidecarCheck {
 }
 
 impl crate::App {
-    // ---- Windows: Check Sidecars ----
-
-    /// The Check Sidecars window: looks for what the sidecars lack, which changes nothing, and
-    /// writes it once the user says yes.
+    /// The check changes nothing. The write waits for the user's yes.
     pub(crate) fn check_sidecars_window(&mut self, ctx: &egui::Context) {
         let Some(mut window) = self.dialogs.check_sidecars().take() else {
             return;
@@ -405,8 +395,8 @@ impl crate::App {
         }
     }
 
-    /// The places in the list that the window looks in: the selected ones, or those the list
-    /// shows, as no action writes to a file that the search hides.
+    /// The selected files, or those the list shows, as no action writes to a file that the search
+    /// hides.
     fn places_to_check(&self, in_selection: bool) -> Vec<usize> {
         match (in_selection, self.list.matches()) {
             (true, _) => self.list.selected().iter().copied().collect(),
@@ -415,9 +405,9 @@ impl crate::App {
         }
     }
 
-    /// Counts the file types of what the window looks in, when that changed.
-    /// shortcut: another selection of as many files keeps the counts shown; the check itself
-    /// always takes the files as they are when it starts.
+    /// When what the window looks in changed.
+    /// shortcut: another selection of as many files keeps the counts shown; the check itself always
+    /// takes the files as they are when it starts.
     fn count_types(&self, window: &mut CheckSidecars) {
         let of = (
             self.list.files().len(),
@@ -457,10 +447,10 @@ impl crate::App {
         window.types = types;
     }
 
-    /// Check: reads the files of the chosen types and their sidecars in background threads.
+    /// In background threads.
     fn start_check_sidecars(&mut self, ctx: &egui::Context, window: &mut CheckSidecars) {
-        // An edit in the info panel is sent to be written first. The check may still read its
-        // file before that write, and Write then leaves what the sidecar got meanwhile.
+        // An edit in the info panel is sent to be written first. The check may still read its file
+        // before that write, and Write then leaves what the sidecar got meanwhile.
         self.save_metadata_edit(ctx);
         let changed = self.config.check_sidecars_types.clone();
         let mut files = Vec::new();
@@ -513,7 +503,7 @@ impl crate::App {
         window.written = None;
     }
 
-    /// The stars Glimt has for the file at `path`, or `None` when those inside the image count.
+    /// `None` when those inside the image count.
     #[cfg(feature = "marks")]
     pub(super) fn own_stars(&mut self, path: &Path) -> Option<u8> {
         let own = self.marks.get(path);
@@ -525,8 +515,8 @@ impl crate::App {
         None
     }
 
-    /// Has the rows and the question tell the stars that Glimt has now, which are the ones
-    /// written, as the user may have changed them since the check.
+    /// The rows and the question tell the stars that Glimt has now, which are the ones written, as
+    /// the user may have changed them since the check.
     fn take_own_stars_anew(&mut self, window: &mut CheckSidecars) {
         if let Some(check) = &mut window.check {
             for (file, lacking) in &mut check.found {
@@ -536,9 +526,7 @@ impl crate::App {
         }
     }
 
-    /// Write: the fields chosen go into the sidecars that lack them, through the one thread that
-    /// writes sidecars. Each file's result comes back to the window. Glimt's own stars are taken
-    /// anew, as the user may have changed them since the check.
+    /// Through the one thread that writes sidecars. Each file's result comes back to the window.
     fn write_what_sidecars_lack(&mut self, ctx: &egui::Context, window: &mut CheckSidecars) {
         let Some(check) = &mut window.check else {
             return;
@@ -575,12 +563,11 @@ impl crate::App {
     }
 }
 
-/// Whether the window tells of a file whose sidecar is `lacking`.
 fn is_to_be_told(lacking: &Lacking) -> bool {
     lacking.has_any_of(SidecarFields::ALL) || lacking.comment_left_out
 }
 
-/// The type of the files with `extension`, with no files counted.
+/// With no files counted.
 pub(super) fn type_of(extension: &std::ffi::OsStr) -> TypeInList {
     let extension = extension.to_string_lossy().to_ascii_lowercase();
     let image = IMAGES_READ.iter().find(|(e, _)| *e == extension);
@@ -593,13 +580,12 @@ pub(super) fn type_of(extension: &std::ffi::OsStr) -> TypeInList {
     }
 }
 
-/// Whether files of `kind` are checked. RAW files are and others are not, but for the types named
-/// in `changed` (the setting `check_sidecars_types`), which are the other way.
+/// RAW files are and others are not, but for the types named in `changed` (the setting
+/// `check_sidecars_types`), which are the other way.
 pub(super) fn is_on(kind: &TypeInList, changed: &str) -> bool {
     kind.is_raw != changed.split(' ').any(|name| name == kind.name)
 }
 
-/// Puts the type `name` into `changed`, or takes it out.
 fn toggle_type(changed: &mut String, name: &str) {
     let mut names: Vec<&str> = changed.split_whitespace().collect();
     match names.iter().position(|n| *n == name) {
@@ -609,8 +595,7 @@ fn toggle_type(changed: &mut String, name: &str) {
     *changed = names.join(" ");
 }
 
-/// The row of the file at `path`: its name, what of `fields` its sidecar lacks, and whether a new
-/// sidecar is made.
+/// Its name, what of `fields` its sidecar lacks, and whether a new sidecar is made.
 fn row_text(path: &Path, lacking: &Lacking, fields: SidecarFields) -> ShownText {
     let mut what = Vec::new();
     if fields.stars && lacking.stars > 0 {
@@ -642,8 +627,8 @@ mod tests {
     use crate::support::test_support::{app_on, click_at, middle_of, temp_dir, texts_drawn};
     use eframe::egui;
 
-    /// Draws `window` until its check and its writes have ended, as it takes the answers when it
-    /// is drawn, and returns it.
+    /// Draws `window` until its check and its writes have ended, as it takes the answers when it is
+    /// drawn.
     fn ended(app: &mut crate::App, ctx: &egui::Context, window: CheckSidecars) -> CheckSidecars {
         *app.dialogs.check_sidecars() = Some(window);
         let start = std::time::Instant::now();
@@ -659,8 +644,8 @@ mod tests {
         }
     }
 
-    /// A file that breaks its reader and a sidecar that takes no field are told with the rest
-    /// checked, and so are a comment left out and a check that died.
+    /// A file that breaks its reader, a sidecar that takes no field, a comment left out and a check
+    /// that died.
     #[test]
     fn what_a_check_cannot_do_is_told() {
         use crate::support::threads::{BREAKING_FILES, lock_even_if_poisoned};
@@ -705,9 +690,8 @@ mod tests {
         assert!(app.notice.text().is_some(), "nothing was told");
     }
 
-    /// A file type turned on in the window is saved with the settings, a selection changed while
-    /// the whole list is looked in counts no types again, and the entries of a list not yet
-    /// checked are not looked in, as Write would refuse them.
+    /// A selection changed while the whole list is looked in counts no types again, and the entries
+    /// of a list not yet checked are not looked in, as Write would refuse them.
     #[test]
     fn the_window_saves_the_types_and_waits_for_the_list() {
         use crate::files::{config::config_path, file_io::WRITING};
@@ -753,9 +737,9 @@ mod tests {
         assert!(app.notice.text().is_some(), "nothing was told");
     }
 
-    /// Check finds what a sidecar lacks and writes nothing, and Write puts only that in, also
-    /// the stars that Glimt has. A type that is off is not looked at, and what could not be
-    /// written is listed with why. The image files stay as they are.
+    /// Write puts only what is lacking in, also the stars that Glimt has. A type that is off is not
+    /// looked at, and what could not be written is listed with why. The image files stay as they
+    /// are.
     #[test]
     fn what_sidecars_lack_is_found_and_written_on_request() {
         let dir = temp_dir();

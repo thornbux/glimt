@@ -1,11 +1,6 @@
 //! File → Copy for Sharing…: copies of the selected images in a folder the user chooses, without
-//! the metadata the user leaves out (`images::shared_copy`). The dialog lists the tags the images
-//! have, in groups, and starts with what was left out last time. The originals are never
-//! changed, and a name already in the folder is never written over. A copy keeps the original's
-//! file name, unless the user leaves the name out: then the copies are named "image-1.EXT",
-//! "image-2.EXT" …. A copy whose own name is taken, such as two photos of one name from two
-//! folders listed with subfolders, is left out or, when the user ticks it, gets a new name,
-//! "NAME-2.EXT".
+//! the metadata the user leaves out (`images::shared_copy`). The originals are never changed, and a
+//! name already in the folder is never written over.
 
 use crate::files::config::sharing_path;
 use crate::files::file_io::{PickedFiles, create_file, edit_shared, save_failed, write_later};
@@ -27,11 +22,9 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-/// How many looks at a copy's names may fail before the copy is given up, and the last look's
-/// error told.
+/// Before the copy is given up, and the last look's error told.
 const MOST_FAILED_LOOKS: usize = 1000;
 
-/// How the copies are named.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub(crate) enum Naming {
     /// The original's file name. A copy whose name is taken is left out.
@@ -42,29 +35,28 @@ pub(crate) enum Naming {
     Neutral,
 }
 
-/// The Copy for Sharing dialog while it is open, for the images `picked`, whose fingerprints are
-/// taken while it is open.
+/// The fingerprints of `picked` are taken while the dialog is open.
 pub(crate) struct SharingDialog {
     picked: PickedFiles,
     left_out: LeftOut,
-    /// The tags found in the images, sorted, once every image has been read. Copy… waits for
-    /// them, because the copies keep only tags the dialog showed.
+    /// The tags in the images, sorted, once every image has been read. Copy… waits for them,
+    /// because the copies keep only tags the dialog showed.
     found: Option<Vec<String>>,
     /// The choice made last time and the tags of the images, read in the background.
     reading: Receiving<((LeftOut, Vec<String>), Working)>,
-    /// How many images the background has read. The background stops when it holds the only
-    /// count left, as the dialog that held the other is closed.
+    /// The background stops when it holds the only count left, as the dialog that held the other is
+    /// closed.
     read_count: Arc<AtomicUsize>,
-    /// Whether each group's tags are shown, in the order of `Group::ALL`.
+    /// In the order of `Group::ALL`.
     is_unfolded: [bool; 8],
     /// How many images have the name of another image picked, from another folder.
     clashes: usize,
-    /// Whether a copy whose name is taken gets a new name instead of being left out.
+    /// A copy whose name is taken gets a new name instead of being left out.
     renames: bool,
 }
 
 impl SharingDialog {
-    /// Returns how the copies are named, as the dialog's boxes say.
+    /// As the dialog's boxes say.
     fn naming(&self) -> Naming {
         match (self.left_out.is_file_name_left_out(), self.renames) {
             (true, _) => Naming::Neutral,
@@ -73,7 +65,6 @@ impl SharingDialog {
         }
     }
 
-    /// Takes what the background read, when it is done.
     fn receive_tags(&mut self) -> Took<()> {
         match self.reading.take() {
             Took::Answer(((left_out, found), _pointer)) => {
@@ -85,7 +76,7 @@ impl SharingDialog {
         }
     }
 
-    /// Draws the dialog's choices and buttons. Returns whether Copy… was pressed.
+    /// Returns whether Copy… was pressed.
     fn draw(&mut self, ui: &mut egui::Ui) -> bool {
         let Some(found) = self.found.clone() else {
             let (done, total) = (
@@ -118,8 +109,8 @@ impl SharingDialog {
             .show(ui, |ui| {
                 for (i, group) in Group::ALL.into_iter().enumerate() {
                     self.draw_group(ui, i, group, &found);
-                    // The name can hold the date and the photographer's name, so its box is
-                    // under theirs.
+                    // The name can hold the date and the photographer's name, so its box is under
+                    // theirs.
                     if group == Group::Photographer {
                         let mut is_left_out = self.left_out.is_file_name_left_out();
                         if checkbox(ui, &mut is_left_out, tr("File name")).changed() {
@@ -142,8 +133,8 @@ impl SharingDialog {
             [&always_kept, &name],
             &ShownText::untranslated(" "),
         ));
-        // Neutral names are never taken, so the clashes of the files' own names matter only
-        // while those are kept.
+        // Neutral names are never taken, so the clashes of the files' own names matter only while
+        // those are kept.
         if !self.left_out.is_file_name_left_out() {
             if self.clashes > 0 {
                 let images = count(self.clashes, "image");
@@ -172,8 +163,8 @@ impl SharingDialog {
         go
     }
 
-    /// Draws the group `group`, number `i` of `Group::ALL`: its checkbox, which leaves out the
-    /// whole group, and Show or Hide for its tags of `found`, each with a checkbox of its own.
+    /// The group's checkbox leaves out the whole group, and Show or Hide is for its tags of
+    /// `found`, each with a checkbox of its own.
     fn draw_group(&mut self, ui: &mut egui::Ui, i: usize, group: Group, found: &[String]) {
         let tags: Vec<&String> = (found.iter()).filter(|t| group.lists(t)).collect();
         ui.horizontal(|ui| {
@@ -210,39 +201,33 @@ impl SharingDialog {
     }
 }
 
-/// Looks whether the file at a path is still the one the user picked, and returns the error to
-/// tell when it is not (`PickedFingerprints::still_the_one_picked`).
+/// Returns the error to tell when the file at a path is no longer the one the user picked.
 type StillTheOnePicked<'a> = dyn Fn(&Path) -> std::io::Result<()> + 'a;
 
-/// What a Copy for Sharing job did, counted file by file, for its notice at the end.
+/// Counted file by file, for the notice at the end.
 #[derive(Default)]
 struct SharingOutcome {
     copied: usize,
-    /// Files that are not JPEG, PNG or WebP, which are not copied.
+    /// Not JPEG, PNG or WebP, so not copied.
     other_formats: usize,
-    /// Files whose name the folder already has, which are not copied.
+    /// The folder already has their names, so they are not copied.
     names_taken: usize,
-    /// Files whose name was taken, copied under a new name.
+    /// Copied under a new name, as theirs was taken.
     renamed: usize,
     errors: Vec<ShownText>,
-    /// The number of the last neutral name tried (`Naming::Neutral`), so that each copy of a
-    /// job looks on from there. It is `None` until the job's first neutral copy, which starts
-    /// past the highest "image-N" in the folder (`highest_neutral_number`).
+    /// Each neutral copy of a job looks on from there. `None` until the job's first one, which
+    /// starts past the highest "image-N" in the folder.
     last_neutral_number: Option<usize>,
 }
 
 impl SharingOutcome {
-    /// Copies `path` into `folder` with the tags `kept`, named as `naming` says, and counts
-    /// what came of it. A name the folder has is never written over, also when the folder is
-    /// the image's own. With `Naming::Own` the copy is left out then, and with
-    /// `OwnOrNumbered` it gets the first free name of "NAME-2.EXT", "NAME-3.EXT" …. Every name,
-    /// its own too, is free only when no sidecar of that name is left there either, which would
-    /// give the copy a stranger's keywords and comment. With `Naming::Own`, such a sidecar and a
-    /// look that failed are told as errors that say so, not as a file of that name.
-    ///
-    /// `still_the_one_picked` looks whether the file at `path` is still the one the user picked.
-    /// It is asked after the last read of the file, its sidecar's too, and before the copy is
-    /// written. Asked before the reads, a photo that took the name in between gave the copy its
+    /// Counts what came of the copy. A name the folder has is never written over, also when the
+    /// folder is the image's own. Every name is free only when no sidecar of that name is left
+    /// there either, which would give the copy a stranger's keywords and comment. With
+    /// `Naming::Own`, such a sidecar and a look that failed are told as errors that say so, not as
+    /// a file of that name.
+    /// `still_the_one_picked` is asked after the last read of the file, its sidecar's too, and
+    /// before the copy is written: a photo that took the name in between would give the copy its
     /// EXIF and XMP.
     fn copy_into(
         &mut self,
@@ -277,10 +262,9 @@ impl SharingOutcome {
                 .errors
                 .push(tf!("{name}: {e}", name = escaped_name(path), e));
         }
-        // Only the looks that fail count against a bound, so a folder whose names cannot be
-        // looked at does not keep it trying. Names surely taken do not, as the copies are
-        // numbered past every name in the folder. Before, a folder with image-1 to image-1000
-        // left the first copy of every later job out.
+        // Only the looks that fail count against a bound, so a folder whose names cannot be looked
+        // at does not keep it trying. Names surely taken do not, as the copies are numbered past
+        // every name in the folder.
         let mut failed_looks = 0;
         let last = if naming == Naming::Own { 1 } else { usize::MAX };
         for n in 1..=last {
@@ -331,8 +315,8 @@ impl SharingOutcome {
         self.names_taken += 1;
     }
 
-    /// The notice at the end: the first error, or how many were copied into `folder` (or how
-    /// far a stopped job got, `stopped`), and how many were not copied and why.
+    /// The first error, or how many were copied into `folder` (or how far a stopped job got), and
+    /// how many were not copied and why.
     fn text(&self, folder: &Path, stopped: Option<ShownText>) -> ShownText {
         let mut text = match (self.errors.first(), stopped) {
             (Some(first), _) => tf!(
@@ -368,8 +352,7 @@ impl SharingOutcome {
 }
 
 impl crate::App {
-    /// File → Copy for Sharing…: opens its dialog for the targets, and reads the choice made
-    /// last time and the tags of the images in the background.
+    /// The choice made last time and the tags of the images are read in the background.
     pub(crate) fn start_copy_for_sharing(&mut self, ctx: &egui::Context, targets: Targets) {
         let paths: Vec<PathBuf> = targets.iter().map(|&i| self.path(i)).collect();
         let clashes = name_clashes(&paths);
@@ -407,8 +390,7 @@ impl crate::App {
         });
     }
 
-    /// Draws the Copy for Sharing dialog while it is open. Copy… keeps the choice for next time
-    /// and asks for the folder.
+    /// Copy… keeps the choice for next time and asks for the folder.
     pub(crate) fn sharing_dialog(&mut self, ctx: &egui::Context) {
         let Some(mut dialog) = self.dialogs.take_sharing() else {
             return;
@@ -435,12 +417,9 @@ impl crate::App {
         }
     }
 
-    /// Copies the images `picked` into `folder` in the background, each keeping the tags `kept`
-    /// and what every copy keeps (`shared_copy::copy`), named as `naming` says, as a job with
-    /// progress and Stop. The
-    /// originals are held back while it runs, as a copy holds them (`transfer`): a Rename Many
-    /// meanwhile could hand one photo another photo's sidecar. An image that is no longer the
-    /// one picked is not copied, and is told.
+    /// A job with progress and Stop. The originals are held back while it runs, as a copy holds
+    /// them (`transfer`): a Rename Many meanwhile could hand one photo another photo's sidecar. An
+    /// image that is no longer the one picked is not copied, and is told.
     pub(crate) fn copy_for_sharing(
         &mut self,
         picked: PickedFiles,
@@ -456,7 +435,6 @@ impl crate::App {
         });
     }
 
-    /// Copies the images `picked` into `folder`, by its real path, as `copy_for_sharing` says.
     fn copy_for_sharing_into_real_folder(
         &mut self,
         ctx: &egui::Context,
@@ -494,8 +472,8 @@ impl crate::App {
                 });
             }
             drop(job);
-            // A copy not made is a failed write, which keeps a close that waited for it open,
-            // so the user does not take the copies for made.
+            // A copy not made is a failed write, which keeps a close that waited for it open, so
+            // the user does not take the copies for made.
             let text = outcome.text(&folder, stopped);
             Some(match outcome.errors.is_empty() {
                 true => Told::Notice(text),
@@ -505,7 +483,7 @@ impl crate::App {
     }
 }
 
-/// Returns the name "NAME-n.EXT" of `path`, or "NAME-n" when it has no extension.
+/// "NAME-n.EXT", or "NAME-n" without an extension.
 fn numbered(path: &Path, n: usize) -> std::ffi::OsString {
     let mut name = crate::images::save::stem_with_suffix(path, &format!("-{n}"));
     if let Some(ext) = path.extension() {
@@ -515,13 +493,11 @@ fn numbered(path: &Path, n: usize) -> std::ffi::OsString {
     name
 }
 
-/// Looks whether a copy may take the name `target`: no file is there, nor a sidecar left
-/// without its image (`xmp::check_no_sidecar`), and it is not one of `held_at_start`, which a job
-/// log cut short holds for the marks of a photo it renamed or deleted. A later start would take a
-/// copy there for that photo where the log has no fingerprint of it.
-/// Returns `Ok(false)` when a file is there or the name is held, and the error to tell when only
-/// such a sidecar is there (`AlreadyExists`) or a look failed. The caller holds the sidecar's
-/// lock `sidecar_lock` (`xmp::check_no_sidecar`).
+/// Whether a copy may take the name `target`: no file is there, nor a sidecar left without its
+/// image, and it is not one of `held_at_start`, which a job log cut short holds for the marks of a
+/// photo it renamed or deleted, as a later start could take a copy there for that photo. Returns
+/// the error to tell when only such a sidecar is there (`AlreadyExists`) or a look failed. The
+/// caller holds the sidecar's lock.
 fn is_name_free(
     target: &Path,
     held_at_start: &HashSet<PathBuf>,
@@ -546,8 +522,8 @@ fn is_name_free(
     }
 }
 
-/// Returns the neutral name "image-n.EXT" for a copy of `path`, or "image-n" when it has no
-/// extension. The extension stays, as it says the format and nothing about the photo.
+/// "image-n.EXT", or "image-n" without an extension, which says the format and nothing about the
+/// photo.
 fn neutral_name(path: &Path, n: usize) -> std::ffi::OsString {
     let mut name = std::ffi::OsString::from(format!("image-{n}"));
     if let Some(ext) = path.extension() {
@@ -557,16 +533,14 @@ fn neutral_name(path: &Path, n: usize) -> std::ffi::OsString {
     name
 }
 
-/// Returns the highest n of the names "image-n…" in `folder`, its copies' and their sidecars',
-/// from one reading of the folder, so that a job's neutral names start past them. A look at each
-/// taken name took minutes in a folder of 200,000 earlier copies on a share, and Stop waited for
-/// it. Returns 0 when there is none. A folder that cannot be read is searched by looks at the
-/// names of copies of `path` instead (`highest_neutral_number_by_looks`). A number past
+/// The highest n of the names "image-n…" in `folder`, its copies' and their sidecars', from one
+/// reading of the folder: a look at each taken name takes minutes in a folder of 200,000 earlier
+/// copies on a share. A folder that cannot be read is searched by looks instead. A number past
 /// `u32::MAX` is left out, so that no planted name can make the count overflow.
 fn highest_neutral_number(folder: &Path, path: &Path) -> usize {
     let read = std::fs::read_dir(folder);
-    // In tests, a folder whose looks fail cannot be read either, as the tests run as root,
-    // who can read a drop box.
+    // In tests, a folder whose looks fail cannot be read either, as the tests run as root, who can
+    // read a drop box.
     #[cfg(test)]
     let read = crate::support::test_support::simulated_share_before(
         crate::support::test_support::RawCall::ReadFolder,
@@ -588,14 +562,11 @@ fn highest_neutral_number(folder: &Path, path: &Path) -> usize {
         .unwrap_or(0)
 }
 
-/// Returns a number n whose neutral name for a copy of `path` (`neutral_name`) is taken in
-/// `folder` while the next one is free, or 0 when image-1 is free. It looks at the names in
-/// steps that double and then halve, about two looks for each doubling, so 36 looks find it
-/// past 200,000 copies. A folder that can be looked at but not read (a drop box, mode 0733)
-/// gives no names to `highest_neutral_number`, and a look at each taken name from image-1 took
-/// minutes there.
-/// shortcut: a gap among the names (a copy deleted) can end the search below the highest, and
-/// the taken names after the gap are then looked at one by one; search past gaps if that is met.
+/// For a folder that can be looked at but not read (a drop box, mode 0733). Returns a number n
+/// whose neutral name is taken while the next one is free, or 0 when image-1 is free. It looks at
+/// the names in steps that double and then halve, so 36 looks find it past 200,000 copies.
+/// shortcut: a gap among the names (a copy deleted) can end the search below the highest, and the
+/// taken names after the gap are then looked at one by one; search past gaps if that is met.
 fn highest_neutral_number_by_looks(folder: &Path, path: &Path) -> usize {
     let is_taken =
         |n: usize| crate::files::file_io::is_surely_there(&folder.join(neutral_name(path, n)));
@@ -614,14 +585,14 @@ fn highest_neutral_number_by_looks(folder: &Path, path: &Path) -> usize {
     low
 }
 
-/// Returns how many of `paths` have the name of one before them, as images picked from several
-/// folders, listed with subfolders, can have.
+/// How many of `paths` have the name of one before them, as images picked from several folders can
+/// have.
 fn name_clashes(paths: &[PathBuf]) -> usize {
     let mut seen = HashSet::new();
     paths.iter().filter(|p| !seen.insert(p.file_name())).count()
 }
 
-/// Keeps `text`, what Copy for Sharing left out, for the next time and the other windows.
+/// For the next time and the other windows.
 fn save_choice(text: String) {
     let Some(file) = sharing_path() else {
         return;
@@ -639,8 +610,8 @@ fn save_choice(text: String) {
 
 #[cfg(test)]
 mod tests {
-    /// An image whose name another photo took while the dialog and the chooser were open is
-    /// not copied in its place, and the notice tells why.
+    /// Risk: another photo took the name while the dialog and the chooser were open, and is copied
+    /// in its place.
     #[test]
     fn copies_only_the_images_picked() {
         use crate::support::test_support::{app_on, contract_folder, run_background_until};
@@ -664,9 +635,8 @@ mod tests {
         assert!(told.contains("changed"), "{told}");
     }
 
-    /// The look that the image is still the one picked comes after the last read of it and of
-    /// its sidecar, and a refusal leaves no copy. Before, it came before the reads, and a photo
-    /// that took the name in between gave the copy its EXIF and XMP.
+    /// And of its sidecar. Risk: a photo that took the name in between gives the copy its EXIF and
+    /// XMP.
     #[test]
     fn the_image_is_looked_at_after_it_is_read() {
         use crate::metadata::xmp::SIDECAR_READS;
@@ -693,10 +663,8 @@ mod tests {
         assert!(!out.join("a.png").exists());
     }
 
-    /// A copy takes its name only under the lock of the sidecar of that name, held from the look
-    /// that no sidecar is there. A sidecar written meanwhile, under that lock, keeps the name
-    /// taken. Before, the look and the copy were made without the lock, and a sidecar written
-    /// in between went to the copy.
+    /// Held from the look that no sidecar is there. Risk: a sidecar written in between goes to the
+    /// copy.
     #[test]
     fn a_copy_takes_its_name_under_the_sidecars_lock() {
         let dir = crate::support::test_support::temp_dir();
@@ -728,7 +696,6 @@ mod tests {
         assert!(!target.exists());
     }
 
-    /// The notice at the end tells how many were copied where, and why the others were not.
     #[test]
     fn the_notice_says_what_was_not_copied() {
         let outcome = super::SharingOutcome {
@@ -744,8 +711,7 @@ mod tests {
         assert!(text.contains("1 file not copied") && text.contains("3 files not copied"));
     }
 
-    /// Copies that could not be made are told as a failed write, which keeps a close that
-    /// waited for them open. Before, they were a plain notice, and the window closed over it.
+    /// Risk: the window closes over the notice.
     #[test]
     fn copies_not_made_are_a_failed_write() {
         let dir = crate::support::test_support::temp_dir();
@@ -760,8 +726,7 @@ mod tests {
         assert!(matches!(told, Ok(super::Told::FailedWrite(_))), "{told:?}");
     }
 
-    /// Two photos of one name from two folders, as listed with subfolders: the second is left
-    /// out and told, or with new names ticked, copied as "NAME-2.EXT".
+    /// As listed with subfolders. Without new names ticked, the second is left out and told.
     #[test]
     fn photos_of_one_name_get_new_names() {
         let dir = crate::support::test_support::temp_dir();
@@ -810,8 +775,8 @@ mod tests {
             (5, 5)
         );
         assert!(renamed.text(&out, None).contains("1 file given new names"));
-        // A sidecar left at the next name without its image keeps that name taken, so its
-        // keywords never show on the copy.
+        // A sidecar left at the next name without its image keeps that name taken, so its keywords
+        // never show on the copy.
         std::fs::write(out.join("x-3.png.xmp"), "left").unwrap();
         renamed.copy_into(
             (&b, &|_| Ok(())),
@@ -820,20 +785,17 @@ mod tests {
             super::Naming::OwnOrNumbered,
         );
         assert!(out.join("x-4.png").exists() && !out.join("x-3.png").exists());
-        // A free name that a job log cut short holds is taken too, as a later start could take
-        // the copy there for the photo that the log moved away (R4-1).
+        // A free name that a job log cut short holds is taken too, as a later start could take the
+        // copy there for the photo that the log moved away.
         let held = std::collections::HashSet::from([out.join("x-5.png")]);
         let naming = super::Naming::OwnOrNumbered;
         renamed.copy_into((&b, &|_| Ok(())), (&out, &held), &kept, naming);
         assert!(out.join("x-6.png").exists() && !out.join("x-5.png").exists());
     }
 
-    /// Neutral names are numbered past every name in the folder, also past a thousand copies
-    /// made by earlier jobs, from one reading of the folder without a look at each taken name.
-    /// Before, each copy gave up after a thousand names taken, so the first copy of every later
-    /// job was left out as if its name were taken, and then each job looked at every taken name,
-    /// which took minutes on a share. A folder that can be looked at but not read (a drop box,
-    /// mode 0733) takes a few dozen looks (#220).
+    /// From one reading of the folder. A folder that can be looked at but not read (a drop box,
+    /// mode 0733) takes a few dozen looks. Risk: a look at each taken name takes minutes on a share
+    /// (#220).
     #[test]
     fn neutral_names_go_past_a_thousand_names_taken() {
         let dir = crate::support::test_support::temp_dir();
@@ -874,9 +836,8 @@ mod tests {
         }
     }
 
-    /// A copy left out for a sidecar at its own name without its image, or for a look that
-    /// failed, is told by that reason, with the sidecar's path and what to do about it. Before,
-    /// both were told as "the folder has files of those names", which the user could not find.
+    /// With the sidecar's path and what to do about it. Risk: it is told as "the folder has files
+    /// of those names", which the user cannot find.
     #[test]
     fn a_name_with_only_a_sidecar_is_told_by_that_sidecar() {
         let dir = crate::support::test_support::temp_dir();
@@ -915,10 +876,8 @@ mod tests {
         assert!(!out.join("a.png").exists());
     }
 
-    /// With the file name left out, the copies are named "image-1.EXT", "image-2.EXT" …,
-    /// numbered past every name in the folder and every leftover sidecar's name, and never
-    /// over a file. Before, a copy of PXL_20231004_142355.png kept that name, and the date in
-    /// it, whatever the user left out.
+    /// Numbered past every name in the folder and every leftover sidecar's name, and never over a
+    /// file. Risk: PXL_20231004_142355.png keeps the date in its name.
     #[test]
     fn copies_without_their_file_names_get_neutral_names() {
         let dir = crate::support::test_support::temp_dir();
