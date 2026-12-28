@@ -5173,11 +5173,17 @@ mod tests {
             (a.list.loaded_images().get(&a.list.shown())).map(|image| image.original_size[0])
         };
         wait_until(&mut app, &ctx, |a| width(a) == Some(4));
-        save_images(&dir, 8, &["new.png"]);
-        fs::rename(dir.join("new.png"), dir.join("a.png")).unwrap();
-        app.list.forget_loaded_images();
-        app.refill_preload();
-        wait_until(&mut app, &ctx, |a| width(a) == Some(8));
+        // The last has the inode of the first, as a file system gives a freed one to a new file.
+        let aside = temp_dir();
+        save_images(&aside, 8, &["first.png"]);
+        fs::hard_link(aside.join("first.png"), aside.join("last.png")).unwrap();
+        save_images(&aside, 16, &["second.png"]);
+        for (name, side) in [("first.png", 8), ("second.png", 16), ("last.png", 8)] {
+            fs::rename(aside.join(name), dir.join("a.png")).unwrap();
+            app.list.forget_loaded_images();
+            app.refill_preload();
+            wait_until(&mut app, &ctx, |a| width(a) == Some(side));
+        }
     }
 
     /// (#396)

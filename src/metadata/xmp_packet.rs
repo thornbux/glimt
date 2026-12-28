@@ -174,11 +174,11 @@ impl Packet {
         let mut places = top_level_properties(&self.bytes);
         places.retain(|found| {
             let name = text(&found.name);
-            match (name.split_once(':'), &found.namespace) {
-                (Some((prefix, local)), Some(uri)) => {
-                    is_dropped(&name_in_namespace(prefix, local, Some(&text(uri))))
-                }
-                _ => is_dropped(&name),
+            // One without a prefix is of the default namespace.
+            let (prefix, local) = name.split_once(':').unwrap_or(("", &name));
+            match &found.namespace {
+                Some(uri) => is_dropped(&name_in_namespace(prefix, local, Some(&text(uri)))),
+                None => is_dropped(&name),
             }
         });
         Packet::from_bytes(cut_out(&self.bytes, places))
@@ -1284,6 +1284,18 @@ mod tests {
     use crate::metadata::xmp;
     use crate::support::test_support::broken;
     use std::time::{Duration, Instant};
+
+    /// Risk: a crop keeps the faces of the whole photo, written without a prefix.
+    #[test]
+    fn a_property_of_the_default_namespace_is_dropped_by_its_name() {
+        let packet = Packet::for_test(
+            "<rdf:RDF xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\"><rdf:Description>\
+             <Regions xmlns=\"http://www.metadataworkinggroup.com/schemas/regions/\">Kari\
+             </Regions></rdf:Description></rdf:RDF>",
+        );
+        let left = packet.without_properties(|name| name == "mwg-rs:Regions");
+        assert!(!left.text_for_test().contains("Kari"));
+    }
 
     /// A writer then declares it where it writes (xmp's
     /// `markup_that_is_no_element_is_passed_over`).

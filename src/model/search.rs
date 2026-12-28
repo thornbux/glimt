@@ -1868,6 +1868,39 @@ mod tests {
         fs::write(dir.join("plain.jpg"), &jpeg).unwrap();
         app.refresh(&ctx);
         wait_until(&mut app, &ctx, |a| a.list.matches() == Some(&[0, 1][..]));
+        // Also while the first reading runs, which may have read the file before it changed.
+        app.search.forget_exif_index();
+        app.update_search(&ctx);
+        assert!(app.search.reads_index());
+        app.refresh(&ctx);
+        assert!(
+            app.search.is_index_old,
+            "F5 during the first reading is lost"
+        );
+    }
+
+    /// Risk: stars given by another program are not found after F5.
+    #[cfg(feature = "marks")]
+    #[test]
+    fn f5_reads_the_stars_that_a_search_finds_again() {
+        let dir = temp_dir();
+        crate::support::test_support::save_images(&dir, 4, &["a.png", "b.png"]);
+        let (mut app, ctx) = app_on(&dir);
+        app.config.read_xmp_stars = true;
+        wait_until(&mut app, &ctx, |a| a.list.files().len() == 2);
+        app.search.set_query("stars:3");
+        app.update_search(&ctx);
+        let read = |a: &crate::App| a.search.has_exif_index() && !a.search.reads_index();
+        wait_until(&mut app, &ctx, read);
+        app.update_search(&ctx);
+        assert_eq!(app.list.matches(), Some(&[][..]));
+        let rated = "<x:xmpmeta xmlns:x=\"adobe:ns:meta/\"><rdf:RDF \
+            xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\"><rdf:Description \
+            rdf:about=\"\" xmlns:xmp=\"http://ns.adobe.com/xap/1.0/\" xmp:Rating=\"3\"/>\
+            </rdf:RDF></x:xmpmeta>";
+        fs::write(dir.join("b.png.xmp"), rated).unwrap();
+        app.refresh(&ctx);
+        wait_until(&mut app, &ctx, |a| a.list.matches() == Some(&[1][..]));
     }
 
     /// Returns its day in local time.
