@@ -67,10 +67,11 @@ const SRATIONAL: u16 = 10;
 const IFD: u16 = 13;
 
 /// The fields of IFD0 that describe the stored pixels of the file the block came from: their size,
-/// layout, strips, tiles, thumbnail and the SubIFDs of a RAW. A copy has pixels of its own, so its
-/// block drops them, and `DNG_FIELDS` with them.
-const PIXEL_FIELDS: [u16; 23] = [
-    0x00fe, 0x00ff, 0x0100, 0x0101, 0x0102, 0x0103, 0x0106, 0x0111, 0x0115, 0x0116, 0x0117, 0x0118,
+/// layout, strips, tiles, thumbnail, the SubIFDs of a RAW and the whole photo as a JPEG that a
+/// Panasonic RAW holds (0x002e and 0x0127, exiftool's JpgFromRaw). A copy has pixels of its own, so
+/// its block drops them, and `DNG_FIELDS` with them.
+const PIXEL_FIELDS: [u16; 25] = [
+    0x002e, 0x0127, 0x00fe, 0x00ff, 0x0100, 0x0101, 0x0102, 0x0103, 0x0106, 0x0111, 0x0115, 0x0116, 0x0117, 0x0118,
     0x0119, 0x011c, 0x0142, 0x0143, 0x0144, 0x0145, 0x014a, 0x0152, 0x0153, 0x0201, 0x0202,
 ];
 
@@ -1151,8 +1152,10 @@ pub fn derived_of(raw: &[u8], how: crate::images::save::Derived) -> Option<Vec<u
 
 /// What a copy keeps: a bare TIFF block of the directories that IFD0, Exif, GPS and Interop are and
 /// the values they name, without the fields of the stored pixels (`drop_pixel_fields`), the
-/// thumbnail (IFD1) and a RAW's or HEIC's picture after the block. `None` for a block without a
-/// TIFF header.
+/// thumbnail (IFD1), a RAW's or HEIC's picture after the block and the pictures inside it
+/// (`clear_pictures`), as each may show what a crop took away. Its header is a TIFF's, also from an
+/// ORF or RW2, whose own exiv2 refuses in a copy. The values stay where they are, because a Canon's
+/// maker note points at offsets in the block. `None` for a block without a TIFF header.
 fn derived_block(raw: &[u8]) -> Option<Vec<u8>> {
     let mut data = ifds(raw)?.0.data.to_vec();
     // Before `drop_pixel_fields` clears the pointer that finds it. Where IFD1 and the thumbnail lie
@@ -1169,19 +1172,65 @@ fn derived_block(raw: &[u8]) -> Option<Vec<u8>> {
         (offset(&ifd0, GPS_IFD), &gps),
         (interop_at, &interop),
     ];
-    let mut end = 8;
+    let mut kept = Vec::new();
     for (at, ifd) in dirs {
         let Some(at) = at else { continue };
         let n = t.u16(at).unwrap_or(0) as usize;
-        end = end.max(at.saturating_add(6 + 12 * n));
-        for (_, e) in ifd {
-            end = end.max(
-                e.value_offset
-                    .saturating_add(type_size(e.field_type) * e.count as usize),
-            );
+        kept.push(at..at.saturating_add(6 + 12 * n));
+        kept.extend(ifd.iter().map(|(_, e)| {
+            let len = type_size(e.field_type).saturating_mul(e.count as usize);
+            e.value_offset..e.value_offset.saturating_add(len)
+        }));
+    }
+    let end = kept.iter().map(|part| part.end).max().unwrap_or(0).max(8);
+    let mut block = t.data[..end.min(t.data.len())].to_vec();
+    let magic = match t.is_little_endian {
+        true => 42u16.to_le_bytes(),
+        false => 42u16.to_be_bytes(),
+    };
+    block.get_mut(2..4)?.copy_from_slice(&magic);
+    clear_pictures(&mut block, kept);
+    Some(block)
+}
+
+/// Zeroes what may be a picture in a block whose directories and values lie at `kept`: all that lies
+/// between them, such as an uncompressed thumbnail or the photo itself, and each JPEG in a value,
+/// such as the preview in a Nikon's maker note. That one goes to the last end marker in the value,
+/// as it may hold a thumbnail with an end of its own.
+fn clear_pictures(block: &mut [u8], mut kept: Vec<std::ops::Range<usize>>) {
+    kept.sort_by_key(|part| part.start);
+    // Those that overlap as one, so that a broken block's bytes are read once.
+    kept.dedup_by(|part, before| {
+        let overlaps = part.start < before.end;
+        if overlaps {
+            before.end = before.end.max(part.end);
+        }
+        overlaps
+    });
+    let len = block.len();
+    let mut end = 8.min(len);
+    for part in kept {
+        let (start, part_end) = (part.start.min(len), part.end.min(len));
+        if let Some(gap) = block.get_mut(end..start) {
+            gap.fill(0);
+        }
+        end = part_end.max(end);
+        let value = &mut block[start..part_end.max(start)];
+        if let Some(at) = value.windows(3).position(|w| w == [0xff, 0xd8, 0xff]) {
+            let picture = &mut value[at..];
+            let last_end = picture.windows(2).rposition(|w| w == [0xff, 0xd9]);
+            let len = last_end.map_or(picture.len(), |end| end + 2);
+            picture[..len].fill(0);
         }
     }
-    Some(t.data[..end.min(t.data.len())].to_vec())
+}
+
+/// `block` written new without the maker note and the thumbnail, for a JPEG that has no room for
+/// them. `None` for a block without a TIFF header or with nothing else in it.
+pub fn without_maker_note(block: &[u8]) -> Option<Vec<u8>> {
+    let maker_note = shared_tag_name("Exif", MAKER_NOTE);
+    let keeps = |name: &str| name != maker_note && name != EXIF_THUMBNAIL;
+    shared_block(block, &keeps, false)
 }
 
 /// From IFD0 of the bare TIFF block `data` (`PIXEL_FIELDS`, `DNG_FIELDS`), as a copy of a RAW would
@@ -2351,6 +2400,55 @@ mod tests {
         );
         let copy = super::derived_block(&block).unwrap();
         assert!(copy.ends_with(b"03:04:05\0"));
+    }
+
+    /// Risk: a crop of a Panasonic or Nikon RAW is published with the whole photo hidden in its
+    /// EXIF, and digiKam and darktable read no EXIF in a copy of an ORF or RW2.
+    #[test]
+    fn a_copy_holds_no_preview_of_the_photo() {
+        let entry = |d: &mut Vec<u8>, tag: u16, kind: u16, count: u32, value: u32| {
+            d.extend(tag.to_le_bytes());
+            d.extend(kind.to_le_bytes());
+            d.extend(count.to_le_bytes());
+            d.extend(value.to_le_bytes());
+        };
+        // A JPEG with a thumbnail in it, each with its end.
+        let jpeg = b"\xff\xd8\xff\xe1\xff\xd8\xff\xaa\xff\xd9whole\xff\xd9";
+        let len = jpeg.len() as u32;
+        // An RW2's header. IFD0 at 8 with the preview at 62, the make and the Exif directory, pixels
+        // that no field kept names, and then the Exif directory with a maker note around a JPEG.
+        let mut d = b"IIU\0\x08\0\0\0".to_vec();
+        let (make_at, exif_at) = (62 + len, 62 + len + 10 + len);
+        d.extend(4u16.to_le_bytes());
+        entry(&mut d, 0x002e, 7, len, 62);
+        entry(&mut d, 0x010f, 2, 10, make_at);
+        entry(&mut d, 0x0112, 3, 1, 1);
+        entry(&mut d, 0x8769, 4, 1, exif_at);
+        d.extend(0u32.to_le_bytes());
+        d.extend(jpeg);
+        d.extend(b"Panasonic\0");
+        d.extend(&jpeg[3..]);
+        d.extend(b"raw");
+        d.extend(1u16.to_le_bytes());
+        entry(&mut d, super::MAKER_NOTE, 7, len + 8, exif_at + 18);
+        d.extend(0u32.to_le_bytes());
+        d.extend(b"note");
+        d.extend(jpeg);
+        d.extend(b"more");
+        let copy = super::derived_block(&d).unwrap();
+        assert!(copy.starts_with(b"II*\0"));
+        for gone in [&b"\xff\xd8"[..], b"whole"] {
+            assert!(!copy.windows(gone.len()).any(|w| w == gone), "{copy:?}");
+        }
+        let (t, ifd0, exif, _) = super::ifds(&copy).unwrap();
+        assert!(super::find(&ifd0, 0x002e).is_none());
+        let note = super::find(&exif, super::MAKER_NOTE).unwrap();
+        let note = &t.data[note.value_offset..];
+        assert!(note.starts_with(b"note") && note.ends_with(b"more"));
+        assert!(super::parse(&copy).contains(&("Camera", "Panasonic".into())));
+        let small = super::without_maker_note(&copy).unwrap();
+        assert!(super::parse(&small).contains(&("Camera", "Panasonic".into())));
+        assert!(!small.windows(4).any(|w| w == b"note"));
     }
 
     /// Such as its size, its SubIFDs and the DNG version. The camera and the date are kept.

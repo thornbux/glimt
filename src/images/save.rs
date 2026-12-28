@@ -1639,8 +1639,14 @@ fn encode(
             if let Some(icc) = icc {
                 let _ = enc.set_icc_profile(icc);
             }
-            // A block larger than an APP1 segment holds is left out rather than fail the copy.
-            let exif = exif.filter(|e| e.len() <= MAX_JPEG_EXIF);
+            // A block larger than an APP1 segment holds, as a Nikon RAW's is with its maker note,
+            // goes without that note, and one still too large is left out rather than fail the
+            // copy.
+            let fits = |e: &Vec<u8>| e.len() <= MAX_JPEG_EXIF;
+            let exif = exif.and_then(|e| match fits(&e) {
+                true => Some(e),
+                false => exif::without_maker_note(&e).filter(fits),
+            });
             match exif.map(|e| enc.set_exif_metadata(e)) {
                 Some(Err(e)) => Err(image::ImageError::Unsupported(e)),
                 _ => img.write_with_encoder(enc),
@@ -2232,7 +2238,9 @@ mod tests {
         assert_eq!(dpi(&file), swapped);
     }
 
-    /// Larger than an APP1 segment holds, as a RAW's EXIF can be. A block that fits is kept.
+    /// Larger than an APP1 segment holds, as a RAW's EXIF can be. A block that fits is kept, and one
+    /// too large by its maker note goes without that note. Risk: a JPEG saved from a Nikon RAW has
+    /// no camera, date or copyright.
     #[test]
     fn a_jpeg_is_written_without_an_exif_block_too_large() {
         use crate::support::test_support::CANON_EXIF;
@@ -2252,6 +2260,14 @@ mod tests {
         assert_eq!(exif_of(CANON_EXIF.to_vec()).as_deref(), Some(CANON_EXIF));
         let mut large = CANON_EXIF.to_vec();
         large.resize(super::MAX_JPEG_EXIF + 1, 0);
+        let small = exif_of(large).unwrap();
+        assert!(small.len() < 1000 && exif::orientation(&small) == exif::orientation(CANON_EXIF));
+        // The make alone is too large.
+        let len = super::MAX_JPEG_EXIF as u32;
+        let mut large = b"MM\0*\0\0\0\x08\0\x01\x01\x0f\0\x02".to_vec();
+        large.extend(len.to_be_bytes());
+        large.extend(b"\0\0\0\x1a\0\0\0\0");
+        large.resize(26 + len as usize, b'a');
         assert_eq!(exif_of(large), None);
     }
 
