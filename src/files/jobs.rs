@@ -40,7 +40,7 @@ pub(crate) struct Job {
     /// The job's `StopReader` holds it too, as long as it lives.
     stop: Arc<AtomicBool>,
     has_offered_stop: AtomicBool,
-    pub(crate) started: Instant,
+    started: Instant,
     /// Every job writes files, so closing waits for it as long as its thread holds the job.
     _writing: Working,
     pub(super) writes: JobWrites,

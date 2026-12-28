@@ -77,13 +77,13 @@ pub(crate) enum DecodeSize {
 }
 
 pub(crate) struct DecodeJob {
-    pub(crate) size: DecodeSize,
-    pub(crate) path: PathBuf,
-    pub(crate) page: crate::images::decode::PageNumber,
+    size: DecodeSize,
+    path: PathBuf,
+    page: crate::images::decode::PageNumber,
     /// As `pending` knows it.
-    pub(crate) request_number: u64,
+    request_number: u64,
     /// The box to shrink into as it was when the decode was asked for, whatever the view did since.
-    pub(crate) max_box: [u32; 2],
+    max_box: [u32; 2],
 }
 
 /// The decoding of the shown image and its neighbours.

@@ -121,14 +121,14 @@ pub(super) struct TreeNames {
     /// Whether the list holds the images of a folder that only a walk of the whole tree finds: one
     /// reached through a link alone, or one with a second name in the tree, as a bind mount gives
     /// it. A change of the link or of the other name is seen in another folder.
-    pub(super) only_whole: bool,
+    only_whole: bool,
     /// The mounts below the tree, now or before, that gave no folder a second name. One of these
     /// that goes or comes back needs no walk of the whole tree, as an automount does each time it
     /// rests.
-    pub(super) mounts: HashSet<(PathBuf, OsString)>,
+    mounts: HashSet<(PathBuf, OsString)>,
     /// A change in the open folder may change what a link leads to, with no change in the folder
     /// that holds the link.
-    pub(super) has_link: bool,
+    has_link: bool,
 }
 
 impl TreeNames {

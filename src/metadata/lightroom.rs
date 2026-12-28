@@ -66,7 +66,7 @@ const NEEDS_SQLITE3: &str = "Reading a Lightroom catalog needs the sqlite3 progr
 #[derive(Default)]
 pub struct Catalog {
     /// As the catalog names them, with a slash at the end.
-    pub roots: Vec<(i64, String)>,
+    roots: Vec<(i64, String)>,
     /// Image: (root folder, path below it, stars).
     images: HashMap<i64, (i64, String, u8)>,
     /// Collection: (parent, name, kind).

@@ -95,13 +95,13 @@ impl Step {
 /// And a way to stop the search.
 #[derive(Default)]
 pub struct Progress {
-    pub done: AtomicUsize,
-    pub total: AtomicUsize,
+    done: AtomicUsize,
+    total: AtomicUsize,
     /// The one running.
     step: std::sync::Mutex<Step>,
     /// A bit for each `Step` begun.
     begun: AtomicU32,
-    pub is_cancelled: AtomicBool,
+    is_cancelled: AtomicBool,
 }
 
 impl Progress {

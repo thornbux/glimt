@@ -95,19 +95,19 @@ impl Orientation {
 #[derive(Clone, Debug)]
 pub struct Layout {
     /// In points, portrait.
-    pub paper: [f32; 2],
+    paper: [f32; 2],
     /// From `PER_PAGE`.
-    pub per_page: usize,
-    pub orientation: Orientation,
+    per_page: usize,
+    orientation: Orientation,
     /// In points.
-    pub margin: f32,
+    margin: f32,
     /// The share of the room it has, for one image on a page: 0.5 is half as wide and high.
-    pub scale: f32,
+    scale: f32,
     /// Each image is cut to its box instead of fitting in it.
-    pub fills_cell: bool,
+    fills_cell: bool,
     /// At the top and bottom of every page. %page% and %pages% are its numbers.
-    pub header: String,
-    pub footer: String,
+    header: String,
+    footer: String,
 }
 
 impl Layout {
@@ -136,21 +136,21 @@ impl Layout {
 /// In PDF's points from the bottom left.
 #[derive(Debug)]
 pub struct Page {
-    pub size: [f32; 2],
-    pub type_size: f32,
-    pub cells: Vec<Cell>,
+    size: [f32; 2],
+    type_size: f32,
+    cells: Vec<Cell>,
     /// The lines of the page text at the top and the bottom, as [x, baseline, width].
-    pub header: [f32; 3],
-    pub footer: [f32; 3],
+    header: [f32; 3],
+    footer: [f32; 3],
 }
 
 /// One image is drawn at `image` ([x, y, w, h]) and cut to `clip`, and its caption is on the line
 /// at `caption` ([x, baseline, width]).
 #[derive(Debug)]
 pub struct Cell {
-    pub image: [f32; 4],
-    pub clip: [f32; 4],
-    pub caption: [f32; 3],
+    image: [f32; 4],
+    clip: [f32; 4],
+    caption: [f32; 3],
 }
 
 /// It holds where each object starts, for the table at the end.

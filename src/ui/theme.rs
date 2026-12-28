@@ -92,18 +92,18 @@ const STRIPE_CONTRAST: f32 = 1.1;
 /// or dark, accent) or Glimt's defaults.
 #[derive(Clone, Default, Debug, PartialEq)]
 pub struct Theme {
-    pub dark: Option<bool>,
-    pub accent: Option<egui::Color32>,
-    pub panel: Option<egui::Color32>,
-    pub window: Option<egui::Color32>,
-    pub field: Option<egui::Color32>,
-    pub faint: Option<egui::Color32>,
-    pub hover: Option<egui::Color32>,
-    pub active: Option<egui::Color32>,
-    pub border: Option<egui::Color32>,
-    pub text: Option<egui::Color32>,
-    pub radius: Option<u8>,
-    pub text_size: Option<f32>,
+    dark: Option<bool>,
+    accent: Option<egui::Color32>,
+    panel: Option<egui::Color32>,
+    window: Option<egui::Color32>,
+    field: Option<egui::Color32>,
+    faint: Option<egui::Color32>,
+    hover: Option<egui::Color32>,
+    active: Option<egui::Color32>,
+    border: Option<egui::Color32>,
+    text: Option<egui::Color32>,
+    radius: Option<u8>,
+    text_size: Option<f32>,
 }
 
 impl Theme {

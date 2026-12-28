@@ -113,19 +113,19 @@ pub static ADOBE_RGB: std::sync::LazyLock<Vec<u8>> = std::sync::LazyLock::new(||
 #[derive(Clone)]
 pub struct Colour {
     /// `None`: the screen is taken to be sRGB.
-    pub screen: Option<moxcms::ColorProfile>,
+    screen: Option<moxcms::ColorProfile>,
     /// The file `screen` was read from; empty for none.
-    pub screen_path: String,
+    screen_path: String,
     /// For images without a profile of their own, or all with `use_image_profile` off; `None`:
     /// sRGB.
-    pub input: Option<moxcms::ColorProfile>,
+    input: Option<moxcms::ColorProfile>,
     /// An image's own profile counts (Geeqie's "Use image's color profile").
     pub use_image_profile: bool,
-    pub intent: moxcms::RenderingIntent,
+    intent: moxcms::RenderingIntent,
     /// Kept, because some profiles cost more to make a transform from than the transform itself. By
     /// (source, to the screen, the pixels' form): 0 is sRGB, 1 the input profile, the rest a hash
     /// of the image's profile.
-    pub transforms: Arc<Mutex<Transforms>>,
+    transforms: Arc<Mutex<Transforms>>,
 }
 
 /// To read and set in the background.
@@ -202,9 +202,9 @@ pub type Transforms = HashMap<(u64, bool, Form), Option<Transform>>;
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub struct Form {
     /// For each channel, else 8.
-    pub sixteen_bits: bool,
+    sixteen_bits: bool,
     /// Which the transform carries over unchanged.
-    pub alpha: bool,
+    alpha: bool,
 }
 
 impl Form {

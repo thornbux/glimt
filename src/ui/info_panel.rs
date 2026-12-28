@@ -64,7 +64,7 @@ pub(crate) struct MetadataEdit {
     /// comes after the read. Its save is refused when another file has taken the name since. What
     /// the list knows of its entries is asked at the save (`write_sidecars`), as the list may have
     /// been checked or replaced in between.
-    pub(crate) file: ListedFile,
+    file: ListedFile,
     keywords: String,
     comment: String,
     pub(crate) saved: xmp::KeywordsAndComment,

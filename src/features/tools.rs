@@ -182,7 +182,7 @@ impl Tool {
 pub struct CommandWord {
     pub text: String,
     /// Any of the word was written in "quotes".
-    pub is_quoted: bool,
+    is_quoted: bool,
 }
 
 impl CommandWord {

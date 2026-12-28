@@ -412,10 +412,10 @@ pub struct NotFollowed {
 /// at its old name, where the next file of that name would read it as its own, so the user is told.
 #[derive(Debug)]
 pub struct LeftBehind {
-    pub sidecar: PathBuf,
+    sidecar: PathBuf,
     /// `None` for a link, which was not copied.
-    pub copy: Option<PathBuf>,
-    pub error: std::io::Error,
+    copy: Option<PathBuf>,
+    error: std::io::Error,
 }
 
 impl LeftBehind {

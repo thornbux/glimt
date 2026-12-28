@@ -46,7 +46,7 @@ const LIMITED_PROGRAM: &str = "export GLIMT_FORMAT_MEMORY_MB=\"$1\"; \
                                ulimit -v \"$(($1 * 1024))\" || exit 1; shift; exec \"$@\"";
 
 pub struct AddedFormat {
-    pub name: String,
+    name: String,
     /// With their dot and in lower case: ".jp2", ".nii.gz".
     exts: Vec<String>,
     exec: Vec<crate::features::tools::CommandWord>,

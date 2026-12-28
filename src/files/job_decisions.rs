@@ -74,13 +74,13 @@ pub(crate) struct DiskNow {
 /// (`source_rules::one_rule_tells_the_folder_a_log_noted`).
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct FolderNoted {
-    pub(crate) noted_device: u64,
-    pub(crate) noted_inode: u64,
-    pub(crate) noted_volume: Option<OsString>,
-    pub(crate) noted_medium: Option<String>,
+    noted_device: u64,
+    noted_inode: u64,
+    noted_volume: Option<OsString>,
+    noted_medium: Option<String>,
     /// Its path is what the place below compares with a folder above it.
-    pub(crate) noted_folder: PathBuf,
-    pub(crate) noted_in_file_system: Option<PathBuf>,
+    noted_folder: PathBuf,
+    noted_in_file_system: Option<PathBuf>,
 }
 
 /// Everything a start saw on the disk for one log, gathered once before any decision. Only
@@ -247,13 +247,13 @@ pub(crate) struct DeleteRecords {
     /// In the log's order.
     pub(crate) names: Vec<PathBuf>,
     /// Of each of `names`, taken before it went.
-    pub(crate) known: Vec<Option<FileFingerprint>>,
+    known: Vec<Option<FileFingerprint>>,
     /// As (photo, sidecar, hidden name).
     pub(crate) aside: Vec<[PathBuf; 3]>,
     /// The photos kept while their sidecar may still be hidden.
-    pub(crate) kept: HashSet<PathBuf>,
+    kept: HashSet<PathBuf>,
     /// The files written down as gone (`done`).
-    pub(crate) done: HashSet<PathBuf>,
+    done: HashSet<PathBuf>,
     /// Of the files, each as the log noted it.
     pub(crate) folders: HashMap<PathBuf, FolderNoted>,
 }

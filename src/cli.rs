@@ -72,16 +72,16 @@ pub(crate) const BACK_UP_NO_FOLDER: i32 = 2;
 #[derive(Clone, Default)]
 pub(crate) struct Start {
     pub(crate) slideshow: bool,
-    pub(crate) random: bool,
+    random: bool,
     pub(crate) fullscreen: bool,
-    pub(crate) layout: Option<&'static str>,
+    layout: Option<&'static str>,
     pub(crate) name: Option<String>,
     pub(crate) kiosk: bool,
     pub(crate) lock_settings: bool,
     /// --wait: a --remote command is answered when the work it started has ended.
     pub(crate) wait: bool,
     /// An index in FADES.
-    pub(crate) fade: Option<usize>,
+    fade: Option<usize>,
     /// After the first folder, to show together.
     pub(crate) more_paths: Vec<PathBuf>,
     /// After `--` every argument is a file or folder, also one named like an option or a command,

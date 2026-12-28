@@ -54,11 +54,11 @@ pub enum Row {
 /// the index of that day in the timeline.
 #[derive(Debug, PartialEq)]
 pub struct Month {
-    pub year: i32,
-    pub month: u32,
-    pub first_weekday: u32,
-    pub day_count: u32,
-    pub images: Vec<(u32, usize)>,
+    year: i32,
+    month: u32,
+    first_weekday: u32,
+    day_count: u32,
+    images: Vec<(u32, usize)>,
 }
 
 impl Month {
