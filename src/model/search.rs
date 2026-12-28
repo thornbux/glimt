@@ -1,7 +1,6 @@
-//! Fuzzy file name search in the style of fzf. The letters of the query must appear in the
-//! name in order, but not next to each other, and case is ignored. Names where they come
-//! together, at the start of a word or early in the name, rank first. Here is also the EXIF
-//! index that `exif:` terms search, with each file's fields and keywords as one line.
+//! Fuzzy file name search in the style of fzf: the letters of the query must appear in the name in
+//! order, and names where they come together, at the start of a word or early in the name, rank
+//! first. Here is also the EXIF index that `exif:` terms search.
 
 #[cfg(feature = "marks")]
 use crate::files::file_io::{self, FileFingerprint};
@@ -25,36 +24,29 @@ use std::path::Path;
 use std::sync::mpsc;
 use std::time::Instant;
 
-/// The words that start a term of a search. They are pinned in src/frozen-1.0.txt, as users type
-/// them and the help and the website name them.
+/// Pinned in src/frozen-1.0.txt, as users type them and the help and the website name them.
 pub(crate) const PREFIXES: [&str; 5] = ["exif:", "re:", "mark:", "stars:", "date:"];
 
-/// The word before a prefixed term or a group that leaves out what it finds.
+/// Before a prefixed term or a group.
 const NOT: &str = "-";
 
-/// The word between groups of terms of which a file needs to match only one.
 const OR: &str = "|";
 
-/// The words that start and end a group.
 const OPEN: &str = "(";
 const CLOSE: &str = ")";
 
-/// The words that join and group the terms, as the parser reads them. They are pinned in
-/// src/frozen-1.0.txt beside `PREFIXES`, which is all this list is for: the parser reads the words
-/// it is made of.
+/// Pinned in src/frozen-1.0.txt beside `PREFIXES`, which is all this list is for: the parser reads
+/// the words it is made of.
 #[cfg(test)]
 pub(crate) const OPERATORS: [&str; 4] = [NOT, OR, OPEN, CLOSE];
 
-/// The terms that look in the EXIF index (`IndexEntry`), each as its word and its kind. A term
-/// is sent to its search by this list (`index_term`), and a search waits by it for the files the
-/// index reads again (`indexed_search_waits_for_writes`), so a new term cannot be in one and not
-/// the other.
+/// The terms that look in the EXIF index. Both the search and its wait for the files read again go
+/// by this list, so a new term cannot be in one and not the other.
 const INDEX_TERMS: [(&str, IndexTerm); 2] =
     [("exif:", IndexTerm::Exif), ("date:", IndexTerm::Date)];
 
-/// How deep groups may nest in a search. A `(` deeper than this is an ordinary word, so text
-/// pasted with thousands of them cannot overflow the stack of the parser, of the search through
-/// the tree, or of dropping the tree. Nobody types groups this deep.
+/// A `(` nested deeper is an ordinary word, so text pasted with thousands of them cannot overflow
+/// the stack.
 const MAX_NESTING: usize = 32;
 
 /// A search as a tree. Terms (`exif:canon`, `re:png$`, a fuzzy name) are combined with and (one
@@ -68,9 +60,8 @@ pub enum Query {
 }
 
 impl Query {
-    /// Whether a term anywhere in the query starts with one of `prefixes`, also inside a group
-    /// or after a "not". What a search depends on is read from its tree, as the search reads
-    /// it, never from the text typed.
+    /// Whether a term anywhere in the query starts with one of `prefixes`. What a search depends on
+    /// is read from its tree, never from the text typed.
     pub fn has_term_with(&self, prefixes: &[&str]) -> bool {
         match self {
             Query::Term(text) => prefixes.iter().any(|p| text.starts_with(p)),
@@ -80,22 +71,20 @@ impl Query {
     }
 }
 
-/// A day of the calendar, made only by `Day::new`, which refuses a day the month lacks. It holds
-/// year, month and day as the number yyyymmdd, so that days compare in their order.
+/// A day of the calendar as the number yyyymmdd, so that days compare in their order. Only
+/// `Day::new` makes one, and it refuses a day the month lacks.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct Day(u32);
 
 impl Day {
-    /// Returns the day, or `None` when `month` has no such `day` in `year` (the 29th of
-    /// February only in a leap year) or the year has more than four digits.
+    /// `None` for a day the month lacks, or a year of more than four digits.
     pub(crate) fn new(year: u32, month: u32, day: u32) -> Option<Day> {
         let last = days_in_month(year, month)?;
         let is_valid = (1..=last).contains(&day) && year <= 9999;
         is_valid.then_some(Day(year * 10_000 + month * 100 + day))
     }
 
-    /// Returns the day that a date starts with, written as "YYYY-MM-DD" or as EXIF writes it,
-    /// "YYYY:MM:DD", or `None` when it starts with no valid day.
+    /// The day that a date starts with, written as "YYYY-MM-DD" or as EXIF writes it, "YYYY:MM:DD".
     fn from_text(text: &str) -> Option<Day> {
         let day = text.get(..10)?;
         let separator = day.get(4..5)?;
@@ -110,57 +99,50 @@ impl Day {
     }
 }
 
-/// What the index holds for one file: its EXIF fields and keywords as one lowercase line, for
-/// "exif:" terms, and its day for "date:" terms.
+/// A file's EXIF fields and keywords as one lowercase line, for "exif:" terms, and its day for
+/// "date:" terms.
 #[derive(Debug, Default)]
 pub(crate) struct IndexEntry {
     text: String,
-    /// The day of its EXIF DateTimeOriginal as written, else of its modification time in local
-    /// time. It is `None` when neither could be read.
+    /// As `day_of` tells it.
     day: Option<Day>,
     /// The stars the file holds itself, 0 unless they are read (`read_xmp_stars`).
     stars: u8,
-    /// The file and its sidecar as they were when the stars were last read, or `None` when
-    /// they were not, or could not be read (`stars_of_files`).
+    /// What the stars were last read from, `None` when they were not, or could not be read
+    /// (`stars_of_files`).
     #[cfg(feature = "marks")]
     stars_read_from: Option<StarsReadFrom>,
 }
 
-/// The fingerprints of a file and of its sidecar, if there is one, taken before both are read.
+/// The fingerprints of a file and of its sidecar, taken before both are read.
 #[cfg(feature = "marks")]
 type StarsReadFrom = (FileFingerprint, Option<FileFingerprint>);
 
-/// A file whose stars were read, by its name, with its stars and what they were read from.
+/// A file's name, its stars and what they were read from.
 #[cfg(feature = "marks")]
 type StarsRead = (OsString, u8, Option<StarsReadFrom>);
 
-/// A kind of term that looks in the EXIF index, as `INDEX_TERMS` names it.
 #[derive(Clone, Copy)]
 enum IndexTerm {
-    /// "exif:", the words of the EXIF, keywords, comment and stars.
     Exif,
-    /// "date:", the day a photo was taken.
     Date,
 }
 
-/// What the index holds for each file in the folder (`IndexEntry`), for "exif:" and "date:"
-/// searches, and whether the names it lacks are read. It is built at the first such search and
-/// dropped with the folder.
+/// What the index holds for each file in the folder. It is built at the first "exif:" or "date:"
+/// search and dropped with the folder.
 #[derive(Default)]
 enum ExifIndex {
-    /// No reading has answered in this folder yet.
     #[default]
     NotRead,
-    /// The texts read. The names in the list that it lacks are read at the next search.
+    /// The names in the list that it lacks are read at the next search.
     Read(HashMap<OsString, IndexEntry>),
-    /// The texts read before a reading ended without its answer in this folder. The names it
-    /// lacks are not read again until another folder opens, because the cause, such as a lack
-    /// of threads, would end each new reading too, and each would be started at once.
+    /// A reading ended without its answer. The names it lacks are not read again until another
+    /// folder opens, because the cause, such as a lack of threads, would end each new reading at
+    /// once too.
     Died(HashMap<OsString, IndexEntry>),
 }
 
 impl ExifIndex {
-    /// Returns the texts read, or `None` before any reading answered.
     fn texts(&self) -> Option<&HashMap<OsString, IndexEntry>> {
         match self {
             ExifIndex::NotRead => None,
@@ -168,7 +150,6 @@ impl ExifIndex {
         }
     }
 
-    /// Adds the texts of a reading that answered, `read`, to those read before.
     fn add(&mut self, read: HashMap<OsString, IndexEntry>) {
         match self {
             ExifIndex::NotRead => *self = ExifIndex::Read(read),
@@ -176,7 +157,6 @@ impl ExifIndex {
         }
     }
 
-    /// Notes that a reading ended without its answer, keeping the texts read before.
     fn note_died(&mut self) {
         *self = ExifIndex::Died(match std::mem::take(self) {
             ExifIndex::NotRead => HashMap::new(),
@@ -185,68 +165,56 @@ impl ExifIndex {
     }
 }
 
-/// The search field. It holds the query, the matches, and the EXIF index that exif: and date:
-/// terms look in.
 #[derive(Default)]
 pub(crate) struct Search {
-    /// File name search above the file list, and the matching files best first while it has
-    /// at least three letters.
     query: String,
-    /// Why a term is not valid (a re: pattern, a date), shown whole under the search field.
+    /// Why a term is not valid, shown under the search field.
     error: Option<ShownText>,
-    /// The search field takes the focus when it is next drawn (/).
+    /// At the next frame that draws it (/).
     wants_focus: bool,
-    /// The rows among the matches of the shown file and of the file a slideshow of several
-    /// panes steps from, as (file, row). They are found once for each image and search, not in
-    /// every frame, because the matches can be 300,000 long.
+    /// The rows among the matches of the shown file and of the file a slideshow of several panes
+    /// steps from. They are kept, not found in every frame, because the matches can be 300,000
+    /// long.
     match_rows: std::cell::Cell<[Option<FileRow>; 2]>,
     match_size_rx: Receiving<u64>,
     /// When to sum the matches' size, once the search has stayed the same for a moment.
     match_size_due: Option<Instant>,
     exif_index: ExifIndex,
-    /// The folder was listed again since the index was read, so another program may have given
-    /// its files other stars. The next `stars:` search that reads them looks at them all again,
-    /// and reads those that changed.
+    /// The folder was listed again since the index was read, so another program may have given its
+    /// files other stars.
     #[cfg(feature = "marks")]
     stars_may_be_old: bool,
-    /// The stars of the files that changed, read again (`files_holding_stars`).
     #[cfg(feature = "marks")]
     stars_rx: Receiving<(Vec<StarsRead>, threads::Working)>,
-    /// The files whose keywords or comment changed after they were indexed. The next search
-    /// that looks in the index ("exif:" or "date:") reads only these files again, not the whole
-    /// folder.
+    /// The files whose keywords or comment changed after they were indexed. The next search in the
+    /// index reads only these files again.
     exif_to_read_again: HashSet<OsString>,
-    /// The index being read. Its thread stops once this no longer waits for it
-    /// (`Receiving::is_waited_for`), such as when another folder opens.
+    /// The thread stops once this no longer waits for it (`Receiving::is_waited_for`).
     exif_index_rx: Receiving<(HashMap<OsString, IndexEntry>, Working)>,
 }
 
 impl Search {
-    /// Whether the search looks at marks or stars, so a change of them changes the matches.
+    /// Whether a change of marks or stars changes the matches.
     #[cfg(feature = "marks")]
     pub(crate) fn is_about_marks(&self) -> bool {
         self.has_term_with(&["mark:", "stars:"])
     }
 
-    /// Whether a term of the search starts with one of `prefixes`, as `Query::has_term_with`
-    /// says.
     fn has_term_with(&self, prefixes: &[&str]) -> bool {
         parse(&self.query).is_some_and(|q| q.has_term_with(prefixes))
     }
 
-    /// The search field emptied, so the whole list shows.
     pub(crate) fn clear_query(&mut self) {
         self.query.clear();
     }
 
-    /// The files' EXIF text is read again at the next search that looks in the index ("exif:"
-    /// or "date:"), as their keywords or comment changed.
+    /// Has the files read again at the next search in the index, as their keywords or comment
+    /// changed.
     pub(crate) fn read_exif_again(&mut self, names: impl IntoIterator<Item = OsString>) {
         self.exif_to_read_again.extend(names);
     }
 
-    /// Whether a search that looks in the index ("exif:" or "date:", and "stars:" when it
-    /// `reads_stars`) waits for files that are read again once their writes end.
+    /// Whether a search in the index waits for files that are read again once their writes end.
     pub(crate) fn indexed_search_waits_for_writes(&self, reads_stars: bool) -> bool {
         let mut words = INDEX_TERMS.map(|(word, _)| word).to_vec();
         words.extend(reads_stars.then_some("stars:"));
@@ -263,12 +231,11 @@ impl Search {
         let Some(entry) = index.get_mut(name).filter(|entry| entry.stars != stars) else {
             return false;
         };
-        // These stars were not read from what was noted, so the file is read again next time.
+        // Not read from what was noted, so the file is read again next time.
         (entry.stars, entry.stars_read_from) = (stars, None);
         true
     }
 
-    /// Notes what the stars of the file `name` were read from.
     #[cfg(feature = "marks")]
     fn note_stars_read_from(&mut self, name: &std::ffi::OsStr, from: Option<StarsReadFrom>) {
         if let ExifIndex::Read(index) | ExifIndex::Died(index) = &mut self.exif_index
@@ -278,12 +245,10 @@ impl Search {
         }
     }
 
-    /// Drops the EXIF index of the folder, which exif: and date: terms read, and stops its
-    /// reading, because another folder opens.
+    /// Drops the index and stops its reading, because another folder opens.
     pub(crate) fn forget_exif_index(&mut self) {
         self.exif_index = ExifIndex::NotRead;
         self.exif_to_read_again.clear();
-        // Its reading of every file ends, because no one waits for it now.
         self.exif_index_rx = Receiving::none();
         #[cfg(feature = "marks")]
         {
@@ -291,18 +256,16 @@ impl Search {
         }
     }
 
-    /// Adds the sums of the matches' size that came to `size`.
     pub(crate) fn receive_match_size(&mut self, size: &mut u64) {
         add_sent_sizes(&mut self.match_size_rx, size);
     }
 
-    /// Whether the matches' size is summed.
     pub(crate) fn match_size_known(&self) -> bool {
         self.match_size_rx.is_none() && self.match_size_due.is_none()
     }
 
-    /// The row of `file` among the matches. `find` looks it up only for a file other than the
-    /// two kept, which are the file shown (`shown`) and one other.
+    /// The row of `file` among the matches. `find` looks it up only for a file other than the two
+    /// kept.
     pub(crate) fn row_of(
         &self,
         file: usize,
@@ -320,7 +283,6 @@ impl Search {
     }
 }
 
-/// For tests of other modules, which set up a search or look at what it holds.
 #[cfg(test)]
 impl Search {
     pub(crate) fn set_query(&mut self, query: &str) {
@@ -339,8 +301,7 @@ impl Search {
         self.exif_index = ExifIndex::Read(index.collect());
     }
 
-    /// Makes the search wait for a reading of the files' stars that ends when what is returned
-    /// is dropped.
+    /// Makes the search wait for a reading of stars that ends when what is returned is dropped.
     #[cfg(feature = "marks")]
     pub(crate) fn hold_stars_reading(&mut self) -> mpsc::Sender<impl Sized + use<>> {
         let (tx, rx) = mpsc::channel();
@@ -348,7 +309,6 @@ impl Search {
         tx
     }
 
-    /// Whether a reading of the EXIF index has answered.
     pub(crate) fn has_exif_index(&self) -> bool {
         self.exif_index.texts().is_some()
     }
@@ -369,16 +329,12 @@ impl Search {
         self.exif_index_rx.is_some()
     }
 
-    /// The index being read is no longer waited for.
     pub(crate) fn drop_index_reading(&mut self) {
         self.exif_index_rx = Receiving::none();
     }
 }
 
 impl crate::App {
-    // ---- The search ----
-
-    /// Fuzzy search box above the file list.
     pub(crate) fn search_field(&mut self, ui: &mut egui::Ui) {
         ui.horizontal(|ui| {
             if !self.search.query.is_empty()
@@ -389,8 +345,8 @@ impl crate::App {
                 self.update_search(ui.ctx());
                 self.panel.scroll_to_shown();
             }
-            // The field has a fixed ID, so the X button appearing in front of it does not make
-            // it a new widget, which would lose the focus after the first letter.
+            // A fixed ID, so that the X button appearing in front of the field does not make it a
+            // new widget, which would lose the focus after the first letter.
             let hint = match self.config.fuzzy_search {
                 true => tr("Search file names (3+ letters), re: pattern, or exif: camera, date …"),
                 false => tr("Filter file names by pattern, or exif: camera, date …"),
@@ -398,10 +354,8 @@ impl crate::App {
             let edit = egui::TextEdit::singleline(&mut self.search.query)
                 .id(egui::Id::unique("file search"))
                 .hint(hint);
-            // Geeqie's file filter has its Case checkbox to the right, and before it the switch
-            // between fuzzy and regular expression search. The row is laid out from the right,
-            // so the field takes what is left, because a row wider than the panel would widen it
-            // every frame.
+            // Laid out from the right, so that the field takes what is left: a row wider than the
+            // panel would widen it every frame.
             let geeqie = !self.config.fuzzy_search;
             let mut changed = false;
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -441,41 +395,37 @@ impl crate::App {
         }
     }
 
-    /// Runs the search again, because file indices change when the list does.
+    /// Runs the search again, also when the list changed, as its places did too.
     pub(crate) fn update_search(&mut self, ctx: &egui::Context) {
         let query = self.search.query.trim().to_owned();
         let query = query.as_str();
         self.search.match_rows.set(Default::default());
-        // The rows are others now, so a Shift range of the keys is no longer the rows it was.
+        // A Shift range of the keys is no longer the rows it was.
         self.list.set_range_end(None);
-        // A position "[n/m]" told for another pane is made again, because another search may have
-        // as many matches.
+        // Another search may have as many matches, and the position "[n/m]" told for another pane
+        // would stay.
         self.status_bar.forget_position_text();
         self.search.error = None;
         let matches = self.search_matches(ctx, query);
-        // The selected files that the search hides are kept apart from the selection, so an
-        // action acts on what is shown. Those that the search shows again are selected again.
+        // The selected files that the search hides are kept apart, so an action acts on what is
+        // shown.
         if self.list.set_matches(matches) {
             self.selection_changed(ctx);
         }
-        // The size of the matches is summed in the background. A new search drops the receiver,
-        // which stops the old sum.
+        // A new search drops the receiver, which stops the old sum.
         self.list.set_match_size(0);
         self.search.match_size_rx = Receiving::none();
-        // It is not summed at each letter typed, because each would copy every match's name,
-        // 500,000 for an "a".
+        // Not at each letter typed, because each would copy every match's name, 500,000 for an "a".
         let wait = std::time::Duration::from_millis(200);
         self.search.match_size_due = self.list.matches().is_some().then(|| Instant::now() + wait);
         ctx.request_repaint_after(wait);
     }
 
-    /// The size of the matches, in the background, once the search has stayed the same a moment.
     pub(crate) fn sum_match_size(&mut self, ctx: &egui::Context) {
         let Some(due) = self.search.match_size_due else {
             return;
         };
-        // This is asked again each frame, because a frame drawn before it is due drops the
-        // earlier request.
+        // Asked again each frame, because a frame drawn before it is due drops the earlier request.
         if let Some(wait) = due.checked_duration_since(Instant::now()) {
             return ctx.request_repaint_after(wait);
         }
@@ -487,8 +437,7 @@ impl crate::App {
         self.search.match_size_rx = self.sum_in_background(ctx, names);
     }
 
-    /// Sums the sizes of the files `names` of the list in the background. The sum stops when
-    /// what is returned is dropped.
+    /// The sum stops when what is returned is dropped.
     pub(crate) fn sum_in_background(
         &self,
         ctx: &egui::Context,
@@ -512,35 +461,29 @@ impl crate::App {
         sum
     }
 
-    /// Takes the index of exif: and date: searches once it is read, and runs the search again
-    /// with it.
     pub(crate) fn receive_exif_index(&mut self, ctx: &egui::Context) {
         // The busy pointer goes when this returns, once the search has the index.
         let (index, _pointer) = match self.search.exif_index_rx.take() {
             Took::Nothing => return,
             Took::Answer(answer) => (answer.0, Some(answer.1)),
-            // Without any index, the search would start reading again at once, so it gets an
-            // empty one, and the user is told. The names it lacks are not read again either
-            // (`index_new_names`). Before, they were, and a cause that stayed started a new
-            // reading in every frame.
+            // Without any index, the search would start reading again at once, so it gets an empty
+            // one, and the user is told. The names it lacks are not read again either.
             Took::Gone => {
                 self.search.exif_index.note_died();
                 self.tell_background_stopped(tr("The EXIF index"));
                 (HashMap::new(), None)
             }
         };
-        // The files read again go into the index there is. Otherwise this is the whole index.
         self.search.exif_index.add(index);
         #[cfg(feature = "marks")]
         self.give_index_the_stars_of_rows();
-        // The index was read from the list as it was, so names that came since are read too.
+        // Names that came while it was read.
         self.index_new_names();
         self.update_search(ctx);
     }
 
-    /// Makes the next search read the names in the list that the `exif:` index has not read
-    /// (renamed, moved or copied in, new in a folder read again, or from subfolders turned on),
-    /// as it reads edited ones. Before, a name it lacked was found by no `exif:` search at all.
+    /// Makes the next search read the names in the list that the index lacks: renamed, moved in, or
+    /// from subfolders turned on.
     pub(crate) fn index_new_names(&mut self) {
         if let ExifIndex::Read(index) = &self.search.exif_index {
             let missing = self.list.files().iter().filter(|n| !index.contains_key(*n));
@@ -548,9 +491,8 @@ impl crate::App {
         }
     }
 
-    /// The files a search finds. One term finds them as it always did (fuzzy names best first),
-    /// and terms combined (`sunset ( exif:canon | exif:nikon ) -re:png$`, see `parse`) find
-    /// them in list order. Returns `None` for no search.
+    /// The files a search finds: for one term as `term_matches` orders them, and for a combined one
+    /// in list order. `None` for no search.
     pub(crate) fn search_matches(
         &mut self,
         ctx: &egui::Context,
@@ -558,16 +500,15 @@ impl crate::App {
     ) -> Option<Vec<usize>> {
         match parse(query)? {
             Query::Term(term) => self.term_matches(ctx, &term, 3),
-            // While a term is not known yet, the whole search finds nothing, as one `exif:` term
-            // does. Taken as "no match", a `-exif:` term showed every file.
+            // While a term is not known yet, the whole search finds nothing. Taken as "no match", a
+            // `-exif:` term would show every file.
             tree => Some(self.query_matches(ctx, &tree).unwrap_or_default()),
         }
     }
 
-    /// The files a part of a combined search finds, in order. An and keeps the order of its
-    /// first part that is no "not", and an or keeps the order of its parts one after the other.
-    /// Returns `None` while a term in it is not known yet (an `exif:` term before its index has
-    /// read every file).
+    /// The files a part of a combined search finds. An and keeps the order of its first part that
+    /// is no "not", and an or that of its parts one after the other. `None` while a term in it is
+    /// not known yet.
     pub(crate) fn query_matches(
         &mut self,
         ctx: &egui::Context,
@@ -628,15 +569,15 @@ impl crate::App {
         }
     }
 
-    /// The files one term of a search finds: `exif:`, `re:`, `mark:`, `stars:`, or the names
-    /// (fuzzy from `min` letters, or a regular expression with fuzzy search off).
+    /// The files one term finds: a prefixed one, or the names, fuzzy from `min` letters or as a
+    /// regular expression.
     pub(crate) fn term_matches(
         &mut self,
         ctx: &egui::Context,
         term: &str,
         min: usize,
     ) -> Option<Vec<usize>> {
-        // Geeqie's Case checkbox, shown beside the field in its mode.
+        // Shown only in Geeqie's mode.
         let case = self.config.search_case_sensitive && !self.config.fuzzy_search;
         let regex = |this: &mut Self, pattern: &str| match regex(pattern, case) {
             Ok(re) => regex_matches(this.list.files(), &re),
@@ -665,16 +606,14 @@ impl crate::App {
                         true => {
                             (term.chars().count() >= min).then(|| matches(self.list.files(), term))
                         }
-                        // As in Geeqie's file filter, it is a regular expression, from the
-                        // first letter.
+                        // From the first letter, as in Geeqie's file filter.
                         false => (!term.is_empty()).then(|| regex(self, term)),
                     })
             }
         }
     }
 
-    /// Files whose EXIF contains every word, or that a regular expression after "re:" finds, in
-    /// list order, as `index_matches` finds them.
+    /// Files whose EXIF contains every word, or that a regular expression after "re:" finds.
     pub(crate) fn exif_matches(&mut self, ctx: &egui::Context, words: &str) -> Option<Vec<usize>> {
         let re = match words.strip_prefix("re:").map(|p| regex(p, false)) {
             Some(Err(e)) => {
@@ -684,8 +623,7 @@ impl crate::App {
             Some(Ok(re)) => Some(re),
             None => None,
         };
-        // The index is lowercase, and the words are made so too, while a regular expression
-        // ignores case.
+        // The index is lowercase, and a regular expression ignores case.
         let words = words.to_lowercase();
         let words: Vec<&str> = words.split_whitespace().collect();
         self.index_matches(ctx, |entry| match &re {
@@ -694,9 +632,8 @@ impl crate::App {
         })
     }
 
-    /// Files whose day (`IndexEntry::day`) is within the dates of a "date:" term, in list
-    /// order, as `index_matches` finds them. Dates that `parse_dates` cannot read are told
-    /// under the search field, and find nothing.
+    /// Files whose day is within the dates of a "date:" term. Dates that `parse_dates` cannot read
+    /// are told under the search field, and find nothing.
     pub(crate) fn date_matches(&mut self, ctx: &egui::Context, dates: &str) -> Option<Vec<usize>> {
         let Some(range) = parse_dates(dates) else {
             self.search.error = Some(tr(
@@ -707,22 +644,18 @@ impl crate::App {
         self.index_matches(ctx, |entry| entry.day.is_some_and(|d| range.contains(&d)))
     }
 
-    /// Files whose index entry `hit` takes, in list order. The first search in a folder that
-    /// needs the index reads the EXIF of all files in the background (the busy pointer shows
-    /// meanwhile). Returns `None` until the index has read every file in the list, as a file
-    /// it has not read may match or not.
+    /// Files whose index entry `hit` takes, in list order. The first search that needs the index
+    /// reads all files in the background. `None` until every file in the list is read, as an unread
+    /// one may match or not.
     fn index_matches(
         &mut self,
         ctx: &egui::Context,
         hit: impl Fn(&IndexEntry) -> bool + Sync,
     ) -> Option<Vec<usize>> {
-        // Files edited since are read again alone, while the search goes on with the index
-        // there is. That waits while keywords are still being written, and the marks stay until
-        // they are, so files read before their sidecar landed are read again after. (The frame
-        // that sees the job end searches again.)
-        // The entries that no listing has checked (a saved list's rows, a collection's entries)
-        // are read once a listing has seen their files. Until then the term is not known, and
-        // the listing that checks them searches again.
+        // Files edited since are read again alone, while the search goes on with the index there
+        // is. That waits until the keywords are written, so that no file is read before its sidecar
+        // landed. Entries that no listing has checked are read once one has seen their files, and
+        // that listing searches again.
         if self.list.has_unchecked_entries() {
             return None;
         }
@@ -760,9 +693,8 @@ impl crate::App {
             }
             return None;
         };
-        // A name the index lacks is read later (`index_new_names`), and until then is unknown.
         let is_unknown = std::sync::atomic::AtomicBool::new(false);
-        // This runs in parallel, because it is 500,000 lookups at each letter typed.
+        // In parallel, because it is 500,000 lookups at each letter typed.
         let hits = in_parts(
             self.list.files(),
             background_threads().min(8),
@@ -781,18 +713,16 @@ impl crate::App {
         (!is_unknown.into_inner()).then_some(hits)
     }
 
-    /// Returns the stars that `term`, a "stars:" term, asks for, when the files' own stars must be
-    /// read to answer it (`read_xmp_stars`), which none are for 0 stars.
+    /// The stars that `term` asks for, when the files' own stars must be read to answer it, which
+    /// none are for 0 stars.
     fn stars_read_for(&self, term: &str) -> Option<u8> {
         let reads = cfg!(feature = "marks") && self.config.read_xmp_stars;
         let n = term.strip_prefix("stars:").filter(|_| reads)?;
         n.trim().parse().ok().filter(|&n| n > 0)
     }
 
-    /// Files that hold `n` stars or more themselves, as `index_matches` finds them. After the
-    /// folder was listed again the stars of the files that changed are read again, while the
-    /// index there is answers. That is a reading of its own, so the names that the index lacks
-    /// never wait for it.
+    /// Files that hold `n` stars or more themselves. After the folder was listed again, the stars
+    /// of the files that changed are read again, while the index there is answers.
     #[cfg(feature = "marks")]
     fn files_holding_stars(&mut self, ctx: &egui::Context, n: u8) -> Option<Vec<usize>> {
         // Not beside a reading of the index, which would add its older stars after these. The
@@ -817,8 +747,7 @@ impl crate::App {
         self.index_matches(ctx, |entry| entry.stars >= n)
     }
 
-    /// Takes the files' stars once they are read again, and runs a `stars:` search again with
-    /// them. A search that ended meanwhile keeps them for the next.
+    /// A search that ended meanwhile keeps them for the next.
     #[cfg(feature = "marks")]
     pub(crate) fn receive_stars_of_files(&mut self, ctx: &egui::Context) {
         let (read, _pointer) = match self.search.stars_rx.take() {
@@ -839,8 +768,8 @@ impl crate::App {
         }
     }
 
-    /// Notes that the folder was listed again, so that a `stars:` search reads the files' own
-    /// stars again: one that is on now at once, and another when it is typed.
+    /// The folder was listed again: a `stars:` search reads the files' own stars again, at once or
+    /// when it is typed.
     #[cfg(feature = "marks")]
     pub(crate) fn read_stars_of_search_again(&mut self, ctx: &egui::Context) {
         let search = &mut self.search;
@@ -851,8 +780,8 @@ impl crate::App {
         }
     }
 
-    /// Files with `n` stars or more, in Glimt or else in the file itself, in list order. Returns
-    /// `None` until every file in the list is read, as `index_matches` does.
+    /// Files with `n` stars or more, in Glimt or else in the file itself. `None` until every file
+    /// in the list is read.
     #[cfg(feature = "marks")]
     fn star_matches(&mut self, ctx: &egui::Context, n: u8) -> Option<Vec<usize>> {
         let in_files = self.files_holding_stars(ctx, n)?;
@@ -873,7 +802,7 @@ impl crate::App {
         self.index_matches(ctx, |entry| entry.stars >= n)
     }
 
-    /// "mark:2" shows the files with mark 2, "stars:3" those with three stars or more.
+    /// "mark:2" finds the files with mark 2, "stars:3" those with three stars or more.
     #[cfg(feature = "marks")]
     pub(crate) fn mark_matches(&self, query: &str) -> Option<Vec<usize>> {
         let (mark, n) = match (query.strip_prefix("mark:"), query.strip_prefix("stars:")) {
@@ -903,8 +832,8 @@ impl crate::App {
     }
 
     /// The names in the list of the files whose (marks, stars) `hit` takes. They come from the
-    /// marked files, a few thousand at most, rather than a path made for each of 500,000 at
-    /// every key press.
+    /// marked files, a few thousand at most, rather than a path made for each of 500,000 at every
+    /// key press.
     #[cfg(feature = "marks")]
     pub(crate) fn marked_names(&self, hit: impl Fn((u8, u8)) -> bool) -> HashSet<&std::ffi::OsStr> {
         (self.marks.marked())
@@ -918,11 +847,9 @@ impl crate::App {
         None
     }
 
-    /// /. It focuses the search field, and shows it with the file list (out of full screen) if
-    /// it was hidden. The / itself is not typed into it.
+    /// Shows the field with the file list, out of full screen, if it was hidden. The / itself is
+    /// not typed into it.
     pub(crate) fn focus_search_field(&mut self, ctx: &egui::Context, fullscreen: bool) {
-        // The field shows if it was hidden, with the file list (out of full screen),
-        // and the / itself is not typed into it.
         if !self.config.search_bar {
             self.config.search_bar = true;
             self.config.save();
@@ -932,15 +859,13 @@ impl crate::App {
             ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(false));
         }
         ctx.input_mut(|i| (i.events).retain(|e| *e != egui::Event::Text("/".into())));
-        // The focus is given when the field is drawn, because egui drops the focus on a widget
-        // not drawn yet.
+        // Given when the field is drawn, because egui drops the focus on a widget not drawn yet.
         self.search.wants_focus = true;
     }
 }
 
-/// The score of the lowercase `name` for the lowercase `query`, higher is better. Returns
-/// `None` if it does not match. It is generic over bytes (ASCII names, no allocation) and chars
-/// (the rest).
+/// The score of the lowercase `name`, higher is better, `None` for no match. Generic over bytes
+/// (ASCII names, no allocation) and chars.
 fn score<T: Copy + PartialEq>(name: &[T], query: &[T], word: impl Fn(T) -> bool) -> Option<i32> {
     // A plain substring is what people usually type, so it always beats a scattered match.
     if let Some(start) = name.windows(query.len()).position(|w| w == query) {
@@ -969,23 +894,20 @@ fn score<T: Copy + PartialEq>(name: &[T], query: &[T], word: impl Fn(T) -> bool)
     (q == query.len()).then_some(score)
 }
 
-/// Returns the kind of index term that `term` is (`INDEX_TERMS`) and what follows its word.
-/// Returns `None` for a term that does not look in the index.
+/// What follows the word of a term that looks in the index, and its kind.
 fn index_term(term: &str) -> Option<(IndexTerm, &str)> {
     (INDEX_TERMS.iter()).find_map(|&(word, kind)| Some((kind, term.strip_prefix(word)?)))
 }
 
-/// The tree of a search. Returns `None` for an empty one. A term starts at a prefix (`exif:`,
-/// `re:`, `mark:`, `stars:`), and the words after it belong to it, so `exif:canon 2024:05`
-/// stays one term. Words before the first prefix of a group search the names. `|` binds
-/// loosest, and `(`, `-(` and `)` group, all as words of their own, so a regular expression
-/// keeps its own parentheses and bars (`re:^(IMG|DSC)`). A `)` too many is left out, and a
-/// missing one is assumed. A group nested deeper than `MAX_NESTING` is read as words.
+/// The tree of a search, `None` for an empty one. A term starts at a prefix, and the words after it
+/// belong to it, so `exif:canon 2024:05` stays one term. `|` binds loosest, and `(`, `-(` and `)`
+/// group, all as words of their own, so a regular expression keeps its own parentheses and bars. A
+/// `)` too many is left out, and a missing one is assumed.
 pub fn parse(query: &str) -> Option<Query> {
     let tokens: Vec<&str> = query.split_whitespace().collect();
     let mut at = 0;
     let parsed = parse_or(&tokens, &mut at, 0);
-    // A stray ")" ends a group that was not opened, and the rest is read on.
+    // After a stray ")" the rest is read on.
     let mut parts: Vec<Query> = parsed.into_iter().collect();
     while at < tokens.len() {
         at += 1;
@@ -1002,7 +924,7 @@ fn prefixed(t: &str) -> bool {
     PREFIXES.iter().any(|p| t.starts_with(p))
 }
 
-/// Parses groups joined by `|`, up to a `)` or the end, inside `depth` groups.
+/// Up to a `)` or the end.
 fn parse_or(tokens: &[&str], at: &mut usize, depth: usize) -> Option<Query> {
     let mut parts: Vec<Query> = Vec::new();
     loop {
@@ -1019,8 +941,7 @@ fn parse_or(tokens: &[&str], at: &mut usize, depth: usize) -> Option<Query> {
     }
 }
 
-/// Parses terms and groups one after the other, up to a `|`, a `)` or the end, inside `depth`
-/// groups.
+/// Up to a `|`, a `)` or the end.
 fn parse_and(tokens: &[&str], at: &mut usize, depth: usize) -> Option<Query> {
     let mut parts: Vec<Query> = Vec::new();
     // Words after a term belong to it, and after a group they start a search of the names.
@@ -1045,8 +966,8 @@ fn parse_and(tokens: &[&str], at: &mut usize, depth: usize) -> Option<Query> {
             }
             _ => {
                 *at += 1;
-                // A date has no spaces, so a "date:" term is one word, and the words after it
-                // start a search of the names, as after a group.
+                // A date has no spaces, so the words after a "date:" term start a search of the
+                // names.
                 let takes_words = !token.trim_start_matches(NOT).starts_with("date:");
                 match token.strip_prefix(NOT).filter(|rest| prefixed(rest)) {
                     Some(rest) => {
@@ -1079,8 +1000,7 @@ fn parse_and(tokens: &[&str], at: &mut usize, depth: usize) -> Option<Query> {
     }
 }
 
-/// A `re:` search, which ignores case unless `case`. For a pattern that is not valid, it
-/// returns why, to show while typing.
+/// For a pattern that is not valid, returns why, to show while typing.
 pub fn regex(pattern: &str, case: bool) -> Result<regex::bytes::Regex, ShownText> {
     regex::bytes::RegexBuilder::new(pattern)
         .case_insensitive(!case)
@@ -1093,7 +1013,7 @@ pub fn regex(pattern: &str, case: bool) -> Result<regex::bytes::Regex, ShownText
         })
 }
 
-/// Indices of the names `re` finds, in list order, split over the cores like `matches`.
+/// In list order.
 pub fn regex_matches(names: &[std::ffi::OsString], re: &regex::bytes::Regex) -> Vec<usize> {
     let hits = in_parallel(names, |name, _| {
         re.is_match(name.as_encoded_bytes()).then_some(0)
@@ -1101,8 +1021,7 @@ pub fn regex_matches(names: &[std::ffi::OsString], re: &regex::bytes::Regex) -> 
     hits.into_iter().map(|h| h.1).collect()
 }
 
-/// The indices of the matching names, best first, then in list order. The work is split over
-/// the cores, and 300,000 names take a few milliseconds.
+/// The matching names, best first, then in list order. 300,000 names take a few milliseconds.
 pub fn matches(names: &[std::ffi::OsString], query: &str) -> Vec<usize> {
     let query_chars: Vec<char> = query.chars().flat_map(char::to_lowercase).collect();
     let query_bytes = query
@@ -1131,8 +1050,8 @@ pub fn matches(names: &[std::ffi::OsString], query: &str) -> Vec<usize> {
     hits.into_iter().map(|h| h.1).collect()
 }
 
-/// (score, index) of the names `score_one` matches, in list order, split over the cores. Each
-/// thread lends it a buffer of its own.
+/// (score, index) of the names `score_one` matches, in list order. Each thread lends it a buffer of
+/// its own.
 fn in_parallel(
     names: &[std::ffi::OsString],
     score_one: impl Fn(&std::ffi::OsString, &mut Vec<u8>) -> Option<i32> + Sync,
@@ -1149,10 +1068,9 @@ fn in_parallel(
     )
 }
 
-/// The dates of a "date:" term as the days they cover, ends included: `2024`, `2024-06` or
-/// `2024-06-15`, or a range of two of these, `FROM..TO`, where either end may be left out
-/// (`..2023`, `2024..`). A year or month as the end of a range covers its last day. Returns
-/// `None` for any other text, a bare `..`, or a range that ends before it starts.
+/// The days a "date:" term covers, ends included: `2024`, `2024-06` or `2024-06-15`, or a range
+/// `FROM..TO`, where either end may be left out. `None` for any other text, a bare `..`, or a range
+/// that ends before it starts.
 pub(crate) fn parse_dates(text: &str) -> Option<std::ops::RangeInclusive<Day>> {
     let (from, to) = match text.split_once("..") {
         Some(("", "")) => return None,
@@ -1170,8 +1088,7 @@ pub(crate) fn parse_dates(text: &str) -> Option<std::ops::RangeInclusive<Day>> {
     (from <= to).then_some(from..=to)
 }
 
-/// The days that one date of a "date:" term covers: a year (`2024`), a month (`2024-06`) or a
-/// day (`2024-06-15`). Returns `None` for any other text.
+/// The days that `2024`, `2024-06` or `2024-06-15` covers.
 fn days_of(date: &str) -> Option<std::ops::RangeInclusive<Day>> {
     let parts: Vec<&str> = date.split('-').collect();
     match parts[..] {
@@ -1192,14 +1109,12 @@ fn days_of(date: &str) -> Option<std::ops::RangeInclusive<Day>> {
     }
 }
 
-/// Returns the number that `text` writes with exactly `digits` digits, or `None` when it is
-/// anything else, such as a sign or a space.
+/// The number written with exactly `digits` digits. `None` for a sign or a space.
 fn number(text: &str, digits: usize) -> Option<u32> {
     let is_digits = text.len() == digits && text.bytes().all(|b| b.is_ascii_digit());
     is_digits.then(|| text.parse().ok())?
 }
 
-/// The number of days in `month` of `year`, or `None` for a month that is not 1 to 12.
 fn days_in_month(year: u32, month: u32) -> Option<u32> {
     let leap = year.is_multiple_of(4) && (!year.is_multiple_of(100) || year.is_multiple_of(400));
     Some(match month {
@@ -1211,10 +1126,8 @@ fn days_in_month(year: u32, month: u32) -> Option<u32> {
     })
 }
 
-/// The day of the file at `path` for a "date:" term: its EXIF DateTimeOriginal as written
-/// (`exif_date`, as the sort by EXIF date reads it, with no change of time zone), else the
-/// day of its modification time in the computer's local time. An EXIF date that is not a valid
-/// day counts as none. Returns `None` when neither can be read.
+/// The day of its EXIF DateTimeOriginal as written, with no change of time zone, else of its
+/// modification time in local time. `None` when neither can be read.
 fn day_of(path: &Path, exif_date: Option<&str>) -> Option<Day> {
     exif_date.and_then(Day::from_text).or_else(|| {
         let modified = crate::files::file_io::look_through(path)
@@ -1232,10 +1145,9 @@ fn day_of(path: &Path, exif_date: Option<&str>) -> Option<Day> {
     })
 }
 
-/// Returns the stars that each of `files` holds itself, but for those that are, with their
-/// sidecars, as they were when their stars were last read. Each star that Glimt writes to a
-/// sidecar has the folder listed again, and before, every file was read again then (#434). The
-/// files are looked at and read in parallel, as `exif_index` reads its text.
+/// The stars that each of `files` holds itself, but for those unchanged since their stars were last
+/// read. Each star that Glimt writes to a sidecar has the folder listed again, which must not read
+/// every file (#434).
 #[cfg(feature = "marks")]
 fn stars_of_files(
     dir: &Path,
@@ -1264,7 +1176,7 @@ fn stars_of_files(
     })
 }
 
-/// Looks at the file at `path` and its sidecar. Returns `None` when either look failed, and when
+/// The fingerprints of the file at `path` and its sidecar. `None` when a look failed, and when
 /// either was changed in the last few seconds: a file system may keep times of whole seconds, two
 /// on FAT, so another change just after this look could leave the same fingerprint.
 #[cfg(feature = "marks")]
@@ -1277,10 +1189,8 @@ fn stars_read_from(path: &Path) -> Option<StarsReadFrom> {
     (is_settled(&file) && side.as_ref().is_none_or(is_settled)).then_some((file, side))
 }
 
-/// The EXIF fields of every file as one lowercase line, read in parallel (small_alloc_threads).
-/// It ends once `is_wanted` says nobody waits for it any more. On a share each file's read
-/// waits for the images `awaited` first, as a look through the gate
-/// (`ReadsFirst::before_a_look`). Each file's day is read with its text (`day_of`).
+/// Reads the index entry of every file in parallel (`small_alloc_threads`) until `is_wanted` says
+/// nobody waits for it. On a share each read waits for the images `awaited` first.
 pub fn exif_index(
     dir: &Path,
     files: &[OsString],
@@ -1291,18 +1201,17 @@ pub fn exif_index(
         let mut out = Vec::with_capacity(part.len());
         let mut gate = ReadsFirst::for_files_anywhere(awaited);
         for name in part {
-            // When the folder is gone from the window, no one waits for this.
             if !is_wanted() {
                 break;
             }
             let path = dir.join(name);
             gate.before_a_look(&path);
-            // A file that breaks its reader has no text. A whole part lost would leave 1/N of
-            // the folder out of every exif: search, in silence.
+            // A file that breaks its reader has no text. A whole part lost would leave 1/N of the
+            // folder out of every exif: search, in silence.
             let entry = crate::support::threads::catch_panic(|| {
                 let (rows, date) = exif::read_with_date(&path);
                 let mut text: Vec<&str> = rows.iter().map(|r| r.1.as_str()).collect();
-                // Looked at before they are read, as `stars_of_files` does.
+                // Before they are read, as `stars_of_files` does.
                 #[cfg(feature = "marks")]
                 let read_from = with_stars.then(|| stars_read_from(&path)).flatten();
                 let (meta, stars) = match with_stars {
@@ -1332,12 +1241,11 @@ mod tests {
     use crate::support::test_support::app_on;
     use crate::ui::actions::Action;
 
-    /// Noon of 15 June 2024 in UTC, which is that day in the time zones of the test runs.
+    /// Noon in UTC, which is that day in the time zones of the test runs.
     const JUNE_15_2024: u64 = 1_718_452_800;
 
-    /// A search that looks in the index waits for the files it reads again, a date: search as
-    /// an exif: one, so the frame that sees the writes end searches again. Risk: a date: search
-    /// that kept a file's old day after Glimt changed the file while sidecars were written.
+    /// Risk: a date: search keeps a file's old day after Glimt changed the file while sidecars were
+    /// written.
     #[test]
     fn a_search_in_the_index_waits_for_the_files_read_again() {
         let mut search = super::Search::default();
@@ -1357,9 +1265,7 @@ mod tests {
         }
     }
 
-    /// The selection holds only files the list shows. A search takes the files it hides out of
-    /// it, so a file action acts on what is on screen and not on a hidden file, and no way of
-    /// selecting adds a hidden one.
+    /// A file action acts on what is on screen, not on a selected file that the search hides.
     #[test]
     fn a_search_keeps_the_selection_to_its_matches() {
         let dir = crate::support::test_support::temp_dir();
@@ -1381,8 +1287,7 @@ mod tests {
         app.list.select_one(1);
         assert!(app.list.selected().is_empty());
         app.list.add_to_selection([2, 3]);
-        // A selected file that the search hides is kept apart, and is selected again when it is
-        // shown again.
+        // It is selected again when it is shown again.
         app.search.set_query("beach2");
         app.update_search(&ctx);
         assert_eq!(app.list.selected(), &[3].into());
@@ -1390,7 +1295,7 @@ mod tests {
         app.search.set_query("");
         app.update_search(&ctx);
         assert_eq!(app.list.selected(), &[2, 3].into());
-        // Select None, a plain click and Select All let go of the hidden selected files too.
+        // Each lets go of the hidden selected files too.
         let ways: [fn(&mut crate::App, &eframe::egui::Context); 3] = [
             |a, c| a.run(c, Action::SelectNone),
             |a, _| a.list.select_one(3),
@@ -1407,9 +1312,8 @@ mod tests {
         }
     }
 
-    /// A query on its way to the one meant finds nothing for a moment: `re:` before `re:IMG`,
-    /// a pattern not yet closed, a typo, or `exif:` while its index is read. The selection
-    /// comes back once the query shows its files again, so an action after acts on all of them.
+    /// A query on its way to the one meant finds nothing for a moment, such as `re:` before
+    /// `re:IMG`. The selection comes back once its files show again.
     #[test]
     fn a_query_typed_letter_by_letter_keeps_the_selection() {
         let dir = crate::support::test_support::temp_dir();
@@ -1430,7 +1334,7 @@ mod tests {
         app.config.fuzzy_search = false;
         assert_eq!(typed(&mut app, &["IMG(", "IMG(_)"]), [0, 1].into());
         app.config.fuzzy_search = true;
-        // The EXIF index is read in the background, and finds nothing until it is there.
+        // The EXIF index finds nothing until it is read.
         assert!(typed(&mut app, &["exi", "exif:canon"]).is_empty());
         assert!(app.targets().is_none());
         assert_eq!(typed(&mut app, &["exif:canon", ""]), [0, 1].into());
@@ -1440,10 +1344,6 @@ mod tests {
         ));
     }
 
-    /// A reading of the EXIF index that ends without its answer starts no new reading of the
-    /// names it lacks. Before, the empty index it got lacked every name, so the search started
-    /// a reading of every file again at once, and a cause that stayed (too few threads) made
-    /// that repeat in every frame, each time with the busy pointer and a notice.
     /// Risk: a reading of the EXIF index that dies is started again in every frame.
     #[test]
     fn an_index_reading_that_died_is_not_started_again() {
@@ -1463,7 +1363,6 @@ mod tests {
         app.receive_exif_index(&ctx);
         assert!(!app.search.reads_index(), "a new reading was started");
         assert!(app.search.has_nothing_to_read_again());
-        // Another folder reads its index again.
         app.search.forget_exif_index();
         app.update_search(&ctx);
         assert!(app.search.reads_index());
@@ -1473,9 +1372,7 @@ mod tests {
         ));
     }
 
-    /// A combined search finds nothing while an `exif:` term in it is not known yet, before the
-    /// index is read or for a name it has not read. Before, a term not known yet counted as no
-    /// match, so `-exif:canon` showed every file, the Canon photos too.
+    /// Risk: `-exif:canon` shows the Canon photos while the index is read.
     #[test]
     fn a_term_not_known_yet_hides_every_file() {
         let dir = crate::support::test_support::temp_dir();
@@ -1507,10 +1404,8 @@ mod tests {
         assert_eq!(shown(&mut app, "-exif:canon"), Some(Vec::new()));
     }
 
-    /// A search by marks or stars shows the new matches after a change of them, wherever its
-    /// term stands in the query, and whichever way the marks changed. Before, only a query that
-    /// began with `mark:` or `stars:` was run again, and only after a mark key, so a photo given
-    /// one star kept its row under `sunset stars:3`, and Select All then took it in.
+    /// The matches follow a change of marks wherever the term stands in the query. A photo given
+    /// one star would keep its row under `sunset stars:3`, and Select All take it in.
     #[cfg(feature = "marks")]
     #[test]
     fn a_search_by_marks_follows_their_change_wherever_its_term_stands() {
@@ -1543,8 +1438,6 @@ mod tests {
         }
     }
 
-    /// The files' stars are read again only once no reading of the index runs, which would add
-    /// the stars it read before.
     /// Risk: a photo rated by another program stays under `-stars:1`, off screen, and is deleted.
     #[test]
     #[cfg(feature = "marks")]
@@ -1563,8 +1456,6 @@ mod tests {
         assert!(app.search.stars_rx.is_some(), "not read after it");
     }
 
-    /// Of files listed again, only those that changed, or whose sidecars did, have their stars
-    /// read again, and one that was changed a moment ago is always read.
     /// Risk: with a `stars:` search shown, each star given reads a whole folder on a share.
     #[test]
     #[cfg(feature = "marks")]
@@ -1601,10 +1492,9 @@ mod tests {
         }
     }
 
-    /// What a search depends on is read from its tree, as `parse` reads it, and never by a
-    /// second look at the text typed, which missed a term that did not stand first. So the
-    /// text typed is read only by `parse`, given to the field to edit, emptied, asked whether
-    /// it is empty, or set (`query_text_read_other_ways`).
+    /// The text typed is read only by `parse`, or edited, emptied or set
+    /// (`query_text_read_other_ways`), as a second look at it misses a term that does not stand
+    /// first.
     #[test]
     fn what_a_search_depends_on_is_read_from_its_tree() {
         let wrong = query_text_read_other_ways(include_str!("search.rs"));
@@ -1613,10 +1503,8 @@ mod tests {
         assert!(uses("a ( b | -stars:2 )") && uses(" stars:1") && !uses("a astars:1"));
     }
 
-    /// The check above finds the text typed read in any other way: searched for a term by any
-    /// method, through the `Search` of `App`, or kept in a name to be searched later. Before,
-    /// only `self.query.` followed by five methods was found (#165).
-    /// Risk: a search term read from the text typed, not from the query's tree, passes unseen.
+    /// Risk: a search term read from the text typed, not from the query's tree, passes unseen
+    /// (#165).
     #[test]
     fn finds_the_text_typed_read_another_way() {
         let text = "fn a(&self) {\n    parse(&self.query);\n    self.query.clear();\n    \
@@ -1628,10 +1516,9 @@ mod tests {
         assert_eq!(query_text_read_other_ways(text), [8, 9, 10, 11]);
     }
 
-    /// Returns the lines (from 1) of `text`, outside the tests, that read the text typed in the
-    /// search field (the field `query`) other than in the ways that keep it to `parse`: given to
-    /// `parse` or to the field to edit (`&mut`), emptied, asked whether it is empty, set, or
-    /// trimmed into the text that `update_search` hands to `search_matches`, which parses it.
+    /// The lines (from 1) of `text`, outside the tests, that read the field `query` other than in
+    /// the ways that keep it to `parse`: given to `parse` or to the field to edit, emptied, asked
+    /// whether it is empty, set, or trimmed for `search_matches`, which parses it.
     fn query_text_read_other_ways(text: &str) -> Vec<usize> {
         const KEPT: [&str; 3] = [
             "parse(&self.query)",
@@ -1675,13 +1562,13 @@ mod tests {
         .iter()
         .map(Into::into)
         .collect();
-        // Case is ignored. A substring at the start of a word ranks above one inside a word,
-        // and a scattered match comes last.
+        // A substring at the start of a word ranks above one inside a word, and a scattered match
+        // comes last.
         assert_eq!(super::matches(&names, "beach"), [2, 1, 3]);
         assert_eq!(super::matches(&names, "shot"), [0]);
         assert_eq!(super::matches(&names, "sfr"), [0]);
         assert!(super::matches(&names, "xyz").is_empty());
-        // Names and queries outside ASCII take the char path.
+        // Outside ASCII they take the char path.
         let names: Vec<std::ffi::OsString> = ["Blåbær.jpg", "BLÅBÆR2.jpg"]
             .iter()
             .map(Into::into)
@@ -1689,9 +1576,6 @@ mod tests {
         assert_eq!(super::matches(&names, "BÆR"), [0, 1]);
     }
 
-    /// A search is read as a tree. Prefixes start terms, and the words after one belong to it.
-    /// `-` negates a prefixed term or a group, `|` binds loosest, `(` and `)` group as words of
-    /// their own, and a regular expression keeps its parentheses and bars.
     #[test]
     fn parses_searches() {
         use super::Query::{And, Not, Or, Term};
@@ -1717,7 +1601,6 @@ mod tests {
             ]))
         );
         assert_eq!(p("a b | c"), Some(Or(vec![t("a b"), t("c")])));
-        // Its own parentheses and bars stay in a regular expression.
         assert_eq!(p("re:^(IMG|DSC)_"), Some(t("re:^(IMG|DSC)_")));
         // A name with a dash is a name. A missing ")" is assumed, and one too many is left out.
         assert_eq!(p("-draft"), Some(t("-draft")));
@@ -1728,7 +1611,6 @@ mod tests {
         );
         assert_eq!(p("| ( ) |"), None);
         assert_eq!(p("  "), None);
-        // A date has no spaces, so the words after a "date:" term search the names.
         assert_eq!(
             p("date:2024 beach day -date:..2023 sun"),
             Some(And(vec![
@@ -1740,9 +1622,7 @@ mod tests {
         );
     }
 
-    /// Each form of a "date:" term covers the days it names, ends included, and every other
-    /// text is refused, to be told rather than to find nothing in silence.
-    /// Risk: a date term finds the wrong days, or a typo is taken for a search.
+    /// Risk: a date term finds the wrong days, or a typo finds nothing in silence.
     #[test]
     fn parses_dates() {
         use super::{Day, parse_dates};
@@ -1802,8 +1682,6 @@ mod tests {
         }
     }
 
-    /// The day of a file is its EXIF date as written, else its modification time, also when the
-    /// EXIF date is there but not a valid day.
     /// Risk: a file without a readable EXIF date is found by no date term, or by a wrong one.
     #[test]
     fn a_file_has_its_exif_day_else_its_modification_day() {
@@ -1832,9 +1710,6 @@ mod tests {
         assert_eq!(day_of(&dir.join("gone.jpg"), None), None);
     }
 
-    /// A "date:" term finds the files of its days by their EXIF date, and by their modification
-    /// time when they have none, alone and with other terms. A bad date is told and finds
-    /// nothing.
     /// Risk: a file is found by its modification time although its EXIF date is outside.
     #[test]
     fn a_date_term_finds_the_files_of_its_days() {
@@ -1850,8 +1725,8 @@ mod tests {
             .write_to(&mut cursor, image::ImageFormat::Jpeg)
             .unwrap();
         jpeg.extend(&base[2..]);
-        // The EXIF date of every_row.jpg is 2020-01-02, and its modification day is in June
-        // 2024 as plain.jpg's is.
+        // The EXIF date of every_row.jpg is 2020-01-02, and its modification day is in June 2024 as
+        // plain.jpg's is.
         std::fs::write(dir.join("every_row.jpg"), &jpeg).unwrap();
         std::fs::write(dir.join("plain.jpg"), b"no exif").unwrap();
         modified_at(&dir.join("every_row.jpg"), JUNE_15_2024);
@@ -1892,8 +1767,7 @@ mod tests {
         assert_eq!(shown("plain date:junk"), (Some(Vec::new()), true));
     }
 
-    /// Sets the modification time of `file` to `secs` after 1970, and returns its day in local
-    /// time.
+    /// Returns its day in local time.
     fn modified_at(file: &std::path::Path, secs: u64) -> super::Day {
         let when = std::time::UNIX_EPOCH + std::time::Duration::from_secs(secs);
         let opened = std::fs::File::options().write(true).open(file);
@@ -1902,9 +1776,7 @@ mod tests {
         super::Day::from_text(&local).unwrap()
     }
 
-    /// A search of 100,000 nested groups, as pasted text may be, is read with its groups cut
-    /// off at `MAX_NESTING`. Before, the parser and the search through the tree called
-    /// themselves once for each group, and the window's stack overflowed.
+    /// Risk: 100,000 nested groups, as pasted text may be, overflow the window's stack.
     #[test]
     fn deep_groups_are_read_as_words() {
         use super::Query;
@@ -1926,7 +1798,6 @@ mod tests {
         assert!(!format!("{:?}", super::parse(&nested)).contains("-("));
     }
 
-    /// Searches broken in thousands of ways are read without a panic or an endless loop.
     #[test]
     fn survives_broken_searches() {
         let seed = b"sunset ( exif:canon | -exif:nikon 2024 ) -( re:^(a|b) | stars:1 ) mark:2 \
@@ -1940,8 +1811,7 @@ mod tests {
         }
     }
 
-    /// re: finds names by a regular expression, ignoring case, in list order. A broken one says
-    /// why in one line.
+    /// A broken pattern says why in one line.
     #[test]
     fn finds_by_regex() {
         let names: Vec<std::ffi::OsString> =
