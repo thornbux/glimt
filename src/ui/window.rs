@@ -56,7 +56,7 @@ pub(crate) struct Window {
     /// Tried once, not on every frame where none could be started.
     inhibit_asked: bool,
     /// Since when the pointer has been away from an open menu of the menu bar.
-    pointer_left_menu_at: Option<Instant>,
+    menu_pointer: crate::ui::menus::MenuPointer,
     /// In the last frame. Getting it makes this Glimt the one `--remote` talks to.
     has_focus: bool,
     /// Or when full screen began. The pointer hides `HIDE_POINTER_AFTER` later.
@@ -103,7 +103,7 @@ impl Window {
             is_projector_full_screen: false,
             inhibitor: Arc::default(),
             inhibit_asked: false,
-            pointer_left_menu_at: None,
+            menu_pointer: Default::default(),
             has_focus: true,
             pointer_moved: Instant::now(),
             title_template: String::new(),
@@ -240,7 +240,7 @@ impl Window {
 
     /// When the pointer has stayed away from it.
     pub(crate) fn close_menus(&mut self, ctx: &egui::Context, bar: egui::Rect) {
-        crate::ui::menus::close_menus(ctx, bar, &mut self.pointer_left_menu_at);
+        crate::ui::menus::close_menus(ctx, bar, &mut self.menu_pointer);
     }
 }
 

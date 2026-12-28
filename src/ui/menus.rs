@@ -85,6 +85,17 @@ impl OpenWith {
     }
 }
 
+/// Where the mouse has been since a menu of the bar opened.
+#[derive(Clone, Copy, Default, PartialEq, Debug)]
+pub(crate) enum MenuPointer {
+    /// Not over the bar or a menu: the menu was opened from the keyboard, by a screen reader or by
+    /// a touch, which leaves no pointer.
+    #[default]
+    NotYetOver,
+    Over,
+    LeftAt(Instant),
+}
+
 /// A shown text in its own format, such as a key's name drawn as a key cap among plain text.
 pub(crate) struct ShownPart {
     pub(crate) text: ShownText,
@@ -1201,13 +1212,13 @@ pub(crate) fn scroll_menu<R>(
     }
 }
 
-/// Once the pointer has been away from the bar and every open menu for a moment (`away` holds since
-/// when). A menu opened from the keyboard stays while the mouse is still.
-pub(crate) fn close_menus(ctx: &egui::Context, bar: egui::Rect, away: &mut Option<Instant>) {
+/// Once the mouse has been over the bar or an open menu and then away from them for a moment. A
+/// menu opened without the mouse stays.
+pub(crate) fn close_menus(ctx: &egui::Context, bar: egui::Rect, mouse: &mut MenuPointer) {
     let ids: Vec<egui::Id> =
         ctx.data(|d| d.get_temp(egui::Id::unique(BAR_MENUS)).unwrap_or_default());
     if !ids.iter().any(|&id| egui::Popup::is_id_open(ctx, id)) {
-        *away = None;
+        *mouse = MenuPointer::NotYetOver;
         return;
     }
     let pointer = ctx.pointer_hover_pos();
@@ -1218,14 +1229,15 @@ pub(crate) fn close_menus(ctx: &egui::Context, bar: egui::Rect, away: &mut Optio
                 .layer_id_at(p)
                 .is_some_and(|l| l.order != egui::Order::Background)
     });
-    if over {
-        *away = None;
-    } else if away.is_none()
-        && ctx.input(|i| i.pointer.delta() != egui::Vec2::ZERO || pointer.is_none())
-    {
-        *away = Some(Instant::now());
+    let is_touch = |e: &egui::Event| matches!(e, egui::Event::Touch { .. });
+    if ctx.input(|i| i.events.iter().any(is_touch)) {
+        *mouse = MenuPointer::NotYetOver;
+    } else if over {
+        *mouse = MenuPointer::Over;
+    } else if *mouse == MenuPointer::Over {
+        *mouse = MenuPointer::LeftAt(Instant::now());
     }
-    if let Some(since) = *away {
+    if let MenuPointer::LeftAt(since) = *mouse {
         let wait = std::time::Duration::from_millis(400);
         match wait.checked_sub(since.elapsed()) {
             Some(left) => ctx.request_repaint_after(left),
@@ -1233,7 +1245,7 @@ pub(crate) fn close_menus(ctx: &egui::Context, bar: egui::Rect, away: &mut Optio
                 for &id in &ids {
                     egui::Popup::close_id(ctx, id);
                 }
-                *away = None;
+                *mouse = MenuPointer::NotYetOver;
                 ctx.request_repaint();
             }
         }
@@ -1565,6 +1577,46 @@ mod tests {
             std::thread::sleep(std::time::Duration::from_millis(1));
         }
         panic!("no answer for {key}");
+    }
+
+    /// Risk: a menu opened with the keyboard, by a screen reader or by a tap closes before anything
+    /// in it can be chosen.
+    #[test]
+    fn a_menu_closes_only_after_the_mouse_left_it() {
+        let ctx = egui::Context::default();
+        let id = egui::Id::unique("a menu");
+        ctx.data_mut(|d| d.insert_temp(egui::Id::unique(BAR_MENUS), vec![id]));
+        let bar = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(500.0, 20.0));
+        let mut mouse = MenuPointer::default();
+        let mut after = |events: Vec<egui::Event>| {
+            let input = egui::RawInput {
+                events,
+                ..Default::default()
+            };
+            let _ = ctx.run_ui(input, |ui| {
+                egui::Popup::open_id(ui.ctx(), id);
+                close_menus(ui.ctx(), bar, &mut mouse);
+            });
+            mouse
+        };
+        let to = |x, y| egui::Event::PointerMoved(egui::pos2(x, y));
+        assert_eq!(after(vec![]), MenuPointer::NotYetOver);
+        assert_eq!(after(vec![to(300.0, 300.0)]), MenuPointer::NotYetOver);
+        assert_eq!(after(vec![to(10.0, 10.0)]), MenuPointer::Over);
+        let left = after(vec![egui::Event::PointerGone]);
+        assert!(matches!(left, MenuPointer::LeftAt(_)));
+        assert_eq!(after(vec![to(10.0, 10.0)]), MenuPointer::Over);
+        // The end of a tap on the bar, which takes the pointer away.
+        let tap = egui::Event::Touch {
+            device_id: egui::TouchDeviceId(1),
+            id: egui::TouchId(1),
+            phase: egui::TouchPhase::End,
+            pos: egui::pos2(10.0, 10.0),
+            force: None,
+        };
+        let tapped = after(vec![tap, egui::Event::PointerGone]);
+        assert_eq!(tapped, MenuPointer::NotYetOver);
+        assert_eq!(after(vec![]), MenuPointer::NotYetOver);
     }
 
     /// Risk: a panic in a tool's thread told nowhere, as its report goes through the `report_tx`
