@@ -55,7 +55,7 @@ pub(crate) struct Window {
     inhibitor: Arc<Mutex<(u64, Option<InhibitorStop>)>>,
     /// Tried once, not on every frame where none could be started.
     inhibit_asked: bool,
-    /// Since when the pointer has been away from an open menu of the menu bar.
+    /// Whether the mouse has been over the menu bar or an open menu, and since when it has left.
     menu_pointer: crate::ui::menus::MenuPointer,
     /// In the last frame. Getting it makes this Glimt the one `--remote` talks to.
     has_focus: bool,
