@@ -5,6 +5,8 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.139.0] - 2026-12-28
+
 ### Changed
 
 - Nothing in how Glimt works. Its source code keeps more to each module: some 360 functions,
@@ -5871,7 +5873,8 @@ The first release. Glimt is not 1.0 yet: it is in daily use, but expect rough ed
 - Remote control from the command line: `glimt --remote` and `--remote-all`.
 - Remembers the folder, window size and position.
 
-[Unreleased]: https://github.com/thornbux/glimt/compare/v0.138.0...HEAD
+[Unreleased]: https://github.com/thornbux/glimt/compare/v0.139.0...HEAD
+[0.139.0]: https://github.com/thornbux/glimt/compare/v0.138.0...v0.139.0
 [0.138.0]: https://github.com/thornbux/glimt/compare/v0.137.0...v0.138.0
 [0.137.0]: https://github.com/thornbux/glimt/compare/v0.136.0...v0.137.0
 [0.136.0]: https://github.com/thornbux/glimt/compare/v0.135.0...v0.136.0
