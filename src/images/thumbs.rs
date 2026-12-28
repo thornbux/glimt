@@ -22,6 +22,9 @@ static REMOVING_ORPHANS: std::sync::atomic::AtomicBool = std::sync::atomic::Atom
 static TIMED_OUT_ONCE: std::sync::Mutex<std::collections::BTreeSet<PathBuf>> =
     std::sync::Mutex::new(std::collections::BTreeSet::new());
 
+/// The 2 tells it from those of Glimt before 0.141 (`read_cached`).
+const MADE_BY: &str = "Glimt 2";
+
 /// Dropped, also by a panic in the walk, it lets the next removal start.
 struct RemovingOrphans;
 
@@ -136,7 +139,15 @@ fn read_cached(file: &Path, (mtime, size): (u64, u64), max_side: u32) -> Option<
     let value = |key: &str| {
         (texts.iter().find(|t| t.keyword == key)).map(|t| t.text.trim().parse::<u64>().ok())
     };
-    let fresh = value("Thumb::MTime") == Some(Some(mtime))
+    let has =
+        |key: &str, is: fn(&str) -> bool| texts.iter().any(|t| t.keyword == key && is(&t.text));
+    // Glimt before 0.141 saved a CR3 taken upright as it lies in the file.
+    let is_unturned_cr3 = has("Software", |s| s == "Glimt")
+        && has("Thumb::URI", |uri| {
+            uri.to_ascii_lowercase().ends_with(".cr3")
+        });
+    let fresh = !is_unturned_cr3
+        && value("Thumb::MTime") == Some(Some(mtime))
         && value("Thumb::Size").is_none_or(|s| s == Some(size));
     fresh.then_some(())?;
     crate::images::decode::from_memory(&bytes)
@@ -174,7 +185,7 @@ fn write_thumbnail(
         enc.add_text_chunk("Thumb::URI".into(), uri.into())?;
         enc.add_text_chunk("Thumb::MTime".into(), mtime.to_string())?;
         enc.add_text_chunk("Thumb::Size".into(), size.to_string())?;
-        enc.add_text_chunk("Software".into(), "Glimt".into())?;
+        enc.add_text_chunk("Software".into(), MADE_BY.into())?;
         let mut writer = enc.write_header()?;
         writer.write_image_data(img.as_raw())?;
         writer.finish()
@@ -530,6 +541,30 @@ mod tests {
             .unwrap();
         fs::write(&file, &png).unwrap();
         assert!(super::read_cached(&file, (42, 9), 128).is_some());
+        // A CR3's is made again when an older Glimt made it, and read when this one did.
+        for (made_by, uri, is_read) in [
+            ("Glimt", "file:///a.CR3", false),
+            (super::MADE_BY, "file:///a.CR3", true),
+            ("Glimt", "file:///a.cr2", true),
+        ] {
+            let mut png = Vec::new();
+            let mut enc = png::Encoder::new(&mut png, 1, 1);
+            enc.set_color(png::ColorType::Rgba);
+            for (key, text) in [
+                ("Thumb::MTime", "42"),
+                ("Thumb::URI", uri),
+                ("Software", made_by),
+            ] {
+                enc.add_text_chunk(key.into(), text.into()).unwrap();
+            }
+            enc.write_header()
+                .unwrap()
+                .write_image_data(&[0; 4])
+                .unwrap();
+            fs::write(&file, &png).unwrap();
+            let read = super::read_cached(&file, (42, 9), 128).is_some();
+            assert_eq!(read, is_read, "{made_by} {uri}");
+        }
         // One larger than its size class is not used, however fresh.
         let large = image::RgbaImage::new(200, 200);
         super::write_thumbnail(&file, &large, "file:///a%20b.jpg", (42, 9)).unwrap();
