@@ -5,6 +5,11 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed
+
+- Nothing in how Glimt works. Its source code keeps more to each module: some 360 functions, types
+  and fields that no other module uses are private, and the tests share their set-ups.
+
 ## [0.138.0] - 2026-12-28
 
 ### Changed
